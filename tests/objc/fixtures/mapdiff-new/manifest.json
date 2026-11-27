@@ -18,6 +18,11 @@
     ]
   },
   "files": [
-    {"name": "floor-sdk.tsv", "sha256": "x", "rows": 2}
+    {"name": "cluster-witnesses.json", "sha256": "x", "rows": 0},
+    {"name": "floor-functions.tsv", "sha256": "x", "rows": 0},
+    {"name": "floor-runtime.tsv", "sha256": "x", "rows": 0},
+    {"name": "floor-sdk.tsv", "sha256": "x", "rows": 2},
+    {"name": "newer-sdk.tsv", "sha256": "x", "rows": 0},
+    {"name": "newer-signatures.tsv", "sha256": "x", "rows": 0}
   ]
 }

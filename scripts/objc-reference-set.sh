@@ -6,10 +6,10 @@
 #          objc-reference-set.sh dyld-check   (environment lines on stdin)
 #          objc-reference-set.sh build --clang-prefix PREFIX --output NEW_DIR [--recipe FILE] [--runtime CAPTURE_DIR]
 #                                      [--floor-header FILE]... [--newer-header FILE]...
-#                                      [--floor-sdk DIR] [--newer-sdk DIR] [--coverage-dir DIR]
+#                                      [--floor-sdk DIR] [--newer-sdk DIR]
 #          objc-reference-set.sh verify [--recipe FILE] REF_DIR
 #          objc-reference-set.sh lookup REF_DIR CLASS KIND SELECTOR
-#          objc-reference-set.sh coverage REF_DIR SDK_ROOT floor|newer
+#          objc-reference-set.sh coverage [--recipe FILE] REF_DIR SDK_ROOT floor|newer
 #          objc-reference-set.sh units [--recipe FILE] [--owners FILE] SDK_DIR floor|newer
 #          objc-reference-set.sh diff OLD_DIR NEW_DIR
 #          The versioned Objective-C reference set: SDK declaration facts from the pinned floor (10.9)
@@ -33,9 +33,10 @@
 #          header-exclusion SIDE HEADER REASON (REASON the rest of the line); unit-headers SIDE UNIT
 #          HEADER..., a unit's header list in parse order in place of its default; usr-include-unit SIDE
 #          PREFIX DYLIB, the usr/include file or directory PREFIX whose headers belong to the unit DYLIB
-#          (usr/lib/NAME.dylib). All but floor-header, newer-header, initialize-change, root-subset,
-#          floor-framework-override and these are required, and name, the floor identity, the SDK arches, the parse targets and
-#          absent-target are given once. Each value has one form (a selector, a class, an absolute image
+#          (usr/lib/NAME.dylib); out-of-scope SIDE PREFIX REASON, an SDK-relative file or directory
+#          whose .h files are outside the public set (System/iOSSupport, a non-current version). All but floor-header, newer-header, initialize-change, root-subset,
+#          floor-framework-override, the parse targets and what units reads are required, and name, the floor
+#          identity, the SDK arches, the parse targets and absent-target are given once. Each value has one form (a selector, a class, an absolute image
 #          path, a path without .. and so on); a recipe with an unknown key, a missing or repeated one, a
 #          line given twice, a second line for one SIDE and UNIT, HEADER or PREFIX, a control character
 #          (a tab among them) in a value, or a value outside its key's form (a path outside it named) is
@@ -57,16 +58,17 @@
 #          to NAME=VALUE lines on stdin: a SIP host strips DYLD_* from any protected exec, /bin/sh
 #          included, so the tests show it an environment that way.
 #          build writes NEW_DIR/{floor-sdk.tsv,floor-signatures.tsv,floor-functions.tsv,newer-sdk.tsv,
-#          newer-signatures.tsv,manifest.json}, plus floor-runtime.tsv and cluster-witnesses.json when
+#          newer-signatures.tsv,manifest.json}, plus coverage.tsv when a side parses units (below), and
+#          floor-runtime.tsv and cluster-witnesses.json when
 #          --runtime names a capture that is production, clean, from the recipe's floor identity and from the
 #          current tool source, whose classes changed by +initialize are exactly the recipe's initialize-change,
 #          and whose R1 witness exceptions are exactly its root-exception for every root selector and kind,
 #          but for the selectors and kinds of a root-subset, each held exactly to its own recorded set
 #          (the manifest records them as root_exceptions and root_subset_exceptions), and whose framework
 #          overrides (NAME=SOURCE) are exactly the recipe's floor-framework-override list.
-#          The manifest names the recipe as recipe {name, sha256}, and each SDK side lists as
-#          reached_headers every header below its SDK the parse entered (the producer reports them),
-#          resolved and SDK-relative, sorted: what the facts can speak for.
+#          The manifest names the recipe as recipe {name, sha256}, and each SDK side with a header list
+#          lists as reached_headers every header below its SDK the parse entered (the producer reports
+#          them), resolved and SDK-relative, sorted: what the facts can speak for.
 #          Without --runtime the manifest says runtime "not-captured": the runtime facts, the R1 root
 #          witness among them, are then absent, and absent evidence cannot close anything. A side with a
 #          header list, the recipe's floor-header or newer-header lines or the --*-header options that
@@ -78,12 +80,21 @@
 #          functions merge as sets; a row identity (diff's KEY) that two units declare with different
 #          rows is refused, naming the file, the KEY and both units, but for function rows that differ
 #          only in source, which merge to the least source in byte order (as one translation unit's
-#          redeclarations do). The side's
-#          reached_headers are every unit's, and its headers every unit's list. --coverage-dir DIR
-#          writes such a side's coverage as DIR/SIDE.coverage, TAB-separated and sorted: UNIT, HEADER,
-#          reached, for each SDK header a parse entered, UNIT the one holding it (units --owners), or -
-#          for none; UNIT, HEADER, excluded, REASON for each header-exclusion; UNIT, -, excluded, REASON
-#          for each excluded unit. Each side parses for its parse target, recorded as its parsed_target.
+#          redeclarations do). Its coverage goes into
+#          coverage.tsv, "# objc-coverage 1" then SIDE, UNIT, HEADER, STATUS, REASON, TAB-separated and
+#          sorted: UNIT, HEADER, reached, - for each SDK header a parse entered, UNIT the one holding it
+#          (units --owners); UNIT, HEADER, excluded, REASON for each header-exclusion (UNIT - for a
+#          usr/include header no prefix maps); UNIT, -, unit-excluded, REASON for each excluded unit;
+#          -, PREFIX, out-of-scope, REASON for each out-of-scope prefix.
+#          Coverage is a proof: a header a parsed unit holds that is neither reached nor excluded, a
+#          reached header no unit holds, and a header-exclusion a parse reaches (an exclusion that does
+#          nothing) each refuse the build, every one named. In place of headers and reached_headers such
+#          a side's manifest block counts its units (all units lists), headers_reached, headers_excluded,
+#          out_of_scope_headers (the .h files its out-of-scope prefixes match) and non_h_headers, the files not named .h physically below a unit's Headers/ or usr/include,
+#          outside what this map proves. When both sides parse units the manifest counts the covered set,
+#          the units either side parses, a framework known across sides by its bundle name
+#          (NAME.framework, wherever it sits) and a dylib by its path: covered_units, floor_only_units,
+#          newer_only_units and both_units. Each side parses for its parse target, recorded as its parsed_target.
 #          --floor-sdk and --newer-sdk replace a side's pinned SDK with a tree (fixtures), recorded as
 #          archive fixture with archive_sha256 -. The signature companions are schema 2; the floor
 #          side alone also writes the C prototype catalog (floor-functions.tsv, "# objc-functions 1"):
@@ -98,16 +109,26 @@
 #          The extractor identity names, and digests, only the compiler resource headers the parse
 #          consumed (the producer reports them): host packages that ship different extra headers
 #          (clang22-cross adds arm_*.h) are the same input, and an edit to a consumed one is not.
-#          verify recomputes every hash and row count the manifest lists and refuses an unlisted file;
+#          verify recomputes every hash and row count the manifest lists and refuses an unlisted file,
+#          a coverage.tsv row outside its form (a reached row's REASON is -, an excluded one's is not),
+#          unsorted rows, a side whose rows disagree with its headers_reached or headers_excluded, and a
+#          manifest with a units-mode side (one counting headers_reached) that does not list coverage.tsv,
+#          or one listing it with none;
 #          given --recipe, it also refuses a manifest that names another recipe's SHA-256.
 #          lookup prints what the reference says about CLASS KIND SELECTOR: one floor-sdk, one
 #          floor-runtime and one newer-sdk line. It is a reading aid for reviewers and tests, not the
 #          classifier: it walks declared superclasses only and treats protocol members as declarations.
 #          coverage prints, for the side's SDK tree under SDK_ROOT (the directory its archive name
-#          names, without .tar.xz), one row per unit: UNIT, its .h files, how many of them the side
-#          reached, and the first in byte order it did not (or -), TAB-separated and sorted by UNIT. A
-#          unit is the innermost NAME.framework holding the file, else the file's directory. A reached
-#          header missing from that tree is refused: the tree is not the one parsed.
+#          names, without .tar.xz; SDK_ROOT itself for a fixture side), one row per unit: UNIT, its .h
+#          files, how many of them the side reached, and the first in byte order it did not (or -),
+#          TAB-separated and sorted by UNIT. A unit is the innermost NAME.framework holding the file,
+#          else the file's directory. A reached header missing from that tree is refused: the tree is
+#          not the one parsed. For a side with coverage.tsv rows it reads them, and runs units over the
+#          tree under --recipe FILE (by default the committed recipe), which must be the one the
+#          manifest names. Every row must be what that run gives: a reached row's UNIT the header's
+#          owner, the unit-excluded, excluded and out-of-scope rows exactly units' excluded units and
+#          the recipe's exclusions with their reasons, and every header a parsed unit holds a row; each
+#          difference is refused, named. That a reached header was reached only a rebuild can show.
 #          units prints, for the side's SDK tree at SDK_DIR, one row per public unit, sorted (LC_ALL=C):
 #          UNIT, KIND (framework or dylib), STATUS (parse, or excluded by a unit-exclusion) and DETAIL (its
 #          header list, space-separated, or the reason), TAB-separated. A framework unit is a NAME.framework
@@ -117,7 +138,11 @@
 #          list is Headers/NAME.h (in any case), if present, then the other .h files physically below its
 #          current Headers/, sorted. A dylib unit's default
 #          list is every .h physically in usr/include whose longest matching usr-include-unit prefix maps
-#          to it, sorted. Headers are named resolved; a header-exclusion removes one from a default list.
+#          to it, sorted. Headers are named resolved; a header-exclusion removes one from a default list,
+#          and must name a header a unit holds (an unmapped usr/include header among them), never a
+#          symlink and never a header only an excluded unit holds: every exclusion changes something.
+#          Every regular .h file in the tree is a unit's or under an out-of-scope prefix; one that is
+#          neither, a prefix that matches no .h file and one holding a unit's header are refused.
 #          A symlinked header counts where it resolves, so it must reach a header some unit holds. A
 #          usr/include header no prefix or exclusion names, a prefix that matches nothing, an exclusion
 #          naming nothing in the tree, a unit-headers header that is not the unit's own, a header two units
@@ -126,21 +151,23 @@
 #          (a space or a glob character among them, which a header list cannot carry), are refused, every
 #          refusal listed, and nothing is printed.
 #          --owners FILE also writes, unsorted, HEADER TAB UNIT for every header a unit holds (an
-#          excluded unit's too), UNIT - for a usr/include header no prefix maps.
-#          diff reports what changed between two reference sets (OLD_DIR, NEW_DIR), each file read as a
-#          set, so a reordering alone reports nothing. One line per change, TAB-separated:
+#          excluded unit's too), UNIT - for a usr/include header no prefix maps, and HEADER - PREFIX for
+#          each .h file an out-of-scope prefix matches. --recipe and --owners
+#          come in either order.
+#          diff reports what changed between two reference sets (OLD_DIR, NEW_DIR) in manifest.json and
+#          every file either manifest lists, each file read as a set, so a reordering alone reports
+#          nothing; a file one set lacks reads as empty, so its rows are all ADDED or all REMOVED. One line per change, TAB-separated:
 #          ADDED|REMOVED|CHANGED, FILE, KEY, DETAIL, sorted by FILE then KEY (LC_ALL=C). KEY is the
 #          row's identity, its key columns joined by spaces. floor-sdk.tsv and newer-sdk.tsv: kind, unit,
 #          class, method kind, selector and container. The signature files: record, owner, method kind,
 #          selector and container (its result kind is a column, so a change shows as CHANGED). The
-#          function files: the name. floor-runtime.tsv by row kind: class, image, override and identity
+#          function files: the name. coverage.tsv: side, unit and header. floor-runtime.tsv by row kind: class, image, override and identity
 #          rows, the kind and the name; method rows, the first four columns and the image; behavior rows,
 #          the first four and column 7; check and witness rows, the first four.
 #          A row's other columns are its DETAIL: CHANGED shows each differing one as NAME old -> new (an
 #          availability change among them), ADDED and REMOVED show them all.
 #          Rows sharing a KEY compare as a group: equal groups print nothing, otherwise one CHANGED
-#          line lists the old rows -> the new, joined by ' | ', never saying which one changed. A file
-#          one set lacks reads as empty.
+#          line lists the old rows -> the new, joined by ' | ', never saying which one changed.
 #          The JSON files compare by top-level key (a block's entries named by name or id): manifest.json
 #          reports each changed identity (recipe, SDK pins, clang, runtime) as KEY old -> new, a block
 #          such as reached_headers as one line of counts. A summary line per changed FILE follows, FILE,
@@ -183,10 +210,10 @@ recipe_check() {
       form["absent-target"] = id " [+-] " sel
       form["floor-framework-override"] = "[A-Za-z0-9]+=/" path
       form["floor-parse-target"] = form["newer-parse-target"] = "[a-z0-9_]+-apple-macos[0-9]+(\\.[0-9]+)*"
-      form["unit-exclusion"] = form["header-exclusion"] = "(floor|newer) [^ ]+ [ -~]+"
+      form["unit-exclusion"] = form["header-exclusion"] = form["out-of-scope"] = "(floor|newer) [^ ]+ [ -~]+"
       form["unit-headers"] = "(floor|newer) [^ ]+( [^ ]+)+"
       form["usr-include-unit"] = "(floor|newer) [^ ]+ usr/lib/[^ ]+"
-      last["unit-exclusion"] = last["header-exclusion"] = 3; last["usr-include-unit"] = 4; last["unit-headers"] = 1000000
+      last["unit-exclusion"] = last["header-exclusion"] = last["out-of-scope"] = 3; last["usr-include-unit"] = 4; last["unit-headers"] = 1000000
       n = split("name floor-os floor-build floor-arch floor-sdk-arch newer-sdk-arch absent-target floor-parse-target newer-parse-target", s, " ")
       for (i = 1; i <= n; i++) single[s[i]] = 1
       optional["floor-parse-target"] = optional["newer-parse-target"] = 1
@@ -533,6 +560,13 @@ sdk_units() {
   sh "$0" units --recipe "$RECIPE" --owners "$su_d/owners" "$sf_sdk" "$sf_side" >"$su_d/units" 2>"$su_d/units.log" || su_rc=$?
   cat "$su_d/units.log" >&2
   [ "$su_rc" = 0 ] || fail "cannot list the $sf_side units of $sf_sdk"
+  while IFS="$TAB" read -r su_u su_kind su_status su_detail; do
+    [ "$su_kind" = framework ] || continue
+    if [ -d "$sf_sdk/$su_u/Headers" ]; then physical "$sf_sdk/$su_u/Headers"; else physical "$sf_sdk/$su_u/Versions/Current/Headers"; fi ||
+      fail "the headers of $su_u do not resolve"
+  done <"$su_d/units" >"$su_d/hdirs"
+  if [ -d "$sf_sdk/usr/include" ]; then physical "$sf_sdk/usr/include" >>"$su_d/hdirs" || fail "$sf_sdk/usr/include does not resolve"; fi
+  while IFS= read -r su_h; do find "$su_h" -type f ! -name '*.h'; done <"$su_d/hdirs" | LC_ALL=C sort -u | wc -l | tr -d ' ' >"$sf_work/$sf_side.nonh"
   : >"$su_d/parsed"; : >"$sf_work/$sf_side.log"
   su_n=0
   while IFS="$TAB" read -r su_u su_kind su_status su_detail; do
@@ -593,19 +627,39 @@ merge_units() {  # $1 suffix  $2 key columns  $3 schema line or empty  $4 output
   { [ -z "$3" ] || printf '%s\n' "$3"; LC_ALL=C sort -u "$su_d/$1.merged"; } >"$sf_work/$4"
 }
 
+# spec: scripts/objc-reference-set.sh header -- coverage is a proof: every header a parsed unit holds is reached or
+#       excluded, every reached header has a unit, and every exclusion changes something; else the build is refused.
 sdk_coverage() {
-  LC_ALL=C awk -F '\t' -v OFS='\t' -v side="$sf_side" -v recipe="$RECIPE" -v units="$sf_work/$sf_side.units.d/units" '
-    FILENAME == ARGV[1] { owner[$1] = $2; next }
-    { print (($0 in owner) ? owner[$0] : "-"), $0, "reached" }
+  sc_d="$sf_work/$sf_side.units.d"
+  : >"$sc_d/refusals"
+  LC_ALL=C awk -F '\t' -v OFS='\t' -v side="$sf_side" -v recipe="$RECIPE" -v units="$sc_d/units" -v refs="$sc_d/refusals" '
+    function refuse(m) { print "objc-reference-set: " m > refs }
+    FILENAME == ARGV[1] { if (NF == 2) owner[$1] = $2; next }
+    { reached[$0] = 1 }
     END {
-      while ((getline l < units) > 0) { split(l, f, "\t"); if (f[3] == "excluded") print f[1], "-", "excluded", f[4] }
-      p = "header-exclusion " side " "
+      while ((getline l < units) > 0) { split(l, f, "\t"); status[f[1]] = f[3]; if (f[3] == "excluded") print side, f[1], "-", "unit-excluded", f[4] }
+      p = "header-exclusion " side " "; o = "out-of-scope " side " "
       while ((getline l < recipe) > 0) {
+        if (substr(l, 1, length(o)) == o) {
+          h = substr(l, length(o) + 1); r = h; sub(/ .*/, "", h); print side, "-", h, "out-of-scope", substr(r, length(h) + 2)
+          continue
+        }
         if (substr(l, 1, length(p)) != p) continue
         h = substr(l, length(p) + 1); r = h; sub(/ .*/, "", h); r = substr(r, length(h) + 2)
-        print ((h in owner) ? owner[h] : "-"), h, "excluded", r
+        hex[h] = 1
+        if (h in reached) refuse("the " side " header-exclusion " h " does nothing: a parse reaches it")
+        else print side, owner[h], h, "excluded", r
       }
-    }' "$sf_work/$sf_side.units.d/owners" "$sf_work/$sf_side.reached" | LC_ALL=C sort >"$sf_work/$sf_side.coverage"
+      for (h in reached)
+        if (!(h in owner) || owner[h] == "-") { if (!(h in hex)) refuse("the " side " parse reached " h ", a header no unit holds") }
+        else if (!(h in hex)) print side, owner[h], h, "reached", "-"
+      for (h in owner)
+        if (status[owner[h]] == "parse" && !(h in reached) && !(h in hex)) refuse("the " side " header " h " of " owner[h] " is neither reached nor excluded")
+    }' "$sc_d/owners" "$sf_work/$sf_side.reached" | LC_ALL=C sort >"$sf_work/$sf_side.coverage"
+  if [ -s "$sc_d/refusals" ]; then
+    LC_ALL=C sort -u "$sc_d/refusals" >&2
+    fail "refusing the $sf_side coverage: it does not account for every public header"
+  fi
 }
 
 json_list() {  # lines on stdin -> "a", "b"
@@ -622,7 +676,7 @@ rows() { if [ "$(head -c 1 "$1")" = '#' ]; then echo $(($(wc -l <"$1") - 1)); el
 
 build() {
   prefix= out= runtime= recipe_opt=
-  floor_sdk= newer_sdk= coverage_dir=
+  floor_sdk= newer_sdk=
   tmpl=$(mktemp -d "${TMPDIR:-/tmp}/objc-reference-args.XXXXXX") || fail 'cannot create a temporary'
   trap 'rm -rf "$tmpl"' EXIT
   : >"$tmpl/floor"; : >"$tmpl/newer"
@@ -637,7 +691,6 @@ build() {
       --newer-header) printf '%s\n' "$2" >>"$tmpl/newer" ;;
       --floor-sdk) [ -z "$floor_sdk" ] || usage; floor_sdk=$2 ;;
       --newer-sdk) [ -z "$newer_sdk" ] || usage; newer_sdk=$2 ;;
-      --coverage-dir) [ -z "$coverage_dir" ] || usage; coverage_dir=$2 ;;
       *) usage ;;
     esac
     shift 2
@@ -648,13 +701,10 @@ build() {
   [ -z "$runtime" ] || check_runtime "$runtime"
   work=$(new_dir "$out")
   trap 'rm -rf "$tmpl" "$work"' EXIT
-  [ -z "$coverage_dir" ] || [ -d "$coverage_dir" ] || fail "no coverage directory at $coverage_dir"
   sdk_facts "$FLOOR_SDK_ARCH" floor "$work" "$tmpl/floor" "$floor_sdk"
   sdk_facts "$NEWER_SDK_ARCH" newer "$work" "$tmpl/newer" "$newer_sdk"
-  if [ -n "$coverage_dir" ]; then
-    for side in floor newer; do
-      [ ! -f "$work/$side.coverage" ] || cp "$work/$side.coverage" "$coverage_dir/" || fail "cannot write $coverage_dir/$side.coverage"
-    done
+  if [ -f "$work/floor.coverage" ] || [ -f "$work/newer.coverage" ]; then
+    { printf '# objc-coverage 1\n'; cat "$work"/*.coverage | LC_ALL=C sort; } >"$work/coverage.tsv"
   fi
   # spec: the compiled-reader design's "Argument registers at a C call" -- no SDK header declares the
   #       runtime calls the compiler itself emits (__stack_chk_fail), so they are reviewed by hand in
@@ -676,18 +726,35 @@ build() {
       plain "$archive"; plain "$target"
       printf '  "%s_sdk": {\n' "$side"
       printf '    "archive": "%s",\n    "archive_sha256": "%s",\n    "header_tree_sha256": "%s",\n' "$archive" "$archive_sha" "$tree"
-      printf '    "headers": [%s],\n' "$(json_list <"$work/$side.headers")"
-      if [ -s "$work/$side.reached" ]; then
-        printf '    "reached_headers": [\n'
-        while IFS= read -r v; do plain "$v"; done <"$work/$side.reached"
-        sed 's/.*/      "&"/;$!s/$/,/' "$work/$side.reached"
-        printf '    ],\n'
-      else printf '    "reached_headers": [],\n'
+      if [ -d "$work/$side.units.d" ]; then
+        printf '    "units": %s,\n    "headers_reached": %s,\n    "headers_excluded": %s,\n    "out_of_scope_headers": %s,\n    "non_h_headers": %s,\n' \
+          "$(wc -l <"$work/$side.units.d/units" | tr -d ' ')" \
+          "$(awk -F '\t' '$4 == "reached"' "$work/$side.coverage" | wc -l | tr -d ' ')" \
+          "$(awk -F '\t' '$4 == "excluded"' "$work/$side.coverage" | wc -l | tr -d ' ')" \
+          "$(awk -F '\t' 'NF == 3' "$work/$side.units.d/owners" | wc -l | tr -d ' ')" "$(cat "$work/$side.nonh")"
+      else
+        printf '    "headers": [%s],\n' "$(json_list <"$work/$side.headers")"
+        if [ -s "$work/$side.reached" ]; then
+          printf '    "reached_headers": [\n'
+          while IFS= read -r v; do plain "$v"; done <"$work/$side.reached"
+          sed 's/.*/      "&"/;$!s/$/,/' "$work/$side.reached"
+          printf '    ],\n'
+        else printf '    "reached_headers": [],\n'
+        fi
       fi
       printf '    "parsed_target": "%s",\n    "facts": "%s-sdk.tsv",\n    "signatures": "%s-signatures.tsv"' "$target" "$side" "$side"
       [ "$side" != floor ] || printf ',\n    "functions": "floor-functions.tsv",\n    "builtin_functions": "floor-functions-builtin.tsv"'
       printf '\n  },\n'
     done
+    if [ -d "$work/floor.units.d" ] && [ -d "$work/newer.units.d" ]; then
+      # spec: scripts/objc-reference-set.sh header -- across sides a framework is its bundle name, a dylib its path.
+      LC_ALL=C awk -F '\t' '
+        FNR == 1 { bit = bit ? 2 : 1 }
+        $3 == "parse" { id = $1; if ($2 == "framework") sub(/.*\//, "", id); seen[id] += bit }
+        END { for (i in seen) { n[seen[i]]++; c++ }
+              printf "  \"covered_units\": %d,\n  \"floor_only_units\": %d,\n  \"newer_only_units\": %d,\n  \"both_units\": %d,\n", c, n[1], n[2], n[3] }' \
+        "$work/floor.units.d/units" "$work/newer.units.d/units"
+    fi
     plain "$clang_version"; plain "$package"
     printf '  "extractor": {\n'
     printf '    "producer_sha256": "%s",\n' "$(sha "$ROOT/tools/objc-sdk-inventory.c")"
@@ -744,7 +811,7 @@ build() {
     fi
     printf '  "files": [\n'
     first=1
-    for f in cluster-witnesses.json floor-functions-builtin.tsv floor-functions.tsv floor-runtime.tsv floor-sdk.tsv floor-signatures.tsv newer-sdk.tsv newer-signatures.tsv; do
+    for f in cluster-witnesses.json coverage.tsv floor-functions-builtin.tsv floor-functions.tsv floor-runtime.tsv floor-sdk.tsv floor-signatures.tsv newer-sdk.tsv newer-signatures.tsv; do
       [ -f "$work/$f" ] || continue
       [ "$first" = 1 ] || printf ',\n'
       case "$f" in
@@ -757,7 +824,7 @@ build() {
     printf '\n  ]\n}\n'
   } >"$m"
   rm -f "$work"/*.identity "$work"/*.args "$work"/*.headers "$work"/*.log "$work"/*.resources "$work"/*.reached \
-    "$work"/*.target "$work"/*.coverage
+    "$work"/*.target "$work"/*.coverage "$work"/*.nonh
   rm -rf "$work"/*.units.d
   mv "$m" "$work/manifest.json"
   verify "$work" >/dev/null
@@ -765,6 +832,10 @@ build() {
   trap - EXIT
   rm -rf "$tmpl"
   echo "objc-reference-set: built $out" >&2
+}
+
+manifest_block() {  # $1 reference dir  $2 side: the lines of the side's SDK block
+  awk -v side="$2" '$0 == "  \"" side "_sdk\": {" {b = 1; next} b && $0 ~ /^  }/ {exit} b' "$1/manifest.json"
 }
 
 verify() {
@@ -789,8 +860,34 @@ verify() {
         awk -F '\t' 'NR > 1 && NF != 5 {exit 1}' "$d/$f" || fail "$d/$f is not five-column functions" ;;
       *-sdk.tsv) awk -F '\t' 'NF != 11 {exit 1}' "$d/$f" || fail "$d/$f is not eleven-column facts" ;;
       floor-runtime.tsv) [ "$(head -1 "$d/$f")" = '# objc-runtime 1' ] || fail "$d/$f lacks its schema line" ;;
+      coverage.tsv)
+        [ "$(head -1 "$d/$f")" = '# objc-coverage 1' ] || fail "$d/$f lacks its schema line"
+        awk -F '\t' -v file="$d/$f" 'NR > 1 {
+            ok = NF == 5 && ($1 == "floor" || $1 == "newer") && $2 != ""
+            if ($4 == "reached") ok = ok && $2 != "-" && $3 != "-" && $5 == "-"
+            else if ($4 == "excluded") ok = ok && $3 != "-" && $5 != "-"
+            else if ($4 == "unit-excluded") ok = ok && $2 != "-" && $3 == "-" && $5 != "-"
+            else if ($4 == "out-of-scope") ok = ok && $2 == "-" && $3 != "-" && $5 != "-"
+            else ok = 0
+            if (!ok) { print "objc-reference-set: " file " line " NR " is not a coverage row: " $0 > "/dev/stderr"; exit 1 } }' "$d/$f" || exit 4
+        tail -n +2 "$d/$f" | LC_ALL=C sort -c -u 2>/dev/null || fail "$d/$f: rows are not sorted and unique"
+        for side in floor newer; do
+          for k in reached excluded; do
+            want=$(manifest_block "$d" "$side" | sed -n "s/^    \"headers_$k\": \([0-9]*\),\$/\1/p")
+            got=$(awk -F '\t' -v s="$side" -v k="$k" '$1 == s && $4 == k' "$d/$f" | wc -l | tr -d ' ')
+            [ -n "$want" ] || [ "$got" = 0 ] || fail "$d/$f has $side rows, but the manifest counts no $side headers_$k"
+            [ -z "$want" ] || [ "$got" = "$want" ] || fail "$d/$f has $got $side $k headers, the manifest says $want"
+          done
+        done ;;
     esac
   done || exit 4
+  # spec: scripts/objc-reference-set.sh header -- a side that parsed units (it counts headers_reached) has its coverage.tsv.
+  units_sides=$(for side in floor newer; do manifest_block "$d" "$side" | grep -q '^    "headers_reached": ' && echo "$side"; done | tr '\n' ' ')
+  if printf '%s\n' "$listed" | grep -q '^coverage.tsv '; then
+    [ -n "$units_sides" ] || fail "$d/manifest.json lists coverage.tsv, but no side parsed units"
+  else
+    [ -z "$units_sides" ] || fail "$d/manifest.json does not list coverage.tsv for its units-mode sides: $units_sides"
+  fi
   if [ -f "$d/floor-functions-builtin.tsv" ] && [ -f "$d/floor-functions.tsv" ]; then
     dup=$(awk -F '\t' 'FNR == 1 { f++; next } f == 1 { a[$1] = 1 } f == 2 && ($1 in a) { print $1; exit }' \
       "$d/floor-functions.tsv" "$d/floor-functions-builtin.tsv")
@@ -855,22 +952,65 @@ lookup() {
 }
 
 coverage() {
+  if [ "${1:-}" = --recipe ]; then [ "$#" -ge 2 ] || usage; RECIPE=$2; shift 2; fi
   [ "$#" = 3 ] || usage
   d=$1 root=$2 side=$3
   case "$side" in floor|newer) ;; *) usage ;; esac
   verify "$d" >/dev/null || exit 4
-  block() { awk -v side="$side" '$0 == "  \"" side "_sdk\": {" {b = 1; next} b && $0 ~ /^  }/ {exit} b' "$d/manifest.json"; }
-  archive=$(block | sed -n 's/^    "archive": "\(.*\)\.tar\.xz",$/\1/p')
-  [ -n "$archive" ] || fail "$d/manifest.json names no $side SDK archive"
-  tree="$root/$archive"
+  block() { manifest_block "$d" "$side"; }
+  archive=$(block | sed -n 's/^    "archive": "\(.*\)",$/\1/p')
+  case "$archive" in
+    fixture) tree=$root ;;
+    *.tar.xz) tree="$root/${archive%.tar.xz}" ;;
+    *) fail "$d/manifest.json names no $side SDK archive" ;;
+  esac
   [ -d "$tree" ] || fail "no $side SDK tree at $tree"
   cv=$(mktemp -d "${TMPDIR:-/tmp}/objc-reference-coverage.XXXXXX") || fail 'cannot create a temporary'
   trap 'rm -rf "$cv"' EXIT
-  block | awk '/^    \]/ {exit} r {gsub(/^ *"|",?$/, ""); print} $0 == "    \"reached_headers\": [" {r = 1}' | LC_ALL=C sort >"$cv/reached"
-  block | grep -q '^    "reached_headers": ' || fail "$d/manifest.json lists no $side reached_headers"
   (cd "$tree" && find . -type f -name '*.h') | sed 's|^\./||' | LC_ALL=C sort >"$cv/all"
-  stray=$(LC_ALL=C comm -13 "$cv/all" "$cv/reached" | head -1)
-  [ -z "$stray" ] || fail "reached header $stray is not in $tree"
+  if block | grep -q '^    "headers_reached": '; then
+    # spec: scripts/objc-reference-set.sh header -- coverage.tsv is what a fresh units run under the same recipe gives: each
+#       row's UNIT its owner, its unit-, header- and out-of-scope exclusions exactly, every header a parsed unit holds a row.
+    named=$(sed -n 's/^  "recipe": {"name": "\([^"]*\)", "sha256": "\([0-9a-f]\{64\}\)"},$/\1 \2/p' "$d/manifest.json")
+    [ "${named#* }" = "$(sha "$RECIPE")" ] || fail "$d/manifest.json was built from recipe $named, not $RECIPE ($(sha "$RECIPE"))"
+    awk -F '\t' -v s="$side" '$1 == s' "$d/coverage.tsv" >"$cv/rows"
+    awk -F '\t' '$4 == "reached" {print $3}' "$cv/rows" | LC_ALL=C sort >"$cv/reached"
+    awk -F '\t' '$3 != "-" && $4 != "out-of-scope" {print $3}' "$cv/rows" | LC_ALL=C sort >"$cv/named"
+    stray=$(LC_ALL=C comm -13 "$cv/all" "$cv/named" | head -1)
+    [ -z "$stray" ] || fail "header $stray in coverage.tsv is not in $tree"
+    sh "$0" units --recipe "$RECIPE" --owners "$cv/owners" "$tree" "$side" >"$cv/units" || fail "cannot list the $side units of $tree"
+    LC_ALL=C awk -F '\t' -v side="$side" '
+      function refuse(m) { print "objc-reference-set: " m > "/dev/stderr"; bad = 1 }
+      function rest(l, k) { return substr(l, length(k) + 1) }
+      BEGIN { kinds["header-exclusion " side " "] = "excluded"; kinds["out-of-scope " side " "] = "out-of-scope" }
+      FILENAME == ARGV[1] { status[$1] = $3; if ($3 == "excluded") want[side "\t" $1 "\t-\tunit-excluded\t" $4] = 1; next }
+      FILENAME == ARGV[2] { if (NF == 2) owner[$1] = $2; next }
+      FILENAME == ARGV[3] {
+        for (k in kinds) if (substr($0, 1, length(k)) == k) {
+          h = rest($0, k); r = h; sub(/ .*/, "", h); r = substr(r, length(h) + 2)
+          if (kinds[k] == "excluded") { hex[h] = 1; want[side "\t" owner[h] "\t" h "\texcluded\t" r] = 1 }
+          else want[side "\t-\t" h "\tout-of-scope\t" r] = 1
+        }
+        next
+      }
+      $4 == "reached" {
+        if (!($3 in owner) || owner[$3] == "-" || ($3 in hex)) refuse("the " side " row " $2 " " $3 " reached names a header units would not have reached")
+        else if (owner[$3] != $2) refuse("the " side " row " $2 " " $3 " reached names the wrong unit: units says " owner[$3])
+        got[$3] = 1; named[$2] = 1; next
+      }
+      { if (!($0 in want)) refuse("the " side " row " $2 " " $3 " " $4 " is not what units and the recipe give"); seen[$0] = 1; if ($4 == "excluded") { got[$3] = 1; named[$2] = 1 } }
+      END {
+        for (w in want) if (!(w in seen)) { split(w, f, "\t"); refuse("the " side " row " f[2] " " f[3] " " f[4] " is missing from coverage.tsv") }
+        for (u in status) if (status[u] == "parse" && !(u in named)) refuse("the " side " unit " u " is not in coverage.tsv")
+        for (h in owner) if (status[owner[h]] == "parse" && !(h in got)) refuse("the " side " header " h " is not in coverage.tsv")
+        exit bad
+      }' "$cv/units" "$cv/owners" "$RECIPE" "$cv/rows" || fail "coverage.tsv does not account for the $side SDK tree at $tree"
+  else
+    block | awk '/^    \]/ {exit} r {gsub(/^ *"|",?$/, ""); print} $0 == "    \"reached_headers\": [" {r = 1}' | LC_ALL=C sort >"$cv/reached"
+    block | grep -q '^    "reached_headers": ' || fail "$d/manifest.json lists no $side reached_headers"
+    stray=$(LC_ALL=C comm -13 "$cv/all" "$cv/reached" | head -1)
+    [ -z "$stray" ] || fail "reached header $stray is not in $tree"
+  fi
   LC_ALL=C awk -F '\t' -v reached="$cv/reached" '
     function unit(p) { if (match(p, /.*\.framework\//)) return substr(p, 1, RLENGTH - 1); if (sub(/\/[^\/]*$/, "", p)) return p; return "." }
     BEGIN { while ((getline line < reached) > 0) r[line] = 1 }
@@ -893,9 +1033,15 @@ physical() {
 }
 
 units() {
-  owners=
-  if [ "${1:-}" = --recipe ]; then [ "$#" -ge 2 ] || usage; RECIPE=$2; shift 2; fi
-  if [ "${1:-}" = --owners ]; then [ "$#" -ge 2 ] || usage; owners=$2; shift 2; fi
+  owners= u_recipe=
+  while [ "$#" -gt 2 ]; do
+    case "$1" in
+      --recipe) [ -z "$u_recipe" ] || usage; u_recipe=1 RECIPE=$2 ;;
+      --owners) [ -z "$owners" ] || usage; owners=$2 ;;
+      *) usage ;;
+    esac
+    shift 2
+  done
   [ "$#" = 2 ] || usage
   side=$2
   case "$side" in floor|newer) ;; *) usage ;; esac
@@ -936,6 +1082,7 @@ units() {
     done <"$uw/level"
     mv "$uw/next" "$uw/level"
   done
+  find "$sdk" -type f -name '*.h' | rel all >>"$uw/facts"
   if [ -d "$sdk/usr/include" ]; then
     ui=$(physical "$sdk/usr/include") || fail "$sdk/usr/include does not resolve"
     find "$ui" -type f -name '*.h' | rel inc >>"$uw/facts"
@@ -970,6 +1117,7 @@ units() {
       else if (f[1] == "fwdir") dirof[f[3]] = f[2]
       else if (f[1] == "alias") { al[++na] = f[2]; at[na] = f[3] }
       else if (f[1] == "bad") refuse(f[2])
+      else if (f[1] == "all") all[++nall] = f[2]
       next
     }
     /^#/ || /^$/ || $2 != side { next }
@@ -977,6 +1125,7 @@ units() {
     $1 == "header-exclusion" { hex[$3] = fixed(3) }
     $1 == "unit-headers" { uh[$3] = fixed(3) }
     $1 == "usr-include-unit" { pfx[$3] = $4 }
+    $1 == "out-of-scope" { oos[$3] = 1 }
     END {
       for (i = 1; i <= ninc; i++) { hold(inc[i], "usr/include"); carried(inc[i]) }
       for (u in nown) if (!(u in uex)) for (j = 1; j <= nown[u]; j++) { hold(own[u, j], u); carried(own[u, j]) }
@@ -988,8 +1137,8 @@ units() {
         bundle[b] = u
       }
       for (i = 1; i <= nl; i++) {
-        named[lk[i]] = named[lt[i]] = 1
-        if (!(lt[i] in owner) && !(lt[i] in hex) && !(lk[i] in hex)) refuse("symlink " lk[i] " reaches " lt[i] ", a header no unit holds")
+        if (!(lk[i] in linkto)) linkto[lk[i]] = lt[i]
+        if (!(lt[i] in owner)) refuse("symlink " lk[i] " reaches " lt[i] ", a header no unit holds")
       }
       for (i = 1; i <= ninc; i++) {
         h = inc[i]; best = ""
@@ -1023,12 +1172,26 @@ units() {
         list[u] = uh[u]
       }
       for (u in uex) if (!(u in kind)) refuse("unit-exclusion " side " " u " names no unit of this SDK")
-      for (h in hex) if (!(h in owner) && !(h in named)) refuse("header-exclusion " side " " h " names no header of this SDK")
+      for (h in hex)
+        if (h in linkto) refuse("header-exclusion " side " " h " names a symlink to " linkto[h] ", not a header")
+        else if (!(h in owner)) refuse("header-exclusion " side " " h " names no header a unit holds")
+        else if (owner[h] in uex) refuse("header-exclusion " side " " h " names a header of the excluded unit " owner[h])
+      for (i = 1; i <= nall; i++) {
+        h = all[i]; best = ""
+        for (p in oos) if ((h == p || substr(h, 1, length(p) + 1) == p "/") && length(p) > length(best)) best = p
+        if (h in owner) { if (best != "") { refuse("out-of-scope " side " " best " holds " h ", a header of " owner[h]); over[best] = 1 } }
+        else if (best == "") refuse("header " h " is in no unit and under no out-of-scope prefix")
+        else { ohits[best]++; oosof[h] = best }
+      }
+      for (p in oos) if (!ohits[p] && !(p in over)) refuse("out-of-scope " side " " p " matches no header")
       for (u in kind)
         if (u in uex) print u "\t" kind[u] "\texcluded\t" uex[u] > rows
         else if (list[u] == "") refuse("unit " u " has no header to parse")
         else print u "\t" kind[u] "\tparse\t" list[u] > rows
-      if (owners != "") for (h in owner) print h "\t" (owner[h] == "usr/include" ? "-" : owner[h]) > owners
+      if (owners != "") {
+        for (h in owner) print h "\t" (owner[h] == "usr/include" ? "-" : owner[h]) > owners
+        for (h in oosof) print h "\t-\t" oosof[h] > owners
+      }
     }' "$uw/facts" "$RECIPE"
   awk -F '\t' '$1 == "none" { print "objc-reference-set: no headers: " $2 }' "$uw/facts" >&2
   if [ -s "$uw/refusals" ]; then
@@ -1046,9 +1209,13 @@ diff_sets() {
   dw=$(mktemp -d "${TMPDIR:-/tmp}/objc-reference-diff.XXXXXX") || fail 'cannot create a temporary'
   trap 'rm -rf "$dw"' EXIT
   : >"$dw/changes"; : >"$dw/summary"
-  for f in cluster-witnesses.json floor-functions-builtin.tsv floor-functions.tsv floor-runtime.tsv floor-sdk.tsv floor-signatures.tsv manifest.json newer-sdk.tsv newer-signatures.tsv; do
-    [ -f "$1/$f" ] || [ -f "$2/$f" ] || continue
+  for side in "$1" "$2"; do
+    echo manifest.json
+    [ ! -f "$side/manifest.json" ] || sed -n 's/^    {"name": "\([^"]*\)", .*/\1/p' "$side/manifest.json"
+  done | LC_ALL=C sort -u >"$dw/files"
+  while IFS= read -r f; do
     case "$f" in
+      .*|*/*|*[!A-Za-z0-9._-]*) fail "a manifest lists $f, which is no reference file" ;;
       *.tsv)
         for side in 1 2; do : >"$dw/s$side"; done
         [ ! -f "$1/$f" ] || LC_ALL=C sort -u "$1/$f" >"$dw/s1"
@@ -1058,6 +1225,7 @@ diff_sets() {
             if (file ~ /-sdk\.tsv$/) return "1 2 3 4 5 11"
             if (file ~ /-signatures\.tsv$/) return "1 2 3 4 8"
             if (file ~ /^floor-functions/) return "1"
+            if (file == "coverage.tsv") return "1 2 3"
             if (kind == "method") return "1 2 3 4 6"
             if (kind == "behavior") return "1 2 3 4 7"
             if (kind == "class" || kind == "image" || kind == "override" || kind == "identity") return "1 2"
@@ -1066,6 +1234,7 @@ diff_sets() {
           function iskey(sp, i) { return index(" " sp " ", " " i " ") > 0 }
           function colname(i) {
             if (file ~ /-sdk\.tsv$/) { split("kind unit class method-kind name encoding introduced deprecated unavailable source container", nm, " "); return nm[i] }
+            if (file == "coverage.tsv") { split("side unit header status reason", nm, " "); return nm[i] }
             return "col" i
           }
           function keyof(row,   f, nf, sp, nk, c, i, k) {
@@ -1134,8 +1303,9 @@ diff_sets() {
             if (add + rem + chg > 0) print file, "+" add + 0, "-" rem + 0, "~" chg + 0 >> summary
           }' "$dw/s1" "$dw/s2"
         ;;
+      *) fail "a manifest lists $f, which diff cannot compare" ;;
     esac
-  done
+  done <"$dw/files"
   LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3 -k1,1 "$dw/changes"
   LC_ALL=C sort "$dw/summary"
   rm -rf "$dw"; trap - EXIT

@@ -58,7 +58,8 @@ usr-include-unit floor usr/include/top.h usr/lib/libSystem.B.dylib
 usr-include-unit floor usr/include/edit usr/lib/libedit.3.dylib
 usr-include-unit newer usr/include/absent usr/lib/libabsent.dylib
 floor-parse-target x86_64-apple-macos10.9
-newer-parse-target arm64-apple-macos11.0'
+newer-parse-target arm64-apple-macos11.0
+out-of-scope floor System/Library/Frameworks/Umb.framework/Versions/1.0 a non-current version'
 UH="System/Library/Frameworks/Umb.framework/Versions/A/Headers"
 IH="System/Library/Frameworks/Umb.framework/Versions/A/Frameworks/Inner.framework/Versions/A/Headers"
 BH="System/Library/Frameworks/Bare.framework/Versions/A/Headers"
@@ -170,6 +171,29 @@ unit-exclusion floor System/Library/Frameworks/NoHeaders.framework none
 header-exclusion floor $UH/none.h r"
 unrefused 'what is not in the SDK' 'unit-exclusion floor System/Library/Frameworks/NoHeaders.framework names no unit' \
   "header-exclusion floor $UH/none.h names no header"
+# spec: scripts/objc-reference-set.sh header -- every .h file in the tree is a unit's or under an out-of-scope prefix; a
+#       prefix that matches nothing, or that holds a unit's header, is refused.
+units "$(printf '%s\n' "$MAPS" | grep -v '^out-of-scope ')
+out-of-scope floor System/Nowhere r
+out-of-scope floor System/Library/Frameworks/Bare.framework r"
+unrefused 'what the out-of-scope prefixes leave or overlap' \
+  'header System/Library/Frameworks/Umb.framework/Versions/1.0/Headers/old.h is in no unit and under no out-of-scope prefix' \
+  'out-of-scope floor System/Nowhere matches no header' \
+  "out-of-scope floor System/Library/Frameworks/Bare.framework holds $BH/y.h, a header of System/Library/Frameworks/Bare.framework"
+# spec: scripts/objc-reference-set.sh header -- every exclusion changes something: one naming a symlink, or a header
+#       of an excluded unit, is refused, naming what it reaches.
+units "$MAPS
+unit-exclusion floor System/Library/Frameworks/Bare.framework r
+header-exclusion floor $BH/y.h r
+header-exclusion floor usr/include/readline/e.h r"
+unrefused 'exclusions that do nothing' \
+  "header-exclusion floor $BH/y.h names a header of the excluded unit System/Library/Frameworks/Bare.framework" \
+  'header-exclusion floor usr/include/readline/e.h names a symlink to usr/include/edit/e.h, not a header'
+# spec: scripts/objc-reference-set.sh header -- units takes --recipe and --owners in either order.
+{ cat "$PLAIN"; printf '%s\n' "$MAPS"; } >"$T/units.recipe"
+rc=0; sh "$REFSET" units --owners "$T/owners" --recipe "$T/units.recipe" "$U" floor >"$T/out" 2>"$T/err" || rc=$?
+[ "$rc" = 0 ] && grep -Fx "$(printf '%s\tusr/lib/libedit.3.dylib' usr/include/edit/e.h)" "$T/owners" >/dev/null ||
+  fail "units with --owners before --recipe exits $rc"
 
 # spec: tools/objc-runtime-inventory.m header -- the capture tool, over fixture classes loaded into it.
 sh "$REFSET" capture-tool --output "$T/capture" 2>"$T/err" || fail 'capture tool did not build'
@@ -572,8 +596,8 @@ printf 'System/Library/Frameworks/Full.framework\t2\t0\tSystem/Library/Framework
 rc=0; sh "$REFSET" coverage "$T/reach" "$T/sdks" floor >"$T/out" 2>"$T/err" || rc=$?
 [ "$rc" = 4 ] && grep -F 'usr/include/Availability.h is not in' "$T/err" >/dev/null || fail "coverage over the wrong SDK tree exits $rc"
 # spec: scripts/objc-reference-set.sh header -- units mode: without a header list, each unit units lists parses on
-#       its own, in units order, and the sides' facts are the units' merged; SIDE.coverage attributes every SDK
-#       header a parse reached to the unit holding it (- for none) and lists each exclusion with its reason.
+#       its own, in units order, and the sides' facts are the units' merged; coverage.tsv attributes every SDK
+#       header a parse reached to the unit holding it and lists each exclusion with its reason.
 FS="$T/fx-sdk"; FF="$FS/System/Library/Frameworks"
 for f in Shared A B Bad Ex; do mkdir -p "$FF/$f.framework/Headers"; done
 mkdir -p "$FF/NoHdr.framework/Resources" "$FS/usr/include" "$FS/System/Library/Loose" "$FS/Library" "$T/outside"
@@ -584,8 +608,10 @@ printf 'typedef int FxLoose;\n' >"$FS/System/Library/Loose/loose.h"
 printf '%s\n' '__attribute__((objc_root_class))' '@interface SharedThing' '#ifdef FX_ALT' '- (long)m;' '#else' '- (int)m;' '#endif' \
   '#ifdef FX_SIG' '#define FX_MADE instancetype' '#else' '#define FX_MADE id' '#endif' '- (FX_MADE)make;' '- (void)twice;' \
   '- (void)twice __attribute__((availability(macos,introduced=10.8)));' '@end' >"$FF/Shared.framework/Headers/Shared.h"
+printf 'typedef int FxExtra;\n' >"$FF/A.framework/Headers/extra.h"
+: >"$FF/A.framework/Headers/A.modulemap"; : >"$FS/usr/include/fxcpp"
 printf '#import <Shared/Shared.h>\n#include <fxlib.h>\n@interface AThing : SharedThing\n@end\n#if __arm64__\n@interface ArmOnly : SharedThing\n@end\n#endif\n' >"$FF/A.framework/Headers/A.h"
-fxb() { printf '%s#import <Shared/Shared.h>\n#include <fxdup.h>\n#include "%s/System/Library/Loose/loose.h"\n%s@interface BThing : SharedThing\n@end\n' "${1:-}" "$FS" "${2:-}" >"$FF/B.framework/Headers/B.h"; }
+fxb() { printf '%s#import <Shared/Shared.h>\n#include <fxdup.h>\n%s@interface BThing : SharedThing\n@end\n' "${1:-}" "${2:-}" >"$FF/B.framework/Headers/B.h"; }
 fxb
 : >"$FF/Bad.framework/Headers/Bad.h"
 printf '#error fixture header is broken\n' >"$FF/Bad.framework/Headers/broken.h"
@@ -598,15 +624,16 @@ for s in floor newer; do
   printf 'unit-exclusion %s System/Library/Frameworks/Ex.framework a fixture unit left out\n' "$s"
 done >>"$T/units-base.recipe"
 printf 'newer-parse-target arm64-apple-macos11.0\n' >>"$T/units-base.recipe"
+cp "$T/units-base.recipe" "$T/no-scope.recipe"
+for s in floor newer; do printf 'out-of-scope %s System/Library/Loose loose fixture headers\n' "$s"; done >>"$T/units-base.recipe"
 EXCL='a fixture that cannot parse'
 ubuild() {  # $1 output, then recipe lines
   uout=$1; shift
   { cat "$T/units-base.recipe"; for l in "$@"; do printf '%s\n' "$l"; done; } >"$T/units-build.recipe"
-  rm -rf "$T/cov-out"; mkdir "$T/cov-out"
-  build --output "$uout" --recipe "$T/units-build.recipe" --floor-sdk "$FS" --newer-sdk "$FS" --coverage-dir "$T/cov-out"
+  build --output "$uout" --recipe "$T/units-build.recipe" --floor-sdk "$FS" --newer-sdk "${NEWER_FS:-$FS}"
 }
-xbuild() { ubuild "$1" "header-exclusion floor System/Library/Frameworks/Bad.framework/Headers/broken.h $EXCL" \
-  "header-exclusion newer System/Library/Frameworks/Bad.framework/Headers/broken.h $EXCL"; }
+xbuild() { xout=$1; shift; ubuild "$xout" "header-exclusion floor System/Library/Frameworks/Bad.framework/Headers/broken.h $EXCL" \
+  "header-exclusion newer ${NEWER_BAD:-System/Library/Frameworks/Bad.framework}/Headers/broken.h $EXCL" "$@"; }
 FW=System/Library/Frameworks
 # spec: scripts/objc-reference-set.sh header -- units names each framework with no headers on stderr, and build passes it on.
 noted() { grep -Fx "objc-reference-set: no headers: $FW/NoHdr.framework" "$T/err" >/dev/null || fail "the $1 build does not name the framework with no headers"; }
@@ -615,19 +642,37 @@ ubuild "$T/u1"
 grep -F "the floor unit $FW/Bad.framework does not parse: error-level parser diagnostic in $FW/Bad.framework/Headers/broken.h: fixture header is broken" "$T/err" >/dev/null ||
   fail 'the parse failure does not name its unit, header and diagnostic'
 noted failed
+build --output "$T/u1" --recipe "$T/no-scope.recipe" --floor-sdk "$FS" --newer-sdk "$FS"
+[ "$rc" = 4 ] && [ ! -e "$T/u1" ] && grep -F 'header System/Library/Loose/loose.h is in no unit and under no out-of-scope prefix' "$T/err" >/dev/null ||
+  fail "a build over a header no unit or prefix covers exits $rc"
 xbuild "$T/u1"
 [ "$rc" = 0 ] || fail "a units-mode build exits $rc"
 noted successful
 sh "$REFSET" verify "$T/u1" >"$T/out" 2>"$T/err" || fail 'a units-mode build does not verify'
-printf '%s\n' "-	System/Library/Loose/loose.h	reached" \
-  "$FW/A.framework	$FW/A.framework/Headers/A.h	reached" "$FW/B.framework	$FW/B.framework/Headers/B.h	reached" \
-  "$FW/Bad.framework	$FW/Bad.framework/Headers/Bad.h	reached" "$FW/Bad.framework	$FW/Bad.framework/Headers/broken.h	excluded	$EXCL" \
-  "$FW/Ex.framework	-	excluded	a fixture unit left out" "$FW/Shared.framework	$FW/Shared.framework/Headers/Shared.h	reached" \
-  "usr/lib/libfx.dylib	usr/include/fxdup.h	reached" "usr/lib/libfx.dylib	usr/include/fxlib.h	reached" >"$T/want"
+# spec: scripts/objc-reference-set.sh header -- coverage.tsv: SIDE, UNIT, HEADER, STATUS, REASON for every header a
+#       parse reached, every header-exclusion and every unit-exclusion, sorted under its schema line.
 for s in floor newer; do
-  cmp -s "$T/cov-out/$s.coverage" "$T/want" || fail "the $s coverage is: $(tr '\t' '|' <"$T/cov-out/$s.coverage" | tr '\n' ' ')"
-  [ "$(reached "$T/u1/manifest.json" "$s")" = "$(awk -F '\t' '$3 == "reached" {print $2}' "$T/want" | LC_ALL=C sort)" ] ||
-    fail "the $s side's reached headers are $(reached "$T/u1/manifest.json" "$s" | tr '\n' ' ')"
+  printf '%s\n' "$FW/A.framework	$FW/A.framework/Headers/A.h	reached	-" "$FW/A.framework	$FW/A.framework/Headers/extra.h	reached	-" \
+    "$FW/B.framework	$FW/B.framework/Headers/B.h	reached	-" "$FW/Bad.framework	$FW/Bad.framework/Headers/Bad.h	reached	-" \
+    "$FW/Bad.framework	$FW/Bad.framework/Headers/broken.h	excluded	$EXCL" "$FW/Ex.framework	-	unit-excluded	a fixture unit left out" \
+    "$FW/Shared.framework	$FW/Shared.framework/Headers/Shared.h	reached	-" \
+    "usr/lib/libfx.dylib	usr/include/fxdup.h	reached	-" "usr/lib/libfx.dylib	usr/include/fxlib.h	reached	-" \
+    "-	System/Library/Loose	out-of-scope	loose fixture headers" | sed "s/^/$s	/"
+done | LC_ALL=C sort >"$T/want.body"
+{ printf '# objc-coverage 1\n'; cat "$T/want.body"; } >"$T/want"
+cmp -s "$T/u1/coverage.tsv" "$T/want" || fail "the coverage is: $(diff "$T/want" "$T/u1/coverage.tsv" | tr '\t' '|' | head -6)"
+# spec: scripts/objc-reference-set.sh header -- a units-mode side's manifest counts its units, reached and excluded
+#       headers and non-.h headers in place of reached_headers; the covered set is counted across sides.
+! grep -F reached_headers "$T/u1/manifest.json" >/dev/null || fail 'a units-mode manifest lists reached_headers'
+! grep -F '"headers": ' "$T/u1/manifest.json" >/dev/null || fail 'a units-mode manifest lists its headers'
+for kv in units:6 headers_reached:7 headers_excluded:1 out_of_scope_headers:1 non_h_headers:2; do
+  [ "$(grep -cFx "    \"${kv%%:*}\": ${kv#*:}," "$T/u1/manifest.json")" = 2 ] || fail "the sides do not both record ${kv%%:*} ${kv#*:}"
+done
+for kv in covered_units:5 floor_only_units:0 newer_only_units:0 both_units:5; do
+  grep -Fx "  \"${kv%%:*}\": ${kv#*:}," "$T/u1/manifest.json" >/dev/null || fail "the manifest does not record ${kv%%:*} ${kv#*:}"
+done
+grep -F '{"name": "coverage.tsv", ' "$T/u1/manifest.json" >/dev/null || fail 'the manifest does not list coverage.tsv'
+for s in floor newer; do
   [ "$(grep -c "$(printf '^method\tShared\tSharedThing\t-\tm\t')" "$T/u1/$s-sdk.tsv")" = 1 ] ||
     fail "the shared header's method is not in the $s facts once: $(grep -c SharedThing "$T/u1/$s-sdk.tsv")"
   [ "$(grep -c "$(printf '^method\tSharedThing\t-\tm\t')" "$T/u1/$s-signatures.tsv")" = 1 ] || fail "the shared header's signature is not in the $s signatures once"
@@ -647,6 +692,112 @@ grep -F "$(printf 'class\tA\tArmOnly\t')" "$T/u1/newer-sdk.tsv" >/dev/null || fa
 ! grep -F 'ArmOnly' "$T/u1/floor-sdk.tsv" >/dev/null || fail 'the floor side was not parsed for x86_64'
 [ "$(sed -n 's/^    "parsed_target": "\(.*\)",$/\1/p' "$T/u1/manifest.json" | tr '\n' ' ')" = 'x86_64-apple-macos10.9 arm64-apple-macos11.0 ' ] ||
   fail "the manifest's parsed targets are $(grep parsed_target "$T/u1/manifest.json" | tr '\n' ' ')"
+TAB=$(printf '\t')
+# spec: scripts/objc-reference-set.sh header -- verify holds coverage.tsv to its row shape (a reached row's REASON is -)
+#       and to each side's counts in the manifest.
+covtamper() {  # $1 sed over coverage.tsv, $2 the floor headers_reached to record (the build's by default)
+  rm -rf "$T/ut"; cp -R "$T/u1" "$T/ut"
+  { head -1 "$T/u1/coverage.tsv"; tail -n +2 "$T/u1/coverage.tsv" | sed "$1" | LC_ALL=C sort; } >"$T/ut/coverage.tsv"
+  cmp -s "$T/u1/coverage.tsv" "$T/ut/coverage.tsv" && fail "coverage mutation '$1' changed nothing"
+  sed "s/$(shasum -a 256 "$T/u1/coverage.tsv" | cut -c1-64)/$(shasum -a 256 "$T/ut/coverage.tsv" | cut -c1-64)/" "$T/u1/manifest.json" |
+    awk -v n="${2:-}" -v rows="$(($(wc -l <"$T/ut/coverage.tsv") - 1))" '
+      /"name": "coverage.tsv"/ { sub(/"rows": [0-9]*/, "\"rows\": " rows) }
+      n != "" && !done && /^    "headers_reached": / { print "    \"headers_reached\": " n ","; done = 1; next } { print }' >"$T/ut/manifest.json"
+  rc=0; sh "$REFSET" verify "$T/ut" >"$T/out" 2>"$T/err" || rc=$?
+}
+covtamper "s|^\\(floor${TAB}.*/extra.h${TAB}reached${TAB}\\)-\$|\\1x|"
+[ "$rc" = 4 ] && grep -F "line 4 is not a coverage row: floor${TAB}$FW/A.framework${TAB}$FW/A.framework/Headers/extra.h${TAB}reached${TAB}x" "$T/err" >/dev/null ||
+  fail "a reached row with a reason verified ($rc)"
+covtamper "s|^\\(floor${TAB}.*/extra.h${TAB}\\)reached${TAB}-\$|\\1excluded${TAB}moved|"
+[ "$rc" = 4 ] && grep -F 'coverage.tsv has 6 floor reached headers, the manifest says 7' "$T/err" >/dev/null ||
+  fail "a coverage.tsv disagreeing with the manifest's counts verified ($rc)"
+# spec: scripts/objc-reference-set.sh header, diff -- coverage.tsv rows are keyed by side, unit and header; a file
+#       only one manifest lists reads as all ADDED (or all REMOVED).
+rm -rf "$T/d1" "$T/d2"; cp -R "$T/u1" "$T/d1"; cp -R "$T/u1" "$T/d2"
+sed "s|^\\(floor${TAB}.*/extra.h${TAB}\\)reached${TAB}-\$|\\1excluded${TAB}moved|" "$T/u1/coverage.tsv" >"$T/d2/coverage.tsv"
+printf '%s\n' "CHANGED${TAB}coverage.tsv${TAB}floor $FW/A.framework $FW/A.framework/Headers/extra.h${TAB}status reached -> excluded; reason - -> moved" \
+  "coverage.tsv${TAB}+0${TAB}-0${TAB}~1" >"$T/diff.want"
+sh "$REFSET" diff "$T/d1" "$T/d2" >"$T/diff.out" 2>"$T/err" || fail 'diff of two units-mode maps failed'
+cmp -s "$T/diff.want" "$T/diff.out" || fail "diff of maps differing in coverage.tsv: $(tr '\t' '|' <"$T/diff.out" | head -4)"
+rm "$T/d1/coverage.tsv"; grep -v '"name": "coverage.tsv"' "$T/u1/manifest.json" >"$T/d1/manifest.json"
+sh "$REFSET" diff "$T/d1" "$T/u1" >"$T/diff.out" 2>"$T/err" || fail 'diff against a map with a new file failed'
+[ "$(grep -c "^ADDED${TAB}coverage.tsv${TAB}" "$T/diff.out")" = 21 ] && grep -Fx "coverage.tsv${TAB}+21${TAB}-0${TAB}~0" "$T/diff.out" >/dev/null &&
+  grep "^ADDED${TAB}manifest.json${TAB}files coverage.tsv${TAB}" "$T/diff.out" >/dev/null || fail "a newly listed file is not all ADDED: $(tr '\t' '|' <"$T/diff.out" | tail -3)"
+# spec: scripts/objc-reference-set.sh header -- coverage over a units-mode map reads coverage.tsv; a header the SDK tree's
+#       units hold that coverage.tsv lacks, or a unit it lacks, is refused by name; so is another recipe.
+rc=0; sh "$REFSET" coverage --recipe "$T/units-build.recipe" "$T/u1" "$FS" floor >"$T/out" 2>"$T/err" || rc=$?
+printf '%s\t%s\t%s\t%s\n' "$FW/A.framework" 2 2 - "$FW/B.framework" 1 1 - "$FW/Bad.framework" 2 1 "$FW/Bad.framework/Headers/broken.h" \
+  "$FW/Ex.framework" 1 0 "$FW/Ex.framework/Headers/Ex.h" "$FW/Shared.framework" 1 1 - System/Library/Loose 1 0 System/Library/Loose/loose.h \
+  usr/include 2 2 - >"$T/want"
+[ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" || fail "coverage of a units-mode map exits $rc and printed: $(tr '\t' '|' <"$T/out" | tr '\n' ' ')"
+: >"$FF/A.framework/Headers/late.h"; mkdir -p "$FF/Late.framework/Headers"; : >"$FF/Late.framework/Headers/Late.h"
+rc=0; sh "$REFSET" coverage --recipe "$T/units-build.recipe" "$T/u1" "$FS" floor >"$T/out" 2>"$T/err" || rc=$?
+rm -rf "$FF/Late.framework" "$FF/A.framework/Headers/late.h"
+[ "$rc" = 4 ] && grep -F "the floor header $FW/A.framework/Headers/late.h is not in coverage.tsv" "$T/err" >/dev/null &&
+  grep -F "the floor unit $FW/Late.framework is not in coverage.tsv" "$T/err" >/dev/null || fail "coverage over a grown tree exits $rc"
+rc=0; sh "$REFSET" coverage --recipe "$PLAIN" "$T/u1" "$FS" floor >"$T/out" 2>"$T/err" || rc=$?
+[ "$rc" = 4 ] && grep -F "was built from recipe mavericks-10.9 $(shasum -a 256 "$T/units-build.recipe" | cut -c1-64), not $PLAIN" "$T/err" >/dev/null ||
+  fail "coverage under another recipe exits $rc"
+# spec: scripts/objc-reference-set.sh header -- verify refuses a units-mode map without its coverage.tsv.
+rc=0; sh "$REFSET" verify "$T/d1" >"$T/out" 2>"$T/err" || rc=$?
+[ "$rc" = 4 ] && grep -F 'does not list coverage.tsv for its units-mode sides: floor newer' "$T/err" >/dev/null || fail "a units-mode map without coverage.tsv verified ($rc)"
+# spec: scripts/objc-reference-set.sh header -- coverage holds every row to a fresh units run: a header no unit or prefix
+#       covers, a unit-excluded row units does not give, and a header under another unit are refused by name.
+mkdir -p "$FS/System/Library/Stray"; : >"$FS/System/Library/Stray/s.h"
+rc=0; sh "$REFSET" coverage --recipe "$T/units-build.recipe" "$T/u1" "$FS" floor >"$T/out" 2>"$T/err" || rc=$?
+rm -rf "$FS/System/Library/Stray"
+[ "$rc" = 4 ] && grep -F 'header System/Library/Stray/s.h is in no unit and under no out-of-scope prefix' "$T/err" >/dev/null || fail "coverage over a tree with a stray header exits $rc"
+covtamper "s|^floor${TAB}$FW/B.framework${TAB}$FW/B.framework/Headers/B.h${TAB}reached${TAB}-\$|floor${TAB}$FW/B.framework${TAB}-${TAB}unit-excluded${TAB}not really|" 6
+[ "$rc" = 0 ] || fail "the fake unit-excluded row does not verify ($rc)"
+rc=0; sh "$REFSET" coverage --recipe "$T/units-build.recipe" "$T/ut" "$FS" floor >"$T/out" 2>"$T/err" || rc=$?
+[ "$rc" = 4 ] && grep -F "the floor row $FW/B.framework - unit-excluded is not what units and the recipe give" "$T/err" >/dev/null &&
+  grep -F "the floor header $FW/B.framework/Headers/B.h is not in coverage.tsv" "$T/err" >/dev/null || fail "coverage accepted a unit-excluded row units does not give ($rc)"
+covtamper "s|^floor${TAB}$FW/B.framework${TAB}\($FW/B.framework/Headers/B.h\)|floor${TAB}$FW/A.framework${TAB}\1|"
+[ "$rc" = 0 ] || fail "the misattributed row does not verify ($rc)"
+rc=0; sh "$REFSET" coverage --recipe "$T/units-build.recipe" "$T/ut" "$FS" floor >"$T/out" 2>"$T/err" || rc=$?
+[ "$rc" = 4 ] && grep -F "the floor row $FW/A.framework $FW/B.framework/Headers/B.h reached names the wrong unit: units says $FW/B.framework" "$T/err" >/dev/null ||
+  fail "coverage accepted a header under another unit ($rc)"
+covtamper "\\|^floor${TAB}$FW/Ex.framework${TAB}-${TAB}unit-excluded|d"
+rc=0; sh "$REFSET" coverage --recipe "$T/units-build.recipe" "$T/ut" "$FS" floor >"$T/out" 2>"$T/err" || rc=$?
+[ "$rc" = 4 ] && grep -F "the floor row $FW/Ex.framework - unit-excluded is missing from coverage.tsv" "$T/err" >/dev/null ||
+  fail "coverage accepted a coverage.tsv without its unit-excluded row ($rc)"
+covtamper "\$a\\
+floor${TAB}$FW/A.framework${TAB}System/Library/Loose/loose.h${TAB}reached${TAB}-
+" 8
+rc=0; sh "$REFSET" coverage --recipe "$T/units-build.recipe" "$T/ut" "$FS" floor >"$T/out" 2>"$T/err" || rc=$?
+[ "$rc" = 4 ] && grep -F "the floor row $FW/A.framework System/Library/Loose/loose.h reached names a header units would not have reached" "$T/err" >/dev/null ||
+  fail "coverage accepted a reached row for a header no unit holds ($rc)"
+# spec: scripts/objc-reference-set.sh header -- coverage is a proof: a reached header no unit holds, a held header neither
+#       reached nor excluded, and an exclusion of a header a parse reaches are each refused by name.
+fxb '' "#include \"$FS/System/Library/Loose/loose.h\"
+"
+xbuild "$T/u5"
+fxb
+[ "$rc" = 4 ] && [ ! -e "$T/u5" ] && grep -F 'the floor parse reached System/Library/Loose/loose.h, a header no unit holds' "$T/err" >/dev/null ||
+  fail "a build reaching a header no unit holds exits $rc"
+xbuild "$T/u5" "unit-headers floor $FW/A.framework $FW/A.framework/Headers/A.h"
+[ "$rc" = 4 ] && [ ! -e "$T/u5" ] && grep -F "the floor header $FW/A.framework/Headers/extra.h of $FW/A.framework is neither reached nor excluded" "$T/err" >/dev/null ||
+  fail "a build leaving a held header unaccounted exits $rc"
+xbuild "$T/u5" 'header-exclusion floor usr/include/fxlib.h r'
+[ "$rc" = 4 ] && [ ! -e "$T/u5" ] && grep -F 'the floor header-exclusion usr/include/fxlib.h does nothing: a parse reaches it' "$T/err" >/dev/null ||
+  fail "a build excluding a reached header exits $rc"
+mkdir -p "$T/cdir"
+build --output "$T/u5" --recipe "$T/units-build.recipe" --floor-sdk "$FS" --newer-sdk "$FS" --coverage-dir "$T/cdir"
+[ "$rc" = 2 ] && [ ! -e "$T/u5" ] || fail "build accepted --coverage-dir ($rc)"
+# spec: scripts/objc-reference-set.sh header -- the covered set counts a framework by its bundle name across sides, so one
+#       that moved counts once, and a dylib by its path.
+NFS="$T/fx-newer"; cp -R "$FS" "$NFS"
+rm -rf "$NFS/$FW/B.framework"; mkdir "$NFS/$FW/A.framework/Frameworks"; mv "$NFS/$FW/Bad.framework" "$NFS/$FW/A.framework/Frameworks/"
+mkdir -p "$NFS/$FW/New.framework/Headers"; printf 'typedef int FxNew;\n' >"$NFS/$FW/New.framework/Headers/New.h"
+NEWER_FS=$NFS; NEWER_BAD=$FW/A.framework/Frameworks/Bad.framework
+xbuild "$T/u6"
+unset NEWER_FS NEWER_BAD
+[ "$rc" = 0 ] || fail "a build over two different SDK trees exits $rc"
+for kv in covered_units:6 floor_only_units:1 newer_only_units:1 both_units:4; do
+  grep -Fx "  \"${kv%%:*}\": ${kv#*:}," "$T/u6/manifest.json" >/dev/null || fail "the two-tree manifest does not record ${kv%%:*} ${kv#*:}"
+done
+grep -Fx "newer${TAB}$FW/A.framework/Frameworks/Bad.framework${TAB}$FW/A.framework/Frameworks/Bad.framework/Headers/Bad.h${TAB}reached${TAB}-" "$T/u6/coverage.tsv" >/dev/null ||
+  fail 'the moved framework is not under its newer path in coverage.tsv'
 # spec: scripts/objc-reference-set.sh header -- one identity declared differently by two units is refused in every
 #       merged file, naming the file, its key and both units, never kept from either.
 conflict() {  # $1 output, $2 the file and key the refusal names
@@ -845,7 +996,6 @@ mutant() {  # $1 what $2 expected reason $3 sed over the rows (kept sorted unles
   [ "$rc" = 4 ] && [ ! -e "$T/ref3" ] || fail "build accepted a capture with $1 ($rc)"
   grep -F "$2" "$T/err" >/dev/null || fail "a capture with $1 was refused, but not for: $2"
 }
-TAB=$(printf '\t')
 mutant 'diagnostic mode' 'mode is diagnostic' "s/^check${TAB}mode${TAB}-${TAB}-${TAB}production/check${TAB}mode${TAB}-${TAB}-${TAB}diagnostic/"
 mutant 'a refusal' 'capture records a refusal: x' "s/^check${TAB}recaulk${TAB}/check${TAB}refusal${TAB}-${TAB}-${TAB}x${TAB}-${TAB}-\\
 check${TAB}recaulk${TAB}/"
