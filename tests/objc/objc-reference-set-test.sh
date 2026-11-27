@@ -28,6 +28,149 @@ PLAIN="$T/plain.recipe"
 grep -v '^floor-framework-override ' "$RECIPE" >"$PLAIN"
 cmp -s "$PLAIN" "$RECIPE" && fail 'the committed recipe declares no floor-framework-override'
 
+# spec: scripts/objc-reference-set.sh header -- units: an SDK's public units, each framework with a current
+#       Headers/ (nested ones too) and each /usr/lib dylib the recipe maps usr/include prefixes to.
+U="$T/units-sdk"; UF="$U/System/Library/Frameworks"
+mkdir -p "$UF/Umb.framework/Versions/A/Headers/sub" "$UF/Umb.framework/Versions/1.0/Headers" \
+  "$UF/Umb.framework/Versions/A/Frameworks/Inner.framework/Versions/A/Headers" \
+  "$UF/Bare.framework/Versions/A/Headers" "$UF/NoHeaders.framework/Versions/A/Resources" "$UF/Hid.framework/Versions/A/Headers/zz" "$UF/Bare.framework/Versions/A/Headers/zz" \
+  "$U/usr/include/sys" "$U/usr/include/edit" "$U/usr/include/readline"
+for h in Umb.framework/Versions/A/Headers/Umb.h Umb.framework/Versions/A/Headers/A.h Umb.framework/Versions/A/Headers/b.h \
+  Umb.framework/Versions/A/Headers/sub/c.h Umb.framework/Versions/1.0/Headers/old.h Bare.framework/Versions/A/Headers/z.h \
+  Bare.framework/Versions/A/Headers/y.h Umb.framework/Versions/A/Frameworks/Inner.framework/Versions/A/Headers/Inner.h \
+  Umb.framework/Versions/A/Frameworks/Inner.framework/Versions/A/Headers/i.h Hid.framework/Versions/A/Headers/hid.h \
+  Hid.framework/Versions/A/Headers/a.h Hid.framework/Versions/A/Headers/zz/Hid.h Bare.framework/Versions/A/Headers/zz/Bare.h; do : >"$UF/$h"; done
+for f in Umb Bare Umb.framework/Versions/A/Frameworks/Inner NoHeaders Hid; do
+  ln -s A "$UF/$f.framework/Versions/Current"
+  case "$f" in NoHeaders|Hid) ;; *) ln -s Versions/Current/Headers "$UF/$f.framework/Headers" ;; esac
+done
+ln -s Versions/Current/Frameworks "$UF/Umb.framework/Frameworks"
+ln -s ../../../../Bare.framework "$UF/Umb.framework/Versions/A/Frameworks/Bare.framework"
+ln -s ../../../../NoHeaders.framework "$UF/Umb.framework/Versions/A/Frameworks/NoAlias.framework"
+for h in top.h sys/s1.h sys/s2.h edit/e.h; do : >"$U/usr/include/$h"; done
+ln -s ../edit/e.h "$U/usr/include/readline/e.h"
+units() {
+  { cat "$PLAIN"; printf '%s\n' "$1"; } >"$T/units.recipe"
+  rc=0; sh "$REFSET" units --recipe "$T/units.recipe" "$U" floor >"$T/out" 2>"$T/err" || rc=$?
+}
+MAPS='usr-include-unit floor usr/include/sys usr/lib/libSystem.B.dylib
+usr-include-unit floor usr/include/top.h usr/lib/libSystem.B.dylib
+usr-include-unit floor usr/include/edit usr/lib/libedit.3.dylib
+usr-include-unit newer usr/include/absent usr/lib/libabsent.dylib
+floor-parse-target x86_64-apple-macos10.9
+newer-parse-target arm64-apple-macos11.0'
+UH="System/Library/Frameworks/Umb.framework/Versions/A/Headers"
+IH="System/Library/Frameworks/Umb.framework/Versions/A/Frameworks/Inner.framework/Versions/A/Headers"
+BH="System/Library/Frameworks/Bare.framework/Versions/A/Headers"
+HH="System/Library/Frameworks/Hid.framework/Versions/A/Headers"
+units "$MAPS"
+printf '%s\t%s\t%s\t%s\n' \
+  System/Library/Frameworks/Bare.framework framework parse "$BH/y.h $BH/z.h $BH/zz/Bare.h" \
+  System/Library/Frameworks/Hid.framework framework parse "$HH/hid.h $HH/a.h $HH/zz/Hid.h" \
+  System/Library/Frameworks/Umb.framework framework parse "$UH/Umb.h $UH/A.h $UH/b.h $UH/sub/c.h" \
+  System/Library/Frameworks/Umb.framework/Frameworks/Inner.framework framework parse "$IH/Inner.h $IH/i.h" \
+  usr/lib/libSystem.B.dylib dylib parse 'usr/include/sys/s1.h usr/include/sys/s2.h usr/include/top.h' \
+  usr/lib/libedit.3.dylib dylib parse usr/include/edit/e.h >"$T/want"
+[ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" || fail "units exits $rc and printed: $(tr '\t' '|' <"$T/out")"
+for f in NoHeaders.framework Umb.framework/Frameworks/NoAlias.framework; do
+  grep -Fx "objc-reference-set: no headers: System/Library/Frameworks/$f" "$T/err" >/dev/null || fail "units did not name $f as having no headers"
+done
+units "$(printf '%s\n' "$MAPS" | grep -v -e top.h -e usr/include/sys)
+usr-include-unit floor usr/include usr/lib/libSystem.B.dylib"
+[ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" || fail "units under a broader prefix exits $rc and printed: $(tr '\t' '|' <"$T/out")"
+units "$MAPS
+unit-exclusion floor System/Library/Frameworks/Bare.framework not in the floor's ABI;  two spaces kept
+header-exclusion floor $UH/b.h private by design
+unit-headers floor System/Library/Frameworks/Umb.framework/Frameworks/Inner.framework $IH/i.h $IH/Inner.h"
+printf '%s\t%s\t%s\t%s\n' \
+  System/Library/Frameworks/Bare.framework framework excluded "not in the floor's ABI;  two spaces kept" \
+  System/Library/Frameworks/Hid.framework framework parse "$HH/hid.h $HH/a.h $HH/zz/Hid.h" \
+  System/Library/Frameworks/Umb.framework framework parse "$UH/Umb.h $UH/A.h $UH/sub/c.h" \
+  System/Library/Frameworks/Umb.framework/Frameworks/Inner.framework framework parse "$IH/i.h $IH/Inner.h" \
+  usr/lib/libSystem.B.dylib dylib parse 'usr/include/sys/s1.h usr/include/sys/s2.h usr/include/top.h' \
+  usr/lib/libedit.3.dylib dylib parse usr/include/edit/e.h >"$T/want"
+[ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" || fail "units with exclusions exits $rc and printed: $(tr '\t' '|' <"$T/out")"
+unrefused() {
+  what=$1; shift
+  [ "$rc" = 4 ] && [ ! -s "$T/out" ] || fail "units accepted $what ($rc)"
+  for s in "$@"; do grep -F -- "$s" "$T/err" >/dev/null || fail "units refused $what, but not for: $s"; done
+}
+units "$(printf '%s\n' "$MAPS" | grep -v top.h)
+usr-include-unit floor usr/include/readline usr/lib/libedit.3.dylib"
+unrefused 'an unmapped usr/include header and a prefix reaching nothing' \
+  'usr/include header usr/include/top.h matches no usr-include-unit and no header-exclusion' \
+  'usr-include-unit floor usr/include/readline matches no header'
+units "$(printf '%s\n' "$MAPS" | grep -v top.h)
+header-exclusion floor usr/include/top.h not a library header"
+[ "$rc" = 0 ] && ! grep -F top.h "$T/out" >/dev/null || fail "an excluded unmapped header exits $rc"
+units "$MAPS
+header-exclusion floor $UH/b.h r
+header-exclusion floor $UH/b.h r"
+unrefused 'a repeated header-exclusion' "repeated header-exclusion floor $UH/b.h r"
+units "$MAPS
+$(grep '^floor-image ' "$PLAIN" | head -1)"
+unrefused 'a repeated floor-image' "repeated $(grep '^floor-image ' "$PLAIN" | head -1)"
+units "$MAPS
+header-exclusion floor usr/include/edit/e.h r"
+unrefused 'a unit left with no header' 'unit usr/lib/libedit.3.dylib has no header to parse'
+units "$MAPS
+newer-parse-target arm64-apple-macos11.3"
+unrefused 'a second parse target' 'repeated newer-parse-target'
+units "$MAPS
+usr-include-unit floor usr/include/sys usr/lib/libother.dylib"
+unrefused 'a prefix mapped twice' 'repeated usr-include-unit floor usr/include/sys'
+mkdir -p "$UF/Twin.framework/Versions/A"
+ln -s ../../../Bare.framework/Versions/A/Headers "$UF/Twin.framework/Versions/A/Headers"
+ln -s A "$UF/Twin.framework/Versions/Current"
+units "$MAPS"
+unrefused 'two units holding one header' \
+  "header $BH/y.h belongs to both System/Library/Frameworks/Bare.framework and System/Library/Frameworks/Twin.framework"
+units "$MAPS
+unit-exclusion floor System/Library/Frameworks/Twin.framework shares Bare's headers"
+grep -Fx "$(printf 'System/Library/Frameworks/Twin.framework\tframework\texcluded\tshares Bare'"'"'s headers')" "$T/out" >/dev/null ||
+  fail "an excluded unit sharing another's headers exits $rc and printed: $(tr '\t' '|' <"$T/out")"
+rm -rf "$UF/Twin.framework"
+: >"$T/outside.h"
+ln -s ../../System/Library/Frameworks/Umb.framework/Versions/1.0/Headers/old.h "$U/usr/include/stale.h"
+ln -s nowhere.h "$U/usr/include/dangling.h"
+ln -s "$T/outside.h" "$U/usr/include/out.h"
+units "$MAPS"
+rm "$U/usr/include/stale.h" "$U/usr/include/dangling.h" "$U/usr/include/out.h"
+unrefused 'symlinks that reach no unit' \
+  'symlink usr/include/stale.h reaches System/Library/Frameworks/Umb.framework/Versions/1.0/Headers/old.h, a header no unit holds' \
+  'symlink usr/include/dangling.h does not resolve' 'outside.h is outside the SDK'
+units "$MAPS
+unit-headers floor usr/lib/libabsent.dylib usr/include/top.h
+unit-headers floor System/Library/Frameworks/Bare.framework $BH/y.h $BH/y.h $BH/none.h $UH/A.h $BH/z.h
+header-exclusion floor $BH/z.h r"
+unrefused 'unit-headers it cannot use' 'unit-headers floor usr/lib/libabsent.dylib names no unit of this SDK' \
+  "unit-headers floor System/Library/Frameworks/Bare.framework names $BH/y.h twice" \
+  "unit-headers floor System/Library/Frameworks/Bare.framework names $BH/none.h, not a header of this SDK" \
+  "unit-headers floor System/Library/Frameworks/Bare.framework names $UH/A.h, a header of System/Library/Frameworks/Umb.framework" \
+  "unit-headers floor System/Library/Frameworks/Bare.framework names $BH/z.h, which a header-exclusion removes"
+mkdir -p "$UF/Inner.framework/Headers"; : >"$UF/Inner.framework/Headers/x.h"
+units "$MAPS"
+rm -rf "$UF/Inner.framework"
+unrefused 'two units with one bundle name' \
+  'units System/Library/Frameworks/Inner.framework and System/Library/Frameworks/Umb.framework/Frameworks/Inner.framework share the bundle name Inner.framework'
+units "$MAPS
+usr-include-unit floor usr/include/sys$(printf '\t')junk usr/lib/libSystem.B.dylib"
+unrefused 'a tab in a value' 'a control character in a usr-include-unit value'
+ln -s Umb.framework/Versions/1.0 "$UF/Old.framework"
+units "$MAPS"
+rm "$UF/Old.framework"
+unrefused 'a framework symlink to no unit' \
+  'framework System/Library/Frameworks/Old.framework is a symlink to System/Library/Frameworks/Umb.framework/Versions/1.0, which is no unit'
+units "$MAPS
+header-exclusion floor System/Library/../x.h r
+unit-headers floor usr/lib/libedit.3.dylib usr/include/edit/../top.h"
+unrefused 'paths outside their form' "unexpected path System/Library/../x.h" 'unexpected path usr/include/edit/../top.h'
+units "$MAPS
+unit-exclusion floor System/Library/Frameworks/NoHeaders.framework none
+header-exclusion floor $UH/none.h r"
+unrefused 'what is not in the SDK' 'unit-exclusion floor System/Library/Frameworks/NoHeaders.framework names no unit' \
+  "header-exclusion floor $UH/none.h names no header"
+
 # spec: tools/objc-runtime-inventory.m header -- the capture tool, over fixture classes loaded into it.
 sh "$REFSET" capture-tool --output "$T/capture" 2>"$T/err" || fail 'capture tool did not build'
 fixture() {  # $1 output, then -D flags

@@ -9,6 +9,7 @@
 #          objc-reference-set.sh verify [--recipe FILE] REF_DIR
 #          objc-reference-set.sh lookup REF_DIR CLASS KIND SELECTOR
 #          objc-reference-set.sh coverage REF_DIR SDK_ROOT floor|newer
+#          objc-reference-set.sh units [--recipe FILE] SDK_DIR floor|newer
 #          objc-reference-set.sh diff OLD_DIR NEW_DIR
 #          The versioned Objective-C reference set: SDK declaration facts from the pinned floor (10.9)
 #          and newer (11.3) SDKs, and a runtime capture from a real clean floor host, bound together by
@@ -24,10 +25,18 @@
 #          initialize-change, root-selector, root-exception, behavior-class and behavior-selector, each a
 #          member of that reviewed list; root-subset, one line per selector (SELECTOR KINDS CLASS...);
 #          absent-target (CLASS KIND SELECTOR); and floor-framework-override (NAME=BINARY), as the
-#          option. All but initialize-change, root-subset and floor-framework-override are required, and
-#          name, the floor identity, the SDK arches and absent-target are given once. Each value has one
-#          form (a selector, a class, an absolute image path, a path without .. and so on); a recipe with
-#          an unknown key, a missing or repeated one, or a value outside its key's form is refused whole.
+#          option. floor-parse-target and newer-parse-target name each side's clang target triple. What
+#          units reads, SIDE floor or newer and each path SDK-relative: unit-exclusion SIDE UNIT REASON and
+#          header-exclusion SIDE HEADER REASON (REASON the rest of the line); unit-headers SIDE UNIT
+#          HEADER..., a unit's header list in parse order in place of its default; usr-include-unit SIDE
+#          PREFIX DYLIB, the usr/include file or directory PREFIX whose headers belong to the unit DYLIB
+#          (usr/lib/NAME.dylib). All but initialize-change, root-subset, floor-framework-override and
+#          these are required, and name, the floor identity, the SDK arches, the parse targets and
+#          absent-target are given once. Each value has one form (a selector, a class, an absolute image
+#          path, a path without .. and so on); a recipe with an unknown key, a missing or repeated one, a
+#          line given twice, a second line for one SIDE and UNIT, HEADER or PREFIX, a control character
+#          (a tab among them) in a value, or a value outside its key's form (a path outside it named) is
+#          refused whole.
 #          capture runs tools/objc-runtime-inventory.m on the recipe's floor host with its image
 #          closure, root selectors, behavior classes and selectors and absent target, and writes
 #          NEW_DIR/{floor-runtime.tsv,cluster-witnesses.json}. It refuses a DYLD_* environment before
@@ -81,6 +90,21 @@
 #          reached, and the first in byte order it did not (or -), TAB-separated and sorted by UNIT. A
 #          unit is the innermost NAME.framework holding the file, else the file's directory. A reached
 #          header missing from that tree is refused: the tree is not the one parsed.
+#          units prints, for the side's SDK tree at SDK_DIR, one row per public unit, sorted (LC_ALL=C):
+#          UNIT, KIND (framework or dylib), STATUS (parse, or excluded by a unit-exclusion) and DETAIL (its
+#          header list, space-separated, or the reason), TAB-separated. A framework unit is a NAME.framework
+#          under System/Library/Frameworks, or reached through a unit's Frameworks/, whose current version
+#          has Headers/ (through Headers or Versions/Current/Headers); one that is a symlink is the unit it
+#          resolves to, and one with no headers either way is named on stderr as "no headers". Its default
+#          list is Headers/NAME.h (in any case), if present, then the other .h files physically below its
+#          current Headers/, sorted. A dylib unit's default
+#          list is every .h physically in usr/include whose longest matching usr-include-unit prefix maps
+#          to it, sorted. Headers are named resolved; a header-exclusion removes one from a default list.
+#          A symlinked header counts where it resolves, so it must reach a header some unit holds. A
+#          usr/include header no prefix or exclusion names, a prefix that matches nothing, an exclusion
+#          naming nothing in the tree, a unit-headers header that is not the unit's own, a header two units
+#          hold (an excluded unit yields), two units of one side with one bundle name (NAME.framework) and
+#          a unit left with no header are refused, every refusal listed, and nothing is printed.
 #          diff reports what changed between two reference sets (OLD_DIR, NEW_DIR), each file read as a
 #          set, so a reordering alone reports nothing. One line per change, TAB-separated:
 #          ADDED|REMOVED|CHANGED, FILE, KEY, DETAIL, sorted by FILE then KEY (LC_ALL=C). KEY is the
@@ -109,7 +133,7 @@ ROOT=$(CDPATH= cd -- "$HERE/.." && pwd)
 RECIPE="$ROOT/reference/objc-recipes/mavericks-10.9.recipe"
 TOOL_SRC="$ROOT/tools/objc-runtime-inventory.m"
 
-usage() { echo "usage: objc-reference-set.sh capture|capture-tool|dyld-check|build|verify|lookup|coverage|diff ... (see the header)" >&2; exit 2; }
+usage() { echo "usage: objc-reference-set.sh capture|capture-tool|dyld-check|build|verify|lookup|coverage|units|diff ... (see the header)" >&2; exit 2; }
 fail() { echo "objc-reference-set: $*" >&2; exit 4; }
 sha() { shasum -a 256 "$1" | cut -c1-64; }
 # spec: scripts/objc-reference-set.sh header -- a manifest value must be plain: no quote,
@@ -135,8 +159,14 @@ recipe_check() {
       form["root-subset"] = sel " (\\+-|\\+|-)( " id ")+"
       form["absent-target"] = id " [+-] " sel
       form["floor-framework-override"] = "[A-Za-z0-9]+=/" path
-      n = split("name floor-os floor-build floor-arch floor-sdk-arch newer-sdk-arch absent-target", s, " ")
+      form["floor-parse-target"] = form["newer-parse-target"] = "[a-z0-9_]+-apple-macos[0-9]+(\\.[0-9]+)*"
+      form["unit-exclusion"] = form["header-exclusion"] = "(floor|newer) [^ ]+ [ -~]+"
+      form["unit-headers"] = "(floor|newer) [^ ]+( [^ ]+)+"
+      form["usr-include-unit"] = "(floor|newer) [^ ]+ usr/lib/[^ ]+"
+      last["unit-exclusion"] = last["header-exclusion"] = 3; last["usr-include-unit"] = 4; last["unit-headers"] = 1000000
+      n = split("name floor-os floor-build floor-arch floor-sdk-arch newer-sdk-arch absent-target floor-parse-target newer-parse-target", s, " ")
       for (i = 1; i <= n; i++) single[s[i]] = 1
+      optional["floor-parse-target"] = optional["newer-parse-target"] = 1
       n = split("floor-image floor-header newer-header root-selector root-exception behavior-class behavior-selector", s, " ")
       for (i = 1; i <= n; i++) listed[s[i]] = 1
     }
@@ -144,12 +174,21 @@ recipe_check() {
     {
       k = $0; sub(/ .*/, "", k); v = substr($0, length(k) + 2)
       if (!(k in form)) { bad("unknown key " k); next }
+      if ($0 ~ /[\001-\037\177]/) { bad("a control character in a " k " value"); next }
       if (v !~ ("^(" form[k] ")$") || (k ~ /(image|header|override)$/ && ("/" v "/") ~ /\/\.\.?\//)) { bad("unexpected value: " $0); next }
       seen[k]++
+      if (!(k in single) && (k SUBSEP v) in lines) { bad("repeated " $0); next }
+      lines[k SUBSEP v] = 1
+      if (k in last) {
+        for (i = 3; i <= NF && i <= last[k]; i++)
+          if ($i !~ ("^" path "$") || ("/" $i "/") ~ /\/\.\.?\//) bad("unexpected path " $i ": " $0)
+        if ((k SUBSEP $2 SUBSEP $3) in keyed) bad("repeated " k " " $2 " " $3 ": " $0)
+        keyed[k SUBSEP $2 SUBSEP $3] = 1
+      }
     }
     END {
       for (k in single) if (seen[k] > 1) bad("repeated " k)
-      for (k in single) if (!seen[k]) bad("missing " k)
+      for (k in single) if (!seen[k] && !(k in optional)) bad("missing " k)
       for (k in listed) if (!seen[k]) bad("missing " k)
       exit failed
     }' "$RECIPE" || fail "refusing recipe $RECIPE"
@@ -711,6 +750,161 @@ coverage() {
   rm -rf "$cv"; trap - EXIT
 }
 
+physical() {
+  ph_p=$1 ph_n=0
+  while [ -L "$ph_p" ]; do
+    ph_n=$((ph_n + 1)); [ "$ph_n" -le 40 ] || return 1
+    ph_t=$(readlink "$ph_p")
+    case "$ph_t" in /*) ph_p=$ph_t ;; *) ph_p=$(dirname -- "$ph_p")/$ph_t ;; esac
+  done
+  if [ -d "$ph_p" ]; then (CDPATH= cd -P -- "$ph_p" && pwd -P)
+  elif [ -e "$ph_p" ]; then ph_d=$(CDPATH= cd -P -- "$(dirname -- "$ph_p")" && pwd -P) && printf '%s/%s\n' "$ph_d" "$(basename -- "$ph_p")"
+  else return 1; fi
+}
+
+units() {
+  if [ "${1:-}" = --recipe ]; then [ "$#" -ge 2 ] || usage; RECIPE=$2; shift 2; fi
+  [ "$#" = 2 ] || usage
+  side=$2
+  case "$side" in floor|newer) ;; *) usage ;; esac
+  recipe_check
+  sdk=$(CDPATH= cd -P -- "$1" 2>/dev/null && pwd -P) || fail "no SDK tree at $1"
+  uw=$(mktemp -d "${TMPDIR:-/tmp}/objc-reference-units.XXXXXX") || fail 'cannot create a temporary'
+  trap 'rm -rf "$uw"' EXIT
+  : >"$uw/facts"; : >"$uw/links"
+  rel() { awk -v p="$sdk/" -v tag="$1" -v u="${2:-}" '
+    { if (substr($0, 1, length(p)) == p) print tag (u == "" ? "" : "\t" u) "\t" substr($0, length(p) + 1)
+      else print "bad\t" $0 " is outside the SDK " p }'; }
+  # spec: scripts/objc-reference-set.sh header -- a framework unit's headers are the files physically below its
+  #       current Headers/; a nested framework is reached through NAME.framework/Frameworks, never a non-current
+  #       version; a framework that is a symlink is the unit it resolves to, not another.
+  (cd "$sdk/System/Library/Frameworks" 2>/dev/null && ls -d -- *.framework 2>/dev/null) |
+    sed 's|^|System/Library/Frameworks/|' >"$uw/level"
+  while [ -s "$uw/level" ]; do
+    : >"$uw/next"
+    while IFS= read -r u; do
+      hdir=
+      if [ -d "$sdk/$u/Headers" ]; then hdir=$sdk/$u/Headers
+      elif [ -d "$sdk/$u/Versions/Current/Headers" ]; then hdir=$sdk/$u/Versions/Current/Headers; fi
+      if [ -z "$hdir" ]; then printf 'none\t%s\n' "$u" >>"$uw/facts"
+      elif [ -L "$sdk/$u" ]; then physical "$sdk/$u" | rel alias "$u" >>"$uw/facts"
+      else
+        physical "$sdk/$u" | rel fwdir "$u" >>"$uw/facts"
+        if hd=$(physical "$hdir"); then
+          printf 'unit\t%s\tframework\n' "$u" >>"$uw/facts"
+          printf '%s\n' "$hd" | rel hdir "$u" >>"$uw/facts"
+          find "$hd" -type f -name '*.h' | rel own "$u" >>"$uw/facts"
+          find "$hd" -type l >>"$uw/links"
+        else printf 'bad\t%s does not resolve\n' "${hdir#"$sdk/"}" >>"$uw/facts"; fi
+      fi
+      [ ! -L "$sdk/$u" ] || continue
+      if [ -d "$sdk/$u/Frameworks" ]; then
+        (cd "$sdk/$u/Frameworks" && ls -d -- *.framework 2>/dev/null) | sed "s|^|$u/Frameworks/|" >>"$uw/next"
+      fi
+    done <"$uw/level"
+    mv "$uw/next" "$uw/level"
+  done
+  if [ -d "$sdk/usr/include" ]; then
+    ui=$(physical "$sdk/usr/include") || fail "$sdk/usr/include does not resolve"
+    find "$ui" -type f -name '*.h' | rel inc >>"$uw/facts"
+    find "$ui" -type l >>"$uw/links"
+  fi
+  # spec: scripts/objc-reference-set.sh header -- a symlink contributes nothing of its own: each header it reaches
+  #       must be one a unit holds physically (or an excluded one), so nothing it names is counted twice or lost.
+  while IFS= read -r l; do
+    lr=$(printf '%s\n' "$l" | rel x | cut -f2-)
+    if ! t=$(physical "$l"); then printf 'bad\tsymlink %s does not resolve\n' "$lr" >>"$uw/facts"
+    elif [ -d "$t" ]; then find "$t" -type f -name '*.h' | rel link "$lr" >>"$uw/facts"
+    else case "$l" in *.h) printf '%s\n' "$t" | rel link "$lr" >>"$uw/facts" ;; esac; fi
+  done <"$uw/links"
+  LC_ALL=C sort -u "$uw/facts" -o "$uw/facts"
+  : >"$uw/rows"; : >"$uw/refusals"
+  LC_ALL=C awk -v side="$side" -v rows="$uw/rows" -v refs="$uw/refusals" '
+    function refuse(m) { print m > refs }
+    function hold(h, u) {
+      if ((h in owner) && owner[h] != u) refuse("header " h " belongs to both " (owner[h] < u ? owner[h] " and " u : u " and " owner[h]))
+      owner[h] = u
+    }
+    function base(p) { sub(/.*\//, "", p); return p }
+    function fixed(n,   i, w) { w = 0; for (i = 1; i <= n; i++) w += length($i) + 1; return substr($0, w + 1) }
+    FILENAME == ARGV[1] {
+      split($0, f, "\t")
+      if (f[1] == "unit") kind[f[2]] = f[3]
+      else if (f[1] == "hdir") hdir[f[2]] = f[3]
+      else if (f[1] == "own") { nown[f[2]]++; own[f[2], nown[f[2]]] = f[3] }
+      else if (f[1] == "inc") inc[++ninc] = f[2]
+      else if (f[1] == "link") { lk[++nl] = f[2]; lt[nl] = f[3] }
+      else if (f[1] == "fwdir") dirof[f[3]] = f[2]
+      else if (f[1] == "alias") { al[++na] = f[2]; at[na] = f[3] }
+      else if (f[1] == "bad") refuse(f[2])
+      next
+    }
+    /^#/ || /^$/ || $2 != side { next }
+    $1 == "unit-exclusion" { uex[$3] = fixed(3) }
+    $1 == "header-exclusion" { hex[$3] = fixed(3) }
+    $1 == "unit-headers" { uh[$3] = fixed(3) }
+    $1 == "usr-include-unit" { pfx[$3] = $4 }
+    END {
+      for (i = 1; i <= ninc; i++) hold(inc[i], "usr/include")
+      for (u in nown) if (!(u in uex)) for (j = 1; j <= nown[u]; j++) hold(own[u, j], u)
+      for (u in nown) if (u in uex) for (j = 1; j <= nown[u]; j++) if (!(own[u, j] in owner)) owner[own[u, j]] = u
+      for (i = 1; i <= na; i++) if (!(at[i] in dirof)) refuse("framework " al[i] " is a symlink to " at[i] ", which is no unit")
+      for (u in kind) {
+        b = base(u)
+        if (b in bundle) refuse("units " (bundle[b] < u ? bundle[b] " and " u : u " and " bundle[b]) " share the bundle name " b)
+        bundle[b] = u
+      }
+      for (i = 1; i <= nl; i++) {
+        named[lk[i]] = named[lt[i]] = 1
+        if (!(lt[i] in owner) && !(lt[i] in hex) && !(lk[i] in hex)) refuse("symlink " lk[i] " reaches " lt[i] ", a header no unit holds")
+      }
+      for (i = 1; i <= ninc; i++) {
+        h = inc[i]; best = ""
+        for (p in pfx) if ((h == p || substr(h, 1, length(p) + 1) == p "/") && length(p) > length(best)) best = p
+        if (best == "") { if (!(h in hex)) refuse("usr/include header " h " matches no usr-include-unit and no header-exclusion"); continue }
+        hits[best]++; d = pfx[best]; kind[d] = "dylib"; owner[h] = d
+        if (!(h in hex)) list[d] = list[d] (list[d] == "" ? "" : " ") h
+      }
+      for (p in pfx) if (!hits[p]) refuse("usr-include-unit " side " " p " matches no header")
+      for (u in kind) if (kind[u] == "framework") {
+        want = base(u); sub(/\.framework$/, ".h", want); m = ""
+        for (j = 1; j <= nown[u]; j++) {
+          h = own[u, j]
+          if (substr(h, 1, length(h) - length(base(h)) - 1) != hdir[u] || tolower(base(h)) != tolower(want) || (h in hex)) continue
+          if (m == "" || base(h) == want) m = h
+        }
+        l = m
+        for (j = 1; j <= nown[u]; j++) { h = own[u, j]; if (h != m && !(h in hex)) l = l (l == "" ? "" : " ") h }
+        list[u] = l
+      }
+      for (u in uh) {
+        if (!(u in kind)) { refuse("unit-headers " side " " u " names no unit of this SDK"); continue }
+        n = split(uh[u], hs, " "); delete once
+        for (j = 1; j <= n; j++) {
+          if (!(hs[j] in owner)) refuse("unit-headers " side " " u " names " hs[j] ", not a header of this SDK")
+          else if (owner[hs[j]] != u) refuse("unit-headers " side " " u " names " hs[j] ", a header of " owner[hs[j]])
+          if (hs[j] in hex) refuse("unit-headers " side " " u " names " hs[j] ", which a header-exclusion removes")
+          if (hs[j] in once) refuse("unit-headers " side " " u " names " hs[j] " twice")
+          once[hs[j]] = 1
+        }
+        list[u] = uh[u]
+      }
+      for (u in uex) if (!(u in kind)) refuse("unit-exclusion " side " " u " names no unit of this SDK")
+      for (h in hex) if (!(h in owner) && !(h in named)) refuse("header-exclusion " side " " h " names no header of this SDK")
+      for (u in kind)
+        if (u in uex) print u "\t" kind[u] "\texcluded\t" uex[u] > rows
+        else if (list[u] == "") refuse("unit " u " has no header to parse")
+        else print u "\t" kind[u] "\tparse\t" list[u] > rows
+    }' "$uw/facts" "$RECIPE"
+  awk -F '\t' '$1 == "none" { print "objc-reference-set: no headers: " $2 }' "$uw/facts" >&2
+  if [ -s "$uw/refusals" ]; then
+    LC_ALL=C sort -u "$uw/refusals" | sed 's/^/objc-reference-set: /' >&2
+    fail "refusing to list the $side units of $sdk"
+  fi
+  LC_ALL=C sort "$uw/rows"
+  rm -rf "$uw"; trap - EXIT
+}
+
 diff_sets() {
   [ "$#" = 2 ] || usage
   [ -d "$1" ] || fail "no reference set at $1"
@@ -848,6 +1042,7 @@ case "$cmd" in
     recipe_load; verify "$@" ;;
   lookup) lookup "$@" ;;
   coverage) coverage "$@" ;;
+  units) units "$@" ;;
   diff) diff_sets "$@" ;;
   *) usage ;;
 esac
