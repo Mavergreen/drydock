@@ -69,6 +69,29 @@ expect_failure 4 --sdk "$T" --header "$T/header with spaces.h"
 expect_failure 4 --sdk "$SDK" --header "$T/missing.h"
 printf '@interface Broken\nthis is not valid;\n' >"$T/broken.h"
 expect_failure 4 --sdk "$SDK" --header "$T/header with spaces.h" --header "$T/broken.h"
+# spec: tools/objc-sdk-inventory.c header -- the first error-level diagnostic is named with its file.
+grep -F "objc-sdk-inventory: error-level parser diagnostic in $(cd -P "$T" && pwd -P)/broken.h: " "$T/err" >/dev/null ||
+  fail 'a failed parse does not name the header of its first error'
+# spec: tools/objc-sdk-inventory.c header -- an included file outside the SDK and the resource directory that is
+#       not an explicit header is refused by name, never dropped from the reached headers.
+mkdir "$T/elsewhere"
+printf 'typedef int elsewhere_t;\n' >"$T/elsewhere/e.h"
+printf '#include "%s"\n' "$T/elsewhere/e.h" >"$T/includer.h"
+expect_failure 4 --sdk "$SDK" --header "$T/includer.h"
+grep -F "objc-sdk-inventory: included file $T/elsewhere/e.h resolves to " "$T/err" >/dev/null ||
+  fail 'an inclusion outside the SDK is not refused by name'
+ln -s "$T/elsewhere/e.h" "$T/linked.h"
+printf '#include "%s"\n' "$T/linked.h" >"$T/includer.h"
+run --sdk "$SDK" --header "$T/includer.h" --header "$T/elsewhere/e.h"
+[ "$rc" = 0 ] || fail "an inclusion of an explicit header through a symlink exits $rc"
+# spec: tools/objc-sdk-inventory.c header -- --target is the parsed target.
+printf '#if __arm64__\n__attribute__((objc_root_class))\n@interface ArmOnly\n- (void)armMethod;\n@end\n#endif\n' >"$T/arm.h"
+run --sdk "$NEW_SDK" --target arm64-apple-macos11.0 --header "$T/arm.h"
+[ "$rc" = 0 ] || fail "an arm64 parse exits $rc"
+has method ArmOnly - armMethod 'v16@0:8' '*' '*' 0
+grep -F 'target=arm64-apple-macos11.0' "$T/err" >/dev/null || fail 'the arm64 parse does not report its target'
+run --sdk "$NEW_SDK" --header "$T/arm.h"
+[ "$rc" = 0 ] && [ ! -s "$T/out" ] || fail 'the default target is not x86_64'
 printf 'typedef int not_an_objc_api;\n' >"$T/empty.h"
 run --sdk "$SDK" --header "$T/empty.h"
 [ "$rc" = 0 ] && [ ! -s "$T/out" ] || fail 'valid empty input treated as failure or invented facts'

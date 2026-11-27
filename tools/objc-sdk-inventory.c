@@ -41,10 +41,15 @@
  * byte order (by gprs, then variadic, then noreturn, then source text). It is exclusive and
  * atomic, as the signature companion is.
  *
+ * --target TRIPLE: the clang target the headers are parsed for, by default x86_64-apple-macos10.9.
+ *
  * After a successful parse, stderr carries one "objc-sdk-inventory: resource-header PATH" line per
  * file included from below the compiler resource directory, PATH relative to it, sorted; then one
  * "objc-sdk-inventory: sdk-header PATH" line per file the parse entered below the SDK (the explicit
- * headers among them), PATH the resolved file relative to the resolved SDK, sorted. */
+ * headers among them), PATH the resolved file relative to the resolved SDK, sorted. An included file
+ * that does not resolve, or resolves outside both and is not an explicit header, is refused by name
+ * (exit 4). So is an error-level diagnostic, the first one named as "FILE: MESSAGE", FILE relative to
+ * the SDK when below it. */
 #define _DARWIN_C_SOURCE
 #include <clang-c/Index.h>
 #include <stdio.h>
@@ -524,8 +529,8 @@ static enum CXChildVisitResult visit(CXCursor c, CXCursor parent, CXClientData d
 }
 static int compare(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 /* Each file the parse included from below one root (the compiler resource directory, the SDK),
- * relative to it. */
-struct inclusions { const char *root; size_t length; char **paths; size_t n, capacity; };
+ * relative to it; the explicit headers and the virtual input are the only files allowed elsewhere. */
+struct inclusions { const char *root; size_t length; char **paths; size_t n, capacity; const struct inventory *inventory; const char *input; };
 static int keep(struct inclusions *in, const char *resolved) {
     if (strncmp(resolved, in->root, in->length) || resolved[in->length] != '/') return 0;
     if (strpbrk(resolved, "\r\n")) cannot("newline in an included header path");
@@ -540,9 +545,16 @@ static void included(CXFile file, CXSourceLocation *stack, unsigned depth, CXCli
     struct inclusions *in = data;
     CXString name = clang_getFileName(file);
     const char *s = clang_getCString(name);
-    char *resolved = s ? realpath(s, NULL) : NULL;
     (void)stack; (void)depth;
-    if (resolved && !keep(&in[0], resolved)) keep(&in[1], resolved);
+    if (s && !strcmp(s, in[0].input)) { clang_disposeString(name); return; }
+    char *resolved = s ? realpath(s, NULL) : NULL;
+    if (!resolved) cannot("included file %s does not resolve", s ? s : "(unnamed)");
+    if (!keep(&in[0], resolved) && !keep(&in[1], resolved)) {
+        size_t i = 0;
+        while (i < in[0].inventory->nheaders && strcmp(resolved, in[0].inventory->headers[i])) ++i;
+        if (i == in[0].inventory->nheaders)
+            cannot("included file %s resolves to %s, outside the SDK and the compiler resource directory", s, resolved);
+    }
     free(resolved);
     clang_disposeString(name);
 }
@@ -607,12 +619,30 @@ static void merge_functions(struct inventory *inventory) {
     }
     inventory->nfns = kept;
 }
+/* "HEADER: MESSAGE" for a diagnostic, HEADER the resolved file relative to the resolved SDK when below it. */
+static char *diagnosed(const struct inventory *inventory, CXDiagnostic d) {
+    CXFile file = NULL;
+    clang_getSpellingLocation(clang_getDiagnosticLocation(d), &file, NULL, NULL, NULL);
+    CXString name = clang_getFileName(file), spelling = clang_getDiagnosticSpelling(d);
+    const char *s = file ? clang_getCString(name) : NULL;
+    char *resolved = s ? realpath(s, NULL) : NULL;
+    const char *where = resolved ? resolved : s ? s : "(no file)";
+    size_t length = strlen(inventory->sdk);
+    if (resolved && !strncmp(resolved, inventory->sdk, length) && resolved[length] == '/') where = resolved + length + 1;
+    const char *message = clang_getCString(spelling);
+    size_t size = strlen(where) + strlen(message ? message : "") + 3;
+    char *out = allocate(size);
+    snprintf(out, size, "%s: %s", where, message ? message : "");
+    free(resolved);
+    clang_disposeString(name); clang_disposeString(spelling);
+    return out;
+}
 static int usage(void) {
-    fprintf(stderr, "usage: objc-sdk-inventory --sdk SDKROOT --resource-dir DIR --header HEADER [--header HEADER ...] [--signature-output FILE] [--function-output FILE]\n");
+    fprintf(stderr, "usage: objc-sdk-inventory --sdk SDKROOT --resource-dir DIR [--target TRIPLE] --header HEADER [--header HEADER ...] [--signature-output FILE] [--function-output FILE]\n");
     return 2;
 }
 int main(int argc, char **argv) {
-    const char *sdk = NULL, *resource = NULL;
+    const char *sdk = NULL, *resource = NULL, *target = NULL;
     struct inventory inventory;
     memset(&inventory, 0, sizeof(inventory));
     inventory.headers = allocate((size_t)argc * sizeof(*inventory.headers));
@@ -620,12 +650,14 @@ int main(int argc, char **argv) {
         if (i + 1 >= argc || argv[i + 1][0] == '-') return usage();
         if (!strcmp(argv[i], "--sdk") && !sdk) sdk = argv[++i];
         else if (!strcmp(argv[i], "--resource-dir") && !resource) resource = argv[++i];
+        else if (!strcmp(argv[i], "--target") && !target) target = argv[++i];
         else if (!strcmp(argv[i], "--header")) inventory.headers[inventory.nheaders++] = argv[++i];
         else if (!strcmp(argv[i], "--signature-output") && !inventory.signatures) inventory.signatures = argv[++i];
         else if (!strcmp(argv[i], "--function-output") && !inventory.functions) inventory.functions = argv[++i];
         else return usage();
     }
     if (!sdk || !resource || !inventory.nheaders) return usage();
+    if (!target) target = "x86_64-apple-macos10.9";
     if (inventory.signatures && inventory.functions && !strcmp(inventory.signatures, inventory.functions)) return usage();
     const char *destinations[] = {inventory.signatures, inventory.functions};
     for (size_t i = 0; i < 2; ++i) {
@@ -662,7 +694,7 @@ int main(int argc, char **argv) {
         *p++ = '"'; *p++ = '\n';
     }
     *p = '\0';
-    const char *args[] = {"-x", "objective-c", "-target", "x86_64-apple-macos10.9", "-isysroot", inventory.sdk,
+    const char *args[] = {"-x", "objective-c", "-target", target, "-isysroot", inventory.sdk,
         "-resource-dir", resource_dir, "-nostdinc", "-isystem", resource_include, "-isystem", sdk_include,
         "-iframework", frameworks, "-fblocks", "-Wno-deprecated-declarations", "-Wno-nullability-completeness"};
     const char *virtual_file = "/__shipyard_objc_inventory__.m";
@@ -677,24 +709,25 @@ int main(int argc, char **argv) {
         (int)(sizeof(args) / sizeof(*args)), &unsaved, 1,
         CXTranslationUnit_SkipFunctionBodies | CXTranslationUnit_KeepGoing, &tu);
     if (error != CXError_Success || !tu) cannot("libclang parse failure (%d)", error);
-    int failed = 0;
+    char *first_error = NULL;
     for (unsigned i = 0; i < clang_getNumDiagnostics(tu); ++i) {
         CXDiagnostic d = clang_getDiagnostic(tu, i);
-        if (clang_getDiagnosticSeverity(d) >= CXDiagnostic_Error) failed = 1;
         CXString text = clang_formatDiagnostic(d, clang_defaultDiagnosticDisplayOptions());
         fprintf(stderr, "%s\n", clang_getCString(text));
+        if (clang_getDiagnosticSeverity(d) >= CXDiagnostic_Error && !first_error) first_error = diagnosed(&inventory, d);
         clang_disposeString(text); clang_disposeDiagnostic(d);
     }
-    if (failed) cannot("error-level parser diagnostic; no facts emitted");
+    if (first_error) cannot("error-level parser diagnostic in %s; no facts emitted", first_error);
     struct context root = {&inventory, NULL, NULL, 0};
     clang_visitChildren(clang_getTranslationUnitCursor(tu), visit, &root);
     if (inventory.nrows > 1) qsort(inventory.rows, inventory.nrows, sizeof(*inventory.rows), compare);
     CXString clang_version = clang_getClangVersion();
-    fprintf(stderr, "objc-sdk-inventory: schema=1; libclang=%s; sdk=%s; target=x86_64-apple-macos10.9\n",
-            clang_getCString(clang_version), inventory.sdk);
+    fprintf(stderr, "objc-sdk-inventory: schema=1; libclang=%s; sdk=%s; target=%s\n",
+            clang_getCString(clang_version), inventory.sdk, target);
     clang_disposeString(clang_version);
     {
-        struct inclusions in[2] = {{resource_dir, strlen(resource_dir), NULL, 0, 0}, {inventory.sdk, strlen(inventory.sdk), NULL, 0, 0}};
+        struct inclusions in[2] = {{resource_dir, strlen(resource_dir), NULL, 0, 0, &inventory, virtual_file},
+            {inventory.sdk, strlen(inventory.sdk), NULL, 0, 0, &inventory, virtual_file}};
         clang_getInclusions(tu, included, in);
         report(&in[0], "resource-header");
         report(&in[1], "sdk-header");

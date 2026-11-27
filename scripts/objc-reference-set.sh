@@ -6,10 +6,11 @@
 #          objc-reference-set.sh dyld-check   (environment lines on stdin)
 #          objc-reference-set.sh build --clang-prefix PREFIX --output NEW_DIR [--recipe FILE] [--runtime CAPTURE_DIR]
 #                                      [--floor-header FILE]... [--newer-header FILE]...
+#                                      [--floor-sdk DIR] [--newer-sdk DIR] [--coverage-dir DIR]
 #          objc-reference-set.sh verify [--recipe FILE] REF_DIR
 #          objc-reference-set.sh lookup REF_DIR CLASS KIND SELECTOR
 #          objc-reference-set.sh coverage REF_DIR SDK_ROOT floor|newer
-#          objc-reference-set.sh units [--recipe FILE] SDK_DIR floor|newer
+#          objc-reference-set.sh units [--recipe FILE] [--owners FILE] SDK_DIR floor|newer
 #          objc-reference-set.sh diff OLD_DIR NEW_DIR
 #          The versioned Objective-C reference set: SDK declaration facts from the pinned floor (10.9)
 #          and newer (11.3) SDKs, and a runtime capture from a real clean floor host, bound together by
@@ -21,17 +22,19 @@
 #          repeated for a list, a line starting with # a comment. The keys: name; floor-os, floor-build
 #          and floor-arch, the floor host's identity; floor-image, each image of the reviewed closure;
 #          floor-sdk-arch and newer-sdk-arch, the arch whose pinned SDK each side parses; floor-header and
-#          newer-header, each header parsed, relative to its SDK (or absolute, for fixtures);
+#          newer-header, each header of the side's one translation unit, relative to its SDK (or absolute,
+#          for fixtures);
 #          initialize-change, root-selector, root-exception, behavior-class and behavior-selector, each a
 #          member of that reviewed list; root-subset, one line per selector (SELECTOR KINDS CLASS...);
 #          absent-target (CLASS KIND SELECTOR); and floor-framework-override (NAME=BINARY), as the
-#          option. floor-parse-target and newer-parse-target name each side's clang target triple. What
+#          option. floor-parse-target and newer-parse-target name each side's clang target triple, by default
+#          x86_64-apple-macos10.9. What
 #          units reads, SIDE floor or newer and each path SDK-relative: unit-exclusion SIDE UNIT REASON and
 #          header-exclusion SIDE HEADER REASON (REASON the rest of the line); unit-headers SIDE UNIT
 #          HEADER..., a unit's header list in parse order in place of its default; usr-include-unit SIDE
 #          PREFIX DYLIB, the usr/include file or directory PREFIX whose headers belong to the unit DYLIB
-#          (usr/lib/NAME.dylib). All but initialize-change, root-subset, floor-framework-override and
-#          these are required, and name, the floor identity, the SDK arches, the parse targets and
+#          (usr/lib/NAME.dylib). All but floor-header, newer-header, initialize-change, root-subset,
+#          floor-framework-override and these are required, and name, the floor identity, the SDK arches, the parse targets and
 #          absent-target are given once. Each value has one form (a selector, a class, an absolute image
 #          path, a path without .. and so on); a recipe with an unknown key, a missing or repeated one, a
 #          line given twice, a second line for one SIDE and UNIT, HEADER or PREFIX, a control character
@@ -65,9 +68,24 @@
 #          reached_headers every header below its SDK the parse entered (the producer reports them),
 #          resolved and SDK-relative, sorted: what the facts can speak for.
 #          Without --runtime the manifest says runtime "not-captured": the runtime facts, the R1 root
-#          witness among them, are then absent, and absent evidence cannot close anything. The headers
-#          are the recipe's floor-header and newer-header lists; the --*-header options replace a
-#          side's list (fixtures). The signature companions are schema 2; the floor
+#          witness among them, are then absent, and absent evidence cannot close anything. A side with a
+#          header list, the recipe's floor-header or newer-header lines or the --*-header options that
+#          replace them (fixtures), parses it as one translation unit. A side without one parses each unit
+#          units lists with STATUS parse on its own, in units order, its header list in order: any parse
+#          error refuses the build, naming the unit, the header and the first diagnostic, and so does a
+#          unit including a file outside the SDK and the compiler resource directory; what units says on
+#          stderr (each framework with no headers) is passed on. The units' facts, signatures and
+#          functions merge as sets; a row identity (diff's KEY) that two units declare with different
+#          rows is refused, naming the file, the KEY and both units, but for function rows that differ
+#          only in source, which merge to the least source in byte order (as one translation unit's
+#          redeclarations do). The side's
+#          reached_headers are every unit's, and its headers every unit's list. --coverage-dir DIR
+#          writes such a side's coverage as DIR/SIDE.coverage, TAB-separated and sorted: UNIT, HEADER,
+#          reached, for each SDK header a parse entered, UNIT the one holding it (units --owners), or -
+#          for none; UNIT, HEADER, excluded, REASON for each header-exclusion; UNIT, -, excluded, REASON
+#          for each excluded unit. Each side parses for its parse target, recorded as its parsed_target.
+#          --floor-sdk and --newer-sdk replace a side's pinned SDK with a tree (fixtures), recorded as
+#          archive fixture with archive_sha256 -. The signature companions are schema 2; the floor
 #          side alone also writes the C prototype catalog (floor-functions.tsv, "# objc-functions 1"):
 #          every function its parse declares, outside the compiler's own resource headers. Beside it goes
 #          floor-functions-builtin.tsv, the same five columns, copied verbatim from the committed
@@ -104,7 +122,11 @@
 #          usr/include header no prefix or exclusion names, a prefix that matches nothing, an exclusion
 #          naming nothing in the tree, a unit-headers header that is not the unit's own, a header two units
 #          hold (an excluded unit yields), two units of one side with one bundle name (NAME.framework) and
-#          a unit left with no header are refused, every refusal listed, and nothing is printed.
+#          a unit left with no header, and a header a unit holds whose path is outside the recipe path form
+#          (a space or a glob character among them, which a header list cannot carry), are refused, every
+#          refusal listed, and nothing is printed.
+#          --owners FILE also writes, unsorted, HEADER TAB UNIT for every header a unit holds (an
+#          excluded unit's too), UNIT - for a usr/include header no prefix maps.
 #          diff reports what changed between two reference sets (OLD_DIR, NEW_DIR), each file read as a
 #          set, so a reordering alone reports nothing. One line per change, TAB-separated:
 #          ADDED|REMOVED|CHANGED, FILE, KEY, DETAIL, sorted by FILE then KEY (LC_ALL=C). KEY is the
@@ -127,6 +149,7 @@
 set -eu
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH SDKROOT CCC_OVERRIDE_OPTIONS
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+TAB=$(printf '\t')
 ROOT=$(CDPATH= cd -- "$HERE/.." && pwd)
 . "$HERE/sdk-pins.sh"
 
@@ -167,7 +190,7 @@ recipe_check() {
       n = split("name floor-os floor-build floor-arch floor-sdk-arch newer-sdk-arch absent-target floor-parse-target newer-parse-target", s, " ")
       for (i = 1; i <= n; i++) single[s[i]] = 1
       optional["floor-parse-target"] = optional["newer-parse-target"] = 1
-      n = split("floor-image floor-header newer-header root-selector root-exception behavior-class behavior-selector", s, " ")
+      n = split("floor-image root-selector root-exception behavior-class behavior-selector", s, " ")
       for (i = 1; i <= n; i++) listed[s[i]] = 1
     }
     /^#/ || /^$/ { next }
@@ -452,15 +475,23 @@ check_runtime() {  # $1 capture dir
   done; done
 }
 
-sdk_facts() {  # $1 arch  $2 floor|newer  $3 work  $4 header list file (empty: the recipe's SIDE-header list)
+sdk_facts() {  # $1 arch  $2 floor|newer  $3 work  $4 header list file (empty: the recipe's SIDE-header list)  $5 SDK tree (empty: the pinned one)
   sf_arch=$1 sf_side=$2 sf_work=$3 sf_list=$4
-  sf_pin=$(shipyard_sdk_pin "$sf_arch") || fail "no SDK pin for $sf_arch"
-  sf_sha=$(printf '%s\n' "$sf_pin" | cut -d' ' -f2)
-  sf_tarball=$(printf '%s\n' "$sf_pin" | cut -d' ' -f3)
-  sf_sdk=$(sh "$HERE/fetch_sdk.sh" --arch "$sf_arch") || fail "cannot fetch the pinned $sf_arch SDK"
-  sf_archive="$(dirname -- "$sf_sdk")/$sf_tarball"
-  [ -r "$sf_archive" ] || fail "the pinned archive $sf_tarball is not beside $sf_sdk; it cannot be attested"
-  [ "$(sha "$sf_archive")" = "$sf_sha" ] || fail "$sf_archive does not match its pin"
+  sf_target=$(recipe_list "$sf_side-parse-target")
+  [ -n "$sf_target" ] || sf_target=x86_64-apple-macos10.9
+  printf '%s\n' "$sf_target" >"$sf_work/$sf_side.target"
+  if [ -n "$5" ]; then
+    sf_sdk=$(CDPATH= cd -P -- "$5" 2>/dev/null && pwd -P) || fail "no $sf_side SDK tree at $5"
+    sf_tarball=fixture sf_sha=-
+  else
+    sf_pin=$(shipyard_sdk_pin "$sf_arch") || fail "no SDK pin for $sf_arch"
+    sf_sha=$(printf '%s\n' "$sf_pin" | cut -d' ' -f2)
+    sf_tarball=$(printf '%s\n' "$sf_pin" | cut -d' ' -f3)
+    sf_sdk=$(sh "$HERE/fetch_sdk.sh" --arch "$sf_arch") || fail "cannot fetch the pinned $sf_arch SDK"
+    sf_archive="$(dirname -- "$sf_sdk")/$sf_tarball"
+    [ -r "$sf_archive" ] || fail "the pinned archive $sf_tarball is not beside $sf_sdk; it cannot be attested"
+    [ "$(sha "$sf_archive")" = "$sf_sha" ] || fail "$sf_archive does not match its pin"
+  fi
   if [ -s "$sf_list" ]; then cp "$sf_list" "$sf_work/$sf_side.args"
   else
     recipe_list "$sf_side-header" | while IFS= read -r sf_h; do
@@ -468,24 +499,113 @@ sdk_facts() {  # $1 arch  $2 floor|newer  $3 work  $4 header list file (empty: t
     done >"$sf_work/$sf_side.args"
   fi
   : >"$sf_work/$sf_side.headers"
-  sf_n=0
-  set -- --clang-prefix "$prefix" --sdk "$sf_sdk" --signature-output "$sf_work/$sf_side-signatures.tsv"
-  [ "$sf_side" != floor ] || set -- "$@" --function-output "$sf_work/floor-functions.tsv"
-  while IFS= read -r sf_h; do
-    sf_n=$((sf_n + 1))
-    [ -r "$sf_h" ] && [ -f "$sf_h" ] || fail "unreadable header $sf_h"
-    case "$sf_h" in
-      "$sf_sdk"/*) printf '%s\n' "${sf_h#"$sf_sdk"/}" >>"$sf_work/$sf_side.headers" ;;
-      *) printf 'input/%s sha256:%s\n' "$sf_n" "$(sha "$sf_h")" >>"$sf_work/$sf_side.headers" ;;
-    esac
-    set -- "$@" --header "$sf_h"
-  done <"$sf_work/$sf_side.args"
-  sh "$HERE/objc-sdk-inventory.sh" "$@" >"$sf_work/$sf_side-sdk.tsv" 2>"$sf_work/$sf_side.log" ||
-    { tail -5 "$sf_work/$sf_side.log" >&2; fail "the $sf_side SDK producer failed"; }
-  sed -n 's/^objc-sdk-inventory: resource-header //p' "$sf_work/$sf_side.log" >"$sf_work/$sf_side.resources"
-  sed -n 's/^objc-sdk-inventory: sdk-header //p' "$sf_work/$sf_side.log" >"$sf_work/$sf_side.reached"
+  if [ -s "$sf_work/$sf_side.args" ]; then
+    sf_n=0
+    set -- --clang-prefix "$prefix" --sdk "$sf_sdk" --target "$sf_target" --signature-output "$sf_work/$sf_side-signatures.tsv"
+    [ "$sf_side" != floor ] || set -- "$@" --function-output "$sf_work/floor-functions.tsv"
+    while IFS= read -r sf_h; do
+      sf_n=$((sf_n + 1))
+      [ -r "$sf_h" ] && [ -f "$sf_h" ] || fail "unreadable header $sf_h"
+      case "$sf_h" in
+        "$sf_sdk"/*) printf '%s\n' "${sf_h#"$sf_sdk"/}" >>"$sf_work/$sf_side.headers" ;;
+        *) printf 'input/%s sha256:%s\n' "$sf_n" "$(sha "$sf_h")" >>"$sf_work/$sf_side.headers" ;;
+      esac
+      set -- "$@" --header "$sf_h"
+    done <"$sf_work/$sf_side.args"
+    sh "$HERE/objc-sdk-inventory.sh" "$@" >"$sf_work/$sf_side-sdk.tsv" 2>"$sf_work/$sf_side.log" ||
+      { tail -5 "$sf_work/$sf_side.log" >&2; fail "the $sf_side SDK producer failed"; }
+  else
+    sdk_units
+  fi
+  sed -n 's/^objc-sdk-inventory: resource-header //p' "$sf_work/$sf_side.log" | LC_ALL=C sort -u >"$sf_work/$sf_side.resources"
+  sed -n 's/^objc-sdk-inventory: sdk-header //p' "$sf_work/$sf_side.log" | LC_ALL=C sort -u >"$sf_work/$sf_side.reached"
+  [ ! -d "$sf_work/$sf_side.units.d" ] || sdk_coverage
   sf_tree=$("$DRYDOCK_OBJC" evidence --sdk-digest-only --sdk-root "$sf_sdk") || fail "cannot digest the $sf_side SDK's header tree"
   printf '%s %s %s\n' "$sf_tarball" "$sf_sha" "$sf_tree" >"$sf_work/$sf_side.identity"
+}
+
+# spec: scripts/objc-reference-set.sh header -- units mode: one translation unit per unit, in units order; a
+#       parse error or an inclusion from outside refuses the build naming the unit.
+sdk_units() {
+  su_d="$sf_work/$sf_side.units.d"
+  mkdir "$su_d" || fail "cannot create $su_d"
+  su_rc=0
+  sh "$0" units --recipe "$RECIPE" --owners "$su_d/owners" "$sf_sdk" "$sf_side" >"$su_d/units" 2>"$su_d/units.log" || su_rc=$?
+  cat "$su_d/units.log" >&2
+  [ "$su_rc" = 0 ] || fail "cannot list the $sf_side units of $sf_sdk"
+  : >"$su_d/parsed"; : >"$sf_work/$sf_side.log"
+  su_n=0
+  while IFS="$TAB" read -r su_u su_kind su_status su_detail; do
+    [ "$su_status" = parse ] || continue
+    su_n=$((su_n + 1))
+    printf '%s\t%s\n' "$su_n" "$su_u" >>"$su_d/parsed"
+    set -- --clang-prefix "$prefix" --sdk "$sf_sdk" --target "$sf_target" --signature-output "$su_d/$su_n.sig"
+    [ "$sf_side" != floor ] || set -- "$@" --function-output "$su_d/$su_n.fn"
+    for su_h in $su_detail; do
+      printf '%s\n' "$su_h" >>"$sf_work/$sf_side.headers"
+      set -- "$@" --header "$sf_sdk/$su_h"
+    done
+    sh "$HERE/objc-sdk-inventory.sh" "$@" >"$su_d/$su_n.facts" 2>"$su_d/$su_n.log" ||
+      fail "the $sf_side unit $su_u does not parse: $(sed -n 's/^objc-sdk-inventory: //p' "$su_d/$su_n.log" | tail -1)"
+    cat "$su_d/$su_n.log" >>"$sf_work/$sf_side.log"
+  done <"$su_d/units"
+  [ "$su_n" -gt 0 ] || fail "the $sf_side SDK has no unit to parse"
+  su_bad=0
+  merge_units facts '1 2 3 4 5 11' '' "$sf_side-sdk.tsv" || su_bad=1
+  merge_units sig '1 2 3 4 8' '# objc-signatures 2' "$sf_side-signatures.tsv" || su_bad=1
+  if [ "$sf_side" = floor ]; then merge_units fn 1 '# objc-functions 1' floor-functions.tsv 5 || su_bad=1; fi
+  [ "$su_bad" = 0 ] || fail "refusing the $sf_side units' conflicting declarations"
+}
+
+# spec: scripts/objc-reference-set.sh header -- the units' rows merge as sets; rows sharing diff's KEY compare as
+#       a group per unit, and a KEY whose group differs between two units is refused, never kept from either.
+merge_units() {  # $1 suffix  $2 key columns  $3 schema line or empty  $4 output name in the work directory  $5 a column whose least value wins
+  while IFS="$TAB" read -r mu_n mu_u; do
+    LC_ALL=C awk -F '\t' -v OFS='\t' -v n="$mu_n" -v cols="$2" '
+      BEGIN { nk = split(cols, c, " ") }
+      /^#/ { next }
+      { k = $c[1]; for (i = 2; i <= nk; i++) k = k " " $c[i]; print k, n, $0 }' "$su_d/$mu_n.$1"
+  done <"$su_d/parsed" | LC_ALL=C sort -t "$TAB" -k1,1 -k2,2n -s >"$su_d/$1.tagged"
+  : >"$su_d/$1.merged"
+  LC_ALL=C awk -F '\t' -v units="$su_d/parsed" -v side="$sf_side" -v file="$4" -v merged="$su_d/$1.merged" -v least="${5:-0}" '
+    BEGIN { while ((getline l < units) > 0) { split(l, p, "\t"); name[p[1]] = p[2] } }
+    function shown(g) { gsub(/\t/, " ", g); gsub(/\n/, " | ", g); return g }
+    function col(g, i,   f) { split(g, f, "\t"); return f[i] }
+    function but(g, i,   f, n, j, v) { n = split(g, f, "\t"); v = ""; for (j = 1; j <= n; j++) if (j != i) v = v "\t" f[j]; return v }
+    function unit_done() {
+      if (cu == "") return
+      if (fu == "") { fu = cu; fg = g }
+      else if (least && g !~ /\n/ && fg !~ /\n/ && but(g, least) == but(fg, least)) { if (col(g, least) < col(fg, least)) fg = g }
+      else if (g != fg) {
+        print "objc-reference-set: the " side " units " name[fu] " and " name[cu] " declare " file " key " ck " differently: " shown(fg) " -> " shown(g) > "/dev/stderr"
+        bad = 1
+      }
+      cu = ""; g = ""
+    }
+    function key_done() { unit_done(); if (fu != "") print fg > merged; fu = ""; fg = "" }
+    {
+      k = $1; u = $2; r = substr($0, length($1) + length($2) + 3)
+      if (k != ck) { key_done(); ck = k }
+      if (u != cu) { unit_done(); cu = u }
+      g = (g == "" ? r : g "\n" r)
+    }
+    END { key_done(); exit bad }' "$su_d/$1.tagged" || return 1
+  { [ -z "$3" ] || printf '%s\n' "$3"; LC_ALL=C sort -u "$su_d/$1.merged"; } >"$sf_work/$4"
+}
+
+sdk_coverage() {
+  LC_ALL=C awk -F '\t' -v OFS='\t' -v side="$sf_side" -v recipe="$RECIPE" -v units="$sf_work/$sf_side.units.d/units" '
+    FILENAME == ARGV[1] { owner[$1] = $2; next }
+    { print (($0 in owner) ? owner[$0] : "-"), $0, "reached" }
+    END {
+      while ((getline l < units) > 0) { split(l, f, "\t"); if (f[3] == "excluded") print f[1], "-", "excluded", f[4] }
+      p = "header-exclusion " side " "
+      while ((getline l < recipe) > 0) {
+        if (substr(l, 1, length(p)) != p) continue
+        h = substr(l, length(p) + 1); r = h; sub(/ .*/, "", h); r = substr(r, length(h) + 2)
+        print ((h in owner) ? owner[h] : "-"), h, "excluded", r
+      }
+    }' "$sf_work/$sf_side.units.d/owners" "$sf_work/$sf_side.reached" | LC_ALL=C sort >"$sf_work/$sf_side.coverage"
 }
 
 json_list() {  # lines on stdin -> "a", "b"
@@ -502,7 +622,7 @@ rows() { if [ "$(head -c 1 "$1")" = '#' ]; then echo $(($(wc -l <"$1") - 1)); el
 
 build() {
   prefix= out= runtime= recipe_opt=
-  floor_list= newer_list=
+  floor_sdk= newer_sdk= coverage_dir=
   tmpl=$(mktemp -d "${TMPDIR:-/tmp}/objc-reference-args.XXXXXX") || fail 'cannot create a temporary'
   trap 'rm -rf "$tmpl"' EXIT
   : >"$tmpl/floor"; : >"$tmpl/newer"
@@ -515,6 +635,9 @@ build() {
       --recipe) [ -z "$recipe_opt" ] || usage; recipe_opt=1 RECIPE=$2 ;;
       --floor-header) printf '%s\n' "$2" >>"$tmpl/floor" ;;
       --newer-header) printf '%s\n' "$2" >>"$tmpl/newer" ;;
+      --floor-sdk) [ -z "$floor_sdk" ] || usage; floor_sdk=$2 ;;
+      --newer-sdk) [ -z "$newer_sdk" ] || usage; newer_sdk=$2 ;;
+      --coverage-dir) [ -z "$coverage_dir" ] || usage; coverage_dir=$2 ;;
       *) usage ;;
     esac
     shift 2
@@ -525,8 +648,14 @@ build() {
   [ -z "$runtime" ] || check_runtime "$runtime"
   work=$(new_dir "$out")
   trap 'rm -rf "$tmpl" "$work"' EXIT
-  sdk_facts "$FLOOR_SDK_ARCH" floor "$work" "$tmpl/floor"
-  sdk_facts "$NEWER_SDK_ARCH" newer "$work" "$tmpl/newer"
+  [ -z "$coverage_dir" ] || [ -d "$coverage_dir" ] || fail "no coverage directory at $coverage_dir"
+  sdk_facts "$FLOOR_SDK_ARCH" floor "$work" "$tmpl/floor" "$floor_sdk"
+  sdk_facts "$NEWER_SDK_ARCH" newer "$work" "$tmpl/newer" "$newer_sdk"
+  if [ -n "$coverage_dir" ]; then
+    for side in floor newer; do
+      [ ! -f "$work/$side.coverage" ] || cp "$work/$side.coverage" "$coverage_dir/" || fail "cannot write $coverage_dir/$side.coverage"
+    done
+  fi
   # spec: the compiled-reader design's "Argument registers at a C call" -- no SDK header declares the
   #       runtime calls the compiler itself emits (__stack_chk_fail), so they are reviewed by hand in
   #       floor-functions-builtin.tsv and copied, never generated.
@@ -543,9 +672,8 @@ build() {
     printf '  "recipe": {"name": "%s", "sha256": "%s"},\n' "$(recipe_get name)" "$(sha "$RECIPE")"
     for side in floor newer; do
       read -r archive archive_sha tree <"$work/$side.identity"
-      # spec: tools/README.objc-sdk-inventory.md -- the parsed target is x86_64-apple-macos10.9 for both SDKs.
-      target=x86_64-apple-macos10.9
-      plain "$archive"
+      target=$(cat "$work/$side.target")
+      plain "$archive"; plain "$target"
       printf '  "%s_sdk": {\n' "$side"
       printf '    "archive": "%s",\n    "archive_sha256": "%s",\n    "header_tree_sha256": "%s",\n' "$archive" "$archive_sha" "$tree"
       printf '    "headers": [%s],\n' "$(json_list <"$work/$side.headers")"
@@ -628,7 +756,9 @@ build() {
     done
     printf '\n  ]\n}\n'
   } >"$m"
-  rm -f "$work"/*.identity "$work"/*.args "$work"/*.headers "$work"/*.log "$work"/*.resources "$work"/*.reached
+  rm -f "$work"/*.identity "$work"/*.args "$work"/*.headers "$work"/*.log "$work"/*.resources "$work"/*.reached \
+    "$work"/*.target "$work"/*.coverage
+  rm -rf "$work"/*.units.d
   mv "$m" "$work/manifest.json"
   verify "$work" >/dev/null
   mv "$work" "$out" || fail "cannot move the reference set into $out"
@@ -763,7 +893,9 @@ physical() {
 }
 
 units() {
+  owners=
   if [ "${1:-}" = --recipe ]; then [ "$#" -ge 2 ] || usage; RECIPE=$2; shift 2; fi
+  if [ "${1:-}" = --owners ]; then [ "$#" -ge 2 ] || usage; owners=$2; shift 2; fi
   [ "$#" = 2 ] || usage
   side=$2
   case "$side" in floor|newer) ;; *) usage ;; esac
@@ -819,13 +951,14 @@ units() {
   done <"$uw/links"
   LC_ALL=C sort -u "$uw/facts" -o "$uw/facts"
   : >"$uw/rows"; : >"$uw/refusals"
-  LC_ALL=C awk -v side="$side" -v rows="$uw/rows" -v refs="$uw/refusals" '
+  LC_ALL=C awk -v side="$side" -v rows="$uw/rows" -v refs="$uw/refusals" -v owners="$owners" '
     function refuse(m) { print m > refs }
     function hold(h, u) {
       if ((h in owner) && owner[h] != u) refuse("header " h " belongs to both " (owner[h] < u ? owner[h] " and " u : u " and " owner[h]))
       owner[h] = u
     }
     function base(p) { sub(/.*\//, "", p); return p }
+    function carried(h) { if (h !~ /^[A-Za-z0-9._+-]+(\/[A-Za-z0-9._+-]+)*$/) refuse("header " h " has a character a header list cannot carry") }
     function fixed(n,   i, w) { w = 0; for (i = 1; i <= n; i++) w += length($i) + 1; return substr($0, w + 1) }
     FILENAME == ARGV[1] {
       split($0, f, "\t")
@@ -845,8 +978,8 @@ units() {
     $1 == "unit-headers" { uh[$3] = fixed(3) }
     $1 == "usr-include-unit" { pfx[$3] = $4 }
     END {
-      for (i = 1; i <= ninc; i++) hold(inc[i], "usr/include")
-      for (u in nown) if (!(u in uex)) for (j = 1; j <= nown[u]; j++) hold(own[u, j], u)
+      for (i = 1; i <= ninc; i++) { hold(inc[i], "usr/include"); carried(inc[i]) }
+      for (u in nown) if (!(u in uex)) for (j = 1; j <= nown[u]; j++) { hold(own[u, j], u); carried(own[u, j]) }
       for (u in nown) if (u in uex) for (j = 1; j <= nown[u]; j++) if (!(own[u, j] in owner)) owner[own[u, j]] = u
       for (i = 1; i <= na; i++) if (!(at[i] in dirof)) refuse("framework " al[i] " is a symlink to " at[i] ", which is no unit")
       for (u in kind) {
@@ -895,6 +1028,7 @@ units() {
         if (u in uex) print u "\t" kind[u] "\texcluded\t" uex[u] > rows
         else if (list[u] == "") refuse("unit " u " has no header to parse")
         else print u "\t" kind[u] "\tparse\t" list[u] > rows
+      if (owners != "") for (h in owner) print h "\t" (owner[h] == "usr/include" ? "-" : owner[h]) > owners
     }' "$uw/facts" "$RECIPE"
   awk -F '\t' '$1 == "none" { print "objc-reference-set: no headers: " $2 }' "$uw/facts" >&2
   if [ -s "$uw/refusals" ]; then

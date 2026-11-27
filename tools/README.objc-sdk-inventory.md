@@ -12,8 +12,8 @@ Repeat `--header` to import additional files. Headers must be readable files, no
 include spellings. The wrapper builds a temporary host executable below `MAVERICKS_BUILD_ROOT`
 (default `${TMPDIR:-/tmp}/mm-build`) and removes it on exit. Its compiler is the supplied
 prefix's own `bin/clang`, run with `--no-default-config`, linked to that prefix's libclang. The host build uses
-shipyard's pinned host SDK: 10.9 for x86_64; 11.3 for arm64. The *parsed* target is always
-x86_64-apple-macos10.9, including when running natively on Apple Silicon. Ambient compiler include
+shipyard's pinned host SDK: 10.9 for x86_64; 11.3 for arm64. The *parsed* target is
+`--target TRIPLE`, by default x86_64-apple-macos10.9, including when running natively on Apple Silicon. Ambient compiler include
 paths, `SDKROOT` and `CCC_OVERRIDE_OPTIONS` are cleared; they cannot silently change the measurement.
 
 `tests/objc-sdk-inventory-test.sh` extracts the host package pinned by
@@ -30,7 +30,9 @@ Version, SDK path and diagnostics go to stderr. So does one `objc-sdk-inventory:
 compiler resource header the parse included (PATH relative to the resource directory), which
 `scripts/objc-reference-set.sh` digests as the extractor identity, and one `objc-sdk-inventory: sdk-header PATH`
 line per file the parse entered below the SDK (PATH the resolved file relative to the resolved SDK), which it
-records as the side's `reached_headers`. Usage errors exit 2. Cannot-measure exits 4,
+records as the side's `reached_headers`. An included file that does not resolve, or that resolves outside both
+the SDK and the resource directory and is not an explicit header, is refused by name; so is the first
+error-level diagnostic, as `FILE: MESSAGE`. Usage errors exit 2. Cannot-measure exits 4,
 including unreadable inputs, incomplete SDK/resource directories, parser errors and failures to
 resolve category ownership or method encodings. All declarations are accumulated and validated
 before any facts are emitted. A valid non-Objective-C header emits an empty successful result;

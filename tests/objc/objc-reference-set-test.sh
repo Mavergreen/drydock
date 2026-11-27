@@ -571,6 +571,121 @@ printf 'System/Library/Frameworks/Full.framework\t2\t0\tSystem/Library/Framework
 [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" || fail "coverage of a side that reached nothing exits $rc and printed: $(cat "$T/out")"
 rc=0; sh "$REFSET" coverage "$T/reach" "$T/sdks" floor >"$T/out" 2>"$T/err" || rc=$?
 [ "$rc" = 4 ] && grep -F 'usr/include/Availability.h is not in' "$T/err" >/dev/null || fail "coverage over the wrong SDK tree exits $rc"
+# spec: scripts/objc-reference-set.sh header -- units mode: without a header list, each unit units lists parses on
+#       its own, in units order, and the sides' facts are the units' merged; SIDE.coverage attributes every SDK
+#       header a parse reached to the unit holding it (- for none) and lists each exclusion with its reason.
+FS="$T/fx-sdk"; FF="$FS/System/Library/Frameworks"
+for f in Shared A B Bad Ex; do mkdir -p "$FF/$f.framework/Headers"; done
+mkdir -p "$FF/NoHdr.framework/Resources" "$FS/usr/include" "$FS/System/Library/Loose" "$FS/Library" "$T/outside"
+printf 'void FxCall(int value);\nvoid FxDup(int value);\n' >"$FS/usr/include/fxlib.h"
+fxdup() { printf 'void FxDup(int value);\n%s' "${1:-}" >"$FS/usr/include/fxdup.h"; }
+fxdup
+printf 'typedef int FxLoose;\n' >"$FS/System/Library/Loose/loose.h"
+printf '%s\n' '__attribute__((objc_root_class))' '@interface SharedThing' '#ifdef FX_ALT' '- (long)m;' '#else' '- (int)m;' '#endif' \
+  '#ifdef FX_SIG' '#define FX_MADE instancetype' '#else' '#define FX_MADE id' '#endif' '- (FX_MADE)make;' '- (void)twice;' \
+  '- (void)twice __attribute__((availability(macos,introduced=10.8)));' '@end' >"$FF/Shared.framework/Headers/Shared.h"
+printf '#import <Shared/Shared.h>\n#include <fxlib.h>\n@interface AThing : SharedThing\n@end\n#if __arm64__\n@interface ArmOnly : SharedThing\n@end\n#endif\n' >"$FF/A.framework/Headers/A.h"
+fxb() { printf '%s#import <Shared/Shared.h>\n#include <fxdup.h>\n#include "%s/System/Library/Loose/loose.h"\n%s@interface BThing : SharedThing\n@end\n' "${1:-}" "$FS" "${2:-}" >"$FF/B.framework/Headers/B.h"; }
+fxb
+: >"$FF/Bad.framework/Headers/Bad.h"
+printf '#error fixture header is broken\n' >"$FF/Bad.framework/Headers/broken.h"
+printf '#error an excluded unit is never parsed\n' >"$FF/Ex.framework/Headers/Ex.h"
+printf 'typedef int FxEscape;\n' >"$T/outside/escape.h"
+ln -s "$T/outside/escape.h" "$FS/Library/escape.h"
+grep -Ev '^(floor|newer)-header ' "$PLAIN" >"$T/units-base.recipe"
+for s in floor newer; do
+  printf 'usr-include-unit %s usr/include/fxlib.h usr/lib/libfx.dylib\nusr-include-unit %s usr/include/fxdup.h usr/lib/libfx.dylib\n' "$s" "$s"
+  printf 'unit-exclusion %s System/Library/Frameworks/Ex.framework a fixture unit left out\n' "$s"
+done >>"$T/units-base.recipe"
+printf 'newer-parse-target arm64-apple-macos11.0\n' >>"$T/units-base.recipe"
+EXCL='a fixture that cannot parse'
+ubuild() {  # $1 output, then recipe lines
+  uout=$1; shift
+  { cat "$T/units-base.recipe"; for l in "$@"; do printf '%s\n' "$l"; done; } >"$T/units-build.recipe"
+  rm -rf "$T/cov-out"; mkdir "$T/cov-out"
+  build --output "$uout" --recipe "$T/units-build.recipe" --floor-sdk "$FS" --newer-sdk "$FS" --coverage-dir "$T/cov-out"
+}
+xbuild() { ubuild "$1" "header-exclusion floor System/Library/Frameworks/Bad.framework/Headers/broken.h $EXCL" \
+  "header-exclusion newer System/Library/Frameworks/Bad.framework/Headers/broken.h $EXCL"; }
+FW=System/Library/Frameworks
+# spec: scripts/objc-reference-set.sh header -- units names each framework with no headers on stderr, and build passes it on.
+noted() { grep -Fx "objc-reference-set: no headers: $FW/NoHdr.framework" "$T/err" >/dev/null || fail "the $1 build does not name the framework with no headers"; }
+ubuild "$T/u1"
+[ "$rc" = 4 ] && [ ! -e "$T/u1" ] || fail "a unit whose header errors built ($rc)"
+grep -F "the floor unit $FW/Bad.framework does not parse: error-level parser diagnostic in $FW/Bad.framework/Headers/broken.h: fixture header is broken" "$T/err" >/dev/null ||
+  fail 'the parse failure does not name its unit, header and diagnostic'
+noted failed
+xbuild "$T/u1"
+[ "$rc" = 0 ] || fail "a units-mode build exits $rc"
+noted successful
+sh "$REFSET" verify "$T/u1" >"$T/out" 2>"$T/err" || fail 'a units-mode build does not verify'
+printf '%s\n' "-	System/Library/Loose/loose.h	reached" \
+  "$FW/A.framework	$FW/A.framework/Headers/A.h	reached" "$FW/B.framework	$FW/B.framework/Headers/B.h	reached" \
+  "$FW/Bad.framework	$FW/Bad.framework/Headers/Bad.h	reached" "$FW/Bad.framework	$FW/Bad.framework/Headers/broken.h	excluded	$EXCL" \
+  "$FW/Ex.framework	-	excluded	a fixture unit left out" "$FW/Shared.framework	$FW/Shared.framework/Headers/Shared.h	reached" \
+  "usr/lib/libfx.dylib	usr/include/fxdup.h	reached" "usr/lib/libfx.dylib	usr/include/fxlib.h	reached" >"$T/want"
+for s in floor newer; do
+  cmp -s "$T/cov-out/$s.coverage" "$T/want" || fail "the $s coverage is: $(tr '\t' '|' <"$T/cov-out/$s.coverage" | tr '\n' ' ')"
+  [ "$(reached "$T/u1/manifest.json" "$s")" = "$(awk -F '\t' '$3 == "reached" {print $2}' "$T/want" | LC_ALL=C sort)" ] ||
+    fail "the $s side's reached headers are $(reached "$T/u1/manifest.json" "$s" | tr '\n' ' ')"
+  [ "$(grep -c "$(printf '^method\tShared\tSharedThing\t-\tm\t')" "$T/u1/$s-sdk.tsv")" = 1 ] ||
+    fail "the shared header's method is not in the $s facts once: $(grep -c SharedThing "$T/u1/$s-sdk.tsv")"
+  [ "$(grep -c "$(printf '^method\tSharedThing\t-\tm\t')" "$T/u1/$s-signatures.tsv")" = 1 ] || fail "the shared header's signature is not in the $s signatures once"
+  # spec: scripts/objc-reference-set.sh header -- rows sharing a KEY compare as a group: one selector declared twice
+  #       in one interface (AppKit's NSFormCell) is two rows every unit agrees on, never a conflict.
+  [ "$(grep -c "$(printf '^method\tShared\tSharedThing\t-\ttwice\t')" "$T/u1/$s-sdk.tsv")" = 2 ] || fail "the twice-declared method is not two $s facts rows"
+  [ "$(grep -c "$(printf '^method\tSharedThing\t-\ttwice\t')" "$T/u1/$s-signatures.tsv")" = 2 ] || fail "the twice-declared method is not two $s signature rows"
+done
+[ "$(grep -c '^FxCall	' "$T/u1/floor-functions.tsv")" = 1 ] || fail 'the usr/include function is not catalogued once'
+# spec: scripts/objc-reference-set.sh header -- a function two units reach through different redeclaring headers merges
+#       to the least source: A reaches FxDup in fxlib.h, B in fxdup.h.
+grep -Fx "$(printf 'FxDup\t1\t0\t0\tusr/include/fxdup.h:1')" "$T/u1/floor-functions.tsv" >/dev/null ||
+  fail "the redeclared function is $(grep '^FxDup' "$T/u1/floor-functions.tsv" | tr '\t' '|')"
+# spec: scripts/objc-reference-set.sh header -- each side's parse target is its recipe key, x86_64-apple-macos10.9
+#       when absent, recorded as its parsed_target.
+grep -F "$(printf 'class\tA\tArmOnly\t')" "$T/u1/newer-sdk.tsv" >/dev/null || fail 'the arm64 parse of the newer side lost an __arm64__ declaration'
+! grep -F 'ArmOnly' "$T/u1/floor-sdk.tsv" >/dev/null || fail 'the floor side was not parsed for x86_64'
+[ "$(sed -n 's/^    "parsed_target": "\(.*\)",$/\1/p' "$T/u1/manifest.json" | tr '\n' ' ')" = 'x86_64-apple-macos10.9 arm64-apple-macos11.0 ' ] ||
+  fail "the manifest's parsed targets are $(grep parsed_target "$T/u1/manifest.json" | tr '\n' ' ')"
+# spec: scripts/objc-reference-set.sh header -- one identity declared differently by two units is refused in every
+#       merged file, naming the file, its key and both units, never kept from either.
+conflict() {  # $1 output, $2 the file and key the refusal names
+  xbuild "$1"
+  [ "$rc" = 4 ] && [ ! -e "$1" ] || fail "units declaring $2 differently built ($rc)"
+  grep -F "the floor units $FW/A.framework and $FW/B.framework declare $2 differently" "$T/err" >/dev/null ||
+    fail "the conflict on $2 does not name its file, key and both units"
+}
+fxb '#define FX_ALT 1
+'
+conflict "$T/u2" 'floor-sdk.tsv key method Shared SharedThing - m interface'
+fxb '#define FX_SIG 1
+'
+conflict "$T/u2" 'floor-signatures.tsv key method SharedThing - make interface'
+! grep -F 'floor-sdk.tsv key' "$T/err" >/dev/null || fail 'id and instancetype differ in the facts, not only in the signatures'
+fxb
+fxdup 'void FxCall(int value) __attribute__((noreturn));
+'
+conflict "$T/u2" 'floor-functions.tsv key FxCall'
+fxdup
+# spec: tools/objc-sdk-inventory.c header -- an inclusion through a symlink that leaves the SDK is refused by name.
+fxb '' "#include \"$FS/Library/escape.h\"
+"
+xbuild "$T/u3"
+[ "$rc" = 4 ] && [ ! -e "$T/u3" ] || fail "a unit including a file outside the SDK built ($rc)"
+grep -F "the floor unit $FW/B.framework does not parse: included file $FS/Library/escape.h resolves to " "$T/err" >/dev/null ||
+  fail 'the escaping inclusion is not refused by name'
+fxb
+# spec: scripts/objc-reference-set.sh header -- a held header whose path a header list cannot carry is refused by units, by name.
+mkdir -p "$FF/Sp.framework/Headers"
+: >"$FF/Sp.framework/Headers/Sp.h"; : >"$FF/Sp.framework/Headers/a b.h"; : >"$FF/Sp.framework/Headers/g*.h"
+xbuild "$T/u4"
+[ "$rc" = 4 ] && [ ! -e "$T/u4" ] || fail "a unit holding a header with a space built ($rc)"
+for h in 'a b.h' 'g*.h'; do
+  grep -Fx "objc-reference-set: header $FW/Sp.framework/Headers/$h has a character a header list cannot carry" "$T/err" >/dev/null ||
+    fail "units does not refuse $h by name"
+done
+! grep -F 'unreadable header' "$T/err" >/dev/null || fail 'the build reached the producer with a split header'
+rm -rf "$FF/Sp.framework"
 # spec: scripts/objc-reference-set.sh header -- an unknown, missing or repeated key, or a value outside its key's
 #       form, is refused by name before anything is measured; a value is never evaluated.
 badrecipe() {  # $1 what, $2 sed expression, $3 the fixed string the refusal must contain
