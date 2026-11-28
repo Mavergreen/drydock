@@ -120,6 +120,53 @@ unrefused 'a second parse target' 'repeated newer-parse-target'
 units "$MAPS
 usr-include-unit floor usr/include/sys usr/lib/libother.dylib"
 unrefused 'a prefix mapped twice' 'repeated usr-include-unit floor usr/include/sys'
+# spec: scripts/objc-reference-set.sh header -- unit-include names an SDK directory and unit-context another parsed
+#       unit's header; neither changes what units prints, and each line that names anything else is refused.
+units "$MAPS"; cp "$T/out" "$T/plain.out"
+units "$MAPS
+unit-include floor usr/lib/libedit.3.dylib usr/include/edit
+unit-include floor usr/lib/libedit.3.dylib usr/include/sys
+unit-context floor System/Library/Frameworks/Bare.framework $UH/A.h
+unit-context floor System/Library/Frameworks/Bare.framework usr/include/top.h"
+[ "$rc" = 0 ] && cmp -s "$T/out" "$T/plain.out" || fail "units with include dirs and context headers exits $rc and printed: $(tr '\t' '|' <"$T/out")"
+units "$MAPS
+unit-exclusion floor System/Library/Frameworks/Hid.framework r
+header-exclusion floor $UH/b.h r
+unit-include floor usr/lib/libedit.3.dylib usr/include/nosuch
+unit-include floor usr/lib/libedit.3.dylib usr/include/top.h
+unit-include floor usr/lib/libnone.dylib usr/include/sys
+unit-include floor System/Library/Frameworks/Hid.framework usr/include/sys
+unit-context floor System/Library/Frameworks/Bare.framework $BH/y.h
+unit-context floor System/Library/Frameworks/Bare.framework usr/include/nosuch.h
+unit-context floor System/Library/Frameworks/Bare.framework System/Library/Frameworks/Umb.framework/Versions/1.0/Headers/old.h
+unit-context floor System/Library/Frameworks/Bare.framework $HH/hid.h
+unit-context floor System/Library/Frameworks/Bare.framework $UH/b.h
+unit-context floor System/Library/Frameworks/Hid.framework $UH/A.h
+unit-context floor usr/lib/libnone.dylib $UH/A.h"
+unrefused 'include dirs and context headers that name nothing they may' \
+  'unit-include floor usr/lib/libedit.3.dylib names usr/include/nosuch, not a directory of this SDK' \
+  'unit-include floor usr/lib/libedit.3.dylib names usr/include/top.h, not a directory of this SDK' \
+  'unit-include floor usr/lib/libnone.dylib names no unit of this SDK' \
+  'unit-include floor System/Library/Frameworks/Hid.framework names the excluded unit' \
+  "unit-context floor System/Library/Frameworks/Bare.framework names $BH/y.h, its own header" \
+  'unit-context floor System/Library/Frameworks/Bare.framework names usr/include/nosuch.h, a header no unit holds' \
+  'unit-context floor System/Library/Frameworks/Bare.framework names System/Library/Frameworks/Umb.framework/Versions/1.0/Headers/old.h, a header no unit holds' \
+  "unit-context floor System/Library/Frameworks/Bare.framework names $HH/hid.h, a header of the excluded unit System/Library/Frameworks/Hid.framework" \
+  "unit-context floor System/Library/Frameworks/Bare.framework names $UH/b.h, which a header-exclusion removes" \
+  'unit-context floor System/Library/Frameworks/Hid.framework names the excluded unit' \
+  'unit-context floor usr/lib/libnone.dylib names no unit of this SDK'
+ln -s ../.. "$U/usr/include/up"
+units "$MAPS
+unit-include floor usr/lib/libedit.3.dylib usr/include/up"
+rm "$U/usr/include/up"
+unrefused 'an include dir that resolves to the SDK itself' \
+  'unit-include floor usr/lib/libedit.3.dylib names usr/include/up, not a directory of this SDK'
+ln -s ../../../../usr/include "$UF/Umb.framework/Versions/A/Headers/inc"
+units "$MAPS
+unit-context floor System/Library/Frameworks/Bare.framework $UH/inc/top.h"
+rm "$UF/Umb.framework/Versions/A/Headers/inc"
+unrefused 'a context header named through a symlink' \
+  "unit-context floor System/Library/Frameworks/Bare.framework names $UH/inc/top.h, a header no unit holds"
 mkdir -p "$UF/Twin.framework/Versions/A"
 ln -s ../../../Bare.framework/Versions/A/Headers "$UF/Twin.framework/Versions/A/Headers"
 ln -s A "$UF/Twin.framework/Versions/Current"
@@ -207,6 +254,7 @@ fixture "$T/roots.dylib"
 fixture "$T/backfill.dylib" -DMG_BACKFILL
 fixture "$T/activation.dylib" -DMG_BACKFILL -DMG_ACTIVATION_ROOT
 fixture "$T/initcrash.dylib" -DMG_INIT_CRASH
+fixture "$T/forkhang.dylib" -DMG_FORK_HANG
 HOST="--os $(sw_vers -productVersion) --build $(sw_vers -buildVersion) --arch $(uname -m)"
 BASE="--require /usr/lib/libobjc.A.dylib --require /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
   --root-selector description --root-selector isKindOfClass: --root-selector respondsToSelector:"
@@ -327,6 +375,72 @@ capture --diagnostic --allow-image "$T/initcrash.dylib"
 grep -F "$(printf 'check\trefusal\t-\t-\tclass MGInitCrash: +initialize did not return in its probe')" "$T/rt.tsv" >/dev/null ||
   fail 'a crashing +initialize is not a refusal'
 ! awk -F '\t' '$1 == "check" && $2 == "initialize" && $4 == "MGInitCrash"' "$T/rt.tsv" | grep . >/dev/null || fail 'a crashing class was initialized'
+# spec: tools/objc-runtime-inventory.m header -- a forked probe that never returns from fork() (a fork taken while
+#       another thread held the runtime lock, as one in AppleScriptKit's probe on 10.9.5 did) is ended, and probed again.
+capture --diagnostic --allow-image "$T/forkhang.dylib"
+[ "$rc" = 0 ] || fail "a capture whose forked probe hangs exits $rc"
+row check initialize - MGForkHang changes - -
+! awk -F '\t' '$1 == "check" && $2 == "refusal" && $5 !~ /^non-system image loaded: /' "$T/rt.tsv" | grep . >/dev/null ||
+  fail 'a forked probe that hangs leaves a refusal'
+# spec: tools/objc-runtime-inventory.m header -- classes are probed with each image alone and with every image loaded, and a
+#       change either sees is one change: MGInitDep adds a class method when initmark.dylib is loaded, linked or not;
+#       built with MG_CRASH it aborts there instead, a refusal though its own image alone probes cleanly.
+printf 'int mg_initmark = 1;\n' >"$T/initmark.c"
+printf '%s\n' '#import <Foundation/Foundation.h>' '#include <dlfcn.h>' '#include <objc/runtime.h>' \
+  'static id mg_dep(id self, SEL _cmd) { (void)_cmd; return self; }' '@interface MGInitDep : NSObject' '@end' '@implementation MGInitDep' \
+  '+ (void)initialize {' '  if (!dlsym(RTLD_DEFAULT, "mg_initmark")) return;' '#ifdef MG_CRASH' '  abort();' '#endif' \
+  '  class_addMethod(object_getClass(self), sel_registerName("mgDep"), (IMP)mg_dep, "@16@0:8");' '}' '@end' >"$T/initdep.m"
+env -i PATH=/usr/bin:/bin "$HOST_CC" -dynamiclib "$T/initmark.c" -o "$T/initmark.dylib" 2>"$T/err" &&
+  env -i PATH=/usr/bin:/bin "$HOST_CC" -dynamiclib "$T/initdep.m" -framework Foundation -lobjc -o "$T/initdep.dylib" 2>"$T/err" &&
+  env -i PATH=/usr/bin:/bin "$HOST_CC" -dynamiclib "$T/initdep.m" "$T/initmark.dylib" -framework Foundation -lobjc -o "$T/initdeplinked.dylib" 2>"$T/err" &&
+  env -i PATH=/usr/bin:/bin "$HOST_CC" -DMG_CRASH -dynamiclib "$T/initdep.m" -framework Foundation -lobjc -o "$T/initdepcrash.dylib" 2>"$T/err" ||
+  fail 'the probe context fixtures did not build'
+initdep_changes() {  # the check initialize rows for MGInitDep, TAB-joined with |
+  awk -F '\t' '$1 == "check" && $2 == "initialize" && $4 == "MGInitDep"' "$T/rt.tsv" | tr '\t' '|'
+}
+for dep in initdep initdeplinked; do
+  capture --diagnostic --allow-image "$T/initmark.dylib" --allow-image "$T/$dep.dylib"
+  [ "$rc" = 0 ] && [ "$(initdep_changes)" = 'check|initialize|-|MGInitDep|changes|-|-' ] ||
+    fail "$dep.dylib beside initmark.dylib exits $rc and records the changes: $(initdep_changes)"
+  row method MGInitDep + mgDep @16@0:8 "$dep.dylib" active
+  ! awk -F '\t' '$1 == "check" && $2 == "refusal"' "$T/rt.tsv" | grep MGInitDep >/dev/null || fail "$dep.dylib's class was refused"
+done
+capture --diagnostic --allow-image "$T/initdepcrash.dylib"
+[ "$rc" = 0 ] && ! awk -F '\t' '$1 == "check" && $2 == "refusal"' "$T/rt.tsv" | grep MGInitDep >/dev/null ||
+  fail "a class that crashes only beside another image was refused alone ($rc)"
+capture --diagnostic --allow-image "$T/initmark.dylib" --allow-image "$T/initdepcrash.dylib"
+[ "$rc" = 0 ] && row check refusal - - 'class MGInitDep: +initialize did not return in its probe (signal 6)' - - ||
+  fail "a class that crashes beside an image it does not link was not refused ($rc)"
+# spec: tools/objc-runtime-inventory.m header -- a class whose forked probe ends by a signal is probed again in the tool
+#       run afresh, unforked, and only that verdict counts: MGForkCrash and MGForkChange abort only in a fork of the
+#       process that loaded them, and MGForkChange adds a class method when it initializes unforked.
+printf '%s\n' '#import <Foundation/Foundation.h>' '#include <objc/runtime.h>' '#include <unistd.h>' \
+  'static pid_t mg_loader;' '__attribute__((constructor)) static void mg_record(void) { mg_loader = getpid(); }' \
+  'static id mg_made(id self, SEL _cmd) { (void)_cmd; return self; }' \
+  '@interface MGForkCrash : NSObject' '@end' '@implementation MGForkCrash' '+ (void)initialize { if (getpid() != mg_loader) abort(); }' '@end' \
+  '@interface MGForkChange : NSObject' '@end' '@implementation MGForkChange' \
+  '+ (void)initialize { if (getpid() != mg_loader) abort(); class_addMethod(object_getClass(self), sel_registerName("mgMade"), (IMP)mg_made, "@16@0:8"); }' \
+  '@end' >"$T/forkinit.m"
+env -i PATH=/usr/bin:/bin "$HOST_CC" -dynamiclib "$T/forkinit.m" -framework Foundation -lobjc -o "$T/forkinit.dylib" 2>"$T/err" ||
+  fail 'the fork-only +initialize fixture did not build'
+capture --diagnostic --allow-image "$T/forkinit.dylib"
+[ "$rc" = 0 ] || fail "a capture of fork-only +initialize crashes exits $rc"
+! awk -F '\t' '$1 == "check" && $2 == "refusal"' "$T/rt.tsv" | grep MGFork >/dev/null || fail 'a class that crashes only in a fork was refused'
+[ "$(awk -F '\t' '$1 == "check" && $2 == "initialize" && $4 ~ /^MGFork/' "$T/rt.tsv" | tr '\t' ' ')" = 'check initialize - MGForkChange changes - -' ] ||
+  fail "the fork-only crashes record changes: $(awk -F '\t' '$1 == "check" && $2 == "initialize" && $4 ~ /^MGFork/' "$T/rt.tsv" | tr '\t' '|')"
+row method MGForkChange + mgMade @16@0:8 forkinit.dylib active
+# spec: tools/objc-runtime-inventory.m header -- a probe child that does not finish is a refusal naming its image:
+#       seqneed.dylib loads after seqmark.dylib, as its preflight shows, but aborts loaded alone.
+printf '#include <dlfcn.h>\n#include <stdlib.h>\n__attribute__((constructor)) static void mg_need(void) { if (!dlsym(RTLD_DEFAULT, "mg_seqmark")) abort(); }\n' >"$T/seqneed.c"
+printf 'int mg_seqmark = 1;\n' >"$T/seqmark.c"
+for f in seqmark seqneed; do
+  env -i PATH=/usr/bin:/bin "$HOST_CC" -dynamiclib "$T/$f.c" -o "$T/$f.dylib" 2>"$T/err" || fail "fixture $f did not build"
+done
+capture --diagnostic --allow-image "$T/seqmark.dylib" --allow-image "$T/seqneed.dylib"
+[ "$rc" = 0 ] && row check refusal - - "fixture image $T/seqneed.dylib: its +initialize probe did not finish (signal 6)" - - ||
+  fail "a probe child that crashes loading its image is not a refusal ($rc)"
+capture --allow-image "$T/seqmark.dylib" --allow-image "$T/seqneed.dylib"
+refused 'a probe child that crashes in production' "fixture image $T/seqneed.dylib: its +initialize probe did not finish (signal 6)"
 capture --diagnostic --behavior-class NSProxy
 [ "$rc" = 2 ] || fail "a behavior class without behavior selectors exits $rc, want 2"
 capture --diagnostic --root-selector release --behavior-class NSProxy --behavior-selector release
@@ -920,6 +1034,57 @@ for kv in covered_units:6 floor_only_units:1 newer_only_units:1 both_units:4; do
 done
 grep -Fx "newer${TAB}$FW/A.framework/Frameworks/Bad.framework${TAB}$FW/A.framework/Frameworks/Bad.framework/Headers/Bad.h${TAB}reached${TAB}-" "$T/u6/coverage.tsv" >/dev/null ||
   fail 'the moved framework is not under its newer path in coverage.tsv'
+# spec: scripts/objc-reference-set.sh header -- unit-include adds an SDK directory to one unit's translation unit only;
+#       unit-context imports another unit's headers first, in recipe order, and coverage.tsv keeps them their owner's.
+CX="$T/cx-sdk"
+mkdir -p "$CX/usr/include/libfx2/fx2" "$CX/$FW/Ctx.framework/Headers" "$CX/$FW/Ctx2.framework/Headers" "$CX/$FW/Uses.framework/Headers"
+printf 'typedef int Fx2Core;\n' >"$CX/usr/include/libfx2/fx2/core.h"
+printf '#include <fx2/core.h>\nFx2Core Fx2Api(void);\n' >"$CX/usr/include/libfx2/fx2/api.h"
+printf 'typedef int CtxBase;\n' >"$CX/$FW/Ctx.framework/Headers/Ctx.h"
+printf 'typedef CtxBase CtxMore;\n' >"$CX/$FW/Ctx2.framework/Headers/Ctx2.h"
+printf 'CtxMore UsesThing(CtxBase value);\n' >"$CX/$FW/Uses.framework/Headers/Uses.h"
+CXLINES="unit-include SIDE usr/lib/libfx2.dylib usr/include/libfx2
+unit-context SIDE $FW/Ctx2.framework $FW/Ctx.framework/Headers/Ctx.h
+unit-context SIDE $FW/Uses.framework $FW/Ctx.framework/Headers/Ctx.h
+unit-context SIDE $FW/Uses.framework $FW/Ctx2.framework/Headers/Ctx2.h"
+cxbuild() {  # $1 output, $2 the recipe lines in place of CXLINES (SIDE becoming each side)
+  { grep -Ev '^(floor|newer)-header ' "$PLAIN"; printf 'newer-parse-target arm64-apple-macos11.0\n'
+    for s in floor newer; do
+      printf 'usr-include-unit %s usr/include/libfx2 usr/lib/libfx2.dylib\n' "$s"
+      [ ! -f "$CX/usr/include/fx3.h" ] || printf 'usr-include-unit %s usr/include/fx3.h usr/lib/libfx3.dylib\n' "$s"
+      printf '%s\n' "$2" | sed "s/^\\([a-z-]*\\) SIDE /\\1 $s /" | grep .
+    done; } >"$T/cx.recipe"
+  build --output "$1" --recipe "$T/cx.recipe" --floor-sdk "$CX" --newer-sdk "$CX"
+}
+cxbuild "$T/cx1" "$CXLINES"
+[ "$rc" = 0 ] || fail "a build with include dirs and context headers exits $rc"
+for s in floor newer; do
+  grep -Fx "$s${TAB}$FW/Ctx.framework${TAB}$FW/Ctx.framework/Headers/Ctx.h${TAB}reached${TAB}-" "$T/cx1/coverage.tsv" >/dev/null &&
+    grep -Fx "$s${TAB}$FW/Ctx2.framework${TAB}$FW/Ctx2.framework/Headers/Ctx2.h${TAB}reached${TAB}-" "$T/cx1/coverage.tsv" >/dev/null &&
+    grep -Fx "$s${TAB}usr/lib/libfx2.dylib${TAB}usr/include/libfx2/fx2/core.h${TAB}reached${TAB}-" "$T/cx1/coverage.tsv" >/dev/null ||
+    fail "the $s context headers are not their owners' in coverage.tsv: $(tr '\t' '|' <"$T/cx1/coverage.tsv" | tr '\n' ' ')"
+done
+[ "$(grep -c "${TAB}$FW/Uses.framework${TAB}" "$T/cx1/coverage.tsv")" = 2 ] || fail 'the unit with context headers owns more than its own header'
+grep '^UsesThing	' "$T/cx1/floor-functions.tsv" >/dev/null && grep '^Fx2Api	' "$T/cx1/floor-functions.tsv" >/dev/null ||
+  fail 'the units needing an include dir or context headers declared nothing'
+cxbuild "$T/cx2" "$(printf '%s\n' "$CXLINES" | grep -v '^unit-include ')"
+[ "$rc" = 4 ] && [ ! -e "$T/cx2" ] &&
+  grep -F "the floor unit usr/lib/libfx2.dylib does not parse: error-level parser diagnostic in usr/include/libfx2/fx2/api.h: 'fx2/core.h' file not found" "$T/err" >/dev/null ||
+  fail "a unit needing an include dir built without one ($rc)"
+cxbuild "$T/cx2" "$(printf '%s\n' "$CXLINES" | grep -v "^unit-context SIDE $FW/Uses")"
+[ "$rc" = 4 ] && [ ! -e "$T/cx2" ] &&
+  grep -F "the floor unit $FW/Uses.framework does not parse: error-level parser diagnostic in $FW/Uses.framework/Headers/Uses.h: unknown type name 'CtxMore'" "$T/err" >/dev/null ||
+  fail "a unit needing context headers built without them ($rc)"
+cxbuild "$T/cx2" "$(printf '%s\n' "$CXLINES" | awk 'NR == 3 {h = $0; next} {print} END {print h}')"
+[ "$rc" = 4 ] && [ ! -e "$T/cx2" ] &&
+  grep -F "the floor unit $FW/Uses.framework does not parse: error-level parser diagnostic in $FW/Ctx2.framework/Headers/Ctx2.h: unknown type name 'CtxBase'" "$T/err" >/dev/null ||
+  fail "context headers were not imported in recipe order ($rc)"
+printf '#include <fx2/core.h>\nFx2Core Fx3Api(void);\n' >"$CX/usr/include/fx3.h"
+cxbuild "$T/cx2" "$CXLINES"
+rm "$CX/usr/include/fx3.h"
+[ "$rc" = 4 ] && [ ! -e "$T/cx2" ] &&
+  grep -F "the floor unit usr/lib/libfx3.dylib does not parse: error-level parser diagnostic in usr/include/fx3.h: 'fx2/core.h' file not found" "$T/err" >/dev/null ||
+  fail "one unit's include dir reached another unit ($rc)"
 # spec: scripts/objc-reference-set.sh header -- one identity declared differently by two units is refused in every
 #       merged file, naming the file, its key and both units, never kept from either.
 conflict() {  # $1 output, $2 the file and key the refusal names

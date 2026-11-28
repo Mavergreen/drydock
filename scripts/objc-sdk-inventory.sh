@@ -3,7 +3,7 @@
 set -eu
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH SDKROOT CCC_OVERRIDE_OPTIONS
 fail() { echo "objc-sdk-inventory: $*" >&2; exit 4; }
-usage() { echo 'usage: objc-sdk-inventory.sh --clang-prefix PREFIX --sdk SDKROOT [--target TRIPLE] --header HEADER [--header HEADER ...] [--signature-output FILE] [--function-output FILE]' >&2; exit 2; }
+usage() { echo 'usage: objc-sdk-inventory.sh --clang-prefix PREFIX --sdk SDKROOT [--target TRIPLE] [--include-dir DIR ...] --header HEADER [--header HEADER ...] [--signature-output FILE] [--function-output FILE]' >&2; exit 2; }
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 prefix= sdk= target= headers=0 signatures= functions=
 parse() {
@@ -17,6 +17,7 @@ while [ "$#" -gt 0 ]; do
     --signature-output) [ -z "$signatures" ] || usage; signatures=$2 ;;
     --function-output) [ -z "$functions" ] || usage; functions=$2 ;;
     --header) headers=$((headers + 1)) ;;
+    --include-dir) ;;
     *) usage ;;
   esac
   shift 2

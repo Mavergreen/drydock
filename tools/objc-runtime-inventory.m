@@ -45,12 +45,23 @@
  * override, fixture or loaded; SIGNATURE is anchor-apple, not-checked, not-on-disk or invalid. An image
  * row names a path only for system images. No addresses, host names or user paths are written.
  * Rows describe each class as a program that messages it sees it, after its +initialize. Every
- * class of a required or fixture image that answers +class is first probed in a forked child,
- * which sends it +class and compares its superclass and own method lists (both kinds) before and
- * after. A class that changes is then sent +class here, before anything is listed, and gets a
- * "check initialize" row; the builder holds that set to a reviewed list. A class that does not
- * change is never initialized here, and one whose +initialize crashes or does not return within
- * 20 seconds is a refusal. (On 10.9.5, +[NSURLSession initialize] moves NSURLSession under
+ * class of a required or fixture image that answers +class is first probed in two contexts, each in
+ * this tool run afresh as "objc-runtime-inventory --probe-child KIND IMAGE [KIND IMAGE]..." (KIND
+ * required or fixture): once per image, loading only that image (and the images it links), and once
+ * with every such image loaded, in the order this process loaded them. For each class the child forks
+ * a child that sends it +class and compares its superclass and own method lists (both kinds) before
+ * and after. A forked probe that ends by a signal (a timeout among them, and a fork that does not
+ * answer within 30 seconds, which is killed) is not a verdict: the class
+ * is probed again in this tool run afresh as "objc-runtime-inventory --probe-class CLASS KIND
+ * IMAGE...", which loads the same images and sends that class +class without forking, and only that
+ * probe counts (some images make a fork of any process that loaded them unsafe; on 10.9.5
+ * AddressBook, GameKit and MapKit do). A change in either context is a change (a class whose
+ * +initialize changes it only beside an image it does not link among them): the class is then sent
+ * +class here, before anything is listed, and gets one "check initialize" row; the builder holds that
+ * set to a reviewed list. A class that does not change is never initialized here, and one whose
+ * +initialize crashes or does not return within 20 seconds in either context is a refusal, as is a
+ * probe child that does not finish (an image failing to load within 20 seconds among the ways), named
+ * by its image or as the probe with every image loaded. (On 10.9.5, +[NSURLSession initialize] moves NSURLSession under
  * CFNetwork's __NSCFURLSession, where its factory methods live; its five siblings move alike.)
  * class rows cover every class the runtime lists. method rows, one per method-list entry, cover
  * classes whose image is required or fixture; the first entry for a selector is the one dispatch
@@ -369,9 +380,32 @@ static uint64_t dispatch_state(Class c) {
 }
 /* A probe child that caught signal N exits 64 + N (the parent reports "signal N"). */
 static void probe_exit(int sig) { _exit(64 + sig); }
+/* Waits for pid, killing it after secs seconds: a forked child can hang before its own alarm is set (in fork() itself,
+ * or on a lock another thread held when it was taken). 0 with its status, -1 when it cannot be waited for. */
+static int wait_bounded(pid_t pid, int *status, int secs) {
+    struct timeval start, now;
+    pid_t r;
+    gettimeofday(&start, NULL);
+    while ((r = waitpid(pid, status, WNOHANG)) != pid) {
+        if (r < 0 && errno != EINTR) return -1;
+        gettimeofday(&now, NULL);
+        if ((now.tv_sec - start.tv_sec) * 1000000L + (now.tv_usec - start.tv_usec) >= secs * 1000000L) {
+            kill(pid, SIGKILL);
+            while ((r = waitpid(pid, status, 0)) < 0) if (errno != EINTR) return -1;
+            return 0;
+        }
+        usleep(1000);
+    }
+    return 0;
+}
 /* Whether initializing c changes it: 1 yes, 0 no, -1 its +initialize did not return. The class is
  * initialized in a forked child (by +class, the one message it is sent), so a class that does not
  * change is never initialized here, and one that crashes takes only the child with it. */
+static int verdict(int status, int *how) {
+    *how = WIFEXITED(status) ? (WEXITSTATUS(status) > 64 && WEXITSTATUS(status) != 126 ? 1000 + WEXITSTATUS(status) - 64 : WEXITSTATUS(status)) :
+           WIFSIGNALED(status) ? 1000 + WTERMSIG(status) : -1;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : WIFEXITED(status) && WEXITSTATUS(status) == 3 ? 1 : -1;
+}
 static int initialize_changes(Class c, int *how) {
     static const int sigs[] = { SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGALRM };
     int status;
@@ -383,6 +417,7 @@ static int initialize_changes(Class c, int *how) {
     if (!pid) {
         int null = open("/dev/null", O_WRONLY);
         uint64_t before = dispatch_state(c);
+        close(3);
         /* platform: a crash in the child is this tool's measurement, not a report for the user. */
         task_set_exception_ports(mach_task_self(), EXC_MASK_ALL, MACH_PORT_NULL, EXCEPTION_DEFAULT, THREAD_STATE_NONE);
         for (i = 0; i < sizeof sigs / sizeof *sigs; i++) signal(sigs[i], probe_exit);
@@ -391,10 +426,8 @@ static int initialize_changes(Class c, int *how) {
         ((Class (*)(Class, SEL))objc_msgSend)(c, sel_registerName("class"));
         _exit(dispatch_state(c) == before ? 0 : 3);
     }
-    while (waitpid(pid, &status, 0) < 0) if (errno != EINTR) return -1;
-    *how = WIFEXITED(status) ? (WEXITSTATUS(status) > 64 ? 1000 + WEXITSTATUS(status) - 64 : WEXITSTATUS(status)) :
-           WIFSIGNALED(status) ? 1000 + WTERMSIG(status) : -1;
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : WIFEXITED(status) && WEXITSTATUS(status) == 3 ? 1 : -1;
+    if (wait_bounded(pid, &status, LOAD_TIMEOUT + 10) < 0) return -1;
+    return verdict(status, how);
 }
 static int write_all(int fd, const char *p, size_t n);
 /* --preflight-child IMAGE...: this tool run afresh to load each IMAGE in order, the last the candidate. It
@@ -468,38 +501,193 @@ static int preflight(const char *self, char **accepted, size_t naccepted, const 
     return 0;
 }
 
-/* Every class of a required or fixture image that answers +class is probed; each one +initialize
- * changes is then initialized in this process, before anything is listed, and recorded.
- * platform: this runs as soon as those images load, before any code-signing check: a child forked
- *           after Security has validated code crashes in hundreds of AppKit initializers. */
-static int probed_image(const char *name, char **require, size_t nrequire, char **allow, size_t nallow) {
-    size_t j;
-    char real[PATH_MAX];
+/* The images a probe loads, as KIND IMAGE pairs (KIND required or fixture), in order, and whether dyld's name for a
+ * class's image is one of them: a required image by IMAGE, a fixture's also by IMAGE resolved. Exits 2 on a bad KIND
+ * and 1 when an image does not load within LOAD_TIMEOUT seconds (it is then killed by SIGALRM). */
+struct probe_set { int n; char **kind, **path; char (*real)[PATH_MAX]; int *resolved; };
+static void probe_load(struct probe_set *ps, int npairs, char **pairs) {
+    static const int sigs[] = { SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGALRM };
+    int null = open("/dev/null", O_WRONLY), i;
+    /* platform: a crash in the child is this tool's measurement, not a report for the user. */
+    task_set_exception_ports(mach_task_self(), EXC_MASK_ALL, MACH_PORT_NULL, EXCEPTION_DEFAULT, THREAD_STATE_NONE);
+    for (i = 0; i < (int)(sizeof sigs / sizeof *sigs); i++) signal(sigs[i], probe_exit);
+    if (null >= 0) { dup2(null, 1); dup2(null, 2); }
+    ps->n = npairs;
+    if (!(ps->kind = calloc((size_t)npairs + 1, sizeof *ps->kind)) || !(ps->path = calloc((size_t)npairs + 1, sizeof *ps->path)) ||
+        !(ps->real = calloc((size_t)npairs + 1, sizeof *ps->real)) || !(ps->resolved = calloc((size_t)npairs + 1, sizeof *ps->resolved))) _exit(5);
+    for (i = 0; i < npairs; i++) {
+        ps->kind[i] = pairs[2 * i]; ps->path[i] = pairs[2 * i + 1];
+        if (strcmp(ps->kind[i], "required") && strcmp(ps->kind[i], "fixture")) _exit(2);
+        ps->resolved[i] = !strcmp(ps->kind[i], "fixture") && realpath(ps->path[i], ps->real[i]);
+    }
+    for (i = 0; i < npairs; i++) {
+        alarm(LOAD_TIMEOUT);
+        if (!dlopen(ps->path[i], RTLD_NOW | RTLD_GLOBAL)) _exit(1);
+        alarm(0);
+    }
+}
+static int probe_member(const struct probe_set *ps, const char *name) {
+    int i;
     if (!name) return 0;
-    for (j = 0; j < nrequire; j++) if (!strcmp(name, require[j])) return 1;
-    for (j = 0; j < nallow; j++) if (!strcmp(name, allow[j]) || (realpath(allow[j], real) && !strcmp(name, real))) return 1;
+    for (i = 0; i < ps->n; i++) if (!strcmp(name, ps->path[i]) || (ps->resolved[i] && !strcmp(name, ps->real[i]))) return 1;
     return 0;
 }
-static void initialize_changed(char **require, size_t nrequire, char **allow, size_t nallow) {
+/* --probe-child KIND IMAGE [KIND IMAGE]...: this tool run afresh to load each IMAGE in order (dyld brings what each
+ * links) and probe every class of theirs that answers +class, each in a fork. A forked probe that ends by a signal is
+ * not a verdict: the class is probed again by --probe-class over the same images, and only that probe counts.
+ * Descriptor 3 gets "changes\tCLASS" or "refused\tCLASS\tHOW\tN" (HOW signal or exit) per class as it is probed,
+ * then "done"; a failure to report exits 5. */
+static int reprobe(const char *self, const char *name, int npairs, char **pairs, int *how);
+static int probe_child(const char *self, int npairs, char **pairs) {
+    struct probe_set ps;
     unsigned n = 0, k;
-    Class *cs = objc_copyClassList(&n), *changed;
-    size_t nchanged = 0, i;
+    Class *cs;
     SEL cls = sel_registerName("class");
-    if (!cs) return;
-    if (!(changed = calloc(n ? n : 1, sizeof *changed))) oom();
+    char *line;
+    fcntl(3, F_SETFD, FD_CLOEXEC);
+    probe_load(&ps, npairs, pairs);
+    if (!(cs = objc_copyClassList(&n))) n = 0;
     for (k = 0; k < n; k++) {
         int r, how;
-        if (!probed_image(class_getImageName(cs[k]), require, nrequire, allow, nallow) || !resolves(cs[k], 1, cls)) continue;
-        if ((r = initialize_changes(cs[k], &how)) < 0)
-            refuse("class %s: +initialize did not return in its probe (%s %d)", class_getName(cs[k]), how >= 1000 ? "signal" : "exit", how >= 1000 ? how - 1000 : how);
-        else if (r) changed[nchanged++] = cs[k];
+        if (!probe_member(&ps, class_getImageName(cs[k])) || !resolves(cs[k], 1, cls)) continue;
+        if ((r = initialize_changes(cs[k], &how)) < 0 && how >= 1000) r = reprobe(self, class_getName(cs[k]), npairs, pairs, &how);
+        if (r < 0) {
+            if (asprintf(&line, "refused\t%s\t%s\t%d\n", class_getName(cs[k]), how >= 1000 ? "signal" : "exit", how >= 1000 ? how - 1000 : how) < 0) _exit(5);
+        } else if (r) {
+            if (asprintf(&line, "changes\t%s\n", class_getName(cs[k])) < 0) _exit(5);
+        } else continue;
+        if (write_all(3, line, strlen(line))) _exit(5);
+        free(line);
     }
-    for (i = 0; i < nchanged; i++) {
-        ((Class (*)(Class, SEL))objc_msgSend)(changed[i], cls);
-        row("check", "initialize", "-", class_getName(changed[i]), "changes", "-", "-");
+    if (write_all(3, "done\n", 5)) _exit(5);
+    _exit(0);
+}
+/* --probe-class CLASS KIND IMAGE [KIND IMAGE]...: this tool run afresh to load each IMAGE in order and send CLASS, a
+ * class of one of them, +class without forking; it exits as a forked probe does: 0 unchanged, 3 changed, 64 + N on
+ * signal N, and 4 when CLASS is not a class of those images. */
+static int probe_class(const char *name, int npairs, char **pairs) {
+    struct probe_set ps;
+    Class c;
+    uint64_t before;
+    probe_load(&ps, npairs, pairs);
+    if (!(c = objc_lookUpClass(name)) || !probe_member(&ps, class_getImageName(c))) _exit(4);
+    before = dispatch_state(c);
+    alarm(20);
+    ((Class (*)(Class, SEL))objc_msgSend)(c, sel_registerName("class"));
+    _exit(dispatch_state(c) == before ? 0 : 3);
+}
+/* Whether initializing name changes it, by probe_class in this tool run afresh: as initialize_changes answers. */
+static int reprobe(const char *self, const char *name, int npairs, char **pairs, int *how) {
+    char **args;
+    int status;
+    pid_t pid;
+    *how = -1;
+    if (!(args = calloc((size_t)npairs * 2 + 4, sizeof *args))) return -1;
+    args[0] = (char *)self; args[1] = "--probe-class"; args[2] = (char *)name;
+    memcpy(args + 3, pairs, (size_t)npairs * 2 * sizeof *args);
+    fflush(NULL);
+    if ((pid = fork()) < 0) { free(args); return -1; }
+    if (!pid) { execve(self, args, environ); _exit(126); }
+    free(args);
+    while (waitpid(pid, &status, 0) < 0) if (errno != EINTR) return -1;
+    return verdict(status, how);
+}
+/* Probes, in a probe child (above) over the accepted images selected by pick (all of them when pick is -1, else that
+ * one), the classes of those images; refuses each class that did not return, and refuses as `what` if the child did
+ * not finish; pushes onto changed the name of each class +initialize changes. It is exec'd, not only forked: a class
+ * whose +initialize returns in a process can crash in a fork of one (on 10.9.5, a thousand AppKit, AddressBook,
+ * GameKit and MapKit classes do). */
+static void probe_images(const char *self, char **kinds, char **accepted, size_t naccepted, long pick, const char *what,
+                         struct strings *changed) {
+    int status, out[2];
+    char **args, *buf = NULL, *p, *e;
+    size_t len = 0, cap = 0, i, npairs = pick < 0 ? naccepted : 1;
+    ssize_t got;
+    pid_t pid;
+    int done = 0;
+    if (!(args = calloc(npairs * 2 + 3, sizeof *args))) oom();
+    args[0] = (char *)self; args[1] = "--probe-child";
+    for (i = 0; i < npairs; i++) {
+        size_t a = pick < 0 ? i : (size_t)pick;
+        args[2 + 2 * i] = kinds[a]; args[3 + 2 * i] = accepted[a];
     }
-    free(changed);
-    free(cs);
+    fflush(NULL);
+    if (pipe(out)) { free(args); refuse("%s: cannot create a pipe for its +initialize probe: %s", what, strerror(errno)); return; }
+    if ((pid = fork()) < 0) { free(args); close(out[0]); close(out[1]); refuse("%s: cannot fork its +initialize probe: %s", what, strerror(errno)); return; }
+    if (!pid) {
+        close(out[0]);
+        dup2(out[1], 3);
+        if (out[1] != 3) close(out[1]);
+        execve(self, args, environ);
+        _exit(126);
+    }
+    free(args);
+    close(out[1]);
+    for (;;) {
+        if (len + 4096 + 1 > cap) { cap = cap ? 2 * cap : 65536; if (!(buf = realloc(buf, cap))) oom(); }
+        if ((got = read(out[0], buf + len, cap - len - 1)) < 0) { if (errno == EINTR) continue; break; }
+        if (!got) break;
+        len += (size_t)got;
+    }
+    close(out[0]);
+    while (waitpid(pid, &status, 0) < 0) if (errno != EINTR) { status = -1; break; }
+    if (!buf && !(buf = malloc(1))) oom();
+    buf[len] = 0;
+    for (p = buf; (e = strchr(p, '\n')); p = e + 1) {
+        char *f[4] = { p, NULL, NULL, NULL }, *t;
+        int nf = 1;
+        *e = 0;
+        for (t = p; *t && nf < 4; t++) if (*t == '\t') { *t = 0; f[nf++] = t + 1; }
+        if (nf == 1 && !strcmp(f[0], "done")) done = 1;
+        else if (nf == 2 && !strcmp(f[0], "changes")) {
+            char *c;
+            for (i = 0; i < changed->n && strcmp(changed->v[i], f[1]); i++) ;
+            if (i < changed->n) continue;
+            if (!(c = strdup(f[1]))) oom();
+            push(changed, c);
+        } else if (nf == 4 && !strcmp(f[0], "refused")) refuse("class %s: +initialize did not return in its probe (%s %s)", f[1], f[2], f[3]);
+    }
+    if (status == -1) refuse("%s: its +initialize probe did not finish (cannot wait for it: %s)", what, strerror(errno));
+    else if (!done || !WIFEXITED(status) || WEXITSTATUS(status)) {
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 126) refuse("%s: its +initialize probe did not finish (cannot run the tool %s)", what, self);
+        else if (WIFEXITED(status) && WEXITSTATUS(status) > 64) refuse("%s: its +initialize probe did not finish (signal %d)", what, WEXITSTATUS(status) - 64);
+        else if (WIFSIGNALED(status)) refuse("%s: its +initialize probe did not finish (signal %d)", what, WTERMSIG(status));
+        else if (WIFEXITED(status) && WEXITSTATUS(status) == 1) refuse("%s: its +initialize probe did not finish (%s)", what, pick < 0 ? "its images did not load" : "it did not load alone");
+        else refuse("%s: its +initialize probe did not finish (exit %d)", what, WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+    }
+    free(buf);
+}
+/* Every class of a required or fixture image that answers +class is probed in two contexts: each image in a probe
+ * child of its own, and every accepted image in one probe child, loaded in the accepted order (as this process
+ * loaded them). A change either sees is a change, recorded once: the class is initialized in this process, before
+ * anything is listed, and gets its row. accepted holds the images loaded here, the required ones first. */
+static void initialize_changed(const char *self, char **accepted, size_t naccepted, char **require, size_t nrequire) {
+    struct strings changed = {NULL, 0, 0};
+    char **kinds, what[PATH_MAX + 64];
+    size_t i, j;
+    SEL cls = sel_registerName("class");
+    if (!naccepted) return;
+    if (!(kinds = calloc(naccepted, sizeof *kinds))) oom();
+    for (i = 0; i < naccepted; i++) {
+        kinds[i] = "fixture";
+        for (j = 0; j < nrequire; j++) if (accepted[i] == require[j]) kinds[i] = "required";
+    }
+    for (i = 0; i < naccepted; i++) {
+        snprintf(what, sizeof what, "%s image %s", kinds[i], accepted[i]);
+        probe_images(self, kinds, accepted, naccepted, (long)i, what, &changed);
+    }
+    probe_images(self, kinds, accepted, naccepted, -1, "the probe with every image loaded", &changed);
+    free(kinds);
+    for (i = 0; i < changed.n; i++) {
+        Class c = objc_lookUpClass(changed.v[i]);
+        if (!c) refuse("class %s: +initialize changed it in its probe, but it is not loaded here", changed.v[i]);
+        else {
+            ((Class (*)(Class, SEL))objc_msgSend)(c, cls);
+            row("check", "initialize", "-", changed.v[i], "changes", "-", "-");
+        }
+        free(changed.v[i]);
+    }
+    free(changed.v);
 }
 
 static void behavior(const char *name, char **selectors, size_t nsel) {
@@ -635,6 +823,8 @@ int main(int argc, char **argv) {
     if (argc >= 3 && !strcmp(argv[1], "--preflight-child")) return preflight_child(argc - 2, argv + 2);
     if (!require || !allow || !roots || !behave || !probe || !absent || !ident || !accepted) oom();
     if (_NSGetExecutablePath(exe, &nexe) || !realpath(exe, self)) { fprintf(stderr, "objc-runtime-inventory: cannot find itself\n"); return 4; }
+    if (argc >= 4 && argc % 2 == 0 && !strcmp(argv[1], "--probe-child")) return probe_child(self, (argc - 2) / 2, argv + 2);
+    if (argc >= 5 && argc % 2 == 1 && !strcmp(argv[1], "--probe-class")) return probe_class(argv[2], (argc - 3) / 2, argv + 3);
     @autoreleasepool {
     for (a = 1; a < argc; a++) {
         const char *o = argv[a];
@@ -737,7 +927,7 @@ int main(int argc, char **argv) {
         for (i = 0; i < refusals.n; i++) fprintf(stderr, "objc-runtime-inventory: refused: %s\n", refusals.v[i]);
         return 4;
     }
-    initialize_changed(require, nrequire, allow, nallow);
+    initialize_changed(self, accepted, naccepted, require, nrequire);
 
     /* Images. */
     nimages = _dyld_image_count();

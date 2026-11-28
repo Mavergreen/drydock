@@ -92,6 +92,17 @@ has method ArmOnly - armMethod 'v16@0:8' '*' '*' 0
 grep -F 'target=arm64-apple-macos11.0' "$T/err" >/dev/null || fail 'the arm64 parse does not report its target'
 run --sdk "$NEW_SDK" --header "$T/arm.h"
 [ "$rc" = 0 ] && [ ! -s "$T/out" ] || fail 'the default target is not x86_64'
+# spec: tools/objc-sdk-inventory.c header -- --include-dir is searched first and must resolve below the SDK.
+printf '#include <_int8_t.h>\n' >"$T/inc.h"
+[ ! -e "$SDK/usr/include/_int8_t.h" ] && [ -f "$SDK/usr/include/sys/_types/_int8_t.h" ] || fail 'the include-dir fixture header is not only in usr/include/sys/_types'
+expect_failure 4 --sdk "$SDK" --header "$T/inc.h"
+run --sdk "$SDK" --include-dir "$SDK/usr/include/sys/_types" --header "$T/inc.h"
+[ "$rc" = 0 ] && grep -Fx 'objc-sdk-inventory: sdk-header usr/include/sys/_types/_int8_t.h' "$T/err" >/dev/null ||
+  fail "a parse finding a header only through its include directory exits $rc"
+expect_failure 4 --sdk "$SDK" --include-dir "$T/elsewhere" --header "$T/inc.h"
+grep -F "objc-sdk-inventory: include directory outside the SDK: $T/elsewhere" "$T/err" >/dev/null ||
+  fail 'an include directory outside the SDK is not refused by name'
+expect_failure 4 --sdk "$SDK" --include-dir "$SDK/usr/include/nosuch" --header "$T/inc.h"
 printf 'typedef int not_an_objc_api;\n' >"$T/empty.h"
 run --sdk "$SDK" --header "$T/empty.h"
 [ "$rc" = 0 ] && [ ! -s "$T/out" ] || fail 'valid empty input treated as failure or invented facts'

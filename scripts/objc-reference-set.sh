@@ -33,14 +33,18 @@
 #          x86_64-apple-macos10.9. What
 #          units reads, SIDE floor or newer and each path SDK-relative: unit-exclusion SIDE UNIT REASON and
 #          header-exclusion SIDE HEADER REASON (REASON the rest of the line); unit-headers SIDE UNIT
-#          HEADER..., a unit's header list in parse order in place of its default; usr-include-unit SIDE
+#          HEADER..., a unit's header list in parse order in place of its default; unit-include SIDE UNIT
+#          DIR, an SDK directory added (-I) to that unit's translation unit alone; unit-context SIDE UNIT
+#          HEADER, a header of another parsed unit imported before the unit's own (in recipe order), which
+#          stays its owner's (both may be given more than once for a unit); usr-include-unit SIDE
 #          PREFIX DYLIB, the usr/include file or directory PREFIX whose headers belong to the unit DYLIB
 #          (usr/lib/NAME.dylib); out-of-scope SIDE PREFIX REASON, an SDK-relative file or directory
 #          whose .h files are outside the public set (System/iOSSupport, a non-current version). All but floor-header, newer-header, initialize-change, root-subset,
 #          floor-framework-override, the parse targets and what units reads are required, and name, the floor
 #          identity, the SDK arches, the parse targets and absent-target are given once. Each value has one form (a selector, a class, an absolute image
 #          path, a path without .. and so on); a recipe with an unknown key, a missing or repeated one, a
-#          line given twice, a second line for one SIDE and UNIT, HEADER or PREFIX, a control character
+#          line given twice, a second line for one SIDE and UNIT, HEADER or PREFIX (but unit-include and
+#          unit-context), a control character
 #          (a tab among them) in a value, or a value outside its key's form (a path outside it named) is
 #          refused whole.
 #          capture runs tools/objc-runtime-inventory.m on the recipe's floor host with its image
@@ -86,7 +90,8 @@
 #          witness among them, are then absent, and absent evidence cannot close anything. A side with a
 #          header list, the recipe's floor-header or newer-header lines or the --*-header options that
 #          replace them (fixtures), parses it as one translation unit. A side without one parses each unit
-#          units lists with STATUS parse on its own, in units order, its header list in order: any parse
+#          units lists with STATUS parse on its own, in units order, its unit-context headers and then its
+#          header list in order, with its unit-include directories: any parse
 #          error refuses the build, naming the unit, the header and the first diagnostic, and so does a
 #          unit including a file outside the SDK and the compiler resource directory; what units says on
 #          stderr (each framework with no headers) is passed on. The units' facts, signatures and
@@ -160,7 +165,10 @@
 #          usr/include header no prefix or exclusion names, a prefix that matches nothing, an exclusion
 #          naming nothing in the tree, a unit-headers header that is not the unit's own, a header two units
 #          hold (an excluded unit yields), two units of one side with one bundle name (NAME.framework) and
-#          a unit left with no header, and a header a unit holds whose path is outside the recipe path form
+#          a unit left with no header, a unit-include naming no unit, an excluded one or no directory of
+#          the SDK, a unit-context naming no unit or an excluded one, or naming the unit's own header, a
+#          header no unit holds (a symlink among them), one an excluded unit holds or one a
+#          header-exclusion removes, and a header a unit holds whose path is outside the recipe path form
 #          (a space or a glob character among them, which a header list cannot carry), are refused, every
 #          refusal listed, and nothing is printed.
 #          --owners FILE also writes, unsorted, HEADER TAB UNIT for every header a unit holds (an
@@ -227,7 +235,9 @@ recipe_check() {
       form["unit-exclusion"] = form["header-exclusion"] = form["out-of-scope"] = "(floor|newer) [^ ]+ [ -~]+"
       form["unit-headers"] = "(floor|newer) [^ ]+( [^ ]+)+"
       form["usr-include-unit"] = "(floor|newer) [^ ]+ usr/lib/[^ ]+"
+      form["unit-include"] = form["unit-context"] = "(floor|newer) [^ ]+ [^ ]+"
       last["unit-exclusion"] = last["header-exclusion"] = last["out-of-scope"] = 3; last["usr-include-unit"] = 4; last["unit-headers"] = 1000000
+      last["unit-include"] = last["unit-context"] = 4; several["unit-include"] = several["unit-context"] = 1
       n = split("name floor-os floor-build floor-arch floor-sdk-arch newer-sdk-arch absent-target floor-parse-target newer-parse-target", s, " ")
       for (i = 1; i <= n; i++) single[s[i]] = 1
       optional["floor-parse-target"] = optional["newer-parse-target"] = 1
@@ -251,7 +261,7 @@ recipe_check() {
       if (k in last) {
         for (i = 3; i <= NF && i <= last[k]; i++)
           if ($i !~ ("^" path "$") || ("/" $i "/") ~ /\/\.\.?\//) bad("unexpected path " $i ": " $0)
-        if ((k SUBSEP $2 SUBSEP $3) in keyed) bad("repeated " k " " $2 " " $3 ": " $0)
+        if (!(k in several) && (k SUBSEP $2 SUBSEP $3) in keyed) bad("repeated " k " " $2 " " $3 ": " $0)
         keyed[k SUBSEP $2 SUBSEP $3] = 1
       }
     }
@@ -602,6 +612,13 @@ sdk_units() {
     printf '%s\t%s\n' "$su_n" "$su_u" >>"$su_d/parsed"
     set -- --clang-prefix "$prefix" --sdk "$sf_sdk" --target "$sf_target" --signature-output "$su_d/$su_n.sig"
     [ "$sf_side" != floor ] || set -- "$@" --function-output "$su_d/$su_n.fn"
+    while read -r su_k su_s su_cu su_v; do
+      [ "$su_s" = "$sf_side" ] && [ "$su_cu" = "$su_u" ] || continue
+      case "$su_k" in
+        unit-include) set -- "$@" --include-dir "$sf_sdk/$su_v" ;;
+        unit-context) set -- "$@" --header "$sf_sdk/$su_v" ;;
+      esac
+    done <"$RECIPE"
     for su_h in $su_detail; do
       printf '%s\n' "$su_h" >>"$sf_work/$sf_side.headers"
       set -- "$@" --header "$sf_sdk/$su_h"
@@ -1177,6 +1194,14 @@ units() {
     elif [ -d "$t" ]; then find "$t" -type f -name '*.h' | rel link "$lr" >>"$uw/facts"
     else case "$l" in *.h) printf '%s\n' "$t" | rel link "$lr" >>"$uw/facts" ;; esac; fi
   done <"$uw/links"
+  # spec: scripts/objc-reference-set.sh header -- a unit-include directory is a directory of this SDK, resolved inside it
+  #       and not the SDK itself (the producer refuses that too).
+  recipe_list unit-include | while read -r ui_s ui_u ui_d; do
+    [ "$ui_s" = "$side" ] || continue
+    ui_ok=
+    if ui_r=$(physical "$sdk/$ui_d") && [ -d "$ui_r" ] && [ "$ui_r" != "$sdk" ]; then case "$ui_r" in "$sdk"/*) ui_ok=1 ;; esac; fi
+    [ -n "$ui_ok" ] || printf 'bad\tunit-include %s %s names %s, not a directory of this SDK\n' "$side" "$ui_u" "$ui_d"
+  done >>"$uw/facts"
   LC_ALL=C sort -u "$uw/facts" -o "$uw/facts"
   : >"$uw/rows"; : >"$uw/refusals"
   LC_ALL=C awk -v side="$side" -v rows="$uw/rows" -v refs="$uw/refusals" -v owners="$owners" '
@@ -1206,6 +1231,8 @@ units() {
     $1 == "header-exclusion" { hex[$3] = fixed(3) }
     $1 == "unit-headers" { uh[$3] = fixed(3) }
     $1 == "usr-include-unit" { pfx[$3] = $4 }
+    $1 == "unit-include" { incu[$3] = 1 }
+    $1 == "unit-context" { nctx++; ctxu[nctx] = $3; ctxh[nctx] = $4 }
     $1 == "out-of-scope" { oos[$3] = 1 }
     END {
       for (i = 1; i <= ninc; i++) { hold(inc[i], "usr/include"); carried(inc[i]) }
@@ -1251,6 +1278,18 @@ units() {
           once[hs[j]] = 1
         }
         list[u] = uh[u]
+      }
+      for (u in incu)
+        if (!(u in kind)) refuse("unit-include " side " " u " names no unit of this SDK")
+        else if (u in uex) refuse("unit-include " side " " u " names the excluded unit")
+      for (i = 1; i <= nctx; i++) {
+        u = ctxu[i]; h = ctxh[i]; p = "unit-context " side " " u
+        if (!(u in kind)) refuse(p " names no unit of this SDK")
+        else if (u in uex) refuse(p " names the excluded unit")
+        else if (!(h in owner) || owner[h] == "usr/include") refuse(p " names " h ", a header no unit holds")
+        else if (owner[h] == u) refuse(p " names " h ", its own header")
+        else if (owner[h] in uex) refuse(p " names " h ", a header of the excluded unit " owner[h])
+        else if (h in hex) refuse(p " names " h ", which a header-exclusion removes")
       }
       for (u in uex) if (!(u in kind)) refuse("unit-exclusion " side " " u " names no unit of this SDK")
       for (h in hex)

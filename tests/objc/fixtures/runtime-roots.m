@@ -11,7 +11,10 @@
  *                   MGLateParent does it answer +lateFactory
  * -DMG_BACKFILL adds -[NSObject mavergreenFixtureBackfill] at load, as a provider would;
  * -DMG_ACTIVATION_ROOT also defines Recaulk's activation root symbol.
- * -DMG_INIT_CRASH adds MGInitCrash, whose +initialize never returns normally. */
+ * -DMG_INIT_CRASH adds MGInitCrash, whose +initialize never returns normally.
+ * -DMG_FORK_HANG adds MGForkHang, whose +initialize adds +forkHangMark, and makes the first fork of a probe child
+ *   hang in the forked process before it returns from fork(), as a fork taken while another thread holds the
+ *   runtime lock does. */
 #import <Foundation/Foundation.h>
 #include <objc/runtime.h>
 
@@ -79,6 +82,29 @@ __attribute__((objc_root_class))
 @implementation MGInitCrash
 + (void)initialize { abort(); }
 @end
+#endif
+
+#ifdef MG_FORK_HANG
+#include <crt_externs.h>
+#include <pthread.h>
+#include <string.h>
+#include <unistd.h>
+static id mgForkHangMark(id self, SEL _cmd) { (void)_cmd; return self; }
+@interface MGForkHang : NSObject
+@end
+@implementation MGForkHang
++ (void)initialize {
+    if (self == objc_getClass("MGForkHang"))
+        class_addMethod(object_getClass(self), sel_registerName("forkHangMark"), (IMP)mgForkHangMark, "@16@0:8");
+}
+@end
+static int mgForks;
+static void mgForkPrepare(void) { mgForks++; }
+static void mgForkChild(void) {
+    char **argv = *_NSGetArgv();
+    if (mgForks == 1 && *_NSGetArgc() > 1 && !strcmp(argv[1], "--probe-child")) for (;;) pause();
+}
+__attribute__((constructor)) static void mgForkHangInstall(void) { pthread_atfork(mgForkPrepare, NULL, mgForkChild); }
 #endif
 
 #ifdef MG_BACKFILL

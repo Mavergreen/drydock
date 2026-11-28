@@ -43,6 +43,9 @@
  *
  * --target TRIPLE: the clang target the headers are parsed for, by default x86_64-apple-macos10.9.
  *
+ * --include-dir DIR, repeatable: a directory searched (-I) before the SDK's, in the order given. It must
+ * resolve to a directory below the SDK; anything else is refused (exit 4).
+ *
  * After a successful parse, stderr carries one "objc-sdk-inventory: resource-header PATH" line per
  * file included from below the compiler resource directory, PATH relative to it, sorted; then one
  * "objc-sdk-inventory: sdk-header PATH" line per file the parse entered below the SDK (the explicit
@@ -638,7 +641,7 @@ static char *diagnosed(const struct inventory *inventory, CXDiagnostic d) {
     return out;
 }
 static int usage(void) {
-    fprintf(stderr, "usage: objc-sdk-inventory --sdk SDKROOT --resource-dir DIR [--target TRIPLE] --header HEADER [--header HEADER ...] [--signature-output FILE] [--function-output FILE]\n");
+    fprintf(stderr, "usage: objc-sdk-inventory --sdk SDKROOT --resource-dir DIR [--target TRIPLE] [--include-dir DIR ...] --header HEADER [--header HEADER ...] [--signature-output FILE] [--function-output FILE]\n");
     return 2;
 }
 int main(int argc, char **argv) {
@@ -646,12 +649,15 @@ int main(int argc, char **argv) {
     struct inventory inventory;
     memset(&inventory, 0, sizeof(inventory));
     inventory.headers = allocate((size_t)argc * sizeof(*inventory.headers));
+    char **includes = allocate((size_t)argc * sizeof(*includes));
+    size_t nincludes = 0;
     for (int i = 1; i < argc; ++i) {
         if (i + 1 >= argc || argv[i + 1][0] == '-') return usage();
         if (!strcmp(argv[i], "--sdk") && !sdk) sdk = argv[++i];
         else if (!strcmp(argv[i], "--resource-dir") && !resource) resource = argv[++i];
         else if (!strcmp(argv[i], "--target") && !target) target = argv[++i];
         else if (!strcmp(argv[i], "--header")) inventory.headers[inventory.nheaders++] = argv[++i];
+        else if (!strcmp(argv[i], "--include-dir")) includes[nincludes++] = argv[++i];
         else if (!strcmp(argv[i], "--signature-output") && !inventory.signatures) inventory.signatures = argv[++i];
         else if (!strcmp(argv[i], "--function-output") && !inventory.functions) inventory.functions = argv[++i];
         else return usage();
@@ -673,6 +679,14 @@ int main(int argc, char **argv) {
     checked = directory(sdk_include); free(checked);
     char *frameworks = join(inventory.sdk, "/System/Library/Frameworks");
     checked = directory(frameworks); free(checked);
+    for (size_t i = 0; i < nincludes; ++i) {
+        char *resolved = directory(includes[i]);
+        size_t length = strlen(inventory.sdk);
+        if (strncmp(resolved, inventory.sdk, length) || resolved[length] != '/')
+            cannot("include directory outside the SDK: %s", includes[i]);
+        includes[i] = join("-I", resolved);
+        free(resolved);
+    }
     size_t input_size = 1;
     for (size_t i = 0; i < inventory.nheaders; ++i) {
         const char *path = inventory.headers[i];
@@ -694,9 +708,13 @@ int main(int argc, char **argv) {
         *p++ = '"'; *p++ = '\n';
     }
     *p = '\0';
-    const char *args[] = {"-x", "objective-c", "-target", target, "-isysroot", inventory.sdk,
+    const char *fixed[] = {"-x", "objective-c", "-target", target, "-isysroot", inventory.sdk,
         "-resource-dir", resource_dir, "-nostdinc", "-isystem", resource_include, "-isystem", sdk_include,
         "-iframework", frameworks, "-fblocks", "-Wno-deprecated-declarations", "-Wno-nullability-completeness"};
+    size_t nargs = sizeof(fixed) / sizeof(*fixed) + nincludes;
+    const char **args = allocate(nargs * sizeof(*args));
+    memcpy(args, fixed, sizeof(fixed));
+    for (size_t i = 0; i < nincludes; ++i) args[sizeof(fixed) / sizeof(*fixed) + i] = includes[i];
     const char *virtual_file = "/__shipyard_objc_inventory__.m";
     struct CXUnsavedFile unsaved = {virtual_file, input, (unsigned long)(p - input)};
     const char *ambient[] = {"CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "SDKROOT", "CCC_OVERRIDE_OPTIONS"};
@@ -706,7 +724,7 @@ int main(int argc, char **argv) {
     if (!index) cannot("cannot create libclang index");
     CXTranslationUnit tu = NULL;
     enum CXErrorCode error = clang_parseTranslationUnit2(index, virtual_file, args,
-        (int)(sizeof(args) / sizeof(*args)), &unsaved, 1,
+        (int)nargs, &unsaved, 1,
         CXTranslationUnit_SkipFunctionBodies | CXTranslationUnit_KeepGoing, &tu);
     if (error != CXError_Success || !tu) cannot("libclang parse failure (%d)", error);
     char *first_error = NULL;
@@ -767,6 +785,8 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < inventory.nheaders; ++i) free(inventory.headers[i]);
     free(inventory.rows); free(inventory.headers); free(inventory.sdk);
     free(resource_dir); free(resource_include); free(sdk_include); free(frameworks); free(input);
+    for (size_t i = 0; i < nincludes; ++i) free(includes[i]);
+    free(includes); free(args);
     clang_disposeTranslationUnit(tu); clang_disposeIndex(index);
     return 0;
 }
