@@ -420,20 +420,37 @@ int objc_load_reference_set(ObjcAnalysis *a);
  * image-dep rows: its closure is only the images named directly. 0 or 4. */
 int objc_floor_closure(ObjcAnalysis *a);
 /* Floor rows as the artifact sees them: a row whose image is outside its floor closure is absent.
- * objc_rt_class: the one definition of NAME in the closure, NULL when none or more than one;
- * objc_rt_class_defs: how many definitions of NAME the closure holds, their images joined into IMAGES;
- * objc_rt_class_captured: a definition anywhere in the capture, closure aside, for refusals only;
- * objc_rt_method: the closure image implementing CLASS KIND SEL (an active entry first), or NULL. */
-const ObjcRtClass *objc_rt_class(const ObjcAnalysis *a, const char *name);
-size_t objc_rt_class_defs(const ObjcAnalysis *a, const char *name, char *images, size_t imagessz);
-const ObjcRtClass *objc_rt_class_captured(const ObjcAnalysis *a, const char *name, size_t *count);
-const char *objc_rt_method(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel);
+ * objc_floor_class is the only by-name lookup of a floor class (objc-classification-test.sh holds every other
+ * reader of the table to it). Its status, which every caller maps:
+ *   NONE      no captured definition;
+ *   OUTSIDE   captured, none in the closure (first: one of them);
+ *   ONE       one definition in the closure (one);
+ *   SEVERAL   more than one in the closure (images: theirs), so which one answers is not measured;
+ *   COLLIDES  the artifact defines a class of that name too, and a definition is in the closure, or any is
+ *             captured when the closure is unknown (schema 1) (images: the floor's): never credited, a send
+ *             unresolved and a provider refused, objc_floor_collision saying why.
+ * captured, in_closure and first are set whatever the status, one only for ONE.
+ * objc_floor_class_at: the I-th captured definition, for walks over the whole table, never a lookup by name.
+ * objc_rt_method: the closure image implementing definition C's class's KIND SEL (an active entry first), or NULL,
+ * NULL too unless C's name is a ONE; C comes from a lookup (or objc_floor_class_at), never a bare name. */
+typedef enum { OBJC_FLOOR_NONE, OBJC_FLOOR_OUTSIDE, OBJC_FLOOR_ONE, OBJC_FLOOR_SEVERAL, OBJC_FLOOR_COLLIDES } ObjcFloorStatus;
+typedef struct {
+    ObjcFloorStatus status;
+    const ObjcRtClass *one, *first;
+    size_t captured, in_closure;
+    char images[512];
+} ObjcFloorClass;
+ObjcFloorStatus objc_floor_class(const ObjcAnalysis *a, const char *name, ObjcFloorClass *q);
+const char *objc_floor_collision(const ObjcFloorClass *q, const char *name, char *buf, size_t bufsz);
+const ObjcRtClass *objc_floor_class_at(const ObjcAnalysis *a, size_t i);
+const char *objc_rt_method(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel);
 int objc_in_floor_closure(const ObjcAnalysis *a, const char *image);
 /* Definition C's witness row for KIND SEL ("IMPL\tIMPL-IMAGE\tCOLUMN-7"), or NULL. */
 const char *objc_rt_witness(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel);
-/* An image implementing CLASS KIND SEL anywhere in the capture, closure aside, valid until the next call: only to
- * name an image the artifact would have to load (provider.c), never to credit. */
-const char *objc_rt_method_anywhere(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel);
+/* An image implementing definition C's class's KIND SEL anywhere in the capture, closure aside, valid until the next
+ * call, or NULL (always when C's name COLLIDES): only to name an image the artifact would have to load (provider.c),
+ * never to credit. */
+const char *objc_rt_method_anywhere(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel);
 /* R1's reviewed root methods: whether KIND SEL is one (either kind of a root selector); the kinds
  * SEL's recorded subset covers ("+-", "+", "-", or NULL without a record); and the measured
  * non-implementing classes for KIND SEL, space-separated: the recorded subset when it covers KIND,

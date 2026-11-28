@@ -159,6 +159,7 @@ static int check_position_row(ObjcAnalysis *a, ObjcPositionEvidence *t, const ch
     char why[200];
     size_t j;
     int result, downcast, field, status = OBJC_OK;
+    ObjcFloorClass q;
     if (!nonempty(t->id) || !nonempty(symbol) || !nonempty(t->cls) || (a->be_schema != 2 && !nonempty(t->source)) ||
         !t->nselectors || !t->kind || (strcmp(t->kind, "+") && strcmp(t->kind, "-")) || !nonempty(t->form))
         return objc_fail(a, "malformed-build-evidence", NULL, 0, "position evidence %zu incomplete", i + 1);
@@ -169,7 +170,7 @@ static int check_position_row(ObjcAnalysis *a, ObjcPositionEvidence *t, const ch
     for (j = 0; j < t->nselectors; j++)
         if (!nonempty(t->selectors[j])) status = objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: empty selector", t->id);
     if (status) return status;
-    if (!objc_rt_class_captured(a, t->cls, NULL))
+    if (objc_floor_class(a, t->cls, &q) == OBJC_FLOOR_NONE)
         return objc_fail(a, "unknown-class", NULL, 0, "%s: %s is not a class of the floor capture", t->id, t->cls);
     if (strncmp(symbol, "__R", 3) && strncmp(symbol, "_R", 2))
         return objc_fail(a, "unsupported-type-evidence", NULL, 0, "%s: %s is not a Rust v0 symbol", t->id, symbol);
@@ -371,14 +372,16 @@ int objc_apply_type_evidence(ObjcAnalysis *a) {
     return OBJC_OK;
 }
 
-/* Whether floor class `cls` is `owner` or descends from it. */
-static int is_or_descends(const ObjcAnalysis *a, const char *cls, const char *owner) {
+/* Whether floor class `cls` is `owner` or descends from it: 1, 0, or -1 at a collision (objc_floor_class), *why saying so. */
+static int is_or_descends(const ObjcAnalysis *a, const char *cls, const char *owner, char *why, size_t whysz) {
     int depth;
     for (depth = 0; cls && depth < 64; depth++) {
-        const ObjcRtClass *c;
+        ObjcFloorClass q;
+        ObjcFloorStatus st = objc_floor_class(a, cls, &q);
+        if (st == OBJC_FLOOR_COLLIDES) { objc_floor_collision(&q, cls, why, whysz); return -1; }
         if (!strcmp(cls, owner)) return 1;
-        if (!(c = objc_rt_class(a, cls))) return 0;
-        cls = c->super;
+        if (st != OBJC_FLOOR_ONE) return 0;
+        cls = q.one->super;
     }
     return 0;
 }
@@ -583,7 +586,7 @@ int objc_apply_position_evidence(ObjcAnalysis *a) {
         ObjcSend *s = &a->sends[i];
         const ObjcEvidence *e = &a->evidence[s->evidence];
         ObjcPositionEvidence *t = NULL;   /* the first matching row; every other must agree with it */
-        char basis[2048], prov[2048];
+        char basis[2048], prov[2048], cwhy[1024];
         const char *checked = "";
         if (!s->selector || !e->function) continue;
         base_symbol(e->function, fn, sizeof fn);
@@ -601,7 +604,11 @@ int objc_apply_position_evidence(ObjcAnalysis *a) {
         }
         if (!t) continue;
         if (s->origin != OBJC_ORIGIN_OPEN) {
-            if (!s->receiver || !s->method_kind || strcmp(s->method_kind, t->kind) || !is_or_descends(a, s->receiver, t->cls))
+            int d = s->receiver ? is_or_descends(a, s->receiver, t->cls, cwhy, sizeof cwhy) : 0;
+            if (d < 0)
+                return objc_fail(a, "position-contradicted", e->slice, e->address, "%s: %s in %s is closed to %s, but %s", t->id, s->selector, e->function,
+                                 s->receiver, cwhy);
+            if (!s->receiver || !s->method_kind || strcmp(s->method_kind, t->kind) || !d)
                 return objc_fail(a, "position-contradicted", e->slice, e->address, "%s: %s in %s is already closed to %s%s, not %s%s",
                                  t->id, s->selector, e->function, s->method_kind ? s->method_kind : "?",
                                  s->receiver ? s->receiver : "(nothing)", t->kind, t->cls);

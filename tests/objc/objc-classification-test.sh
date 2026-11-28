@@ -639,6 +639,16 @@ want _app_closure_cases respondsToSelector: unresolved 'the witness says +MGDup 
 want _app_closure_cases mgOwn floor-supported "the artifact's own +MGCollide"
 analyze "$T/root/bin/cl-app-col" inventory
 want _app_closure_cases mgOwn unresolved 'class MGCollide is defined by the artifact and by libmgcol.dylib, in the artifact'"'"'s floor closure'
+# spec: src/objc/classify.c floor_resolves -- a floor class's superclass is the floor one, bound in its own image: when
+#       the artifact defines a class of that name as well, the artifact's methods are not what the chain inherits.
+want _app_closure_cases mgInherited unsupported 'via MGDup'
+closure_ref "$T/cl2sup"
+sed 's/^class	MGDup	-	NSObject	NSObject	libmgdupa.dylib/class	MGDup	-	MGCollide	NSObject	libmgdupa.dylib/' "$T/cl2/floor-runtime.tsv" >"$T/cl2sup/floor-runtime.tsv"
+! cmp -s "$T/cl2/floor-runtime.tsv" "$T/cl2sup/floor-runtime.tsv" || fail 'cl2sup: MGDup is not under MGCollide'
+rehash "$T/cl2sup" floor-runtime.tsv
+REFS="$T/cl2sup"; analyze "$T/root/bin/cl-app-col" inventory; REFS=
+want _app_closure_cases mgInherited unresolved 'class MGCollide is defined by the artifact and by libmgcol.dylib, in the artifact'"'"'s floor closure'
+REFS="$T/cl2"
 # spec: src/objc/classify.c header -- a class two images of the closure define is unresolved, naming both; with one of them, it is that one's.
 analyze "$T/root/bin/cl-dupboth" inventory; exit_is 0 'a class name defined by two images'
 want _duplicate_class dupPing unresolved "class MGDup is defined by libmgdupb.dylib and libmgdupa.dylib, both in the artifact's floor closure"
@@ -702,4 +712,48 @@ rehash "$T/cl1w" floor-runtime.tsv
 REFS="$T/cl1w"; analyze "$T/root/bin/cl-none" inventory; REFS=
 exit_is 4 'differing schema-1 witness rows for one class name'
 grep -F 'differ, and a schema-1 capture does not say which definition each is' "$T/report" >/dev/null || fail 'differing schema-1 witness rows are not refused'
+# spec: src/objc/report.h objc_floor_class -- the only by-name lookup of a floor class: the name index (rt_class) is read
+#       by name only in reference.c's defs_of, which only objc_floor_class calls, and load_runtime's own duplicate check;
+#       the method rows only through objc_rt_method and objc_rt_method_anywhere, which take a resolved definition; the
+#       tables are touched only in the functions pinned below; the old accessors are gone.
+srcs() { ls "$ROOT"/src/objc/*.c "$ROOT"/src/objc/*.h; }
+# spec: src/objc -- fns RE: FILE:FUNCTION (- at file scope) for each code line of src/objc matching the awk regex RE, comment
+#       lines aside; a function starts at a column-0 line with "(" and no ";", and its body ends at a column-0 "}".
+fns() {
+  srcs | xargs awk -v re="$1" '
+    FNR == 1 { fn = ""; pend = "" }
+    fn == "" && /^[A-Za-z_][^;]*\(/ && !/^(typedef|struct|enum|#)/ { t = $0; sub(/\(.*/, "", t); n = split(t, w, /[ *]+/); pend = w[n] }
+    fn == "" && pend != "" && /\{[ \t]*$/ { fn = pend; pend = "" }
+    fn == "" && /;[ \t]*$/ { pend = "" }
+    !/^[ \t]*(\/\*|\*( |\/|$))/ && $0 ~ re { f = FILENAME; sub(/.*\/src\/objc\//, "", f); print f ":" (fn == "" ? "-" : fn) }
+    /^}/ { fn = ""; pend = "" }' | sort -u | tr '\n' ' '
+}
+[ "$(fns 'objc_map_get[(]a->rt_method, key[)]')" = 'reference.c:objc_rt_method reference.c:objc_rt_method_anywhere ' ] ||
+  fail "floor lookup sweep: no positive control (the method rows' reads): $(fns 'objc_map_get[(]a->rt_method, key[)]')"
+[ "$(fns 'return name && a->rt_class [?] objc_map_get[(]a->rt_class, name[)]')" = 'reference.c:defs_of ' ] ||
+  fail 'floor lookup sweep: no positive control (defs_of'"'"'s read of the name index)'
+[ "$(fns 'objc_map_get[(][^)]*rt_class[,)]')" = 'reference.c:defs_of reference.c:load_runtime ' ] ||
+  fail "floor lookup sweep: the name index is read by name in $(fns 'objc_map_get[(][^)]*rt_class[,)]')"
+[ "$(fns 'defs_of[(]')" = 'reference.c:defs_of reference.c:objc_floor_class ' ] ||
+  fail "floor lookup sweep: defs_of is called in $(fns 'defs_of[(]')"
+# spec: src/objc/reference.c -- the functions that touch the class table, its index and the method rows: loading them,
+#       freeing them (report.c), the one lookup and its index walk, the witness exception check, and the two method reads.
+tables=$(fns 'rt_classes|->rt_class([^a-z_]|$)|->rt_method([^a-z_]|$)|rt_method_shadowed')
+[ "$tables" = 'reference.c:defs_of reference.c:load_runtime reference.c:next_def reference.c:objc_floor_class_at reference.c:objc_load_reference_set reference.c:objc_rt_method reference.c:objc_rt_method_anywhere reference.c:witness_exceptions report.c:destroy_pipeline report.h:- ' ] ||
+  fail "floor lookup sweep: the floor tables are touched in $tables"
+# spec: src/objc/reference.c objc_floor_class_at -- a walk over the table never selects a class by name. Allowed:
+#       floor_subclass_with, whose strcmp(c->name, cls) only skips cls itself among the subclasses it looks for.
+walks=$(fns 'objc_floor_class_at[(]' | tr ' ' '\n' | grep -v '^reference.c:objc_floor_class_at$' | sort)
+printf '%s\n' "$walks" | grep -Fx 'classify.c:witness_universal' >/dev/null || fail "floor lookup sweep: no positive control (the table walks): $walks"
+named=$(fns 'strcmp[(][^;]*->name|->name *[!=]=|[!=]= *[A-Za-z_][A-Za-z0-9_]*->name' | tr ' ' '\n' | grep . | sort)
+by_name=$(printf '%s\n' "$named" | while IFS= read -r f; do printf '%s\n' "$walks" | grep -Fx -- "$f" || :; done)
+[ "$(printf '%s\n' "$by_name" | grep -v '^classify.c:floor_subclass_with$' | grep -c .)" = 0 ] || fail "floor lookup sweep: a table walk compares names in $by_name"
+printf '%s\n' "$by_name" | grep -Fx 'classify.c:floor_subclass_with' >/dev/null || fail 'floor lookup sweep: no positive control (floor_subclass_with'"'"'s name test)'
+! srcs | xargs grep -nE 'objc_rt_class(_defs|_captured)?\(|app_floor_collision' >/dev/null || fail 'floor lookup sweep: an old by-name accessor is back'
+# spec: src/objc/report.h objc_rt_method -- a method lookup answers only for its definition's ONE, and the closure-aside
+#       one never for a name the artifact defines too: each re-checks its own definition's status.
+[ "$(fns 'if [(]objc_floor_class[(]a, c->name, &q[)] != OBJC_FLOOR_ONE[)] return NULL;')" = 'reference.c:objc_rt_method ' ] ||
+  fail 'floor lookup sweep: objc_rt_method no longer requires its definition'"'"'s ONE'
+[ "$(fns 'if [(]objc_floor_class[(]a, c->name, &q[)] == OBJC_FLOOR_COLLIDES[)] return NULL;')" = 'reference.c:objc_rt_method_anywhere ' ] ||
+  fail 'floor lookup sweep: objc_rt_method_anywhere no longer refuses a collision'
 echo 'objc-classification: availability, ownership, guards, R1, R2, R3 and downcast fixtures pass'

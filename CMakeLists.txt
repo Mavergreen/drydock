@@ -258,6 +258,16 @@ set(DRYDOCK_OBJC_CLANG_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/libclang-headers")
 file(REMOVE_RECURSE "${DRYDOCK_OBJC_CLANG_HEADERS}")
 file(COPY "${DRYDOCK_OBJC_CLANG}/include/clang-c" DESTINATION "${DRYDOCK_OBJC_CLANG_HEADERS}")
 message(STATUS "Drydock: drydock-objc receipt builds against ${DRYDOCK_OBJC_CLANG}/include/clang-c")
+# spec: src/objc/report.h objc_rt_method -- a floor method lookup takes a resolved class definition, and a bare class
+#       name in its place is an error, not a warning, in the analyzer core and drydock-objc's own sources (the receipt
+#       objects already build with -Werror, as shipyard's tool did).
+# platform: a compiler that does not know the warning (gcc before 5, as on Snow Leopard) builds without the check.
+include(CheckCCompilerFlag)
+check_c_compiler_flag(-Werror=incompatible-pointer-types DRYDOCK_HAVE_POINTER_CHECK)
+set(DRYDOCK_POINTER_CHECK)
+if(DRYDOCK_HAVE_POINTER_CHECK)
+  set(DRYDOCK_POINTER_CHECK -Werror=incompatible-pointer-types)
+endif()
 add_library(drydock_objc_receipt OBJECT src/objc/libclang_shim.c tools/objc-source-inventory.c)
 set_source_files_properties(tools/objc-source-inventory.c PROPERTIES COMPILE_DEFINITIONS main=objc_source_inventory_main)
 target_include_directories(drydock_objc_receipt PRIVATE "${DRYDOCK_OBJC_CLANG_HEADERS}" src/objc)
@@ -282,7 +292,7 @@ add_library(drydock_objc_core OBJECT ${DRYDOCK_OBJC_SOURCES})
 target_include_directories(drydock_objc_core PRIVATE src/objc src)
 target_compile_definitions(drydock_objc_core PRIVATE OBJC_SOURCE_INVENTORY_SHA256="${OBJC_SOURCE_INVENTORY_SHA256}")
 set_target_properties(drydock_objc_core PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
-target_compile_options(drydock_objc_core PRIVATE -O2 -Wall)
+target_compile_options(drydock_objc_core PRIVATE -O2 -Wall ${DRYDOCK_POINTER_CHECK})
 target_link_libraries(drydock_objc_core PRIVATE drydock_jansson)
 if(NOT APPLE)
   # platform: under -std=c99 glibc hides POSIX's strdup and fileno, which a Mac's headers show anyway.
@@ -335,7 +345,7 @@ target_compile_definitions(drydock-objc PRIVATE
   OBJC_SOURCE_INVENTORY_SHA256="${OBJC_SOURCE_INVENTORY_SHA256}"
   DRYDOCK_OBJC_ANALYZER_ID="${DRYDOCK_OBJC_ANALYZER_ID}")
 set_target_properties(drydock-objc PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
-target_compile_options(drydock-objc PRIVATE -O2 -Wall)
+target_compile_options(drydock-objc PRIVATE -O2 -Wall ${DRYDOCK_POINTER_CHECK})
 target_link_libraries(drydock-objc PRIVATE drydockcore drydock_jansson ${CMAKE_DL_LIBS})
 if(APPLE)
   mavericks_assert_binary_compatible(drydock-objc)

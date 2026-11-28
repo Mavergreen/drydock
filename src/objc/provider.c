@@ -28,7 +28,9 @@
  *      sel_registerName and objc_getClass, carry the declared class, selector and type encoding
  *      as strings and reference the implementation symbol: the registration path of the declared
  *      method. The declared encoding must be the newer SDK's for that method. Only instance
- *      methods (kind "-") registered on objc_getClass's class are a supported shape.
+ *      methods (kind "-") registered on objc_getClass's class are a supported shape. A declared class
+ *      the artifact defines as well (objc_floor_class's collision) is cannot-measure
+ *      (provider-class-collision): which class objc_getClass returns is not measured.
  *   4. What it needs loaded: every import the verified provider code reaches (a call through a stub,
  *      a GOT load, a bound pointer) binds, by its two-level ordinal, to an LC_LOAD_DYLIB of the
  *      final image, and the declared class's home in the floor capture (AppKit for NSWorkspace) is
@@ -676,17 +678,20 @@ static const char *floor_answers(const ObjcAnalysis *a, const char *cls, const c
     /* A known closure (schema 2) is the truth; with an unknown one every captured image may answer, as any did before. */
     int known = a->rt_schema == 2;
     for (depth = 0; cls && depth < 64; depth++) {
+        ObjcFloorClass q;
         size_t n = 0;
-        const ObjcRtClass *c = known ? objc_rt_class(a, cls) : objc_rt_class_captured(a, cls, &n);
+        const ObjcRtClass *c;
         const char *role;
+        if (objc_floor_class(a, cls, &q) == OBJC_FLOOR_COLLIDES) { *unmeasured = 1; return cls; }   /* either may answer */
+        if (known) c = q.one; else { c = q.first; n = q.captured; }
         if (!c && depth) { *unmeasured = 1; return cls; }   /* a superclass the closure lacks: it may answer */
         if (!c) return NULL;                                /* the class itself: 4 finds it no floor class */
         if (n > 1) { *unmeasured = 1; return cls; }         /* several definitions, any of which may answer */
         role = objc_map_get(a->rt_image_role, c->image);
         if (!role || (strcmp(role, "required") && strcmp(role, "fixture"))) { *unmeasured = 1; return c->name; }
-        if (known ? objc_rt_method(a, c->name, kind, sel) != NULL : objc_rt_method_anywhere(a, c->name, kind, sel) != NULL) return c->name;
+        if (known ? objc_rt_method(a, c, kind, sel) != NULL : objc_rt_method_anywhere(a, c, kind, sel) != NULL) return c->name;
         if (!c->super && !strcmp(kind, "+") &&
-            (known ? objc_rt_method(a, c->name, "-", sel) != NULL : objc_rt_method_anywhere(a, c->name, "-", sel) != NULL)) return c->name;
+            (known ? objc_rt_method(a, c, "-", sel) != NULL : objc_rt_method_anywhere(a, c, "-", sel) != NULL)) return c->name;
         cls = c->super;
     }
     return NULL;
@@ -1254,20 +1259,25 @@ static int root_ref(void *ctx, uint64_t site, uint64_t target, int kind) {
 }
 
 /* The class on f's 10.9 chain with member m, *image the image that provides it there; or NULL, *stop the first class on
- * the chain the floor capture does not measure (NULL when the chain ends first). */
-static const char *floor_member(const ObjcAnalysis *a, const char *f, const ObjcProviderMethod *m, const char **image, const char **stop) {
+ * the chain the floor capture does not measure (NULL when the chain ends first), *collides set when it is a collision. */
+static const char *floor_member(const ObjcAnalysis *a, const char *f, const ObjcProviderMethod *m, const char **image, const char **stop,
+                                int *collides) {
     const char *x;
     int depth;
     *image = *stop = NULL;
+    *collides = 0;
     for (x = f, depth = 0; x && depth < 64; depth++) {
-        const ObjcRtClass *fc = objc_rt_class(a, x);
+        ObjcFloorClass q;
+        ObjcFloorStatus st = objc_floor_class(a, x, &q);
+        const ObjcRtClass *fc = q.one;
         const char *role;
+        if (st == OBJC_FLOOR_COLLIDES) { *stop = x; *collides = 1; return NULL; }
         if (!fc) { *stop = x; return NULL; }
         role = objc_map_get(a->rt_image_role, fc->image);
         if (!role || (strcmp(role, "required") && strcmp(role, "fixture"))) { *stop = x; return NULL; }
-        if ((*image = objc_rt_method(a, x, m->kind, m->selector))) return x;
+        if ((*image = objc_rt_method(a, fc, m->kind, m->selector))) return x;
         /* An image outside the artifact's floor closure: named so step 4 finds it not loaded, which keeps the group inactive. */
-        if ((*image = objc_rt_method_anywhere(a, x, m->kind, m->selector))) return x;
+        if ((*image = objc_rt_method_anywhere(a, fc, m->kind, m->selector))) return x;
         x = fc->super;
     }
     return NULL;
@@ -1283,15 +1293,27 @@ static int bridge_classes(ObjcAnalysis *a, ObjcProvider *p) {
     size_t i, k;
     for (i = 0; i < p->n_bridged; i++) {
         const char *c = p->bridged[i], *f, *lacks = NULL;
-        if (!(f = objc_floor_ancestor(a, c, &lacks)))
+        if (!(f = objc_floor_ancestor(a, c, &lacks))) {
+            ObjcFloorClass q;
+            char why[1024];
+            if (lacks && objc_floor_class(a, lacks, &q) == OBJC_FLOOR_COLLIDES)
+                return objc_fail(a, "provider-absent-from-floor", NULL, 0, "%s: %s: %s", p->provider_id, c, objc_floor_collision(&q, lacks, why, sizeof why));
             return objc_fail(a, "provider-absent-from-floor", NULL, 0, "%s: %s: no floor ancestor: the chain leaves at %s", p->provider_id, c, nz(lacks));
+        }
         if (!(p->bridged_floor[i] = strdup(f))) return objc_fail(a, "out-of-memory", NULL, 0, "provider");
         for (k = 0; k < p->n_methods; k++) {
             const ObjcProviderMethod *m = &p->methods[k];
             const char *x, *on, *enc = NULL, *proto = NULL, *stop, *image;
             char key[1024], sup[256];
-            int depth, rc;
-            on = floor_member(a, f, m, &image, &stop);
+            int depth, rc, collides;
+            on = floor_member(a, f, m, &image, &stop, &collides);
+            if (!on && collides) {
+                ObjcFloorClass q;
+                char why[1024];
+                objc_floor_class(a, stop, &q);
+                return objc_fail(a, "provider-absent-from-floor", NULL, 0, "%s: %s[%s %s] up to %s: %s", p->provider_id, m->kind, f, m->selector, stop,
+                                 objc_floor_collision(&q, stop, why, sizeof why));
+            }
             if (!on && stop)
                 return objc_fail(a, "provider-absent-from-floor", NULL, 0, "%s: %s[%s %s] is absent from 10.9 up to %s, which the floor capture does not measure",
                                  p->provider_id, m->kind, f, m->selector, stop);
@@ -1388,6 +1410,20 @@ static int push_site(uint64_t **v, size_t *n, uint64_t site) {
     return 0;
 }
 
+/* The home image of floor class cls, its one definition in the closure; or NULL with *why saying why, and a
+ * collision (objc_floor_class) refused: *rc cannot-measure. */
+static const char *floor_home(ObjcAnalysis *a, const ObjcProvider *p, const char *cls, char *why, size_t whysz, int *rc) {
+    ObjcFloorClass q;
+    ObjcFloorStatus st = objc_floor_class(a, cls, &q);
+    char buf[1024];
+    if (st == OBJC_FLOOR_ONE) return q.one->image;
+    if (st == OBJC_FLOOR_COLLIDES) {
+        snprintf(why, whysz, "%s", objc_floor_collision(&q, cls, buf, sizeof buf));
+        *rc = objc_fail(a, "provider-class-collision", NULL, 0, "%s: %s", p->provider_id, buf);
+    } else snprintf(why, whysz, "%s is not a class of the artifact's floor closure", cls);
+    return NULL;
+}
+
 /* An own-absent group: its call sites, each class's floor ancestor, and one registration per class derived from the
  * root with that class bound; what it found, for the reason. p->dormant when nothing calls the root. */
 static int bridge_derived(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im, const OArchive *ar, const char *rootm, char *what, size_t n) {
@@ -1397,8 +1433,9 @@ static int bridge_derived(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im, const
     int *lit = NULL;
     size_t i, j, k, mi, nsites = 0, nsel = 0, paths = 0, clean = 0, rootsz;
     uint32_t si;
-    char sym[300], via[600] = "";
+    char sym[300], via[600] = "", why[1024];
     int rc = OBJC_OK;
+    ObjcFloorClass fq;
     memset(&b, 0, sizeof b);
     snprintf(sym, sizeof sym, "_%s", p->root_symbol);
     if (!(e = evidence_atom(p, rootm, sym))) return objc_fail(a, "provider-mapping-mismatch", NULL, 0, "%s: the evidence places no %s", p->provider_id, sym);
@@ -1442,9 +1479,11 @@ static int bridge_derived(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im, const
                            p->root_symbol, cls, odd);
             goto out;
         }
-        if (!objc_app_class(a, cls) || objc_rt_class_captured(a, cls, NULL)) {   /* any floor definition, closure aside */
-            rc = objc_fail(a, "bridge-class-not-own", c->slice, c->address, "%s: %s(%s) at 0x%llx (in %s): %s is not a class the artifact defines",
-                           p->provider_id, p->root_symbol, cls, (unsigned long long)c->address, c->function ? c->function : "an unnamed function", cls);
+        if (objc_floor_class(a, cls, &fq) != OBJC_FLOOR_NONE || !objc_app_class(a, cls)) {   /* any floor definition, closure aside */
+            if (fq.status == OBJC_FLOOR_COLLIDES) objc_floor_collision(&fq, cls, why, sizeof why);
+            else snprintf(why, sizeof why, "%s is not a class the artifact defines", cls);
+            rc = objc_fail(a, "bridge-class-not-own", c->slice, c->address, "%s: %s(%s) at 0x%llx (in %s): %s",
+                           p->provider_id, p->root_symbol, cls, (unsigned long long)c->address, c->function ? c->function : "an unnamed function", why);
             goto out;
         }
         if (push_site(&sites, &nsites, c->address)) goto oom;
@@ -1560,14 +1599,17 @@ static int verify_one(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im) {
     uint32_t rs, k;
     const OMember *m;
     const OSect *init = NULL;
-    char root[300], impl[300], key[1024], fws[2048] = "", rootm[256], needwhy[1400] = "", derived[768] = "";
+    char root[300], impl[300], key[1024], fws[2048] = "", rootm[256], needwhy[1400] = "", derived[768] = "", cwhy[1024];
     const char *enc;
     int rc;
+    ObjcFloorClass cq;
     if (!p->have_evidence) return set_reason(a, p, 0, "no build evidence names this provider");
     if (strcmp(p->ev_declaration_sha256, p->declaration_sha256))
         return objc_fail(a, "stale-provider-evidence", NULL, 0, "%s: the declaration is %s, the build evidence recorded %s", p->provider_id, p->declaration_sha256, p->ev_declaration_sha256);
     if (strcmp(p->ev_archive_sha256, p->archive_sha256))
         return objc_fail(a, "stale-provider-evidence", NULL, 0, "%s: the archive is %s, the build evidence recorded %s", p->provider_id, p->archive_sha256, p->ev_archive_sha256);
+    if (!p->own_absent && objc_floor_class(a, p->cls, &cq) == OBJC_FLOOR_COLLIDES)   /* which class objc_getClass returns is not measured */
+        return objc_fail(a, "provider-class-collision", NULL, 0, "%s: registers on %s: %s", p->provider_id, p->cls, objc_floor_collision(&cq, p->cls, cwhy, sizeof cwhy));
     if (p->own_absent) ;   /* its classes, and so its declarations, come from the call sites */
     else if (!p->legacy) { if ((rc = group_declared(a, p))) return rc; }
     else {
@@ -1656,18 +1698,19 @@ static int verify_one(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im) {
     if (!rc && a->src_sha256) rc = member_lines(a, p, &ar);
     /* 4. What it needs loaded: every library its verified imports bind to, and its class's home. */
     if (!rc && p->own_absent) {   /* each floor ancestor's home, once per home */
-        for (i = 0; i < p->n_bridged && !needwhy[0]; i++) {
-            const ObjcRtClass *fc = objc_rt_class(a, p->bridged_floor[i]);
+        for (i = 0; i < p->n_bridged && !needwhy[0] && !rc; i++) {
             const char *how, *home;
             size_t j;
             int first;
-            if (!fc) { snprintf(needwhy, sizeof needwhy, "%s is not a class of the artifact's floor closure", p->bridged_floor[i]); break; }
-            home = fc->image;
-            for (j = 0; j < i && strcmp(objc_rt_class(a, p->bridged_floor[j])->image, home); j++) ;
+            if (!(home = floor_home(a, p, p->bridged_floor[i], needwhy, sizeof needwhy, &rc))) break;
+            for (j = 0; j < i && strcmp(floor_home(a, p, p->bridged_floor[j], needwhy, sizeof needwhy, &rc), home); j++) ;
             first = j == i;
             if (first && !library_load(a, home, &how)) { snprintf(needwhy, sizeof needwhy, "%s (home of %s) is %s", home, p->bridged_floor[i], load_kind(how)); break; }
             for (j = 0; j < p->n_methods && !needwhy[0]; j++) {   /* each image that puts a member on its chain */
-                const char *img, *stop, *on = floor_member(a, p->bridged_floor[i], &p->methods[j], &img, &stop);
+                const char *img, *stop, *on;
+                int collides;
+                on = floor_member(a, p->bridged_floor[i], &p->methods[j], &img, &stop, &collides);
+                if (!on && collides) { floor_home(a, p, stop, needwhy, sizeof needwhy, &rc); break; }
                 if (on && strcmp(img, home) && !library_load(a, img, &how))
                     snprintf(needwhy, sizeof needwhy, "%s (providing %s[%s %s] to %s) is %s", img, p->methods[j].kind, on,
                              p->methods[j].selector, p->bridged_floor[i], load_kind(how));
@@ -1675,17 +1718,17 @@ static int verify_one(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im) {
             if (needwhy[0] || !first) continue;
             snprintf(fws + strlen(fws), sizeof fws - strlen(fws), "%s%s (home of %s", fws[0] ? "), " : "", home, p->bridged_floor[i]);
             for (j = i + 1; j < p->n_bridged; j++) {
-                const ObjcRtClass *jc = objc_rt_class(a, p->bridged_floor[j]);
-                if (jc && !strcmp(jc->image, home) && strcmp(p->bridged_floor[j], p->bridged_floor[i]))
+                ObjcFloorClass jq;
+                if (objc_floor_class(a, p->bridged_floor[j], &jq) == OBJC_FLOOR_ONE && !strcmp(jq.one->image, home) &&
+                    strcmp(p->bridged_floor[j], p->bridged_floor[i]))
                     snprintf(fws + strlen(fws), sizeof fws - strlen(fws), ", %s", p->bridged_floor[j]);
             }
         }
         if (fws[0]) snprintf(fws + strlen(fws), sizeof fws - strlen(fws), ")");
     } else if (!rc) {
-        const ObjcRtClass *fc = objc_rt_class(a, p->cls);
         const char *how, *home;
-        if (!fc) snprintf(needwhy, sizeof needwhy, "%s is not a class of the artifact's floor closure", p->cls);
-        else if (!library_load(a, (home = fc->image), &how))
+        if (!(home = floor_home(a, p, p->cls, needwhy, sizeof needwhy, &rc))) ;
+        else if (!library_load(a, home, &how))
             snprintf(needwhy, sizeof needwhy, "%s (home of %s) is %s", home, p->cls, load_kind(how));
         else snprintf(fws, sizeof fws, "%s (home of %s)", home, p->cls);
     }
@@ -1738,14 +1781,16 @@ static int verify_one(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im) {
                       (unsigned long long)p->constructor, p->verified, p->method_kind, p->cls, p->selector, p->encoding, fws);
 }
 
-/* Whether floor class `cls`'s runtime chain includes `owner`. */
-static int chain_includes(const ObjcAnalysis *a, const char *cls, const char *owner) {
+/* Whether floor class `cls`'s runtime chain includes `owner`: 1, 0, or -1 at a collision (objc_floor_class) on the way,
+ * *at naming it. */
+static int chain_includes(const ObjcAnalysis *a, const char *cls, const char *owner, ObjcFloorClass *q, const char **at) {
     int depth;
     for (depth = 0; cls && depth < 64; depth++) {
-        const ObjcRtClass *c;
+        ObjcFloorStatus st = objc_floor_class(a, cls, q);
+        if (st == OBJC_FLOOR_COLLIDES) { *at = cls; return -1; }
         if (!strcmp(cls, owner)) return 1;
-        if (!(c = objc_rt_class(a, cls))) return 0;
-        cls = c->super;
+        if (st != OBJC_FLOOR_ONE) return 0;
+        cls = q->one->super;
     }
     return 0;
 }
@@ -1829,12 +1874,21 @@ int objc_provide_findings(ObjcAnalysis *a) {
             const ObjcProvider *p = &a->providers[j];
             char proof[2048];
             size_t k;
-            int named = 0;
+            int named = 0, inc;
+            ObjcFloorClass q;
+            const char *at;
             if (!p->active || p->own_absent || f->verdict != OBJC_UNSUPPORTED || !s->selector || !s->method_kind || !s->receiver) continue;
             if (p->legacy) named = !strcmp(s->selector, p->selector) && !strcmp(s->method_kind, p->method_kind);
             for (k = 0; k < p->n_methods && !named; k++)
                 named = !strcmp(s->selector, p->methods[k].selector) && !strcmp(s->method_kind, p->methods[k].kind);
-            if (!named || !chain_includes(a, s->receiver, p->cls)) continue;
+            if (!named || !(inc = chain_includes(a, s->receiver, p->cls, &q, &at))) continue;
+            if (inc < 0) {   /* which class the receiver's chain reaches is not measured */
+                char why[1024];
+                snprintf(proof, sizeof proof, "%s; %s cannot provide it (was: %s)", objc_floor_collision(&q, at, why, sizeof why), p->provider_id, f->proof ? f->proof : "-");
+                if (objc_set_string(&f->proof, proof)) return objc_fail(a, "out-of-memory", NULL, 0, "proof");
+                f->verdict = OBJC_UNRESOLVED;
+                break;
+            }
             snprintf(proof, sizeof proof, "provided by %s: %s (was: %s)", p->provider_id, p->reason, f->proof ? f->proof : "-");
             if (objc_set_string(&f->proof, proof)) return objc_fail(a, "out-of-memory", NULL, 0, "proof");
             f->verdict = OBJC_PROVIDED;

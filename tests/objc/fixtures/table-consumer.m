@@ -9,7 +9,8 @@
  * bridgeCell; it sends no tabbing message. With BRIDGE, BRIDGE_COMPUTED adds FixtureBridge([c class]), c a send's
  * result; BRIDGE_UNKNOWN adds FixtureBridge(object_getClass(c)); BRIDGE_NOT_OWN adds NSButton; BRIDGE_OWN_MEMBER has
  * FixtureBridgedView implement -accessibilityIsIgnored too; BRIDGE_ANCESTOR_MEMBER adds FixtureBridgedSub, under a
- * FixtureBridgedBase : NSView implementing -accessibilityAttributeNames; BRIDGE_ROOTLESS adds FixtureBridgedRoot, a
+ * FixtureBridgedBase : NSView implementing -accessibilityAttributeNames; BRIDGE_COLLIDE adds the same two classes with
+ * no methods at all (a floor class may share FixtureBridgedBase's name); BRIDGE_ROOTLESS adds FixtureBridgedRoot, a
  * root class; BRIDGE_POINTER adds a call through a function pointer; BRIDGE_UNUSED makes no direct call at all (with
  * BRIDGE_POINTER, only that one); BRIDGE_CELL_LACKS leaves -accessibilityRole off FixtureBridgedCell; BRIDGE_META adds
  * FixtureBridge(objc_getMetaClass("FixtureBridgedMeta")), BRIDGE_META_CLASS [that class], FixtureBridgedMeta an NSView
@@ -57,16 +58,20 @@ extern void FixtureBridge(Class cls);
 - (id)accessibilityRole { return nil; }
 #endif
 @end
-#ifdef BRIDGE_ANCESTOR_MEMBER
+#if defined(BRIDGE_ANCESTOR_MEMBER) || defined(BRIDGE_COLLIDE)
 @interface FixtureBridgedBase : NSView
 @end
 @implementation FixtureBridgedBase
+#ifdef BRIDGE_ANCESTOR_MEMBER
 - (NSArray *)accessibilityAttributeNames { return nil; }
+#endif
 @end
 @interface FixtureBridgedSub : FixtureBridgedBase
 @end
 @implementation FixtureBridgedSub
+#ifdef BRIDGE_ANCESTOR_MEMBER
 - (id)accessibilityRole { return nil; }
+#endif
 @end
 #endif
 #ifdef BRIDGE_ROOTLESS
@@ -141,7 +146,7 @@ int main(int argc, char **argv) {
 #ifdef BRIDGE_NOT_OWN
         FixtureBridge(objc_getClass("NSButton"));
 #endif
-#ifdef BRIDGE_ANCESTOR_MEMBER
+#if defined(BRIDGE_ANCESTOR_MEMBER) || defined(BRIDGE_COLLIDE)
         FixtureBridge(objc_getClass("FixtureBridgedSub"));
 #endif
 #ifdef BRIDGE_ROOTLESS

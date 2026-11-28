@@ -453,11 +453,11 @@ group_refused 'group: an executor refusal is cannot-measure' provider-unmeasurab
 GROUP=$(printf '%s' "$TAB_GROUP" | sed 's/} ] }$/}, { "kind" : "-", "selector" : "title", "encoding" : "@16@0:8", "implementation_symbol" : "FixtureTab_tabbedWindows" } ] }/')
 group_prefix floor; unset GROUP; group floor floor
 group_refused 'group: a member present on 10.9' provider-present-on-floor '-[NSWindow title] is present on 10.9, answered by NSWindow'
-# spec: src/objc/provider.c floor_answers -- floor_cat_ref NAME SCHEMA [ROWS]: $T/ref-NAME, the reference with a category
-#       of loaded-only Backup implementing -[NSWindow tabbingMode], as schema 1 or as schema 2 with AppKit's and
-#       Foundation's dependencies (and ROWS). An unknown closure (schema 1) may load any captured image, so the member is
-#       present; a known one (schema 2) is the truth: present only when Backup is in it.
-floor_cat_ref() {
+# spec: src/objc/provider.c floor_answers -- floor_ref NAME SCHEMA ROWS: $T/ref-NAME, the reference with ROWS, as schema 1
+#       or as schema 2 with AppKit's and Foundation's dependencies. floor_cat_ref NAME SCHEMA [ROWS] adds a category of
+#       loaded-only Backup implementing -[NSWindow tabbingMode]. An unknown closure (schema 1) may load any captured
+#       image, so the member is present; a known one (schema 2) is the truth: present only when Backup is in it.
+floor_ref() {
   d="$T/ref-$1"; rm -rf "$d"; mkdir -p "$d"; cp "$REF"/* "$d"/
   { if [ "$2" = 2 ]; then echo '# objc-runtime 2'; else head -1 "$REF/floor-runtime.tsv"; fi
     { if [ "$2" = 2 ]; then
@@ -465,11 +465,11 @@ floor_cat_ref() {
         printf 'image-dep\tAppKit\t-\t%s\tload\t-\t-\n' /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
         printf 'image-dep\tFoundation\t-\t%s\treexport\t-\t-\n' /usr/lib/libobjc.A.dylib /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
       else tail -n +2 "$REF/floor-runtime.tsv"; fi
-      printf 'method\tNSWindow\t-\ttabbingMode\tq16@0:8\tBackup\tactive\n'
-      [ -z "${3:-}" ] || printf '%s\n' "$3"
-    } | LC_ALL=C sort -u; } >"$d/floor-runtime.tsv"
+      printf '%s\n' "$3"
+    } | LC_ALL=C sort -u | grep .; } >"$d/floor-runtime.tsv"
   sed "s|\(\"name\": \"floor-runtime.tsv\", \"sha256\": \"\)[0-9a-f]*|\1$(sha "$d/floor-runtime.tsv")|" "$REF/manifest.json" >"$d/manifest.json"
 }
+floor_cat_ref() { floor_ref "$1" "$2" "$(printf 'method\tNSWindow\t-\ttabbingMode\tq16@0:8\tBackup\tactive\n%s' "${3:-}")"; }
 REF_SAVE=$REF
 floor_cat_ref cat1 1; REF="$T/ref-cat1"; group cat1 tab; REF=$REF_SAVE
 group_refused 'group: a member a loaded-only image implements, closure unknown' provider-present-on-floor '-[NSWindow tabbingMode] is present on 10.9, answered by NSWindow'
@@ -551,6 +551,31 @@ says 'registers its 2 methods on NSView' 'protocol: NSView adopts NSAccessibilit
 GROUP=$(printf '%s' "$A11Y_GROUP" | sed 's/"class" : "NSView"/"class" : "NSControl"/')
 a11y control 'protocol: NSControl adopts NSAccessibility through NSView' '-DA11Y_CLASS="NSControl"'
 says 'registers its 2 methods on NSControl' 'protocol: NSControl adopts NSAccessibility through NSView'
+# spec: src/objc/provider.c verify_one -- a group registers on its class by name, so when the artifact defines a class
+#       of that name too, which one objc_getClass returns is not measured: refused under an unknown closure (schema 1) and
+#       with the floor class in a known one; with it outside a known one, the artifact's class stands alone.
+CTL_GROUP=$(printf '%s' "$A11Y_GROUP" | sed 's/"class" : "NSView"/"class" : "NSControl"/')
+REF_SAVE=$REF
+floor_ref k2in 2 ''
+cp -R "$T/ref-k2in" "$T/ref-k2out"
+awk -F '\t' 'BEGIN {OFS = "\t"} ($1 == "class" && $2 == "NSControl") {$6 = "libmgctl.dylib"} ($1 == "witness" && $2 == "NSControl") {$7 = "libmgctl.dylib"} {print}
+  END {print "image", "libmgctl.dylib", "-", "/usr/lib/libmgctl.dylib", "00000000-0000-0000-0000-0000000000D1", "loaded", "anchor-apple"}' \
+  "$T/ref-k2in/floor-runtime.tsv" >"$T/k2out.tsv"
+{ head -1 "$T/k2out.tsv"; tail -n +2 "$T/k2out.tsv" | LC_ALL=C sort -u; } >"$T/ref-k2out/floor-runtime.tsv"
+sed "s|\(\"name\": \"floor-runtime.tsv\", \"sha256\": \"\)[0-9a-f]*|\1$(sha "$T/ref-k2out/floor-runtime.tsv")|" "$T/ref-k2in/manifest.json" >"$T/ref-k2out/manifest.json"
+for k in "k1:$REF:in the artifact's floor closure" "k2in:$T/ref-k2in:in the artifact's floor closure" "k2out:$T/ref-k2out:"; do
+  kn=${k%%:*} rest=${k#*:}; REF=${rest%%:*} kw=${rest#*:}
+  GROUP=$CTL_GROUP; group_prefix "c-$kn" -DVIEW_A11Y '-DA11Y_CLASS="NSControl"'; unset GROUP
+  group "c-$kn" "c-$kn" -DVIEW_A11Y "$FX/collide-control.m"; REF=$REF_SAVE
+  if [ -n "$kw" ]; then
+    exit_is 4 "provider: a group on a class the artifact defines too ($kn)"; error_is provider-class-collision "provider: a group on a class the artifact defines too ($kn)"
+    says "registers on NSControl: class NSControl is defined by the artifact and by AppKit, $kw" "provider: a group on a class the artifact defines too ($kn)"
+    no_provided "provider: a group on a class the artifact defines too ($kn)"
+  else
+    ! grep -F provider-class-collision "$T/report" >/dev/null || fail 'provider: a group on a class whose floor namesake is outside the known closure is refused'
+    says 'NSControl is not a class of the artifact'"'"'s floor closure' 'provider: a group on a class whose floor namesake is outside the known closure'
+  fi
+done
 # spec: src/objc/reference.c load_sdk -- ref_with NAME AWK: $T/ref-NAME, the reference with newer-sdk.tsv rewritten by
 #       the awk program AWK (tab-separated in and out) and its manifest digest recomputed.
 ref_with() {
@@ -807,6 +832,33 @@ bridge_refused 'bridge: a class that has a member' provider-guard-violation \
 bridge ancestor - -DBRIDGE_ANCESTOR_MEMBER
 bridge_refused 'bridge: an app ancestor that has a member' provider-guard-violation \
   "-[FixtureBridgedSub accessibilityAttributeNames] is already the app's own (on FixtureBridgedBase)"
+# spec: src/objc/classify.c objc_floor_ancestor -- base_ref NAME SCHEMA IMAGE [ROWS]: floor_ref NAME SCHEMA with a floor
+#       FixtureBridgedBase : NSView in IMAGE implementing -accessibilityRole, NSView's witness rows, and ROWS, which the
+#       newer SDK declares under NSView, so that only the collision keeps the floor class from answering.
+base_ref() {
+  floor_ref "$1" "$2" "$(awk -F '\t' -v s="$2" -v i="$3" 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "NSView" {$2 = "FixtureBridgedBase"; if (s == 2) $7 = i; print}' "$REF/floor-runtime.tsv"
+    printf 'class\tFixtureBridgedBase\t-\tNSView\tNSObject\t%s\t-\n' "$3"
+    printf 'method\tFixtureBridgedBase\t-\taccessibilityRole\t@16@0:8\t%s\tactive\n' "$3"
+    printf '%s' "${4:-}")"
+  printf 'class\tAppKit\tFixtureBridgedBase\t-\tNSView\t-\t-\t-\t0\tfixture\t-\n' >>"$d/newer-sdk.tsv"
+  rows=$(wc -l <"$d/newer-sdk.tsv" | tr -d ' ')
+  sed "s|\(\"name\": \"newer-sdk.tsv\", \"sha256\": \"\)[0-9a-f]*\(\", \"rows\": \)[0-9]*|\1$(sha "$d/newer-sdk.tsv")\2$rows|" "$d/manifest.json" >"$d/manifest.new" &&
+    mv "$d/manifest.new" "$d/manifest.json"
+}
+# spec: src/objc/classify.c objc_floor_ancestor -- a bridged class's own superclass that a floor class also names is a
+#       collision: the runtime binds the artifact's, so the floor one's methods never answer. With an unknown closure
+#       (schema 1) any captured definition collides; with a known one, only one in it.
+REF_SAVE=$REF
+for c in "c1req:1:AppKit:in the artifact's floor closure" "c1out:1:Backup:which the artifact may load" "c2in:2:AppKit:in the artifact's floor closure"; do
+  cn=${c%%:*} rest=${c#*:}; cs=${rest%%:*} rest=${rest#*:}; ci=${rest%%:*} cw=${rest#*:}
+  base_ref "$cn" "$cs" "$ci"; REF="$T/ref-$cn"; bridge "$cn" - -DBRIDGE_COLLIDE; REF=$REF_SAVE
+  bridge_refused "bridge: an app superclass sharing a floor class's name ($cn)" provider-absent-from-floor \
+    "FixtureBridgedSub: class FixtureBridgedBase is defined by the artifact and by $ci, $cw"
+done
+base_ref c2out 2 libmgbase.dylib "$(printf 'image\tlibmgbase.dylib\t-\t/usr/lib/libmgbase.dylib\t00000000-0000-0000-0000-0000000000B1\tloaded\tanchor-apple')"
+REF="$T/ref-c2out"; bridge c2out - -DBRIDGE_COLLIDE; REF=$REF_SAVE
+exit_is 0 'bridge: an app superclass a floor class outside the known closure names'
+imp_sends accessibilityRole guarded 'FixtureBridgedSub lacks it' 'bridge: an app superclass a floor class outside the known closure names'
 bridge rootless - -DBRIDGE_ROOTLESS
 bridge_refused 'bridge: a class with no floor ancestor' provider-absent-from-floor 'FixtureBridgedRoot: no floor ancestor: the chain leaves at FixtureBridgedRoot'
 GROUP=$(own_sed 's/} ],$/}, { "kind" : "-", "selector" : "accessibilityRole", "encoding" : "@16@0:8", "implementation_symbol" : "FixtureBridge_role" } ],/')

@@ -678,72 +678,63 @@ static const char *defs_of(const ObjcAnalysis *a, const char *name) {
     return name && a->rt_class ? objc_map_get(a->rt_class, name) : NULL;
 }
 
-const ObjcRtClass *objc_rt_class(const ObjcAnalysis *a, const char *name) {
-    const char *p = defs_of(a, name);
-    const ObjcRtClass *c, *hit = NULL;
-    while ((c = next_def(a, &p)))
-        if (objc_in_floor_closure(a, c->image)) {
-            if (hit) return NULL;
-            hit = c;
-        }
-    return hit;
-}
-
-size_t objc_rt_class_defs(const ObjcAnalysis *a, const char *name, char *images, size_t imagessz) {
+/* The one way to look a floor class up by name (report.h). The artifact's own class of that name comes first,
+ * as the runtime binds the artifact's references to it: any captured definition collides under an unknown closure
+ * (schema 1), only one in the closure under a known one (schema 2). */
+ObjcFloorStatus objc_floor_class(const ObjcAnalysis *a, const char *name, ObjcFloorClass *q) {
     const char *p = defs_of(a, name);
     const ObjcRtClass *c;
-    size_t got = 0, at = 0;
-    if (imagessz) images[0] = 0;
-    while ((c = next_def(a, &p)))
-        if (objc_in_floor_closure(a, c->image)) {
-            if (at < imagessz) at += (size_t)snprintf(images + at, imagessz - at, "%s%s", got ? " and " : "", c->image);
-            got++;
-        }
-    return got;
+    size_t at = 0;
+    memset(q, 0, sizeof *q);
+    while ((c = next_def(a, &p))) {
+        if (!q->first) q->first = c;
+        q->captured++;
+        if (!objc_in_floor_closure(a, c->image)) continue;
+        if (!q->in_closure++) q->one = c;
+        if (at < sizeof q->images) at += (size_t)snprintf(q->images + at, sizeof q->images - at, "%s%s", at ? " and " : "", c->image);
+    }
+    if (q->in_closure != 1) q->one = NULL;
+    if (name && objc_app_class(a, name) && (q->in_closure || (a->rt_schema != 2 && q->captured))) {
+        if (!q->in_closure) snprintf(q->images, sizeof q->images, "%s", q->first->image);
+        q->one = NULL;
+        return q->status = OBJC_FLOOR_COLLIDES;
+    }
+    return q->status = q->in_closure > 1 ? OBJC_FLOOR_SEVERAL : q->in_closure ? OBJC_FLOOR_ONE : q->captured ? OBJC_FLOOR_OUTSIDE : OBJC_FLOOR_NONE;
 }
 
-const ObjcRtClass *objc_rt_class_captured(const ObjcAnalysis *a, const char *name, size_t *count) {
-    const char *p = defs_of(a, name);
-    const ObjcRtClass *c, *first = NULL;
-    size_t n = 0;
-    while ((c = next_def(a, &p))) { if (!first) first = c; n++; }
-    if (count) *count = n;
-    return first;
+const char *objc_floor_collision(const ObjcFloorClass *q, const char *name, char *buf, size_t bufsz) {
+    snprintf(buf, bufsz, q->in_closure ? "class %s is defined by the artifact and by %s, in the artifact's floor closure: which one the runtime uses is not measured"
+             : "class %s is defined by the artifact and by %s, which the artifact may load (a schema-1 capture does not record the floor closure): which one the runtime uses is not measured",
+             name, q->images);
+    return buf;
 }
 
-/* Whether IMG is the image of a definition of CLS other than DEF. */
-static int other_def_image(const ObjcAnalysis *a, const char *cls, const ObjcRtClass *def, const char *img) {
-    const char *p = defs_of(a, cls);
-    const ObjcRtClass *c;
-    while ((c = next_def(a, &p))) if (c != def && !strcmp(c->image, img)) return 1;
-    return 0;
+const ObjcRtClass *objc_floor_class_at(const ObjcAnalysis *a, size_t i) {
+    return i < a->n_rt_classes ? &a->rt_classes[i] : NULL;
 }
 
-/* The first image in TAB-joined LIST inside the closure, as the closure's own copy of its ID. A class name
- * with several definitions takes only rows whose image is not another definition's (DEF its resolved one). */
-static const char *closure_image_in(const ObjcAnalysis *a, const char *list, const char *cls, const ObjcRtClass *def, int dup) {
+/* The first image in TAB-joined LIST inside the closure, as the closure's own copy of its ID. */
+static const char *closure_image_in(const ObjcAnalysis *a, const char *list) {
     char img[1024];
     const char *p;
     for (p = list; p && *p; p += strcspn(p, "\t"), p += *p == '\t') {
         const char *hit;
         snprintf(img, sizeof img, "%.*s", (int)strcspn(p, "\t"), p);
-        if (dup && other_def_image(a, cls, def, img)) continue;
         if (a->fl_closure && (hit = objc_map_get(a->fl_closure, img))) return hit;
     }
     return NULL;
 }
 
-const char *objc_rt_method(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel) {
+/* Only a class with one definition in the closure answers (objc_floor_class's ONE), never one the artifact defines too:
+ * its image is then the only definition's image in the closure, rows of the others' images outside it. */
+const char *objc_rt_method(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel) {
     char key[1024];
     const char *hit;
-    size_t n;
-    const ObjcRtClass *def = NULL;
-    int dup;
-    if (snprintf(key, sizeof key, "%s\t%s\t%s", cls, kind, sel) >= (int)sizeof key) return NULL;
-    objc_rt_class_captured(a, cls, &n);
-    if ((dup = n > 1) && !(def = objc_rt_class(a, cls))) return NULL;   /* which definition answers is not known */
-    if ((hit = closure_image_in(a, objc_map_get(a->rt_method, key), cls, def, dup))) return hit;
-    return a->rt_method_shadowed ? closure_image_in(a, objc_map_get(a->rt_method_shadowed, key), cls, def, dup) : NULL;
+    ObjcFloorClass q;
+    if (snprintf(key, sizeof key, "%s\t%s\t%s", c->name, kind, sel) >= (int)sizeof key) return NULL;
+    if (objc_floor_class(a, c->name, &q) != OBJC_FLOOR_ONE) return NULL;   /* which definition answers is not known */
+    if ((hit = closure_image_in(a, objc_map_get(a->rt_method, key)))) return hit;
+    return a->rt_method_shadowed ? closure_image_in(a, objc_map_get(a->rt_method_shadowed, key)) : NULL;
 }
 
 const char *objc_rt_witness(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel) {
@@ -753,11 +744,13 @@ const char *objc_rt_witness(const ObjcAnalysis *a, const ObjcRtClass *c, const c
     return objc_map_get(a->rt_witness, key);
 }
 
-const char *objc_rt_method_anywhere(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel) {
+const char *objc_rt_method_anywhere(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel) {
     static char img[1024];
     char key[1024];
     const char *v;
-    if (snprintf(key, sizeof key, "%s\t%s\t%s", cls, kind, sel) >= (int)sizeof key) return NULL;
+    ObjcFloorClass q;
+    if (objc_floor_class(a, c->name, &q) == OBJC_FLOOR_COLLIDES) return NULL;   /* the artifact's class may be the one asked */
+    if (snprintf(key, sizeof key, "%s\t%s\t%s", c->name, kind, sel) >= (int)sizeof key) return NULL;
     if (!(v = objc_map_get(a->rt_method, key)) && !(v = a->rt_method_shadowed ? objc_map_get(a->rt_method_shadowed, key) : NULL)) return NULL;
     snprintf(img, sizeof img, "%.*s", (int)strcspn(v, "\t"), v);
     return img;

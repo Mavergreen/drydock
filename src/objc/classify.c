@@ -74,9 +74,6 @@ static const char *rt_get3(const ObjcMap *m, const char *x, const char *y, const
     return objc_map_get(m, key);
 }
 
-/* Floor rows only through the artifact's floor closure (reference.c objc_floor_closure). */
-static const ObjcRtClass *rt_class(const ObjcAnalysis *a, const char *name) { return objc_rt_class(a, name); }
-
 /* The floor capture recorded this class's method lists: its image is required (or a fixture). */
 static int rt_measured(const ObjcAnalysis *a, const ObjcRtClass *c) {
     const char *role = objc_map_get(a->rt_image_role, c->image);
@@ -102,12 +99,15 @@ const ObjcEvidence *objc_app_method(const ObjcAnalysis *a, const char *cls, cons
     return NULL;
 }
 
+/* A collision (objc_floor_class) on the chain gives no floor ancestor, *lacks naming it. */
 const char *objc_floor_ancestor(const ObjcAnalysis *a, const char *cls, const char **lacks) {
     int depth;
     for (depth = 0; depth < CHAIN_MAX; depth++) {
-        const ObjcRtClass *f = rt_class(a, cls);
+        ObjcFloorClass q;
         const ObjcEvidence *c;
-        if (f) { if (rt_measured(a, f)) return f->name; break; }
+        ObjcFloorStatus st = objc_floor_class(a, cls, &q);
+        if (st == OBJC_FLOOR_COLLIDES) break;
+        if (st == OBJC_FLOOR_ONE) { if (rt_measured(a, q.one)) return q.one->name; break; }
         if (!(c = objc_app_class(a, cls)) || !c->owner) break;
         cls = c->owner;
     }
@@ -204,67 +204,65 @@ static void set(Verdict *o, ObjcVerdict v, const char *fw, const char *fmt, cons
 
 /* Whether kind/sel resolves on floor class cls's runtime chain: 1 yes (owner/image set), 0 no
  * with every class on the chain measured, -1 an unmeasured class on the way (owner = it), -2 a
- * superclass with no single definition in the artifact's floor closure (owner = it). A category
- * of the closure's own answers with *artifact 1 + its image (0 the artifact). */
+ * superclass with no single definition in the artifact's floor closure (owner = it), -3 a class
+ * on the chain that the artifact defines as well (owner = it), whose own methods are not the floor
+ * class's. A category of the closure's own answers with *artifact 1 + its image (0 the artifact). */
 static int floor_resolves(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel,
                           char *owner, size_t ownersz, const char **image, int *artifact) {
-    const ObjcRtClass *c = rt_class(a, cls);
+    ObjcFloorClass q;
+    ObjcFloorStatus st = objc_floor_class(a, cls, &q);
+    const ObjcRtClass *c = q.one;
     int depth;
     *artifact = 0;
+    if (st == OBJC_FLOOR_COLLIDES) { snprintf(owner, ownersz, "%s", cls); *image = NULL; return -3; }
     for (depth = 0; c && depth < CHAIN_MAX; depth++) {
         const char *img;
         const ObjcEvidence *m;
         if ((m = objc_app_method(a, c->name, kind, sel))) { snprintf(owner, ownersz, "%s", c->name); *image = NULL; *artifact = 1 + (int)m->image; return 1; }
         if (!rt_measured(a, c)) { snprintf(owner, ownersz, "%s", c->name); *image = c->image; return -1; }
-        if ((img = objc_rt_method(a, c->name, kind, sel))) { snprintf(owner, ownersz, "%s%s", kind, c->name); *image = img; return 1; }
-        if (!c->super && !strcmp(kind, "+") && (img = objc_rt_method(a, c->name, "-", sel))) {
+        if ((img = objc_rt_method(a, c, kind, sel))) { snprintf(owner, ownersz, "%s%s", kind, c->name); *image = img; return 1; }
+        if (!c->super && !strcmp(kind, "+") && (img = objc_rt_method(a, c, "-", sel))) {
             snprintf(owner, ownersz, "-%s", c->name); *image = img; return 1;   /* a root's instance methods answer class messages */
         }
-        if (c->super && !rt_class(a, c->super)) { snprintf(owner, ownersz, "%s", c->super); *image = NULL; return -2; }
-        c = c->super ? rt_class(a, c->super) : NULL;
+        if (!c->super) break;
+        if ((st = objc_floor_class(a, c->super, &q)) != OBJC_FLOOR_ONE) {
+            snprintf(owner, ownersz, "%s", c->super); *image = NULL;
+            return st == OBJC_FLOOR_COLLIDES ? -3 : -2;
+        }
+        c = q.one;
     }
     return 0;
 }
 
 /* Why floor_resolves gave R < 0, for a proof. */
 static const char *unmeasured_why(const ObjcAnalysis *a, int r, const char *owner, const char *image, char *buf, size_t bufsz) {
-    char images[512];
-    size_t n;
-    if (r == -1) snprintf(buf, bufsz, "the floor capture did not record the methods of %s (image %s)", owner, image ? image : "-");
-    else if ((n = objc_rt_class_defs(a, owner, images, sizeof images)) > 1)
-        snprintf(buf, bufsz, "superclass %s is defined by %s, both in the artifact's floor closure: which one the runtime uses is not measured", owner, images);
-    else {
-        const ObjcRtClass *c = objc_rt_class_captured(a, owner, &n);
-        if (c) snprintf(buf, bufsz, "superclass %s is in the floor capture (image %s), outside the artifact's floor closure", owner, c->image);
-        else snprintf(buf, bufsz, "superclass %s has no definition in the artifact's floor closure", owner);
-    }
+    ObjcFloorClass q;
+    ObjcFloorStatus st;
+    if (r == -1) { snprintf(buf, bufsz, "the floor capture did not record the methods of %s (image %s)", owner, image ? image : "-"); return buf; }
+    if ((st = objc_floor_class(a, owner, &q)) == OBJC_FLOOR_COLLIDES) objc_floor_collision(&q, owner, buf, bufsz);
+    else if (st == OBJC_FLOOR_SEVERAL)
+        snprintf(buf, bufsz, "superclass %s is defined by %s, both in the artifact's floor closure: which one the runtime uses is not measured", owner, q.images);
+    else if (st == OBJC_FLOOR_OUTSIDE)
+        snprintf(buf, bufsz, "superclass %s is in the floor capture (image %s), outside the artifact's floor closure", owner, q.first->image);
+    else snprintf(buf, bufsz, "superclass %s has no definition in the artifact's floor closure", owner);
     return buf;
 }
 
-/* An application class that a floor class also names: the floor image of that class, or NULL. With a known closure
- * (schema 2) only a definition in it collides; with an unknown one (schema 1) any captured definition does, since
- * the artifact may well load its image. Which of the two the runtime uses is not measured. */
-static int app_floor_collision(const ObjcAnalysis *a, const char *cls, char *images, size_t imagessz, int *in_closure) {
-    const ObjcRtClass *c;
-    *in_closure = 1;
-    if (!objc_app_class(a, cls)) return 0;
-    if (objc_rt_class_defs(a, cls, images, imagessz)) return 1;
-    *in_closure = 0;
-    if (a->rt_schema == 2 || !(c = objc_rt_class_captured(a, cls, NULL))) return 0;
-    snprintf(images, imagessz, "%s", c->image);
-    return 1;
-}
-
-/* A floor class below cls (not cls itself) that implements kind/sel, or NULL. */
+/* A floor class below cls (not cls itself) that implements kind/sel, or NULL. A collision, the class itself or one on
+ * the way, may be one. */
 static const char *floor_subclass_with(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel) {
+    const ObjcRtClass *c, *p;
     size_t i;
-    for (i = 0; i < a->n_rt_classes; i++) {
-        const ObjcRtClass *c = &a->rt_classes[i], *p;
+    for (i = 0; (c = objc_floor_class_at(a, i)); i++) {
+        ObjcFloorClass cq;
         int depth;
-        if (!strcmp(c->name, cls) || !objc_in_floor_closure(a, c->image) || !objc_rt_method(a, c->name, kind, sel)) continue;
+        if (!strcmp(c->name, cls) || !objc_in_floor_closure(a, c->image)) continue;
+        if (objc_floor_class(a, c->name, &cq) != OBJC_FLOOR_COLLIDES && !objc_rt_method(a, c, kind, sel)) continue;
         for (p = c, depth = 0; p && p->super && depth < CHAIN_MAX; depth++) {
+            ObjcFloorClass q;
             if (!strcmp(p->super, cls)) return c->name;
-            p = rt_class(a, p->super);
+            if (objc_floor_class(a, p->super, &q) == OBJC_FLOOR_COLLIDES) return c->name;
+            p = q.one;
         }
     }
     return NULL;
@@ -298,22 +296,26 @@ static int r1_exception(const ObjcAnalysis *a, const char *cls) {
 
 /* R1 (b): every captured class resolves kind/sel but the reviewed exceptions; 0 names one that does not. */
 static int witness_universal(const ObjcAnalysis *a, const char *kind, const char *sel, const char **odd) {
+    const ObjcRtClass *c;
     size_t i;
     *odd = NULL;
     if (!a->n_r1_exceptions) return 0;   /* the witness was not held to a reviewed exception set */
-    for (i = 0; i < a->n_rt_classes; i++) {
-        const char *w = objc_rt_witness(a, &a->rt_classes[i], kind, sel);
-        if ((!w || (w[0] == '-' && w[1] == '\t')) && !r1_exception(a, a->rt_classes[i].name)) { *odd = a->rt_classes[i].name; return 0; }
+    for (i = 0; (c = objc_floor_class_at(a, i)); i++) {
+        const char *w = objc_rt_witness(a, c, kind, sel);
+        if ((!w || (w[0] == '-' && w[1] == '\t')) && !r1_exception(a, c->name)) { *odd = c->name; return 0; }
     }
     return 1;
 }
 
 /* R1 (a): the floor ancestor's witness row resolves kind/sel -- existence, whatever its root. */
 static int witness_holds(const ObjcAnalysis *a, const char *floor_cls, const char *kind, const char *sel, char *why, size_t whysz) {
-    const ObjcRtClass *c = rt_class(a, floor_cls);   /* its one definition in the closure, whose witness rows are its own */
+    ObjcFloorClass q;
+    ObjcFloorStatus st = objc_floor_class(a, floor_cls, &q);
+    const ObjcRtClass *c = q.one;   /* its one definition in the closure, whose witness rows are its own */
     const char *w = c ? objc_rt_witness(a, c, kind, sel) : NULL;
     char impl[256], image[256], root[256];
     if (!a->n_witness) { snprintf(why, whysz, "the reference set has no R1 witness"); return 0; }
+    if (st == OBJC_FLOOR_COLLIDES) { objc_floor_collision(&q, floor_cls, why, whysz); return 0; }
     if (!c) { snprintf(why, whysz, "%s has no single definition in the artifact's floor closure", floor_cls); return 0; }
     if (!w) { snprintf(why, whysz, "no witness row for %s%s %s", kind, floor_cls, sel); return 0; }
     field(w, 0, impl, sizeof impl); field(w, 1, image, sizeof image);
@@ -366,6 +368,8 @@ static int measure_class_roots(ObjcAnalysis *a) {
         for (depth = 0; depth < CHAIN_MAX; depth++) {
             const ObjcRtClass *f;
             const ObjcEvidence *next;
+            ObjcFloorClass q;
+            ObjcFloorStatus st;
             if (c->symbol && !strcmp(c->symbol, "root")) {
                 if (note(a, &a->roots_blocking, &a->n_roots_blocking, "%s: %s is a root class of the artifact's own", e->name, c->name, NULL)) return OBJC_CANNOT_MEASURE;
                 break;
@@ -375,7 +379,12 @@ static int measure_class_roots(ObjcAnalysis *a) {
                 break;
             }
             if ((next = objc_app_class(a, c->owner)) && next != c) { c = next; continue; }
-            if (!(f = rt_class(a, c->owner))) {
+            if ((st = objc_floor_class(a, c->owner, &q)) == OBJC_FLOOR_COLLIDES) {
+                char why[1024];
+                if (note(a, &a->roots_blocking, &a->n_roots_blocking, "%s: %s", e->name, objc_floor_collision(&q, c->owner, why, sizeof why), NULL)) return OBJC_CANNOT_MEASURE;
+                break;
+            }
+            if (!(f = q.one)) {
                 if (note(a, &a->roots_blocking, &a->n_roots_blocking, "%s: superclass %s is outside the reference (no floor runtime class)", e->name, c->owner, NULL)) return OBJC_CANNOT_MEASURE;
                 break;
             }
@@ -559,9 +568,11 @@ static int super_fallback(ObjcAnalysis *a, const ObjcSend *s, Verdict *o) {
 static void verdict_of(ObjcAnalysis *a, size_t si, Verdict *o) {
     ObjcSend *s = &a->sends[si];
     const ObjcEvidence *e = &a->evidence[s->evidence];
-    char owner[256], why[512], chain[512];
+    char owner[256], why[1024], chain[512];
     const char *image = NULL;
     int r, artifact;
+    ObjcFloorClass rq;
+    ObjcFloorStatus rst;
     memset(o, 0, sizeof *o);
     if (bridge_verdict(a, s, o)) return;
     if (super_fallback(a, s, o)) return;
@@ -604,35 +615,28 @@ static void verdict_of(ObjcAnalysis *a, size_t si, Verdict *o) {
         set(o, OBJC_UNRESOLVED, NULL, "receiver not closed: %s", s->reason, NULL, NULL);
         return;
     }
-    {   /* Two images of the artifact's floor closure define the class, or the artifact and a floor image: which one answers is not measured. */
-        char images[512];
-        const char *col;
-        int inc, depth;
-        for (col = s->receiver, depth = 0; col && depth < CHAIN_MAX; depth++) {
-            const ObjcEvidence *c = objc_app_class(a, col);
-            if (app_floor_collision(a, col, images, sizeof images, &inc)) {
-                set(o, OBJC_UNRESOLVED, NULL, inc ? "class %s is defined by the artifact and by %s, in the artifact's floor closure: which one the runtime uses is not measured"
-                    : "class %s is defined by the artifact and by %s, which the artifact may load (a schema-1 capture does not record the floor closure): which one the runtime uses is not measured",
-                    col, images, NULL);
-                return;
-            }
-            if (!c || rt_class(a, col)) break;
-            col = c->owner;
-        }
-        if (objc_rt_class_defs(a, s->receiver, images, sizeof images) > 1) {
-            set(o, OBJC_UNRESOLVED, NULL, "class %s is defined by %s, both in the artifact's floor closure: which one the runtime uses is not measured",
-                s->receiver, images, NULL);
-            return;
-        }
+    /* The receiver's floor class: two definitions in the closure, or the artifact's and a floor one: which one
+     * answers is not measured. */
+    if ((rst = objc_floor_class(a, s->receiver, &rq)) == OBJC_FLOOR_COLLIDES) {
+        set(o, OBJC_UNRESOLVED, NULL, "%s", objc_floor_collision(&rq, s->receiver, why, sizeof why), NULL, NULL);
+        return;
+    }
+    if (rst == OBJC_FLOOR_SEVERAL) {
+        set(o, OBJC_UNRESOLVED, NULL, "class %s is defined by %s, both in the artifact's floor closure: which one the runtime uses is not measured",
+            s->receiver, rq.images, NULL);
+        return;
     }
     /* An application-defined class: its own methods, then its chain into the floor (R1 a). */
-    if (!rt_class(a, s->receiver) && objc_app_class(a, s->receiver)) {
+    if (rst != OBJC_FLOOR_ONE && objc_app_class(a, s->receiver)) {
         const char *cls = s->receiver;
         const ObjcEvidence *m;
         int depth;
         for (depth = 0; cls && depth < CHAIN_MAX; depth++) {
             const ObjcEvidence *c = objc_app_class(a, cls);
-            if (rt_class(a, cls)) break;
+            ObjcFloorClass q;
+            ObjcFloorStatus st = objc_floor_class(a, cls, &q);
+            if (st == OBJC_FLOOR_COLLIDES) { set(o, OBJC_UNRESOLVED, NULL, "%s", objc_floor_collision(&q, cls, why, sizeof why), NULL, NULL); return; }
+            if (st == OBJC_FLOOR_ONE) break;
             if (!c) { set(o, OBJC_UNRESOLVED, NULL, "%s's superclass chain leaves the artifact at %s, which the floor reference does not know", s->receiver, cls, NULL); return; }
             if ((m = objc_app_method(a, cls, s->method_kind, s->selector))) {
                 if (m->image) set(o, OBJC_FLOOR_SUPPORTED, a->image_paths[m->image], "implemented by shipped image %s's own %s%s",
@@ -665,9 +669,9 @@ static void verdict_of(ObjcAnalysis *a, size_t si, Verdict *o) {
         absent_verdict(a, s->evidence, s, chain, o);
         return;
     }
-    if (!rt_class(a, s->receiver)) {
+    if (rst != OBJC_FLOOR_ONE) {
         const char *nw = objc_map_get(a->nw_class, s->receiver);
-        const ObjcRtClass *elsewhere = objc_rt_class_captured(a, s->receiver, NULL);
+        const ObjcRtClass *elsewhere = rq.first;
         char intro[64], fw[256];
         if (elsewhere && !rt_measured(a, elsewhere)) {
             set(o, OBJC_UNRESOLVED, NULL, "the floor capture did not record the methods of %s (image %s)", s->receiver, elsewhere->image, NULL);
