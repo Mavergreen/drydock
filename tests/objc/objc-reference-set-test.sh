@@ -620,6 +620,23 @@ rc=0; sh "$REFSET" capture --recipe "$T/abort.recipe" --diagnostic --output "$T/
 [ "$rc" = 0 ] && [ -f "$T/diag/floor-runtime.tsv" ] && [ -f "$T/diag/cluster-witnesses.json" ] ||
   fail "a diagnostic capture through the wrapper exits $rc"
 ! grep -F abort.dylib "$T/diag/floor-runtime.tsv" "$T/err" >/dev/null || fail 'the capture was given an excluded floor-image'
+# spec: scripts/objc-reference-set.sh header -- capture --tool uses a tool capture-tool built, with the identity
+#       written beside it, and captures exactly what a capture that builds its own tool does.
+[ -x "$T/capture" ] && [ -f "$T/capture.identity" ] || fail 'capture-tool wrote no tool and identity'
+rc=0; sh "$REFSET" capture --recipe "$T/abort.recipe" --diagnostic --tool "$T/capture" --output "$T/diagt" >"$T/out" 2>"$T/err" || rc=$?
+[ "$rc" = 0 ] && cmp -s "$T/diag/floor-runtime.tsv" "$T/diagt/floor-runtime.tsv" && cmp -s "$T/diag/cluster-witnesses.json" "$T/diagt/cluster-witnesses.json" ||
+  fail "a capture with --tool differs from one without ($rc)"
+[ "$(ls "$T/diagt")" = "$(printf 'cluster-witnesses.json\nfloor-runtime.tsv')" ] || fail 'a --tool capture kept more than its two files'
+cp "$T/capture" "$T/noexec"; cp "$T/capture.identity" "$T/noexec.identity"; chmod a-x "$T/noexec"
+cp "$T/capture" "$T/noid"
+cp "$T/capture" "$T/badsrc"; sed 's/^tool-source-sha256 .*/tool-source-sha256 0000000000000000000000000000000000000000000000000000000000000000/' "$T/capture.identity" >"$T/badsrc.identity"
+cp "$T/capture" "$T/short"; grep -v '^tool-compiler ' "$T/capture.identity" >"$T/short.identity"
+for t in "nosuch:the capture tool $T/nosuch is missing or not executable" "noexec:the capture tool $T/noexec is missing or not executable" \
+  "noid:the capture tool $T/noid has no $T/noid.identity" "badsrc:the capture tool $T/badsrc was built from another tool source" \
+  "short:$T/short.identity does not name exactly"; do
+  rc=0; sh "$REFSET" capture --recipe "$T/abort.recipe" --diagnostic --tool "$T/${t%%:*}" --output "$T/diagx" >"$T/out" 2>"$T/err" || rc=$?
+  [ "$rc" = 4 ] && [ ! -e "$T/diagx" ] && grep -F "${t#*:}" "$T/err" >/dev/null || fail "capture --tool ${t%%:*} was not refused ($rc)"
+done
 awk -F '\t' -v tool="$(shasum -a 256 "$ROOT/tools/objc-runtime-inventory.m" | cut -c1-64)" '
   $1 == "identity" && $2 == "tool-source-sha256" && $5 == tool {a = 1}
   $1 == "identity" && $2 == "tool-compiler" && $5 != "-" && $5 != "" {b = 1}

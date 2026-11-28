@@ -1,6 +1,6 @@
 #!/bin/sh
 # platform: macOS-only -- native Apple compiler, the pinned SDKs and libclang for generation
-#   usage: objc-reference-set.sh capture --output NEW_DIR [--recipe FILE] [--diagnostic]
+#   usage: objc-reference-set.sh capture --output NEW_DIR [--recipe FILE] [--diagnostic] [--tool PATH]
 #                                        [--floor-framework-override NAME=BINARY --override-reason TEXT]
 #          objc-reference-set.sh capture-tool --output FILE
 #          objc-reference-set.sh dyld-check   (environment lines on stdin)
@@ -63,7 +63,13 @@
 #          from that copy with the recorded SHA-256 and that no system copy or injected image did.
 #          The override, its source, hash, signature and the reason go into the manifest. The
 #          recipe's overrides join the option's; either needs --override-reason. capture-tool only builds the
-#          tool (the tests drive it with fixtures). dyld-check applies capture's DYLD_* refusal
+#          tool (the tests drive it with fixtures), at FILE, and writes FILE.identity beside it: its
+#          tool-source-sha256, tool-compiler and host-sdk-sha256, one KEY VALUE per line, as capture
+#          records them. capture --tool PATH uses such a tool, built on another host, in place of
+#          building one (a floor host without a compiler or network): PATH must be an executable file
+#          with PATH.identity beside it naming exactly those three, its tool-source-sha256 this
+#          checkout's tool source; the capture records that identity, as it records its own build's.
+#          dyld-check applies capture's DYLD_* refusal
 #          to NAME=VALUE lines on stdin: a SIP host strips DYLD_* from any protected exec, /bin/sh
 #          included, so the tests show it an environment that way.
 #          build writes NEW_DIR/{floor-sdk.tsv,floor-signatures.tsv,floor-functions.tsv,newer-sdk.tsv,
@@ -317,6 +323,22 @@ host_build() {  # $1 output; builds the capture tool for this host's arch agains
     -framework Foundation -framework Security -lobjc -o "$1" || fail 'capture tool build failed'
 }
 
+tool_identity() {  # sets compiler and host_sdk: what the tool host_build builds is built with
+  # platform: the first line of `clang --version`, every byte outside the plain set made `_`; a
+  #           `sed -n s///p` would print nothing for Apple's clang-600 line, which needs no change.
+  compiler=$(/usr/bin/clang --version 2>/dev/null | sed -n '1{s/[^A-Za-z0-9._()+-]/_/g;p;}')
+  [ -n "$compiler" ] || fail 'cannot identify /usr/bin/clang'
+  host_sdk=$(shipyard_sdk_pin "$FLOOR_ARCH" | cut -d' ' -f2)
+}
+
+capture_tool() {  # $1 output: the tool, and beside it the identity capture records for it
+  recipe_load
+  host_build "$1"
+  tool_identity
+  printf 'tool-source-sha256 %s\ntool-compiler %s\nhost-sdk-sha256 %s\n' "$(sha "$TOOL_SRC")" "$compiler" "$host_sdk" >"$1.identity" ||
+    fail "cannot write $1.identity"
+}
+
 new_dir() {  # $1 destination; prints a fresh sibling to fill and rename into place
   [ -n "$1" ] || usage
   [ ! -e "$1" ] && [ ! -L "$1" ] || fail "refusing an existing destination: $1"
@@ -332,10 +354,11 @@ dyld_check() {
 }
 
 capture() {
-  out= diagnostic= overrides= reason= recipe_opt=
+  out= diagnostic= overrides= reason= recipe_opt= tool=
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --output) [ "$#" -ge 2 ] && [ -z "$out" ] || usage; out=$2; shift 2 ;;
+      --tool) [ "$#" -ge 2 ] && [ -z "$tool" ] && [ -n "$2" ] || usage; tool=$2; shift 2 ;;
       --recipe) [ "$#" -ge 2 ] && [ -z "$recipe_opt" ] || usage; recipe_opt=1 RECIPE=$2; shift 2 ;;
       --diagnostic) diagnostic=--diagnostic; shift ;;
       --floor-framework-override)
@@ -367,17 +390,29 @@ EOF_RECIPE_OVERRIDES
   [ -z "$overrides" ] && [ -z "$reason" ] || { [ -n "$overrides" ] && [ -n "$reason" ]; } || usage
   [ -z "$reason" ] || plain "$reason"
   env | dyld_check || exit 4
+  if [ -n "$tool" ]; then
+    [ -f "$tool" ] && [ -x "$tool" ] || fail "the capture tool $tool is missing or not executable"
+    [ -f "$tool.identity" ] && [ -r "$tool.identity" ] || fail "the capture tool $tool has no $tool.identity"
+    tool_ids=$(awk '$1 ~ /^(tool-source-sha256|tool-compiler|host-sdk-sha256)$/ && NF == 2 && !seen[$1]++ {n++; next}
+      {bad = 1} END {exit bad || n != 3}' "$tool.identity" && cat "$tool.identity") ||
+      fail "$tool.identity does not name exactly tool-source-sha256, tool-compiler and host-sdk-sha256"
+    ids_source=$(printf '%s\n' "$tool_ids" | sed -n 's/^tool-source-sha256 //p')
+    compiler=$(printf '%s\n' "$tool_ids" | sed -n 's/^tool-compiler //p')
+    host_sdk=$(printf '%s\n' "$tool_ids" | sed -n 's/^host-sdk-sha256 //p')
+    plain "$compiler"; plain "$host_sdk"
+    [ "$ids_source" = "$(sha "$TOOL_SRC")" ] || fail "the capture tool $tool was built from another tool source ($ids_source)"
+  fi
   work=$(new_dir "$out")
   trap 'rm -rf "$work"' EXIT
-  host_build "$work/objc-runtime-inventory"
-  # platform: the first line of `clang --version`, every byte outside the plain set made `_`; a
-  #           `sed -n s///p` would print nothing for Apple's clang-600 line, which needs no change.
-  compiler=$(/usr/bin/clang --version 2>/dev/null | sed -n '1{s/[^A-Za-z0-9._()+-]/_/g;p;}')
-  [ -n "$compiler" ] || fail 'cannot identify /usr/bin/clang'
+  if [ -n "$tool" ]; then cp "$tool" "$work/objc-runtime-inventory" || fail "cannot copy $tool"
+  else
+    host_build "$work/objc-runtime-inventory"
+    tool_identity
+  fi
   set -- --os "$FLOOR_OS" --build "$FLOOR_BUILD" --arch "$FLOOR_ARCH" --require-signed $diagnostic \
     --identity tool-source-sha256 "$(sha "$TOOL_SRC")" \
     --identity tool-compiler "$compiler" \
-    --identity host-sdk-sha256 "$(shipyard_sdk_pin "$FLOOR_ARCH" | cut -d' ' -f2)"
+    --identity host-sdk-sha256 "$host_sdk"
   for i in $REQUIRED_IMAGES; do set -- "$@" --require "$i"; done
   for s in $ROOT_SELECTORS; do set -- "$@" --root-selector "$s"; done
   for c in $BEHAVIOR_CLASSES; do set -- "$@" --behavior-class "$c"; done
@@ -1459,7 +1494,7 @@ cmd=$1; shift
 case "$cmd" in
   capture) capture "$@" ;;
   dyld-check) [ "$#" = 0 ] || usage; dyld_check ;;
-  capture-tool) [ "$#" = 2 ] && [ "$1" = --output ] || usage; host_build "$2" ;;
+  capture-tool) [ "$#" = 2 ] && [ "$1" = --output ] || usage; capture_tool "$2" ;;
   build) build "$@" ;;
   verify)
     if [ "${1:-}" = --recipe ]; then [ "$#" -ge 2 ] || usage; RECIPE=$2 verify_recipe=1; shift 2; fi
