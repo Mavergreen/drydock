@@ -169,7 +169,7 @@ static int check_position_row(ObjcAnalysis *a, ObjcPositionEvidence *t, const ch
     for (j = 0; j < t->nselectors; j++)
         if (!nonempty(t->selectors[j])) status = objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: empty selector", t->id);
     if (status) return status;
-    if (!objc_map_get(a->rt_class, t->cls))
+    if (!objc_rt_class_captured(a, t->cls, NULL))
         return objc_fail(a, "unknown-class", NULL, 0, "%s: %s is not a class of the floor capture", t->id, t->cls);
     if (strncmp(symbol, "__R", 3) && strncmp(symbol, "_R", 2))
         return objc_fail(a, "unsupported-type-evidence", NULL, 0, "%s: %s is not a Rust v0 symbol", t->id, symbol);
@@ -375,10 +375,10 @@ int objc_apply_type_evidence(ObjcAnalysis *a) {
 static int is_or_descends(const ObjcAnalysis *a, const char *cls, const char *owner) {
     int depth;
     for (depth = 0; cls && depth < 64; depth++) {
-        const char *i;
+        const ObjcRtClass *c;
         if (!strcmp(cls, owner)) return 1;
-        if (!(i = objc_map_get(a->rt_class, cls))) return 0;
-        cls = a->rt_classes[strtoul(i, NULL, 10)].super;
+        if (!(c = objc_rt_class(a, cls))) return 0;
+        cls = c->super;
     }
     return 0;
 }

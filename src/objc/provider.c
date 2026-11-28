@@ -673,19 +673,20 @@ static int member_lines(ObjcAnalysis *a, ObjcProvider *p, OArchive *ar) {
 static const char *floor_answers(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel, int *unmeasured) {
     int depth;
     *unmeasured = 0;
+    /* A known closure (schema 2) is the truth; with an unknown one every captured image may answer, as any did before. */
+    int known = a->rt_schema == 2;
     for (depth = 0; cls && depth < 64; depth++) {
-        const char *i = objc_map_get(a->rt_class, cls), *role;
-        const ObjcRtClass *c;
-        char key[1024];
-        if (!i && depth) { *unmeasured = 1; return cls; }   /* a superclass the capture lacks: it may answer */
-        if (!i) return NULL;                                /* the class itself: 4 finds it no floor class */
-        c = &a->rt_classes[strtoul(i, NULL, 10)];
+        size_t n = 0;
+        const ObjcRtClass *c = known ? objc_rt_class(a, cls) : objc_rt_class_captured(a, cls, &n);
+        const char *role;
+        if (!c && depth) { *unmeasured = 1; return cls; }   /* a superclass the closure lacks: it may answer */
+        if (!c) return NULL;                                /* the class itself: 4 finds it no floor class */
+        if (n > 1) { *unmeasured = 1; return cls; }         /* several definitions, any of which may answer */
         role = objc_map_get(a->rt_image_role, c->image);
         if (!role || (strcmp(role, "required") && strcmp(role, "fixture"))) { *unmeasured = 1; return c->name; }
-        snprintf(key, sizeof key, "%s\t%s\t%s", c->name, kind, sel);
-        if (objc_map_get(a->rt_method, key)) return c->name;
-        snprintf(key, sizeof key, "%s\t-\t%s", c->name, sel);
-        if (!c->super && !strcmp(kind, "+") && objc_map_get(a->rt_method, key)) return c->name;
+        if (known ? objc_rt_method(a, c->name, kind, sel) != NULL : objc_rt_method_anywhere(a, c->name, kind, sel) != NULL) return c->name;
+        if (!c->super && !strcmp(kind, "+") &&
+            (known ? objc_rt_method(a, c->name, "-", sel) != NULL : objc_rt_method_anywhere(a, c->name, "-", sel) != NULL)) return c->name;
         cls = c->super;
     }
     return NULL;
@@ -1256,18 +1257,17 @@ static int root_ref(void *ctx, uint64_t site, uint64_t target, int kind) {
  * the chain the floor capture does not measure (NULL when the chain ends first). */
 static const char *floor_member(const ObjcAnalysis *a, const char *f, const ObjcProviderMethod *m, const char **image, const char **stop) {
     const char *x;
-    char key[1024];
     int depth;
     *image = *stop = NULL;
     for (x = f, depth = 0; x && depth < 64; depth++) {
-        const char *ix = objc_map_get(a->rt_class, x), *role;
-        const ObjcRtClass *fc;
-        if (!ix) { *stop = x; return NULL; }
-        fc = &a->rt_classes[strtoul(ix, NULL, 10)];
+        const ObjcRtClass *fc = objc_rt_class(a, x);
+        const char *role;
+        if (!fc) { *stop = x; return NULL; }
         role = objc_map_get(a->rt_image_role, fc->image);
         if (!role || (strcmp(role, "required") && strcmp(role, "fixture"))) { *stop = x; return NULL; }
-        snprintf(key, sizeof key, "%s\t%s\t%s", x, m->kind, m->selector);
-        if ((*image = objc_map_get(a->rt_method, key))) return x;
+        if ((*image = objc_rt_method(a, x, m->kind, m->selector))) return x;
+        /* An image outside the artifact's floor closure: named so step 4 finds it not loaded, which keeps the group inactive. */
+        if ((*image = objc_rt_method_anywhere(a, x, m->kind, m->selector))) return x;
         x = fc->super;
     }
     return NULL;
@@ -1442,7 +1442,7 @@ static int bridge_derived(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im, const
                            p->root_symbol, cls, odd);
             goto out;
         }
-        if (!objc_app_class(a, cls) || objc_map_get(a->rt_class, cls)) {
+        if (!objc_app_class(a, cls) || objc_rt_class_captured(a, cls, NULL)) {   /* any floor definition, closure aside */
             rc = objc_fail(a, "bridge-class-not-own", c->slice, c->address, "%s: %s(%s) at 0x%llx (in %s): %s is not a class the artifact defines",
                            p->provider_id, p->root_symbol, cls, (unsigned long long)c->address, c->function ? c->function : "an unnamed function", cls);
             goto out;
@@ -1657,12 +1657,13 @@ static int verify_one(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im) {
     /* 4. What it needs loaded: every library its verified imports bind to, and its class's home. */
     if (!rc && p->own_absent) {   /* each floor ancestor's home, once per home */
         for (i = 0; i < p->n_bridged && !needwhy[0]; i++) {
-            const char *idx = objc_map_get(a->rt_class, p->bridged_floor[i]), *how, *home;
+            const ObjcRtClass *fc = objc_rt_class(a, p->bridged_floor[i]);
+            const char *how, *home;
             size_t j;
             int first;
-            if (!idx) { snprintf(needwhy, sizeof needwhy, "%s is not a class of the floor capture", p->bridged_floor[i]); break; }
-            home = a->rt_classes[strtoul(idx, NULL, 10)].image;
-            for (j = 0; j < i && strcmp(a->rt_classes[strtoul(objc_map_get(a->rt_class, p->bridged_floor[j]), NULL, 10)].image, home); j++) ;
+            if (!fc) { snprintf(needwhy, sizeof needwhy, "%s is not a class of the artifact's floor closure", p->bridged_floor[i]); break; }
+            home = fc->image;
+            for (j = 0; j < i && strcmp(objc_rt_class(a, p->bridged_floor[j])->image, home); j++) ;
             first = j == i;
             if (first && !library_load(a, home, &how)) { snprintf(needwhy, sizeof needwhy, "%s (home of %s) is %s", home, p->bridged_floor[i], load_kind(how)); break; }
             for (j = 0; j < p->n_methods && !needwhy[0]; j++) {   /* each image that puts a member on its chain */
@@ -1674,16 +1675,17 @@ static int verify_one(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im) {
             if (needwhy[0] || !first) continue;
             snprintf(fws + strlen(fws), sizeof fws - strlen(fws), "%s%s (home of %s", fws[0] ? "), " : "", home, p->bridged_floor[i]);
             for (j = i + 1; j < p->n_bridged; j++) {
-                const char *jx = objc_map_get(a->rt_class, p->bridged_floor[j]);
-                if (jx && !strcmp(a->rt_classes[strtoul(jx, NULL, 10)].image, home) && strcmp(p->bridged_floor[j], p->bridged_floor[i]))
+                const ObjcRtClass *jc = objc_rt_class(a, p->bridged_floor[j]);
+                if (jc && !strcmp(jc->image, home) && strcmp(p->bridged_floor[j], p->bridged_floor[i]))
                     snprintf(fws + strlen(fws), sizeof fws - strlen(fws), ", %s", p->bridged_floor[j]);
             }
         }
         if (fws[0]) snprintf(fws + strlen(fws), sizeof fws - strlen(fws), ")");
     } else if (!rc) {
-        const char *idx = objc_map_get(a->rt_class, p->cls), *how, *home;
-        if (!idx) snprintf(needwhy, sizeof needwhy, "%s is not a class of the floor capture", p->cls);
-        else if (!library_load(a, (home = a->rt_classes[strtoul(idx, NULL, 10)].image), &how))
+        const ObjcRtClass *fc = objc_rt_class(a, p->cls);
+        const char *how, *home;
+        if (!fc) snprintf(needwhy, sizeof needwhy, "%s is not a class of the artifact's floor closure", p->cls);
+        else if (!library_load(a, (home = fc->image), &how))
             snprintf(needwhy, sizeof needwhy, "%s (home of %s) is %s", home, p->cls, load_kind(how));
         else snprintf(fws, sizeof fws, "%s (home of %s)", home, p->cls);
     }
@@ -1740,10 +1742,10 @@ static int verify_one(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im) {
 static int chain_includes(const ObjcAnalysis *a, const char *cls, const char *owner) {
     int depth;
     for (depth = 0; cls && depth < 64; depth++) {
-        const char *i;
+        const ObjcRtClass *c;
         if (!strcmp(cls, owner)) return 1;
-        if (!(i = objc_map_get(a->rt_class, cls))) return 0;
-        cls = a->rt_classes[strtoul(i, NULL, 10)].super;
+        if (!(c = objc_rt_class(a, cls))) return 0;
+        cls = c->super;
     }
     return 0;
 }

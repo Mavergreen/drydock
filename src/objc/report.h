@@ -296,6 +296,12 @@ typedef struct {
     int r1_unknown;
     ObjcRtClass *rt_classes; size_t n_rt_classes, cap_rt_classes;
     ObjcMap *rt_class, *rt_method, *rt_witness, *rt_behavior, *rt_image_role, *rt_override;
+    /* The floor link closure (reference.c objc_floor_closure): each image row's path -> its ID, shadowed
+     * method rows, "IMAGE\tDEP\tKIND" per image-dep row, the capture's schema (2 carries image-dep rows),
+     * the distinct class names, and the artifact's closure, ID -> ID, once computed. */
+    ObjcMap *rt_image_path, *rt_method_shadowed, *fl_closure;
+    char **rt_deps, **rt_required; size_t n_rt_deps, n_rt_required, n_rt_names;
+    int rt_schema;
     ObjcMap *nw_method, *nw_class, *fl_method, *fl_class, *nw_later_sel;
     char **root_selectors; size_t n_root_selectors;
     size_t n_witness;
@@ -409,6 +415,25 @@ int objc_strv_push(char ***v, size_t *n, const char *s);
 /* reference.c: the versioned set's runtime capture, newer-SDK catalog and floor declarations,
  * from references_dir (manifest already verified by the front end). 0 or 4. */
 int objc_load_reference_set(ObjcAnalysis *a);
+/* The artifact's floor closure: the captured images its own and its shipped images' load commands name,
+ * then, in a schema-2 capture, every image-dep they reach that dyld loaded. A schema-1 capture has no
+ * image-dep rows: its closure is only the images named directly. 0 or 4. */
+int objc_floor_closure(ObjcAnalysis *a);
+/* Floor rows as the artifact sees them: a row whose image is outside its floor closure is absent.
+ * objc_rt_class: the one definition of NAME in the closure, NULL when none or more than one;
+ * objc_rt_class_defs: how many definitions of NAME the closure holds, their images joined into IMAGES;
+ * objc_rt_class_captured: a definition anywhere in the capture, closure aside, for refusals only;
+ * objc_rt_method: the closure image implementing CLASS KIND SEL (an active entry first), or NULL. */
+const ObjcRtClass *objc_rt_class(const ObjcAnalysis *a, const char *name);
+size_t objc_rt_class_defs(const ObjcAnalysis *a, const char *name, char *images, size_t imagessz);
+const ObjcRtClass *objc_rt_class_captured(const ObjcAnalysis *a, const char *name, size_t *count);
+const char *objc_rt_method(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel);
+int objc_in_floor_closure(const ObjcAnalysis *a, const char *image);
+/* Definition C's witness row for KIND SEL ("IMPL\tIMPL-IMAGE\tCOLUMN-7"), or NULL. */
+const char *objc_rt_witness(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel);
+/* An image implementing CLASS KIND SEL anywhere in the capture, closure aside, valid until the next call: only to
+ * name an image the artifact would have to load (provider.c), never to credit. */
+const char *objc_rt_method_anywhere(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel);
 /* R1's reviewed root methods: whether KIND SEL is one (either kind of a root selector); the kinds
  * SEL's recorded subset covers ("+-", "+", "-", or NULL without a record); and the measured
  * non-implementing classes for KIND SEL, space-separated: the recorded subset when it covers KIND,

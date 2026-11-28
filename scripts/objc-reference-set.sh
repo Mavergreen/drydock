@@ -75,7 +75,8 @@
 #          build writes NEW_DIR/{floor-sdk.tsv,floor-signatures.tsv,floor-functions.tsv,newer-sdk.tsv,
 #          newer-signatures.tsv,manifest.json}, plus coverage.tsv when a side parses units (below), and
 #          floor-runtime.tsv and cluster-witnesses.json when
-#          --runtime names a capture that is production, clean, from the recipe's floor identity and from the
+#          --runtime names a capture that is production, clean, schema 2 (its image-dep rows: a schema-1 capture
+#          has none and must be recaptured), from the recipe's floor identity and from the
 #          current tool source, whose classes changed by +initialize are exactly the recipe's initialize-change,
 #          and whose R1 witness exceptions are exactly its root-exception for every root selector and kind,
 #          but for the selectors and kinds of a root-subset, each held exactly to its own recorded set
@@ -134,6 +135,9 @@
 #          consumed (the producer reports them): host packages that ship different extra headers
 #          (clang22-cross adds arm_*.h) are the same input, and an edit to a consumed one is not.
 #          verify recomputes every hash and row count the manifest lists and refuses an unlisted file,
+#          a schema-2 floor-runtime.tsv without image-dep rows or with one that names an image the capture lacks
+#          or a kind other than load, weak, reexport or upward (each perhaps -absent), a schema-2 witness row whose
+#          class and image (column 7) are no class definition, image-dep rows in a schema-1 one,
 #          a coverage.tsv row outside its form (a reached row's REASON is -, an excluded one's is not),
 #          unsorted rows, a side whose rows disagree with its headers_reached or headers_excluded, and a
 #          manifest with a units-mode side (one counting headers_reached) that does not list coverage.tsv,
@@ -481,10 +485,38 @@ EOF_OVERRIDES
 #       has no refusal, the floor identity and the current tool source, every reviewed input, and
 #       only signed system images, and whose witness exceptions are the reviewed ROOT_EXCEPTIONS for
 #       every root selector and kind, or for a ROOT_SUBSETS selector's listed kinds its own set.
+# spec: tools/objc-runtime-inventory.m header -- image-dep rows: each names a captured image, a known kind, and an
+#       image the capture loaded (an override by its system path, never another) unless its kind says dyld loaded none;
+#       each witness row names a class definition by its class and image.
+schema2_check() {  # $1 floor-runtime.tsv
+  awk -F '\t' -v file="$1" '
+    function bad(m) { print "objc-reference-set: " file ": " m > "/dev/stderr"; failed = 1 }
+    NR == 1 { schema = $0; next }
+    $1 == "image" { img[$2] = 1; if ($4 != "-") path[$4] = 1; if ($6 == "override") ov[$2] = 1 }
+    $1 == "image-dep" { dep[++n] = $0 }
+    $1 == "class" { def[$2 SUBSEP $6] = 1 }
+    $1 == "witness" && !(($2 SUBSEP $7) in def) { nodef[$2 " in " $7] = 1 }
+    END {
+      if (schema == "# objc-runtime 1") { if (n) bad("image-dep rows in a schema-1 capture"); exit failed }
+      for (w in nodef) bad("a witness row for " w ", which is no class definition of the capture")
+      if (!n) bad("a schema-2 capture without image-dep rows; recapture")
+      for (i = 1; i <= n; i++) {
+        split(dep[i], f, "\t")
+        if (!(f[2] in img)) bad("image-dep of " f[2] ", which is not an image of the capture")
+        if (f[3] != "-" || f[6] != "-" || f[7] != "-" || f[5] !~ /^(load|weak|reexport|upward)(-absent)?$/) bad("not an image-dep row: " dep[i])
+        else if (f[5] !~ /-absent$/) {
+          b = f[4]; sub(/.*\//, "", b)
+          if (!(f[4] in path) && !((b in ov) && f[4] ~ /^\/System\/Library\// && index(f[4], "/" b ".framework/"))) bad("image-dep " f[4] " of " f[2] " is no image of the capture")
+        }
+      }
+      exit failed
+    }' "$1"
+}
+
 check_runtime() {  # $1 capture dir
   rt="$1/floor-runtime.tsv" cw="$1/cluster-witnesses.json"
   [ -r "$rt" ] && [ -r "$cw" ] || fail "unreadable runtime capture in $1"
-  [ "$(head -1 "$rt")" = '# objc-runtime 1' ] || fail "$rt: not an objc-runtime 1 capture"
+  [ "$(head -1 "$rt")" = '# objc-runtime 2' ] || fail "$rt: not an objc-runtime 2 capture, which records image-dep rows; recapture"
   tail -n +2 "$rt" | awk -F '\t' 'NF != 7 {exit 1}' || fail "$rt: a row without exactly seven columns"
   body=$(mktemp "${TMPDIR:-/tmp}/objc-runtime-body.XXXXXX") || fail "cannot create a temporary"
   tail -n +2 "$rt" >"$body"
@@ -540,6 +572,7 @@ check_runtime() {  # $1 capture dir
       if (!witnesses) bad("capture has no root witness")
       exit failed
     }' "$rt" || fail "refusing runtime capture $1"
+  schema2_check "$rt" || fail "refusing runtime capture $1"
   got_ov=$(awk -F '\t' '$1 == "override" {print $2 "=" $4}' "$rt" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
   want_ov=$(recipe_list floor-framework-override | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
   [ "$got_ov" = "$want_ov" ] ||
@@ -992,7 +1025,9 @@ verify() {
         [ "$(head -1 "$d/$f")" = '# objc-functions 1' ] || fail "$d/$f lacks its schema line"
         awk -F '\t' 'NR > 1 && NF != 5 {exit 1}' "$d/$f" || fail "$d/$f is not five-column functions" ;;
       *-sdk.tsv) awk -F '\t' 'NF != 11 {exit 1}' "$d/$f" || fail "$d/$f is not eleven-column facts" ;;
-      floor-runtime.tsv) [ "$(head -1 "$d/$f")" = '# objc-runtime 1' ] || fail "$d/$f lacks its schema line" ;;
+      floor-runtime.tsv)
+        case "$(head -1 "$d/$f")" in '# objc-runtime 1' | '# objc-runtime 2') ;; *) fail "$d/$f lacks its schema line" ;; esac
+        schema2_check "$d/$f" || exit 4 ;;
       coverage.tsv)
         [ "$(head -1 "$d/$f")" = '# objc-coverage 1' ] || fail "$d/$f lacks its schema line"
         awk -F '\t' -v file="$d/$f" 'NR > 1 {
@@ -1066,9 +1101,10 @@ lookup() {
         printf 'floor-runtime\tnot-captured\n'
       else
         awk -F '\t' -v c="$cls" -v k="$kind" -v s="$sel" '
-          $1 == "class" { sup[$2] = $4; root[$2] = $5; known[$2] = 1 }
+          NR == 1 { schema2 = $0 == "# objc-runtime 2" }
+          $1 == "class" { sup[$2] = $4; root[$2] = $5; known[$2] = 1; droot[$2 SUBSEP $6] = $5 }
           $1 == "method" { measured[$2] = 1; if ($4 == s && $7 == "active") impl[$2 SUBSEP $3] = $6 }
-          $1 == "witness" && $2 == c && $3 == k && $4 == s { w = $5 "\t" $6 "\troot\t" $7 }
+          $1 == "witness" && $2 == c && $3 == k && $4 == s { w = $5 "\t" $6 "\troot\t" (schema2 ? droot[$2 SUBSEP $7] : $7) }
           END {
             if (w != "") { split(w, p, "\t"); print "floor-runtime\t" (p[1] == "-" ? "absent" : "resolves") "\t" w "\twitness"; exit }
             if (!known[c]) { print "floor-runtime\tno-class\t" c; exit }

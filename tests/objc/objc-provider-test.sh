@@ -453,6 +453,33 @@ group_refused 'group: an executor refusal is cannot-measure' provider-unmeasurab
 GROUP=$(printf '%s' "$TAB_GROUP" | sed 's/} ] }$/}, { "kind" : "-", "selector" : "title", "encoding" : "@16@0:8", "implementation_symbol" : "FixtureTab_tabbedWindows" } ] }/')
 group_prefix floor; unset GROUP; group floor floor
 group_refused 'group: a member present on 10.9' provider-present-on-floor '-[NSWindow title] is present on 10.9, answered by NSWindow'
+# spec: src/objc/provider.c floor_answers -- floor_cat_ref NAME SCHEMA [ROWS]: $T/ref-NAME, the reference with a category
+#       of loaded-only Backup implementing -[NSWindow tabbingMode], as schema 1 or as schema 2 with AppKit's and
+#       Foundation's dependencies (and ROWS). An unknown closure (schema 1) may load any captured image, so the member is
+#       present; a known one (schema 2) is the truth: present only when Backup is in it.
+floor_cat_ref() {
+  d="$T/ref-$1"; rm -rf "$d"; mkdir -p "$d"; cp "$REF"/* "$d"/
+  { if [ "$2" = 2 ]; then echo '# objc-runtime 2'; else head -1 "$REF/floor-runtime.tsv"; fi
+    { if [ "$2" = 2 ]; then
+        awk -F '\t' 'BEGIN {OFS = "\t"} NR == 1 {next} $1 == "class" {img[$2] = $6} $1 == "witness" {$7 = img[$2]} {print}' "$REF/floor-runtime.tsv"
+        printf 'image-dep\tAppKit\t-\t%s\tload\t-\t-\n' /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+        printf 'image-dep\tFoundation\t-\t%s\treexport\t-\t-\n' /usr/lib/libobjc.A.dylib /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+      else tail -n +2 "$REF/floor-runtime.tsv"; fi
+      printf 'method\tNSWindow\t-\ttabbingMode\tq16@0:8\tBackup\tactive\n'
+      [ -z "${3:-}" ] || printf '%s\n' "$3"
+    } | LC_ALL=C sort -u; } >"$d/floor-runtime.tsv"
+  sed "s|\(\"name\": \"floor-runtime.tsv\", \"sha256\": \"\)[0-9a-f]*|\1$(sha "$d/floor-runtime.tsv")|" "$REF/manifest.json" >"$d/manifest.json"
+}
+REF_SAVE=$REF
+floor_cat_ref cat1 1; REF="$T/ref-cat1"; group cat1 tab; REF=$REF_SAVE
+group_refused 'group: a member a loaded-only image implements, closure unknown' provider-present-on-floor '-[NSWindow tabbingMode] is present on 10.9, answered by NSWindow'
+floor_cat_ref cat2out 2; REF="$T/ref-cat2out"; group cat2out tab; REF=$REF_SAVE
+tab_all provided 'group: a member only an image outside the known closure implements'
+floor_cat_ref cat2in 2 "$(printf 'image-dep\tAppKit\t-\t/System/Library/PrivateFrameworks/Backup.framework/Versions/A/Backup\tload\t-\t-')"
+REF="$T/ref-cat2in"; group cat2in tab; REF=$REF_SAVE
+W='group: a member an image inside the known closure implements'
+exit_is 4 "$W"; error_is provider-present-on-floor "$W"; says '-[NSWindow tabbingMode] is present on 10.9, answered by NSWindow' "$W"; no_provided "$W"
+[ "$(tab_verdict tabbingMode)" = 'floor-supported ' ] || fail "$W: the floor's own tabbingMode is not credited"
 GROUP=$(printf '%s' "$TAB_GROUP" | sed 's/"q16@0:8"/"i16@0:8"/')
 group_prefix abi; unset GROUP; group abi abi
 group_refused 'group: a member declared with another encoding than the newer SDK' provider-abi-mismatch 'declared -NSWindow tabbingMode as i16@0:8'

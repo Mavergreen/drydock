@@ -1,4 +1,4 @@
-/* objc-runtime-inventory.m -- capture the Objective-C runtime of the host it runs on, schema 1.
+/* objc-runtime-inventory.m -- capture the Objective-C runtime of the host it runs on, schema 2.
  *
  * This is shipyard's own measuring tool, not an analyzed program. It is meant to run once, by
  * hand, on a real clean floor host (Mac OS X 10.9.5, x86_64) through
@@ -28,7 +28,7 @@
  *
  * --runtime-output FILE (TSV) and --cluster-output FILE (JSON) are created exclusively: an
  * existing path is refused, and each is written to a temporary beside it and linked into place
- * only after both are complete. The TSV's first line is "# objc-runtime 1"; the rest is sorted
+ * only after both are complete. The TSV's first line is "# objc-runtime 2"; the rest is sorted
  * bytewise and unique, seven TAB-separated columns: 1 record, 2 subject, 3 kind, 4 name,
  * 5 value, 6 image, 7 detail. "-" fills an unused column.
  *   identity  KEY        -  -         VALUE                  -            -
@@ -37,13 +37,19 @@
  *   image     ID         -  PATH|-    UUID                   ROLE         SIGNATURE
  *   class     CLASS      -  SUPER|-   ROOT                   IMAGE-ID     -
  *   method    CLASS      +|-  SELECTOR  ENCODING|-           IMPL-IMAGE   active|shadowed
- *   witness   CLASS      +|-  SELECTOR  [+-]IMPLEMENTER|-    IMPL-IMAGE|- ROOT
+ *   witness   CLASS      +|-  SELECTOR  [+-]IMPLEMENTER|-    IMPL-IMAGE|- IMAGE-ID
  *   behavior  CLASS      -  SELECTOR  returns|raises:NAME    -            instance
  *   override  NAME       -  SOURCE    SHA256                 IMAGE-ID     SIGNATURE
+ *   image-dep ID         -  DEP       KIND                   -            -
  * ENCODING is "-" when the runtime has none and "(empty)" when it has an empty one.
  * Image IDs are dyld image basenames (a collision is cannot-measure); ROLE is self, required,
  * override, fixture or loaded; SIGNATURE is anchor-apple, not-checked, not-on-disk or invalid. An image
  * row names a path only for system images. No addresses, host names or user paths are written.
+ * image-dep rows give, for every loaded image but this tool, one row per LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB,
+ * LC_REEXPORT_DYLIB and LC_LOAD_UPWARD_DYLIB: KIND load, weak, reexport or upward, and DEP the image dyld
+ * loaded for it, by its dyld name (the same name or the same file); an override's dependents name the system
+ * path it stands in for, and a fixture's the fixture's ID. When dyld loaded nothing there (a weak link to an
+ * absent library), DEP is the install name as the image records it and KIND is suffixed -absent.
  * Rows describe each class as a program that messages it sees it, after its +initialize. Every
  * class of a required or fixture image that answers +class is first probed in two contexts, each in
  * this tool run afresh as "objc-runtime-inventory --probe-child KIND IMAGE [KIND IMAGE]..." (KIND
@@ -65,8 +71,8 @@
  * CFNetwork's __NSCFURLSession, where its factory methods live; its five siblings move alike.)
  * class rows cover every class the runtime lists. method rows, one per method-list entry, cover
  * classes whose image is required or fixture; the first entry for a selector is the one dispatch
- * uses ("active"), later ones are "shadowed". witness rows give, for every class and each
- * --root-selector, whether a class (+) or instance (-) message resolves through the class's own
+ * uses ("active"), later ones are "shadowed". witness rows give, for every class (by its name and, in
+ * column 7, its image: a name two images define has rows for each) and each --root-selector, whether a class (+) or instance (-) message resolves through the class's own
  * method lists and superclass chain, read without sending any message, +initialize or
  * resolveInstanceMethod: included: the implementer is the class whose list has it, prefixed by
  * the list's kind (a class message on an NSObject-rooted class finds the root's instance
@@ -314,6 +320,54 @@ static const char *image_id_of_class(Class c) {
     struct image *im = image_named(class_getImageName(c));
     return im ? im->id : "-";
 }
+/* The loaded image an install name names: the same dyld name, the same file (REALS: each image's real path,
+ * or NULL), or a loaded override of that framework; NULL when dyld loaded none. */
+static struct image *loaded_dependency(const char *install, char **reals) {
+    char real[PATH_MAX], frag[256];
+    size_t j;
+    for (j = 1; j < nimages; j++) if (!strcmp(images[j].name, install)) return &images[j];
+    if (realpath(install, real))
+        for (j = 1; j < nimages; j++) if (reals[j] && !strcmp(reals[j], real) && strcmp(images[j].role, "override")) return &images[j];
+    for (j = 1; j < nimages; j++) {
+        if (strcmp(images[j].role, "override") || strcmp(base_name(install), images[j].id)) continue;
+        snprintf(frag, sizeof frag, "/%s.framework/", images[j].id);
+        if (system_path(install) && strstr(install, frag)) return &images[j];
+    }
+    return NULL;
+}
+/* One image-dep row per dependency load command of image i (64-bit, host byte order, in memory). */
+static void image_deps(size_t i, char **reals) {
+    const struct mach_header_64 *h = (const struct mach_header_64 *)_dyld_get_image_header((uint32_t)i);
+    const uint8_t *p = (const uint8_t *)(h + 1);
+    size_t off = 0;
+    uint32_t k;
+    if (h->magic != MH_MAGIC_64) { refuse("image %s is not a 64-bit Mach-O in memory", images[i].name); return; }
+    for (k = 0; k < h->ncmds; k++) {
+        const struct load_command *lc = (const struct load_command *)(p + off);
+        const char *kind, *install, *dep;
+        char how[32];
+        struct image *d;
+        uint32_t name;
+        if (off + sizeof *lc > h->sizeofcmds || lc->cmdsize < sizeof *lc || off + lc->cmdsize > h->sizeofcmds) {
+            refuse("image %s has malformed load commands", images[i].name);
+            return;
+        }
+        off += lc->cmdsize;
+        kind = lc->cmd == LC_LOAD_DYLIB ? "load" : lc->cmd == LC_LOAD_WEAK_DYLIB ? "weak" : lc->cmd == LC_REEXPORT_DYLIB ? "reexport" :
+               lc->cmd == LC_LOAD_UPWARD_DYLIB ? "upward" : NULL;
+        if (!kind) continue;
+        name = lc->cmdsize >= sizeof(struct dylib_command) ? ((const struct dylib_command *)lc)->dylib.name.offset : 0;
+        if (name < sizeof(struct dylib_command) || name >= lc->cmdsize || !memchr((const char *)lc + name, 0, lc->cmdsize - name)) {
+            refuse("image %s has a malformed dependency name", images[i].name);
+            continue;
+        }
+        install = (const char *)lc + name;
+        d = loaded_dependency(install, reals);
+        snprintf(how, sizeof how, "%s%s", kind, d ? "" : "-absent");
+        dep = !d ? install : !strcmp(d->role, "override") ? install : !strcmp(d->role, "fixture") ? d->id : d->name;
+        row("image-dep", images[i].id, "-", dep, how, "-", "-");
+    }
+}
 static Class root_of(Class c) {
     Class s;
     while ((s = class_getSuperclass(c))) c = s;
@@ -329,7 +383,7 @@ static Method own_method(Class c, SEL sel) {
 }
 /* Resolution through method lists only: for an instance message the class chain; for a class
  * message the metaclass chain, whose root metaclass's superclass is the root class itself. */
-static void witness(Class c, int classKind, SEL sel) {
+static void witness(Class c, int classKind, SEL sel, const char *definition) {
     Class k = classKind ? object_getClass((id)c) : c;
     char implementer[512];
     for (; k; k = class_getSuperclass(k)) {
@@ -337,11 +391,11 @@ static void witness(Class c, int classKind, SEL sel) {
         if (m) {
             snprintf(implementer, sizeof implementer, "%c%s", class_isMetaClass(k) ? '+' : '-', class_getName(k));
             row("witness", class_getName(c), classKind ? "+" : "-", sel_getName(sel), implementer,
-                image_id_of_address((const void *)method_getImplementation(m)), class_getName(root_of(c)));
+                image_id_of_address((const void *)method_getImplementation(m)), definition);
             return;
         }
     }
-    row("witness", class_getName(c), classKind ? "+" : "-", sel_getName(sel), "-", "-", class_getName(root_of(c)));
+    row("witness", class_getName(c), classKind ? "+" : "-", sel_getName(sel), "-", "-", definition);
 }
 static void methods(Class c, int classKind) {
     unsigned n = 0, i, j;
@@ -1006,6 +1060,14 @@ int main(int argc, char **argv) {
         for (i = 0; i < nimages; i++)
             row("image", images[i].id, "-", (i && system_path(images[i].name)) ? images[i].name : "-",
                 images[i].uuid, images[i].role, images[i].signature);
+        {
+            char **reals = calloc(nimages, sizeof *reals), real[PATH_MAX];
+            if (!reals) oom();
+            for (i = 1; i < nimages; i++) if (realpath(images[i].name, real) && !(reals[i] = strdup(real))) oom();
+            for (i = 1; i < nimages; i++) image_deps(i, reals);
+            for (i = 1; i < nimages; i++) free(reals[i]);
+            free(reals);
+        }
     }
     for (i = 0; i < nroots; i++) row("check", "root-selector", "-", roots[i], "reviewed", "-", "-");
     for (i = 0; i < nabsent; i++) {
@@ -1032,8 +1094,8 @@ int main(int argc, char **argv) {
             if (im && (!strcmp(im->role, "required") || !strcmp(im->role, "fixture"))) { methods(c, 1); methods(c, 0); }
             for (i = 0; i < nroots; i++) {
                 SEL sel = sel_registerName(roots[i]);
-                witness(c, 1, sel);
-                witness(c, 0, sel);
+                witness(c, 1, sel, im ? im->id : "-");
+                witness(c, 0, sel, im ? im->id : "-");
             }
         }
         free(cs);
@@ -1058,7 +1120,7 @@ int main(int argc, char **argv) {
         qsort(rows.v, rows.n, sizeof *rows.v, bytewise);
         rt = temporary(runtime_out, &rfd);
         ct = temporary(cluster_out, &cfd);
-        bad |= write_all(rfd, "# objc-runtime 1\n", 17);
+        bad |= write_all(rfd, "# objc-runtime 2\n", 17);
         for (i = 0; i < rows.n && !bad; i++) {
             if (i && !strcmp(rows.v[i], rows.v[i - 1])) continue;
             bad |= write_all(rfd, rows.v[i], strlen(rows.v[i])) | write_all(rfd, "\n", 1);

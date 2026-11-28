@@ -250,7 +250,11 @@ fixture() {  # $1 output, then -D flags
     -Wno-objc-protocol-method-implementation "$@" -dynamiclib "$FX/runtime-roots.m" -framework Foundation -lobjc -o "$out" 2>"$T/err" ||
     fail "fixture $out did not build"
 }
-fixture "$T/roots.dylib"
+# spec: tools/objc-runtime-inventory.m header -- a weak link to a library this host lacks: its image-dep is -absent.
+: >"$T/empty.c"
+env -i PATH=/usr/bin:/bin "$HOST_CC" -dynamiclib -install_name /usr/lib/libmgabsent.dylib "$T/empty.c" -o "$T/absent.dylib" 2>"$T/err" ||
+  fail 'the absent stub did not build'
+fixture "$T/roots.dylib" -Wl,-weak_library,"$T/absent.dylib"
 fixture "$T/backfill.dylib" -DMG_BACKFILL
 fixture "$T/activation.dylib" -DMG_BACKFILL -DMG_ACTIVATION_ROOT
 fixture "$T/initcrash.dylib" -DMG_INIT_CRASH
@@ -280,7 +284,7 @@ row() {  # the exact TAB-joined row must be in $T/rt.tsv
 capture --diagnostic --allow-image "$T/roots.dylib" --behavior-class MGProxy --behavior-class NSProxy $PROBES \
   --absent NSObject - mavergreenFixtureBackfill
 [ "$rc" = 0 ] || fail "fixture capture exits $rc"
-[ "$(head -1 "$T/rt.tsv")" = '# objc-runtime 1' ] || fail 'missing schema line'
+[ "$(head -1 "$T/rt.tsv")" = '# objc-runtime 2' ] || fail 'missing schema line'
 tail -n +2 "$T/rt.tsv" | awk -F '\t' 'NF != 7 {exit 1}' || fail 'a runtime row without seven columns'
 tail -n +2 "$T/rt.tsv" >"$T/body"
 LC_ALL=C sort -u "$T/body" | cmp -s - "$T/body" || fail 'runtime rows are not sorted and unique'
@@ -290,19 +294,19 @@ row check absent - mavergreenFixtureBackfill absent - -NSObject
 row image roots.dylib - - "$("$OTOOL" -arch "$(uname -m)" -l "$T/roots.dylib" | awk '$1 == "uuid" {print $2}')" fixture not-checked
 # spec: tools/objc-runtime-inventory.m header -- R1: a root that is not NSObject answers nothing.
 for k in + -; do for s in description isKindOfClass: respondsToSelector:; do
-  row witness MGBareRoot "$k" "$s" - - MGBareRoot
+  row witness MGBareRoot "$k" "$s" - - roots.dylib
 done; done
 # spec: tools/objc-runtime-inventory.m header -- R1: a root lacking one selector; the gap is inherited, and a class message finds the root's instance method last.
-row witness MGPartialChild - isKindOfClass: -MGPartialRoot roots.dylib MGPartialRoot
-row witness MGPartialChild + isKindOfClass: -MGPartialRoot roots.dylib MGPartialRoot
-row witness MGPartialChild + description +MGPartialRoot roots.dylib MGPartialRoot
-row witness MGPartialChild - respondsToSelector: - - MGPartialRoot
-row witness MGPartialChild + respondsToSelector: - - MGPartialRoot
+row witness MGPartialChild - isKindOfClass: -MGPartialRoot roots.dylib roots.dylib
+row witness MGPartialChild + isKindOfClass: -MGPartialRoot roots.dylib roots.dylib
+row witness MGPartialChild + description +MGPartialRoot roots.dylib roots.dylib
+row witness MGPartialChild - respondsToSelector: - - roots.dylib
+row witness MGPartialChild + respondsToSelector: - - roots.dylib
 # spec: tools/objc-runtime-inventory.m header -- R1: an NSProxy subclass resolves through NSProxy, and what that does is measured, not assumed.
 # platform: which system image implements NSProxy and NSObject is the host's fact, not the fixture's.
-awk -F '\t' '$1 == "witness" && $2 == "MGProxy" && $3 == "-" && $4 == "isKindOfClass:" && $5 == "-NSProxy" && $6 != "-" && $7 == "NSProxy"' "$T/rt.tsv" | grep . >/dev/null ||
+awk -F '\t' '$1 == "witness" && $2 == "MGProxy" && $3 == "-" && $4 == "isKindOfClass:" && $5 == "-NSProxy" && $6 != "-" && $7 == "roots.dylib"' "$T/rt.tsv" | grep . >/dev/null ||
   fail 'MGProxy does not resolve isKindOfClass: through NSProxy'
-awk -F '\t' '$1 == "witness" && $2 == "MGObject" && $3 == "-" && $4 == "respondsToSelector:" && $5 == "-NSObject" && $6 != "-" && $7 == "NSObject"' "$T/rt.tsv" | grep . >/dev/null ||
+awk -F '\t' '$1 == "witness" && $2 == "MGObject" && $3 == "-" && $4 == "respondsToSelector:" && $5 == "-NSObject" && $6 != "-" && $7 == "roots.dylib"' "$T/rt.tsv" | grep . >/dev/null ||
   fail 'MGObject does not resolve respondsToSelector: through NSObject'
 row class MGProxy - NSProxy NSProxy roots.dylib -
 row class MGPartialChild - MGPartialRoot MGPartialRoot roots.dylib -
@@ -317,12 +321,21 @@ row method MGObject - ping v16@0:8 roots.dylib shadowed
 case "$(uname -m)" in x86_64) bool=c ;; *) bool=B ;; esac
 row method MGPartialRoot - isKindOfClass: "${bool}24@0:8#16" roots.dylib active
 awk -F '\t' '$1 == "class" && $6 == "Foundation" {f[$2] = 1} $1 == "method" && f[$2]' "$T/rt.tsv" | grep . >/dev/null || fail 'required image classes have no method rows'
+# spec: tools/objc-runtime-inventory.m header -- image-dep rows: each dependency load command of each loaded image,
+#       naming the image dyld loaded for it; a reexport is one; a weak link to nothing loaded is -absent, as recorded.
+row image-dep roots.dylib - /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation load - -
+row image-dep roots.dylib - /usr/lib/libmgabsent.dylib weak-absent - -
+row image-dep Foundation - /usr/lib/libobjc.A.dylib reexport - -
+row image-dep Foundation - /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation reexport - -
+awk -F '\t' '$1 == "image-dep" && $2 == "libSystem.B.dylib" && $4 ~ /^\/usr\/lib\/system\// && $5 == "reexport"' "$T/rt.tsv" | grep . >/dev/null ||
+  fail 'libSystem has no reexport image-dep rows'
+! awk -F '\t' '$1 == "image-dep" && $2 == "objc-runtime-inventory"' "$T/rt.tsv" | grep . >/dev/null || fail 'the tool recorded its own dependencies'
 # spec: tools/objc-runtime-inventory.m header -- a class whose +initialize changes its superclass or its
 #       method lists is measured as a program that messages it sees it: initialized, and recorded so.
 row check initialize - MGReparented changes - -
 row class MGReparented - MGLateParent NSObject roots.dylib -
 row method MGLateParent + lateFactory @16@0:8 roots.dylib active
-awk -F '\t' '$1 == "witness" && $2 == "MGReparented" && $3 == "-" && $4 == "isKindOfClass:" && $5 == "-NSObject" && $7 == "NSObject"' "$T/rt.tsv" | grep . >/dev/null ||
+awk -F '\t' '$1 == "witness" && $2 == "MGReparented" && $3 == "-" && $4 == "isKindOfClass:" && $5 == "-NSObject" && $7 == "roots.dylib"' "$T/rt.tsv" | grep . >/dev/null ||
   fail 'the reparented class has no witness through its new chain'
 ! awk -F '\t' '$1 == "check" && $2 == "initialize" && $4 != "MGReparented" && $4 !~ /^NSURLSession/' "$T/rt.tsv" | grep . >/dev/null ||
   fail 'a class that +initialize leaves alone is recorded as changing'
@@ -334,7 +347,7 @@ if [ "$(sw_vers -productVersion)" = 10.9.5 ]; then
     row class "$c" - "__NSCF${c#NS}" NSObject Foundation -
   done
 fi
-awk -F '\t' '$1 == "witness" && $2 == "NSString" && $3 == "-" && $4 == "isKindOfClass:" && $7 == "NSObject"' "$T/rt.tsv" | grep . >/dev/null ||
+awk -F '\t' '$1 == "witness" && $2 == "NSString" && $3 == "-" && $4 == "isKindOfClass:" && $7 == "Foundation"' "$T/rt.tsv" | grep . >/dev/null ||
   fail 'a framework class has no witness'
 ! grep -F "$T" "$T/rt.tsv" "$T/cl.json" >/dev/null || fail 'a host path leaked into the capture'
 ! grep -F "$HOME" "$T/rt.tsv" "$T/cl.json" >/dev/null || fail 'a home path leaked into the capture'
@@ -364,7 +377,7 @@ cmp -s "$T/rt.tsv" "$T/first.tsv" && cmp -s "$T/cl.json" "$T/first.json" || fail
 # shellcheck disable=SC2086  # PROBES is an option list
 capture --diagnostic --root-selector retain --root-selector performSelector: --behavior-class NSProxy $PROBES
 [ "$rc" = 0 ] || fail "a capture with more root selectors than behavior selectors exits $rc"
-awk -F '\t' '$1 == "witness" && $2 == "NSProxy" && $3 == "-" && $4 == "performSelector:" && $7 == "NSProxy"' "$T/rt.tsv" | grep . >/dev/null ||
+awk -F '\t' '$1 == "class" && $2 == "NSProxy" {i = $6} $1 == "witness" && $2 == "NSProxy" && $3 == "-" && $4 == "performSelector:" && $7 == i' "$T/rt.tsv" | grep . >/dev/null ||
   fail 'performSelector: has no witness row'
 ! awk -F '\t' '$1 == "behavior" && ($4 == "retain" || $4 == "performSelector:")' "$T/rt.tsv" | grep . >/dev/null ||
   fail 'a root selector outside the behavior list was sent'
@@ -679,18 +692,19 @@ synthetic() {  # $1 dir
         case "$s:$c" in
           retain:NSLeafProxy | retain:Object | release:NSLeafProxy | release:Object | release:__NSGenericDeallocHandler | \
             retain:__NSGenericDeallocHandler | autorelease:NSLeafProxy | autorelease:Object)
-            printf 'witness\t%s\t-\t%s\t-%s\tFoundation\t%s\n' "$c" "$s" "$c" "$c" ;;
-          *) printf 'witness\t%s\t-\t%s\t-\t-\t%s\n' "$c" "$s" "$c" ;;
+            printf 'witness\t%s\t-\t%s\t-%s\tFoundation\tFoundation\n' "$c" "$s" "$c" ;;
+          *) printf 'witness\t%s\t-\t%s\t-\t-\tFoundation\n' "$c" "$s" ;;
         esac
       done
-      printf 'witness\tRefRoot\t-\t%s\t-RefRoot\tFoundation\tRefRoot\n' "$s"
+      printf 'witness\tRefRoot\t-\t%s\t-RefRoot\tFoundation\tFoundation\n' "$s"
     done
     # spec: src/objc/reference.c root_exceptions -- +class: Object resolves it, so its set is the six but Object; -class above is the six, held to them
     for c in NSLeafProxy Object _NSZombie_ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder; do
-      if [ "$c" = Object ]; then printf 'witness\tObject\t+\tclass\t+Object\tFoundation\tObject\n'
-      else printf 'witness\t%s\t+\tclass\t-\t-\t%s\n' "$c" "$c"; fi
+      printf 'class\t%s\t-\t-\t%s\tFoundation\t-\n' "$c" "$c"
+      if [ "$c" = Object ]; then printf 'witness\tObject\t+\tclass\t+Object\tFoundation\tFoundation\n'
+      else printf 'witness\t%s\t+\tclass\t-\t-\tFoundation\n' "$c"; fi
     done
-    printf 'witness\tRefRoot\t+\tclass\t-RefRoot\tFoundation\tRefRoot\n'
+    printf 'witness\tRefRoot\t+\tclass\t-RefRoot\tFoundation\tFoundation\n'
     printf 'check\tabsent\t-\t%s\tabsent\t-\t-NSWorkspace\n' "$OPEN"
     for c in NSURLSession NSURLSessionConfiguration NSURLSessionDataTask NSURLSessionDownloadTask NSURLSessionTask NSURLSessionUploadTask __NSCFMemoryHTTPCookieStorage __NSCFMemoryURLCache __NSCFMemoryURLCredentialStorage; do
       printf 'check\tinitialize\t-\t%s\tchanges\t-\t-\n' "$c"
@@ -706,9 +720,12 @@ synthetic() {  # $1 dir
       printf 'image\t%s\t-\t%s\t00000000-0000-0000-0000-00000000000%s\trequired\tanchor-apple\n' "$(basename "$i")" "$i" "$n"
     done
     printf 'class\tRefRoot\t-\t-\tRefRoot\tFoundation\t-\nclass\tRefOld\t-\tRefRoot\tRefRoot\tFoundation\t-\n'
+    printf 'image-dep\tFoundation\t-\t/usr/lib/libobjc.A.dylib\tload\t-\t-\n'
+    printf 'image-dep\tAppKit\t-\t/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation\tload\t-\t-\n'
+    printf 'image-dep\tAppKit\t-\t/usr/lib/libmgabsent.dylib\tweak-absent\t-\t-\n'
     printf 'method\tRefRoot\t-\trootMethod\tv16@0:8\tFoundation\tactive\nmethod\tRefOld\t-\toldMethod\tv16@0:8\tFoundation\tactive\n'
   } | LC_ALL=C sort -u >"$1/body"
-  { printf '# objc-runtime 1\n'; cat "$1/body"; } >"$1/floor-runtime.tsv"
+  { printf '# objc-runtime 2\n'; cat "$1/body"; } >"$1/floor-runtime.tsv"
   rm "$1/body"
   printf '{\n  "schema": 1,\n  "argument": "fixture",\n  "probes": [\n    {"id": "fixture"}\n  ]\n}\n' >"$1/cluster-witnesses.json"
 }
@@ -718,8 +735,10 @@ synthetic "$T/runtime"
 TAB=$(printf '\t')
 OVSHA=1111111111111111111111111111111111111111111111111111111111111111
 mkdir "$T/runtime-ov"; cp "$T/runtime/cluster-witnesses.json" "$T/runtime-ov/"
-{ echo '# objc-runtime 1'
+{ echo '# objc-runtime 2'
   { tail -n +2 "$T/runtime/floor-runtime.tsv" | sed "s/^check${TAB}dyld-environment${TAB}-${TAB}-${TAB}none/check${TAB}dyld-environment${TAB}-${TAB}-${TAB}framework-override/"
+    # spec: scripts/objc-reference-set.sh header -- an override's dependents name the system path it stands in for.
+    printf 'image-dep\tAppKit\t-\t/System/Library/Frameworks/Security.framework/Versions/A/Security\tload\t-\t-\n'
     printf 'image\tSecurity\t-\t-\t00000000-0000-0000-0000-0000000000AA\toverride\tanchor-apple\n'
     printf 'override\tSecurity\t-\t/System/Library/Frameworks/Security.framework/Versions/A/Security.original\t%s\tSecurity\tanchor-apple\n' "$OVSHA"
     printf 'check\toverride-reason\t-\tSecurity\tsystem Security replaced by AquaTransport; original binary used\t-\t-\n'
@@ -1316,7 +1335,7 @@ mutant() {  # $1 what $2 expected reason $3 sed over the rows (kept sorted unles
   rm -rf "$T/mut" "$T/ref3"
   cp -R "$MUTBASE" "$T/mut"
   if [ "${4:-}" = raw ]; then sed "$3" "$MUTBASE/floor-runtime.tsv" >"$T/mut/floor-runtime.tsv"
-  else { echo "# objc-runtime 1"; tail -n +2 "$MUTBASE/floor-runtime.tsv" | sed "$3" | LC_ALL=C sort -u; } >"$T/mut/floor-runtime.tsv"
+  else { echo "# objc-runtime 2"; tail -n +2 "$MUTBASE/floor-runtime.tsv" | sed "$3" | LC_ALL=C sort -u; } >"$T/mut/floor-runtime.tsv"
   fi
   cmp -s "$T/mut/floor-runtime.tsv" "$MUTBASE/floor-runtime.tsv" && fail "mutation '$1' changed nothing"
   # shellcheck disable=SC2086  # option list
@@ -1354,25 +1373,35 @@ check${TAB}recaulk${TAB}/"
 mutant 'a reviewed +initialize change missing' 'classes changed by +initialize NSURLSession NSURLSessionConfiguration NSURLSessionDataTask NSURLSessionDownloadTask NSURLSessionUploadTask __NSCFMemoryHTTPCookieStorage __NSCFMemoryURLCache __NSCFMemoryURLCredentialStorage are not the reviewed' \
   "/^check${TAB}initialize${TAB}-${TAB}NSURLSessionTask${TAB}/d"
 mutant 'one exception fewer' 'witness exceptions NSLeafProxy _NSZombie_ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder are not the reviewed' \
-  "/^witness${TAB}Object${TAB}/s/${TAB}-${TAB}-${TAB}Object\$/${TAB}-NSObject${TAB}libobjc.A.dylib${TAB}Object/"
-mutant 'one exception more' 'witness exceptions NSLeafProxy Object RefRoot' "s/${TAB}-RefRoot${TAB}Foundation${TAB}RefRoot\$/${TAB}-${TAB}-${TAB}RefRoot/"
+  "/^witness${TAB}Object${TAB}/s/${TAB}-${TAB}-${TAB}Foundation\$/${TAB}-NSObject${TAB}libobjc.A.dylib${TAB}Foundation/"
+mutant 'one exception more' 'witness exceptions NSLeafProxy Object RefRoot' "s/${TAB}-RefRoot${TAB}Foundation${TAB}Foundation\$/${TAB}-${TAB}-${TAB}Foundation/"
 # spec: scripts/objc-reference-set.sh header -- per selector and kind, not only in union: one reviewed exception that
 #       resolves one root selector makes that selector's exception set another one.
 mutant 'an exception that resolves one selector' 'its -hash witness exceptions NSLeafProxy _NSZombie_ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder are not the reviewed' \
-  "/^witness${TAB}Object${TAB}-${TAB}hash${TAB}/s/${TAB}-${TAB}-${TAB}Object\$/${TAB}-NSObject${TAB}libobjc.A.dylib${TAB}Object/"
+  "/^witness${TAB}Object${TAB}-${TAB}hash${TAB}/s/${TAB}-${TAB}-${TAB}Foundation\$/${TAB}-NSObject${TAB}libobjc.A.dylib${TAB}Foundation/"
 # spec: scripts/objc-reference-set.sh header -- a selector with a recorded set is held to that set, smaller or larger;
 #       a kind without one (-class) is held to the six.
 mutant 'a retain set one smaller' 'its -retain witness exceptions _NSZombie_ __NSMessageBuilder are not the reviewed _NSZombie_ __NSAtom __NSMessageBuilder' \
-  "/^witness${TAB}__NSAtom${TAB}-${TAB}retain${TAB}/s/${TAB}-${TAB}-${TAB}__NSAtom\$/${TAB}-NSObject${TAB}libobjc.A.dylib${TAB}__NSAtom/"
+  "/^witness${TAB}__NSAtom${TAB}-${TAB}retain${TAB}/s/${TAB}-${TAB}-${TAB}Foundation\$/${TAB}-NSObject${TAB}libobjc.A.dylib${TAB}Foundation/"
 mutant 'an autorelease set one larger' 'its -autorelease witness exceptions NSLeafProxy _NSZombie_' \
-  "/^witness${TAB}NSLeafProxy${TAB}-${TAB}autorelease${TAB}/s/${TAB}-NSLeafProxy${TAB}Foundation${TAB}NSLeafProxy\$/${TAB}-${TAB}-${TAB}NSLeafProxy/"
+  "/^witness${TAB}NSLeafProxy${TAB}-${TAB}autorelease${TAB}/s/${TAB}-NSLeafProxy${TAB}Foundation${TAB}Foundation\$/${TAB}-${TAB}-${TAB}Foundation/"
 mutant 'a +class set without NSLeafProxy' 'its +class witness exceptions _NSZombie_ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder are not the reviewed' \
-  "/^witness${TAB}NSLeafProxy${TAB}+${TAB}class${TAB}/s/${TAB}-${TAB}-${TAB}NSLeafProxy\$/${TAB}-NSObject${TAB}libobjc.A.dylib${TAB}NSLeafProxy/"
+  "/^witness${TAB}NSLeafProxy${TAB}+${TAB}class${TAB}/s/${TAB}-${TAB}-${TAB}Foundation\$/${TAB}-NSObject${TAB}libobjc.A.dylib${TAB}Foundation/"
 mutant 'a -class set without Object' 'its -class witness exceptions NSLeafProxy _NSZombie_ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder are not the reviewed NSLeafProxy Object' \
-  "/^witness${TAB}Object${TAB}-${TAB}class${TAB}/s/${TAB}-${TAB}-${TAB}Object\$/${TAB}-NSObject${TAB}libobjc.A.dylib${TAB}Object/"
+  "/^witness${TAB}Object${TAB}-${TAB}class${TAB}/s/${TAB}-${TAB}-${TAB}Foundation\$/${TAB}-NSObject${TAB}libobjc.A.dylib${TAB}Foundation/"
 mutant 'unsorted rows' 'not sorted and unique' '2{h;d;};3G' raw
 mutant 'a short row' 'without exactly seven columns' "s/^class${TAB}RefRoot${TAB}-${TAB}-${TAB}RefRoot${TAB}Foundation${TAB}-\$/class${TAB}RefRoot/"
-mutant 'no schema line' 'not an objc-runtime 1 capture' '1d' raw
+mutant 'no schema line' 'not an objc-runtime 2 capture' '1d' raw
+# spec: scripts/objc-reference-set.sh header -- a capture without image-dep rows is refused, to be recaptured; each
+#       image-dep names a captured image, a known kind, and an image the capture loaded unless it is -absent.
+mutant 'a schema-1 capture' 'not an objc-runtime 2 capture, which records image-dep rows; recapture' "1s/ 2\$/ 1/;/^image-dep${TAB}/d" raw
+mutant 'no image-dep rows' 'a schema-2 capture without image-dep rows; recapture' "/^image-dep${TAB}/d"
+mutant 'an image-dep of an image not captured' 'image-dep of Nowhere, which is not an image of the capture' "s/^image-dep${TAB}Foundation${TAB}/image-dep${TAB}Nowhere${TAB}/"
+mutant 'an image-dep naming no captured image' 'image-dep /usr/lib/libnowhere.dylib of Foundation is no image of the capture' \
+  "s|^image-dep${TAB}Foundation${TAB}-${TAB}/usr/lib/libobjc.A.dylib|image-dep${TAB}Foundation${TAB}-${TAB}/usr/lib/libnowhere.dylib|"
+mutant 'a witness row of no class definition' 'a witness row for RefRoot in AppKit, which is no class definition of the capture' \
+  "/^witness${TAB}RefRoot${TAB}-${TAB}hash${TAB}/s/${TAB}Foundation\$/${TAB}AppKit/"
+mutant 'an image-dep kind' 'not an image-dep row' "s/^\(image-dep${TAB}Foundation${TAB}.*${TAB}\)load${TAB}/\1lazy${TAB}/"
 # shellcheck disable=SC2086  # option list
 build --output "$T/ref3" --runtime "$T/diag" $FIXTURES
 [ "$rc" = 4 ] && [ ! -e "$T/ref3" ] && grep -F 'mode is diagnostic' "$T/err" >/dev/null || fail "build accepted a diagnostic wrapper capture ($rc)"
@@ -1422,6 +1451,9 @@ mutant 'an override with a malformed hash' 'override Security has no SHA-256' "s
 mutant 'an override that never loaded' 'override Security did not load' "/^image${TAB}Security${TAB}/d"
 mutant 'a system Security beside the override' 'Security is also loaded from the system' "s|^image${TAB}Security${TAB}-${TAB}-${TAB}|image${TAB}Security${TAB}-${TAB}/System/Library/Frameworks/Security.framework/Versions/A/Security${TAB}|;s|${TAB}override${TAB}anchor-apple\$|${TAB}loaded${TAB}anchor-apple|"
 mutant 'a framework-override environment without an override' 'framework-override environment without a recorded override' "/^override${TAB}/d;/^check${TAB}override-reason/d;/^image${TAB}Security${TAB}/d"
+# spec: scripts/objc-reference-set.sh header -- an override answers only for its system install name, never an @rpath copy.
+mutant 'an image-dep on an @rpath Security' 'image-dep @rpath/Security.framework/Versions/A/Security of AppKit is no image of the capture' \
+  "s|^\(image-dep${TAB}AppKit${TAB}-${TAB}\)/System/Library/Frameworks/Security.framework/Versions/A/Security|\1@rpath/Security.framework/Versions/A/Security|"
 MUTBASE="$T/runtime" MUTRECIPE=$PLAIN
 mutant 'a framework-override environment in a plain capture' 'framework-override environment without a recorded override' "s/^check${TAB}dyld-environment${TAB}-${TAB}-${TAB}none/check${TAB}dyld-environment${TAB}-${TAB}-${TAB}framework-override/"
 rm -rf "$T/ref3"
@@ -1479,6 +1511,21 @@ rc=0; sh "$REFSET" verify "$T/tamper" >"$T/out" 2>"$T/err" || rc=$?
 [ "$rc" = 4 ] && grep 'RefLog is in both' "$T/err" >/dev/null || fail "a builtin restating a declared function verified ($rc)"
 rc=0; sh "$REFSET" verify "$T/missing" >"$T/out" 2>"$T/err" || rc=$?
 [ "$rc" = 4 ] || fail "an absent reference verified ($rc)"
+# spec: scripts/objc-reference-set.sh header -- verify holds image-dep rows to their form too, with the manifest's hashes and counts right.
+rt_tamper() {  # $1 what $2 expected reason $3 sed over floor-runtime.tsv
+  rm -rf "$T/tamper"; cp -R "$T/ref" "$T/tamper"
+  sed "$3" "$T/ref/floor-runtime.tsv" >"$T/tamper/floor-runtime.tsv"
+  cmp -s "$T/tamper/floor-runtime.tsv" "$T/ref/floor-runtime.tsv" && fail "tamper '$1' changed nothing"
+  old=$(grep -F '"name": "floor-runtime.tsv"' "$T/ref/manifest.json")
+  new="    {\"name\": \"floor-runtime.tsv\", \"sha256\": \"$(shasum -a 256 "$T/tamper/floor-runtime.tsv" | cut -c1-64)\", \"rows\": $(($(wc -l <"$T/tamper/floor-runtime.tsv") - 1))},"
+  awk -v o="$old" -v n="$new" '$0 == o { print n; next } { print }' "$T/ref/manifest.json" >"$T/tamper/manifest.json"
+  rc=0; sh "$REFSET" verify "$T/tamper" >"$T/out" 2>"$T/err" || rc=$?
+  [ "$rc" = 4 ] && grep -F "$2" "$T/err" >/dev/null || fail "verify accepted $1 ($rc)"
+}
+rt_tamper 'an image-dep of an image not captured' 'image-dep of Nowhere, which is not an image of the capture' "s/^image-dep${TAB}Foundation${TAB}/image-dep${TAB}Nowhere${TAB}/"
+rt_tamper 'an image-dep kind' 'not an image-dep row' "s/^\(image-dep${TAB}Foundation${TAB}.*${TAB}\)load${TAB}/\1lazy${TAB}/"
+rt_tamper 'a schema-2 map without image-dep rows' 'a schema-2 capture without image-dep rows; recapture' "/^image-dep${TAB}/d"
+rt_tamper 'image-dep rows in a schema-1 map' 'image-dep rows in a schema-1 capture' "1s/ 2\$/ 1/"
 
 # spec: scripts/objc-reference-set.sh header -- reference/objc is exactly what build regenerates from the pinned inputs.
 REF="$ROOT/reference/objc"

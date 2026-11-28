@@ -182,9 +182,13 @@ const char *objc_map_get(const ObjcMap *m, const char *key) {
 
 /* ---- the versioned reference set ------------------------------------------------------------
  *
- * floor-runtime.tsv (tools/objc-runtime-inventory.m header, schema 1) gives what the floor host
- * measured: class rows (superclass, root, image), active method rows for the required images,
- * the R1 root-method witness and NSProxy behavior rows, image roles and overrides. Its identity
+ * floor-runtime.tsv (tools/objc-runtime-inventory.m header, schema 2, or 1 without image-dep rows)
+ * gives what the floor host measured: class rows (superclass, root, image), method rows for the
+ * required images, the R1 root-method witness and NSProxy behavior rows, image roles, overrides and
+ * each image's dependencies. One class name may have a definition in several images, but only one
+ * in each. Schema 2's witness rows name their definition by image (column 7), each definition its own
+ * rows; schema 1's name only the class, so its definitions' rows must agree. Two rows for one key are
+ * never merged. Its identity
  * rows must be the manifest's runtime identity; a capture that is not production, carries a
  * refusal, or whose witness does not cover every class for both kinds of every reviewed root
  * selector -- the manifest's root_selectors, exactly -- is cannot-measure, never a partial R1.
@@ -199,6 +203,21 @@ const char *objc_map_get(const ObjcMap *m, const char *key) {
  * measured facts but no longer decide R1, which rests on existence alone.
  * newer-sdk.tsv is the later-API catalog (declared introductions), floor-sdk.tsv the floor's
  * declarations. Lookups are keyed "CLASS<TAB>KIND<TAB>SELECTOR". */
+
+static int map_replace(ObjcMap *m, const char *key, const char *value);
+
+/* Appends VALUE to KEY's TAB-joined list in M. OBJC_OK or cannot-measure. */
+static int map_append(ObjcAnalysis *a, ObjcMap *m, const char *key, const char *value) {
+    const char *cur = objc_map_get(m, key);
+    char *v;
+    int r;
+    if (!cur) return objc_map_put(m, key, value) < 0 ? objc_fail(a, "out-of-memory", NULL, 0, "reference map") : OBJC_OK;
+    if (!(v = malloc(strlen(cur) + strlen(value) + 2))) return objc_fail(a, "out-of-memory", NULL, 0, "reference map");
+    sprintf(v, "%s\t%s", cur, value);
+    r = map_replace(m, key, v);
+    free(v);
+    return r ? objc_fail(a, "out-of-memory", NULL, 0, "reference map") : OBJC_OK;
+}
 
 static int map_put3(ObjcAnalysis *a, ObjcMap *m, const char *x, const char *y, const char *z, const char *v) {
     char key[1024];
@@ -277,20 +296,23 @@ void objc_r1_selector_exceptions(const ObjcAnalysis *a, const char *kind, const 
  * one, which is a different residual risk, not the reviewed one. A selector with a recorded subset
  * is held, for each reviewed kind, to that subset instead, and the subset must be a strict one.
  * On success a->r1_exceptions holds the set, sorted. */
+static int witness_resolves(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel) {
+    const char *w = objc_rt_witness(a, c, kind, sel);
+    return w && !(w[0] == '-' && w[1] == '\t');
+}
+
 static int witness_exceptions(ObjcAnalysis *a) {
-    char **got = NULL, msg[2048];
+    char **got = NULL, msg[2048], *excd;
     size_t ngot = 0, i, j, at = 0;
     int same;
-    for (i = 0; i < a->n_rt_classes; i++) {
+    if (!(excd = calloc(a->n_rt_classes + 1, 1))) return objc_fail(a, "out-of-memory", NULL, 0, "witness");
+    for (i = 0; i < a->n_rt_classes; i++) {   /* each definition on its own: a name is an exception when any of its definitions is */
         const char *cls = a->rt_classes[i].name;
-        int exc = 0;
-        for (j = 0; j < a->n_root_selectors * 2 && !exc; j++) {
-            char key[1024];
-            const char *w;
-            snprintf(key, sizeof key, "%s\t%s\t%s", cls, j & 1 ? "+" : "-", a->root_selectors[j / 2]);
-            exc = !(w = objc_map_get(a->rt_witness, key)) || (w[0] == '-' && w[1] == '\t');
-        }
-        if (exc && objc_strv_push(&got, &ngot, cls)) { drop_strv(got, ngot); return objc_fail(a, "out-of-memory", NULL, 0, "witness"); }
+        for (j = 0; j < a->n_root_selectors * 2 && !excd[i]; j++)
+            excd[i] = !witness_resolves(a, &a->rt_classes[i], j & 1 ? "+" : "-", a->root_selectors[j / 2]);
+        if (!excd[i]) continue;
+        for (j = 0; j < ngot && strcmp(got[j], cls); j++) ;
+        if (j == ngot && objc_strv_push(&got, &ngot, cls)) { free(excd); drop_strv(got, ngot); return objc_fail(a, "out-of-memory", NULL, 0, "witness"); }
     }
     if (ngot) qsort(got, ngot, sizeof *got, by_bytes);
     same = a->have_manifest_exceptions && ngot == a->n_manifest_exceptions;
@@ -301,7 +323,7 @@ static int witness_exceptions(ObjcAnalysis *a) {
     if (!same) {
         msg[0] = 0;
         for (i = 0; i < ngot && at + 2 < sizeof msg; i++) at += (size_t)snprintf(msg + at, sizeof msg - at, "%s%s", i ? " " : "", got[i]);
-        drop_strv(got, ngot);
+        free(excd); drop_strv(got, ngot);
         if (!a->have_manifest_exceptions)
             return objc_fail(a, "witness-exceptions-mismatch", NULL, 0, "the witness's non-implementing classes (%s) have no reviewed root_exceptions in the manifest", msg);
         return objc_fail(a, "witness-exceptions-mismatch", NULL, 0, "the witness's non-implementing classes (%s) are not the reviewed root_exceptions (%zu classes)",
@@ -325,7 +347,7 @@ static int witness_exceptions(ObjcAnalysis *a) {
         }
         if (!same || !n || n >= ngot) {
             snprintf(msg, sizeof msg, "the recorded %s exceptions are not a strict subset of root_exceptions, for a root selector, once (%s)", sel, cls);
-            drop_strv(got, ngot);
+            free(excd); drop_strv(got, ngot);
             return objc_fail(a, "witness-exceptions-mismatch", NULL, 0, "%s", msg);
         }
     }
@@ -333,33 +355,43 @@ static int witness_exceptions(ObjcAnalysis *a) {
     for (j = 0; j < a->n_root_selectors * 2; j++) {
         const char *sel = a->root_selectors[j / 2], *kind = j & 1 ? "+" : "-", *e = subset_of(a, sel);
         if (e && !subset_covers(e, kind)) e = NULL;   /* a kind its record does not list (-class): held to the six */
-        for (i = 0; i < ngot; i++) {
-            char key[1024], measured[1024];
-            const char *w;
+        for (i = 0; i < a->n_rt_classes; i++) {   /* each exception definition */
+            const char *name = a->rt_classes[i].name;
+            char measured[1024];
             int resolves;
             size_t k, mat = 0;
-            snprintf(key, sizeof key, "%s\t%s\t%s", got[i], kind, sel);
-            resolves = (w = objc_map_get(a->rt_witness, key)) && !(w[0] == '-' && w[1] == '\t');
-            if (resolves == (!e || in_words(subset_classes(e), got[i]))) {
+            if (!excd[i]) continue;
+            resolves = witness_resolves(a, &a->rt_classes[i], kind, sel);
+            if (resolves == (!e || in_words(subset_classes(e), name))) {
                 if (!e) {
                     snprintf(msg, sizeof msg, "the witness resolves %s%s %s on reviewed exception %s: that selector's exception set is not the reviewed root_exceptions",
-                             kind, got[i], sel, got[i]);
+                             kind, name, sel, name);
                 } else {
                     measured[0] = 0;
-                    for (k = 0; k < ngot && mat + 2 < sizeof measured; k++) {
-                        snprintf(key, sizeof key, "%s\t%s\t%s", got[k], kind, sel);
-                        if (!(w = objc_map_get(a->rt_witness, key)) || (w[0] == '-' && w[1] == '\t'))
-                            mat += (size_t)snprintf(measured + mat, sizeof measured - mat, "%s%s", mat ? " " : "", got[k]);
-                    }
+                    for (k = 0; k < a->n_rt_classes && mat + 2 < sizeof measured; k++)
+                        if (excd[k] && !witness_resolves(a, &a->rt_classes[k], kind, sel) && !in_words(measured, a->rt_classes[k].name))
+                            mat += (size_t)snprintf(measured + mat, sizeof measured - mat, "%s%s", mat ? " " : "", a->rt_classes[k].name);
                     snprintf(msg, sizeof msg, "the witness measures %s%s exceptions (%s), not the recorded (%s)", kind, sel, measured, subset_classes(e));
                 }
-                drop_strv(got, ngot);
+                free(excd); drop_strv(got, ngot);
                 return objc_fail(a, "witness-exceptions-mismatch", NULL, 0, "%s", msg);
             }
         }
     }
+    free(excd);
     a->r1_exceptions = got; a->n_r1_exceptions = ngot;
     return OBJC_OK;
+}
+
+/* The capture's image ID for a dependency's install name: the image row with that path, or an override of
+ * the framework of that name (objc_floor_role). NULL when the capture loaded nothing there. */
+static const char *image_of_path(const ObjcAnalysis *a, const char *path) {
+    const char *id = objc_map_get(a->rt_image_path, path), *base = strrchr(path, '/');
+    char frag[300];
+    if (id) return id;
+    if (!base || !objc_map_get(a->rt_override, base + 1) || strncmp(path, "/System/Library/", 16)) return NULL;   /* never an @rpath copy */
+    snprintf(frag, sizeof frag, "/%s.framework/", base + 1);
+    return strstr(path, frag) ? base + 1 : NULL;
 }
 
 static int load_runtime(ObjcAnalysis *a) {
@@ -373,7 +405,9 @@ static int load_runtime(ObjcAnalysis *a) {
         if (!len || line[len - 1] != '\n') { status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv:%zu unterminated", lineno); break; }
         line[len - 1] = 0;
         if (lineno == 1) {
-            if (strcmp(line, "# objc-runtime 1")) status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv: not schema 1");
+            if (!strcmp(line, "# objc-runtime 2")) a->rt_schema = 2;
+            else if (!strcmp(line, "# objc-runtime 1")) a->rt_schema = 1;
+            else status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv: not schema 1 or 2");
             continue;
         }
         if (split(line, c, 7) != 7) { status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv:%zu not seven columns", lineno); break; }
@@ -393,19 +427,59 @@ static int load_runtime(ObjcAnalysis *a) {
             }
             snprintf(idx, sizeof idx, "%zu", a->n_rt_classes);
             a->rt_classes[a->n_rt_classes++] = k;
-            if (objc_map_put(a->rt_class, c[1], idx)) { status = objc_fail(a, "malformed-reference", NULL, 0, "class %s twice or out of memory", c[1]); break; }
+            {
+                const char *cur = objc_map_get(a->rt_class, c[1]), *p;
+                for (p = cur; p && *p; p += strcspn(p, "\t"), p += *p == '\t') {
+                    if (!strcmp(a->rt_classes[strtoul(p, NULL, 10)].image, c[5])) {
+                        status = objc_fail(a, "malformed-reference", NULL, 0, "class %s twice in image %s", c[1], c[5]);
+                        break;
+                    }
+                }
+                if (status) break;
+                if (!cur) a->n_rt_names++;
+                if ((status = map_append(a, a->rt_class, c[1], idx))) break;
+            }
         } else if (!strcmp(c[0], "method")) {
-            if (!strcmp(c[6], "active")) status = map_put3(a, a->rt_method, c[1], c[2], c[3], c[5]);
+            char key[1024];
+            if (strcmp(c[6], "active") && strcmp(c[6], "shadowed")) { status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv:%zu method neither active nor shadowed", lineno); break; }
+            if (snprintf(key, sizeof key, "%s\t%s\t%s", c[1], c[2], c[3]) >= (int)sizeof key) { status = objc_fail(a, "malformed-reference", NULL, 0, "key too long: %s %s", c[1], c[3]); break; }
+            status = map_append(a, !strcmp(c[6], "active") ? a->rt_method : a->rt_method_shadowed, key, c[5]);
         } else if (!strcmp(c[0], "witness")) {
+            /* Schema 2 keys a row by its definition (column 7 its image), schema 1 by class name: two rows for one
+             * key are never merged, since which one the runtime would use is not recorded. */
+            char key[1024];
             snprintf(v, sizeof v, "%s\t%s\t%s", c[4], c[5], c[6]);
-            status = map_put3(a, a->rt_witness, c[1], c[2], c[3], v);
+            if (a->rt_schema == 2) snprintf(key, sizeof key, "%s\t%s\t%s\t%s", c[1], c[2], c[3], c[6]);
+            else snprintf(key, sizeof key, "%s\t%s\t%s", c[1], c[2], c[3]);
+            if (objc_map_get(a->rt_witness, key)) {
+                status = objc_fail(a, "malformed-reference", NULL, 0, a->rt_schema == 2 ? "floor-runtime.tsv:%zu a second witness row for %s%s %s in %s"
+                                   : "floor-runtime.tsv:%zu witness rows for %s%s %s differ, and a schema-1 capture does not say which definition each is%.0s",
+                                   lineno, c[2], c[1], c[3], c[6]);
+                break;
+            }
+            if (objc_map_put(a->rt_witness, key, v) < 0) { status = objc_fail(a, "out-of-memory", NULL, 0, "witness"); break; }
             a->n_witness++;
+        } else if (!strcmp(c[0], "image-dep")) {
+            size_t kl = strlen(c[4]);
+            const char *k = c[4];
+            int absent = kl > 7 && !strcmp(k + kl - 7, "-absent");
+            if (absent) kl -= 7;
+            if (strcmp(c[2], "-") || strcmp(c[5], "-") || strcmp(c[6], "-") || !strcmp(c[1], "-") || (!absent && c[3][0] != '/') ||
+                !((kl == 4 && !strncmp(k, "load", 4)) || (kl == 4 && !strncmp(k, "weak", 4)) ||
+                  (kl == 8 && !strncmp(k, "reexport", 8)) || (kl == 6 && !strncmp(k, "upward", 6)))) {
+                status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv:%zu not an image-dep row", lineno);
+                break;
+            }
+            snprintf(v, sizeof v, "%s\t%s\t%s", c[1], c[3], c[4]);
+            if (objc_strv_push(&a->rt_deps, &a->n_rt_deps, v)) status = objc_fail(a, "out-of-memory", NULL, 0, "image-dep");
         } else if (!strcmp(c[0], "behavior")) {
             status = map_put3(a, a->rt_behavior, c[1], c[2], c[3], c[4]);
         } else if (!strcmp(c[0], "image")) {
             if (objc_map_put(a->rt_image_role, c[1], c[5]) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "image");
             snprintf(v, sizeof v, "@%s", c[3]);
             if (strcmp(c[3], "-") && objc_map_put(a->rt_image_role, v, c[5]) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "image");
+            if (strcmp(c[3], "-") && objc_map_put(a->rt_image_path, c[3], c[1]) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "image");
+            if (!strcmp(c[5], "required") && objc_strv_push(&a->rt_required, &a->n_rt_required, c[1])) status = objc_fail(a, "out-of-memory", NULL, 0, "image");
         } else if (!strcmp(c[0], "override")) {
             if (objc_map_put(a->rt_override, c[1], c[3]) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "override");
         } else if (!strcmp(c[0], "identity")) {
@@ -420,13 +494,28 @@ static int load_runtime(ObjcAnalysis *a) {
             else if (!strcmp(c[1], "root-selector") && !strcmp(c[4], "reviewed") &&
                      objc_strv_push(&a->root_selectors, &a->n_root_selectors, c[3]))
                 status = objc_fail(a, "out-of-memory", NULL, 0, "root selector");
-        } else if (strcmp(c[0], "class") && strcmp(c[0], "image")) {
+        } else {
             status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv:%zu unknown record %s", lineno, c[0]);
         }
     }
     if (status == OBJC_OK && ferror(f)) status = objc_fail(a, "unreadable-reference", NULL, 0, "floor-runtime.tsv: read error");
     free(line); fclose(f);
     if (status) return status;
+    /* Schema 2 records each image's dependencies, schema 1 none (objc_floor_closure: its closure is unknown). */
+    if (a->rt_schema == 2 && !a->n_rt_deps)
+        return objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv: a schema-2 capture without image-dep rows; recapture");
+    if (a->rt_schema == 1 && a->n_rt_deps)
+        return objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv: image-dep rows in a schema-1 capture");
+    for (i = 0; i < a->n_rt_deps; i++) {
+        char img[1024], dep[2048];
+        const char *d = a->rt_deps[i], *t = strchr(d, '\t'), *u = strchr(t + 1, '\t');
+        snprintf(img, sizeof img, "%.*s", (int)(t - d), d);
+        snprintf(dep, sizeof dep, "%.*s", (int)(u - t - 1), t + 1);
+        if (!objc_map_get(a->rt_image_role, img))
+            return objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv: image-dep of %s, which is not an image of the capture", img);
+        if (!strstr(u + 1, "-absent") && !image_of_path(a, dep))
+            return objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv: image-dep %s of %s is no image of the capture", dep, img);
+    }
     if (!production) return objc_fail(a, "unclean-floor-runtime", NULL, 0, "floor runtime is not a production capture");
     if (!os || !build || !arch || !a->runtime_os)
         return objc_fail(a, "reference-identity-mismatch", NULL, 0, "floor runtime or manifest lacks an os/build/arch identity");
@@ -438,9 +527,17 @@ static int load_runtime(ObjcAnalysis *a) {
         for (j = 0; j < a->n_manifest_roots && strcmp(a->manifest_roots[j], a->root_selectors[i]); j++) ;
         if (j == a->n_manifest_roots) return objc_fail(a, "witness-mismatch", NULL, 0, "root selector %s is not the manifest's", a->root_selectors[i]);
     }
-    if (a->n_witness && a->n_witness != a->n_rt_classes * a->n_root_selectors * 2)
-        return objc_fail(a, "witness-mismatch", NULL, 0, "%zu witness rows for %zu classes and %zu root selectors",
-                         a->n_witness, a->n_rt_classes, a->n_root_selectors);
+    {   /* every definition (schema 2) or class name (schema 1), both kinds, every root selector: no more, no fewer */
+        size_t want = a->rt_schema == 2 ? a->n_rt_classes : a->n_rt_names, i, j;
+        if (a->n_witness && a->n_witness != want * a->n_root_selectors * 2)
+            return objc_fail(a, "witness-mismatch", NULL, 0, "%zu witness rows for %zu classes and %zu root selectors",
+                             a->n_witness, want, a->n_root_selectors);
+        for (i = 0; a->n_witness && i < a->n_rt_classes; i++)
+            for (j = 0; j < a->n_root_selectors * 2; j++)
+                if (!objc_rt_witness(a, &a->rt_classes[i], j & 1 ? "+" : "-", a->root_selectors[j / 2]))
+                    return objc_fail(a, "witness-mismatch", NULL, 0, "no witness row for %s%s %s in %s", j & 1 ? "+" : "-",
+                                     a->rt_classes[i].name, a->root_selectors[j / 2], a->rt_classes[i].image);
+    }
     return a->n_witness ? witness_exceptions(a) : OBJC_OK;
 }
 
@@ -509,6 +606,163 @@ oom:
     return objc_fail(a, "out-of-memory", NULL, 0, "probe");
 }
 
+/* ---- the artifact's floor closure ------------------------------------------------------------
+ *
+ * spec: tools/objc-runtime-inventory.m header, image-dep rows -- a class, method or category row credits
+ * the artifact only when its image is one the artifact loads on the floor: the captured images its own
+ * load commands (and its shipped images') name, then every dependency of theirs dyld loaded, followed
+ * transitively, reexports and upward links included; a dependency dyld did not load (KIND -absent, a
+ * weak one) adds nothing. An install name no captured image has gives nothing. Images opened at run time
+ * (dlopen) are outside it: a stated limit, as the good-faith threat model allows. A schema-1 capture has
+ * no image-dep rows, so its closure is unknown: the images the artifact names directly and the required
+ * images, the only ones whose methods it recorded. A method credits only from those, which drops the
+ * categories images loaded only as dependencies put on required classes; but nothing that makes a
+ * class present may narrow with it, since a narrowing can create credit: an application class that any
+ * captured class names collides (classify.c), and a provider member any captured image implements is
+ * present on the floor (provider.c floor_answers). An install name names an override only as its
+ * system path, never an @rpath copy. */
+
+static int closure_add(ObjcAnalysis *a, const char *id, char ***todo, size_t *ntodo) {
+    if (objc_map_get(a->fl_closure, id)) return OBJC_OK;
+    if (objc_map_put(a->fl_closure, id, id) < 0 || objc_strv_push(todo, ntodo, id)) return objc_fail(a, "out-of-memory", NULL, 0, "floor closure");
+    return OBJC_OK;
+}
+
+int objc_floor_closure(ObjcAnalysis *a) {
+    char **todo = NULL;
+    size_t ntodo = 0, i, k, at;
+    int rc = OBJC_OK;
+    if (!a->rt_image_path) return OBJC_OK;
+    if (!a->fl_closure && !(a->fl_closure = objc_map_create())) return objc_fail(a, "out-of-memory", NULL, 0, "floor closure");
+    for (k = 0; rc == OBJC_OK && k <= a->n_shipped; k++) {
+        size_t n = k ? a->shipped[k - 1].n_dylibs : a->n_dylibs;
+        for (i = 0; rc == OBJC_OK && i < n; i++) {
+            const char *id = image_of_path(a, k ? a->shipped[k - 1].dylibs[i].path : a->dylibs[i].path);
+            if (id) rc = closure_add(a, id, &todo, &ntodo);
+        }
+    }
+    if (a->rt_schema == 1) {   /* closure unknown: what the artifact names, and the images the capture recorded methods for */
+        size_t j;
+        for (j = 0; rc == OBJC_OK && j < a->n_rt_required; j++) rc = closure_add(a, a->rt_required[j], &todo, &ntodo);
+    }
+    for (at = 0; rc == OBJC_OK && a->rt_schema == 2 && at < ntodo; at++) {
+        size_t n = strlen(todo[at]);
+        for (i = 0; rc == OBJC_OK && i < a->n_rt_deps; i++) {
+            const char *d = a->rt_deps[i], *t, *u, *id;
+            char dep[2048];
+            if (strncmp(d, todo[at], n) || d[n] != '\t') continue;
+            t = d + n; u = strchr(t + 1, '\t');
+            if (strstr(u + 1, "-absent")) continue;
+            snprintf(dep, sizeof dep, "%.*s", (int)(u - t - 1), t + 1);
+            if ((id = image_of_path(a, dep))) rc = closure_add(a, id, &todo, &ntodo);
+        }
+    }
+    drop_strv(todo, ntodo);
+    return rc;
+}
+
+int objc_in_floor_closure(const ObjcAnalysis *a, const char *image) {
+    return a->fl_closure && image && objc_map_get(a->fl_closure, image) != NULL;
+}
+
+/* The next captured definition in *P (a TAB-joined list of rt_classes indexes), or NULL at its end. */
+static const ObjcRtClass *next_def(const ObjcAnalysis *a, const char **p) {
+    const ObjcRtClass *c;
+    if (!*p || !**p) return NULL;
+    c = &a->rt_classes[strtoul(*p, NULL, 10)];
+    *p += strcspn(*p, "\t");
+    *p += **p == '\t';
+    return c;
+}
+static const char *defs_of(const ObjcAnalysis *a, const char *name) {
+    return name && a->rt_class ? objc_map_get(a->rt_class, name) : NULL;
+}
+
+const ObjcRtClass *objc_rt_class(const ObjcAnalysis *a, const char *name) {
+    const char *p = defs_of(a, name);
+    const ObjcRtClass *c, *hit = NULL;
+    while ((c = next_def(a, &p)))
+        if (objc_in_floor_closure(a, c->image)) {
+            if (hit) return NULL;
+            hit = c;
+        }
+    return hit;
+}
+
+size_t objc_rt_class_defs(const ObjcAnalysis *a, const char *name, char *images, size_t imagessz) {
+    const char *p = defs_of(a, name);
+    const ObjcRtClass *c;
+    size_t got = 0, at = 0;
+    if (imagessz) images[0] = 0;
+    while ((c = next_def(a, &p)))
+        if (objc_in_floor_closure(a, c->image)) {
+            if (at < imagessz) at += (size_t)snprintf(images + at, imagessz - at, "%s%s", got ? " and " : "", c->image);
+            got++;
+        }
+    return got;
+}
+
+const ObjcRtClass *objc_rt_class_captured(const ObjcAnalysis *a, const char *name, size_t *count) {
+    const char *p = defs_of(a, name);
+    const ObjcRtClass *c, *first = NULL;
+    size_t n = 0;
+    while ((c = next_def(a, &p))) { if (!first) first = c; n++; }
+    if (count) *count = n;
+    return first;
+}
+
+/* Whether IMG is the image of a definition of CLS other than DEF. */
+static int other_def_image(const ObjcAnalysis *a, const char *cls, const ObjcRtClass *def, const char *img) {
+    const char *p = defs_of(a, cls);
+    const ObjcRtClass *c;
+    while ((c = next_def(a, &p))) if (c != def && !strcmp(c->image, img)) return 1;
+    return 0;
+}
+
+/* The first image in TAB-joined LIST inside the closure, as the closure's own copy of its ID. A class name
+ * with several definitions takes only rows whose image is not another definition's (DEF its resolved one). */
+static const char *closure_image_in(const ObjcAnalysis *a, const char *list, const char *cls, const ObjcRtClass *def, int dup) {
+    char img[1024];
+    const char *p;
+    for (p = list; p && *p; p += strcspn(p, "\t"), p += *p == '\t') {
+        const char *hit;
+        snprintf(img, sizeof img, "%.*s", (int)strcspn(p, "\t"), p);
+        if (dup && other_def_image(a, cls, def, img)) continue;
+        if (a->fl_closure && (hit = objc_map_get(a->fl_closure, img))) return hit;
+    }
+    return NULL;
+}
+
+const char *objc_rt_method(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel) {
+    char key[1024];
+    const char *hit;
+    size_t n;
+    const ObjcRtClass *def = NULL;
+    int dup;
+    if (snprintf(key, sizeof key, "%s\t%s\t%s", cls, kind, sel) >= (int)sizeof key) return NULL;
+    objc_rt_class_captured(a, cls, &n);
+    if ((dup = n > 1) && !(def = objc_rt_class(a, cls))) return NULL;   /* which definition answers is not known */
+    if ((hit = closure_image_in(a, objc_map_get(a->rt_method, key), cls, def, dup))) return hit;
+    return a->rt_method_shadowed ? closure_image_in(a, objc_map_get(a->rt_method_shadowed, key), cls, def, dup) : NULL;
+}
+
+const char *objc_rt_witness(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel) {
+    char key[1024];
+    if (a->rt_schema == 2) snprintf(key, sizeof key, "%s\t%s\t%s\t%s", c->name, kind, sel, c->image);
+    else snprintf(key, sizeof key, "%s\t%s\t%s", c->name, kind, sel);
+    return objc_map_get(a->rt_witness, key);
+}
+
+const char *objc_rt_method_anywhere(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel) {
+    static char img[1024];
+    char key[1024];
+    const char *v;
+    if (snprintf(key, sizeof key, "%s\t%s\t%s", cls, kind, sel) >= (int)sizeof key) return NULL;
+    if (!(v = objc_map_get(a->rt_method, key)) && !(v = a->rt_method_shadowed ? objc_map_get(a->rt_method_shadowed, key) : NULL)) return NULL;
+    snprintf(img, sizeof img, "%.*s", (int)strcspn(v, "\t"), v);
+    return img;
+}
+
 int objc_load_reference_set(ObjcAnalysis *a) {
     int rc;
     if (!a->references_dir) return objc_fail(a, "no-references", NULL, 0, "no reference set");
@@ -518,7 +772,8 @@ int objc_load_reference_set(ObjcAnalysis *a) {
         !(a->nw_method = objc_map_create()) || !(a->nw_class = objc_map_create()) ||
         !(a->fl_method = objc_map_create()) || !(a->fl_class = objc_map_create()) ||
         !(a->nw_later_sel = objc_map_create()) || !(a->nw_encoding = objc_map_create()) ||
-        !(a->nw_proto_encoding = objc_map_create()))
+        !(a->nw_proto_encoding = objc_map_create()) || !(a->rt_image_path = objc_map_create()) ||
+        !(a->rt_method_shadowed = objc_map_create()))
         return objc_fail(a, "out-of-memory", NULL, 0, "reference maps");
     if ((rc = load_runtime(a))) return rc;
     if ((rc = load_sdk(a, "newer-sdk.tsv", a->nw_method, a->nw_class))) return rc;

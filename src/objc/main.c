@@ -2303,6 +2303,7 @@ int main(int argc, char **argv) {
     if (!rc) rc = objc_bridge_roots(a);
     if (!rc) rc = objc_collect_artifacts(a);
     if (!rc) rc = shipped_closure(a, rroot, rel, volume);
+    if (!rc) rc = objc_floor_closure(a);
     if (!rc) {
         /* Providers first: a source receipt maps only into verified provider code. Sends are
          * classified even when verification fails, so the report still lists them. */

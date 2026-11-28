@@ -525,4 +525,181 @@ if [ -n "${MAVERGREEN_OBJC_CODEX_ARTIFACT:-}" ]; then
   fi
   echo "objc-classification: real Codex 0.165.0 with its committed build evidence: $committed"
 fi
+
+# spec: src/objc/reference.c header (the artifact's floor closure) -- a floor row credits an artifact only when
+#       its image is one the artifact loads: what its load commands name, then the image-dep rows of a schema-2
+#       capture, reexports and dependencies of dependencies included. Stubs give the install names.
+STUBS="$T/stubs"; mkdir -p "$STUBS"; : >"$T/empty.c"
+printf '#import <Foundation/Foundation.h>\n@interface MGDup : NSObject\n@end\n@implementation MGDup\n@end\n' >"$T/mgdup.m"
+INSTALL=/System/Library/PrivateFrameworks/Install.framework/Versions/A/Install
+FOUNDATION=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+SECURITY=Security.framework/Versions/A/Security
+for s in "install:$INSTALL" reex:/usr/lib/libmgreex.dylib hop:/usr/lib/libmghop.dylib up:/usr/lib/libmgup.dylib col:/usr/lib/libmgcol.dylib \
+  "secsys:/System/Library/Frameworks/$SECURITY" "secrpath:@rpath/$SECURITY"; do
+  fxcc -dynamiclib -install_name "${s#*:}" "$T/empty.c" -o "$STUBS/${s%%:*}.dylib"
+done
+for s in dupa dupb; do fxcc -dynamiclib -install_name "/usr/lib/libmg$s.dylib" "$T/mgdup.m" -framework Foundation -o "$STUBS/$s.dylib"; done
+# platform: the linker drops a library no symbol is bound to, so each is linked as needed.
+closure_fx() {
+  name=$1 src=$2; shift 2
+  for l in "$@"; do set -- "$@" "-Wl,-needed_library,$l"; shift; done
+  fxcc "$src" -o "$T/root/bin/$name" -Wl,-needed_framework,Foundation -lobjc ${RPATH:+"-Wl,-rpath,$RPATH"} "$@"
+}
+mkdir -p "$T/root/lib/Security.framework/Versions/A"; cp "$STUBS/secrpath.dylib" "$T/root/lib/$SECURITY"
+for c in "none:" "direct:install" "reex:reex" "hop:hop" "up:up" "dupboth:dupa dupb" "dupone:dupa" "secsys:secsys"; do
+  set --; for l in ${c#*:}; do set -- "$@" "$STUBS/$l.dylib"; done
+  closure_fx "cl-${c%%:*}" "$FX/floor-closure.c" "$@"
+done
+RPATH=@executable_path/../lib closure_fx cl-secrpath "$FX/floor-closure.c" "$T/root/lib/$SECURITY"
+fxcc -c "$FX/floor-closure-app.m" -o "$T/closure-app.o" 2>/dev/null
+for c in "a:dupa" "b:dupb" "col:dupa col"; do
+  set --; for l in ${c#*:}; do set -- "$@" "$STUBS/$l.dylib"; done
+  closure_fx "cl-app-${c%%:*}" "$T/closure-app.o" "$@"
+done
+"$OTOOL" -L "$T/root/bin/cl-dupboth" | grep -F /usr/lib/libmgdupb.dylib >/dev/null && "$OTOOL" -L "$T/root/bin/cl-none" | grep -F "$FOUNDATION" >/dev/null &&
+  "$OTOOL" -L "$T/root/bin/cl-secrpath" | grep -F "@rpath/$SECURITY" >/dev/null && "$OTOOL" -L "$T/root/bin/cl-app-col" | grep -F /usr/lib/libmgcol.dylib >/dev/null ||
+  fail 'a closure fixture does not load what it was linked with'
+# spec: src/objc/reference.c load_runtime -- a schema-2 witness row names its definition by image (column 7).
+schema2_body() { awk -F '\t' 'BEGIN {OFS = "\t"} NR == 1 {next} $1 == "class" {img[$2] = $6} $1 == "witness" {$7 = img[$2]} {print}' "$1"; }
+witness_as() {  # witness_as CLASS NEW-NAME IMAGE: CLASS's committed witness rows for NEW-NAME's definition in IMAGE
+  awk -F '\t' -v c="$1" -v n="$2" -v i="$3" 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == c {$2 = n; $7 = i; print}' "$REF/floor-runtime.tsv"
+}
+# spec: src/objc/reference.c root_exceptions -- libmgdupb's MGDup is a root of its own whose witness is Object's: a reviewed exception.
+exceptions_with_mgdup() {
+  sed 's/"root_exceptions": \["NSLeafProxy"/"root_exceptions": ["MGDup", "NSLeafProxy"/' "$1/manifest.json" >"$1/manifest.new" && mv "$1/manifest.new" "$1/manifest.json"
+}
+closure_ref() {  # closure_ref DIR [EXTRA-ROWS]: the committed set as a schema-2 capture with the stub images and their dependencies
+  copy_refs "$1"
+  {
+    echo '# objc-runtime 2'
+    {
+      schema2_body "$REF/floor-runtime.tsv"
+      witness_as NSObject MGDup libmgdupa.dylib
+      witness_as Object MGDup libmgdupb.dylib
+      witness_as NSObject MGCollide libmgcol.dylib
+      printf 'image\tInstall\t-\t%s\t00000000-0000-0000-0000-0000000000C1\tloaded\tanchor-apple\n' "$INSTALL"
+      for i in mgreex:loaded mghop:loaded mgmid:loaded mgup:loaded mgcol:loaded mgdupa:required mgdupb:required; do
+        printf 'image\tlib%s.dylib\t-\t/usr/lib/lib%s.dylib\t00000000-0000-0000-0000-0000000000C2\t%s\tanchor-apple\n' "${i%%:*}" "${i%%:*}" "${i#*:}"
+      done
+      printf 'method\tNSString\t-\tcontainsString:\tc24@0:8@16\tInstall\tactive\n'
+      printf 'method\tNSString\t-\tmgSecurityProbe\t@16@0:8\tSecurity\tactive\n'
+      printf 'class\tMGDup\t-\tNSObject\tNSObject\tlibmgdupa.dylib\t-\n'
+      printf 'class\tMGDup\t-\t-\tMGDup\tlibmgdupb.dylib\t-\n'
+      printf 'method\tMGDup\t+\trespondsToSelector:\tc24@0:8:16\tlibmgdupb.dylib\tactive\n'
+      printf 'class\tMGCollide\t-\tNSObject\tNSObject\tlibmgcol.dylib\t-\n'
+      for i in a b; do
+        printf 'method\tMGDup\t+\tdupPing\t@16@0:8\tlibmgdup%s.dylib\tactive\n' "$i"
+        printf 'image-dep\tlibmgdup%s.dylib\t-\t/usr/lib/libobjc.A.dylib\tload\t-\t-\n' "$i"
+      done
+      printf 'image-dep\tlibmgcol.dylib\t-\t/usr/lib/libobjc.A.dylib\tload\t-\t-\n'
+      printf 'image-dep\tFoundation\t-\t/usr/lib/libobjc.A.dylib\tload\t-\t-\n'
+      printf 'image-dep\tFoundation\t-\t/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation\tload\t-\t-\n'
+      printf 'image-dep\tFoundation\t-\t%s\tweak-absent\t-\t-\n' "$INSTALL"
+      printf 'image-dep\tInstall\t-\t%s\tload\t-\t-\n' "$FOUNDATION"
+      printf 'image-dep\tlibmgreex.dylib\t-\t%s\treexport\t-\t-\n' "$INSTALL"
+      printf 'image-dep\tlibmgup.dylib\t-\t%s\tupward\t-\t-\n' "$INSTALL"
+      printf 'image-dep\tlibmghop.dylib\t-\t/usr/lib/libmgmid.dylib\tload\t-\t-\n'
+      printf 'image-dep\tlibmghop.dylib\t-\t/usr/lib/libmgnone.dylib\tweak-absent\t-\t-\n'
+      printf 'image-dep\tlibmgmid.dylib\t-\t%s\tload\t-\t-\n' "$INSTALL"
+      [ -z "${2:-}" ] || printf '%s\n' "$2"
+    } | LC_ALL=C sort -u
+  } >"$1/floor-runtime.tsv"
+  rehash "$1" floor-runtime.tsv
+  exceptions_with_mgdup "$1"
+}
+closure_ref "$T/cl2"
+REFS="$T/cl2"
+analyze "$T/root/bin/cl-none" inventory; exit_is 0 'a schema-2 capture with image-dep rows'
+want _category_string containsString: unsupported 'introduced 10.10'
+want _duplicate_class dupPing unresolved "class MGDup is in the floor capture (image libmgdup"
+analyze "$T/root/bin/cl-direct" inventory
+want _category_string containsString: floor-supported 'containsString: in Install'
+# spec: src/objc/reference.c header (the artifact's floor closure) -- through a reexport, and through two loads beside a weak dependency dyld did not load.
+analyze "$T/root/bin/cl-reex" inventory
+want _category_string containsString: floor-supported 'containsString: in Install'
+analyze "$T/root/bin/cl-hop" inventory
+want _category_string containsString: floor-supported 'containsString: in Install'
+# spec: src/objc/reference.c header (the artifact's floor closure) -- an upward link is followed; a weak one dyld did
+#       not load is not, though the capture has the image it names (cl-none's Foundation weak-links Install above).
+analyze "$T/root/bin/cl-up" inventory
+want _category_string containsString: floor-supported 'containsString: in Install'
+# spec: src/objc/reference.c image_of_path -- an override answers for its system install name only, never an @rpath copy.
+analyze "$T/root/bin/cl-secsys" inventory
+want _override_category mgSecurityProbe floor-supported 'mgSecurityProbe in Security'
+analyze "$T/root/bin/cl-secrpath" inventory
+want _override_category mgSecurityProbe unsupported 'absent from the floor runtime for -NSString'
+# spec: src/objc/classify.c witness_holds -- R1 (a) reads the witness of the floor ancestor's one definition in the closure:
+#       libmgdupa's MGDup resolves through NSObject, libmgdupb's (a root of its own) does not, each read as its own.
+analyze "$T/root/bin/cl-app-a" inventory; exit_is 0 'two definitions with their own witness rows'
+want _app_closure_cases respondsToSelector: floor-supported 'R1: application class DupSub has floor ancestor MGDup; witness +MGDup respondsToSelector: -> +NSObject in libobjc.A.dylib, root NSObject'
+analyze "$T/root/bin/cl-app-b" inventory
+want _app_closure_cases respondsToSelector: unresolved 'the witness says +MGDup does not resolve respondsToSelector: (root MGDup'
+# spec: src/objc/classify.c verdict_of -- with a known closure, an application class a floor image outside it also
+#       defines stands alone; one inside it collides.
+want _app_closure_cases mgOwn floor-supported "the artifact's own +MGCollide"
+analyze "$T/root/bin/cl-app-col" inventory
+want _app_closure_cases mgOwn unresolved 'class MGCollide is defined by the artifact and by libmgcol.dylib, in the artifact'"'"'s floor closure'
+# spec: src/objc/classify.c header -- a class two images of the closure define is unresolved, naming both; with one of them, it is that one's.
+analyze "$T/root/bin/cl-dupboth" inventory; exit_is 0 'a class name defined by two images'
+want _duplicate_class dupPing unresolved "class MGDup is defined by libmgdupb.dylib and libmgdupa.dylib, both in the artifact's floor closure"
+analyze "$T/root/bin/cl-dupone" inventory
+want _duplicate_class dupPing floor-supported '+MGDup dupPing in libmgdupa.dylib'
+REFS=
+# spec: src/objc/reference.c load_runtime -- one class twice in one image is malformed; a schema-2 capture needs its
+#       image-dep rows, a schema-1 one has none, and every image-dep names captured images and a known kind.
+closure_ref "$T/cl2twice" "$(printf 'class\tMGDup\t-\tNSProxy\tNSProxy\tlibmgdupa.dylib\t-')"
+REFS="$T/cl2twice"; analyze "$T/root/bin/cl-dupone" inventory; REFS=
+exit_is 4 'a class twice in one image'
+grep -F 'class MGDup twice in image libmgdupa.dylib' "$T/report" >/dev/null || fail 'a class twice in one image is not named'
+copy_refs "$T/cl2bare"
+{ echo '# objc-runtime 2'; tail -n +2 "$REF/floor-runtime.tsv"; } >"$T/cl2bare/floor-runtime.tsv"
+rehash "$T/cl2bare" floor-runtime.tsv
+REFS="$T/cl2bare"; analyze "$T/root/bin/cl-none" inventory; REFS=
+exit_is 4 'schema 2 without image-dep rows'
+grep -F 'without image-dep rows; recapture' "$T/report" >/dev/null || fail 'a schema-2 capture without image-dep rows does not say to recapture'
+copy_refs "$T/cl1deps"
+{ head -1 "$REF/floor-runtime.tsv"; { tail -n +2 "$REF/floor-runtime.tsv"; printf 'image-dep\tFoundation\t-\t/usr/lib/libobjc.A.dylib\tload\t-\t-\n'; } | LC_ALL=C sort -u; } >"$T/cl1deps/floor-runtime.tsv"
+rehash "$T/cl1deps" floor-runtime.tsv
+REFS="$T/cl1deps"; analyze "$T/root/bin/cl-none" inventory; REFS=
+exit_is 4 'image-dep rows in schema 1'
+grep -F 'image-dep rows in a schema-1 capture' "$T/report" >/dev/null || fail 'schema-1 image-dep rows are not refused'
+for bad in "Nowhere|/usr/lib/libobjc.A.dylib|load|not an image of the capture" "Foundation|/usr/lib/libnowhere.dylib|load|is no image of the capture" \
+  "Foundation|/usr/lib/libobjc.A.dylib|lazy|not an image-dep row"; do
+  bi=${bad%%|*} rest=${bad#*|}; bd=${rest%%|*} rest=${rest#*|}; bk=${rest%%|*} bw=${rest#*|}
+  closure_ref "$T/cl2bad" "$(printf 'image-dep\t%s\t-\t%s\t%s\t-\t-' "$bi" "$bd" "$bk")"
+  REFS="$T/cl2bad"; analyze "$T/root/bin/cl-none" inventory; REFS=
+  exit_is 4 "image-dep $bad"
+  grep -F "$bw" "$T/report" >/dev/null || fail "image-dep $bad: no '$bw'"
+done
+# spec: src/objc/reference.c header (the artifact's floor closure) -- a schema-1 capture's closure is unknown: what the
+#       artifact names and the required images, so a category an image loaded only as a dependency puts on a required class is not credited.
+analyze "$T/root/bin/cl-none" inventory
+want _loaded_category midnightJan1st1904_BU unsupported 'absent from the floor runtime for +NSDate'
+# spec: src/objc/classify.c verdict_of -- with an unknown closure (schema 1), an application class that any captured
+#       floor class also names collides, inside the artifact's direct links and required images or not.
+for c in Backup:'which the artifact may load' Foundation:'in the artifact'"'"'s floor closure'; do
+  copy_refs "$T/col1"
+  { head -1 "$REF/floor-runtime.tsv"
+    { tail -n +2 "$REF/floor-runtime.tsv"; printf 'class\tMGCollide\t-\tNSObject\tNSObject\t%s\t-\n' "${c%%:*}"
+      awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "NSObject" {$2 = "MGCollide"; print}' "$REF/floor-runtime.tsv"; } | LC_ALL=C sort -u
+  } >"$T/col1/floor-runtime.tsv"
+  rehash "$T/col1" floor-runtime.tsv
+  REFS="$T/col1"; analyze "$T/root/bin/cl-app-a" inventory; REFS=
+  want _app_closure_cases mgOwn unresolved "class MGCollide is defined by the artifact and by ${c%%:*}, ${c#*:}"
+done
+# spec: src/objc/reference.c load_runtime -- two witness rows for one key are never merged: a schema-2 definition
+#       given a second row is malformed, as is a schema-1 class name whose definitions' rows differ.
+closure_ref "$T/cl2w" "$(printf 'witness\tMGDup\t-\tdescription\t-\t-\tlibmgdupa.dylib')"
+REFS="$T/cl2w"; analyze "$T/root/bin/cl-none" inventory; REFS=
+exit_is 4 'a second witness row for one definition'
+grep -F 'a second witness row for -MGDup description in libmgdupa.dylib' "$T/report" >/dev/null || fail 'a second witness row for one definition is not refused'
+copy_refs "$T/cl1w"
+{ head -1 "$REF/floor-runtime.tsv"
+  { tail -n +2 "$REF/floor-runtime.tsv"; printf 'class\tNSObject\t-\t-\tNSObject\tFoundation\t-\n'
+    awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "Object" {$2 = "NSObject"; print}' "$REF/floor-runtime.tsv"; } | LC_ALL=C sort -u
+} >"$T/cl1w/floor-runtime.tsv"
+rehash "$T/cl1w" floor-runtime.tsv
+REFS="$T/cl1w"; analyze "$T/root/bin/cl-none" inventory; REFS=
+exit_is 4 'differing schema-1 witness rows for one class name'
+grep -F 'differ, and a schema-1 capture does not say which definition each is' "$T/report" >/dev/null || fail 'differing schema-1 witness rows are not refused'
 echo 'objc-classification: availability, ownership, guards, R1, R2, R3 and downcast fixtures pass'
