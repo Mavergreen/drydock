@@ -77,6 +77,14 @@
  * selector the chain implements below the public class. A missing public-class method is
  * then not mistaken for a missing method on the object the program really receives.
  *
+ * Each --require and --allow-image image, in the order given, is first loaded in a child: this tool run
+ * afresh as "objc-runtime-inventory --preflight-child IMAGE...", which loads the images already loaded
+ * here, in order, then that one. Only an image that loads there is then loaded here. A child that
+ * crashes, exits other than by loading, or does not answer within 20 seconds (it is then killed) means
+ * the image cannot be loaded here: it is never loaded, every image is still tried, and the capture
+ * exits 4 naming each such image and how it failed, in every mode, --diagnostic included. No option
+ * has a fixed count but --override, given at most 8 times.
+ *
  * Exit 0 measured, 2 usage, 4 cannot measure. */
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
@@ -95,6 +103,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <signal.h>
 #include <mach/mach.h>
@@ -104,7 +113,7 @@
 
 extern char **environ;
 
-#define MAX_ARGS 64
+#define LOAD_TIMEOUT 20
 
 struct strings { char **v; size_t n, cap; };
 struct image { const char *name; const char *id; const char *role; char uuid[37]; const char *signature; };
@@ -387,6 +396,78 @@ static int initialize_changes(Class c, int *how) {
            WIFSIGNALED(status) ? 1000 + WTERMSIG(status) : -1;
     return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : WIFEXITED(status) && WEXITSTATUS(status) == 3 ? 1 : -1;
 }
+static int write_all(int fd, const char *p, size_t n);
+/* --preflight-child IMAGE...: this tool run afresh to load each IMAGE in order, the last the candidate. It
+ * says "loaded" on descriptor 3 once all of them load, or the reason one did not, and nothing else. */
+static int preflight_child(int n, char **paths) {
+    static const int sigs[] = { SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE };
+    int null = open("/dev/null", O_WRONLY), i;
+    const char *m;
+    /* platform: a crash in the child is this tool's measurement, not a report for the user. */
+    task_set_exception_ports(mach_task_self(), EXC_MASK_ALL, MACH_PORT_NULL, EXCEPTION_DEFAULT, THREAD_STATE_NONE);
+    for (i = 0; i < (int)(sizeof sigs / sizeof *sigs); i++) signal(sigs[i], probe_exit);
+    if (null >= 0) { dup2(null, 1); dup2(null, 2); }
+    for (i = 0; i < n; i++)
+        if (!dlopen(paths[i], RTLD_NOW | RTLD_GLOBAL)) {
+            if ((m = dlerror())) write_all(3, m, strlen(m));
+            _exit(1);
+        }
+    /* An initializer that exits the process leaves no "loaded" behind, however it exits. */
+    write_all(3, "loaded", 6);
+    _exit(0);
+}
+/* Whether path loads, after the images already loaded here (accepted, in order), in this tool run afresh as a
+ * child within LOAD_TIMEOUT seconds: 1 yes; 0 no, with how in why. The child takes a crash, a hang or a failed
+ * load with it, so this process loads only what loaded there. It is exec'd, not only forked: an image that
+ * loads in a process can crash in a fork of one (on 10.9.5, AppleScriptKit and GameController do). */
+static int preflight(const char *self, char **accepted, size_t naccepted, const char *path, char *why, size_t nwhy) {
+    int status, err[2], timed_out = 0;
+    char message[512] = "";
+    char **args;
+    ssize_t got;
+    pid_t pid, r;
+    struct timeval start, now;
+    if (!(args = calloc(naccepted + 4, sizeof *args))) oom();
+    args[0] = (char *)self; args[1] = "--preflight-child";
+    memcpy(args + 2, accepted, naccepted * sizeof *args);
+    args[naccepted + 2] = (char *)path;
+    fflush(NULL);
+    if (pipe(err)) { free(args); snprintf(why, nwhy, "cannot create a pipe: %s", strerror(errno)); return 0; }
+    if ((pid = fork()) < 0) { free(args); close(err[0]); close(err[1]); snprintf(why, nwhy, "cannot fork: %s", strerror(errno)); return 0; }
+    if (!pid) {
+        dup2(err[1], 3);
+        execve(self, args, environ);
+        write_all(3, "cannot run the tool", 19);
+        _exit(126);
+    }
+    free(args);
+    close(err[1]);
+    gettimeofday(&start, NULL);
+    while ((r = waitpid(pid, &status, WNOHANG)) != pid) {
+        if (r < 0 && errno != EINTR) { close(err[0]); snprintf(why, nwhy, "cannot wait for its child: %s", strerror(errno)); return 0; }
+        gettimeofday(&now, NULL);
+        if ((now.tv_sec - start.tv_sec) * 1000000L + (now.tv_usec - start.tv_usec) >= LOAD_TIMEOUT * 1000000L) {
+            kill(pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) ;
+            timed_out = 1;
+            break;
+        }
+        usleep(10000);
+    }
+    fcntl(err[0], F_SETFL, O_NONBLOCK);
+    got = read(err[0], message, sizeof message - 1);
+    message[got > 0 ? got : 0] = 0;
+    close(err[0]);
+    if (timed_out) snprintf(why, nwhy, "no answer within %d seconds", LOAD_TIMEOUT);
+    else if (WIFEXITED(status) && WEXITSTATUS(status) == 0 && !strcmp(message, "loaded")) return 1;
+    else if (WIFEXITED(status) && WEXITSTATUS(status) == 1 && *message) snprintf(why, nwhy, "dlopen failed: %s", message);
+    else if (WIFEXITED(status) && WEXITSTATUS(status) == 126) snprintf(why, nwhy, "%s %s", message, self);
+    else if (WIFEXITED(status) && WEXITSTATUS(status) > 64) snprintf(why, nwhy, "signal %d", WEXITSTATUS(status) - 64);
+    else if (WIFEXITED(status)) snprintf(why, nwhy, "exit %d", WEXITSTATUS(status));
+    else snprintf(why, nwhy, "signal %d", WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+    return 0;
+}
+
 /* Every class of a required or fixture image that answers +class is probed; each one +initialize
  * changes is then initialized in this process, before anything is listed, and recorded.
  * platform: this runs as soon as those images load, before any code-signing check: a child forked
@@ -538,12 +619,22 @@ static char *temporary(const char *dest, int *fd) {
 
 int main(int argc, char **argv) {
     const char *os = NULL, *build = NULL, *arch = NULL, *runtime_out = NULL, *cluster_out = NULL;
-    char *require[MAX_ARGS], *allow[MAX_ARGS], *roots[MAX_ARGS], *behave[MAX_ARGS], *probe[MAX_ARGS], *absent[MAX_ARGS][3], *ident[MAX_ARGS][2];
+    /* No option repeats more often than there are arguments. */
+    char **require = calloc((size_t)argc, sizeof *require), **allow = calloc((size_t)argc, sizeof *allow),
+         **roots = calloc((size_t)argc, sizeof *roots), **behave = calloc((size_t)argc, sizeof *behave),
+         **probe = calloc((size_t)argc, sizeof *probe);
+    char *(*absent)[3] = calloc((size_t)argc, sizeof *absent), *(*ident)[2] = calloc((size_t)argc, sizeof *ident);
     size_t nrequire = 0, nallow = 0, nroots = 0, nbehave = 0, nprobe = 0, nabsent = 0, nident = 0, i, j;
-    int require_signed = 0, diagnostic = 0, a;
+    int require_signed = 0, diagnostic = 0, unloadable = 0, a;
     const char *host_arch;
     char **e;
     struct stat st;
+    char **accepted = calloc((size_t)argc, sizeof *accepted), self[PATH_MAX], exe[PATH_MAX];
+    uint32_t nexe = sizeof exe;
+    size_t naccepted = 0;
+    if (argc >= 3 && !strcmp(argv[1], "--preflight-child")) return preflight_child(argc - 2, argv + 2);
+    if (!require || !allow || !roots || !behave || !probe || !absent || !ident || !accepted) oom();
+    if (_NSGetExecutablePath(exe, &nexe) || !realpath(exe, self)) { fprintf(stderr, "objc-runtime-inventory: cannot find itself\n"); return 4; }
     @autoreleasepool {
     for (a = 1; a < argc; a++) {
         const char *o = argv[a];
@@ -556,16 +647,16 @@ int main(int argc, char **argv) {
         else if (!strcmp(o, "--arch") && !arch) arch = argv[++a];
         else if (!strcmp(o, "--runtime-output") && !runtime_out) runtime_out = argv[++a];
         else if (!strcmp(o, "--cluster-output") && !cluster_out) cluster_out = argv[++a];
-        else if (!strcmp(o, "--require") && nrequire < MAX_ARGS) require[nrequire++] = argv[++a];
-        else if (!strcmp(o, "--allow-image") && nallow < MAX_ARGS) allow[nallow++] = argv[++a];
-        else if (!strcmp(o, "--root-selector") && nroots < MAX_ARGS) roots[nroots++] = argv[++a];
-        else if (!strcmp(o, "--behavior-class") && nbehave < MAX_ARGS) behave[nbehave++] = argv[++a];
-        else if (!strcmp(o, "--behavior-selector") && nprobe < MAX_ARGS) probe[nprobe++] = argv[++a];
-        else if (!strcmp(o, "--absent") && left >= 3 && nabsent < MAX_ARGS) {
+        else if (!strcmp(o, "--require")) require[nrequire++] = argv[++a];
+        else if (!strcmp(o, "--allow-image")) allow[nallow++] = argv[++a];
+        else if (!strcmp(o, "--root-selector")) roots[nroots++] = argv[++a];
+        else if (!strcmp(o, "--behavior-class")) behave[nbehave++] = argv[++a];
+        else if (!strcmp(o, "--behavior-selector")) probe[nprobe++] = argv[++a];
+        else if (!strcmp(o, "--absent") && left >= 3) {
             absent[nabsent][0] = argv[++a]; absent[nabsent][1] = argv[++a]; absent[nabsent][2] = argv[++a];
             if (strcmp(absent[nabsent][1], "+") && strcmp(absent[nabsent][1], "-")) die_usage("--absent kind must be + or -");
             nabsent++;
-        } else if (!strcmp(o, "--identity") && left >= 2 && nident < MAX_ARGS) {
+        } else if (!strcmp(o, "--identity") && left >= 2) {
             ident[nident][0] = argv[++a]; ident[nident][1] = argv[++a]; nident++;
         } else if (!strcmp(o, "--override") && left >= 5 && noverrides < sizeof overrides / sizeof *overrides) {
             struct override_ *ov = &overrides[noverrides++];
@@ -634,10 +725,18 @@ int main(int argc, char **argv) {
         row("check", "dyld-environment", "-", "-", dyld ? "present" : framework ? "framework-override" : "none", "-", "-");
     }
     for (i = 0; i < nrequire; i++) if (!system_path(require[i])) refuse("required image %s is not a system path", require[i]);
-    for (i = 0; i < nrequire; i++)
-        if (system_path(require[i]) && !dlopen(require[i], RTLD_NOW | RTLD_GLOBAL)) refuse("required image failed to load: %s", dlerror());
-    for (i = 0; i < nallow; i++)
-        if (!dlopen(allow[i], RTLD_NOW | RTLD_GLOBAL)) refuse("fixture image failed to load: %s", dlerror());
+    for (i = 0; i < nrequire + nallow; i++) {
+        const char *path = i < nrequire ? require[i] : allow[i - nrequire], *kind = i < nrequire ? "required" : "fixture";
+        char why[640];
+        if (!preflight(self, accepted, naccepted, path, why, sizeof why)) { refuse("%s image %s failed to load in its preflight: %s", kind, path, why); unloadable++; }
+        else if (i < nrequire && !system_path(path)) continue;
+        else if (!dlopen(path, RTLD_NOW | RTLD_GLOBAL)) refuse("%s image failed to load: %s", kind, dlerror());
+        else accepted[naccepted++] = (char *)path;
+    }
+    if (unloadable) {
+        for (i = 0; i < refusals.n; i++) fprintf(stderr, "objc-runtime-inventory: refused: %s\n", refusals.v[i]);
+        return 4;
+    }
     initialize_changed(require, nrequire, allow, nallow);
 
     /* Images. */

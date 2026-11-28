@@ -353,7 +353,60 @@ capture --diagnostic --allow-image "$T/activation.dylib"
 capture --allow-image "$T/activation.dylib"
 refused 'a loaded Recaulk activation root' 'the Recaulk activation root __recaulk_objc_activate is loaded'
 capture --require /System/Library/Frameworks/MavergreenNoSuch.framework/Versions/A/MavergreenNoSuch
-refused 'a failed required framework load' 'required image failed to load'
+refused 'a failed required framework load' 'required image /System/Library/Frameworks/MavergreenNoSuch.framework/Versions/A/MavergreenNoSuch failed to load in its preflight: dlopen failed: '
+# spec: tools/objc-runtime-inventory.m header -- each image is first loaded in a child, the tool run afresh: one whose initializer
+#       crashes, or does not return within 20 seconds, is named and never loaded by the capture, in every mode.
+loader() {  # $1 output, $2 the constructor's body
+  printf '#include <stdlib.h>\n#include <unistd.h>\n__attribute__((constructor)) static void mg_load(void) { %s }\n' "$2" >"$1.c"
+  env -i PATH=/usr/bin:/bin "$HOST_CC" -dynamiclib "$1.c" -o "$1" 2>"$T/err" || fail "fixture $1 did not build"
+}
+loader "$T/abort.dylib" 'abort();'
+loader "$T/hang.dylib" 'sleep(600);'
+for m in '' --diagnostic; do
+  capture $m --allow-image "$T/abort.dylib"
+  refused "an image whose initializer aborts ${m:-in production}" "fixture image $T/abort.dylib failed to load in its preflight: signal 6"
+done
+loader "$T/exit.dylib" 'exit(0);'
+capture --diagnostic --allow-image "$T/exit.dylib"
+refused 'an image whose initializer exits' "fixture image $T/exit.dylib failed to load in its preflight: exit 0"
+# spec: tools/objc-runtime-inventory.m header -- the preflight child is the tool run afresh, not a fork of the capture:
+#       forkonly.dylib aborts in a process that forked after forkmark.dylib loaded, as 10.9.5's AppleScriptKit crashes.
+printf '#include <pthread.h>\nint mg_forked;\nstatic void mg_child(void) { mg_forked = 1; }\n__attribute__((constructor)) static void mg_mark(void) { pthread_atfork(0, 0, mg_child); }\n' >"$T/forkmark.c"
+printf '#include <stdlib.h>\nextern int mg_forked;\n__attribute__((constructor)) static void mg_check(void) { if (mg_forked) abort(); }\n' >"$T/forkonly.c"
+env -i PATH=/usr/bin:/bin "$HOST_CC" -dynamiclib "$T/forkmark.c" -o "$T/forkmark.dylib" 2>"$T/err" &&
+  env -i PATH=/usr/bin:/bin "$HOST_CC" -dynamiclib "$T/forkonly.c" "$T/forkmark.dylib" -o "$T/forkonly.dylib" 2>"$T/err" || fail 'the fork fixtures did not build'
+capture --diagnostic --allow-image "$T/forkmark.dylib" --allow-image "$T/forkonly.dylib"
+[ "$rc" = 0 ] && awk -F '\t' '$1 == "image" && $2 == "forkonly.dylib" && $6 == "fixture"' "$T/rt.tsv" | grep . >/dev/null ||
+  fail "an image that loads in a process but not in a fork of one exits $rc"
+# spec: tools/objc-runtime-inventory.m header -- the child loads the images already loaded here, in order, before its
+#       candidate: seqonly.dylib, which does not link seqmark.dylib, aborts in a process where seqmark.dylib is loaded.
+printf 'int mg_seqmark = 1;\n' >"$T/seqmark.c"
+printf '#include <dlfcn.h>\n#include <stdlib.h>\n__attribute__((constructor)) static void mg_seq(void) { if (dlsym(RTLD_DEFAULT, "mg_seqmark")) abort(); }\n' >"$T/seqonly.c"
+for f in seqmark seqonly; do
+  env -i PATH=/usr/bin:/bin "$HOST_CC" -dynamiclib "$T/$f.c" -o "$T/$f.dylib" 2>"$T/err" || fail "fixture $f did not build"
+done
+capture --diagnostic --allow-image "$T/seqonly.dylib"
+[ "$rc" = 0 ] || fail "seqonly.dylib alone exits $rc"
+capture --diagnostic --allow-image "$T/seqmark.dylib" --allow-image "$T/seqonly.dylib"
+refused 'an image that cannot load after the images before it' "fixture image $T/seqonly.dylib failed to load in its preflight: signal 6"
+started=$(date +%s)
+capture --diagnostic --allow-image "$T/hang.dylib"
+took=$(($(date +%s) - started))
+refused 'an image whose initializer hangs' "fixture image $T/hang.dylib failed to load in its preflight: no answer within 20 seconds"
+[ "$took" -ge 20 ] && [ "$took" -le 35 ] || fail "the hanging image was given up on after ${took}s, not 20"
+# spec: tools/objc-runtime-inventory.m header -- the image options have no fixed count: seventy images each preflight and load.
+printf 'int mg_many(void) { return 1; }\n' >"$T/many.c"
+env -i PATH=/usr/bin:/bin "$HOST_CC" -c "$T/many.c" -o "$T/many.o" 2>"$T/err" || fail 'the many-image object did not build'
+MANY= n=0
+while [ "$n" -lt 70 ]; do
+  n=$((n + 1)); img="$T/many$n.dylib"
+  env -i PATH=/usr/bin:/bin "$HOST_CC" -dynamiclib "$T/many.o" -install_name "$img" -o "$img" 2>"$T/err" || fail "fixture $img did not build"
+  MANY="$MANY --allow-image $img"
+done
+capture --diagnostic $MANY
+[ "$rc" = 0 ] || fail "a capture of seventy images exits $rc"
+[ "$(awk -F '\t' '$1 == "image" && $2 ~ /^many[0-9]+\.dylib$/ && $6 == "fixture"' "$T/rt.tsv" | wc -l | tr -d ' ')" = 70 ] ||
+  fail 'a capture of seventy images does not record each one'
 capture --require "$T/roots.dylib"
 refused 'a required image outside the system' 'is not a system path'
 capture --absent MavergreenNoSuchClass - x
@@ -441,9 +494,18 @@ fi
 # spec: scripts/objc-reference-set.sh header -- capture --diagnostic runs the reviewed floor closure on
 #       any host, keeps whatever it refused as rows and records the wrapper's identities; build
 #       refuses the result.
-rc=0; sh "$REFSET" capture --recipe "$PLAIN" --diagnostic --output "$T/diag" >"$T/out" 2>"$T/err" || rc=$?
+# spec: scripts/objc-reference-set.sh header -- a floor-image that does not load fails the capture by name; with a
+#       floor-image-exclusion it is never passed to the tool.
+ABORT="$(CDPATH= cd -P -- "$T" && pwd -P)/abort.dylib"
+{ cat "$PLAIN"; printf 'floor-image %s\n' "$ABORT"; } >"$T/abort.recipe"
+rc=0; sh "$REFSET" capture --recipe "$T/abort.recipe" --diagnostic --output "$T/diag" >"$T/out" 2>"$T/err" || rc=$?
+[ "$rc" = 4 ] && [ ! -e "$T/diag" ] && grep -F "required image $ABORT failed to load in its preflight: signal 6" "$T/err" >/dev/null ||
+  fail "a capture whose floor-image aborts exits $rc"
+printf 'floor-image-exclusion %s an initializer that aborts\n' "$ABORT" >>"$T/abort.recipe"
+rc=0; sh "$REFSET" capture --recipe "$T/abort.recipe" --diagnostic --output "$T/diag" >"$T/out" 2>"$T/err" || rc=$?
 [ "$rc" = 0 ] && [ -f "$T/diag/floor-runtime.tsv" ] && [ -f "$T/diag/cluster-witnesses.json" ] ||
   fail "a diagnostic capture through the wrapper exits $rc"
+! grep -F abort.dylib "$T/diag/floor-runtime.tsv" "$T/err" >/dev/null || fail 'the capture was given an excluded floor-image'
 awk -F '\t' -v tool="$(shasum -a 256 "$ROOT/tools/objc-runtime-inventory.m" | cut -c1-64)" '
   $1 == "identity" && $2 == "tool-source-sha256" && $5 == tool {a = 1}
   $1 == "identity" && $2 == "tool-compiler" && $5 != "-" && $5 != "" {b = 1}
@@ -520,6 +582,17 @@ synthetic() {  # $1 dir
   printf '{\n  "schema": 1,\n  "argument": "fixture",\n  "probes": [\n    {"id": "fixture"}\n  ]\n}\n' >"$1/cluster-witnesses.json"
 }
 synthetic "$T/runtime"
+# spec: scripts/objc-reference-set.sh header -- build accepts an override only when it is recorded,
+#       Apple-signed, reasoned, and the only Security loaded.
+TAB=$(printf '\t')
+OVSHA=1111111111111111111111111111111111111111111111111111111111111111
+mkdir "$T/runtime-ov"; cp "$T/runtime/cluster-witnesses.json" "$T/runtime-ov/"
+{ echo '# objc-runtime 1'
+  { tail -n +2 "$T/runtime/floor-runtime.tsv" | sed "s/^check${TAB}dyld-environment${TAB}-${TAB}-${TAB}none/check${TAB}dyld-environment${TAB}-${TAB}-${TAB}framework-override/"
+    printf 'image\tSecurity\t-\t-\t00000000-0000-0000-0000-0000000000AA\toverride\tanchor-apple\n'
+    printf 'override\tSecurity\t-\t/System/Library/Frameworks/Security.framework/Versions/A/Security.original\t%s\tSecurity\tanchor-apple\n' "$OVSHA"
+    printf 'check\toverride-reason\t-\tSecurity\tsystem Security replaced by AquaTransport; original binary used\t-\t-\n'
+  } | LC_ALL=C sort -u; } >"$T/runtime-ov/floor-runtime.tsv"
 build() {  # PLAIN unless a --recipe is given
   case " $* " in *" --recipe "*) ;; *) set -- --recipe "$PLAIN" "$@" ;; esac
   rc=0; sh "$REFSET" build --clang-prefix "$PREFIX" "$@" >"$T/out" 2>"$T/err" || rc=$?
@@ -648,6 +721,56 @@ build --output "$T/u1" --recipe "$T/no-scope.recipe" --floor-sdk "$FS" --newer-s
 xbuild "$T/u1"
 [ "$rc" = 0 ] || fail "a units-mode build exits $rc"
 noted successful
+# spec: scripts/objc-reference-set.sh header -- build --runtime over a units-mode floor: every parsed floor unit's image
+#       (a framework's Versions/Current binary resolved on this host, a dylib's path) is a required image or has a
+#       floor-image-exclusion, a binary this host lacks is refused by unit, and so is a floor-image no parsed unit holds.
+{ cat "$T/units-base.recipe"; for s in floor newer; do printf 'header-exclusion %s %s/Bad.framework/Headers/broken.h %s\n' "$s" "$FW" "$EXCL"; done; } >"$T/units-rt.recipe"
+build --output "$T/u6" --recipe "$T/units-rt.recipe" --floor-sdk "$FS" --newer-sdk "$FS" --runtime "$T/runtime"
+[ "$rc" = 4 ] && [ ! -e "$T/u6" ] || fail "a units-mode build whose units have no images exits $rc"
+for u in A B Bad Shared; do
+  grep -Fx "objc-reference-set: the floor unit $FW/$u.framework has no binary on this host: /$FW/$u.framework/Versions/Current/$u" "$T/err" >/dev/null ||
+    fail "the floor unit $u without a binary is not named"
+done
+grep -Fx 'objc-reference-set: the floor unit usr/lib/libfx.dylib has no binary on this host: /usr/lib/libfx.dylib' "$T/err" >/dev/null ||
+  fail 'the dylib unit without a binary is not named'
+grep -Fx 'objc-reference-set: the floor-image /usr/lib/libobjc.A.dylib belongs to no parsed floor unit' "$T/err" >/dev/null ||
+  fail 'a floor-image outside every unit is not named'
+! grep -F "$FW/Ex.framework" "$T/err" >/dev/null || fail 'an excluded unit was held to an image'
+# platform: the units' images are the floor host's own binaries, resolved there.
+if [ "$(sw_vers -productVersion)" = 10.9.5 ]; then
+  RS="$T/rs-sdk"
+  for f in CoreFoundation Foundation AppKit Carbon CoreData QuartzCore QuartzCore.framework/Frameworks/CoreImage CFNetwork Cocoa MavergreenHeadersOnly Security; do
+    n=${f##*/}; mkdir -p "$RS/$FW/$f.framework/Headers"; printf 'typedef int Rs%s;\n' "$n" >"$RS/$FW/$f.framework/Headers/$n.h"
+  done
+  mkdir -p "$RS/usr/include"; printf 'typedef int RsObjc;\n' >"$RS/usr/include/rsobjc.h"
+  HO=/$FW/MavergreenHeadersOnly.framework/Versions/Current/MavergreenHeadersOnly
+  rsbuild() {  # $1 output, then recipe lines
+    rsout=$1; shift
+    { grep -Ev '^(floor|newer)-header ' "$PLAIN"
+      printf 'usr-include-unit %s usr/include/rsobjc.h usr/lib/libobjc.A.dylib\n' floor newer
+      printf 'floor-image %s\nfloor-image-exclusion %s headers only, no binary\n' "$HO" "$HO"
+      for l in "$@"; do printf '%s\n' "$l"; done; } >"$T/rs.recipe"
+    build --output "$rsout" --recipe "$T/rs.recipe" --floor-sdk "$RS" --newer-sdk "$RS" --runtime "${RSRUNTIME:-$T/runtime-ov}"
+  }
+  OVLINE=$(grep '^floor-framework-override ' "$RECIPE")
+  # spec: scripts/objc-reference-set.sh header -- a recorded framework override stands in for the image of the unit it overrides.
+  rsbuild "$T/rs1" "unit-exclusion floor $FW/Cocoa.framework a fixture unit with no floor-image" "$OVLINE"
+  [ "$rc" = 0 ] || fail "a units-mode build whose units each have an image exits $rc"
+  grep -Fx "      {\"path\": \"$HO\", \"reason\": \"headers only, no binary\"}" "$T/rs1/manifest.json" >/dev/null ||
+    fail 'the units-mode manifest does not record its image exclusion'
+  RSRUNTIME="$T/runtime"; rsbuild "$T/rs4" "unit-exclusion floor $FW/Cocoa.framework x"; RSRUNTIME=
+  [ "$rc" = 4 ] && [ ! -e "$T/rs4" ] &&
+    grep -Fx "objc-reference-set: the floor unit $FW/Security.framework has no required image or floor-image-exclusion: /$FW/Security.framework/Versions/A/Security" "$T/err" >/dev/null ||
+    fail "a Security unit without an override or image was not refused by name ($rc)"
+  rsbuild "$T/rs2" "$OVLINE"
+  [ "$rc" = 4 ] && [ ! -e "$T/rs2" ] &&
+    grep -Fx "objc-reference-set: the floor unit $FW/Cocoa.framework has no required image or floor-image-exclusion: /$FW/Cocoa.framework/Versions/A/Cocoa" "$T/err" >/dev/null ||
+    fail "a parsed floor unit without an image was not refused by name ($rc)"
+  rsbuild "$T/rs3" "unit-exclusion floor $FW/Cocoa.framework x" "unit-exclusion floor $FW/CFNetwork.framework x" "$OVLINE"
+  [ "$rc" = 4 ] && [ ! -e "$T/rs3" ] &&
+    grep -Fx "objc-reference-set: the floor-image /$FW/CFNetwork.framework/Versions/A/CFNetwork belongs to no parsed floor unit" "$T/err" >/dev/null ||
+    fail "a required image of no parsed unit was not refused by name ($rc)"
+fi
 sh "$REFSET" verify "$T/u1" >"$T/out" 2>"$T/err" || fail 'a units-mode build does not verify'
 # spec: scripts/objc-reference-set.sh header -- coverage.tsv: SIDE, UNIT, HEADER, STATUS, REASON for every header a
 #       parse reached, every header-exclusion and every unit-exclusion, sorted under its schema line.
@@ -692,7 +815,6 @@ grep -F "$(printf 'class\tA\tArmOnly\t')" "$T/u1/newer-sdk.tsv" >/dev/null || fa
 ! grep -F 'ArmOnly' "$T/u1/floor-sdk.tsv" >/dev/null || fail 'the floor side was not parsed for x86_64'
 [ "$(sed -n 's/^    "parsed_target": "\(.*\)",$/\1/p' "$T/u1/manifest.json" | tr '\n' ' ')" = 'x86_64-apple-macos10.9 arm64-apple-macos11.0 ' ] ||
   fail "the manifest's parsed targets are $(grep parsed_target "$T/u1/manifest.json" | tr '\n' ' ')"
-TAB=$(printf '\t')
 # spec: scripts/objc-reference-set.sh header -- verify holds coverage.tsv to its row shape (a reached row's REASON is -)
 #       and to each side's counts in the manifest.
 covtamper() {  # $1 sed over coverage.tsv, $2 the floor headers_reached to record (the build's by default)
@@ -862,11 +984,35 @@ badrecipe 'a command in a value' 's/^floor-os .*/floor-os 10.9.5; rm -rf x/' 'fl
 badrecipe 'a relative image' 's|^floor-image /usr/lib/|floor-image usr/lib/|' 'floor-image usr/lib/libobjc.A.dylib'
 badrecipe 'an escaping header' 's|^name .*|name x\
 floor-header ../etc/passwd|' 'floor-header ../etc/passwd'
+badrecipe 'an exclusion of no floor-image' 's|^name .*|&\
+floor-image-exclusion /usr/lib/libz.1.dylib not in the closure|' 'floor-image-exclusion /usr/lib/libz.1.dylib names no floor-image'
+badrecipe 'an escaping exclusion' 's|^name .*|&\
+floor-image-exclusion /usr/lib/../x r|' 'unexpected path /usr/lib/../x'
+badrecipe 'a repeated exclusion' 's|^floor-image /usr/lib/libobjc.A.dylib$|&\
+floor-image-exclusion /usr/lib/libobjc.A.dylib one\
+floor-image-exclusion /usr/lib/libobjc.A.dylib two|' 'repeated floor-image-exclusion /usr/lib/libobjc.A.dylib'
 # spec: scripts/objc-reference-set.sh header -- build holds a capture to the recipe's floor identity, not to a constant.
 recipe "$T/other.recipe" 's/^floor-build .*/floor-build 13F34/'
 build --output "$T/refb" --runtime "$T/runtime" --recipe "$T/other.recipe"
 [ "$rc" = 4 ] && [ ! -e "$T/refb" ] && grep -F 'floor is 10.9.5 13F34 x86_64' "$T/err" >/dev/null ||
   fail "build accepted a 13F1911 capture for a 13F34 recipe ($rc)"
+# spec: scripts/objc-reference-set.sh header -- a floor-image-exclusion keeps its image from the capture and goes into
+#       the manifest with its reason; a header-list manifest without one lists none.
+NOSUCH=/System/Library/Frameworks/MavergreenNoSuch.framework/Versions/A/MavergreenNoSuch
+recipe "$T/excl.recipe" "s|^floor-image /usr/lib/libobjc.A.dylib\$|&\\
+floor-image $NOSUCH\\
+floor-image-exclusion $NOSUCH headers only, no binary|"
+build --output "$T/refx" --runtime "$T/runtime" --recipe "$T/excl.recipe"
+[ "$rc" = 0 ] || fail "a build with a floor-image-exclusion exits $rc"
+grep -Fx "      {\"path\": \"$NOSUCH\", \"reason\": \"headers only, no binary\"}" "$T/refx/manifest.json" >/dev/null ||
+  fail 'the manifest does not record the image exclusion'
+! grep -F image_exclusions "$T/ref/manifest.json" >/dev/null || fail 'a header-list manifest without exclusions lists image_exclusions'
+APPKIT=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+recipe "$T/exapp.recipe" "s|^floor-image $APPKIT\$|&\\
+floor-image-exclusion $APPKIT fixture|"
+build --output "$T/refb" --runtime "$T/runtime" --recipe "$T/exapp.recipe"
+[ "$rc" = 4 ] && [ ! -e "$T/refb" ] && grep -F "the capture required the excluded image $APPKIT" "$T/err" >/dev/null ||
+  fail "build accepted a capture that required an excluded image ($rc)"
 # spec: tools/objc-sdk-inventory.c header -- the signature companions are schema 2 (parameter GPRs and
 #       variadic); the floor side alone carries the C prototype catalog, schema 1.
 for s in floor newer; do
@@ -1010,6 +1156,9 @@ mutant 'another build' 'capture identity 10.9.5 13F34' "s/13F1911/13F34/"
 mutant 'another arch' 'capture identity 10.9.5 13F1911 arm64' "s/^identity${TAB}arch${TAB}-${TAB}-${TAB}x86_64/identity${TAB}arch${TAB}-${TAB}-${TAB}arm64/"
 mutant 'a stale tool' 'another tool source (00)' "s/^identity${TAB}tool-source-sha256${TAB}-${TAB}-${TAB}[0-9a-f]*/identity${TAB}tool-source-sha256${TAB}-${TAB}-${TAB}00/"
 mutant 'a missing required image' 'AppKit.framework/Versions/C/AppKit not loaded' "/^image${TAB}AppKit${TAB}/d"
+mutant 'an image the recipe does not require' 'the capture required /usr/lib/libz.1.dylib, which is not a floor-image' \
+  "s/^check${TAB}recaulk${TAB}/image${TAB}libz.1.dylib${TAB}-${TAB}\/usr\/lib\/libz.1.dylib${TAB}00000000-0000-0000-0000-000000000099${TAB}required${TAB}anchor-apple\\
+check${TAB}recaulk${TAB}/"
 mutant 'a missing root selector' 'root selector respondsToSelector: not captured' "/root-selector${TAB}-${TAB}respondsToSelector:/d"
 mutant 'an extra root selector' 'a different root selector list' "s/^check${TAB}recaulk${TAB}/check${TAB}root-selector${TAB}-${TAB}zzz${TAB}reviewed${TAB}-${TAB}-\\
 check${TAB}recaulk${TAB}/"
@@ -1071,16 +1220,6 @@ if [ "$(sw_vers -productVersion)" = 10.9.5 ] && [ "$(sw_vers -buildVersion)" = 1
   grep -F "{\"framework\": \"Security\", \"source\": \"$SECSRC\", \"sha256\": \"$(shasum -a 256 "$SECSRC" | cut -c1-64)\", \"signature\": \"anchor-apple\", \"reason\": \"fixture reason; test\"}" "$T/refov/manifest.json" >/dev/null ||
     fail 'the manifest does not record the override'
 fi
-# spec: scripts/objc-reference-set.sh header -- build accepts an override only when it is recorded,
-#       Apple-signed, reasoned, and the only Security loaded.
-OVSHA=1111111111111111111111111111111111111111111111111111111111111111
-mkdir "$T/runtime-ov"; cp "$T/runtime/cluster-witnesses.json" "$T/runtime-ov/"
-{ echo '# objc-runtime 1'
-  { tail -n +2 "$T/runtime/floor-runtime.tsv" | sed "s/^check${TAB}dyld-environment${TAB}-${TAB}-${TAB}none/check${TAB}dyld-environment${TAB}-${TAB}-${TAB}framework-override/"
-    printf 'image\tSecurity\t-\t-\t00000000-0000-0000-0000-0000000000AA\toverride\tanchor-apple\n'
-    printf 'override\tSecurity\t-\t/System/Library/Frameworks/Security.framework/Versions/A/Security.original\t%s\tSecurity\tanchor-apple\n' "$OVSHA"
-    printf 'check\toverride-reason\t-\tSecurity\tsystem Security replaced by AquaTransport; original binary used\t-\t-\n'
-  } | LC_ALL=C sort -u; } >"$T/runtime-ov/floor-runtime.tsv"
 build --output "$T/refov2" --runtime "$T/runtime-ov" --recipe "$RECIPE" $FIXTURES
 [ "$rc" = 0 ] || fail "build refused a recorded override ($rc)"
 # spec: scripts/objc-reference-set.sh header -- a capture's framework overrides are exactly the recipe's.

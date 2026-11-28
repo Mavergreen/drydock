@@ -21,6 +21,8 @@
 #          KEY VALUE per line (a single space between them, the value to the end of the line), a key
 #          repeated for a list, a line starting with # a comment. The keys: name; floor-os, floor-build
 #          and floor-arch, the floor host's identity; floor-image, each image of the reviewed closure;
+#          floor-image-exclusion PATH REASON, a floor-image the capture does not load (REASON the rest of the
+#          line), which must name a floor-image line;
 #          floor-sdk-arch and newer-sdk-arch, the arch whose pinned SDK each side parses; floor-header and
 #          newer-header, each header of the side's one translation unit, relative to its SDK (or absolute,
 #          for fixtures);
@@ -42,7 +44,10 @@
 #          (a tab among them) in a value, or a value outside its key's form (a path outside it named) is
 #          refused whole.
 #          capture runs tools/objc-runtime-inventory.m on the recipe's floor host with its image
-#          closure, root selectors, behavior classes and selectors and absent target, and writes
+#          closure (each floor-image but the excluded, which the tool first loads in a fresh run of itself,
+#          after the images it already loaded, and refuses by name if that child crashes, fails or hangs),
+#          root selectors, behavior classes and
+#          selectors and absent target, and writes
 #          NEW_DIR/{floor-runtime.tsv,cluster-witnesses.json}. It refuses a DYLD_* environment before
 #          building anything; the tool refuses everything else it documents. --diagnostic keeps an
 #          unclean host's capture for inspection; build never accepts one.
@@ -65,7 +70,15 @@
 #          and whose R1 witness exceptions are exactly its root-exception for every root selector and kind,
 #          but for the selectors and kinds of a root-subset, each held exactly to its own recorded set
 #          (the manifest records them as root_exceptions and root_subset_exceptions), and whose framework
-#          overrides (NAME=SOURCE) are exactly the recipe's floor-framework-override list.
+#          overrides (NAME=SOURCE) are exactly the recipe's floor-framework-override list, and whose required
+#          images are exactly the recipe's floor-images but the excluded. When the floor side parses units,
+#          each parsed floor unit's image must be a floor-image: a framework unit's is its binary
+#          /UNIT/Versions/Current/NAME (NAME the bundle name without .framework) resolved on this host, a
+#          dylib unit's /DYLIB. One this host lacks (a headers-only framework) needs a floor-image-exclusion,
+#          as does one the capture cannot load; each unit without either, and each floor-image no parsed unit
+#          has, is refused by name. A floor-framework-override NAME stands in for the image of the unit
+#          System/Library/Frameworks/NAME.framework. The manifest's runtime block lists image_exclusions, {path, reason}
+#          sorted by path, when the floor side parses units or the recipe has one.
 #          The manifest names the recipe as recipe {name, sha256}, and each SDK side with a header list
 #          lists as reached_headers every header below its SDK the parse entered (the producer reports
 #          them), resolved and SDK-relative, sorted: what the facts can speak for.
@@ -203,6 +216,7 @@ recipe_check() {
       form["floor-build"] = "[A-Za-z0-9]+"
       form["floor-arch"] = form["floor-sdk-arch"] = form["newer-sdk-arch"] = "[a-z0-9_]+"
       form["floor-image"] = "/" path
+      form["floor-image-exclusion"] = "/[^ ]+ [ -~]+"
       form["floor-header"] = form["newer-header"] = "/?" path
       form["initialize-change"] = form["root-exception"] = form["behavior-class"] = id
       form["root-selector"] = form["behavior-selector"] = sel
@@ -229,6 +243,11 @@ recipe_check() {
       seen[k]++
       if (!(k in single) && (k SUBSEP v) in lines) { bad("repeated " $0); next }
       lines[k SUBSEP v] = 1
+      if (k == "floor-image-exclusion") {
+        if ($2 !~ ("^/" path "$") || ("/" $2 "/") ~ /\/\.\.?\//) bad("unexpected path " $2 ": " $0)
+        if ($2 in excluded) bad("repeated floor-image-exclusion " $2 ": " $0)
+        excluded[$2] = 1
+      }
       if (k in last) {
         for (i = 3; i <= NF && i <= last[k]; i++)
           if ($i !~ ("^" path "$") || ("/" $i "/") ~ /\/\.\.?\//) bad("unexpected path " $i ": " $0)
@@ -240,6 +259,7 @@ recipe_check() {
       for (k in single) if (seen[k] > 1) bad("repeated " k)
       for (k in single) if (!seen[k] && !(k in optional)) bad("missing " k)
       for (k in listed) if (!seen[k]) bad("missing " k)
+      for (x in excluded) if (!(("floor-image" SUBSEP x) in lines)) bad("floor-image-exclusion " x " names no floor-image")
       exit failed
     }' "$RECIPE" || fail "refusing recipe $RECIPE"
 }
@@ -258,6 +278,10 @@ recipe_load() {
   FLOOR_BUILD=$(recipe_get floor-build)
   FLOOR_ARCH=$(recipe_get floor-arch)
   FLOOR_IMAGES=$(recipe_list floor-image)
+  IMAGE_EXCLUSIONS=$(recipe_list floor-image-exclusion)
+  EXCLUDED_IMAGES=$(printf '%s\n' "$IMAGE_EXCLUSIONS" | cut -d' ' -f1)
+  REQUIRED_IMAGES=$(printf '%s\n' "$FLOOR_IMAGES" | awk -v x="$(printf '%s\n' "$EXCLUDED_IMAGES" | tr '\n' ' ')" '
+    BEGIN { n = split(x, e, " "); for (i = 1; i <= n; i++) ex[e[i]] = 1 } $0 != "" && !($0 in ex)')
   FLOOR_SDK_ARCH=$(recipe_get floor-sdk-arch)
   NEWER_SDK_ARCH=$(recipe_get newer-sdk-arch)
   INITIALIZE_CHANGES=$(recipe_words initialize-change)
@@ -344,7 +368,7 @@ EOF_RECIPE_OVERRIDES
     --identity tool-source-sha256 "$(sha "$TOOL_SRC")" \
     --identity tool-compiler "$compiler" \
     --identity host-sdk-sha256 "$(shipyard_sdk_pin "$FLOOR_ARCH" | cut -d' ' -f2)"
-  for i in $FLOOR_IMAGES; do set -- "$@" --require "$i"; done
+  for i in $REQUIRED_IMAGES; do set -- "$@" --require "$i"; done
   for s in $ROOT_SELECTORS; do set -- "$@" --root-selector "$s"; done
   for c in $BEHAVIOR_CLASSES; do set -- "$@" --behavior-class "$c"; done
   for s in $BEHAVIOR_SELECTORS; do set -- "$@" --behavior-selector "$s"; done
@@ -422,9 +446,10 @@ check_runtime() {  # $1 capture dir
   LC_ALL=C sort -u "$body" | cmp -s - "$body" || { rm -f "$body"; fail "$rt: rows are not sorted and unique"; }
   rm -f "$body"
   head -c 64 "$cw" | grep -q '^{' && grep -q '^  "schema": 1,$' "$cw" || fail "$cw: not a schema-1 cluster witness"
-  want_images=$(printf '%s\n' "$FLOOR_IMAGES" | tr '\n' ' ')
+  want_images=$(printf '%s\n' "$REQUIRED_IMAGES" | tr '\n' ' ')
   awk -F '\t' -v os="$FLOOR_OS" -v build="$FLOOR_BUILD" -v arch="$FLOOR_ARCH" -v tool="$(sha "$TOOL_SRC")" \
-      -v roots="$ROOT_SELECTORS" -v behave="$BEHAVIOR_CLASSES" -v probes="$BEHAVIOR_SELECTORS" -v absent="$ABSENT_TARGETS" -v images="$want_images" '
+      -v roots="$ROOT_SELECTORS" -v behave="$BEHAVIOR_CLASSES" -v probes="$BEHAVIOR_SELECTORS" -v absent="$ABSENT_TARGETS" -v images="$want_images" \
+      -v excluded="$(printf '%s\n' "$EXCLUDED_IMAGES" | tr '\n' ' ')" '
     function bad(m) { print m > "/dev/stderr"; failed = 1 }
     NR == 1 { next }
     $1 == "identity" { id[$2] = $5 }
@@ -464,7 +489,9 @@ check_runtime() {  # $1 capture dir
       n = split(behave, b, " "); k = split(probes, p, " ")
       for (i = 1; i <= n; i++) for (j = 1; j <= k; j++) if (!gotbehave[b[i] " " p[j]]) bad("behavior of " b[i] " not captured for " p[j])
       if (gotabsent[absent] != "absent") bad("absent target not checked absent: " absent)
-      n = split(images, m, " "); for (i = 1; i <= n; i++) if (!req[m[i]]) bad("required image " m[i] " not loaded")
+      n = split(images, m, " "); for (i = 1; i <= n; i++) { want[m[i]] = 1; if (!req[m[i]]) bad("required image " m[i] " not loaded") }
+      n = split(excluded, m, " "); for (i = 1; i <= n; i++) ex[m[i]] = 1
+      for (q in req) if (!(q in want)) bad((q in ex) ? "the capture required the excluded image " q : "the capture required " q ", which is not a floor-image")
       if (!witnesses) bad("capture has no root witness")
       exit failed
     }' "$rt" || fail "refusing runtime capture $1"
@@ -662,6 +689,47 @@ sdk_coverage() {
   fi
 }
 
+# spec: scripts/objc-reference-set.sh header -- a unit's image: a framework's Versions/Current binary resolved on this
+#       host, a dylib's own path; returns 1, printing the unresolved path, when this host has no such binary.
+unit_image() {  # $1 unit  $2 kind
+  if [ "$2" = framework ]; then
+    ui_n=${1##*/}; ui_p="/$1/Versions/Current/${ui_n%.framework}"
+    if ui_r=$(physical "$ui_p") && [ -f "$ui_r" ]; then printf '%s\n' "$ui_r"; return 0; fi
+  else
+    ui_p="/$1"
+    [ ! -f "$ui_p" ] || { printf '%s\n' "$ui_p"; return 0; }
+  fi
+  printf '%s\n' "$ui_p"; return 1
+}
+
+# spec: scripts/objc-reference-set.sh header -- build --runtime over a units-mode floor: every parsed unit's image is a
+#       required image or excluded, a binary this host lacks needs an exclusion, and every floor-image is a parsed unit's.
+floor_images() {
+  fi_d="$work/floor.units.d"
+  : >"$fi_d/images"; : >"$fi_d/image-refusals"
+  while IFS="$TAB" read -r fi_u fi_kind fi_status fi_detail; do
+    [ "$fi_status" = parse ] || continue
+    fi_have=1; fi_img=$(unit_image "$fi_u" "$fi_kind") || fi_have=
+    printf '%s\n' "$fi_img" >>"$fi_d/images"
+    ! printf '%s\n' "$EXCLUDED_IMAGES" | grep -Fx -- "$fi_img" >/dev/null || continue
+    case "$fi_kind $fi_u" in "framework System/Library/Frameworks/"*.framework)
+      fi_n=${fi_u#System/Library/Frameworks/}
+      ! recipe_list floor-framework-override | grep "^${fi_n%.framework}=" >/dev/null || continue ;;
+    esac
+    if [ -z "$fi_have" ]; then echo "objc-reference-set: the floor unit $fi_u has no binary on this host: $fi_img"
+    elif ! printf '%s\n' "$FLOOR_IMAGES" | grep -Fx -- "$fi_img" >/dev/null; then
+      echo "objc-reference-set: the floor unit $fi_u has no required image or floor-image-exclusion: $fi_img"
+    fi
+  done <"$fi_d/units" >>"$fi_d/image-refusals"
+  printf '%s\n' "$FLOOR_IMAGES" | while IFS= read -r fi_img; do
+    grep -Fx -- "$fi_img" "$fi_d/images" >/dev/null || echo "objc-reference-set: the floor-image $fi_img belongs to no parsed floor unit"
+  done >>"$fi_d/image-refusals"
+  if [ -s "$fi_d/image-refusals" ]; then
+    cat "$fi_d/image-refusals" >&2
+    fail 'refusing the runtime capture: its images do not account for every parsed floor unit'
+  fi
+}
+
 json_list() {  # lines on stdin -> "a", "b"
   first=1
   while IFS= read -r v; do
@@ -703,6 +771,7 @@ build() {
   trap 'rm -rf "$tmpl" "$work"' EXIT
   sdk_facts "$FLOOR_SDK_ARCH" floor "$work" "$tmpl/floor" "$floor_sdk"
   sdk_facts "$NEWER_SDK_ARCH" newer "$work" "$tmpl/newer" "$newer_sdk"
+  [ -z "$runtime" ] || [ ! -d "$work/floor.units.d" ] || floor_images
   if [ -f "$work/floor.coverage" ] || [ -f "$work/newer.coverage" ]; then
     { printf '# objc-coverage 1\n'; cat "$work"/*.coverage | LC_ALL=C sort; } >"$work/coverage.tsv"
   fi
@@ -803,6 +872,18 @@ build() {
         printf '\n'
       }
       printf '    ],\n'
+      if [ -d "$work/floor.units.d" ] || [ -n "$IMAGE_EXCLUSIONS" ]; then
+        if [ -z "$IMAGE_EXCLUSIONS" ]; then printf '    "image_exclusions": [],\n'
+        else
+          printf '%s\n' "$IMAGE_EXCLUSIONS" | LC_ALL=C sort >"$work/exclusions"
+          while IFS= read -r v; do plain "${v%% *}"; plain "${v#* }"; done <"$work/exclusions"
+          printf '    "image_exclusions": [\n'
+          awk '{ p = $0; sub(/ .*/, "", p); printf "%s      {\"path\": \"%s\", \"reason\": \"%s\"}", (NR > 1 ? ",\n" : ""), p, substr($0, length(p) + 2) }
+               END { printf "\n" }' "$work/exclusions"
+          printf '    ],\n'
+          rm -f "$work/exclusions"
+        fi
+      fi
       printf '    "loaded_images": %s,\n' "$(awk -F '\t' '$1 == "image"' "$rt" | wc -l | tr -d ' ')"
       printf '    "loaded_images_sha256": "%s",\n' "$(awk -F '\t' '$1 == "image"' "$rt" | shasum -a 256 | cut -c1-64)"
       printf '    "facts": "floor-runtime.tsv",\n    "cluster_witnesses": "cluster-witnesses.json"\n  },\n'
