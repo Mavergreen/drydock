@@ -1097,7 +1097,6 @@ drydock_add_test(NAME installed_layout_test
 # platform: host-agnostic -- groff on the committed pages; a skip, exit 77, where groff is absent.
 drydock_add_test(NAME manpage_lint_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/manpage_lint_test.sh" "${CMAKE_CURRENT_SOURCE_DIR}/man")
-set_tests_properties(manpage_lint_test PROPERTIES SKIP_RETURN_CODE 77)
 
 drydock_add_test(NAME release_workflow_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/release_workflow_test.sh")
