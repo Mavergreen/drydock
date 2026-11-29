@@ -292,6 +292,7 @@ typedef struct {
     ObjcOrigin origin;
     int allocated, exact;
     const char *provenance;     /* borrowed from bindings */
+    const char *bound;          /* ObjcSend.bound, borrowed from evidence */
     ObjcRecvFrom recv_from;     /* an open receiver's modelled origin (R3 checks positions against it) */
     size_t recv_send;
 } Closure;
@@ -304,6 +305,16 @@ static const ObjcEvidence *dispatch_at(const ObjcAnalysis *a, const char *slice,
             *index = i;
             return e;
         }
+    }
+    return NULL;
+}
+
+const char *objc_classref_bound(const ObjcAnalysis *a, const char *slice, const ObjcValue *v) {
+    size_t i;
+    if (v->form != OBJC_VAL_CLASSREF) return NULL;
+    for (i = 0; i < a->n_evidence; i++) {
+        const ObjcEvidence *e = &a->evidence[i];
+        if (e->kind == OBJC_EV_CLASSREF && e->address == v->ref && !strcmp(e->slice, slice)) return e->bound;
     }
     return NULL;
 }
@@ -387,7 +398,7 @@ static void result_of(ObjcAnalysis *a, Closure *c, size_t j, uint64_t site, Clos
         if (strcmp(p->kind, "+")) { snprintf(out->reason, sizeof out->reason, "allocation from a non-class receiver"); return; }
         snprintf(out->receiver, sizeof out->receiver, "%s", p->receiver);
         strcpy(out->kind, "-");
-        out->allocated = 1; out->exact = 1;
+        out->allocated = 1; out->exact = 1; out->bound = p->bound;
         snprintf(out->basis, sizeof out->basis, "allocated %s (0x%llx)", p->receiver, (unsigned long long)site);
         return;
     }
@@ -404,6 +415,7 @@ static void result_of(ObjcAnalysis *a, Closure *c, size_t j, uint64_t site, Clos
     if (!strcmp(rk, "class") || !strcmp(rk, "instancetype")) {
         snprintf(out->receiver, sizeof out->receiver, "%s", !strcmp(rk, "class") ? rc : p->receiver);
         strcpy(out->kind, "-");
+        if (strcmp(rk, "class")) out->bound = p->bound;   /* instancetype: an instance of the receiver's class object */
         snprintf(out->basis, sizeof out->basis, "result of %s[%s %s] (0x%llx) declared %s by %s", p->kind, p->receiver,
                  p->selector, (unsigned long long)site, !strcmp(rk, "class") ? rc : "instancetype", owner);
         return;
@@ -421,6 +433,7 @@ static void measured_receiver(ObjcAnalysis *a, Closure *c, const ObjcEvidence *e
         snprintf(out->receiver, sizeof out->receiver, "%s", v->text);
         strcpy(out->kind, "+");
         out->exact = 1;
+        out->bound = objc_classref_bound(a, e->slice, v);
         snprintf(out->basis, sizeof out->basis, "%s %s",
                  v->form == OBJC_VAL_CLASS_CACHE ? "class-cache" : v->form == OBJC_VAL_CLASSREF ? "classref" : "class-lookup",
                  v->text);
@@ -446,7 +459,7 @@ static void measured_receiver(ObjcAnalysis *a, Closure *c, const ObjcEvidence *e
                 return;
             }
             if (npath++ && (strcmp(first.receiver, r.receiver) || strcmp(first.kind, r.kind) || first.allocated != r.allocated ||
-                            first.exact != r.exact)) {
+                            first.exact != r.exact || (!first.bound) != (!r.bound) || (first.bound && strcmp(first.bound, r.bound)))) {
                 snprintf(out->reason, sizeof out->reason, "result of merged send 0x%llx: its paths give %s%s and %s%s",
                          (unsigned long long)v->ref, first.kind, first.receiver, r.kind, r.receiver);
                 return;
@@ -459,7 +472,7 @@ static void measured_receiver(ObjcAnalysis *a, Closure *c, const ObjcEvidence *e
         }
         memcpy(out->receiver, first.receiver, sizeof out->receiver);
         memcpy(out->kind, first.kind, sizeof out->kind);
-        out->allocated = first.allocated; out->exact = first.exact;
+        out->allocated = first.allocated; out->exact = first.exact; out->bound = first.bound;
         if (npath > 1) snprintf(out->basis, sizeof out->basis, "every incoming path of merged send 0x%llx: %s", (unsigned long long)v->ref, first.basis);
         else memcpy(out->basis, first.basis, sizeof out->basis);
         return;
@@ -485,7 +498,7 @@ static void close_one(ObjcAnalysis *a, Closure *c, size_t idx, int depth) {
     if (out->state == 1) { snprintf(out->reason, sizeof out->reason, "cyclic result chain"); out->state = 2; return; }
     out->state = 1;
     out->receiver[0] = out->kind[0] = out->basis[0] = out->reason[0] = 0;
-    out->origin = OBJC_ORIGIN_OPEN; out->allocated = out->exact = 0; out->provenance = NULL;
+    out->origin = OBJC_ORIGIN_OPEN; out->allocated = out->exact = 0; out->provenance = NULL; out->bound = NULL;
     out->recv_from = OBJC_RECV_OTHER; out->recv_send = 0;
     if (implied) out->selector = implied;
     else if ((e->sel.form == OBJC_VAL_SEL_CACHE || e->sel.form == OBJC_VAL_SELREF || e->sel.form == OBJC_VAL_SEL_LITERAL) && e->sel.text)
@@ -519,7 +532,7 @@ static void close_one(ObjcAnalysis *a, Closure *c, size_t idx, int depth) {
         memcpy(out->receiver, m.receiver, sizeof out->receiver);
         memcpy(out->kind, m.kind, sizeof out->kind);
         memcpy(out->basis, m.basis, sizeof out->basis);
-        out->origin = OBJC_ORIGIN_MEASURED; out->allocated = m.allocated; out->exact = m.exact;
+        out->origin = OBJC_ORIGIN_MEASURED; out->allocated = m.allocated; out->exact = m.exact; out->bound = m.bound;
     } else if (b && b->receiver) {
         snprintf(out->receiver, sizeof out->receiver, "%s", b->receiver);
         snprintf(out->kind, sizeof out->kind, "%s", b->method_kind);
@@ -556,6 +569,7 @@ int objc_close_sends(ObjcAnalysis *a) {
             s.receiver = c[i].receiver; s.method_kind = c[i].kind; s.basis = c[i].basis;
             s.origin = c[i].origin; s.allocated = c[i].allocated; s.exact = c[i].exact;
             s.provenance = (char *)c[i].provenance;
+            s.bound = (char *)c[i].bound;
         }
         if (objc_add_send(a, &s)) status = OBJC_CANNOT_MEASURE;
     }

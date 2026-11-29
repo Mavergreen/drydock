@@ -919,6 +919,113 @@ grep -F 'lacks coverage.tsv' "$T/report" >/dev/null || fail 'a reference set wit
 analyze "$T/root/bin/gate-Fixture" strict; exit_is 1 'gate: strict blocks the gated findings'
 grep -F "objc-compat: blocking: " "$T/err" | grep -F "unresolved: reaches $PRIV, which the API map does not cover" >/dev/null ||
   fail 'gate: strict names no gated finding'
+# spec: src/objc/report.h objc_floor_class_bound -- a class reference binds a library (two-level namespace), and dyld
+#       resolves it there or in what that library re-exports: a floor definition anywhere else is not the class it
+#       names. On a stock floor AddressBook defines a private CNContact, while the newer SDK puts CNContact in
+#       Contacts.framework (10.11), absent from the floor. Bound to Contacts, +new on it, or on an artifact class whose
+#       superclass reference binds Contacts, is not floor-supported. Bound to AddressBook, which exports it on the
+#       floor, and bound to Cocoa, which re-exports AppKit's NSWorkspace, it is credited. objc_getClass("CNContact")
+#       looks it up by name, and the runtime finds AddressBook's class: floor-supported through NSObject, as before.
+CONTACTS=/System/Library/Frameworks/Contacts.framework/Versions/A/Contacts
+printf '#import <Foundation/Foundation.h>\n@interface CNContact : NSObject\n@end\n@implementation CNContact\n@end\n' >"$T/cn.m"
+cat >"$T/bound.m" <<'EOF'
+#import <Foundation/Foundation.h>
+#import <objc/runtime.h>
+@interface CNContact : NSObject
+@end
+@interface ABAddressBook : NSObject
++ (id)sharedAddressBook;
+@end
+@interface NSWorkspace : NSObject
++ (id)sharedWorkspace;
+@end
+@interface MGContactSub : CNContact
+@end
+@implementation MGContactSub
+@end
+id bound_contact(void) { return [CNContact new]; }
+id bound_true(void) { return [ABAddressBook sharedAddressBook]; }
+id by_name(void) { return [(Class)objc_getClass("CNContact") new]; }
+id sub_of_bound(void) { return [MGContactSub new]; }
+int main(void) { return 0; }
+EOF
+printf '#import <Foundation/Foundation.h>\n@interface NSWorkspace : NSObject\n+ (id)sharedWorkspace;\n@end\nid umbrella(void) { return [NSWorkspace sharedWorkspace]; }\nint main(void) { return 0; }\n' >"$T/umbrella.m"
+fxcc -dynamiclib -install_name "$CONTACTS" "$T/cn.m" -framework Foundation -o "$T/stub/Contacts"
+# platform: the 10.9 SDK's AddressBook exports _OBJC_CLASS_$_CNContact too, so the linker binds the first library
+#           listed that has it; -no_implicit_dylibs keeps a symbol Cocoa re-exports bound to Cocoa.
+fxcc "$T/bound.m" -o "$T/root/bin/bound-contacts" -Wl,-weak_library,"$T/stub/Contacts" -Wl,-needed_framework,AddressBook -lobjc
+fxcc "$T/bound.m" -o "$T/root/bin/bound-ab" -Wl,-needed_framework,AddressBook -lobjc
+fxcc "$T/umbrella.m" -o "$T/root/bin/bound-cocoa" -Wl,-needed_framework,Cocoa -Wl,-no_implicit_dylibs -lobjc
+: "${DRYDOCK_MACHO_REWRITE:?names the built drydock-macho-rewrite (CTest sets it)}"
+binds() { "$DRYDOCK_MACHO_REWRITE" imports "$1" | awk -F '\t' -v s="$2" '$5 == s {print $4}' | sort -u; }
+[ "$(binds "$T/root/bin/bound-contacts" '_OBJC_CLASS_$_CNContact')" = "$CONTACTS" ] &&
+  [ "$(binds "$T/root/bin/bound-ab" '_OBJC_CLASS_$_CNContact')" = /System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook ] &&
+  [ "$(binds "$T/root/bin/bound-cocoa" '_OBJC_CLASS_$_NSWorkspace')" = /System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa ] ||
+  fail 'bound: a fixture does not bind the library it was linked for'
+awk -F '\t' '$1 == "class" && $2 == "CNContact" {print $6}' "$REF/floor-runtime.tsv" | grep -Fx AddressBook >/dev/null &&
+  grep -F "image-dep${TAB}Cocoa${TAB}-${TAB}/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit${TAB}reexport${TAB}" "$REF/floor-runtime.tsv" >/dev/null ||
+  fail 'bound: no positive control (AddressBook'"'"'s CNContact, Cocoa'"'"'s reexport of AppKit)'
+analyze "$T/root/bin/bound-contacts" inventory; exit_is 0 'bound: CNContact bound to Contacts'
+grep -F '"uncovered_units": []' "$T/report" >/dev/null || fail "bound: the Contacts fixture is gated: $(grep -o '"uncovered_units": [^]]*]' "$T/report")"
+want _bound_contact new unsupported "class CNContact is not on the floor: the newer SDK declares it introduced 10.11; the floor's CNContact is AddressBook's, which that reference does not reach"
+want _sub_of_bound new unresolved "MGContactSub's superclass chain leaves the artifact at CNContact, whose reference binds $CONTACTS"
+want _bound_true sharedAddressBook floor-supported 'floor runtime: +ABAddressBook sharedAddressBook in AddressBook'
+want _by_name new floor-supported 'floor runtime: +NSObject new in libobjc.A.dylib'
+analyze "$T/root/bin/bound-ab" inventory; exit_is 0 'bound: CNContact bound to AddressBook'
+want _bound_contact new floor-supported 'floor runtime: +NSObject new in libobjc.A.dylib'
+want _sub_of_bound new floor-supported 'inherited from floor +NSObject by application class MGContactSub'
+analyze "$T/root/bin/bound-cocoa" inventory; exit_is 0 'bound: NSWorkspace bound to Cocoa'
+want _umbrella sharedWorkspace floor-supported 'floor runtime: +NSWorkspace sharedWorkspace in AppKit'
+# spec: src/objc/reference.c objc_floor_class_bound -- a reference bound to a library that only loads the definition's
+#       image (AppKit loads CoreData, whose NSManagedObject it does not re-export as a library) may reach it through a
+#       per-symbol re-export the capture does not record: unresolved. The one such re-export the floor has
+#       (CoreFoundation's NSObject, from libobjc) is credited: _app_cases above binds NSObject to CoreFoundation.
+APPKIT=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+printf '#import <objc/NSObject.h>\n@interface NSManagedObject : NSObject\n@end\n@implementation NSManagedObject\n@end\n' >"$T/fakemo.m"
+fxcc -dynamiclib -install_name "$APPKIT" "$T/fakemo.m" -lobjc -o "$T/stub/AppKit"
+printf '#import <Foundation/Foundation.h>\n@interface NSManagedObject : NSObject\n@end\nid loadonly(void) { return [NSManagedObject new]; }\nint main(void) { return 0; }\n' >"$T/loadonly.m"
+fxcc "$T/loadonly.m" -o "$T/root/bin/bound-loadonly" -Wl,-needed_library,"$T/stub/AppKit" -framework Foundation -lobjc
+[ "$(binds "$T/root/bin/bound-loadonly" '_OBJC_CLASS_$_NSManagedObject')" = "$APPKIT" ] || fail 'bound-loadonly: NSManagedObject does not bind AppKit'
+[ "$(binds "$T/root/bin/app" '_OBJC_CLASS_$_NSObject')" = /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation ] ||
+  fail "bound: app's NSObject does not bind CoreFoundation: $(binds "$T/root/bin/app" '_OBJC_CLASS_$_NSObject')"
+analyze "$T/root/bin/bound-loadonly" inventory
+want _loadonly new unresolved "the reference to NSManagedObject binds $APPKIT, which loads CoreData, the floor's NSManagedObject, but does not re-export it as a library: whether it re-exports the class alone is not measured"
+# spec: src/objc/macho-reader.c bind_cb -- a bind stream's special ordinals keep their meaning: a -bundle_loader bundle's
+#       reference to a class its host exports binds the main executable, never a floor definition of that name
+#       (Foundation's private NSPlaceholderString here). A -flat_namespace reference finds only an exported symbol, which
+#       the capture does not record, so it names no floor class.
+printf '#import <Foundation/Foundation.h>\n@interface NSPlaceholderString : NSObject\n@end\n@implementation NSPlaceholderString\n@end\nint main(void) { return 0; }\n' >"$T/host.m"
+fxcc "$T/host.m" -framework Foundation -o "$T/host"
+printf '#import <Foundation/Foundation.h>\n@interface NSPlaceholderString : NSObject\n@end\nid hosted(void) { return [NSPlaceholderString new]; }\n' >"$T/plugin.m"
+fxcc -bundle "$T/plugin.m" -Wl,-bundle_loader,"$T/host" -Wl,-needed_framework,Foundation -o "$T/root/bin/bound-plugin"
+printf '#import <Foundation/Foundation.h>\nid flat(void) { return [NSString string]; }\nint main(void) { return flat() != nil; }\n' >"$T/flat.m"
+fxcc "$T/flat.m" -Wl,-flat_namespace -framework Foundation -o "$T/root/bin/bound-flat"
+special() { "$DRYDOCK_MACHO_REWRITE" imports "$1" | awk -F '\t' -v s="$2" '$5 == s {print $2}' | sort -u; }
+[ "$(special "$T/root/bin/bound-plugin" '_OBJC_CLASS_$_NSPlaceholderString')" = exe ] &&
+  [ "$(special "$T/root/bin/bound-flat" '_OBJC_CLASS_$_NSString')" = flat ] &&
+  awk -F '\t' '$1 == "class" && $2 == "NSPlaceholderString" {print $6}' "$REF/floor-runtime.tsv" | grep -Fx Foundation >/dev/null ||
+  fail 'bound: the special-ordinal fixtures do not bind the main executable and a flat lookup, or Foundation lost NSPlaceholderString'
+: "${DRYDOCK_OBJC_READER_DRIVER:?names the built objc-reader-driver (CTest sets it)}"
+classref_lib() {
+  va=$("$OTOOL" -l "$1" | awk '/sectname __objc_classrefs/ {f = 1} f && $1 == "addr" {print $2; exit}')
+  "$DRYDOCK_OBJC_READER_DRIVER" --bound-lib "$1" "$va"
+}
+[ "$(classref_lib "$T/root/bin/bound-plugin")" = '(the main executable)' ] ||
+  fail "bound-plugin: the class reference's bind reads '$(classref_lib "$T/root/bin/bound-plugin")'"
+[ "$(classref_lib "$T/root/bin/bound-flat")" = '(flat lookup)' ] ||
+  fail "bound-flat: the class reference's bind reads '$(classref_lib "$T/root/bin/bound-flat")'"
+analyze "$T/root/bin/bound-plugin" inventory; exit_is 0 'bound: a bundle binding its host'"'"'s class'
+want _hosted new unresolved "the floor's NSPlaceholderString is Foundation's, which that reference does not reach"
+analyze "$T/root/bin/bound-flat" inventory; exit_is 0 'bound: a flat-namespace reference'
+want _flat string unresolved "the reference is a flat lookup, which finds only an exported symbol, and whether the floor's NSString (Foundation's) is exported is not measured"
+CF=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+# platform: guarded macOS-only call -- the per-symbol re-export table is measured from the floor's export tries, on 10.9
+if [ "$(uname -s)" = Darwin ] && [ "$(sw_vers -productVersion 2>/dev/null | cut -d. -f1-2)" = 10.9 ]; then
+  for img in $(awk -F '\t' '$1 == "image" && $4 ~ /^\// {print $4}' "$REF/floor-runtime.tsv"); do
+    [ -f "$img" ] && "$NM" -m "$img" 2>/dev/null | sed -n "s|.*(indirect) external _OBJC_CLASS_\\\$_\\([A-Za-z0-9_]*\\) (for .*)\$|$img \\1|p"
+  done >"$T/indirect"
+  [ "$(cat "$T/indirect")" = "$CF NSObject" ] || fail "bound: the floor's per-symbol class re-exports changed: $(cat "$T/indirect")"
+fi
 # spec: src/objc/report.h objc_floor_class -- the only by-name lookup of a floor class: the name index (rt_class) is read
 #       by name only in reference.c's defs_of, which only objc_floor_class calls, and load_runtime's own duplicate check;
 #       the method rows only through objc_rt_method and objc_rt_method_anywhere, which take a resolved definition; the
@@ -973,6 +1080,14 @@ printf '%s\n' "$by_name" | grep -Fx 'classify.c:floor_subclass_with' >/dev/null 
   fail 'floor lookup sweep: objc_rt_method no longer requires its definition'"'"'s ONE'
 [ "$(fns 'if [(]objc_floor_class[(]a, c->name, &q[)] == OBJC_FLOOR_COLLIDES[)] return NULL;')" = 'reference.c:objc_rt_method_anywhere ' ] ||
   fail 'floor lookup sweep: objc_rt_method_anywhere no longer refuses a collision'
+# spec: src/objc/report.h objc_floor_class_bound -- a bound class reference is narrowed where one enters the floor from
+#       the artifact: a send's receiver (its verdict and a provider's claim on it), and the superclass edge out of an
+#       artifact class (the verdict's chain, the floor ancestor providers use, and R1's class roots). It only narrows
+#       objc_floor_class's answer.
+[ "$(fns 'objc_floor_class_bound[(]')" = 'classify.c:measure_class_roots classify.c:measured_verdict classify.c:objc_floor_ancestor provider.c:objc_provide_findings reference.c:objc_floor_class_bound report.h:- ' ] ||
+  fail "bound lookup sweep: objc_floor_class_bound is called in $(fns 'objc_floor_class_bound[(]')"
+[ "$(fns 'ObjcFloorStatus st = objc_floor_class[(]a, name, q[)];')" = 'reference.c:objc_floor_class_bound ' ] ||
+  fail 'bound lookup sweep: objc_floor_class_bound no longer starts from objc_floor_class'
 # spec: src/objc/classify.c cluster_witness -- the cluster probes are read only there (loaded by objc_add_probe from
 #       main.c's clusters_from, freed in report.c), and a below entry credits only through its owner's ONE and a
 #       method row in the closure.

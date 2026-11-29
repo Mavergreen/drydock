@@ -1494,6 +1494,48 @@ awk -F'\t' '!($1 == "send" && $5 == "super")' "$P.receipt" >"$T/nosuper.receipt"
 analyze "$T/root/bin/g-b-lit" --build-evidence "$T/ev/g-b-lit.json" --provider-prefix "$P" --source-receipt "$T/nosuper.receipt"
 exit_is 4 'bridge with a receipt without its super rows'; error_is unmapped-source-send 'bridge with a receipt without its super rows'
 
+# spec: src/objc/provider.c objc_provide_findings -- a provider registers by name (objc_getClass), so it reaches only the
+#       class the name finds. A send whose receiver's class reference binds a library that does not reach that class
+#       (CNContact bound weak to Contacts, absent on 10.9, while AddressBook defines a private CNContact) is not provided;
+#       the same consumer bound to AddressBook is.
+CN="$T/cn"; mkdir -p "$CN/fx" "$CN/stub"
+sed -e 's/"openURLs:withApplicationAtURL:options:configuration:error:"/"givenName"/' -e 's/"@56@0:8@16@24Q32@40^@48"/"@16@0:8"/' \
+  "$FX/provider-register.c" >"$CN/fx/provider-register.c"
+cp "$FX/provider-impl.c" "$CN/fx/"
+grep -F '"givenName"' "$CN/fx/provider-register.c" >/dev/null && grep -F '"@16@0:8"' "$CN/fx/provider-register.c" >/dev/null ||
+  fail 'cn: the registration does not name givenName'
+FX0=$FX; FX="$CN/fx"; fixture_prefix "$CN/prefix" '-DFIXTURE_REGISTERED_CLASS="CNContact"'; FX=$FX0
+sed -e 's/"provider_id" : "fixture.nsworkspace.open-urls.v1"/"provider_id" : "fixture.cncontact.given-name.v1"/' \
+  -e 's/"class" : "NSWorkspace"/"class" : "CNContact"/' -e 's/"selector" : "openURLs:withApplicationAtURL:options:configuration:error:"/"selector" : "givenName"/' \
+  -e 's/"encoding" : "@56@0:8@16@24Q32@40^@48"/"encoding" : "@16@0:8"/' -e 's/"AppKit",/"AddressBook"/' -e '/^ *"Carbon"$/d' \
+  "$CN/prefix/share/recaulk/objc-providers.json" >"$CN/decl" && mv "$CN/decl" "$CN/prefix/share/recaulk/objc-providers.json"
+grep -F '"required_frameworks" : [' -A2 "$CN/prefix/share/recaulk/objc-providers.json" | tr -d ' \n' | grep -F '["AddressBook"]' >/dev/null ||
+  fail 'cn: the declaration does not require AddressBook alone'
+CONTACTS=/System/Library/Frameworks/Contacts.framework/Versions/A/Contacts
+printf '#import <Foundation/Foundation.h>\n@interface CNContact : NSObject\n@end\n@implementation CNContact\n@end\n' >"$CN/stub.m"
+fxcc -dynamiclib -install_name "$CONTACTS" "$CN/stub.m" -framework Foundation -o "$CN/stub/Contacts"
+printf '#import <Foundation/Foundation.h>\n@interface CNContact : NSObject\n- (NSString *)givenName;\n@end\nint main(int argc, char **argv) {\n    (void)argv;\n    return argc > 99 && [[CNContact alloc] givenName] != nil;\n}\n' >"$CN/consumer.m"
+# platform: -fobjc-runtime=macosx-10.14.4 makes +alloc an objc_alloc call on the class reference, which the 10.9 runtime
+#           lacks (-U); the analyzer models that call, so the send's receiver keeps the reference's bind.
+for v in contacts ab; do
+  link_args "$CN/prefix" "$CN/$v.map"; [ "$rc" = 0 ] || fail "cn: link args exit $rc"
+  set --
+  while IFS= read -r line; do set -- "$@" "$line"; done <"$T/args"
+  if [ "$v" = contacts ]; then set -- -Wl,-weak_library,"$CN/stub/Contacts" "$@" -Wl,-needed_framework,AddressBook; fi
+  fxcc -O1 -fobjc-runtime=macosx-10.14.4 "$CN/consumer.m" "$@" -Wl,-U,_objc_alloc -lobjc -o "$T/root/bin/cn-$v" || fail "cn: linking cn-$v"
+  evidence "$T/root/bin/cn-$v" "$T/root/bin/cn-$v" "$CN/$v.map" "$T/ev/cn-$v.json" "$CN/prefix"; [ "$rc" = 0 ] || fail "cn-$v: build evidence exit $rc"
+  analyze "$T/root/bin/cn-$v" --build-evidence "$T/ev/cn-$v.json" --provider-prefix "$CN/prefix"
+  grep '"status": "active"' "$T/report" >/dev/null || fail "cn-$v: the provider is not active"
+done
+: "${DRYDOCK_MACHO_REWRITE:?names the built drydock-macho-rewrite (CTest sets it)}"
+cn_binds() { "$DRYDOCK_MACHO_REWRITE" imports "$T/root/bin/cn-$1" | awk -F '\t' '$5 == "_OBJC_CLASS_$_CNContact" {print $4}' | sort -u; }
+[ "$(cn_binds contacts)" = "$CONTACTS" ] && [ "$(cn_binds ab)" = /System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook ] ||
+  fail "cn: CNContact binds '$(cn_binds contacts)' and '$(cn_binds ab)'"
+cn_verdict() { grep '"selector": "givenName"' "$T/out/report.$1" | sed -n 's/.*"verdict": "\([^"]*\)".*/\1/p' | sort -u | tr '\n' ' '; }
+[ "$(cn_verdict $((n - 1)))" = 'unsupported ' ] || fail "cn-contacts: givenName is '$(cn_verdict $((n - 1)))', want unsupported"
+grep '"selector": "givenName"' "$T/out/report.$((n - 1))" | grep -F "the floor's CNContact is AddressBook's, which that reference does not reach" >/dev/null ||
+  fail 'cn-contacts: the proof does not name the bound-away definition'
+[ "$(cn_verdict "$n")" = 'provided ' ] || fail "cn-ab: givenName is '$(cn_verdict "$n")', want provided"
 if [ -n "${MAVERGREEN_OBJC_CODEX_ARTIFACT:-}" ]; then
   mkdir -p "$T/root/codex"
   ln "$MAVERGREEN_OBJC_CODEX_ARTIFACT" "$T/root/codex/codex" 2>/dev/null || cp "$MAVERGREEN_OBJC_CODEX_ARTIFACT" "$T/root/codex/codex"

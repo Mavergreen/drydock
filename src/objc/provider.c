@@ -1881,7 +1881,9 @@ int objc_provide_findings(ObjcAnalysis *a) {
             if (p->legacy) named = !strcmp(s->selector, p->selector) && !strcmp(s->method_kind, p->method_kind);
             for (k = 0; k < p->n_methods && !named; k++)
                 named = !strcmp(s->selector, p->methods[k].selector) && !strcmp(s->method_kind, p->methods[k].kind);
-            if (!named || !(inc = chain_includes(a, s->receiver, p->cls, &q, &at))) continue;
+            if (!named) continue;
+            if (s->bound && objc_floor_class_bound(a, s->receiver, s->bound, &q) != OBJC_FLOOR_ONE) continue;
+            if (!(inc = chain_includes(a, s->receiver, p->cls, &q, &at))) continue;
             if (inc < 0) {   /* which class the receiver's chain reaches is not measured */
                 char why[1024];
                 snprintf(proof, sizeof proof, "%s; %s cannot provide it (was: %s)", objc_floor_collision(&q, at, why, sizeof why), p->provider_id, f->proof ? f->proof : "-");

@@ -85,6 +85,10 @@ typedef struct {
     char *name;
     char *symbol;       /* raw symbol naming the record, or NULL */
     char *types;        /* OBJC_EV_METHOD_DEF only: the method's type encoding, or NULL when unread */
+    /* OBJC_EV_CLASSREF: the library its two-level bind names (an install name, or the reader's parenthesized
+     * special ordinal: "(flat lookup)" ...); OBJC_EV_CLASS_DEF: its superclass reference's. NULL when the reference
+     * is no bind (a class of the image itself). */
+    char *bound;
     /* OBJC_EV_DISPATCH_CALL only: the receiver, selector and first argument operands. */
     ObjcValue receiver, sel, arg;
     char *function;     /* the symbol of the function containing a code site, or NULL */
@@ -174,6 +178,8 @@ typedef struct {
     int allocated;      /* the receiver is the direct result of +alloc of `receiver` */
     int exact;          /* receiver is exactly that class (a class operand), not a subclass */
     char *provenance;   /* source citation of a receipt/R2/R3 row, or NULL */
+    char *bound;        /* the library the receiver's class reference binds (ObjcEvidence.bound), when its class is the
+                         * class object a bound reference names; NULL when it came by name or is not known */
     ObjcRecvFrom recv_from;   /* an open receiver's modelled origin */
     size_t recv_send;         /* OBJC_RECV_RESULT: the dispatch evidence whose result it is */
 } ObjcSend;
@@ -414,6 +420,9 @@ int objc_add_send(ObjcAnalysis *a, const ObjcSend *s);
 /* Receiver/use closure (binding.c) over collected evidence, bindings and loaded references:
  * one ObjcSend per dispatch call. 0 = every send closed, 4 = at least one stays open. */
 int objc_close_sends(ObjcAnalysis *a);
+/* The library a class operand loaded from a class-reference slot binds (its OBJC_EV_CLASSREF record's bound), or NULL
+ * for any other operand. */
+const char *objc_classref_bound(const ObjcAnalysis *a, const char *slice, const ObjcValue *v);
 
 int objc_add_dylib(ObjcAnalysis *a, const char *slice, const char *path, const char *how);
 int objc_add_finding(ObjcAnalysis *a, const ObjcFinding *f);
@@ -464,8 +473,20 @@ typedef struct {
     const ObjcRtClass *one, *first;
     size_t captured, in_closure;
     char images[512];
+    const char *bound_away;   /* objc_floor_class_bound: the image of the floor definition the binding set aside */
+    int bound_maybe;          /* ... one the bound library loads, so a per-symbol re-export (unmeasured) may reach it */
+    int bound_flat;           /* ... set aside because the reference is a flat lookup */
 } ObjcFloorClass;
 ObjcFloorStatus objc_floor_class(const ObjcAnalysis *a, const char *name, ObjcFloorClass *q);
+/* For a class reference that binds library LIB (ObjcEvidence.bound), as dyld resolves it: a ONE whose image is neither
+ * LIB's nor one LIB re-exports, transitively, through the capture's image-dep reexport rows, or an OUTSIDE, is NONE with
+ * bound_away naming the set-aside definition's image -- the reference names no floor class (LIB absent on the floor,
+ * or not defining it), whatever the runtime holds by that name -- unless bound_maybe: LIB loads that image, through
+ * any image-dep rows, and a per-symbol re-export the capture does not record may reach it, so which it is is not
+ * measured. The floor's per-symbol class re-exports (CoreFoundation's of libobjc's NSObject) are known and credited.
+ * NULL is a lookup by name: objc_floor_class's answer. "(flat lookup)" names no floor class (bound_flat): it finds only
+ * an exported symbol, and the capture does not record which floor classes are exported. SEVERAL and COLLIDES stand. */
+ObjcFloorStatus objc_floor_class_bound(const ObjcAnalysis *a, const char *name, const char *lib, ObjcFloorClass *q);
 const char *objc_floor_collision(const ObjcFloorClass *q, const char *name, char *buf, size_t bufsz);
 const ObjcRtClass *objc_floor_class_at(const ObjcAnalysis *a, size_t i);
 const char *objc_rt_method(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel);

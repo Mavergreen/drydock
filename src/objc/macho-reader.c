@@ -575,6 +575,11 @@ static const char *lib_of(const LcCtx *c, int ordinal) {
 
 typedef struct { Slice *s; LcCtx *c; size_t cap; int oom; } BindCtx;
 
+/* A bind stream's ordinal (mo_bind_walk's MO_ORD_* for a special one) as lib_of reads it: the raw special values. */
+static int raw_ordinal(int ordinal) {
+    return ordinal == MO_ORD_SELF ? 0 : ordinal == MO_ORD_EXE ? -1 : ordinal == MO_ORD_FLAT ? -2 : ordinal;
+}
+
 static void bind_cb(const mo_bind_state *st, void *ctx_) {
     BindCtx *b = ctx_;
     Slice *s = b->s;
@@ -593,7 +598,7 @@ static void bind_cb(const mo_bind_state *st, void *ctx_) {
         p->addr = seg_va + st->offset + k * (8 + st->skip);
         p->name = st->symbol;
         p->role = role_of(st->symbol, ordinal_dylib(b->c, st->ordinal));
-        p->lib = lib_of(b->c, st->ordinal);
+        p->lib = lib_of(b->c, raw_ordinal(st->ordinal));
     }
 }
 
@@ -777,6 +782,16 @@ static const char *bound_name(const Slice *s, uint64_t slot) {
     const Ptr *p = find_ptr(s->binds, s->nbinds, slot);
     return p ? p->name : NULL;
 }
+static const char *bound_lib(const Slice *s, uint64_t slot) {
+    const Ptr *p = find_ptr(s->binds, s->nbinds, slot);
+    return p ? p->lib : NULL;
+}
+/* The library the last evidence record's reference at slot binds, as ObjcEvidence.bound. */
+static int note_bound(Slice *s, uint64_t slot) {
+    const char *lib = bound_lib(s, slot);
+    if (lib && objc_set_string(&s->a->evidence[s->a->n_evidence - 1].bound, lib)) return fail(s, "out-of-memory", slot, "%s", "bound");
+    return 0;
+}
 
 /* The class name a class_t at va carries (through class_ro_t), or NULL. */
 static int class_name(const Slice *s, uint64_t cls, char *out, size_t outsz) {
@@ -839,7 +854,7 @@ static int metadata(Slice *s) {
             } else if (classrefs) {
                 if (class_ref_name(s, slot, name, sizeof name, &meta))
                     return fail(s, "malformed-objc-metadata", slot, "%s", "class reference without a class");
-                if (add_ev(s, OBJC_EV_CLASSREF, slot, 0, NULL, meta ? "+" : "-", NULL, name, NULL)) return s->status;
+                if (add_ev(s, OBJC_EV_CLASSREF, slot, 0, NULL, meta ? "+" : "-", NULL, name, NULL) || note_bound(s, slot)) return s->status;
             } else if (classlist) {
                 uint64_t data, ro, isa, super;
                 const char *sup = NULL, *rootness = NULL;
@@ -853,7 +868,7 @@ static int metadata(Slice *s) {
                 else if (!super) rootness = "root";
                 else if (!class_name(s, super, other, sizeof other)) sup = other;
                 else rootness = "unmeasured";
-                if (add_ev(s, OBJC_EV_CLASS_DEF, v, 0, sup, NULL, NULL, name, rootness)) return s->status;
+                if (add_ev(s, OBJC_EV_CLASS_DEF, v, 0, sup, NULL, NULL, name, rootness) || note_bound(s, v + 8)) return s->status;
                 if (read64(s, v + 32, &data)) return fail(s, "malformed-objc-metadata", v, "%s", "class data");
                 ro = data & 0x00007ffffffffff8ULL;
                 if (nown + 2 > capown) {

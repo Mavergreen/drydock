@@ -706,6 +706,60 @@ ObjcFloorStatus objc_floor_class(const ObjcAnalysis *a, const char *name, ObjcFl
     return q->status = q->in_closure > 1 ? OBJC_FLOOR_SEVERAL : q->in_closure ? OBJC_FLOOR_ONE : q->captured ? OBJC_FLOOR_OUTSIDE : OBJC_FLOOR_NONE;
 }
 
+/* Whether IMAGE is reached from install name LIB through the capture's image-dep rows that dyld loaded: through
+ * reexport rows alone (ALL 0), or through any (ALL 1). */
+static int reached_from(const ObjcAnalysis *a, const char *lib, const char *image, int all) {
+    const char *seen[512];
+    size_t n = 0, at, i, j;
+    if (!(seen[0] = image_of_path(a, lib))) return 0;
+    for (n = 1, at = 0; at < n; at++) {
+        size_t len = strlen(seen[at]);
+        if (!strcmp(seen[at], image)) return 1;
+        for (i = 0; i < a->n_rt_deps; i++) {
+            const char *d = a->rt_deps[i], *u, *id;
+            char dep[2048];
+            if (strncmp(d, seen[at], len) || d[len] != '\t' || !(u = strchr(d + len + 1, '\t')) || strstr(u + 1, "-absent") ||
+                (!all && strcmp(u + 1, "reexport")))
+                continue;
+            snprintf(dep, sizeof dep, "%.*s", (int)(u - d - len - 1), d + len + 1);
+            if (!(id = image_of_path(a, dep))) continue;
+            for (j = 0; j < n && strcmp(seen[j], id); j++) ;
+            if (j == n && n < sizeof seen / sizeof *seen) seen[n++] = id;
+        }
+    }
+    return 0;
+}
+
+/* The floor's class symbols an image re-exports one by one, from an image it loads: what the capture's image-dep rows
+ * do not record. Measured from the 10.9.5 export tries; objc-classification-test.sh checks it there. */
+static const struct { const char *image, *name, *from; } symbol_reexports[] = {
+    { "CoreFoundation", "NSObject", "libobjc.A.dylib" },
+};
+
+static int symbol_reexported(const ObjcAnalysis *a, const char *lib, const char *name, const char *image) {
+    const char *id = image_of_path(a, lib);
+    size_t i;
+    for (i = 0; id && i < sizeof symbol_reexports / sizeof *symbol_reexports; i++)
+        if (!strcmp(id, symbol_reexports[i].image) && !strcmp(name, symbol_reexports[i].name) && !strcmp(image, symbol_reexports[i].from))
+            return 1;
+    return 0;
+}
+
+/* objc_floor_class for a class reference that binds LIB (report.h): only a definition in LIB or what it re-exports is
+ * the class it names. */
+ObjcFloorStatus objc_floor_class_bound(const ObjcAnalysis *a, const char *name, const char *lib, ObjcFloorClass *q) {
+    ObjcFloorStatus st = objc_floor_class(a, name, q);
+    const char *away;
+    int maybe;
+    if (!lib || st == OBJC_FLOOR_NONE || st == OBJC_FLOOR_SEVERAL || st == OBJC_FLOOR_COLLIDES) return st;
+    if (st == OBJC_FLOOR_ONE && (reached_from(a, lib, q->one->image, 0) || symbol_reexported(a, lib, name, q->one->image))) return st;
+    away = st == OBJC_FLOOR_ONE ? q->one->image : q->first->image;
+    maybe = st == OBJC_FLOOR_ONE && reached_from(a, lib, away, 1);
+    memset(q, 0, sizeof *q);
+    q->bound_away = away; q->bound_maybe = maybe; q->bound_flat = !strcmp(lib, "(flat lookup)");
+    return q->status = OBJC_FLOOR_NONE;
+}
+
 const char *objc_floor_collision(const ObjcFloorClass *q, const char *name, char *buf, size_t bufsz) {
     snprintf(buf, bufsz, q->in_closure ? "class %s is defined by the artifact and by %s, in the artifact's floor closure: which one the runtime uses is not measured"
              : "class %s is defined by the artifact and by %s, which the artifact may load (a schema-1 capture does not record the floor closure): which one the runtime uses is not measured",

@@ -10,7 +10,7 @@ ObjcAnalysis *objc_analysis_create(void) { return calloc(1, sizeof(ObjcAnalysis)
 
 static void free_evidence(ObjcEvidence *e) {
     free(e->slice); free(e->owner); free(e->method_kind); free(e->selector); free(e->name);
-    free(e->symbol); free(e->types); free(e->receiver.text); free(e->sel.text); free(e->arg.text); free(e->function);
+    free(e->symbol); free(e->types); free(e->bound); free(e->receiver.text); free(e->sel.text); free(e->arg.text); free(e->function);
 }
 
 static void free_signature(ObjcSignature *s) {
@@ -20,7 +20,7 @@ static void free_signature(ObjcSignature *s) {
 
 static void free_send(ObjcSend *s) {
     free(s->selector); free(s->receiver); free(s->method_kind); free(s->basis); free(s->reason);
-    free(s->provenance);
+    free(s->provenance); free(s->bound);
 }
 
 static void free_strv(char **v, size_t n) {
@@ -218,7 +218,7 @@ int objc_add_evidence(ObjcAnalysis *a, const ObjcEvidence *ev) {
         objc_set_string(&e.slice, ev->slice) || objc_set_string(&e.owner, ev->owner) ||
         objc_set_string(&e.method_kind, ev->method_kind) ||
         objc_set_string(&e.selector, ev->selector) || objc_set_string(&e.name, ev->name) ||
-        objc_set_string(&e.symbol, ev->symbol) || objc_set_string(&e.types, ev->types) ||
+        objc_set_string(&e.symbol, ev->symbol) || objc_set_string(&e.types, ev->types) || objc_set_string(&e.bound, ev->bound) ||
         copy_value(&e.receiver, &ev->receiver) ||
         copy_value(&e.sel, &ev->sel) || copy_value(&e.arg, &ev->arg) ||
         objc_set_string(&e.function, ev->function)) {
@@ -296,7 +296,8 @@ int objc_add_send(ObjcAnalysis *a, const ObjcSend *src) {
     if (grow((void **)&a->sends, &a->cap_sends, a->n_sends, sizeof s) ||
         objc_set_string(&s.selector, src->selector) || objc_set_string(&s.receiver, src->receiver) ||
         objc_set_string(&s.method_kind, src->method_kind) || objc_set_string(&s.basis, src->basis) ||
-        objc_set_string(&s.reason, src->reason) || objc_set_string(&s.provenance, src->provenance)) {
+        objc_set_string(&s.reason, src->reason) || objc_set_string(&s.provenance, src->provenance) ||
+        objc_set_string(&s.bound, src->bound)) {
         free_send(&s);
         objc_fail(a, "out-of-memory", NULL, 0, "storing send");
         return -1;
