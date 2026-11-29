@@ -238,10 +238,16 @@ blocked 'a Swift-style root in another image' 'MGSwiftish: superclass SwiftObjec
 roots_fixture 3 "$T/root/bin/roots3" -Wl,-U,'_OBJC_CLASS_$_NSLeafProxy' -Wl,-U,'_OBJC_METACLASS_$_NSLeafProxy'
 analyze "$T/root/bin/roots3" strict
 blocked 'a floor superclass with another root' 'MGLeaf: floor superclass NSLeafProxy has root NSLeafProxy, not NSObject or NSProxy'
-roots_fixture 0 "$T/root/bin/roots0w" -Wl,-needed_framework,JavaVM
-"$OTOOL" -L "$T/root/bin/roots0w" | grep -q /JavaVM.framework/ || fail "roots0w: JavaVM is not a dependency"
+# spec: src/objc/classify.c measure_class_roots -- AVFAudio, a unit only newer SDKs have, is covered (it gates nothing)
+#       but the capture never loaded it: R1 is off. (A floor unit the capture never loaded gates instead: gate-uncaptured.)
+mkdir -p "$T/stub"; printf 'int mg_stub;\n' >"$T/stub/s.c"
+AVFAUDIO=/System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio
+fxcc -dynamiclib -install_name "$AVFAUDIO" "$T/stub/s.c" -o "$T/stub/AVFAudio"
+roots_fixture 0 "$T/root/bin/roots0w" -Wl,-needed_library,"$T/stub/AVFAudio"
+"$OTOOL" -L "$T/root/bin/roots0w" | grep -q /AVFAudio.framework/ || fail "roots0w: AVFAudio is not a dependency"
 analyze "$T/root/bin/roots0w" strict
-blocked 'a dependency outside the floor capture' 'dependency /System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM is not in the floor capture'
+grep -F '"uncovered_units": []' "$T/report" >/dev/null || fail "roots0w: AVFAudio gates: $(grep -o '"uncovered_units": [^]]*]' "$T/report")"
+blocked 'a dependency outside the floor capture' "dependency $AVFAUDIO is not in the floor capture"
 # spec: src/objc/macho-reader.c header -- run-time class creation is cannot-measure, and the report counts it.
 fxcc -DFORM=6 "$FX/unsupported.c" -o "$T/root/bin/made" -lobjc
 analyze "$T/root/bin/made" strict
@@ -587,6 +593,17 @@ witness_as() {  # witness_as CLASS NEW-NAME IMAGE: CLASS's committed witness row
 exceptions_with_mgdup() {
   sed 's/"root_exceptions": \["NSLeafProxy"/"root_exceptions": ["MGDup", "NSLeafProxy"/' "$1/manifest.json" >"$1/manifest.new" && mv "$1/manifest.new" "$1/manifest.json"
 }
+cover_stubs() {  # cover_stubs DIR: DIR's coverage.tsv also covers the stub images
+  # spec: src/objc/classify.c verdict_of (the coverage gate) -- the stub images are units this set covers, so the
+  #       closure, not the gate, decides these cases.
+  { head -1 "$REF/coverage.tsv"
+    { tail -n +2 "$REF/coverage.tsv"
+      printf 'floor\tSystem/Library/PrivateFrameworks/Install.framework\tSystem/Library/PrivateFrameworks/Install.framework/Headers/Install.h\treached\t-\n'
+      for i in mgreex mghop mgmid mgup mgcol mgdupa mgdupb; do printf 'floor\tusr/lib/lib%s.dylib\tusr/include/%s.h\treached\t-\n' "$i" "$i"; done
+    } | LC_ALL=C sort
+  } >"$1/coverage.tsv"
+  rehash "$1" coverage.tsv
+}
 closure_ref() {  # closure_ref DIR [EXTRA-ROWS]: the committed set as a schema-2 capture with the stub images and their dependencies
   copy_refs "$1"
   {
@@ -624,6 +641,7 @@ closure_ref() {  # closure_ref DIR [EXTRA-ROWS]: the committed set as a schema-2
     } | LC_ALL=C sort -u
   } >"$1/floor-runtime.tsv"
   rehash "$1" floor-runtime.tsv
+  cover_stubs "$1"
   exceptions_with_mgdup "$1"
 }
 closure_ref "$T/cl2"
@@ -723,9 +741,11 @@ for c in Backup:'which the artifact may load' Foundation:'in the artifact'"'"'s 
   copy_refs "$T/col1"
   { head -1 "$R1/floor-runtime.tsv"
     { tail -n +2 "$R1/floor-runtime.tsv"; printf 'class\tMGCollide\t-\tNSObject\tNSObject\t%s\t-\n' "${c%%:*}"
+      printf 'image\tlibmgdupa.dylib\t-\t/usr/lib/libmgdupa.dylib\t00000000-0000-0000-0000-0000000000C2\trequired\tanchor-apple\n'
       awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "NSObject" {$2 = "MGCollide"; print}' "$R1/floor-runtime.tsv"; } | LC_ALL=C sort -u
   } >"$T/col1/floor-runtime.tsv"
   rehash "$T/col1" floor-runtime.tsv
+  cover_stubs "$T/col1"
   REFS="$T/col1"; analyze "$T/root/bin/cl-app-a" inventory; REFS=
   want _app_closure_cases mgOwn unresolved "class MGCollide is defined by the artifact and by ${c%%:*}, ${c#*:}"
 done
@@ -744,6 +764,131 @@ rehash "$T/cl1w" floor-runtime.tsv
 REFS="$T/cl1w"; analyze "$T/root/bin/cl-none" inventory; REFS=
 exit_is 4 'differing schema-1 witness rows for one class name'
 grep -F 'differ, and a schema-1 capture does not say which definition each is' "$T/report" >/dev/null || fail 'differing schema-1 witness rows are not refused'
+# spec: src/objc/classify.c header (the coverage gate) -- an artifact linking an image the API map does not cover (a
+#       private framework, or a unit coverage.tsv excludes) gets no verdict from the map: each such finding is
+#       unresolved naming the image, which uncovered_units lists; a selector or receiver the reader left open keeps its
+#       reason. Without the uncovered link the same code keeps today's verdicts. A weak link gates as a strong one
+#       does. Findings pair in order, their addresses aside: the extra load command moves code.
+mkdir -p "$T/stub"
+TAB=$(printf '\t')
+printf 'int mg_stub;\n' >"$T/stub/s.c"
+PRIV=/System/Library/PrivateFrameworks/Fixture.framework/Fixture
+GLUE=/System/Library/Frameworks/DVComponentGlue.framework/Versions/A/DVComponentGlue
+fxcc -dynamiclib -install_name "$PRIV" "$T/stub/s.c" -o "$T/stub/Fixture"
+fxcc -dynamiclib -install_name "$GLUE" "$T/stub/s.c" -o "$T/stub/DVComponentGlue"
+for g in Fixture DVComponentGlue; do
+  fxcc "$FX/classify.c" -o "$T/root/bin/gate-$g" -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_objc_alloc -Wl,-U,_fixture_use \
+    -Wl,-needed_library,"$T/stub/$g"
+done
+# platform: the linker keeps a weak library only when a symbol binds to it, so a weak reference to the stub's is added.
+printf 'extern int mg_stub __attribute__((weak_import));\nint *mg_stub_use(void) { return &mg_stub; }\n' >"$T/stub/use.c"
+fxcc "$FX/classify.c" "$T/stub/use.c" -o "$T/root/bin/gate-FixtureWeak" -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_objc_alloc \
+  -Wl,-U,_fixture_use -Wl,-weak_library,"$T/stub/Fixture"
+"$OTOOL" -l "$T/root/bin/gate-FixtureWeak" | grep -A2 LC_LOAD_WEAK_DYLIB | grep -F "$PRIV" >/dev/null || fail 'gate-FixtureWeak does not weak-link Fixture'
+# spec: src/objc/main.c header -- findings FILE: function, selector, verdict and proof of each finding, in order.
+findings() { sed -n 's/.*"function": "\([^"]*\)".*"selector": "\([^"]*\)".*"verdict": "\([^"]*\)", "proof": "\(.*\)"},*$/\1|\2|\3|\4/p' "$1"; }
+analyze "$C" inventory; exit_is 0 'the classify fixture, every link covered'
+cp "$T/report" "$T/gate-base"
+grep -F '"uncovered_units": []' "$T/gate-base" >/dev/null || fail 'gate: a covered artifact lists uncovered units'
+findings "$T/gate-base" >"$T/gate-base.f"
+[ "$(cut -d'|' -f3 "$T/gate-base.f" | sort -u | tr '\n' ' ')" = 'floor-supported unresolved unsupported ' ] ||
+  fail "gate: no positive control (the covered verdicts): $(cut -d'|' -f3 "$T/gate-base.f" | sort | uniq -c | tr '\n' ' ')"
+for g in Fixture:$PRIV FixtureWeak:$PRIV DVComponentGlue:$GLUE; do
+  img=${g#*:}
+  analyze "$T/root/bin/gate-${g%%:*}" inventory; exit_is 0 "gate: ${g%%:*}"
+  grep -F "\"uncovered_units\": [\"$img\"]" "$T/report" >/dev/null ||
+    fail "gate: ${g%%:*}: uncovered_units is $(grep -o '"uncovered_units": [^]]*]' "$T/report")"
+  findings "$T/report" >"$T/gate.f"
+  [ "$(wc -l <"$T/gate.f")" = "$(wc -l <"$T/gate-base.f")" ] || fail "gate: ${g%%:*}: not the covered artifact's findings"
+  paste -d'\n' "$T/gate-base.f" "$T/gate.f" | awk -v why="reaches $img, which the API map does not cover" '
+    NR % 2 { split($0, b, "|"); base = $0; next }
+    { split($0, f, "|")
+      if (f[1] != b[1] || f[2] != b[2]) { print "finding " NR / 2 " is " f[1] " " f[2] ", not " b[1] " " b[2]; next }
+      open = b[4] ~ /^(receiver not closed|selector not recovered): /
+      same = $0; gsub(/0x[0-9a-f]+/, "ADDR", same); gsub(/0x[0-9a-f]+/, "ADDR", base)
+      if (open && same != base) print f[1] " " f[2] ": the reader left it open, but it became " f[3] ": " f[4]
+      if (!open && (f[3] != "unresolved" || f[4] != why)) print f[1] " " f[2] ": " b[3] " became " f[3] ": " f[4]
+      gated += !open; kept += open }
+    END { if (gated < 60 || kept < 2) print "no positive control: " gated " gated, " kept " left open" }' >"$T/gate.bad"
+  [ ! -s "$T/gate.bad" ] || fail "gate: ${g%%:*}: $(head -5 "$T/gate.bad")"
+done
+# spec: src/objc/report.h objc_image_covered -- an image the floor capture recorded is covered though it is no unit:
+#       its runtime contribution is measured. libicucore is captured and is no unit; it gates nothing.
+fxcc "$FX/classify.c" -o "$T/root/bin/gate-icu" -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_objc_alloc -Wl,-U,_fixture_use \
+  -Wl,-needed_library,/usr/lib/libicucore.A.dylib
+"$OTOOL" -L "$T/root/bin/gate-icu" | grep -F /usr/lib/libicucore.A.dylib >/dev/null || fail 'gate-icu does not load libicucore'
+grep -F "image${TAB}libicucore.A.dylib${TAB}-${TAB}/usr/lib/libicucore.A.dylib${TAB}" "$REF/floor-runtime.tsv" >/dev/null &&
+  ! grep -F "${TAB}usr/lib/libicucore.A.dylib${TAB}" "$REF/coverage.tsv" >/dev/null || fail 'gate-icu: libicucore is no longer a captured non-unit'
+analyze "$T/root/bin/gate-icu" inventory; exit_is 0 'gate: a captured non-unit'
+grep -F '"uncovered_units": []' "$T/report" >/dev/null || fail "gate: a captured non-unit is uncovered: $(grep -o '"uncovered_units": [^]]*]' "$T/report")"
+findings "$T/report" | sed 's/0x[0-9a-f]*/ADDR/g' >"$T/gate.f"
+sed 's/0x[0-9a-f]*/ADDR/g' "$T/gate-base.f" | cmp -s - "$T/gate.f" || fail 'gate: a captured non-unit changed verdicts'
+# spec: src/objc/report.h objc_image_covered -- a floor unit's own image that the capture never recorded gates, though
+#       the unit is parsed and covered: JavaVM (no Java runtime on a stock floor), RubyCocoa (its libruby fails the
+#       capture's signature check) and the 32-bit-only QuickTime. Stubs stand at the last two's install names.
+RUBYCOCOA=/System/Library/Frameworks/RubyCocoa.framework/Versions/A/RubyCocoa
+QUICKTIME=/System/Library/Frameworks/QuickTime.framework/Versions/A/QuickTime
+JAVAVM=/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
+fxcc -dynamiclib -install_name "$RUBYCOCOA" "$T/stub/s.c" -o "$T/stub/RubyCocoa"
+fxcc -dynamiclib -install_name "$QUICKTIME" "$T/stub/s.c" -o "$T/stub/QuickTime"
+for u in "$RUBYCOCOA" "$QUICKTIME" "$JAVAVM"; do
+  unit=${u#/}; unit=${unit%%.framework/*}.framework
+  awk -F '\t' -v u="$unit" '$1 == "floor" && $2 == u && $4 == "reached" {f = 1} END {exit !f}' "$REF/coverage.tsv" &&
+    ! grep -F "${TAB}${u}${TAB}" "$REF/floor-runtime.tsv" >/dev/null ||
+    fail "gate-floor-uncaptured: $u is no longer an uncaptured floor unit image"
+done
+for g in RubyCocoa:"-Wl,-needed_library,$T/stub/RubyCocoa":$RUBYCOCOA QuickTime:"-Wl,-needed_library,$T/stub/QuickTime":$QUICKTIME \
+  JavaVM:-Wl,-needed_framework,JavaVM:$JAVAVM; do
+  nm=${g%%:*} rest=${g#*:}; lk=${rest%%:*} img=${rest#*:}
+  fxcc "$FX/classify.c" -o "$T/root/bin/gate-uncaptured-$nm" -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_objc_alloc -Wl,-U,_fixture_use "$lk"
+  "$OTOOL" -L "$T/root/bin/gate-uncaptured-$nm" | grep -F "$img" >/dev/null || fail "gate-uncaptured-$nm does not load $img"
+  analyze "$T/root/bin/gate-uncaptured-$nm" inventory; exit_is 0 "gate: an uncaptured floor unit ($nm)"
+  grep -F "\"uncovered_units\": [\"$img\"]" "$T/report" >/dev/null ||
+    fail "gate: an uncaptured floor unit ($nm) is covered: $(grep -o '"uncovered_units": [^]]*]' "$T/report")"
+  want _class_method sharedWorkspace unresolved "reaches $img, which the API map does not cover"
+done
+# spec: src/objc/report.h objc_image_covered -- a unit-excluded unit's image stays gated even when the capture records
+#       it and a covered image depends on it (no such image is in the committed capture; this set adds one).
+copy_refs "$T/glue"
+{ head -1 "$REF/floor-runtime.tsv"
+  { tail -n +2 "$REF/floor-runtime.tsv"
+    printf 'image\tDVComponentGlue\t-\t%s\t00000000-0000-0000-0000-0000000000C3\tloaded\tanchor-apple\n' "$GLUE"
+    printf 'image-dep\tAppKit\t-\t%s\tload\t-\t-\n' "$GLUE"; } | LC_ALL=C sort -u
+} >"$T/glue/floor-runtime.tsv"
+rehash "$T/glue" floor-runtime.tsv
+REFS="$T/glue"; analyze "$T/root/bin/gate-DVComponentGlue" inventory; REFS=
+exit_is 0 'gate: a captured excluded unit'
+grep -F "\"uncovered_units\": [\"$GLUE\"]" "$T/report" >/dev/null || fail 'gate: a captured excluded unit is covered'
+# spec: src/objc/classify.c verdict_of -- a list of uncovered images too long for a proof is counted there, never cut:
+#       uncovered_units holds every one.
+set --
+for i in 01 02 03 04 05 06 07 08 09 10 11 12; do
+  n=FixtureWithAVeryLongNameThatPadsTheInstallNameWellBeyondTheUsualLengthOfAFrameworkPath$i
+  fxcc -dynamiclib -install_name "/System/Library/PrivateFrameworks/$n.framework/Versions/A/$n" "$T/stub/s.c" -o "$T/stub/$n"
+  set -- "$@" -Wl,-needed_library,"$T/stub/$n"
+done
+fxcc "$FX/classify.c" -o "$T/root/bin/gate-many" -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_objc_alloc -Wl,-U,_fixture_use "$@"
+analyze "$T/root/bin/gate-many" inventory; exit_is 0 'gate: twelve uncovered images'
+[ "$(grep -o '"uncovered_units": \[[^]]*\]' "$T/report" | grep -o 'FixtureWithAVeryLong[A-Za-z]*[0-9]*.framework' | sort -u | wc -l | tr -d ' ')" = 12 ] ||
+  fail 'gate: uncovered_units does not hold all twelve images'
+want _class_method sharedWorkspace unresolved 'reaches 12 images the API map does not cover, as uncovered_units lists'
+# spec: src/objc/main.c header -- uncovered_units is null when classification never ran (here the artifact loads an
+#       @rpath image that is not shipped, so it cannot be measured), not an empty list it did not measure.
+fxcc -dynamiclib -install_name @rpath/libmgnowhere.dylib "$T/stub/s.c" -o "$T/stub/libmgnowhere.dylib"
+fxcc "$FX/classify.c" -o "$T/root/bin/gate-unshipped" -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_objc_alloc -Wl,-U,_fixture_use \
+  -Wl,-needed_library,"$T/stub/libmgnowhere.dylib"
+analyze "$T/root/bin/gate-unshipped" inventory; exit_is 4 'gate: an unshipped @rpath image'
+grep -F '"uncovered_units": null' "$T/report" >/dev/null || fail "gate: unmeasured uncovered_units is $(grep -o '"uncovered_units": [^,]*' "$T/report")"
+# spec: src/objc/main.c manifest_from -- coverage.tsv is a required reference file: a set without it is refused.
+copy_refs "$T/nocov"; rm "$T/nocov/coverage.tsv"
+grep -v '"name": "coverage.tsv"' "$REF/manifest.json" >"$T/nocov/manifest.json"
+cmp -s "$REF/manifest.json" "$T/nocov/manifest.json" && fail 'nocov: the manifest still lists coverage.tsv'
+REFS="$T/nocov"; analyze "$C" inventory; REFS=
+exit_is 4 'a reference set without coverage.tsv'; error_is incomplete-reference 'a reference set without coverage.tsv'
+grep -F 'lacks coverage.tsv' "$T/report" >/dev/null || fail 'a reference set without coverage.tsv is not named'
+analyze "$T/root/bin/gate-Fixture" strict; exit_is 1 'gate: strict blocks the gated findings'
+grep -F "objc-compat: blocking: " "$T/err" | grep -F "unresolved: reaches $PRIV, which the API map does not cover" >/dev/null ||
+  fail 'gate: strict names no gated finding'
 # spec: src/objc/report.h objc_floor_class -- the only by-name lookup of a floor class: the name index (rt_class) is read
 #       by name only in reference.c's defs_of, which only objc_floor_class calls, and load_runtime's own duplicate check;
 #       the method rows only through objc_rt_method and objc_rt_method_anywhere, which take a resolved definition; the
@@ -773,6 +918,16 @@ fns() {
 tables=$(fns 'rt_classes|->rt_class([^a-z_]|$)|->rt_method([^a-z_]|$)|rt_method_shadowed')
 [ "$tables" = 'reference.c:defs_of reference.c:load_runtime reference.c:next_def reference.c:objc_floor_class_at reference.c:objc_load_reference_set reference.c:objc_rt_method reference.c:objc_rt_method_anywhere reference.c:witness_exceptions report.c:destroy_pipeline report.h:- ' ] ||
   fail "floor lookup sweep: the floor tables are touched in $tables"
+# spec: src/objc/report.h objc_image_covered, objc_floor_sdk_conforms -- the coverage map, its floor units and the floor SDK's conformance
+#       and protocol-inherits rows are read only through these two accessors (and floor_protocol_closure, the
+#       conformance walk's helper), loaded by load_sdk, load_coverage, note_unit_image (each unit's own image) and
+#       objc_load_declarations, freed in report.c; the
+#       gate asks objc_image_covered alone, from measure_uncovered.
+side=$(fns 'fl_conforms|fl_inherits|->coverage([^a-z_]|$)|->unit_images|->floor_units')
+[ "$side" = 'reference.c:floor_protocol_closure reference.c:load_coverage reference.c:load_sdk reference.c:note_unit_image reference.c:objc_floor_sdk_conforms reference.c:objc_image_covered reference.c:objc_load_declarations report.c:destroy_pipeline report.h:- ' ] ||
+  fail "coverage sweep: the coverage map or floor conformances are touched in $side"
+[ "$(fns 'objc_image_covered[(]|objc_floor_sdk_conforms[(]')" = 'classify.c:measure_uncovered reference.c:objc_floor_sdk_conforms reference.c:objc_image_covered report.h:- ' ] ||
+  fail "coverage sweep: the accessors are called in $(fns 'objc_image_covered[(]|objc_floor_sdk_conforms[(]')"
 # spec: src/objc/reference.c objc_floor_class_at -- a walk over the table never selects a class by name. Allowed:
 #       floor_subclass_with, whose strcmp(c->name, cls) only skips cls itself among the subclasses it looks for.
 walks=$(fns 'objc_floor_class_at[(]' | tr ' ' '\n' | grep -v '^reference.c:objc_floor_class_at$' | sort)

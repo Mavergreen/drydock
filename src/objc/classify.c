@@ -27,7 +27,9 @@
  *   unresolved       anything this module cannot prove either way: an open receiver or selector,
  *                    a class from an image whose methods the capture did not record, a framework
  *                    outside the reference closure, a subclass that implements the method (class
- *                    cluster or private), a measured guard awaiting review, or R1 not applying.
+ *                    cluster or private), a measured guard awaiting review, or R1 not applying;
+ *                    and every verdict the map would give (all but an open selector or receiver) when
+ *                    the artifact links an image the map does not cover (verdict_of, the coverage gate).
  *
  * R1, root-method witness (design revision R1 in the plan, as amended): a reviewed root selector
  * (the capture's "check root-selector" rows, which must be the manifest's list) on a receiver
@@ -192,7 +194,7 @@ static int refine_downcasts(ObjcAnalysis *a) {
 typedef struct {
     ObjcVerdict v;
     char framework[256], proof[2048], alternatives[1024];
-    int r1;
+    int r1, open;   /* open: the reader left the selector or receiver open, which rests on nothing in the map */
     size_t image;   /* ObjcFinding.image: 0 none, 1 the artifact, k + 1 shipped image k */
 } Verdict;
 
@@ -420,6 +422,26 @@ static int measure_class_roots(ObjcAnalysis *a) {
     return OBJC_OK;
 }
 
+static int by_bytes(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
+
+/* The coverage gate's images: every system image the analyzed closure links that is neither a covered unit's nor
+ * one the floor capture recorded (objc_image_covered), the shipped images aside, as measure_class_roots walks them. */
+static int measure_uncovered(ObjcAnalysis *a) {
+    size_t i, d, j;
+    for (i = 0; i < a->n_dylibs + a->n_shipped; i++)
+        for (d = 0; d < (i < a->n_dylibs ? 1 : a->shipped[i - a->n_dylibs].n_dylibs); d++) {
+            const char *p = i < a->n_dylibs ? a->dylibs[i].path : a->shipped[i - a->n_dylibs].dylibs[d].path;
+            if (a->n_shipped && strncmp(p, "/usr/lib/", 9) && strncmp(p, "/System/Library/", 16)) continue;
+            if (objc_image_covered(a, p)) continue;
+            for (j = 0; j < a->n_uncovered_units && strcmp(a->uncovered_units[j], p); j++) ;
+            if (j == a->n_uncovered_units && objc_strv_push(&a->uncovered_units, &a->n_uncovered_units, p))
+                return objc_fail(a, "out-of-memory", NULL, 0, "uncovered units");
+        }
+    if (a->n_uncovered_units) qsort(a->uncovered_units, a->n_uncovered_units, sizeof *a->uncovered_units, by_bytes);
+    a->uncovered_measured = 1;
+    return OBJC_OK;
+}
+
 /* The measured respondsToSelector: guard of send `ev`, or NULL. */
 static const ObjcEvidence *measured_guard(ObjcAnalysis *a, size_t ev, const char *sel) {
     const ObjcEvidence *e = &a->evidence[ev];
@@ -565,7 +587,7 @@ static int super_fallback(ObjcAnalysis *a, const ObjcSend *s, Verdict *o) {
     return 1;
 }
 
-static void verdict_of(ObjcAnalysis *a, size_t si, Verdict *o) {
+static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
     ObjcSend *s = &a->sends[si];
     const ObjcEvidence *e = &a->evidence[s->evidence];
     char owner[256], why[1024], chain[512];
@@ -576,7 +598,7 @@ static void verdict_of(ObjcAnalysis *a, size_t si, Verdict *o) {
     memset(o, 0, sizeof *o);
     if (bridge_verdict(a, s, o)) return;
     if (super_fallback(a, s, o)) return;
-    if (!s->selector) { set(o, OBJC_UNRESOLVED, NULL, "selector not recovered: %s", s->reason, NULL, NULL); return; }
+    if (!s->selector) { set(o, OBJC_UNRESOLVED, NULL, "selector not recovered: %s", s->reason, NULL, NULL); o->open = 1; return; }
     if (!s->receiver) {
         /* R1 (b): a receiver of unknown class, not a super send. */
         if (is_root_selector(a, s->selector) && e->name && !strstr(e->name, "Super")) {
@@ -613,6 +635,7 @@ static void verdict_of(ObjcAnalysis *a, size_t si, Verdict *o) {
             return;
         }
         set(o, OBJC_UNRESOLVED, NULL, "receiver not closed: %s", s->reason, NULL, NULL);
+        o->open = 1;
         return;
     }
     /* The receiver's floor class: two definitions in the closure, or the artifact's and a floor one: which one
@@ -723,6 +746,23 @@ static void verdict_of(ObjcAnalysis *a, size_t si, Verdict *o) {
     absent_verdict(a, s->evidence, s, chain, o);
 }
 
+/* The coverage gate: an image the map does not cover could define or extend any class, so with one linked, a verdict
+ * that rests on the map -- every one but a selector or receiver the reader left open -- is unresolved, naming them,
+ * or counting them when the names do not fit a proof.
+ * It replaces the measured verdict, so the evidence that verdict matched (a guard or fallback record) stays matched. */
+static void verdict_of(ObjcAnalysis *a, size_t si, Verdict *o) {
+    char imgs[1536];
+    size_t i, at = 0;
+    measured_verdict(a, si, o);
+    if (!a->n_uncovered_units || o->open) return;
+    for (i = 0; i < a->n_uncovered_units && at < sizeof imgs; i++)
+        at += (size_t)snprintf(imgs + at, sizeof imgs - at, "%s%s", i ? " and " : "", a->uncovered_units[i]);
+    memset(o, 0, sizeof *o);
+    if (at < sizeof imgs) { set(o, OBJC_UNRESOLVED, NULL, "reaches %s, which the API map does not cover", imgs, NULL, NULL); return; }
+    snprintf(imgs, sizeof imgs, "%zu", a->n_uncovered_units);
+    set(o, OBJC_UNRESOLVED, NULL, "reaches %s images the API map does not cover, as uncovered_units lists", imgs, NULL, NULL);
+}
+
 int objc_classify_findings(ObjcAnalysis *a) {
     size_t i;
     int rc;
@@ -734,6 +774,7 @@ int objc_classify_findings(ObjcAnalysis *a) {
     if ((rc = refine_downcasts(a))) return rc;
     if ((rc = objc_apply_position_evidence(a))) return rc;
     if ((rc = measure_class_roots(a))) return rc;
+    if ((rc = measure_uncovered(a))) return rc;
     for (i = 0; i < a->n_sends; i++) {
         const ObjcSend *s = &a->sends[i];
         const ObjcEvidence *e = &a->evidence[s->evidence];

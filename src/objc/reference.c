@@ -574,9 +574,11 @@ static int load_sdk(ObjcAnalysis *a, const char *name, ObjcMap *methods, ObjcMap
             if (objc_map_put(classes, c[2], v) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "sdk class");
         } else if (methods == a->nw_method && !strcmp(c[0], "protocol-method")) {
             if (!strcmp(c[10], "protocol:required")) status = map_put3(a, a->nw_proto_encoding, c[2], c[3], c[4], c[5]);
-        } else if (methods == a->nw_method && (!strcmp(c[0], "conformance") || !strcmp(c[0], "protocol-inherits"))) {
+        } else if (!strcmp(c[0], "conformance") || !strcmp(c[0], "protocol-inherits")) {
+            int nw = methods == a->nw_method, conf = c[0][0] == 'c';
             snprintf(v, sizeof v, "%s\t%s", c[2], c[4]);
-            if (objc_strv_push(c[0][0] == 'c' ? &a->nw_conforms : &a->nw_inherits, c[0][0] == 'c' ? &a->n_nw_conforms : &a->n_nw_inherits, v))
+            if (objc_strv_push(conf ? (nw ? &a->nw_conforms : &a->fl_conforms) : (nw ? &a->nw_inherits : &a->fl_inherits),
+                               conf ? (nw ? &a->n_nw_conforms : &a->n_fl_conforms) : (nw ? &a->n_nw_inherits : &a->n_fl_inherits), v))
                 status = objc_fail(a, "out-of-memory", NULL, 0, "sdk conformance");
         }
     }
@@ -756,21 +758,178 @@ const char *objc_rt_method_anywhere(const ObjcAnalysis *a, const ObjcRtClass *c,
     return img;
 }
 
+/* ---- the map's coverage --------------------------------------------------------------------
+ *
+ * spec: scripts/objc-reference-set.sh header, coverage.tsv -- each unit a side parsed or excluded. A unit is covered
+ * when some side lists it and no side unit-excludes it; an out-of-scope row names no unit. */
+
+/* PATH (no leading /) with each X.framework/Versions/V/ as X.framework/, into OUT (*LEN its length). -1 for an empty,
+ * . or .. component, or one too long. */
+static int bundle_path(const char *path, char *out, size_t outsz, size_t *len) {
+    const char *p;
+    size_t at = 0, n;
+    int framework = 0;
+    for (p = path; ; p += n + 1) {
+        n = strcspn(p, "/");
+        if (!n || (n == 1 && p[0] == '.') || (n == 2 && p[0] == '.' && p[1] == '.')) return -1;
+        if (framework && n == 8 && !strncmp(p, "Versions", 8) && p[n] == '/') {
+            size_t m = strcspn(p + n + 1, "/");
+            const char *v = p + n + 1;
+            if (!m || (m == 1 && v[0] == '.') || (m == 2 && v[0] == '.' && v[1] == '.') || v[m] != '/') return -1;
+            p += n + 1; n = m; framework = 0;
+            continue;
+        }
+        if (at + n + 2 > outsz) return -1;
+        if (at) out[at++] = '/';
+        memcpy(out + at, p, n); at += n; out[at] = 0;
+        framework = n > 10 && !strncmp(p + n - 10, ".framework", 10);
+        if (!p[n]) break;
+    }
+    *len = at;
+    return 0;
+}
+
+/* Records UNIT's own image (unit_images: image -> unit). A dylib unit is its image. A framework's is NAME beside its
+ * Headers, realpath'd as HEADER is: the first "DIR/Headers/" prefix of HEADER where DIR/NAME is UNIT/NAME once
+ * Versions/V is set aside. 0, or -1 out of memory. */
+static int note_unit_image(ObjcAnalysis *a, const char *unit, const char *header) {
+    char img[4096], want[4096], norm[4096];
+    const char *name = strrchr(unit, '/'), *h;
+    size_t nl, len;
+    name = name ? name + 1 : unit;
+    nl = strlen(name);
+    if (nl <= 10 || strcmp(name + nl - 10, ".framework"))
+        return objc_map_get(a->unit_images, unit) || objc_map_put(a->unit_images, unit, unit) >= 0 ? 0 : -1;
+    if (snprintf(want, sizeof want, "%s/%.*s", unit, (int)(nl - 10), name) >= (int)sizeof want) return 0;
+    for (h = header; (h = strstr(h, "/Headers/")); h++) {
+        if (snprintf(img, sizeof img, "%.*s/%.*s", (int)(h - header), header, (int)(nl - 10), name) >= (int)sizeof img) return 0;
+        if (bundle_path(img, norm, sizeof norm, &len) || strcmp(norm, want)) continue;
+        return objc_map_get(a->unit_images, img) || objc_map_put(a->unit_images, img, unit) >= 0 ? 0 : -1;
+    }
+    return 0;
+}
+
+static int load_coverage(ObjcAnalysis *a) {
+    FILE *f; char *line, path[4096]; size_t lineno = 0;
+    int status = OBJC_OK;
+    if (snprintf(path, sizeof path, "%s/coverage.tsv", a->references_dir) >= (int)sizeof path)
+        return objc_fail(a, "unreadable-reference", NULL, 0, "path too long");
+    if (!(f = fopen(path, "r")))
+        return errno == ENOENT ? OBJC_OK : objc_fail(a, "unreadable-reference", NULL, 0, "%s: %s", path, strerror(errno));
+    if (!(line = malloc(LINE_MAX_BYTES))) { fclose(f); return objc_fail(a, "out-of-memory", NULL, 0, "reference"); }
+    while (status == OBJC_OK && fgets(line, LINE_MAX_BYTES, f)) {
+        char *c[6];
+        size_t len = strlen(line);
+        int r = 0;
+        lineno++;
+        if (!len || line[len - 1] != '\n') { status = objc_fail(a, "malformed-reference", NULL, 0, "coverage.tsv:%zu unterminated", lineno); break; }
+        line[len - 1] = 0;
+        if (lineno == 1) {
+            if (strcmp(line, "# objc-coverage 1")) status = objc_fail(a, "malformed-reference", NULL, 0, "coverage.tsv: not schema 1");
+            continue;
+        }
+        if (split(line, c, 5) != 5 || (strcmp(c[0], "floor") && strcmp(c[0], "newer")) || !*c[1] ||
+            (strcmp(c[3], "reached") && strcmp(c[3], "excluded") && strcmp(c[3], "unit-excluded") && strcmp(c[3], "out-of-scope")) ||
+            !strcmp(c[1], "-") != !strcmp(c[3], "out-of-scope")) {
+            status = objc_fail(a, "malformed-reference", NULL, 0, "coverage.tsv:%zu not a coverage row", lineno);
+            break;
+        }
+        if (!strcmp(c[1], "-")) continue;
+        if (!strcmp(c[3], "unit-excluded")) r = objc_map_get(a->coverage, c[1]) ? map_replace(a->coverage, c[1], "excluded") : objc_map_put(a->coverage, c[1], "excluded");
+        else if (!objc_map_get(a->coverage, c[1])) r = objc_map_put(a->coverage, c[1], "covered");
+        if (r >= 0 && strcmp(c[2], "-")) r = note_unit_image(a, c[1], c[2]);
+        if (r >= 0 && !strcmp(c[0], "floor") && !objc_map_get(a->floor_units, c[1])) r = objc_map_put(a->floor_units, c[1], c[1]);
+        if (r < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "coverage");
+    }
+    if (status == OBJC_OK && ferror(f)) status = objc_fail(a, "unreadable-reference", NULL, 0, "coverage.tsv: read error");
+    if (status == OBJC_OK && !lineno) status = objc_fail(a, "malformed-reference", NULL, 0, "coverage.tsv: empty, not even a header");
+    free(line); fclose(f);
+    return status;
+}
+
+int objc_image_covered(const ObjcAnalysis *a, const char *path) {
+    char norm[4096];
+    const char *u, *v;
+    size_t at, end;
+    if (!a->coverage || !path || path[0] != '/' || bundle_path(path + 1, norm, sizeof norm, &at)) return 0;
+    for (end = at; end; ) {   /* a unit-excluded unit encloses it: never covered, captured or not */
+        char save = norm[end];
+        norm[end] = 0;
+        v = objc_map_get(a->coverage, norm);
+        norm[end] = save;
+        if (v) { if (strcmp(v, "covered")) return 0; break; }
+        while (end && norm[--end] != '/') ;
+    }
+    if ((u = objc_map_get(a->unit_images, path + 1)) && (v = objc_map_get(a->coverage, u)) && !strcmp(v, "covered") &&
+        !objc_map_get(a->floor_units, u))
+        return 1;   /* a unit only the newer SDK has: nothing of it is on the floor to measure */
+    return image_of_path(a, path) != NULL;   /* the capture recorded its runtime contribution, none included */
+}
+
+/* Floor SDK protocols reachable from those already in *PS through protocol-inherits rows, each once. */
+static int floor_protocol_closure(const ObjcAnalysis *a, char ***ps, size_t *np) {
+    size_t j, i, k;
+    for (j = 0; j < *np; j++)
+        for (i = 0; i < a->n_fl_inherits; i++) {
+            const char *r = a->fl_inherits[i], *up;
+            size_t n = strcspn(r, "\t");
+            if (strlen((*ps)[j]) != n || strncmp(r, (*ps)[j], n)) continue;
+            up = r + n + 1;
+            for (k = 0; k < *np && strcmp((*ps)[k], up); k++) ;
+            if (k == *np && objc_strv_push(ps, np, up)) return -1;
+        }
+    return 0;
+}
+
+int objc_floor_sdk_conforms(const ObjcAnalysis *a, const char *cls, const char *protocol) {
+    char **ps = NULL, sup[256], cur[256];
+    size_t np = 0, i, depth;
+    int hit = 0;
+    if (!cls || !protocol || !a->fl_class) return 0;
+    snprintf(cur, sizeof cur, "%s", cls);
+    for (depth = 0; depth < 64; depth++) {
+        const char *c;
+        for (i = 0; i < a->n_fl_conforms; i++) {
+            const char *r = a->fl_conforms[i];
+            size_t n = strcspn(r, "\t");
+            if (strlen(cur) == n && !strncmp(r, cur, n) && objc_strv_push(&ps, &np, r + n + 1)) goto done;
+        }
+        if (!(c = objc_map_get(a->fl_class, cur))) break;
+        snprintf(sup, sizeof sup, "%.*s", (int)strcspn(c, "\t"), c);
+        if (!strcmp(sup, "-")) break;
+        snprintf(cur, sizeof cur, "%s", sup);
+    }
+    if (floor_protocol_closure(a, &ps, &np)) goto done;
+    for (i = 0; i < np && !hit; i++) hit = !strcmp(ps[i], protocol);
+done:
+    drop_strv(ps, np);
+    return hit;
+}
+
+int objc_load_declarations(ObjcAnalysis *a) {
+    int rc;
+    if (!a->references_dir) return objc_fail(a, "no-references", NULL, 0, "no reference set");
+    if ((!a->nw_method && !(a->nw_method = objc_map_create())) || (!a->nw_class && !(a->nw_class = objc_map_create())) ||
+        (!a->fl_method && !(a->fl_method = objc_map_create())) || (!a->fl_class && !(a->fl_class = objc_map_create())) ||
+        (!a->nw_later_sel && !(a->nw_later_sel = objc_map_create())) || (!a->nw_encoding && !(a->nw_encoding = objc_map_create())) ||
+        (!a->nw_proto_encoding && !(a->nw_proto_encoding = objc_map_create())) || (!a->coverage && !(a->coverage = objc_map_create())) ||
+        (!a->unit_images && !(a->unit_images = objc_map_create())) || (!a->floor_units && !(a->floor_units = objc_map_create())))
+        return objc_fail(a, "out-of-memory", NULL, 0, "reference maps");
+    if ((rc = load_sdk(a, "newer-sdk.tsv", a->nw_method, a->nw_class))) return rc;
+    if ((rc = load_sdk(a, "floor-sdk.tsv", a->fl_method, a->fl_class))) return rc;
+    return load_coverage(a);
+}
+
 int objc_load_reference_set(ObjcAnalysis *a) {
     int rc;
     if (!a->references_dir) return objc_fail(a, "no-references", NULL, 0, "no reference set");
     if (!(a->rt_class = objc_map_create()) || !(a->rt_method = objc_map_create()) ||
         !(a->rt_witness = objc_map_create()) || !(a->rt_behavior = objc_map_create()) ||
         !(a->rt_image_role = objc_map_create()) || !(a->rt_override = objc_map_create()) ||
-        !(a->nw_method = objc_map_create()) || !(a->nw_class = objc_map_create()) ||
-        !(a->fl_method = objc_map_create()) || !(a->fl_class = objc_map_create()) ||
-        !(a->nw_later_sel = objc_map_create()) || !(a->nw_encoding = objc_map_create()) ||
-        !(a->nw_proto_encoding = objc_map_create()) || !(a->rt_image_path = objc_map_create()) ||
-        !(a->rt_method_shadowed = objc_map_create()))
+        !(a->rt_image_path = objc_map_create()) || !(a->rt_method_shadowed = objc_map_create()))
         return objc_fail(a, "out-of-memory", NULL, 0, "reference maps");
     if ((rc = load_runtime(a))) return rc;
-    if ((rc = load_sdk(a, "newer-sdk.tsv", a->nw_method, a->nw_class))) return rc;
-    if ((rc = load_sdk(a, "floor-sdk.tsv", a->fl_method, a->fl_class))) return rc;
+    if ((rc = objc_load_declarations(a))) return rc;
     return objc_load_gprs_catalogs(a);
 }
 

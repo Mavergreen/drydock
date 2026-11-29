@@ -50,6 +50,8 @@ static void destroy_pipeline(ObjcAnalysis *a) {
     objc_map_destroy(a->nw_method); objc_map_destroy(a->nw_class); objc_map_destroy(a->fl_method);
     objc_map_destroy(a->fl_class); objc_map_destroy(a->nw_later_sel); objc_map_destroy(a->nw_encoding);
     objc_map_destroy(a->nw_proto_encoding); free_strv(a->nw_conforms, a->n_nw_conforms); free_strv(a->nw_inherits, a->n_nw_inherits);
+    free_strv(a->fl_conforms, a->n_fl_conforms); free_strv(a->fl_inherits, a->n_fl_inherits);
+    objc_map_destroy(a->coverage); objc_map_destroy(a->unit_images); objc_map_destroy(a->floor_units); free_strv(a->uncovered_units, a->n_uncovered_units);
     objc_map_destroy(a->sel_gprs); objc_map_destroy(a->fn_gprs); objc_map_destroy(a->sel_relied); objc_map_destroy(a->fn_home);
     objc_map_destroy(a->sel_variadic); objc_map_destroy(a->sel_oversix);
     free_strv(a->root_selectors, a->n_root_selectors);

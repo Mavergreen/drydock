@@ -168,4 +168,70 @@ env -i PATH=/usr/bin:/bin "$CC" -arch x86_64 -isysroot "$SDK" -mmacosx-version-m
 q 'sel	two:args:	0' | is own_encoding 4 --references "$REF" --artifact "$T/own"
 q 'sel	zzOwnDouble:	1' | is own_encoding_stret 3 --references "$REF" --artifact "$T/own"
 q 'sel	two:args:	0' | is own_encoding_needs_catalogs -1 --artifact "$T/own"
+
+# spec: src/objc/report.h objc_image_covered -- with no floor capture loaded, an install name is covered only when it
+#       is exactly the own image of a covered unit only the newer SDK has, realpath'd as coverage.tsv's header paths are
+#       (Versions/A/AVFAudio; a nested framework's under its parent's version; a dylib's by its path). A floor unit's
+#       image is covered only when the capture recorded it, and none is loaded here: AppKit, AE, libobjc and JavaVM are
+#       not (with the capture, objc-classification-test.sh's gate-base and gate-floor-uncaptured cases). Nothing else in
+#       a bundle is: not the top-level or Versions/Current symlink, not a plug-in or nested framework that is no unit
+#       (PMBrowser), not what a symlink out of the bundle reaches (JavaVM's CurrentJDK, Python 2.3's site-packages).
+#       Nor a unit-excluded one, a private framework, a /usr/lib dylib that is no unit, a relative or @rpath name, or a
+#       name with a . or .. component.
+cov() { q "covered	$2" | is "$1" "$3" --references "$REF" --declarations; }
+cov floor_unit_uncaptured /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit 0
+cov covered_newer_only /System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio 1
+cov newer_top_symlink /System/Library/Frameworks/AVFAudio.framework/AVFAudio 0
+cov newer_current_symlink /System/Library/Frameworks/AVFAudio.framework/Versions/Current/AVFAudio 0
+cov covered_newer_nested /System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/Frameworks/MPSCore.framework/Versions/A/MPSCore 1
+cov newer_nested_unversioned /System/Library/Frameworks/MetalPerformanceShaders.framework/Frameworks/MPSCore.framework/MPSCore 0
+cov covered_newer_dylib /usr/lib/libcompression.dylib 1
+cov framework_top_symlink /System/Library/Frameworks/AppKit.framework/AppKit 0
+cov framework_current_symlink /System/Library/Frameworks/AppKit.framework/Versions/Current/AppKit 0
+cov framework_other_version /System/Library/Frameworks/AppKit.framework/Versions/B/AppKit 0
+cov inside_bundle /System/Library/Frameworks/AppKit.framework/Versions/C/Resources/x.dylib 0
+cov plugin_in_covered_unit /System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/Print.framework/Versions/A/Plugins/PMBrowser.framework/Versions/A/PMBrowser 0
+cov symlink_out_of_bundle /System/Library/Frameworks/JavaVM.framework/Versions/CurrentJDK/Libraries/libawt.jnilib 0
+cov symlink_to_third_party /System/Library/Frameworks/Python.framework/Versions/2.3/lib/python2.3/site-packages/objc/_objc.so 0
+cov floor_nested_uncaptured /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/AE.framework/Versions/A/AE 0
+cov floor_dylib_uncaptured /usr/lib/libobjc.A.dylib 0
+# spec: src/objc/report.h objc_image_covered -- JavaVM is a parsed floor unit whose image the capture excludes (it
+#       exits 97, "No Java runtime present"), so its runtime is never measured: not covered, whatever is loaded.
+cov covered_java /System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM 0
+cov excluded_floor_only /System/Library/Frameworks/DVComponentGlue.framework/Versions/A/DVComponentGlue 0
+cov excluded_both /System/Library/Frameworks/Kernel.framework/Versions/A/Kernel 0
+cov excluded_symlinked_headers /System/Library/Frameworks/CoreMIDIServer.framework/Versions/A/CoreMIDIServer 0
+cov private_framework /System/Library/PrivateFrameworks/Fixture.framework/Fixture 0
+cov not_a_unit_dylib /usr/lib/libc++.1.dylib 0
+cov rpath @rpath/AppKit.framework/Versions/C/AppKit 0
+cov relative System/Library/Frameworks/AppKit.framework/AppKit 0
+cov dotdot /System/Library/Frameworks/AppKit.framework/../../PrivateFrameworks/Fixture.framework/Fixture 0
+cov dot /System/Library/Frameworks/./AppKit.framework/AppKit 0
+cov empty_component /System/Library//Frameworks/AppKit.framework/AppKit 0
+cov bundle_itself /System/Library/Frameworks/AppKit.framework 0
+# spec: src/objc/report.h objc_floor_sdk_conforms -- declarations, never runtime credit: the floor SDK's conformance rows, up the floor SDK's superclass chain and
+#       through protocol inheritance: NSMutableArray has NSCopying from NSArray, and NSCoding from NSArray's NSSecureCoding.
+#       From floor rows only: a fixture set whose newer SDK alone adds conformances the floor lacks.
+conf() { q "sdk-conforms	$2	$3" | is "$1" "$4" --references "${CONF_REF:-$REF}" --declarations; }
+conf sdk_conforms_through_superclass NSMutableArray NSCopying 1
+conf sdk_conforms_through_inheritance NSMutableArray NSCoding 1
+conf sdk_conforms_root NSMutableArray NSObject 1
+conf sdk_conforms_not NSArray NSTextDelegate 0
+conf sdk_conforms_unknown_class MGNowhere NSObject 0
+mkdir "$T/conf"
+row() { printf '%s\tMGKit\t%s\t-\t%s\t-\t-\t-\t0\tMGKit.h:1\t%s\n' "$1" "$2" "$3" "$4"; }
+{ row class MGBase - -; row class MGSub MGBase -; row class MGOther - -
+  row conformance MGBase MGProto interface; row conformance MGOther MGChild interface
+  row protocol-inherits MGChild MGProto protocol; row protocol-inherits MGLoop MGLoop2 protocol; row protocol-inherits MGLoop2 MGLoop protocol
+  row conformance MGOther MGLoop interface; } >"$T/conf/floor-sdk.tsv"
+{ row class MGSub MGBase -; row conformance MGSub MGNewer interface; row protocol-inherits MGProto MGNewerParent protocol; } >"$T/conf/newer-sdk.tsv"
+CONF_REF="$T/conf"
+conf sdk_fixture_through_superclass MGSub MGProto 1
+conf sdk_fixture_through_inheritance MGOther MGProto 1
+conf sdk_fixture_not_downward MGBase MGChild 0
+conf sdk_fixture_newer_conformance MGSub MGNewer 0
+conf sdk_fixture_newer_inheritance MGBase MGNewerParent 0
+conf sdk_fixture_cycle MGOther MGNowhere 0
+conf sdk_fixture_cycle_member MGOther MGLoop2 1
+CONF_REF=
 echo PASS

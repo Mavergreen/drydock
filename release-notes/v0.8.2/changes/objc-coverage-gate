@@ -1,0 +1,1 @@
+drydock-objc leaves a verdict unresolved when the artifact links a system image whose runtime the floor capture never recorded, unless only newer SDKs have it, naming it in uncovered_units.

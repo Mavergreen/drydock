@@ -46,7 +46,9 @@
  * floor-runtime.tsv SHA-256 and the capture tool source -- whether or not R1 closed anything. Next to it,
  * closure_class_roots records the measured fact R1 on receivers of unknown class rests on: how many
  * classes the artifact defines and their roots, run-time class creation sites, dependencies the floor
- * capture did not load, each class or dependency that keeps R1 off, and whether R1 applies. */
+ * capture did not load, each class or dependency that keeps R1 off, and whether R1 applies. The artifact's
+ * uncovered_units lists the images it links that the API map does not cover (classify.c, the coverage gate), or is
+ * null when classification never ran. */
 #include <CommonCrypto/CommonDigest.h>
 #include <dirent.h>
 #include <errno.h>
@@ -158,7 +160,7 @@ static int manifest_from(ObjcAnalysis *a, const char *dir, char *path, const jso
     DIR *dd;
     struct dirent *de;
     size_t fi, ri;
-    static const char *const NEED[] = { "floor-sdk.tsv", "floor-signatures.tsv", "newer-sdk.tsv", "floor-runtime.tsv", "cluster-witnesses.json" };
+    static const char *const NEED[] = { "floor-sdk.tsv", "floor-signatures.tsv", "newer-sdk.tsv", "floor-runtime.tsv", "cluster-witnesses.json", "coverage.tsv" };
     if (objc_file_sha256(path, manifest_sha)) return objc_fail(a, "unreadable-reference", NULL, 0, "%s", path);
     if (!objc_jis_int(member(m, "schema"), 1) || !(files = arr(m, "files")))
         return objc_fail(a, "malformed-reference", NULL, 0, "%s: not a schema-1 manifest", path);
@@ -1567,6 +1569,12 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
         kstr(o, "floor_runtime", role ? role : "not-captured", 0); raw(o, "}");
     }
     raw(o, "]");
+    key(o, "uncovered_units", 0);
+    if (a->uncovered_measured) {
+        raw(o, "[");
+        for (i = 0; i < a->n_uncovered_units; i++) { if (i) raw(o, ", "); jstr(o, a->uncovered_units[i]); }
+        raw(o, "]");
+    } else raw(o, "null");
     key(o, "providers", 0); raw(o, "[");
     for (i = 0; i < a->n_providers; i++) {
         const ObjcProvider *p = &a->providers[i];

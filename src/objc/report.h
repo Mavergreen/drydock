@@ -338,6 +338,13 @@ typedef struct {
     ObjcMap *nw_proto_encoding;   /* newer SDK: "protocol\tkind\tselector" -> type encoding, required methods only */
     char **nw_conforms; size_t n_nw_conforms;   /* newer SDK: "class\tprotocol", each adoption */
     char **nw_inherits; size_t n_nw_inherits;   /* newer SDK: "protocol\tprotocol it inherits" */
+    char **fl_conforms; size_t n_fl_conforms;   /* floor SDK: the same rows (objc_floor_sdk_conforms) */
+    char **fl_inherits; size_t n_fl_inherits;
+    ObjcMap *coverage;            /* coverage.tsv: unit -> "covered", or "excluded" when a side unit-excludes it */
+    ObjcMap *unit_images;         /* each unit's own image, realpath'd as its header paths are -> the unit */
+    ObjcMap *floor_units;         /* each unit a floor row of coverage.tsv names -> itself */
+    char **uncovered_units; size_t n_uncovered_units;   /* linked images objc_image_covered rejects, sorted (classify.c) */
+    int uncovered_measured;       /* classify.c computed uncovered_units (the report prints null otherwise) */
     /* Argument registers (reference.c): selector -> the most parameter GPRs any declaration takes, and C
      * function -> its GPRs; "-" unbounded. Each catalog flag says it loaded (objc_load_gprs_catalogs). */
     ObjcMap *sel_gprs, *fn_gprs;
@@ -415,6 +422,22 @@ int objc_strv_push(char ***v, size_t *n, const char *s);
 /* reference.c: the versioned set's runtime capture, newer-SDK catalog and floor declarations,
  * from references_dir (manifest already verified by the front end). 0 or 4. */
 int objc_load_reference_set(ObjcAnalysis *a);
+/* The declarations alone, from references_dir (objc_load_reference_set calls it): newer-sdk.tsv, floor-sdk.tsv and
+ * coverage.tsv. The analyzer refuses a set without coverage.tsv (main.c NEED); a test driver's partial set without it
+ * has no unit, so only what a loaded capture recorded is covered. 0 or 4. */
+int objc_load_declarations(ObjcAnalysis *a);
+/* Whether install name PATH is covered: an image the floor capture recorded, whose runtime contribution is measured,
+ * or exactly the own image of a covered unit only the newer SDK has (a framework's NAME beside its Headers,
+ * realpath'd as coverage.tsv's header paths are; a dylib's by its path). A floor unit's image the capture did not
+ * record (JavaVM, RubyCocoa, a 32-bit-only framework) is not covered: its runtime was never measured. Nothing is
+ * covered by lying in a bundle: not a plug-in, a nested framework that is no unit, or what a symlink out of the bundle
+ * reaches. Anything a unit-excluded unit encloses (Versions/V aside) never is, captured or not; nor is a relative
+ * name, or one with an empty, . or .. component. */
+int objc_image_covered(const ObjcAnalysis *a, const char *path);
+/* Whether the floor SDK's headers declare CLASS conforming to PROTOCOL: a conformance row of CLASS or of a superclass
+ * the floor SDK declares, to PROTOCOL or to one inheriting it there. Declarations only, never runtime credit: neither
+ * the floor capture nor the artifact's floor closure is consulted. */
+int objc_floor_sdk_conforms(const ObjcAnalysis *a, const char *cls, const char *protocol);
 /* The artifact's floor closure: the captured images its own and its shipped images' load commands name,
  * then, in a schema-2 capture, every image-dep they reach that dyld loaded. A schema-1 capture has no
  * image-dep rows: its closure is only the images named directly. 0 or 4. */
