@@ -1,0 +1,211 @@
+.TH DRYDOCK-OBJC 1 "2026-11-29" "Drydock" "User Commands"
+.SH NAME
+drydock\-objc \- report which Objective\-C message sends the Mavericks runtime and SDK can answer
+.SH SYNOPSIS
+.B drydock\-objc analyze
+.RI "\-\-artifact FILE \-\-root DIR \-\-report NEW_FILE [\-\-references DIR] [\-\-root\-kind tree|volume] [option VALUE]..."
+.br
+.B drydock\-objc evidence
+.RI "\-\-artifact FILE \-\-prestrip FILE \-\-source\-root DIR [\-\-link\-map FILE [\-\-provider\-prefix DIR]] [\-\-references DIR] \-\-output NEW_FILE"
+.br
+.B drydock\-objc evidence
+.RI "\-\-tree\-digest\-only \-\-source\-root DIR"
+.br
+.B drydock\-objc evidence
+.RI "\-\-sdk\-digest\-only \-\-sdk\-root DIR"
+.br
+.B drydock\-objc link\-args
+.RI "\-\-prefix PREFIX \-\-link\-map FILE [\-\-provider ID]..."
+.br
+.B drydock\-objc resolve
+.RI "\-\-artifact FILE \-\-reviewed FILE \-\-output NEW_FILE"
+.br
+.B drydock\-objc receipt
+.RI "\-\-clang\-prefix PREFIX \-\-sdk FLOOR_SDK \-\-inputs FILE \-\-root DIR [\-\-root DIR]... \-\-unit LABEL [\-\-unit LABEL]... [\-\-include LABELDIR]... [\-\-unit\-flags LABEL] \-\-output NEW_FILE"
+.SH DESCRIPTION
+Given an Objective-C binary built for Mavericks, report which of its message sends the Mavericks runtime and SDK can answer.
+It has five subcommands:
+.IP \[bu] 2
+\fBdrydock\-objc analyze\fR: analyze an artifact against the reference set and write a report.
+Non-system images the artifact loads are found inside \fB\-\-root\fR.
+With \fB\-\-root\-kind volume\fR, \fB\-\-root\fR is a staged volume as installed at \fB/\fR: an absolute install name such as \fB/usr/local/lib/libfuse.2.dylib\fR and every symlink resolve inside it, never on the host.
+.IP \[bu] 2
+\fBdrydock\-objc evidence\fR: write the source-side evidence an artifact\(aqs analysis is checked against, or with \fB\-\-tree\-digest\-only\fR or \fB\-\-sdk\-digest\-only\fR just print a digest of a source tree or an SDK.
+.IP \[bu] 2
+\fBdrydock\-objc link\-args\fR: print the link arguments for a provider prefix and link map; \fB\-\-provider ID\fR, repeatable, limits them to the providers named, so a consumer roots and links only what it uses.
+.IP \[bu] 2
+\fBdrydock\-objc receipt\fR: write an Objective-C provider\(aqs source receipt: every Objective-C send in its verified prepared sources, with the identities of the clang (its libclang version), the SDK and the tool that took it.
+.IP \[bu] 2
+\fBdrydock\-objc resolve\fR: fill reviewed schema-2 build evidence\(aqs symbols and crate disambiguators from an artifact, so a product\(aqs CI regenerates them on every build.
+A reviewed path names one function or the copies of one generic instance; anything else is refused as \fBresolve\-ambiguous\fR.
+.PP
+\fBreceipt\fR compiles every unit alike unless \fB\-\-unit\-flags LABEL\fR names a file the build writes, an input to the receipt.
+It has one line per \fB\-\-unit\fR: the unit, then its flags, tab-separated (or the unit alone for none), each line ending in a newline, at most 1 MiB.
+The flags allowed are \fB\-fobjc\-arc\fR, \fB\-fno\-objc\-arc\fR, \fB\-fno\-modules\fR, \fB\-fno\-autolink\fR, \fB\-w\fR, \fB\-Wall\fR, \fB\-Wextra\fR, \fB\-Werror\fR, \fB\-Wno\-deprecated\-declarations\fR, \fB\-include LABEL\fR (an input) and \fB\-I LABELDIR\fR (a directory some input lies in).
+Anything else, an empty field, an empty or repeated line, or a unit with no line is refused (exit 4) before any parse.
+A receipt written this way is schema 2 (\fB# objc\-source\-receipt 2\fR) and records each unit\(aqs flags; without the option it is schema 1.
+\fBanalyze\fR reads both, and reads a receipt only if the same drydock\(aqs receipt tool wrote it.
+When the linker kept one archive member\(aqs copy of a coalesced weak definition and dropped the others, the evidence for that copy attests it.
+The rule needs exactly one member\(aqs copy placed; the app\(aqs copy, or two members\(aq copies, is refused as \fBprovider\-mapping\-mismatch\fR.
+.PP
+\fBanalyze\fR, \fBevidence\fR, \fBlink\-args\fR and \fBreceipt\fR take the arguments and exit statuses of the shipyard scripts they replace; \fBresolve\fR is described under "Build evidence, schema 2".
+Run \fBdrydock\-objc\fR with no arguments for the usage.
+It reads its reference set from \fBshare/drydock/objc/reference\fR, found from where the real \fBdrydock\-objc\fR binary is, so a symlink to it works; \fB\-\-references DIR\fR names another.
+.PP
+All five subcommands run on macOS and on Linux, with the same arguments and exit statuses.
+\fBreceipt\fR takes \fB\-\-clang\-prefix\fR and \fB\-\-sdk\fR, and fetches nothing: you name the clang and the SDK, and it loads that clang\(aqs libclang at run time.
+On Linux, using \fBreceipt\fR needs a host with glibc 2.35 or newer (Ubuntu 22.04+), because the pinned libclang.so needs it; \fBdrydock\-objc\fR itself stays within the archive\(aqs floor.
+.SS Modes and exceptions
+\fBanalyze\fR takes \fB\-\-mode inventory|strict\fR; inventory is the default.
+In strict mode \fBanalyze\fR exits 1 when any send is unsupported or unresolved that no \fB\-\-exceptions\fR record accepts, and names each one on standard error.
+\fB\-\-exceptions FILE\fR names reviewed objc\-api deviation records; a blocking send that one of them names exactly keeps its verdict, is marked in the report, and no longer blocks.
+.PP
+A report is written for exit statuses 0, 1 and 4, never for 2, and never over an existing file.
+.SS Verdicts
+.IP \[bu] 2
+\fBfloor\-supported\fR: the floor runtime resolves the selector on the receiver\(aqs class chain, or the artifact or a shipped image of its closure implements it there.
+.IP \[bu] 2
+\fBguarded\fR: the method is absent from the floor chain, but a measured \fBrespondsToSelector:\fR of exactly this selector on exactly this receiver answers YES on every path to the send, and the build evidence holds a reviewed guard record.
+.IP \[bu] 2
+\fBprovided\fR: a declared, linked and verified provider supplies the method.
+.IP \[bu] 2
+\fBunsupported\fR: the receiver\(aqs class chain is fully measured on the floor, nothing implements the method, and no guard was measured; or the receiver\(aqs class is a later one the newer SDK declares.
+.IP \[bu] 2
+\fBunresolved\fR: anything the analyzer cannot prove either way, such as an open receiver or selector, or a class from an image the floor capture did not record.
+.SS Input strictness
+.PP
+Every JSON input (the reference manifest and cluster witnesses, build evidence, a provider declaration, objc-api exception evidence, reviewed evidence for \fBresolve\fR) must be one UTF-8 JSON object.
+From 0.7.0 these are refused as cannot-measure (exit 4), where 0.6 took them:
+.IP \[bu] 2
+a duplicate key in an object;
+.IP \[bu] 2
+an integer outside a 64-bit signed integer;
+.IP \[bu] 2
+\fB\eu0000\fR in a string;
+.IP \[bu] 2
+a UTF-16 or UTF-32 document, or a UTF-8 byte-order mark;
+.IP \[bu] 2
+a \fBschema\fR other than the integer \fB1\fR (or \fB2\fR where schema 2 exists): \fB1.0\fR and \fBtrue\fR are no longer schema 1;
+.IP \[bu] 2
+a schema-1 guard\(aqs \fBsource.line\fR, or a provider atom\(aqs \fBsize\fR, that is a real number or a boolean, which 0.6 read as an integer (\fB12.5\fR as 12, \fBtrue\fR as 1; an absent or non-numeric \fBsource.line\fR still records 0).
+.PP
+One input is laxer than 0.6\(aqs Foundation reading: a real too small for a double, such as \fB1e\-400\fR, which 10.9 refused, now parses as 0.0.
+It cannot reach a verdict, because every number \fBdrydock\-objc\fR reads must be an integer.
+.PP
+Nesting deeper than 513 levels is refused, as 10.9\(aqs Foundation refused it.
+A parse failure is \fBmalformed\-input\fR, its detail naming the line and column.
+An unknown key is named in document order: the first one the document holds.
+.SS Build evidence, schema 2
+.PP
+Reviewed build evidence is a JSON file a product keeps beside its source.
+Schema 2 keys each review to the code it was about, not to the revision it was made at.
+It names a prepared source tree by \fBsource.tree_sha256\fR, which \fBdrydock\-objc evidence \-\-tree\-digest\-only \-\-source\-root DIR\fR prints.
+Each guard record, R2 type evidence row and R3 position row lists the files it rests on, as \fBsources\fR (\fB{cite, sha256}\fR, a cite being \fBtree:PATH\fR, \fBcrate:NAME\-VERSION/PATH\fR or \fBsdk:PATH\fR), R2 and R3 rows add a free-text \fBnote\fR, and a guard record also lists \fBcovers\fR, the guarded sends it reviewed, per selector with a count; in a fat artifact each slice must show that count.
+\fBcrates[]\fR pins each crate as \fB{name, version, checksum?, disambiguator}\fR, and lists only the crates the artifact\(aqs symbols name; the checksum is provenance (a workspace or path crate has none) and is never compared.
+Its \fBrevision\fR, \fBpatches_sha256\fR and \fBfeatures\fR are provenance only: they are carried into the report and never compared.
+A review holds while its files are unchanged.
+.PP
+\fBanalyze\fR takes the evidence with \fB\-\-build\-evidence FILE\fR and checks it itself: \fB\-\-source\-root DIR\fR is the prepared tree (needed for any row a send uses), \fB\-\-crate\-sources DIR\fR holds the crates as \fBNAME\-VERSION/\fR, and \fB\-\-sdk\-root DIR\fR is the SDK, which an \fBsdk:\fR cite holds against only if its header digest (\fBdrydock\-objc evidence \-\-sdk\-digest\-only \-\-sdk\-root DIR\fR) is the reference set\(aqs pinned floor SDK.
+The analyzer hashes every cited file, and refuses a path that leaves its root.
+A \fBcrate:\fR cite holds only when its \fBNAME\-VERSION\fR is a \fBcrates[]\fR entry\(aqs name and version (a \fB\-\fR in the directory matching a \fB_\fR in the name), a \fBtree:\fR cite may not reach into \fB\&.git\fR (the tree digest leaves it out), and an \fBsdk:\fR cite must be one of the headers the SDK digest covers.
+Records no send uses fail nothing.
+These options need \fB\-\-build\-evidence\fR.
+The refusals, each exit 4:
+.IP \[bu] 2
+\fBsource\-tree\-mismatch\fR: the tree at \fB\-\-source\-root\fR is not the one \fBsource.tree_sha256\fR names, or a row is in use with no \fB\-\-source\-root\fR to verify it.
+.IP \[bu] 2
+\fBguard\-source\-changed\fR, \fBposition\-source\-changed\fR (an R2 or R3 row): a cited file\(aqs hash is not the recorded one.
+.IP \[bu] 2
+\fBguard\-coverage\-changed\fR: the guarded sends in the function copies a guard record names are no longer exactly its \fBcovers\fR.
+.IP \[bu] 2
+\fBcitation\-unverifiable\fR: a cite cannot be checked (no root, no such file, a path out of its root or into \fB\&.git\fR, a crate the evidence does not pin, an \fBsdk:\fR file outside the digest or against an SDK that is not the pinned one).
+.IP \[bu] 2
+\fBlink\-map\-mismatch\fR: \fB\-\-link\-map\fR names a map that does not hash to the evidence\(aqs \fBlink_map.sha256\fR, or the evidence records no link map.
+.IP \[bu] 2
+\fBresolve\-ambiguous\fR: from \fBresolve\fR, not \fBanalyze\fR: a reviewed path names several functions that are not copies of one instance, or a crate\(aqs disambiguator cannot be told from the artifact.
+.PP
+A row names its code by \fBpath\fR; \fBsymbol\fR or \fBsymbols\fR (the copies of one generic instance) are what \fBanalyze\fR matches, and \fBdrydock\-objc resolve\fR writes them.
+A row used while it has neither, or whose symbols are not its path\(aqs, is \fBmalformed\-build\-evidence\fR.
+Schema 1 evidence is accepted and judged as before, revision and all.
+.PP
+\fBdrydock\-objc resolve \-\-artifact FILE \-\-reviewed FILE \-\-output NEW_FILE\fR reads schema-2 reviewed evidence and writes it again with every guard\(aqs, R2 row\(aqs and R3 row\(aqs \fBsymbol\fR or \fBsymbols\fR, and every crate\(aqs \fBdisambiguator\fR, read from the artifact.
+Everything else, \fBartifact\fR and \fBsource\fR included, is copied unchanged: the product\(aqs build stamps those.
+The output is the whole document with its keys sorted by Unicode code point (byte order of their UTF-8, so a non-ASCII key sorts after every ASCII one) and a 2-space indent.
+It exits 0 when it wrote the output; 2 for a usage error, or when \fBNEW_FILE\fR already exists (it never overwrites); 4 having written nothing, with each error on stderr: \fBstale\-build\-evidence\fR for a path no function of the artifact has or a crate no symbol names, \fBresolve\-ambiguous\fR as above, \fBmalformed\-build\-evidence\fR for evidence that is not schema 2.
+.SS Absent-only groups entered twice
+.PP
+\fBanalyze\fR proves an absent-only group\(aqs root from its constructor, with the image\(aqs data at its initial values.
+Other code may still call or jump to the entry of a function that run explored, such as a second initializer calling the root, when neither that function\(aqs own run nor the constructor\(aqs stores into image data, and its own run verifies as the root alone and reaches, reads and adds nothing the constructor\(aqs does not.
+So a root that records its state in a global, or a constructor that stores anywhere in the image, is refused.
+Anything else that refers into that run\(aqs code is \fBprovider\-foreign\-entry\fR.
+.SS Bridges: own-absent groups
+.PP
+A provider group with \fB\(dqguard\(dq: \(dqown\-absent\(dq\fR verifies a runtime bridge: code the app itself names, that adds methods at run time to the app\(aqs own classes, where the floor SDK lacks them.
+The group names no \fBclass\fR.
+Its members are all \fB\(dq\-\(dq\fR instance methods that return no struct or union, each with the implementation symbol of its IMP.
+It may also name \fBclass_table\fR, a data symbol, and \fBsuper_fallbacks\fR, a list of \fB{implementation_symbol, selector}\fR records.
+.PP
+The bridge must keep this contract, or the group is refused:
+.IP \[bu] 2
+One exported root, \fBvoid ROOT(Class)\fR, whose archive member has no initializer (else \fBunsupported\-provider\fR).
+.IP \[bu] 2
+It changes the runtime only by \fBclass_addMethod\fR, with literal selectors and literal type encodings, and looks nothing up.
+A NULL class adds nothing.
+.IP \[bu] 2
+Its only store into the image is the class into \fBclass_table\fR.
+The table\(aqs address is not passed to code the analyzer does not follow, stored outside the frame, or returned, since what that code stores is not measured (else \fBprovider\-unmeasurable\fR).
+.IP \[bu] 2
+It registers each member with a direct \fBclass_addMethod\fR call, in the root\(aqs own function.
+.IP \[bu] 2
+It reads \fBclass_table\fR as unknown, since each call sees what the calls before it stored.
+A search for a free slot must stop at the table\(aqs end, and what the root registers must not depend on the table.
+Every way through the root adds exactly the members, a full table included.
+.IP \[bu] 2
+Each IMP makes its getter sends and its super send itself.
+A helper it calls, unless inlined, leaves argument 0 untyped.
+.PP
+The app calls the root once per class, with a literal class: \fBobjc_getClass(\(dqX\(dq)\fR, a classref, or \fB[X class]\fR.
+A class from any other source is \fBcomputed\-class\-producer\fR, as is one that may be a metaclass (a literal some \fBobjc_getMetaClass\fR call is given, or a slot outside \fB__objc_classrefs\fR) and \fB[X class]\fR where X or an app ancestor implements \fB+class\fR.
+\fBlink\-args\fR does not root an own-absent group; the app\(aqs call does.
+.PP
+For each class the app passes, \fBanalyze\fR checks that the class and its app ancestors lack each member and are not bridged themselves, that the nearest ancestor the floor knows has it with the newer SDK\(aqs encoding, and that its framework, and any image that puts a member on that ancestor\(aqs chain, is strongly loaded.
+The findings are \fBbridge\-class\-not\-own\fR (the class is not one the artifact defines), \fBprovider\-absent\-from\-floor\fR (no floor ancestor, or a member the floor lacks), \fBprovider\-abi\-mismatch\fR (the encoding differs) and \fBprovider\-guard\-violation\fR (the app already has the member, or an app ancestor is bridged too, whose IMPs\(aq super sends would reach each other).
+\fBbridge\-class\-not\-own\fR and \fBcomputed\-class\-producer\fR are reported at the call to the root.
+.PP
+A bridge credits nothing as \fBprovided\fR.
+It credits two things:
+.IP \[bu] 2
+A member IMP\(aqs sends are judged with argument 0 typed as an instance of the bridged classes.
+The IMP must be reached only by the root\(aqs registration.
+A member IMP whose address is also stored in data (a registration table) or taken anywhere else leaves argument 0 untyped, so its sends are judged as any open receiver\(aqs.
+.IP \[bu] 2
+One super send per IMP: every IMP that super-sends needs its own \fBsuper_fallbacks\fR record, and a record excuses only a super send of that IMP\(aqs own member selector, given as a literal or as the IMP\(aqs \fB_cmd\fR.
+A record that excuses no send is listed in the report\(aqs \fBunused_super_fallbacks\fR.
+.PP
+A root no call site names is inactive.
+No class is verified, its IMPs\(aq sends are unreachable, the exit is 0, and its records are listed under \fBunused_super_fallbacks\fR.
+If something takes the root\(aqs address other than a bridge call, that is \fBprovider\-foreign\-entry\fR, and a \fBclass_addMethod\fR call outside the root\(aqs own function is \fBprovider\-unexplored\-mutation\fR.
+An instruction the analyzer does not model in the root, such as a vectorized loop, makes it cannot-measure; build such loops with vectorization disabled.
+.SS Undecoded bytes in code
+.PP
+Bytes in code that no instruction covers can hold a value that happens to land on a selector reference or lazy pointer, and \fBanalyze\fR refuses such a window as \fBundecodable\-objc\-reference\fR.
+Constant tables in assembly (aws-lc\(aqs, for one) do this by chance.
+\fBdrydock\-objc evidence \-\-link\-map FILE\fR binds the link\(aqs map as \fBlink_map.sha256\fR, with or without \fB\-\-provider\-prefix\fR.
+\fBanalyze \-\-link\-map FILE\fR, which needs \fB\-\-build\-evidence\fR naming that map, clears a window only when the map places it in an object file whose bytes there match the image and carry no relocation, so the assembler fixed them and they can reach only that object\(aqs own section, and the address they would name lies outside it.
+The object comes from the map\(aqs path, or by its basename from exactly one \fB\-\-object\-dir DIR\fR (repeatable), for a build whose objects have moved.
+Both options are optional; a window that cannot be cleared still refuses, and its detail ends \fB(not attested: REASON)\fR.
+Given \fB\-\-link\-map\fR, the report adds \fBundecoded_code_bytes_attested\fR: of \fBundecoded_code_bytes\fR, the whole undecoded runs that passed the sweep only because some window in them was cleared this way.
+A run with one cleared window counts in full, its other bytes included.
+.SH EXIT STATUS
+For \fBanalyze\fR:
+.IP \[bu] 2
+0: measured, and in strict mode nothing blocks.
+.IP \[bu] 2
+1: strict mode, and some send blocks.
+.IP \[bu] 2
+2: misuse: a missing, unknown or repeated option, an artifact outside the root, or a report destination that already exists or whose directory does not.
+.IP \[bu] 2
+4: cannot measure: unreadable or unverifiable inputs, an unsupported reader shape, stale or malformed evidence, or a non-system dependency not shipped inside \fB\-\-root\fR.
+.SH SEE ALSO
+.BR drydock\-resources (1),
+.BR drydock\-macho\-rewrite (1)

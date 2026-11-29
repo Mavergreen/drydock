@@ -17,8 +17,10 @@ t=$(mktemp -d "${TMPDIR:-/tmp}/installed-layout.XXXXXX")
 trap 'rm -rf "$t"' EXIT
 
 "$CMAKE" --install "$B" --prefix "$t/tree" >/dev/null
-[ -f "$t/tree/share/man/man1/drydock-macho-rewrite.1" ] \
-  || { echo "FAIL: the install has no share/man/man1/drydock-macho-rewrite.1"; exit 1; }
+for page in drydock-macho-rewrite drydock-objc drydock-resources; do
+  [ -f "$t/tree/share/man/man1/$page.1" ] \
+    || { echo "FAIL: the install has no share/man/man1/$page.1"; exit 1; }
+done
 [ -x "$t/tree/bin/drydock-objc" ] \
   || { echo "FAIL: the install has no executable bin/drydock-objc"; exit 1; }
 [ -x "$t/tree/bin/drydock-resources" ] \

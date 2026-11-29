@@ -1,0 +1,133 @@
+.TH DRYDOCK-RESOURCES 1 "2026-11-29" "Drydock" "User Commands"
+.SH NAME
+drydock\-resources \- make the nibs of a newer app load on Mavericks
+.SH SYNOPSIS
+.B drydock\-resources dump
+.RI "[\-\-target 10.9] [\-\-references DIR] NIB"
+.br
+.B drydock\-resources build
+.RI "[\-\-target 10.9] [\-\-resource\-references DIR] [\-\-no\-adapt[=RULE]]... TEXT \-o NIB"
+.br
+.B drydock\-resources check
+.RI "[\-\-target 10.9] [\-\-references DIR] [\-\-resource\-references DIR] [\-\-no\-adapt[=RULE]]... [\-\-exceptions FILE] [\-\-report NEW_FILE] BUNDLE|NIB|TEXT"
+.br
+.B drydock\-resources convert
+.RI "[check\(aqs options] [\-\-no\-strict] BUNDLE|NIB"
+.SH DESCRIPTION
+\fBdrydock\-resources\fR makes the nibs of an app built for a newer macOS load on Mavericks.
+Modern Xcode compiles nibs as NIBArchive files, which 10.9\(aqs AppKit cannot read; \fBdrydock\-resources\fR rewrites them as the keyed archives 10.9 reads, adapts what 10.9 would lay out differently, and reports what it cannot fix.
+It runs on macOS and Linux.
+It has four subcommands:
+.IP \[bu] 2
+\fBdrydock\-resources dump NIB\fR prints a nib (a NIBArchive file, or a nib directory\(aqs \fBkeyedobjects.nib\fR) as text a person can read, diff and edit.
+.IP \[bu] 2
+\fBdrydock\-resources build TEXT \-o NIB\fR builds a keyed-archive nib from that text, replacing \fBNIB\fR whole or leaving it as it was.
+.IP \[bu] 2
+\fBdrydock\-resources check BUNDLE|NIB|TEXT\fR prints every finding for every nib of a bundle, or for one nib, nib directory, \fB\&.storyboardc\fR or dump, one per line, sorted: \fBNIB: SEVERITY: KIND ITEM (DETAIL)\fR.
+.IP \[bu] 2
+\fBdrydock\-resources convert BUNDLE|NIB\fR checks as \fBcheck\fR does, then rewrites each NIBArchive nib in place as a keyed archive, adapted.
+A keyed nib is left byte for byte unless a rule adapts it.
+.PP
+Every subcommand takes \fB\-\-target 10.9\fR, the only target.
+\fBcheck\fR and \fBconvert\fR take \fB\-\-report NEW_FILE\fR for a JSON report, which never replaces a file.
+The tool finds Drydock\(aqs reference data beside its real binary, under \fBshare/drydock/objc/reference\fR and \fBshare/drydock/resources/reference\fR.
+\fB\-\-references DIR\fR names another of the first, for \fBdump\fR, \fBcheck\fR and \fBconvert\fR; \fB\-\-resource\-references DIR\fR another of the second, for \fBbuild\fR, \fBcheck\fR and \fBconvert\fR.
+.SS Strict by default
+.PP
+\fBconvert\fR is strict: any finding no exception accepts means it writes nothing at all.
+\fB\-\-no\-strict\fR writes every nib but those it cannot encode or whose objects\(aq classes it cannot resolve, and still exits 1.
+A NIBArchive nib held back this way, by a \fBblocks\-write\fR finding, stays NIBArchive, and its \fBnibarchive\-format\fR line becomes a \fBfinding\fR that says so, even when the \fBblocks\-write\fR finding is accepted.
+Every nib is staged beside itself before any is renamed into place, so a nib that cannot be staged leaves every nib as it was.
+The renames themselves are one at a time: if one fails partway through a bundle, the nibs before it are new and the rest old, and the report names those written.
+.SS Adaptation rules
+.PP
+Two rules rewrite what 10.9 takes literally in a modern nib.
+They are on by default, \fB\-\-no\-adapt\fR turns both off, and \fB\-\-no\-adapt=RULE\fR turns off one:
+.IP \[bu] 2
+\fBtranslate\-autoresizing\fR sets \fBNSDoNotTranslateAutoresizingMask\fR to true where the nib stores it false on a view a constraint names, other than a window\(aqs or a box\(aqs content view.
+Without it, 10.9 turns the view\(aqs autoresizing mask into constraints that conflict with the nib\(aqs own.
+.IP \[bu] 2
+\fBwrapping\-width\fR gives a wrapping text field with no \fBNSPreferredMaxLayoutWidth\fR its frame width less 4.
+Before 10.11, a label with no preferred width is measured as one line.
+.PP
+\fBcheck\fR reports what a rule will fix as \fBwill\-adapt\fR, which strict mode allows; with \fB\-\-no\-adapt\fR the same problem is an ordinary \fBfinding\fR.
+\fBconvert\fR and \fBbuild\fR print each rewrite as \fBNIB: adapted: RULE (@N KEY)\fR.
+.SS Accepting gaps
+.PP
+\fB\-\-exceptions FILE\fR accepts findings you have judged harmless, one per line, four fields separated by tabs:
+.IP
+.nf
+\f(CW
+NIB_GLOB<TAB>KIND<TAB>ITEM<TAB>REASON
+*MFPreferencePane.nib	named-color-missing	labelColor	10.9 draws it opaque black, where 10.10 draws it black at 85%
+\fR
+.fi
+.PP
+A finding of \fBKIND\fR and \fBITEM\fR in a nib whose bundle-relative path matches \fBNIB_GLOB\fR (fnmatch, where \fB*\fR also matches \fB/\fR) is printed with \fBaccepted as KIND:ITEM\fR and no longer counts.
+An accepted \fBstoryboard\fR finding covers every finding in that storyboard\(aqs nibs.
+A line that accepts nothing is named on stderr.
+A malformed line is exit 4, before any work.
+.SS The dump
+.PP
+A dump starts with its version, the archive\(aqs format, and the superclass chain of every class it names.
+Then come the objects, \fB@N CLASS\fR, each with one \fBKEY = TYPE VALUE\fR line per value.
+Some lines from macFUSE\(aqs pane:
+.IP
+.nf
+\f(CW
+drydock-resources dump 1
+format nibarchive 1 10
+chain NSTextField : NSControl : NSView : NSResponder : NSObject
+\&
+@37 NSTextField
+  NSNibTouchBar = nil
+  NSvFlags = i16 268
+  NSFrame = ref @38
+  NSDoNotTranslateAutoresizingMask = true
+\&
+@38 NSString
+  NS.bytes = data "{{18, 20}, {549, 16}}"
+\fR
+.fi
+.PP
+and from the keyed archive \fBconvert\fR writes of it, where the label has gained its preferred width:
+.IP
+.nf
+\f(CW
+@37 NSTextField
+  NSPreferredMaxLayoutWidth = f64 0x1.108p+9  # 545
+\fR
+.fi
+.PP
+The types are \fBi8\fR, \fBi16\fR, \fBi32\fR and \fBi64\fR; \fBtrue\fR and \fBfalse\fR; \fBf32\fR and \fBf64\fR, written exactly in hexadecimal with the decimal after \fB#\fR; \fBdata\fR and \fBstring\fR, quoted with escapes, or as hexadecimal \fBx\(dq...\(dq\fR pieces for bytes that are not text; \fBnil\fR; \fBref @N\fR; and \fBuids @N @M ...\fR, a keyed archive\(aqs list of references.
+A keyed dump has two more forms: \fB@N CLASS bare\fR for a plain string, number or data in the archive\(aqs object table, and \fBhints A B ...\fR at the end of a chain line for the class\(aqs \fB$classhints\fR.
+A chain of \fB?\fR is a class neither the reference set nor the bundle\(aqs own binaries define.
+A nib with an object of that class cannot be built; a class only an \fBNSClassSwapper\fR names is a \fBfinding\fR, since the keyed archive never stores its chain.
+.PP
+A NIBArchive dump and a keyed-archive dump differ as their formats do:
+.IP \[bu] 2
+The format line: \fBformat nibarchive A B\fR carries the NIBArchive header\(aqs two numbers; \fBformat keyed\fR has none.
+.IP \[bu] 2
+The chains: a NIBArchive nib names only its classes, so \fBdump\fR finds their superclasses in the reference set and in the bundle\(aqs binaries.
+A keyed archive stores each class\(aqs chain, which \fBdump\fR prints as stored, adding \fBhints\fR for its \fB$classhints\fR and, from the reference set, \fBnewer\fR for a class newer than the target.
+.IP \[bu] 2
+The values: a NIBArchive stores each integer at its own width, every string as \fBdata\fR, and each collection as \fBNSInlinedValue = true\fR followed by one \fBUINibEncoderEmptyKey = ref @N\fR line per element.
+A keyed archive stores integers as \fBi64\fR, strings as \fBstring\fR, a collection as one \fBNS.objects = uids @N @M ...\fR line, and a plain string, number or data in its object table as a \fBbare\fR object.
+.IP \[bu] 2
+The order: a NIBArchive\(aqs values are dumped in the archive\(aqs order, and a keyed archive\(aqs in its dictionaries\(aq order.
+.PP
+\fBbuild\fR writes a keyed archive from either.
+For a NIBArchive nib, \fBconvert \-\-no\-adapt\fR gives the same bytes as \fBbuild \-\-no\-adapt\fR of its dump.
+A keyed nib \fBconvert\fR leaves as it is, while \fBbuild\fR re-encodes its dump with the class entries at the end of the object table, so those bytes differ.
+.SH EXIT STATUS
+.IP \[bu] 2
+0: no finding, or only \fBwill\-adapt\fR and accepted ones.
+.IP \[bu] 2
+1: findings, or a directory with no nibs, which is said on stderr (\fBbuild\fR: a dump it cannot encode or adapt).
+.IP \[bu] 2
+2: a usage error, an unknown rule, or a report file that already exists.
+.IP \[bu] 2
+4: a nib, dump, exceptions file or reference set that cannot be read or written, or out of memory.
+.SH SEE ALSO
+.BR drydock\-objc (1),
+.BR drydock\-macho\-rewrite (1)

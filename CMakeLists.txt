@@ -393,16 +393,23 @@ add_custom_command(TARGET compat_wrappers POST_BUILD
           "${CMAKE_CURRENT_SOURCE_DIR}/compat/translate.sh"
           "$<TARGET_FILE_DIR:drydock-macho-rewrite>/drydock-macho-rewrite-translate.sh")
 
-# Stage the manual page in the build tree alongside the built command's
+# Stage the manual pages in the build tree alongside the built commands'
 # documentation, matching the installed share/man/man1 location.
+set(DRYDOCK_MANPAGES drydock-macho-rewrite.1 drydock-objc.1 drydock-resources.1)
+set(DRYDOCK_MANPAGE_DIR "$<TARGET_FILE_DIR:drydock-macho-rewrite>/man1")
+set(DRYDOCK_MANPAGE_SOURCES)
+foreach(page IN LISTS DRYDOCK_MANPAGES)
+  list(APPEND DRYDOCK_MANPAGE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/man/${page}")
+endforeach()
 add_custom_target(manpage ALL
-  COMMAND ${CMAKE_COMMAND} -E make_directory
-          "$<TARGET_FILE_DIR:drydock-macho-rewrite>/man1"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          "${CMAKE_CURRENT_SOURCE_DIR}/man/drydock-macho-rewrite.1"
-          "$<TARGET_FILE_DIR:drydock-macho-rewrite>/man1/drydock-macho-rewrite.1"
-  DEPENDS drydock-macho-rewrite "${CMAKE_CURRENT_SOURCE_DIR}/man/drydock-macho-rewrite.1"
-  COMMENT "staging drydock-macho-rewrite(1)")
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${DRYDOCK_MANPAGE_DIR}"
+  DEPENDS drydock-macho-rewrite ${DRYDOCK_MANPAGE_SOURCES}
+  COMMENT "staging the manual pages")
+foreach(page IN LISTS DRYDOCK_MANPAGES)
+  add_custom_command(TARGET manpage POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/man/${page}" "${DRYDOCK_MANPAGE_DIR}/${page}")
+endforeach()
 
 # ${MACHO_TOOLS} is empty now that fix_macho is a wrapper, so this installs
 # drydock-macho-rewrite and nothing else. It is left expanded rather than deleted for the
@@ -418,7 +425,7 @@ foreach(tool IN LISTS MACHO_WRAPPERS)
 endforeach()
 install(PROGRAMS "compat/drydock-macho-rewrite-compat.sh" DESTINATION bin)
 install(PROGRAMS "compat/translate.sh" DESTINATION bin RENAME drydock-macho-rewrite-translate.sh)
-install(FILES "man/drydock-macho-rewrite.1" DESTINATION share/man/man1)
+install(FILES "man/drydock-macho-rewrite.1" "man/drydock-objc.1" "man/drydock-resources.1" DESTINATION share/man/man1)
 
 # spec: drydock-objc finds its reference set at realpath(binary)/../../share/drydock/objc/reference, and
 #       drydock-resources finds that and its own at realpath(binary)/../../share/drydock/resources/reference.
@@ -1087,6 +1094,10 @@ drydock_add_test(NAME characterize
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/characterize.sh" "${DRYDOCK_BIN}" check)
 drydock_add_test(NAME installed_layout_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/installed_layout_test.sh" "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}")
+# platform: host-agnostic -- groff on the committed pages; a skip, exit 77, where groff is absent.
+drydock_add_test(NAME manpage_lint_test
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/manpage_lint_test.sh" "${CMAKE_CURRENT_SOURCE_DIR}/man")
+set_tests_properties(manpage_lint_test PROPERTIES SKIP_RETURN_CODE 77)
 
 drydock_add_test(NAME release_workflow_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/release_workflow_test.sh")
