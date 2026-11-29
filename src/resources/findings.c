@@ -156,12 +156,16 @@ static int key_row(RfRefs *r, char *line) {
     return push(&r->keys, &r->n_keys, f[0], f[1]);
 }
 
-/* floor-runtime.tsv: method NSColor + NAME ...; class NSStoryboard ... */
+/* floor-runtime.tsv: method NSColor + NAME TYPES IMAGE ...; class NSStoryboard - SUPER ROOT IMAGE ... -- AppKit's rows
+ * only: the System catalog and NSStoryboard are AppKit's, and another image's category or class is there only in a
+ * process that loads that image. */
 static int floor_row(RfRefs *r, char *line) {
-    char *f[5];
-    if (!strncmp(line, "class\tNSStoryboard\t", 19)) r->floor_storyboard = 1;
-    if (strncmp(line, "method\tNSColor\t+\t", 17)) return 0;
-    if (split(line, f, 4) < 4 || !*f[3]) return -1;
+    char *f[7];
+    int board = !strncmp(line, "class\tNSStoryboard\t", 19);
+    if (!board && strncmp(line, "method\tNSColor\t+\t", 17)) return 0;
+    if (split(line, f, 6) < 6 || !*f[3]) return -1;
+    if (strcmp(f[5], "AppKit")) return 0;
+    if (board) { r->floor_storyboard = 1; return 0; }
     return push(&r->floor_colors, &r->n_floor, f[3], "");
 }
 

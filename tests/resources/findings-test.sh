@@ -126,6 +126,28 @@ check direct "$T/direct.rez"
 [ "$(lines direct ': finding: named-color-missing secondaryLabelColor (10.10)$')" = 1 ] \
   && pass "findings_color: NSColorName = string \"secondaryLabelColor\" with NSCatalogName \"System\" is missing since 10.10" \
   || fail "findings_color: direct string: exit $(rc direct), $(grep color "$T/direct") $(cat "$T/direct.err")"
+# spec: src/resources/findings.c floor_row -- the System catalog is AppKit's: only AppKit's NSColor class methods are
+#   floor colours. ImageKit adds +disabledTextColor, but only to a process that loads ImageKit.
+grep -q '^method	NSColor	+	disabledTextColor	[^	]*	ImageKit	' "$ROOT/reference/objc/floor-runtime.tsv" \
+  && ! grep -q '^method	NSColor	+	disabledTextColor	[^	]*	AppKit	' "$ROOT/reference/objc/floor-runtime.tsv" \
+  || fail "findings_color: no positive control (ImageKit's, not AppKit's, +disabledTextColor in the capture)"
+in_obj 35 's/^  NS.bytes = data "labelColor"$/  NS.bytes = data "disabledTextColor"/' "$T/layout.rez" > "$T/imagekit.rez"
+check imagekit "$T/imagekit.rez"
+[ "$(lines imagekit ': finding: named-color-missing disabledTextColor (?)$')" = 1 ] \
+  && pass "findings_color: a colour only ImageKit adds to NSColor (disabledTextColor) is missing" \
+  || fail "findings_color: imagekit: $(grep color "$T/imagekit")"
+# spec: src/resources/findings.c floor_row -- NSStoryboard counts as present only as AppKit's class.
+mkdir -p "$T/boardref" && cp "$ROOT"/reference/objc/*.tsv "$T/boardref/"
+printf 'class\tNSStoryboard\t-\tNSObject\tNSObject\tImageKit\t-\n' >> "$T/boardref/floor-runtime.tsv"
+"$R" check --references "$T/boardref" --resource-references "$ROOT/reference/resources" "$FIX/nib/Main.storyboardc" > "$T/board2" 2>"$T/board2.err"
+[ "$(lines board2 '^[^ ]*Main.storyboardc: finding: storyboard NSStoryboard (10.10)$')" = 1 ] \
+  && pass "findings_storyboard: an NSStoryboard class outside AppKit does not count" \
+  || fail "findings_storyboard: boardref: $(head -3 "$T/board2") $(cat "$T/board2.err")"
+sed '$s/ImageKit/AppKit/' "$T/boardref/floor-runtime.tsv" > "$T/boardref/f" && mv "$T/boardref/f" "$T/boardref/floor-runtime.tsv"
+"$R" check --references "$T/boardref" --resource-references "$ROOT/reference/resources" "$FIX/nib/Main.storyboardc" > "$T/board3" 2>"$T/board3.err"
+[ "$(lines board3 'finding: storyboard NSStoryboard')" = 0 ] \
+  && pass "findings_storyboard: the control: AppKit's NSStoryboard does count" \
+  || fail "findings_storyboard: an AppKit NSStoryboard row still reports: $(grep storyboard "$T/board3")"
 
 in_obj 21 's/^  NSEnabled = true$/  NSEnabled = true\
   DDNotAKey = i8 1/' "$T/layout.rez" > "$T/unknown.rez"
