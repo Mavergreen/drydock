@@ -571,10 +571,10 @@ for s in dupa dupb; do fxcc -dynamiclib -install_name "/usr/lib/libmg$s.dylib" "
 closure_fx() {
   name=$1 src=$2; shift 2
   for l in "$@"; do set -- "$@" "-Wl,-needed_library,$l"; shift; done
-  fxcc "$src" -o "$T/root/bin/$name" -Wl,-needed_framework,Foundation -lobjc ${RPATH:+"-Wl,-rpath,$RPATH"} "$@"
+  fxcc "$src" -o "$T/root/bin/$name" -Wl,-needed_framework,Foundation -lobjc -Wl,-U,_objc_alloc ${RPATH:+"-Wl,-rpath,$RPATH"} "$@"
 }
 mkdir -p "$T/root/lib/Security.framework/Versions/A"; cp "$STUBS/secrpath.dylib" "$T/root/lib/$SECURITY"
-for c in "none:" "direct:install" "reex:reex" "hop:hop" "up:up" "dupboth:dupa dupb" "dupone:dupa" "secsys:secsys"; do
+for c in "none:" "direct:install" "reex:reex" "hop:hop" "up:up" "dupboth:dupa dupb" "dupone:dupa" "secsys:secsys" "col:col" "colinstall:col install"; do
   set --; for l in ${c#*:}; do set -- "$@" "$STUBS/$l.dylib"; done
   closure_fx "cl-${c%%:*}" "$FX/floor-closure.c" "$@"
 done
@@ -621,6 +621,7 @@ closure_ref() {  # closure_ref DIR [EXTRA-ROWS]: the committed set as a schema-2
         printf 'image\tlib%s.dylib\t-\t/usr/lib/lib%s.dylib\t00000000-0000-0000-0000-0000000000C2\t%s\tanchor-apple\n' "${i%%:*}" "${i%%:*}" "${i#*:}"
       done
       printf 'method\tNSString\t-\tcontainsString:\tc24@0:8@16\tInstall\tactive\n'
+      printf 'method\tNSPlaceholderString\t-\tmgClusterProbe\t@16@0:8\tInstall\tactive\n'
       printf 'method\tNSString\t-\tmgSecurityProbe\t@16@0:8\tSecurity\tactive\n'
       printf 'class\tMGDup\t-\tNSObject\tNSObject\tlibmgdupa.dylib\t-\n'
       printf 'class\tMGDup\t-\t-\tMGDup\tlibmgdupb.dylib\t-\n'
@@ -644,6 +645,9 @@ closure_ref() {  # closure_ref DIR [EXTRA-ROWS]: the committed set as a schema-2
     } | LC_ALL=C sort -u
   } >"$1/floor-runtime.tsv"
   rehash "$1" floor-runtime.tsv
+  sed 's/{"selector": "_isDeallocating", "owner": "NSPlaceholderString"}/{"selector": "mgClusterProbe", "owner": "NSPlaceholderString"}, &/' \
+    "$REF/cluster-witnesses.json" >"$1/cluster-witnesses.json"
+  rehash "$1" cluster-witnesses.json
   cover_stubs "$1"
   exceptions_with_mgdup "$1"
 }
@@ -654,6 +658,13 @@ want _category_string containsString: unsupported 'introduced 10.10'
 want _duplicate_class dupPing unresolved "class MGDup is in the floor capture (image libmgdup"
 analyze "$T/root/bin/cl-direct" inventory
 want _category_string containsString: floor-supported 'containsString: in Install'
+# spec: src/objc/classify.c cluster_witness -- the "+alloc" probe ran with every captured image loaded, so its owner
+#       credits only through a method row in the artifact's closure: Install's category, linked or not.
+grep -F '{"selector": "mgClusterProbe", "owner": "NSPlaceholderString"}' "$T/cl2/cluster-witnesses.json" >/dev/null ||
+  fail 'cluster witness: the probe does not list mgClusterProbe'
+want _cluster_category mgClusterProbe floor-supported '+alloc returns NSPlaceholderString, which implements mgClusterProbe'
+analyze "$T/root/bin/cl-none" inventory
+want _cluster_category mgClusterProbe unsupported 'absent from the floor runtime for -NSString'
 # spec: src/objc/reference.c header (the artifact's floor closure) -- through a reexport, and through two loads beside a weak dependency dyld did not load.
 analyze "$T/root/bin/cl-reex" inventory
 want _category_string containsString: floor-supported 'containsString: in Install'
@@ -694,6 +705,22 @@ analyze "$T/root/bin/cl-dupboth" inventory; exit_is 0 'a class name defined by t
 want _duplicate_class dupPing unresolved "class MGDup is defined by libmgdupb.dylib and libmgdupa.dylib, both in the artifact's floor closure"
 analyze "$T/root/bin/cl-dupone" inventory
 want _duplicate_class dupPing floor-supported '+MGDup dupPing in libmgdupa.dylib'
+REFS=
+# spec: src/objc/classify.c witness_universal -- R1 (b) reads a closure class's witness row only through an implementer
+#       in the artifact's closure, as R1 (a) does: libmgcol's MGCollide resolving description through Install's category
+#       answers only for an artifact that loads Install.
+closure_ref "$T/cl2wit"
+awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "MGCollide" && $3 == "-" && $4 == "description" {$5 = "-MGCollide"; $6 = "Install"} {print}' \
+  "$T/cl2wit/floor-runtime.tsv" >"$T/cl2wit/f" && mv "$T/cl2wit/f" "$T/cl2wit/floor-runtime.tsv"
+TAB=$(printf '\t')
+grep -F "witness${TAB}MGCollide${TAB}-${TAB}description${TAB}-MGCollide${TAB}Install${TAB}libmgcol.dylib" "$T/cl2wit/floor-runtime.tsv" >/dev/null ||
+  fail 'cl2wit: the witness row did not change'
+rehash "$T/cl2wit" floor-runtime.tsv
+REFS="$T/cl2wit"
+analyze "$T/root/bin/cl-colinstall" inventory
+want _root_unknown description floor-supported 'R1: receiver of unknown class'
+analyze "$T/root/bin/cl-col" inventory
+want _root_unknown description unresolved "R1 does not close it: the witness resolves -MGCollide description through -MGCollide in Install, outside the artifact's floor closure"
 REFS=
 # spec: src/objc/classify.c header -- outside the reference closure, an image whose methods were not captured, or a
 #       class only the floor SDK declares: unresolved, inside the closure or not.
@@ -946,5 +973,13 @@ printf '%s\n' "$by_name" | grep -Fx 'classify.c:floor_subclass_with' >/dev/null 
   fail 'floor lookup sweep: objc_rt_method no longer requires its definition'"'"'s ONE'
 [ "$(fns 'if [(]objc_floor_class[(]a, c->name, &q[)] == OBJC_FLOOR_COLLIDES[)] return NULL;')" = 'reference.c:objc_rt_method_anywhere ' ] ||
   fail 'floor lookup sweep: objc_rt_method_anywhere no longer refuses a collision'
+# spec: src/objc/classify.c cluster_witness -- the cluster probes are read only there (loaded by objc_add_probe from
+#       main.c's clusters_from, freed in report.c), and a below entry credits only through its owner's ONE and a
+#       method row in the closure.
+[ "$(fns 'a->probes|n_probes|below_owner')" = 'classify.c:cluster_witness main.c:clusters_from reference.c:objc_add_probe report.c:destroy_pipeline report.h:- ' ] ||
+  fail "probe sweep: the cluster probes are touched in $(fns 'a->probes|n_probes|below_owner')"
+[ "$(fns 'objc_floor_class[(]a, q->below_owner[[]b[]], &oq[)] != OBJC_FLOOR_ONE')" = 'classify.c:cluster_witness ' ] &&
+  [ "$(fns '!objc_rt_method[(]a, oq[.]one, "-", s->selector[)]')" = 'classify.c:cluster_witness ' ] ||
+  fail 'probe sweep: cluster_witness no longer requires its owner'"'"'s ONE and a method row in the closure'
 passed=1
 echo 'objc-classification: availability, ownership, guards, R1, R2, R3 and downcast fixtures pass'

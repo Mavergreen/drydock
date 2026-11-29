@@ -296,15 +296,26 @@ static int r1_exception(const ObjcAnalysis *a, const char *cls) {
     return 0;
 }
 
-/* R1 (b): every captured class resolves kind/sel but the reviewed exceptions; 0 names one that does not. */
-static int witness_universal(const ObjcAnalysis *a, const char *kind, const char *sel, const char **odd) {
+/* R1 (b): every captured class resolves kind/sel but the reviewed exceptions; 0 says why one does not. A class in the
+ * artifact's floor closure resolves it only through an implementer in that closure (schema 2), as R1 (a) does. */
+static int witness_universal(const ObjcAnalysis *a, const char *kind, const char *sel, char *why, size_t whysz) {
     const ObjcRtClass *c;
     size_t i;
-    *odd = NULL;
+    snprintf(why, whysz, "the witness says floor class -, not an accepted exception, does not resolve %s", sel);
     if (!a->n_r1_exceptions) return 0;   /* the witness was not held to a reviewed exception set */
     for (i = 0; (c = objc_floor_class_at(a, i)); i++) {
         const char *w = objc_rt_witness(a, c, kind, sel);
-        if ((!w || (w[0] == '-' && w[1] == '\t')) && !r1_exception(a, c->name)) { *odd = c->name; return 0; }
+        char impl[256], image[256];
+        if (r1_exception(a, c->name)) continue;
+        if (!w || (w[0] == '-' && w[1] == '\t')) {
+            snprintf(why, whysz, "the witness says floor class %s, not an accepted exception, does not resolve %s", c->name, sel);
+            return 0;
+        }
+        field(w, 0, impl, sizeof impl); field(w, 1, image, sizeof image);
+        if (a->rt_schema == 2 && objc_in_floor_closure(a, c->image) && !objc_in_floor_closure(a, image)) {
+            snprintf(why, whysz, "the witness resolves %s%s %s through %s in %s, outside the artifact's floor closure", kind, c->name, sel, impl, image);
+            return 0;
+        }
     }
     return 1;
 }
@@ -587,6 +598,28 @@ static int super_fallback(ObjcAnalysis *a, const ObjcSend *s, Verdict *o) {
     return 1;
 }
 
+/* A "+alloc" cluster probe of the receiver's class whose concrete class implements the selector, as the artifact sees
+ * the floor: the concrete class one definition in its closure, the implementing class (the probe's owner) too, and that
+ * definition's method in a closure image. The probe ran with every captured image loaded, so its owner alone is no
+ * proof. 1 with *o set, or 0. */
+static int cluster_witness(const ObjcAnalysis *a, const ObjcSend *s, Verdict *o) {
+    size_t p, b;
+    for (p = 0; p < a->n_probes; p++) {
+        const ObjcClusterProbe *q = &a->probes[p];
+        ObjcFloorClass cq, oq;
+        if (strcmp(q->cls, s->receiver) || strcmp(q->construction, "+alloc")) continue;
+        if (objc_floor_class(a, q->concrete, &cq) != OBJC_FLOOR_ONE) continue;
+        for (b = 0; b < q->nbelow; b++) {
+            if (strcmp(q->below[b], s->selector) || objc_floor_class(a, q->below_owner[b], &oq) != OBJC_FLOOR_ONE ||
+                !objc_rt_method(a, oq.one, "-", s->selector))
+                continue;
+            set(o, OBJC_FLOOR_SUPPORTED, NULL, "cluster witness \"%s\": +alloc returns %s, which implements %s", q->id, q->concrete, s->selector);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
     ObjcSend *s = &a->sends[si];
     const ObjcEvidence *e = &a->evidence[s->evidence];
@@ -605,8 +638,7 @@ static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
             size_t pidx;
             const ObjcEvidence *pe = e->receiver.form == OBJC_VAL_RESULT ? dispatch_at(a, e->slice, e->receiver.ref, &pidx) : NULL;
             const ObjcSend *ps = pe ? send_of(a, pidx) : NULL;
-            const char *odd = NULL;
-            char risk[1024], who[512], buf[2048], blocking[1024];
+            char risk[1024], who[512], buf[2048], blocking[1024], odd[1024];
             size_t i, at = 0;
             if (ps && ps->receiver)
                 snprintf(who, sizeof who, "receiver vended by %s[%s %s]", ps->method_kind ? ps->method_kind : "?", ps->receiver,
@@ -619,7 +651,7 @@ static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
                 for (i = 0; i < a->n_roots_blocking && at + 4 < sizeof blocking; i++)
                     at += (size_t)snprintf(blocking + at, sizeof blocking - at, "%s%s", i ? "; " : "", a->roots_blocking[i]);
                 set(o, OBJC_UNRESOLVED, NULL, "%s; R1 does not apply to receivers of unknown class in this artifact: %s", s->reason, blocking, NULL);
-            } else if (witness_universal(a, "-", s->selector, &odd) && witness_universal(a, "+", s->selector, &odd)) {
+            } else if (witness_universal(a, "-", s->selector, odd, sizeof odd) && witness_universal(a, "+", s->selector, odd, sizeof odd)) {
                 /* either kind could be sent: both kinds' measured sets are the risk */
                 objc_r1_selector_exceptions(a, NULL, s->selector, risk, sizeof risk);
                 snprintf(buf, sizeof buf, "R1: %s; every class the artifact defines has a measured NSObject or NSProxy root (%zu), and every "
@@ -629,8 +661,7 @@ static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
                 set(o, OBJC_FLOOR_SUPPORTED, NULL, "%s", buf, NULL, NULL);
                 o->r1 = 1;
             } else {
-                set(o, OBJC_UNRESOLVED, NULL, "%s; R1 does not close it: the witness says floor class %s, not an accepted exception, does not resolve %s",
-                    s->reason, odd ? odd : "-", s->selector);
+                set(o, OBJC_UNRESOLVED, NULL, "%s; R1 does not close it: %s", s->reason, odd, NULL);
             }
             return;
         }
@@ -730,18 +761,7 @@ static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
         set(o, OBJC_UNRESOLVED, NULL, "%s", unmeasured_why(a, r, owner, image, why, sizeof why), NULL, NULL);
         return;
     }
-    if (s->allocated) {
-        size_t p, b;
-        for (p = 0; p < a->n_probes; p++) {
-            const ObjcClusterProbe *q = &a->probes[p];
-            if (strcmp(q->cls, s->receiver) || strcmp(q->construction, "+alloc")) continue;
-            for (b = 0; b < q->nbelow && strcmp(q->below[b], s->selector); b++) ;
-            if (b < q->nbelow) {
-                set(o, OBJC_FLOOR_SUPPORTED, NULL, "cluster witness \"%s\": +alloc returns %s, which implements %s", q->id, q->concrete, s->selector);
-                return;
-            }
-        }
-    }
+    if (s->allocated && cluster_witness(a, s, o)) return;
     snprintf(chain, sizeof chain, "%s%s", s->method_kind, s->receiver);
     absent_verdict(a, s->evidence, s, chain, o);
 }

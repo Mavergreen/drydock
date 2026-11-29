@@ -589,7 +589,7 @@ static int load_sdk(ObjcAnalysis *a, const char *name, ObjcMap *methods, ObjcMap
 
 int objc_add_probe(ObjcAnalysis *a, const ObjcClusterProbe *src) {
     ObjcClusterProbe p, *g;
-    size_t i;
+    size_t i, nowner = 0;
     memset(&p, 0, sizeof p);
     if (!(g = realloc(a->probes, (a->n_probes + 1) * sizeof *g))) return objc_fail(a, "out-of-memory", NULL, 0, "probe");
     a->probes = g;
@@ -597,14 +597,16 @@ int objc_add_probe(ObjcAnalysis *a, const ObjcClusterProbe *src) {
         objc_set_string(&p.construction, src->construction) || objc_set_string(&p.concrete, src->concrete))
         goto oom;
     for (i = 0; i < src->nchain; i++) if (objc_strv_push(&p.chain, &p.nchain, src->chain[i])) goto oom;
-    for (i = 0; i < src->nbelow; i++) if (objc_strv_push(&p.below, &p.nbelow, src->below[i])) goto oom;
+    for (i = 0; i < src->nbelow; i++)
+        if (objc_strv_push(&p.below_owner, &nowner, src->below_owner[i]) || objc_strv_push(&p.below, &p.nbelow, src->below[i])) goto oom;
     a->probes[a->n_probes++] = p;
     return OBJC_OK;
 oom:
     free(p.id); free(p.cls); free(p.construction); free(p.concrete);
     for (i = 0; i < p.nchain; i++) free(p.chain[i]);
     for (i = 0; i < p.nbelow; i++) free(p.below[i]);
-    free(p.chain); free(p.below);
+    for (i = 0; i < nowner; i++) free(p.below_owner[i]);
+    free(p.chain); free(p.below); free(p.below_owner);
     return objc_fail(a, "out-of-memory", NULL, 0, "probe");
 }
 

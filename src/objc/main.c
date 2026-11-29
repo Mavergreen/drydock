@@ -277,7 +277,7 @@ static int clusters_from(ObjcAnalysis *a, const char *path, const json_t *c) {
     if (!objc_jis_int(member(c, "schema"), 1) || !arr(c, "probes")) return objc_fail(a, "malformed-reference", NULL, 0, "%s: not schema 1", path);
     json_array_foreach(arr(c, "probes"), pi, p) {
         ObjcClusterProbe q;
-        char *chain[64], *below[4096];
+        char *chain[64], *below[4096], *owner[4096];
         const json_t *steps, *x;
         Strv words = { NULL, 0 };
         size_t i = 0, xi;
@@ -299,10 +299,11 @@ static int clusters_from(ObjcAnalysis *a, const char *path, const json_t *c) {
         }
         q.chain = chain; q.nchain = i; i = 0;
         json_array_foreach(arr(p, "below"), xi, x) {
-            if (i == 4096 || !json_is_object(x) || !str(x, "selector")) { free(q.construction); return objc_fail(a, "malformed-reference", NULL, 0, "%s: below", path); }
+            if (i == 4096 || !json_is_object(x) || !str(x, "selector") || !str(x, "owner")) { free(q.construction); return objc_fail(a, "malformed-reference", NULL, 0, "%s: below", path); }
+            owner[i] = (char *)str(x, "owner");
             below[i++] = (char *)str(x, "selector");
         }
-        q.below = below; q.nbelow = i;
+        q.below = below; q.below_owner = owner; q.nbelow = i;
         rc = objc_add_probe(a, &q);
         free(q.construction);
         if (rc) return rc;

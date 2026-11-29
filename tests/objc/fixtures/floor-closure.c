@@ -6,6 +6,7 @@
 #include <objc/message.h>
 
 typedef void *obj_t;
+extern obj_t objc_alloc(obj_t cls);
 
 #define CLS(n) ((obj_t)objc_getClass(n))
 #define SEL_(n) sel_registerName(n)
@@ -30,7 +31,13 @@ N obj_t outside_class(void) { return SEND0(CLS("MGNowhere"), "new"); }
 N obj_t unmeasured_class(void) { return SEND0(CLS("MGLoadedOnly"), "ping"); }
 N obj_t sdk_only_class(void) { return SEND0(CLS("MGSdkOnly"), "new"); }
 
+/* A selector a "+alloc" cluster probe lists below NSString, which only a category in another image implements. */
+N obj_t cluster_category(void) { return SEND0(objc_alloc(CLS("NSString")), "mgClusterProbe"); }
+
+/* A root selector sent to a receiver of unknown class. */
+N obj_t root_unknown(obj_t x) { return SEND0(x, "description"); }
+
 int main(void) {
     return category_string() && duplicate_class() && loaded_category() && override_category() && outside_class() && unmeasured_class() &&
-           sdk_only_class();
+           sdk_only_class() && cluster_category() && root_unknown(0);
 }

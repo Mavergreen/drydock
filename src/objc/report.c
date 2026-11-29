@@ -66,7 +66,7 @@ static void destroy_pipeline(ObjcAnalysis *a) {
     for (i = 0; i < a->n_probes; i++) {
         ObjcClusterProbe *p = &a->probes[i];
         free(p->id); free(p->cls); free(p->construction); free(p->concrete);
-        free_strv(p->chain, p->nchain); free_strv(p->below, p->nbelow);
+        free_strv(p->chain, p->nchain); free_strv(p->below, p->nbelow); free_strv(p->below_owner, p->nbelow);
     }
     free(a->probes);
     free(a->references_dir); free(a->runtime_os); free(a->runtime_build); free(a->runtime_arch);

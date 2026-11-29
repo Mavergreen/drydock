@@ -191,6 +191,7 @@ typedef struct {
     char *id, *cls, *construction, *concrete;   /* construction: space-joined steps */
     char **chain; size_t nchain;
     char **below; size_t nbelow;                /* selectors resolving below `cls` */
+    char **below_owner;                         /* each one's implementing class, as the capture measured it */
 } ObjcClusterProbe;
 
 /* ---- source receipt (tools/objc-source-inventory.c writes it, source-evidence.c reads it) ---- */
@@ -440,7 +441,8 @@ int objc_image_covered(const ObjcAnalysis *a, const char *path);
 int objc_floor_sdk_conforms(const ObjcAnalysis *a, const char *cls, const char *protocol);
 /* The artifact's floor closure: the captured images its own and its shipped images' load commands name,
  * then, in a schema-2 capture, every image-dep they reach that dyld loaded. A schema-1 capture has no
- * image-dep rows: its closure is only the images named directly. 0 or 4. */
+ * image-dep rows, so its closure is unknown: the images named directly and the capture's required images, the only
+ * ones whose methods it recorded. 0 or 4. */
 int objc_floor_closure(ObjcAnalysis *a);
 /* Floor rows as the artifact sees them: a row whose image is outside its floor closure is absent.
  * objc_floor_class is the only by-name lookup of a floor class (objc-classification-test.sh holds every other
