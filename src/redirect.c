@@ -293,7 +293,7 @@ int mrd_redirect(uint8_t **pbuf, size_t *psize, const char *symbol,
     for (k = 0; k < lazy.n; k++)
         if (mrd_moved(&sel, &lazy.v[k])) rep->lazy += (long)lazy.v[k].count;
 
-    /* README.md "Statements": a lazy program cannot move or grow. */
+    /* drydock-macho-rewrite(1) "Other statements": a lazy program cannot move or grow. */
     for (k = 0; k < lazy.n; k++) {
         const mo_bind_state *b = &lazy.v[k];
         if (!mrd_moved(&sel, b)) continue;

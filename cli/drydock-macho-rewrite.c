@@ -637,7 +637,7 @@ static int cmd_imports(const char *path) {
 
 /* ---- exports: every symbol this image exports, as TSV --------------------
  *
- * README.md "Queries": columns are only ever appended. */
+ * drydock-macho-rewrite(1) "Queries": columns are only ever appended. */
 struct exports_ctx { int header_printed; };
 
 static void exports_print_header(void) {

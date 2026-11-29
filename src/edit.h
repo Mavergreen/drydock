@@ -63,7 +63,7 @@ typedef struct {
  * A statement that succeeds logs, indented beneath its statement line, the
  * work it did beyond what it names -- every figure one the operation computed
  * while doing the work, never a second look at the image. `target 10.9` logs
- * its expansion that way, as README.md's "The `target` statement" shows.
+ * its expansion that way, as drydock-macho-rewrite(1)'s "The target statement" shows.
  */
 int me_run(const char *path, const char *out, const ms_script *s,
            const me_opts *o);

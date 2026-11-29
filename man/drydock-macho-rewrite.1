@@ -1,4 +1,4 @@
-.TH DRYDOCK-MACHO-REWRITE 1 "2026-10-06" "Drydock" "User Commands"
+.TH DRYDOCK-MACHO-REWRITE 1 "2026-11-29" "Drydock" "User Commands"
 .SH NAME
 drydock-macho-rewrite \- rewrite and inspect Mach-O executables, objects and archives
 .SH SYNOPSIS
@@ -7,23 +7,47 @@ drydock-macho-rewrite \- rewrite and inspect Mach-O executables, objects and arc
 .br
 .B drydock-macho-rewrite
 .RI "verify FILE | info [--thin] FILE | imports FILE | exports FILE"
+.br
+.B drydock-macho-rewrite
+.B --capabilities
 .SH DESCRIPTION
 Given a script on standard input, drydock-macho-rewrite writes a modified
 copy of a Mach-O executable, dylib or bundle, or of a relocatable object
 or static archive (see \fBRelocatable objects and archives\fR).
 The query verbs inspect a file without changing it.
+.PP
+The script is read from standard input.
+FILE is only read, and the result is written to OUT, so
+\fBdrydock-macho-rewrite\fR never writes its input.
+A run that exits non-zero writes nothing.
+OUT may not be FILE, whether the two are named by the same path, by a
+symlink or by a hard link.
+OUT may not begin with \fB-\fR, because it is a positional and not a flag:
+write \fB./-name\fR for a file of that name.
+An argument beginning with \fB--\fR in either position is refused as an
+unknown flag.
+A verb always wins over a file name, so write \fB./info\fR for a FILE named
+\fBinfo\fR.
 .SS Script format
 One statement per line.
 Blank lines are ignored.
 Begin a comment with \fB#\fR at the start of an unquoted field.
 Fields are split like shell words:
-.UL
 .IP \[bu] 2
 Whitespace-separated
 .IP \[bu] 2
 Single- and double-quote grouping
 .IP \[bu] 2
 Backslash escapes
+.PP
+Inside single quotes everything is literal.
+Inside double quotes a backslash escapes only \fB"\fR, \fB\e\fR, \fB$\fR and
+\fB`\fR; any other backslash is literal.
+Outside quotes a backslash makes the next character literal.
+A line with more than 16 fields, an unterminated quote, or a byte that is an
+ASCII control character other than tab and newline (NUL and CR included) is
+refused, naming the line.
+A statement with the wrong number of operands is refused, naming the line.
 .SS Statements
 .IP
 .nf
@@ -46,6 +70,7 @@ rpath         delete    PATH
 rpath         append    PATH
 rpath         insert    PATH
 import        redirect  SYMBOL FROM-LIB TO-LIB
+objc-methods  set       absolute    see \[dq]Other statements\[dq]
 target        10.9                  the one statement whose meaning depends on
                                     the binary; see \[dq]The \[ga]target\[ga] statement\[dq]
 symbol        rename    OLD NEW     relocatable objects only; see
@@ -81,6 +106,83 @@ Each \fBminos\fR statement leaves exactly one
 \fBLC_BUILD_VERSION\fR.
 On a universal binary, write \fBarch x86_64\fR to leave the other
 slices\[aq] minimums alone.
+.SS Dylib and rpath statements
+The dylib statements act on the load commands that name a dependency.
+\fBdylib replace OLD NEW\fR changes the path of the dependency OLD to NEW.
+\fBdylib append PATH\fR adds a new dependency after the others, and
+\fBdylib insert PATH\fR adds it first, at ordinal 1.
+\fBdylib delete PATH\fR removes a dependency.
+\fBdylib reexport PATH\fR makes a dependency a re-export, and
+\fBdylib retype PATH KIND\fR changes its kind to \fBload\fR, \fBweak\fR,
+\fBreexport\fR or \fBupward\fR; \fBlazy\fR is not a retype target.
+An insert or a delete renumbers the library ordinals the image binds
+through, and the report says so.
+.PP
+The rpath statements act on \fBLC_RPATH\fR commands.
+\fBrpath replace OLD NEW\fR changes a path, \fBrpath delete PATH\fR removes
+one, \fBrpath append PATH\fR adds one that dyld searches last, and
+\fBrpath insert PATH\fR adds one that dyld searches first.
+.PP
+A statement that adds or lengthens a load command makes room first; see
+Growing the header.
+.SS Other statements
+\fBload-command delete KIND\fR removes every load command of that kind.
+KIND is one of \fBuuid\fR, \fBcodesig\fR, \fBsource-version\fR,
+\fBbuild-version\fR and \fBcode-sign-drs\fR.
+.PP
+\fBsegment rename OLD NEW\fR renames every segment named OLD, and the copy of
+that name in each of its sections.
+NEW may be at most 16 bytes, which is all a segment name holds.
+.PP
+\fBswift-abi set legacy\fR retags the image\[aq]s Swift class records.
+It reports how many it retagged, or \fBnothing to retag\fR.
+.PP
+\fBobjc-methods set absolute\fR converts every relative Objective-C method
+list in an x86_64 image to an absolute one, which is the form 10.9\[aq]s
+runtime reads.
+The converted lists are appended past the end of the segment just before
+\fB__LINKEDIT\fR, and every slot that named an old list is repointed.
+No load command is added, so the header pad is untouched.
+An image with no relative list, and a slice that is not x86_64, are left
+as they are: that is not a refusal.
+It refuses an image with chained fixups (write \fBfixups set classic\fR
+first), and an image whose layout it cannot extend: \fB__LINKEDIT\fR must be
+the last segment and end the file, and the segment before it must be
+writable and end where \fB__LINKEDIT\fR begins.
+\fBtarget 10.9\fR derives it where an image needs it.
+.PP
+\fBimport redirect SYMBOL FROM-LIB TO-LIB\fR makes every bind of SYMBOL that
+names FROM-LIB name TO-LIB instead, in the bind and lazy-bind streams and
+in the symbol table.
+Nothing else changes.
+TO-LIB must already be a library the image loads, so a \fBdylib append\fR
+goes before it.
+FROM-LIB and TO-LIB may not be the same.
+A weak bind names no library, so it is left alone; the report counts the weak
+binds of SYMBOL.
+.PP
+The lazy-bind stream is patched in place, because each lazy program is
+addressed by its offset from the stub helper, so a lazy program cannot move
+or grow.
+A redirect whose new ordinal does not fit the lazy bind\[aq]s own ordinal
+opcode is refused, and so is one whose opcode also serves a bind that stays.
+The bind stream is rewritten opcode by opcode; when it must grow it moves to
+the end of \fB__LINKEDIT\fR, which grows to cover it, and a run in which it
+cannot is refused.
+Before it writes anything, the statement reads both streams again and
+refuses unless every redirected bind names TO-LIB and every other bind is
+what it was.
+.PP
+It also refuses an image that:
+.IP \[bu] 2
+has chained fixups: write \fBfixups set classic\fR first;
+.IP \[bu] 2
+has an \fBLC_LAZY_LOAD_DYLIB\fR, whose place in the ordinal sequence has
+never been established;
+.IP \[bu] 2
+binds by flat namespace, so that no import names a library; or
+.IP \[bu] 2
+has no \fBLC_DYLD_INFO\fR, and so binds through relocation entries.
 .SS Re-signing
 Every edit invalidates a code signature, and known port flows re-sign ad
 hoc afterwards (\fBcodesign --force --sign -\fR).
@@ -662,6 +764,42 @@ container instead (exit 1).
 \fBverify\fR reads only a thin file.
 \fBimports\fR and \fBexports\fR read either; each row names its
 slice in an \fBarch\fR column, and the header row names the columns.
+Columns are only ever appended, so find one by its name in the header row,
+not by its position.
+.PP
+The columns of \fBimports\fR, one row per bind, are \fBarch\fR,
+\fBordinal\fR, \fBkind\fR, \fBinstall_name\fR, \fBsymbol\fR,
+\fBweak\fR and \fBstream\fR.
+\fBarch\fR is \fB-\fR for a thin file.
+\fBkind\fR is \fBload\fR, \fBweak\fR, \fBreexport\fR or \fBupward\fR,
+and it and \fBinstall_name\fR are \fB-\fR for a special ordinal.
+\fBstream\fR is \fBbind\fR, \fBweak\fR or \fBlazy\fR.
+An image with no bind stream gives a header row alone, which is success.
+An image with chained fixups is refused.
+.PP
+The columns of \fBexports\fR, one row per export, are \fBarch\fR,
+\fBsymbol\fR, \fBkind\fR, \fBweak\fR and \fBsource\fR.
+\fBkind\fR is \fBregular\fR, \fBthread-local\fR, \fBabsolute\fR,
+\fBreexport\fR or \fBstub-resolver\fR.
+\fBsource\fR is \fBtrie\fR, or \fBsymtab\fR for an image with no export trie,
+whose exports are read from its symbol table instead.
+.PP
+Both refuse the whole report, rather than print a corrupt row, when a name
+holds a tab or a newline.
+.PP
+\fBdrydock-macho-rewrite --capabilities\fR prints what this build accepts, as
+stable lines a wrapper can read, so that a wrapper and the binary need not
+change in lockstep.
+\fBformat 1\fR is the shape of the text.
+\fBexitcodes ok=0 refused=1 failed=2\fR states the exit statuses.
+\fBoutput positional=2 never-writes-input\fR and
+\fBmutate bare script=stdin\fR state how a script run is given its files and
+its statements.
+One \fBverb\fR line names each query, and \fBdylib-kinds\fR lists the kinds
+\fBdylib retype\fR takes.
+One \fBstatement KIND OP NARGS\fR line names each statement and the number of
+operands after its two words.
+The two directives are not listed.
 .PP
 \fBverify\fR checks structure, not what 10.9\[aq]s runtime requires:
 it passes an Objective-C image whose \fB__objc_\fR sections sit in
@@ -730,3 +868,156 @@ It does not rewrite DWARF, so a debugger shows the old name.
 .IP \[bu] 2
 \fBvnodeop replace\fR takes only an x86_64 kext, in a script with no other
 statement; its output keeps the input\[aq]s size and \fB__LINKEDIT\fR layout.
+.SH EXIT STATUS
+.IP \[bu] 2
+0: success.
+.IP \[bu] 2
+1: refused.
+\fBdrydock-macho-rewrite\fR examined FILE and declined on purpose: it is not a
+readable 64-bit Mach-O, it is implausible, a statement matched nothing and
+\fBallow-unmatched\fR is not set, the header cannot grow, or a rewrite\[aq]s own
+check of its result failed.
+\fBverify\fR exits 1 when it prints \fBFAILED\fR, and \fBinfo --thin\fR when
+given a fat container.
+.IP \[bu] 2
+2: failed.
+Something went wrong running it: a file that cannot be opened or read, a failed
+write or allocation, an argument error, an unknown verb or flag, an OUT that
+is FILE or begins with \fB-\fR, or a script that does not parse.
+.PP
+The highest status means that it could not do its job, as with
+\fBdiff\fR, \fBgrep\fR and \fBcmp\fR, so a caller can tell a file this tool
+will not touch from one worth retrying.
+A caller that checks only for non-zero needs nothing more.
+.SH ENVIRONMENT
+.TP
+.B DRYDOCK_MACHO_REWRITE_COMPAT_DIR
+The directory holding \fBdrydock-macho-rewrite\fR, \fBdrydock-macho-rewrite-compat.sh\fR
+and \fBdrydock-macho-rewrite-translate.sh\fR, for a compatibility wrapper
+reached through a symlink; by default, the directory the wrapper is in.
+.TP
+.B DRYDOCK_MACHO_REWRITE
+The program word that \fBdrydock-macho-rewrite-translate.sh\fR prints in the
+commands it emits.
+The default is \fBdrydock-macho-rewrite\fR.
+.TP
+.B MACHO_NO_VERIFY
+Read by the rewriting core, which skips one final plausibility check of its
+image when it is set.
+No script run can fail that check, and the checks a script run makes for
+itself ignore the variable, so it changes no result.
+.TP
+.B TMPDIR
+Where a compatibility wrapper makes its scratch directory; by default,
+\fB/tmp\fR.
+.SH COMPATIBILITY
+\fBdrydock-macho-rewrite\fR incorporates functionality, and sometimes code,
+from a variety of tools.
+To aid migration, compatibility wrappers are installed beside it, under the
+historical tools\[aq] names:
+.IP \[bu] 2
+\fBadd_version_min\fR, from Wowfunhappy/Mavericks-Porting-Resources
+(\fBadd_version_min.c\fR)
+.IP \[bu] 2
+\fBbake-mavericks-shim\fR, from Wowfunhappy\[aq]s \fBbake-mavericks-shim.py\fR, posted in
+the MacRumors thread \[dq]Tailscale for Mavericks\[dq]
+.IP \[bu] 2
+\fBchange_dylib\fR, from Wowfunhappy/Mavericks-Porting-Resources
+(\fBchange_dylib.c\fR)
+.IP \[bu] 2
+\fBfix_macho\fR, from Wowfunhappy/Mavericks-Porting-Resources
+(\fBfix_macho.c\fR)
+.IP \[bu] 2
+\fBinsert_dylib\fR, from Wowfunhappy/insert_dylib
+.IP \[bu] 2
+\fBpatch_macho\fR, from Wowfunhappy/Mavericks-Porting-Resources
+(\fBpatch_macho.c\fR)
+.IP \[bu] 2
+\fBrename_segment\fR, from Wowfunhappy/Mavericks-Porting-Resources
+(\fBrename_segment.c\fR)
+.IP \[bu] 2
+\fBretag_swift_classes\fR, from Wowfunhappy/Mavericks-Porting-Resources
+(\fBretag_swift_classes.c\fR)
+.PP
+The wrappers will probably go away at some point, so take their guidance
+and change your call sites.
+.PP
+Each wrapper is a \fB/bin/sh\fR script that translates its old command line
+into one script for \fBdrydock-macho-rewrite\fR, teaches the equivalent
+command on standard error (\fBNAME: deprecated -- drydock-macho-rewrite does
+this now\fR, then the command), runs it into a temporary file beside the
+target, and installs that over the target, as the old tools edited in place.
+It aims to keep the old tool\[aq]s observable behaviour, exit statuses included;
+where it differs, \fBcompat/README.md\fR in the source tree says how.
+It refuses a target its user could not write, and one with other hard links.
+.PP
+A wrapper cannot work without \fBdrydock-macho-rewrite\fR,
+\fBdrydock-macho-rewrite-compat.sh\fR and \fBdrydock-macho-rewrite-translate.sh\fR
+in the same directory; see \fBDRYDOCK_MACHO_REWRITE_COMPAT_DIR\fR.
+If \fBdrydock-macho-rewrite\fR is not beside the wrapper, the wrapper warns and
+uses the one on \fBPATH\fR.
+.SS The wrappers
+.IP \[bu] 2
+\fBpatch_macho IN OUT\fR is \fBfixups set classic\fR, written to OUT.
+.IP \[bu] 2
+\fBadd_version_min FILE\fR is \fBminos if-absent 10.9\fR.
+.IP \[bu] 2
+\fBrename_segment FILE OLD NEW\fR is \fBsegment rename OLD NEW\fR.
+.IP \[bu] 2
+\fBretag_swift_classes FILE...\fR is \fBswift-abi set legacy\fR, once per file.
+.IP \[bu] 2
+\fBchange_dylib FILE [-grow] [-change OLD NEW] [-delete PATH] [-reexport PATH]
+[-add PATH] [-insert PATH] [-strip-lc KIND] [-change-rpath OLD NEW]
+[-delete-rpath PATH] [-add-rpath PATH]...\fR
+is one script with \fBallow-unmatched\fR first, then:
+\fBdylib replace\fR, \fBdylib delete\fR, \fBdylib reexport\fR,
+\fBdylib append\fR, \fBdylib insert\fR, \fBload-command delete KIND\fR,
+\fBrpath replace\fR, \fBrpath delete\fR and \fBrpath append\fR, in that
+order.
+\fB-grow\fR adds no statement, and alone is a usage error (exit 1).
+It accepts at most 32 of \fB-change\fR, \fB-delete\fR and \fB-reexport\fR
+together, 32 of \fB-change-rpath\fR and \fB-delete-rpath\fR together, 32
+each of \fB-add\fR, \fB-insert\fR and \fB-add-rpath\fR, and 16
+\fB-strip-lc\fR.
+.IP \[bu] 2
+\fBfix_macho FILE [-change OLD NEW] [-strip_build_version] [-rename_seg OLD NEW]...\fR
+is one script with \fBallow-unmatched\fR first, then \fBdylib replace\fR,
+\fBload-command delete build-version\fR and \fBsegment rename\fR.
+It exits 0 or 1.
+At most 32 \fB-change\fR and 16 \fB-rename_seg\fR are accepted.
+.IP \[bu] 2
+\fBinsert_dylib [--inplace] [--weak] [--overwrite] [--strip-codesig]
+[--no-strip-codesig] [--all-yes] DYLIB BINARY [NEW_BINARY]\fR
+is \fBdylib append DYLIB\fR; \fB--weak\fR adds \fBdylib retype DYLIB weak\fR and
+\fB--strip-codesig\fR adds \fBload-command delete codesig\fR.
+\fB--inplace\fR, \fB--overwrite\fR and \fB--all-yes\fR choose the output and
+how its questions are answered, and become no statement.
+Like the original it asks questions, on \fB/dev/tty\fR and never on
+standard input, such as whether to remove a signature or overwrite a file;
+with no terminal and no \fB--all-yes\fR it refuses.
+.IP \[bu] 2
+\fBbake-mavericks-shim [-h] [--shim SHIM] INPUT [OUTPUT]\fR bakes the shim
+into a binary that needs \fBDYLD_FORCE_FLAT_NAMESPACE\fR and
+\fBDYLD_INSERT_LIBRARIES\fR.
+The shim defaults to \fB/usr/local/lib/libMavericksLegacySystem.B.dylib\fR and
+OUTPUT to \fBINPUT.selfcontained\fR.
+Its script is \fBfixups set classic\fR if INPUT has chained fixups,
+\fBload-command delete codesig\fR if it is signed,
+\fBdylib append SHIM\fR unless it already loads SHIM, and one
+\fBimport redirect SYMBOL LIBRARY SHIM\fR for each import whose symbol SHIM
+exports.
+.PP
+\fBpatch_macho\fR, \fBadd_version_min\fR, \fBretag_swift_classes\fR and
+\fBrename_segment\fR read one thin 64-bit file, and so does each of them here:
+they ask \fBinfo --thin\fR first, and treat a fat container as the old tool
+did.
+.PP
+\fBdrydock-macho-rewrite-translate.sh TOOL ARG...\fR prints the command a
+wrapper would run for an old command line, and runs nothing.
+It exits 0 with the commands, one per line (none for a no-op), 1 when it
+refuses the invocation, and 2 when it knows no equivalent of TOOL.
+\fBdrydock-macho-rewrite-compat.sh\fR is sourced by the wrappers and is never
+run.
+.SH SEE ALSO
+.BR drydock-objc (1),
+.BR drydock-resources (1)
