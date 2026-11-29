@@ -33,7 +33,7 @@ N obj_t unrelated(void) { return SEND0(workspace(), "count"); }
 /* A later method and a later class: absent on the floor, on no list anywhere. */
 N obj_t later_method(void) { obj_t s = string(); return SEND1(s, "containsString:", s); }
 N obj_t later_class(void) { return objc_alloc(CLS("NSVisualEffectView")); }
-/* A class outside the reference closure, and one whose image the capture did not record. */
+/* A class captured outside the artifact's floor closure, and one captured inside it. */
 N obj_t outside(void) { return SEND0(CLS("AVPlayer"), "new"); }
 N obj_t uncaptured(void) { return SEND0(CLS("ODSession"), "defaultSession"); }
 /* A category implemented by another image (AppKit's NSStringDrawing on Foundation's NSString). */

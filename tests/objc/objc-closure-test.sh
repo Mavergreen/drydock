@@ -52,7 +52,7 @@ bundle() {
   # shellcheck disable=SC2086  # ff is a flag list
   fxcc -dynamiclib -DMG_INNER $ff "$FX/shipped-framework.m" -framework Foundation "$fw/Versions/A/libMGInner.dylib" \
     -install_name @rpath/MGShipped.framework/Versions/A/MGShipped -o "$fw/Versions/A/MGShipped" || fail 'framework did not build'
-  fxcc -DMG_INNER "$FX/shipped-app.m" -framework Foundation -F"$d/App.app/Contents/Frameworks" "$@" -o "$d/App.app/Contents/MacOS/App" ||
+  fxcc -DMG_INNER "$FX/shipped-app.m" -Wl,-needed_framework,Foundation -F"$d/App.app/Contents/Frameworks" "$@" -o "$d/App.app/Contents/MacOS/App" ||
     fail 'app did not build'
 }
 FWREL=App.app/Contents/Frameworks/MGShipped.framework/Versions/A/MGShipped

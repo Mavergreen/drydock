@@ -21,12 +21,33 @@ if [ -z "$PREFIX" ]; then
 fi
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -15 "$T/err" >&2; exit 1; }
 OPEN='openURLs:withApplicationAtURL:options:configuration:error:'
-# spec: scripts/objc-reference-set.sh header -- the committed recipe declares the floor host's Security
-#       override; PLAIN is it without one, for captures and builds that are not that host's.
+# spec: scripts/objc-reference-set.sh header -- the committed recipe declares no framework override (a pristine
+#       10.9.5). PLAIN is the small recipe the fixtures below are made for; OVRECIPE adds a Security override.
 RECIPE="$ROOT/reference/objc-recipes/mavericks-10.9.recipe"
 PLAIN="$T/plain.recipe"
-grep -v '^floor-framework-override ' "$RECIPE" >"$PLAIN"
-cmp -s "$PLAIN" "$RECIPE" && fail 'the committed recipe declares no floor-framework-override'
+OVRECIPE="$T/override.recipe"
+grep '^floor-framework-override ' "$RECIPE" >/dev/null && fail 'the committed recipe declares a floor-framework-override'
+{ grep -E '^(name|floor-os|floor-build|floor-arch) ' "$RECIPE"
+  for i in /usr/lib/libobjc.A.dylib /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation \
+    /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit \
+    /System/Library/Frameworks/Carbon.framework/Versions/A/Carbon /System/Library/Frameworks/CoreData.framework/Versions/A/CoreData \
+    /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore \
+    /System/Library/Frameworks/QuartzCore.framework/Versions/A/Frameworks/CoreImage.framework/Versions/A/CoreImage \
+    /System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork; do printf 'floor-image %s\n' "$i"; done
+  grep -E '^(floor-sdk-arch|newer-sdk-arch) ' "$RECIPE"
+  printf 'floor-header System/Library/Frameworks/AppKit.framework/Headers/AppKit.h\n'
+  for h in runtime message objc-exception objc-sync; do printf 'floor-header usr/include/objc/%s.h\n' "$h"; done
+  printf 'newer-header System/Library/Frameworks/AppKit.framework/Headers/AppKit.h\n'
+  for c in NSURLSession NSURLSessionConfiguration NSURLSessionDataTask NSURLSessionDownloadTask NSURLSessionTask NSURLSessionUploadTask \
+    __NSCFMemoryHTTPCookieStorage __NSCFMemoryURLCache __NSCFMemoryURLCredentialStorage; do printf 'initialize-change %s\n' "$c"; done
+  grep -E '^root-selector ' "$RECIPE"
+  printf 'root-subset %s\n' 'autorelease +- _NSZombie_ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder' \
+    'class + NSLeafProxy _NSZombie_ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder' \
+    'release +- _NSZombie_ __NSAtom __NSMessageBuilder' 'retain +- _NSZombie_ __NSAtom __NSMessageBuilder'
+  printf 'root-exception %s\n' NSLeafProxy Object _NSZombie_ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder
+  grep -E '^(behavior-class|behavior-selector|absent-target) ' "$RECIPE"
+} >"$PLAIN"
+{ cat "$PLAIN"; printf 'floor-framework-override Security=/System/Library/Frameworks/Security.framework/Versions/A/Security.original\n'; } >"$OVRECIPE"
 
 # spec: scripts/objc-reference-set.sh header -- units: an SDK's public units, each framework with a current
 #       Headers/ (nested ones too) and each /usr/lib dylib the recipe maps usr/include prefixes to.
@@ -388,8 +409,9 @@ capture --diagnostic --allow-image "$T/initcrash.dylib"
 grep -F "$(printf 'check\trefusal\t-\t-\tclass MGInitCrash: +initialize did not return in its probe')" "$T/rt.tsv" >/dev/null ||
   fail 'a crashing +initialize is not a refusal'
 ! awk -F '\t' '$1 == "check" && $2 == "initialize" && $4 == "MGInitCrash"' "$T/rt.tsv" | grep . >/dev/null || fail 'a crashing class was initialized'
-# spec: tools/objc-runtime-inventory.m header -- a forked probe that never returns from fork() (a fork taken while
-#       another thread held the runtime lock, as one in AppleScriptKit's probe on 10.9.5 did) is ended, and probed again.
+# spec: tools/objc-runtime-inventory.m header -- a forked probe that never answers (MGForkHang's blocks every signal
+#       and waits, as AppleScriptKit's fork on a held runtime lock did on 10.9.5) is ended, and probed again afresh:
+#       MGForkHang changes only under --probe-class, so its recorded change is the re-probe's.
 capture --diagnostic --allow-image "$T/forkhang.dylib"
 [ "$rc" = 0 ] || fail "a capture whose forked probe hangs exits $rc"
 row check initialize - MGForkHang changes - -
@@ -599,8 +621,8 @@ rc=0; sh "$REFSET" capture --recipe "$PLAIN" --floor-framework-override "Securit
 [ -z "$(ls -A "$T" | grep '^\.objc-reference')" ] || fail 'a refused override left its work directory'
 rc=0; sh "$REFSET" capture --recipe "$PLAIN" --floor-framework-override "Security=$T/roots.dylib" --output "$T/ov1" >"$T/out" 2>"$T/err" || rc=$?
 [ "$rc" = 2 ] || fail "an override without a reason exits $rc, want 2"
-rc=0; sh "$REFSET" capture --output "$T/ov1" >"$T/out" 2>"$T/err" || rc=$?
-[ "$rc" = 2 ] && [ ! -e "$T/ov1" ] || fail "the committed recipe's override without a reason exits $rc, want 2"
+rc=0; sh "$REFSET" capture --recipe "$OVRECIPE" --output "$T/ov1" >"$T/out" 2>"$T/err" || rc=$?
+[ "$rc" = 2 ] && [ ! -e "$T/ov1" ] || fail "a recipe's override without a reason exits $rc, want 2"
 rc=0; sh "$REFSET" capture --recipe "$PLAIN" --floor-framework-override "../Security=$T/roots.dylib" --override-reason x --output "$T/ov1" >"$T/out" 2>"$T/err" || rc=$?
 [ "$rc" = 2 ] || fail "a malformed override name exits $rc, want 2"
 UNEXERCISED=
@@ -902,7 +924,7 @@ if [ "$(sw_vers -productVersion)" = 10.9.5 ]; then
       for l in "$@"; do printf '%s\n' "$l"; done; } >"$T/rs.recipe"
     build --output "$rsout" --recipe "$T/rs.recipe" --floor-sdk "$RS" --newer-sdk "$RS" --runtime "${RSRUNTIME:-$T/runtime-ov}"
   }
-  OVLINE=$(grep '^floor-framework-override ' "$RECIPE")
+  OVLINE=$(grep '^floor-framework-override ' "$OVRECIPE")
   # spec: scripts/objc-reference-set.sh header -- a recorded framework override stands in for the image of the unit it overrides.
   rsbuild "$T/rs1" "unit-exclusion floor $FW/Cocoa.framework a fixture unit with no floor-image" "$OVLINE"
   [ "$rc" = 0 ] || fail "a units-mode build whose units each have an image exits $rc"
@@ -1431,19 +1453,19 @@ if [ "$(sw_vers -productVersion)" = 10.9.5 ] && [ "$(sw_vers -buildVersion)" = 1
   grep -F "{\"framework\": \"Security\", \"source\": \"$SECSRC\", \"sha256\": \"$(shasum -a 256 "$SECSRC" | cut -c1-64)\", \"signature\": \"anchor-apple\", \"reason\": \"fixture reason; test\"}" "$T/refov/manifest.json" >/dev/null ||
     fail 'the manifest does not record the override'
 fi
-build --output "$T/refov2" --runtime "$T/runtime-ov" --recipe "$RECIPE" $FIXTURES
+build --output "$T/refov2" --runtime "$T/runtime-ov" --recipe "$OVRECIPE" $FIXTURES
 [ "$rc" = 0 ] || fail "build refused a recorded override ($rc)"
 # spec: scripts/objc-reference-set.sh header -- a capture's framework overrides are exactly the recipe's.
 build --output "$T/ref3" --runtime "$T/runtime-ov" $FIXTURES
 [ "$rc" = 4 ] && [ ! -e "$T/ref3" ] && grep -F "its framework overrides Security=/System/Library/Frameworks/Security.framework/Versions/A/Security.original are not the recipe's none" "$T/err" >/dev/null ||
   fail "build accepted an override the recipe does not declare ($rc)"
-build --output "$T/ref3" --runtime "$T/runtime" --recipe "$RECIPE" $FIXTURES
+build --output "$T/ref3" --runtime "$T/runtime" --recipe "$OVRECIPE" $FIXTURES
 [ "$rc" = 4 ] && [ ! -e "$T/ref3" ] && grep -F "its framework overrides none are not the recipe's Security=/System/Library/Frameworks/Security.framework/Versions/A/Security.original" "$T/err" >/dev/null ||
   fail "build accepted a capture without the recipe's override ($rc)"
 grep -F "\"framework_overrides\": [{\"framework\": \"Security\", \"source\": \"/System/Library/Frameworks/Security.framework/Versions/A/Security.original\", \"sha256\": \"$OVSHA\", \"signature\": \"anchor-apple\", \"reason\": \"system Security replaced by AquaTransport; original binary used\"}]," "$T/refov2/manifest.json" >/dev/null ||
   fail 'the manifest does not record the synthetic override'
 grep -F '"framework_overrides": [],' "$T/ref/manifest.json" >/dev/null || fail 'a capture without overrides does not say so'
-MUTBASE="$T/runtime-ov" MUTRECIPE=$RECIPE
+MUTBASE="$T/runtime-ov" MUTRECIPE=$OVRECIPE
 mutant 'an unsigned override' 'override Security is invalid, not anchor-apple' "s/^\(override${TAB}.*${TAB}\)anchor-apple\$/\1invalid/"
 mutant 'an override without a reason' 'override Security has no reason' "/^check${TAB}override-reason/d"
 mutant 'an unrecorded override image' 'image Security is an unrecorded override' "/^override${TAB}/d"

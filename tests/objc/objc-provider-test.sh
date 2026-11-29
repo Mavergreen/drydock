@@ -27,6 +27,8 @@ SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
 # platform: env -i keeps CPATH and SDKROOT from steering the fixtures away from the pinned SDK.
 fxcc() { env -i PATH=/usr/bin:/bin "$CC" -arch x86_64 -isysroot "$SDK" -mmacosx-version-min=10.9 "$@"; }
 sha() { shasum -a 256 "$1" | cut -c1-64; }
+. "$HERE/lib/objc_schema1_ref.sh"
+R1="$T/ref1"; schema1_ref "$REF" "$R1"
 mkdir -p "$T/root/bin" "$T/maps" "$T/ev" "$T/out" "$T/src"
 
 # spec: tests/objc/lib/objc_fixture_provider.sh -- fixture_prefix DIR [CC-FLAGS] and declare_prefix DIR RECEIPT.
@@ -459,12 +461,12 @@ group_refused 'group: a member present on 10.9' provider-present-on-floor '-[NSW
 #       image, so the member is present; a known one (schema 2) is the truth: present only when Backup is in it.
 floor_ref() {
   d="$T/ref-$1"; rm -rf "$d"; mkdir -p "$d"; cp "$REF"/* "$d"/
-  { if [ "$2" = 2 ]; then echo '# objc-runtime 2'; else head -1 "$REF/floor-runtime.tsv"; fi
+  { if [ "$2" = 2 ]; then echo '# objc-runtime 2'; else head -1 "$R1/floor-runtime.tsv"; fi
     { if [ "$2" = 2 ]; then
-        awk -F '\t' 'BEGIN {OFS = "\t"} NR == 1 {next} $1 == "class" {img[$2] = $6} $1 == "witness" {$7 = img[$2]} {print}' "$REF/floor-runtime.tsv"
+        awk -F '\t' 'BEGIN {OFS = "\t"} NR == 1 {next} $1 == "class" {img[$2] = $6} $1 == "witness" {$7 = img[$2]} {print}' "$R1/floor-runtime.tsv"
         printf 'image-dep\tAppKit\t-\t%s\tload\t-\t-\n' /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
         printf 'image-dep\tFoundation\t-\t%s\treexport\t-\t-\n' /usr/lib/libobjc.A.dylib /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-      else tail -n +2 "$REF/floor-runtime.tsv"; fi
+      else tail -n +2 "$R1/floor-runtime.tsv"; fi
       printf '%s\n' "$3"
     } | LC_ALL=C sort -u | grep .; } >"$d/floor-runtime.tsv"
   sed "s|\(\"name\": \"floor-runtime.tsv\", \"sha256\": \"\)[0-9a-f]*|\1$(sha "$d/floor-runtime.tsv")|" "$REF/manifest.json" >"$d/manifest.json"
@@ -836,7 +838,7 @@ bridge_refused 'bridge: an app ancestor that has a member' provider-guard-violat
 #       FixtureBridgedBase : NSView in IMAGE implementing -accessibilityRole, NSView's witness rows, and ROWS, which the
 #       newer SDK declares under NSView, so that only the collision keeps the floor class from answering.
 base_ref() {
-  floor_ref "$1" "$2" "$(awk -F '\t' -v s="$2" -v i="$3" 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "NSView" {$2 = "FixtureBridgedBase"; if (s == 2) $7 = i; print}' "$REF/floor-runtime.tsv"
+  floor_ref "$1" "$2" "$(awk -F '\t' -v s="$2" -v i="$3" 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "NSView" {$2 = "FixtureBridgedBase"; if (s == 2) $7 = i; print}' "$R1/floor-runtime.tsv"
     printf 'class\tFixtureBridgedBase\t-\tNSView\tNSObject\t%s\t-\n' "$3"
     printf 'method\tFixtureBridgedBase\t-\taccessibilityRole\t@16@0:8\t%s\tactive\n' "$3"
     printf '%s' "${4:-}")"
@@ -947,14 +949,14 @@ bridge_refused 'bridge: an initializer in the root member' unsupported-provider 
 #       rewritten by AWK (as ref_with does newer-sdk.tsv) and its manifest digest recomputed.
 ref_floor_with() {
   rm -rf "$T/ref-$1"; mkdir -p "$T/ref-$1"; cp "$REF"/* "$T/ref-$1"/
-  awk -F '\t' "BEGIN { OFS = \"\\t\" } $2" "$REF/floor-runtime.tsv" >"$T/ref-$1/floor-runtime.tsv" || fail "ref_floor_with $1: rewriting floor-runtime.tsv"
+  awk -F '\t' "BEGIN { OFS = \"\\t\" } $2" "$R1/floor-runtime.tsv" >"$T/ref-$1/floor-runtime.tsv" || fail "ref_floor_with $1: rewriting floor-runtime.tsv"
   sed "s|\(\"name\": \"floor-runtime.tsv\", \"sha256\": \"\)[0-9a-f]*|\1$(sha "$T/ref-$1/floor-runtime.tsv")|" "$REF/manifest.json" >"$T/ref-$1/manifest.json"
   ! cmp -s "$REF/manifest.json" "$T/ref-$1/manifest.json" || fail "ref_floor_with $1: the manifest was not re-hashed"
 }
 # spec: src/objc/provider.c header, "Groups" (own-absent) (3) -- a member found past a class the capture does not measure
 #       is not found; a member's providing image is strongly loaded, as its floor ancestor's home is.
 ref_floor_with unmeasured '$1 == "method" && $2 == "NSView" && $4 == "accessibilityIsIgnored" { $4 = "fixtureMoved"; n++ }
-  $1 == "class" && $2 == "NSResponder" { $6 = "CoreText"; n++ } { print } END { if (n != 2) exit 1 }'
+  $1 == "class" && $2 == "NSResponder" { $6 = "AppSandbox"; n++ } { print } END { if (n != 2) exit 1 }'
 REF_SAVE=$REF; REF="$T/ref-unmeasured"; bridge unmeasured -; REF=$REF_SAVE
 bridge_refused 'bridge: a member past an unmeasured class' provider-absent-from-floor \
   '-[NSView accessibilityIsIgnored] is absent from 10.9 up to NSResponder, which the floor capture does not measure'

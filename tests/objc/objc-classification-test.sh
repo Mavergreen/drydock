@@ -42,6 +42,8 @@ none() { ! grep "\"function\": \"$1\"" "$T/report" | grep "\"selector\": \"$2\""
 exit_is() { [ "$rc" = "$1" ] || fail "$2: exit $rc, want $1"; }
 error_is() { grep "\"code\": \"$1\"" "$T/report" >/dev/null || fail "$2: no $1 error"; }
 sha() { shasum -a 256 "$1" | cut -c1-64; }
+. "$HERE/lib/objc_schema1_ref.sh"
+R1="$T/ref1"; schema1_ref "$REF" "$R1"
 # spec: src/objc/source-evidence.c header -- evidence ARTIFACT OUT [GUARDS] [TYPES] [CRATES] [TYPEMAP] [SOURCE]: schema-1 build evidence bound to ARTIFACT.
 SRCID='"revision": "0000000000000000000000000000000000000001", "patches_sha256": "p", "features": "f"'
 evidence() {
@@ -62,7 +64,7 @@ guard() {  # guard FUNCTION SELECTOR STATUS [SOURCE-IDENTITY]
     "$1" "$1" "$2" "${4:-$SRCID}" "$3" "$([ "$3" = reviewed ] && echo 'A. Reviewer' || echo '')" "$([ "$3" = reviewed ] && echo 'NO falls back to 0' || echo '')"
 }
 
-fxcc "$FX/classify.c" -o "$T/root/bin/classify" -lobjc -Wl,-U,_objc_alloc -Wl,-U,_fixture_use
+fxcc "$FX/classify.c" -o "$T/root/bin/classify" -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_objc_alloc -Wl,-U,_fixture_use
 C="$T/root/bin/classify"
 
 # spec: src/objc/classify.c header -- exact class, kind and inheritance from the floor runtime capture.
@@ -78,9 +80,10 @@ want _unrelated count unsupported 'absent from the floor runtime for -NSWorkspac
 # spec: src/objc/classify.c header -- later methods and classes are caught without a list: an analogous missing method.
 want _later_method containsString: unsupported 'introduced 10.10'
 want _later_class alloc unsupported 'NSVisualEffectView is not on the floor'
-# spec: src/objc/classify.c header -- outside the reference closure, or an image whose methods were not captured: unresolved.
-want _outside new unresolved 'outside the reference closure'
-want _uncaptured defaultSession unresolved 'did not record the methods of ODSession'
+# spec: src/objc/classify.c header -- a class captured only in an image outside the artifact's floor closure is unresolved;
+#       one in a required image inside it is credited (the gaps themselves are the cl2gaps cases below).
+want _outside new unresolved "class AVPlayer is in the floor capture (image AVFoundation), outside the artifact's floor closure"
+want _uncaptured defaultSession floor-supported 'floor runtime: +ODSession defaultSession in OpenDirectory'
 # spec: src/objc/classify.c header -- a category in another image counts with that image as framework.
 want _category sizeWithAttributes: floor-supported 'in AppKit'
 grep '"function": "_category"' "$T/report" | grep '"selector": "sizeWithAttributes:"' | grep '"framework": "AppKit"' >/dev/null ||
@@ -111,29 +114,29 @@ want _downcast_no UTF8String unresolved 'receiver not closed'
 want _vended_root description floor-supported 'R1: receiver vended by -[NSDictionary'
 grep '"function": "_vended_root"' "$T/report" | grep '"selector": "description"' | grep '"r1": true' >/dev/null ||
   fail 'the R1 closure is not marked'
-want _vended_root description floor-supported 'accepted residual risk: NSLeafProxy Object _NSZombie_ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder'
+want _vended_root description floor-supported 'accepted residual risk: NSLeafProxy Object _CNZombie_ _NSZombie_ __ARCLite__ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder'
 want _vended_nonroot count unresolved 'receiver not closed'
 # spec: scripts/objc-reference-set.sh header -- the witness covers hash, measured with exactly the reviewed exceptions.
 want _vended_hash hash floor-supported 'R1: receiver vended by -[NSDictionary'
 # spec: src/objc/classify.c header -- retain, release, autorelease and +class are root selectors whose own
 #       measured exception sets, strict subsets of the six, are recorded per selector: the proof names that set.
 want _vended_retain retain floor-supported 'R1: receiver vended by -[NSDictionary'
-want _vended_retain retain floor-supported 'accepted residual risk: _NSZombie_ __NSAtom __NSMessageBuilder'
-want _vended_autorelease autorelease floor-supported 'accepted residual risk: _NSZombie_ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder'
+want _vended_retain retain floor-supported 'accepted residual risk: _CNZombie_ _NSZombie_ __ARCLite__ __NSAtom __NSMessageBuilder'
+want _vended_autorelease autorelease floor-supported 'accepted residual risk: _CNZombie_ _NSZombie_ __ARCLite__ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder'
 # spec: src/objc/classify.c header -- -class is reviewed too, held to the six it measures, so a receiver of
 #       unknown class, which could be sent either kind, closes class with both kinds' sets as the residual risk.
 want _vended_class class floor-supported 'R1: receiver vended by -[NSDictionary'
-want _vended_class class floor-supported 'accepted residual risk: NSLeafProxy Object _NSZombie_ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder'
+want _vended_class class floor-supported 'accepted residual risk: NSLeafProxy Object _CNZombie_ _NSZombie_ __ARCLite__ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder'
 # spec: src/objc/main.c header -- every report lists the measured non-implementing floor classes as an
 #       accepted residual risk, with the witness identity.
 residual() {
   grep -F '"accepted_residual_risk": [{"kind": "r1-root-method-witness", ' "$T/report" >/dev/null &&
     grep -F "\"witness\": {\"os\": \"10.9.5\", \"build\": \"13F1911\", \"arch\": \"x86_64\", \"floor_runtime_sha256\": \"$(sha "${REFS:-$REF}/floor-runtime.tsv")\", \"tool_source_sha256\": \"" "$T/report" >/dev/null &&
-    grep -F '"root_selectors": ["autorelease", "class", "conformsToProtocol:", "description", "hash", "isEqual:", "isKindOfClass:", "isMemberOfClass:", "performSelector:", "release", "respondsToSelector:", "retain", "self"], "non_implementing_floor_classes": ["NSLeafProxy", "Object", "_NSZombie_", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]' "$T/report" >/dev/null ||
+    grep -F '"root_selectors": ["autorelease", "class", "conformsToProtocol:", "description", "hash", "isEqual:", "isKindOfClass:", "isMemberOfClass:", "performSelector:", "release", "respondsToSelector:", "retain", "self"], "non_implementing_floor_classes": ["NSLeafProxy", "Object", "_CNZombie_", "_NSZombie_", "__ARCLite__", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]' "$T/report" >/dev/null ||
     fail "$1: the report does not list the R1 residual risk with the witness identity"
   # spec: src/objc/main.c header -- and each root selector's own non-implementing classes, with its reviewed kinds.
-  grep -F '"per_selector": [{"selector": "autorelease", "kinds": ["+", "-"], "non_implementing_floor_classes": ["_NSZombie_", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]}, {"selector": "class", "kinds": ["+"], "non_implementing_floor_classes": ["NSLeafProxy", "_NSZombie_", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]}, {"selector": "class", "kinds": ["-"], "non_implementing_floor_classes": ["NSLeafProxy", "Object", "_NSZombie_", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]}, {"selector": "conformsToProtocol:", "kinds": ["+", "-"], "non_implementing_floor_classes": ["NSLeafProxy", "Object", "_NSZombie_", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]}, ' "$T/report" >/dev/null &&
-    grep -F '{"selector": "release", "kinds": ["+", "-"], "non_implementing_floor_classes": ["_NSZombie_", "__NSAtom", "__NSMessageBuilder"]}, {"selector": "respondsToSelector:", "kinds": ["+", "-"], "non_implementing_floor_classes": ["NSLeafProxy", "Object", "_NSZombie_", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]}, {"selector": "retain", "kinds": ["+", "-"], "non_implementing_floor_classes": ["_NSZombie_", "__NSAtom", "__NSMessageBuilder"]}, {"selector": "self", ' "$T/report" >/dev/null ||
+  grep -F '"per_selector": [{"selector": "autorelease", "kinds": ["+", "-"], "non_implementing_floor_classes": ["_CNZombie_", "_NSZombie_", "__ARCLite__", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]}, {"selector": "class", "kinds": ["+"], "non_implementing_floor_classes": ["NSLeafProxy", "_CNZombie_", "_NSZombie_", "__ARCLite__", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]}, {"selector": "class", "kinds": ["-"], "non_implementing_floor_classes": ["NSLeafProxy", "Object", "_CNZombie_", "_NSZombie_", "__ARCLite__", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]}, {"selector": "conformsToProtocol:", "kinds": ["+", "-"], "non_implementing_floor_classes": ["NSLeafProxy", "Object", "_CNZombie_", "_NSZombie_", "__ARCLite__", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]}, ' "$T/report" >/dev/null &&
+    grep -F '{"selector": "release", "kinds": ["+", "-"], "non_implementing_floor_classes": ["_CNZombie_", "_NSZombie_", "__ARCLite__", "__NSAtom", "__NSMessageBuilder"]}, {"selector": "respondsToSelector:", "kinds": ["+", "-"], "non_implementing_floor_classes": ["NSLeafProxy", "Object", "_CNZombie_", "_NSZombie_", "__ARCLite__", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]}, {"selector": "retain", "kinds": ["+", "-"], "non_implementing_floor_classes": ["_CNZombie_", "_NSZombie_", "__ARCLite__", "__NSAtom", "__NSMessageBuilder"]}, {"selector": "self", ' "$T/report" >/dev/null ||
     fail "$1: the report does not list each root selector's own exception set"
 }
 residual 'classify fixture'
@@ -173,7 +176,7 @@ exit_is 4 'evidence for another artifact'; error_is stale-build-evidence 'anothe
 
 # spec: src/objc/classify.c header -- the second, unguarded caller of a guarded shared objc2 cache is its own blocking finding.
 closure_fixture() {
-  fxcc "$FX/closure.c" -o "$1" -lobjc -Wl,-U,_objc_alloc -Wl,-U,_NSSelectorFromString -Wl,-U,_fixture_nsstring \
+  fxcc "$FX/closure.c" -o "$1" -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_objc_alloc -Wl,-U,_NSSelectorFromString -Wl,-U,_fixture_nsstring \
     -Wl,-U,_fixture_use -Wl,-U,_objc_retainAutoreleasedReturnValue -Wl,-U,_objc_release
 }
 closure_fixture "$T/root/bin/closure"
@@ -214,7 +217,7 @@ analyze "$T/root/bin/roots0" strict
 exit_is 1 'NSObject and NSProxy subclasses only'
 roots_fact '"defined_classes": 2, "roots": {"NSObject": 1, "NSProxy": 1}, "runtime_class_creation_sites": 0, "uncaptured_dependencies": [], "blocking": [], "r1_unknown_receivers": true'
 want _argument_root isKindOfClass: floor-supported 'R1: receiver of unknown class (receiver is incoming argument 0 of _argument_root); every class the artifact defines has a measured NSObject or NSProxy root (2)'
-want _argument_hash hash floor-supported 'accepted residual risk: NSLeafProxy Object _NSZombie_ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder'
+want _argument_hash hash floor-supported 'accepted residual risk: NSLeafProxy Object _CNZombie_ _NSZombie_ __ARCLite__ __NSAtom __NSGenericDeallocHandler __NSMessageBuilder'
 want _element_root respondsToSelector: floor-supported 'R1: receiver of unknown class'
 want _argument_nonroot count unresolved 'receiver not closed'
 residual 'NSObject and NSProxy subclasses only'
@@ -235,10 +238,10 @@ blocked 'a Swift-style root in another image' 'MGSwiftish: superclass SwiftObjec
 roots_fixture 3 "$T/root/bin/roots3" -Wl,-U,'_OBJC_CLASS_$_NSLeafProxy' -Wl,-U,'_OBJC_METACLASS_$_NSLeafProxy'
 analyze "$T/root/bin/roots3" strict
 blocked 'a floor superclass with another root' 'MGLeaf: floor superclass NSLeafProxy has root NSLeafProxy, not NSObject or NSProxy'
-roots_fixture 0 "$T/root/bin/roots0w" -Wl,-needed_framework,WebKit
-"$OTOOL" -L "$T/root/bin/roots0w" | grep -q /WebKit.framework/ || fail "roots0w: WebKit is not a dependency"
+roots_fixture 0 "$T/root/bin/roots0w" -Wl,-needed_framework,JavaVM
+"$OTOOL" -L "$T/root/bin/roots0w" | grep -q /JavaVM.framework/ || fail "roots0w: JavaVM is not a dependency"
 analyze "$T/root/bin/roots0w" strict
-blocked 'a dependency outside the floor capture' 'dependency /System/Library/Frameworks/WebKit.framework/Versions/A/WebKit is not in the floor capture'
+blocked 'a dependency outside the floor capture' 'dependency /System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM is not in the floor capture'
 # spec: src/objc/macho-reader.c header -- run-time class creation is cannot-measure, and the report counts it.
 fxcc -DFORM=6 "$FX/unsupported.c" -o "$T/root/bin/made" -lobjc
 analyze "$T/root/bin/made" strict
@@ -256,13 +259,13 @@ rehash() {  # rehash DIR FILE: the manifest's SHA-256 for FILE, recomputed
 }
 copy_refs "$T/universal"
 awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" {$5 = $3 "NSObject"; $6 = "libobjc.A.dylib"; $7 = "NSObject"} {print}' \
-  "$REF/floor-runtime.tsv" >"$T/universal/floor-runtime.tsv"
+  "$R1/floor-runtime.tsv" >"$T/universal/floor-runtime.tsv"
 rehash "$T/universal" floor-runtime.tsv
 REFS="$T/universal"; analyze "$C" strict; REFS=
 exit_is 4 'a witness with no exceptions'; error_is witness-exceptions-mismatch 'a witness with no exceptions'
 copy_refs "$T/moreexc"
 awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "NSWorkspace" && $3 == "-" && $4 == "description" {$5 = "-"; $6 = "-"} {print}' \
-  "$REF/floor-runtime.tsv" >"$T/moreexc/floor-runtime.tsv"
+  "$R1/floor-runtime.tsv" >"$T/moreexc/floor-runtime.tsv"
 rehash "$T/moreexc" floor-runtime.tsv
 REFS="$T/moreexc"; analyze "$C" strict; REFS=
 exit_is 4 'a witness with an exception more'; error_is witness-exceptions-mismatch 'a witness with an exception more'
@@ -275,7 +278,7 @@ exit_is 4 'a manifest with another exception set'; error_is witness-exceptions-m
 #       selector leaves the union unchanged but makes that selector's exception set another one.
 copy_refs "$T/oneexc"
 awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "Object" && $3 == "-" && $4 == "description" {$5 = "-NSObject"; $6 = "libobjc.A.dylib"} {print}' \
-  "$REF/floor-runtime.tsv" >"$T/oneexc/floor-runtime.tsv"
+  "$R1/floor-runtime.tsv" >"$T/oneexc/floor-runtime.tsv"
 rehash "$T/oneexc" floor-runtime.tsv
 REFS="$T/oneexc"; analyze "$C" strict; REFS=
 exit_is 4 'an exception that resolves one selector'; error_is witness-exceptions-mismatch 'an exception that resolves one selector'
@@ -285,15 +288,31 @@ grep -F 'resolves -Object description on reviewed exception Object' "$T/report" 
 #       cannot-measure; a recorded set must be a strict subset of root_exceptions.
 copy_refs "$T/retainless"
 awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "__NSAtom" && $3 == "-" && $4 == "retain" {$5 = "-NSObject"; $6 = "libobjc.A.dylib"} {print}' \
-  "$REF/floor-runtime.tsv" >"$T/retainless/floor-runtime.tsv"
+  "$R1/floor-runtime.tsv" >"$T/retainless/floor-runtime.tsv"
 rehash "$T/retainless" floor-runtime.tsv
 REFS="$T/retainless"; analyze "$C" strict; REFS=
 exit_is 4 'a retain set one smaller'; error_is witness-exceptions-mismatch 'a retain set one smaller'
-grep -F 'the witness measures -retain exceptions (_NSZombie_ __NSMessageBuilder), not the recorded (_NSZombie_ __NSAtom __NSMessageBuilder)' "$T/report" >/dev/null ||
+grep -F 'the witness measures -retain exceptions (_CNZombie_ _NSZombie_ __ARCLite__ __NSMessageBuilder), not the recorded (_CNZombie_ _NSZombie_ __ARCLite__ __NSAtom __NSMessageBuilder)' "$T/report" >/dev/null ||
   fail 'the retain mismatch does not name the selector and both sets'
+# spec: src/objc/reference.c header -- and on the committed schema-2 capture, whose witness rows are per definition
+#       (column 7 its image): an exception more, and a retain set one smaller.
+copy_refs "$T/moreexc2"
+awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "NSWorkspace" && $3 == "-" && $4 == "description" {$5 = "-"; $6 = "-"; n++} {print} END {exit n != 1}' \
+  "$REF/floor-runtime.tsv" >"$T/moreexc2/floor-runtime.tsv" || fail 'moreexc2: not one NSWorkspace -description witness row'
+rehash "$T/moreexc2" floor-runtime.tsv
+REFS="$T/moreexc2"; analyze "$C" strict; REFS=
+exit_is 4 'schema 2: a witness with an exception more'; error_is witness-exceptions-mismatch 'schema 2: a witness with an exception more'
+copy_refs "$T/retainless2"
+awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "__NSAtom" && $3 == "-" && $4 == "retain" {$5 = "-NSObject"; $6 = "libobjc.A.dylib"; n++} {print} END {exit n != 1}' \
+  "$REF/floor-runtime.tsv" >"$T/retainless2/floor-runtime.tsv" || fail 'retainless2: not one __NSAtom -retain witness row'
+rehash "$T/retainless2" floor-runtime.tsv
+REFS="$T/retainless2"; analyze "$C" strict; REFS=
+exit_is 4 'schema 2: a retain set one smaller'; error_is witness-exceptions-mismatch 'schema 2: a retain set one smaller'
+grep -F 'the witness measures -retain exceptions (_CNZombie_ _NSZombie_ __ARCLite__ __NSMessageBuilder), not the recorded (_CNZombie_ _NSZombie_ __ARCLite__ __NSAtom __NSMessageBuilder)' "$T/report" >/dev/null ||
+  fail 'schema 2: the retain mismatch does not name the selector and both sets'
 copy_refs "$T/retainmore"
 awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "Object" && $3 == "+" && $4 == "retain" {$5 = "-"; $6 = "-"} {print}' \
-  "$REF/floor-runtime.tsv" >"$T/retainmore/floor-runtime.tsv"
+  "$R1/floor-runtime.tsv" >"$T/retainmore/floor-runtime.tsv"
 rehash "$T/retainmore" floor-runtime.tsv
 REFS="$T/retainmore"; analyze "$C" strict; REFS=
 exit_is 4 'a retain set one larger'; error_is witness-exceptions-mismatch 'a retain set one larger'
@@ -301,13 +320,13 @@ exit_is 4 'a retain set one larger'; error_is witness-exceptions-mismatch 'a ret
 #       which Object resolves -class is cannot-measure, not a smaller residual risk.
 copy_refs "$T/classless"
 awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "Object" && $3 == "-" && $4 == "class" {$5 = "-NSObject"; $6 = "libobjc.A.dylib"} {print}' \
-  "$REF/floor-runtime.tsv" >"$T/classless/floor-runtime.tsv"
+  "$R1/floor-runtime.tsv" >"$T/classless/floor-runtime.tsv"
 rehash "$T/classless" floor-runtime.tsv
 REFS="$T/classless"; analyze "$C" strict; REFS=
 exit_is 4 'a -class set without Object'; error_is witness-exceptions-mismatch 'a -class set without Object'
 grep -F 'resolves -Object class on reviewed exception Object' "$T/report" >/dev/null || fail 'the -class mismatch does not name the selector'
 copy_refs "$T/recorded"
-sed 's/{"selector": "release", "kinds": \["+", "-"\], "exceptions": \["_NSZombie_", /{"selector": "release", "kinds": ["+", "-"], "exceptions": [/' \
+sed 's/{"selector": "release", "kinds": \["+", "-"\], "exceptions": \["_CNZombie_", /{"selector": "release", "kinds": ["+", "-"], "exceptions": [/' \
   "$REF/manifest.json" >"$T/recorded/manifest.json"
 cmp -s "$REF/manifest.json" "$T/recorded/manifest.json" && fail 'the release record was not edited'
 REFS="$T/recorded"; analyze "$C" strict; REFS=
@@ -318,9 +337,9 @@ REFS="$T/unrecorded"; analyze "$C" strict; REFS=
 exit_is 4 'no recorded per-selector sets'; error_is witness-exceptions-mismatch 'no recorded per-selector sets'
 copy_refs "$T/notstrict"
 awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && ($2 == "NSLeafProxy" || $2 == "Object") && $4 == "retain" {$5 = "-"; $6 = "-"} {print}' \
-  "$REF/floor-runtime.tsv" >"$T/notstrict/floor-runtime.tsv"
+  "$R1/floor-runtime.tsv" >"$T/notstrict/floor-runtime.tsv"
 rehash "$T/notstrict" floor-runtime.tsv
-sed 's/{"selector": "retain", "kinds": \["+", "-"\], "exceptions": \[[^]]*\]}/{"selector": "retain", "kinds": ["+", "-"], "exceptions": ["NSLeafProxy", "Object", "_NSZombie_", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]}/' \
+sed 's/{"selector": "retain", "kinds": \["+", "-"\], "exceptions": \[[^]]*\]}/{"selector": "retain", "kinds": ["+", "-"], "exceptions": ["NSLeafProxy", "Object", "_CNZombie_", "_NSZombie_", "__ARCLite__", "__NSAtom", "__NSGenericDeallocHandler", "__NSMessageBuilder"]}/' \
   "$REF/manifest.json" >"$T/notstrict/manifest.json.new"
 sed "s|\(\"name\": \"floor-runtime.tsv\", \"sha256\": \"\)[0-9a-f]*|\1$(sha "$T/notstrict/floor-runtime.tsv")|" "$T/notstrict/manifest.json.new" >"$T/notstrict/manifest.json"
 rm "$T/notstrict/manifest.json.new"
@@ -333,7 +352,7 @@ grep -v '"root_exceptions": ' "$REF/manifest.json" >"$T/noexc/manifest.json"
 REFS="$T/noexc"; analyze "$C" strict; REFS=
 exit_is 4 'a manifest without the reviewed exceptions'; error_is witness-exceptions-mismatch 'a manifest without the reviewed exceptions'
 copy_refs "$T/nowitness"
-grep -v '^witness	' "$REF/floor-runtime.tsv" >"$T/nowitness/floor-runtime.tsv"
+grep -v '^witness	' "$R1/floor-runtime.tsv" >"$T/nowitness/floor-runtime.tsv"
 rehash "$T/nowitness" floor-runtime.tsv
 REFS="$T/nowitness"; analyze "$C" strict; REFS=
 exit_is 1 'no witness'
@@ -343,13 +362,13 @@ sed 's/"root_selectors": \[/"root_selectors": ["class", /' "$REF/manifest.json" 
 REFS="$T/badroots"; analyze "$C" strict; REFS=
 exit_is 4 'mismatched witness'; error_is witness-mismatch 'manifest root selectors'
 copy_refs "$T/badid"
-sed 's/^identity	build	-	-	13F1911/identity	build	-	-	13F34/' "$REF/floor-runtime.tsv" >"$T/badid/floor-runtime.tsv"
+sed 's/^identity	build	-	-	13F1911/identity	build	-	-	13F34/' "$R1/floor-runtime.tsv" >"$T/badid/floor-runtime.tsv"
 rehash "$T/badid" floor-runtime.tsv
 REFS="$T/badid"; analyze "$C" strict; REFS=
 exit_is 4 'runtime identity'; error_is reference-identity-mismatch 'runtime build'
 
 # spec: src/objc/source-evidence.c header -- R2: exact v0 symbol, mapped type in its self type, pinned crate revisions.
-fxcc "$FX/r2.c" -o "$T/root/bin/r2" -lobjc
+fxcc "$FX/r2.c" -o "$T/root/bin/r2" -Wl,-needed_framework,Foundation -lobjc
 R2="$T/root/bin/r2"
 NSS=objc2_foundation::generated::__NSString::NSString
 FN=__RNvXs1g_NtCs5hICDV8pRVn_4core3fmtRNtNtNtCsltbaDnwDLUa_16objc2_foundation9generated10___NSString8NSStringNtB6_5Debug3fmtBC_
@@ -380,7 +399,7 @@ sed 's/"rust_type": "objc2_foundation::generated::__NSString::NSString", "positi
   "$T/ev-r2nottype" >"$T/ev-r2nottype2"
 analyze "$R2" strict --build-evidence "$T/ev-r2nottype2"
 exit_is 4 'a mapped type the symbol does not name'; error_is type-evidence-not-in-symbol 'NSArray in an NSString impl'
-fxcc -DLOCAL_FN "$FX/r2.c" -o "$T/root/bin/r2-stripped" -lobjc
+fxcc -DLOCAL_FN "$FX/r2.c" -o "$T/root/bin/r2-stripped" -Wl,-needed_framework,Foundation -lobjc
 "$STRIP" -x "$T/root/bin/r2-stripped"
 evidence "$T/root/bin/r2-stripped" "$T/ev-r2strip" '' "$(row "$FN" "$NSS")" "$CRATES" "$MAP"
 analyze "$T/root/bin/r2-stripped" strict --build-evidence "$T/ev-r2strip"
@@ -391,7 +410,7 @@ grep '"unused_type_evidence": \["r2"\]' "$T/report" >/dev/null || fail 'unused R
 # spec: src/objc/source-evidence.c header -- R3: a row names a function, its selectors, a class and the
 #       position the receiver comes from (result, downcast, field), with pinned crates; shipyard checks the
 #       position where the reader models the receiver and refuses a row the binary contradicts.
-fxcc "$FX/r3.c" -o "$T/root/bin/r3" -lobjc
+fxcc "$FX/r3.c" -o "$T/root/bin/r3" -Wl,-needed_framework,Foundation -lobjc
 R3B="$T/root/bin/r3"
 FNR=__RNvXs6_NtNtCs2WYrep5oUp8_5objc27runtime15protocol_objectINtB5_14ProtocolObjectDNtNtB7_8nsobject16NSObjectProtocolEL_ENtNtCs5hICDV8pRVn_4core3fmt5Debug3fmtCsdIImX2SWmg2_16objc2_foundation
 FNF=__RNvXs0_NtNtNtCs5hICDV8pRVn_4core4iter8adapters10filter_mapINtB5_9FilterMapINtNtCsdIImX2SWmg2_16objc2_foundation5array4IterNtNtCs2WYrep5oUp8_5objc27runtime9AnyObjectENCNCNCNvMs3_NtNtCsIwpAeRmYHq_7arboard8platform3osxNtB2P_3Get9file_list000ENtNtNtB9_6traits8iterator8Iterator4nextB2T_
@@ -562,7 +581,7 @@ done
 # spec: src/objc/reference.c load_runtime -- a schema-2 witness row names its definition by image (column 7).
 schema2_body() { awk -F '\t' 'BEGIN {OFS = "\t"} NR == 1 {next} $1 == "class" {img[$2] = $6} $1 == "witness" {$7 = img[$2]} {print}' "$1"; }
 witness_as() {  # witness_as CLASS NEW-NAME IMAGE: CLASS's committed witness rows for NEW-NAME's definition in IMAGE
-  awk -F '\t' -v c="$1" -v n="$2" -v i="$3" 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == c {$2 = n; $7 = i; print}' "$REF/floor-runtime.tsv"
+  awk -F '\t' -v c="$1" -v n="$2" -v i="$3" 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == c {$2 = n; $7 = i; print}' "$R1/floor-runtime.tsv"
 }
 # spec: src/objc/reference.c root_exceptions -- libmgdupb's MGDup is a root of its own whose witness is Object's: a reviewed exception.
 exceptions_with_mgdup() {
@@ -573,7 +592,7 @@ closure_ref() {  # closure_ref DIR [EXTRA-ROWS]: the committed set as a schema-2
   {
     echo '# objc-runtime 2'
     {
-      schema2_body "$REF/floor-runtime.tsv"
+      schema2_body "$R1/floor-runtime.tsv"
       witness_as NSObject MGDup libmgdupa.dylib
       witness_as Object MGDup libmgdupb.dylib
       witness_as NSObject MGCollide libmgcol.dylib
@@ -655,6 +674,19 @@ want _duplicate_class dupPing unresolved "class MGDup is defined by libmgdupb.dy
 analyze "$T/root/bin/cl-dupone" inventory
 want _duplicate_class dupPing floor-supported '+MGDup dupPing in libmgdupa.dylib'
 REFS=
+# spec: src/objc/classify.c header -- outside the reference closure, an image whose methods were not captured, or a
+#       class only the floor SDK declares: unresolved, inside the closure or not.
+closure_ref "$T/cl2gaps" "$(printf 'class\tMGLoadedOnly\t-\tNSObject\tNSObject\tlibmgreex.dylib\t-\n'; witness_as NSObject MGLoadedOnly libmgreex.dylib)"
+{ cat "$REF/floor-sdk.tsv"; printf 'class\tMGKit\tMGSdkOnly\t-\tNSObject\t-\t-\t-\t0\tMGKit.h:1\t-\n'; } >"$T/cl2gaps/floor-sdk.tsv"
+rehash "$T/cl2gaps" floor-sdk.tsv
+REFS="$T/cl2gaps"
+for b in cl-none cl-reex; do
+  analyze "$T/root/bin/$b" inventory; exit_is 0 "$b: a class the reference set only partly knows"
+  want _outside_class new unresolved 'class MGNowhere is outside the reference closure'
+  want _unmeasured_class ping unresolved 'the floor capture did not record the methods of MGLoadedOnly (image libmgreex.dylib)'
+  want _sdk_only_class new unresolved 'class MGSdkOnly is declared by the floor SDK but its image is outside the captured floor runtime'
+done
+REFS=
 # spec: src/objc/reference.c load_runtime -- one class twice in one image is malformed; a schema-2 capture needs its
 #       image-dep rows, a schema-1 one has none, and every image-dep names captured images and a known kind.
 closure_ref "$T/cl2twice" "$(printf 'class\tMGDup\t-\tNSProxy\tNSProxy\tlibmgdupa.dylib\t-')"
@@ -662,13 +694,13 @@ REFS="$T/cl2twice"; analyze "$T/root/bin/cl-dupone" inventory; REFS=
 exit_is 4 'a class twice in one image'
 grep -F 'class MGDup twice in image libmgdupa.dylib' "$T/report" >/dev/null || fail 'a class twice in one image is not named'
 copy_refs "$T/cl2bare"
-{ echo '# objc-runtime 2'; tail -n +2 "$REF/floor-runtime.tsv"; } >"$T/cl2bare/floor-runtime.tsv"
+{ echo '# objc-runtime 2'; tail -n +2 "$R1/floor-runtime.tsv"; } >"$T/cl2bare/floor-runtime.tsv"
 rehash "$T/cl2bare" floor-runtime.tsv
 REFS="$T/cl2bare"; analyze "$T/root/bin/cl-none" inventory; REFS=
 exit_is 4 'schema 2 without image-dep rows'
 grep -F 'without image-dep rows; recapture' "$T/report" >/dev/null || fail 'a schema-2 capture without image-dep rows does not say to recapture'
 copy_refs "$T/cl1deps"
-{ head -1 "$REF/floor-runtime.tsv"; { tail -n +2 "$REF/floor-runtime.tsv"; printf 'image-dep\tFoundation\t-\t/usr/lib/libobjc.A.dylib\tload\t-\t-\n'; } | LC_ALL=C sort -u; } >"$T/cl1deps/floor-runtime.tsv"
+{ head -1 "$R1/floor-runtime.tsv"; { tail -n +2 "$R1/floor-runtime.tsv"; printf 'image-dep\tFoundation\t-\t/usr/lib/libobjc.A.dylib\tload\t-\t-\n'; } | LC_ALL=C sort -u; } >"$T/cl1deps/floor-runtime.tsv"
 rehash "$T/cl1deps" floor-runtime.tsv
 REFS="$T/cl1deps"; analyze "$T/root/bin/cl-none" inventory; REFS=
 exit_is 4 'image-dep rows in schema 1'
@@ -689,9 +721,9 @@ want _loaded_category midnightJan1st1904_BU unsupported 'absent from the floor r
 #       floor class also names collides, inside the artifact's direct links and required images or not.
 for c in Backup:'which the artifact may load' Foundation:'in the artifact'"'"'s floor closure'; do
   copy_refs "$T/col1"
-  { head -1 "$REF/floor-runtime.tsv"
-    { tail -n +2 "$REF/floor-runtime.tsv"; printf 'class\tMGCollide\t-\tNSObject\tNSObject\t%s\t-\n' "${c%%:*}"
-      awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "NSObject" {$2 = "MGCollide"; print}' "$REF/floor-runtime.tsv"; } | LC_ALL=C sort -u
+  { head -1 "$R1/floor-runtime.tsv"
+    { tail -n +2 "$R1/floor-runtime.tsv"; printf 'class\tMGCollide\t-\tNSObject\tNSObject\t%s\t-\n' "${c%%:*}"
+      awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "NSObject" {$2 = "MGCollide"; print}' "$R1/floor-runtime.tsv"; } | LC_ALL=C sort -u
   } >"$T/col1/floor-runtime.tsv"
   rehash "$T/col1" floor-runtime.tsv
   REFS="$T/col1"; analyze "$T/root/bin/cl-app-a" inventory; REFS=
@@ -704,9 +736,9 @@ REFS="$T/cl2w"; analyze "$T/root/bin/cl-none" inventory; REFS=
 exit_is 4 'a second witness row for one definition'
 grep -F 'a second witness row for -MGDup description in libmgdupa.dylib' "$T/report" >/dev/null || fail 'a second witness row for one definition is not refused'
 copy_refs "$T/cl1w"
-{ head -1 "$REF/floor-runtime.tsv"
-  { tail -n +2 "$REF/floor-runtime.tsv"; printf 'class\tNSObject\t-\t-\tNSObject\tFoundation\t-\n'
-    awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "Object" {$2 = "NSObject"; print}' "$REF/floor-runtime.tsv"; } | LC_ALL=C sort -u
+{ head -1 "$R1/floor-runtime.tsv"
+  { tail -n +2 "$R1/floor-runtime.tsv"; printf 'class\tNSObject\t-\t-\tNSObject\tFoundation\t-\n'
+    awk -F '\t' 'BEGIN {OFS = "\t"} $1 == "witness" && $2 == "Object" {$2 = "NSObject"; print}' "$R1/floor-runtime.tsv"; } | LC_ALL=C sort -u
 } >"$T/cl1w/floor-runtime.tsv"
 rehash "$T/cl1w" floor-runtime.tsv
 REFS="$T/cl1w"; analyze "$T/root/bin/cl-none" inventory; REFS=

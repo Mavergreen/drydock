@@ -1,0 +1,1 @@
+drydock-objc credits a floor class or method only when the artifact actually loads its image, directly or through a dependency, instead of anywhere in the capture.

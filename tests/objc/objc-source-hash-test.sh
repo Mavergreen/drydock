@@ -21,7 +21,7 @@ SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
 # platform: env -i keeps CPATH and SDKROOT from steering the fixtures away from the pinned SDK.
 fxcc() { env -i PATH=/usr/bin:/bin "$CC" -arch x86_64 -isysroot "$SDK" -mmacosx-version-min=10.9 -O1 "$@"; }
 mkdir -p "$T/root/bin"
-fxcc "$FX/guard-coverage.c" -o "$T/root/bin/gc" -lobjc -Wl,-U,_fixture_use
+fxcc "$FX/guard-coverage.c" -o "$T/root/bin/gc" -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_fixture_use
 fxcc "$FX/r3.c" -o "$T/root/bin/r3" -lobjc
 C="$T/root/bin/gc"
 GD=__RNvCs1Fx_7fixture7guarded

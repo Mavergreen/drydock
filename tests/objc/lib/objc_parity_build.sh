@@ -19,12 +19,12 @@ fxcc() { env -i PATH=/usr/bin:/bin "$CC" -arch x86_64 -isysroot "$SDK" -mmacosx-
 B="$T/root/bin"
 mkdir -p "$B"
 printf 'int main(void) { return 0; }\n' >"$T/main.c"
-fxcc "$FX/classify.c" -o "$B/classify" -lobjc -Wl,-U,_objc_alloc -Wl,-U,_fixture_use
+fxcc "$FX/classify.c" -o "$B/classify" -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_objc_alloc -Wl,-U,_fixture_use
 fxcc -DFORM=4 "$FX/merged-send.S" -o "$B/merged" -framework Foundation -lobjc
 fxcc "$FX/r2.c" -o "$B/r2" -lobjc
-fxcc "$FX/closure.c" -o "$B/closure" -lobjc -Wl,-U,_objc_alloc -Wl,-U,_NSSelectorFromString -Wl,-U,_fixture_nsstring \
+fxcc "$FX/closure.c" -o "$B/closure" -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_objc_alloc -Wl,-U,_NSSelectorFromString -Wl,-U,_fixture_nsstring \
   -Wl,-U,_fixture_use -Wl,-U,_objc_retainAutoreleasedReturnValue -Wl,-U,_objc_release
-fxcc "$FX/guard-coverage.c" -o "$B/guard-coverage" -lobjc -Wl,-U,_fixture_use
+fxcc "$FX/guard-coverage.c" -o "$B/guard-coverage" -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_fixture_use
 fxcc "$T/main.c" "$FX/provider-impl.c" "$FX/provider-register.c" -o "$B/provider" -lobjc
 fxcc "$FX/sweep-main.c" "$FX/sweep-table.S" -o "$B/sweep" -lobjc
 fxcc -Os -fobjc-arc -fno-modules -fno-autolink -fPIC "$T/main.c" "$FX/table-provider.m" -o "$B/table-provider" -lobjc

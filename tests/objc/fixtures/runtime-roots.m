@@ -86,7 +86,7 @@ __attribute__((objc_root_class))
 
 #ifdef MG_FORK_HANG
 #include <crt_externs.h>
-#include <pthread.h>
+#include <signal.h>
 #include <string.h>
 #include <unistd.h>
 static id mgForkHangMark(id self, SEL _cmd) { (void)_cmd; return self; }
@@ -94,17 +94,18 @@ static id mgForkHangMark(id self, SEL _cmd) { (void)_cmd; return self; }
 @end
 @implementation MGForkHang
 + (void)initialize {
-    if (self == objc_getClass("MGForkHang"))
+    const char *mode = *_NSGetArgc() > 1 ? (*_NSGetArgv())[1] : "";
+    sigset_t all;
+    if (self != objc_getClass("MGForkHang")) return;
+    if (!strcmp(mode, "--probe-child")) {
+        sigfillset(&all);
+        sigprocmask(SIG_BLOCK, &all, NULL);
+        for (;;) pause();
+    }
+    if (!strcmp(mode, "--probe-class"))
         class_addMethod(object_getClass(self), sel_registerName("forkHangMark"), (IMP)mgForkHangMark, "@16@0:8");
 }
 @end
-static int mgForks;
-static void mgForkPrepare(void) { mgForks++; }
-static void mgForkChild(void) {
-    char **argv = *_NSGetArgv();
-    if (mgForks == 1 && *_NSGetArgc() > 1 && !strcmp(argv[1], "--probe-child")) for (;;) pause();
-}
-__attribute__((constructor)) static void mgForkHangInstall(void) { pthread_atfork(mgForkPrepare, NULL, mgForkChild); }
 #endif
 
 #ifdef MG_BACKFILL

@@ -25,4 +25,12 @@ N obj_t loaded_category(void) { return SEND0(CLS("NSDate"), "midnightJan1st1904_
 /* A category an overridden framework (Security) puts on a Foundation class. */
 N obj_t override_category(void) { obj_t s = string(); return SEND0(s, "mgSecurityProbe"); }
 
-int main(void) { return category_string() && duplicate_class() && loaded_category() && override_category(); }
+/* A class no capture row or SDK declares; one only an image whose methods were not captured defines; one only the floor SDK declares. */
+N obj_t outside_class(void) { return SEND0(CLS("MGNowhere"), "new"); }
+N obj_t unmeasured_class(void) { return SEND0(CLS("MGLoadedOnly"), "ping"); }
+N obj_t sdk_only_class(void) { return SEND0(CLS("MGSdkOnly"), "new"); }
+
+int main(void) {
+    return category_string() && duplicate_class() && loaded_category() && override_category() && outside_class() && unmeasured_class() &&
+           sdk_only_class();
+}

@@ -1,0 +1,1 @@
+drydock-objc's reference map now spans the 10.9 and 11.3 SDKs' public frameworks and /usr/lib libraries, recording for each header whether it was parsed or why it was excluded.
