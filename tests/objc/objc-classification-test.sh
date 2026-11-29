@@ -13,7 +13,10 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 FX="$HERE/fixtures"
 REF="$ROOT/reference/objc"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-classification-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+# platform: sh (bash 3.2) exits 0 through an EXIT trap after an expansion error under set -u, so only a run that
+#           reaches the last line passes.
+passed=
+trap 'rm -rf "$T"; [ -n "$passed" ] || exit 1' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
 
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
@@ -863,9 +866,9 @@ grep -F "\"uncovered_units\": [\"$GLUE\"]" "$T/report" >/dev/null || fail 'gate:
 #       uncovered_units holds every one.
 set --
 for i in 01 02 03 04 05 06 07 08 09 10 11 12; do
-  n=FixtureWithAVeryLongNameThatPadsTheInstallNameWellBeyondTheUsualLengthOfAFrameworkPath$i
-  fxcc -dynamiclib -install_name "/System/Library/PrivateFrameworks/$n.framework/Versions/A/$n" "$T/stub/s.c" -o "$T/stub/$n"
-  set -- "$@" -Wl,-needed_library,"$T/stub/$n"
+  fw=FixtureWithAVeryLongNameThatPadsTheInstallNameWellBeyondTheUsualLengthOfAFrameworkPath$i
+  fxcc -dynamiclib -install_name "/System/Library/PrivateFrameworks/$fw.framework/Versions/A/$fw" "$T/stub/s.c" -o "$T/stub/$fw"
+  set -- "$@" -Wl,-needed_library,"$T/stub/$fw"
 done
 fxcc "$FX/classify.c" -o "$T/root/bin/gate-many" -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_objc_alloc -Wl,-U,_fixture_use "$@"
 analyze "$T/root/bin/gate-many" inventory; exit_is 0 'gate: twelve uncovered images'
@@ -943,4 +946,5 @@ printf '%s\n' "$by_name" | grep -Fx 'classify.c:floor_subclass_with' >/dev/null 
   fail 'floor lookup sweep: objc_rt_method no longer requires its definition'"'"'s ONE'
 [ "$(fns 'if [(]objc_floor_class[(]a, c->name, &q[)] == OBJC_FLOOR_COLLIDES[)] return NULL;')" = 'reference.c:objc_rt_method_anywhere ' ] ||
   fail 'floor lookup sweep: objc_rt_method_anywhere no longer refuses a collision'
+passed=1
 echo 'objc-classification: availability, ownership, guards, R1, R2, R3 and downcast fixtures pass'
