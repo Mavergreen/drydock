@@ -52,7 +52,7 @@ problems() {  # FILE NAME KIND: what FILE breaks of the rule, one line each; KIN
 cat >"$T/good-test.sh" <<'EOF'
 #!/bin/sh
 set -eu
-T=$(mktemp -d)
+T=$(mktemp -d "${TMPDIR:-/tmp}/runs-to-end-probe.XXXXXX")
 passed=
 trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 [ -d "$T" ]
