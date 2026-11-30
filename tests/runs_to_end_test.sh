@@ -132,10 +132,13 @@ for sh in $shells; do
   rc=0; "$sh" "$T/good-test.sh" >"$T/out" 2>&1 || rc=$?
   [ "$rc" = 0 ] && [ "$(tail -1 "$T/out")" = 'PASS: good-test.sh' ] && ok "$sh: a run to the end passes, its last line PASS" ||
     bad "$sh: a run to the end exits $rc: $(cat "$T/out")"
-  for m in unbound:1 early:1 fail:1 skip:77; do
+  # platform: an unbound variable's own status is the shell's (dash exits 2, bash 1); any failure but 77 will do.
+  for m in unbound:failure early:1 fail:1 skip:77; do
     rc=0; "$sh" "$T/${m%:*}-test.sh" >"$T/out" 2>&1 || rc=$?
-    [ "$rc" = "${m#*:}" ] && ! grep -q PASS "$T/out" && ok "$sh: ${m%:*} exits $rc, with no PASS line" ||
-      bad "$sh: ${m%:*} exits $rc, not ${m#*:}: $(cat "$T/out")"
+    want=${m#*:}
+    case $want in failure) case $rc in 0|77) got=no ;; *) got=yes ;; esac ;; *) [ "$rc" = "$want" ] && got=yes || got=no ;; esac
+    [ "$got" = yes ] && ! grep -q PASS "$T/out" && ok "$sh: ${m%:*} exits $rc, with no PASS line" ||
+      bad "$sh: ${m%:*} exits $rc, not $want: $(cat "$T/out")"
   done
   case $("$sh" -c 'echo "${BASH_VERSION:-}"') in
     3.2*) rc=0; "$sh" "$T/old-unbound-test.sh" >/dev/null 2>&1 || rc=$?
