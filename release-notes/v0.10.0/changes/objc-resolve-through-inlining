@@ -1,0 +1,1 @@
+drydock-objc's analyze and resolve take --dsym, so a reviewed function the build inlined is covered in each copy, checked as the function is, and recorded as inlined_path.
