@@ -106,6 +106,7 @@ typedef struct {
      * .dSYM's ranges there do not nest. */
     char **chain; uint64_t *chain_die; size_t nchain;
     int chain_ambiguous;
+    int chain_refused;  /* inline-match-disagrees already reported for this site */
 } ObjcEvidence;
 
 /* A dylib load command of a measured slice: how is load, weak, reexport, lazy or upward. */
@@ -591,8 +592,10 @@ int objc_cite_sha256(const ObjcAnalysis *a, const char *cite, char out[65]);
 /* The crates[] entry a crate:NAME-VERSION/ cite names (a "-" in NAME matching a "_"), or NULL. */
 const ObjcCrate *objc_cite_crate(const ObjcAnalysis *a, const char *cite);
 /* The reviewed guard record for the dispatch evidence at index `ev` (its function and
- * selector), or NULL. */
-const ObjcGuardRecord *objc_guard_record(ObjcAnalysis *a, size_t ev);
+ * selector), or NULL; *copy the inlined copy of the record's function holding it, 0 for its own function. */
+const ObjcGuardRecord *objc_guard_record(ObjcAnalysis *a, size_t ev, uint64_t *copy);
+/* For a send in inlined copy `copy` of a row's function: "reviewed in PATH, inlined into OUTER...", innermost first. */
+void objc_inline_proof(const ObjcEvidence *e, uint64_t copy, char *buf, size_t bufsz);
 /* A schema-2 row's sources as "CITE sha256:HASH; ...". */
 void objc_cites_text(const ObjcCite *c, size_t n, char *buf, size_t bufsz);
 

@@ -5,7 +5,9 @@
 #       LC_UUID, and give each send its inline chain; a .dSYM of another build, missing a slice, unreadable, or
 #       disagreeing with the artifact's own symbols is exit 4. Without inlined rows, the report differs only by its
 #       hash. resolve --dsym records each inlined copy of a row's function as an inlined_path entry, its outer symbol
-#       joining the row's symbols; analyze refuses an inlined_path the .dSYM does not confirm.
+#       joining the row's symbols; analyze refuses an inlined_path the .dSYM does not confirm. A guard, R2 or R3 row
+#       reaches a send in an inlined copy of its function, nested copies included, and nothing else its outer function
+#       holds; each copy is checked as an out-of-line function is, and one that disagrees is inline-match-disagrees.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
@@ -19,16 +21,17 @@ passed=
 trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
 
-# spec: build NAME SRCDIR: $T/NAME/root/bin/app linked by lld from SRCDIR's app.c and other.c under ThinLTO and
-#       -dead_strip, and $T/NAME/app.dSYM
+# spec: build NAME SRCDIR [CFLAG]...: $T/NAME/root/bin/app linked by lld from SRCDIR's app.c and other.c under ThinLTO
+#       and -dead_strip, and $T/NAME/app.dSYM; LDX adds link flags
 build() {
-  mkdir -p "$T/$1/root/bin" "$T/$1/lto"
+  bn=$1 bs=$2; shift 2
+  mkdir -p "$T/$bn/root/bin" "$T/$bn/lto"
   # platform: env -i keeps CPATH and SDKROOT from steering the fixture away from the pinned SDK.
-  env -i PATH=/usr/bin:/bin "$CC" -g -O2 -flto=thin -c "$2/app.c" -o "$T/$1/app.o" &&
-  env -i PATH=/usr/bin:/bin "$CC" -g -O2 -flto=thin -c "$2/other.c" -o "$T/$1/other.o" &&
-  env -i PATH=/usr/bin:/bin "$CC" -O2 -flto=thin "$T/$1/app.o" "$T/$1/other.o" -lobjc -Wl,-dead_strip -o "$T/$1/root/bin/app" \
-    -Wl,-object_path_lto,"$T/$1/lto" &&
-  "$DSYMUTIL" "$T/$1/root/bin/app" -o "$T/$1/app.dSYM" 2>"$T/err"
+  env -i PATH=/usr/bin:/bin "$CC" -g -O2 -flto=thin "$@" -c "$bs/app.c" -o "$T/$bn/app.o" &&
+  env -i PATH=/usr/bin:/bin "$CC" -g -O2 -flto=thin "$@" -c "$bs/other.c" -o "$T/$bn/other.o" &&
+  env -i PATH=/usr/bin:/bin "$CC" -O2 -flto=thin "$T/$bn/app.o" "$T/$bn/other.o" -lobjc ${LDX:-} -Wl,-dead_strip \
+    -o "$T/$bn/root/bin/app" -Wl,-object_path_lto,"$T/$bn/lto" &&
+  "$DSYMUTIL" "$T/$bn/root/bin/app" -o "$T/$bn/app.dSYM" 2>"$T/err"
 }
 uuid() { "$DWARFDUMP" --uuid "$1" | awk -v a="($2)" '$3 == a { print $2 }'; }
 sha() { shasum -a 256 "$1" | cut -c1-64; }
@@ -275,6 +278,177 @@ rejected 'a hand-written inlined_path' 'p-alone: the .dSYM holds no inlined copy
 evid "$T/ev-short" "$(row p-leaf fixture::leaf "\"symbols\": [\"$OUTER\", \"$REMOTE\"], \"inlined_path\": [$(chain $REMOTE fixture::remote fixture::leaf)]")"
 analyze "$T/a/root" "$A" --build-evidence "$T/ev-short" --dsym "$T/a/app.dSYM"
 rejected 'an outer symbol with no inlined_path entry' "p-leaf: symbol $OUTER demangles to fixture::outer, not the record's path fixture::leaf"
+
+# spec: a row reaches the inlined copies of its function, nested ones included, and nothing else in their outer functions.
+mkdir -p "$T/src"
+printf 'reviewed\n' >"$T/src/lib.rs"
+TREE=$("$DRYDOCK_OBJC" evidence --tree-digest-only --source-root "$T/src") || fail "--tree-digest-only: exit $?"
+SRC="\"sources\": [{\"cite\": \"tree:lib.rs\", \"sha256\": \"$(sha "$T/src/lib.rs")\"}]"
+# spec: ev3 OUT ARTIFACT GUARDS POSITIONS TYPES: schema-2 evidence for ARTIFACT, its cites under $T/src
+ev3() {
+  printf '{"schema": 2, "kind": "objc-build-evidence", "artifact": {"path": "bin/app", "sha256": "%s"},
+ "source": {"tree_sha256": "%s", "revision": "r", "patches_sha256": "p", "features": "f"},
+ "crates": [{"name": "fixture", "version": "1.0.0", "checksum": "c", "disambiguator": "1In"}],
+ "type_map": [{"rust_type": "fixture::Dict", "class": "NSDictionary", "source": "s"}, {"rust_type": "fixture::Other", "class": "NSArray", "source": "s"}],
+ "type_evidence": [%s], "binding_receipt": [], "guards": [%s], "position_evidence": [%s]}\n' \
+    "$(sha "$2")" "$TREE" "$5" "$3" "$4" >"$1"
+}
+ALL_SELS='"objectForKey:", "count", "description"'
+# spec: pos ID PATH KEYS [CLASS [SELECTORS]]: a position row, a downcast to CLASS (NSDictionary), of SELECTORS ($ALL_SELS)
+pos() {
+  printf '{"id": "%s", "path": "%s", %s, "selectors": [%s], "kind": "-", "class": "%s", "position": {"form": "downcast", "rust_type": "fixture::Dict"}, %s, "note": "n"}' \
+    "$1" "$2" "$3" "${5:-$ALL_SELS}" "${4:-NSDictionary}" "$SRC"
+}
+# spec: closures FUNCTION SELECTOR: how each send of SELECTOR in FUNCTION closed ("null" open), sorted
+closures() {
+  grep "\"function\": \"$1\"" "$T/report" | grep "\"selector\": \"$2\"" |
+    sed -n 's/.*"receiver_closure": "\([^"]*\)".*/\1/p; s/.*"receiver_closure": null.*/null/p' | sort | tr '\n' ' '
+}
+# spec: verdicts FUNCTION SELECTOR: the verdict of each send of SELECTOR in FUNCTION, sorted
+verdicts() {
+  grep "\"function\": \"$1\"" "$T/report" | grep "\"selector\": \"$2\"" | sed -n 's/.*"verdict": "\([^"]*\)".*/\1/p' | sort | tr '\n' ' '
+}
+# spec: proofs TEXT: how many findings' lines hold TEXT
+proofs() { grep '"function": "' "$T/report" | grep -cF -- "$1" || true; }
+# spec: clean WHAT: no error, and exit 1 for the fixture's sends no row reaches
+clean() { [ -z "$(codes)" ] || fail "$1: errors '$(codes)'"; [ "$rc" = 1 ] || fail "$1: exit $rc, want 1"; }
+# spec: disagrees WHAT DETAIL...: exit 4, inline-match-disagrees alone, one detail holding every DETAIL
+disagrees() {
+  w=$1; shift
+  [ "$rc" = 4 ] || fail "$w: exit $rc, want 4"
+  [ "$(codes)" = "inline-match-disagrees " ] || fail "$w: errors '$(codes)', want 'inline-match-disagrees '"
+  grep '"code": "inline-match-disagrees"' "$T/report" >"$T/lines"
+  for d in "$@"; do grep -F -- "$d" "$T/lines" >"$T/lines.next" || fail "$w: no inline-match-disagrees detail with '$d'"; mv "$T/lines.next" "$T/lines"; done
+}
+VIA_MID='reviewed in fixture::leaf, inlined into fixture::mid, inlined into fixture::outer"'
+VIA_OUTER='reviewed in fixture::leaf, inlined into fixture::outer"'
+VIA_REMOTE='reviewed in fixture::leaf, inlined into fixture::remote"'
+LEAF_KEYS="\"symbols\": [\"$OUTER\", \"$REMOTE\"], \"inlined_path\": [$LEAF_INL]"
+
+# R3, a leaf row: its four copies close, outer's own sends stay open though the row names their selectors.
+ev3 "$T/ev-r3-leaf" "$A" '' "$(pos p-leaf fixture::leaf "$LEAF_KEYS")" ''
+analyze "$T/a/root" "$A" --build-evidence "$T/ev-r3-leaf" --source-root "$T/src" --dsym "$T/a/app.dSYM"
+clean 'R3 leaf'
+[ "$(closures $OUTER objectForKey:)" = 'R3 R3 R3 ' ] || fail "R3 leaf: outer's objectForKey: sends are '$(closures $OUTER objectForKey:)'"
+[ "$(closures $REMOTE objectForKey:)" = 'R3 ' ] || fail "R3 leaf: remote's objectForKey: is '$(closures $REMOTE objectForKey:)'"
+[ "$(closures $OUTER description)" = 'null ' ] || fail "R3 leaf: outer's own description is '$(closures $OUTER description)'"
+[ "$(closures $OUTER count)" = 'null null ' ] || fail "R3 leaf: mid's count sends are '$(closures $OUTER count)'"
+[ "$(closures __RNvCs1In_7fixture5alone objectForKey:)" = 'null ' ] || fail 'R3 leaf: alone was closed'
+[ "$(proofs "$VIA_MID")" = 2 ] && [ "$(proofs "$VIA_OUTER")" = 1 ] && [ "$(proofs "$VIA_REMOTE")" = 1 ] ||
+  fail "R3 leaf: the proofs do not name each copy's chain"
+
+# R3, a mid row: mid's copies, with the leaf nested in each; not the leaf outer holds directly, nor outer's own send.
+ev3 "$T/ev-r3-mid" "$A" '' "$(pos p-mid fixture::mid "\"symbol\": \"$OUTER\", \"inlined_path\": [$(chain $OUTER fixture::outer fixture::mid)]")" ''
+analyze "$T/a/root" "$A" --build-evidence "$T/ev-r3-mid" --source-root "$T/src" --dsym "$T/a/app.dSYM"
+clean 'R3 mid'
+[ "$(closures $OUTER objectForKey:)" = 'R3 R3 null ' ] || fail "R3 mid: outer's objectForKey: sends are '$(closures $OUTER objectForKey:)'"
+[ "$(closures $OUTER count)" = 'R3 R3 ' ] || fail "R3 mid: mid's count sends are '$(closures $OUTER count)'"
+[ "$(closures $OUTER description)" = 'null ' ] || fail "R3 mid: outer's own description is '$(closures $OUTER description)'"
+[ "$(proofs 'reviewed in fixture::mid, inlined into fixture::outer"')" = 4 ] || fail 'R3 mid: the proofs do not name the chain'
+
+# A row that reaches no send is not checked, even where its outer function's own sends have its selectors.
+ev3 "$T/ev-r3-none" "$A" '' "$(pos p-outer fixture::outer "\"symbol\": \"$OUTER\"" NSDictionary '"description"'),
+  $(pos p-bad fixture::leaf "$LEAF_KEYS" NSNoSuchClass '"description"')" ''
+analyze "$T/a/root" "$A" --build-evidence "$T/ev-r3-none" --source-root "$T/src" --dsym "$T/a/app.dSYM"
+clean 'R3 reaching nothing'
+[ "$(closures $OUTER description)" = 'R3 ' ] || fail "R3 reaching nothing: outer's own description is '$(closures $OUTER description)'"
+grep -F '"unused_position_evidence": ["p-bad"]' "$T/report" >/dev/null || fail 'R3 reaching nothing: p-bad was used'
+
+# A hand-written outer symbol the artifact lacks does not stand on its base.
+FAKE=$OUTER.llvm.999
+ev3 "$T/ev-fake" "$A" '' "$(pos p-leaf fixture::leaf "\"symbols\": [\"$FAKE\", \"$REMOTE\"], \"inlined_path\": [$(chain $FAKE fixture::outer fixture::leaf), $(chain $REMOTE fixture::remote fixture::leaf)]")" ''
+analyze "$T/a/root" "$A" --build-evidence "$T/ev-fake" --source-root "$T/src" --dsym "$T/a/app.dSYM"
+rejected 'an outer symbol the artifact lacks' "p-leaf: inlined_path symbol $FAKE is not a symbol of the artifact"
+
+# A .dSYM whose ranges do not nest at the sends in mid's copies: a leaf row cannot tell whether they are its own.
+DA=$T/amb.dSYM/Contents/Resources/DWARF/app
+mkdir -p "$T/amb.dSYM/Contents/Resources/DWARF"
+cp "$DW" "$DA"
+"$DWARFDUMP" --debug-info "$DW" >"$T/dump"
+# spec: the direct leaf copy in outer (an inlined leaf one level down), and outer's own low_pc
+LOHI=$(awk '/DW_TAG_/ { sp = 0; inl = 0 } /DW_TAG_subprogram/ { sp = 1; outer = 0; lo = "" }
+  /DW_TAG_inlined_subroutine/ { inl = match($0, /:     DW_TAG/) ? 1 : 0; leaf = 0 }
+  sp && /DW_AT_low_pc/ { lo = $2 } sp && /linkage_name/ && /fixture5outer/ { outer = 1; olo = lo }
+  inl && outer && /abstract_origin/ && /fixture4leaf/ { leaf = 1 } inl && outer && leaf && /DW_AT_low_pc/ { ll = $2 }
+  inl && outer && leaf && /DW_AT_high_pc/ { lh = $2; leaf = 0 } END { print olo, ll, lh }' "$T/dump" | tr -d '()')
+set -- $LOHI
+[ $# = 3 ] || fail "the fixture's .dSYM: no outer low_pc and direct leaf copy in '$LOHI'"
+OLO=$1 LLO=$2 LHI=$3 perl -0777 -pi -e '$o = pack("Q<Q<", hex $ENV{LLO}, hex $ENV{LHI}); $n = pack("Q<Q<", hex $ENV{OLO}, hex $ENV{LHI});
+  s/\Q$o\E/$n/ == 1 or die "the direct leaf copy not found once\n"' "$DA" || fail 'widening the direct leaf copy'
+analyze "$T/a/root" "$A" --build-evidence "$T/ev-r3-leaf" --source-root "$T/src" --dsym "$T/amb.dSYM"
+disagrees 'ranges that do not nest' 'p-leaf: this send in' "may lie in an inlined copy of fixture::leaf, but the .dSYM's ranges do not nest here"
+
+# A row whose function is not inlined: the same report with and without the .dSYM, but for its hash.
+ev3 "$T/ev-alone" "$A" '' "$(pos p-alone fixture::alone '"symbol": "__RNvCs1In_7fixture5alone"')" ''
+analyze "$T/a/root" "$A" --build-evidence "$T/ev-alone" --source-root "$T/src"
+clean 'alone without --dsym'
+[ "$(closures __RNvCs1In_7fixture5alone objectForKey:)" = 'R3 ' ] || fail 'alone without --dsym: its send did not close'
+cp "$T/report" "$T/alone.bare"
+analyze "$T/a/root" "$A" --build-evidence "$T/ev-alone" --source-root "$T/src" --dsym "$T/a/app.dSYM"
+clean 'alone with --dsym'
+undsym "$T/report" | cmp - "$T/alone.bare" >/dev/null || fail 'alone: --dsym changes the report beyond its hash'
+
+# An outer symbol with an LLVM suffix: its copies match on the symbol's base.
+build s "$FX" -DSUFFIX || fail 'building the suffixed fixture'
+OUTER_S=$OUTER.llvm.1234
+ev3 "$T/ev-suffix" "$T/s/root/bin/app" '' "$(pos p-leaf fixture::leaf "\"symbols\": [\"$OUTER_S\", \"$REMOTE\"], \"inlined_path\": [$(chain $OUTER_S fixture::outer fixture::leaf), $(chain $OUTER_S fixture::outer fixture::mid fixture::leaf), $(chain $REMOTE fixture::remote fixture::leaf)]")" ''
+analyze "$T/s/root" "$T/s/root/bin/app" --build-evidence "$T/ev-suffix" --source-root "$T/src" --dsym "$T/s/app.dSYM"
+clean 'a suffixed outer symbol'
+[ "$(closures $OUTER_S objectForKey:)" = 'R3 R3 R3 ' ] || fail "a suffixed outer symbol: its objectForKey: sends are '$(closures $OUTER_S objectForKey:)'"
+[ "$(closures $OUTER_S description)" = 'null ' ] || fail 'a suffixed outer symbol: its own description closed'
+
+# R2, a row for mid named as an impl method: mid's copies' open sends, the nested leaf's included, and not outer's.
+build i "$FX" -DIMPL || fail 'building the impl fixture'
+IMID='<fixture::Dict>::mid'
+# spec: ty ID RUST-TYPE [SELECTORS]: a type row of SELECTORS ($ALL_SELS) for $IMID
+ty() {
+  printf '{"id": "%s", "path": "%s", "symbol": "%s", "inlined_path": [%s], "rust_type": "%s", "position": "self", "selectors": [%s], "kind": "-", %s, "note": "n"}' \
+    "$1" "$IMID" "$OUTER" "$(chain $OUTER fixture::outer "$IMID")" "$2" "${3:-$ALL_SELS}" "$SRC"
+}
+ev3 "$T/ev-r2" "$T/i/root/bin/app" '' '' "$(ty t-mid fixture::Dict)"
+analyze "$T/i/root" "$T/i/root/bin/app" --build-evidence "$T/ev-r2" --source-root "$T/src" --dsym "$T/i/app.dSYM"
+clean 'R2 mid'
+[ "$(closures $OUTER objectForKey:)" = 'R2 R2 null ' ] || fail "R2 mid: outer's objectForKey: sends are '$(closures $OUTER objectForKey:)'"
+[ "$(closures $OUTER count)" = 'R2 R2 ' ] || fail "R2 mid: mid's count sends are '$(closures $OUTER count)'"
+[ "$(closures $OUTER description)" = 'null ' ] || fail "R2 mid: outer's own description is '$(closures $OUTER description)'"
+[ "$(proofs "reviewed in $IMID, inlined into fixture::outer\"")" = 4 ] || fail 'R2 mid: the proofs do not name the chain'
+# Each copy is checked as the function would be: a type its impl does not hold disagrees.
+ev3 "$T/ev-r2-other" "$T/i/root/bin/app" '' '' "$(ty t-other fixture::Other)"
+analyze "$T/i/root" "$T/i/root/bin/app" --build-evidence "$T/ev-r2-other" --source-root "$T/src" --dsym "$T/i/app.dSYM"
+disagrees 'R2 of a type the copy lacks' "the copy of $IMID inlined along fixture::outer > $IMID in $OUTER" \
+  't-other: fixture::Other is not in the impl self type of'
+
+# A type row that reaches no send is not checked, though outer's own send has its selector.
+ev3 "$T/ev-r2-none" "$T/i/root/bin/app" '' '' "$(ty t-bad fixture::Other '"description"')"
+analyze "$T/i/root" "$T/i/root/bin/app" --build-evidence "$T/ev-r2-none" --source-root "$T/src" --dsym "$T/i/app.dSYM"
+clean 'R2 reaching nothing'
+grep -F '"unused_type_evidence": ["t-bad"]' "$T/report" >/dev/null || fail 'R2 reaching nothing: t-bad was used'
+
+# A guard row for leaf: each copy, nested ones included, holds exactly the guarded sends it covers.
+LDX=-Wl,-needed_framework,Foundation build g "$FX" -DGUARD || fail 'building the guarded fixture'
+LDX=-Wl,-needed_framework,Foundation build ge "$FX" -DGUARD -DEXTRA_SEND || fail 'building the twice-guarded fixture'
+# spec: guard COUNT: a reviewed guard row for leaf covering COUNT guarded objectForKey: sends
+guard() {
+  printf '{"id": "g-leaf", "path": "fixture::leaf", %s, "selector": "objectForKey:", "guard": "respondsToSelector:", "fallback": "returns d", %s, "covers": [{"selector": "objectForKey:", "count": %s}], "provenance": {"revision": "r", "patches_sha256": "p", "features": "f"}, "review": {"status": "reviewed", "reviewer": "A. Reviewer", "reason": "NO returns d"}}' \
+    "$LEAF_KEYS" "$SRC" "$1"
+}
+G=$T/g/root/bin/app
+ev3 "$T/ev-g1" "$G" "$(guard 1)" '' ''
+analyze "$T/g/root" "$G" --build-evidence "$T/ev-g1" --source-root "$T/src" --dsym "$T/g/app.dSYM"
+clean 'guard'
+[ "$(verdicts $OUTER objectForKey:)" = 'guarded guarded guarded ' ] || fail "guard: outer's objectForKey: sends are '$(verdicts $OUTER objectForKey:)'"
+[ "$(verdicts $REMOTE objectForKey:)" = 'guarded ' ] || fail "guard: remote's objectForKey: is '$(verdicts $REMOTE objectForKey:)'"
+[ "$(proofs "$VIA_MID")" = 2 ] && [ "$(proofs "$VIA_OUTER")" = 1 ] && [ "$(proofs "$VIA_REMOTE")" = 1 ] ||
+  fail "guard: the proofs do not name each copy's chain"
+grep -F '"unused_guard_records": []' "$T/report" >/dev/null || fail 'guard: the record was not used'
+ev3 "$T/ev-g2" "$G" "$(guard 2)" '' ''
+analyze "$T/g/root" "$G" --build-evidence "$T/ev-g2" --source-root "$T/src" --dsym "$T/g/app.dSYM"
+disagrees 'a guard covering more than a copy holds' 'g-leaf: the copy of fixture::leaf inlined along fixture::outer > ' \
+  "in $OUTER (DIE 0x" 'measures 1 guarded objectForKey: sends in x86_64; the record covers 2'
+ev3 "$T/ev-ge" "$T/ge/root/bin/app" "$(guard 1)" '' ''
+analyze "$T/ge/root" "$T/ge/root/bin/app" --build-evidence "$T/ev-ge" --source-root "$T/src" --dsym "$T/ge/app.dSYM"
+disagrees 'a copy holding a guarded send the guard does not cover' 'g-leaf: the copy of fixture::leaf inlined along ' \
+  'measures 2 guarded objectForKey: sends in x86_64; the record covers 1'
 
 # Rows whose function is not inlined: objc-evidence-schema2-test.sh's row cases, with and without a matching .dSYM,
 # give the same report but for its hash.

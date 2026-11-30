@@ -506,7 +506,8 @@ static void absent_verdict(ObjcAnalysis *a, size_t ev, const ObjcSend *s, const 
     const char *later = later_declaration(a, s->receiver, s->method_kind, s->selector, owner, sizeof owner);
     if (later) { field(later, 0, intro, sizeof intro); field(later, 1, fw, sizeof fw); }
     if (g) {
-        const ObjcGuardRecord *r = objc_guard_record(a, ev);
+        uint64_t copy;
+        const ObjcGuardRecord *r = objc_guard_record(a, ev, &copy);
         snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)g->address);
         if (r && !strcmp(r->review_status, "reviewed") && r->reviewer && *r->reviewer && r->review_reason && *r->review_reason) {
             char cite2[2048], cite1[1024], *cite = a->be_schema == 2 ? cite2 : cite1;
@@ -524,6 +525,12 @@ static void absent_verdict(ObjcAnalysis *a, size_t ev, const ObjcSend *s, const 
             } else
                 snprintf(cite1, sizeof cite1, "%s:%llu sha256:%s; fallback: %s; reviewed by %s: %s", r->source_file,
                          (unsigned long long)r->source_line, r->source_sha256, r->fallback, r->reviewer, r->review_reason);
+            if (copy) {
+                size_t at = strlen(cite);
+                char proof[1024];
+                objc_inline_proof(&a->evidence[ev], copy, proof, sizeof proof);
+                snprintf(cite + at, (a->be_schema == 2 ? sizeof cite2 : sizeof cite1) - at, "; %s", proof);
+            }
             set(o, OBJC_GUARDED, later ? fw : NULL, "absent from the floor; respondsToSelector: at %s answers YES on every path here, for this receiver and selector; guard record %s: %s",
                 buf, r->id, cite);
             return;

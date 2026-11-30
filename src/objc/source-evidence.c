@@ -89,6 +89,7 @@
  */
 #include "report.h"
 #include "dwarf-rd.h"
+#include <mach-o/nlist.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -299,15 +300,22 @@ int objc_check_build_evidence(ObjcAnalysis *a) {
     return status;
 }
 
-static int names_function(const char *fn, const char *symbol, char **symbols, size_t n);
+/* An inlined copy check_inlined confirmed: the row's function as the .dSYM names it there, and its inlined_path entry. */
+typedef struct { const char *linkage; size_t entry; } CopyLeaf;
 static int check_sources(ObjcAnalysis *a, const char *id, const ObjcCite *c, size_t n, const char *changed);
 static int unresolved(ObjcAnalysis *a, const char *id, const char *path);
 static int check_symbols(ObjcAnalysis *a, const char *id, const char *path, const char *symbol, char **symbols, size_t n,
-                         const ObjcInlinedPath *in, size_t nin);
+                         const ObjcInlinedPath *in, size_t nin, CopyLeaf **leaves, size_t *nleaves);
+static int own_symbol(const char *path, const char *sym, const ObjcInlinedPath *ip, size_t nip);
+static int row_holds_send(ObjcAnalysis *a, const char *id, const char *path, const char *symbol, char **symbols, size_t n,
+                          const ObjcInlinedPath *ip, size_t nip, size_t ev, uint64_t *copy);
+#define ROW_HOLDS(a, r, ev, copy) \
+    row_holds_send((a), (r)->id, (r)->path, (r)->symbol, (r)->symbols, (r)->nsymbols, (r)->inlined, (r)->ninlined, (ev), (copy))
+static void retag(ObjcAnalysis *a, size_t from, const char *path, const ObjcInlinedPath *p);
+static void with_proof(char *buf, size_t bufsz, const ObjcEvidence *e, uint64_t copy);
 
 int objc_apply_type_evidence(ObjcAnalysis *a) {
     size_t i, j, k;
-    char fn[4096];
     if (a->be_schema == 2) {   /* every row an open send would use, checked as R3 rows are */
         int status = OBJC_OK;
         char *types = malloc(TYPES_MAX), *crates = malloc(TYPES_MAX);
@@ -316,24 +324,34 @@ int objc_apply_type_evidence(ObjcAnalysis *a) {
             const ObjcSend *s = &a->sends[i];
             const ObjcEvidence *e = &a->evidence[s->evidence];
             if (s->origin != OBJC_ORIGIN_OPEN || !s->selector || !e->function) continue;
-            base_symbol(e->function, fn, sizeof fn);
             for (j = 0; j < a->n_types; j++) {
                 ObjcTypeEvidence *t = &a->types[j];
-                int resolved = t->symbol || t->nsymbols;
-                if (resolved && !names_function(fn, t->symbol, t->symbols, t->nsymbols)) continue;
+                int resolved = t->symbol || t->nsymbols, h = 0;
+                uint64_t copy;
+                if (resolved && (h = ROW_HOLDS(a, t, s->evidence, &copy)) <= 0) { if (h < 0) status = OBJC_CANNOT_MEASURE; continue; }
                 for (k = 0; k < t->nselectors && strcmp(t->selectors[k], s->selector); k++) ;
                 if (k == t->nselectors) continue;
                 t->used = 1;
                 if (!t->checked) {
-                    size_t c;
+                    size_t c, nlv = 0;
+                    CopyLeaf *lv = NULL;
                     t->checked = 1;
                     if (!resolved) unresolved(a, t->id, t->path);
-                    else if (check_symbols(a, t->id, t->path, t->symbol, t->symbols, t->nsymbols, t->inlined, t->ninlined) == OBJC_OK &&
+                    else if (check_symbols(a, t->id, t->path, t->symbol, t->symbols, t->nsymbols, t->inlined, t->ninlined, &lv, &nlv) == OBJC_OK &&
                              check_sources(a, t->id, t->sources, t->nsources, "position-source-changed") == OBJC_OK) {
                         t->valid = 1;
-                        for (c = 0; c < (t->symbol ? 1 : t->nsymbols) && t->valid; c++)
-                            t->valid = check_type_row(a, t, t->symbol ? t->symbol : t->symbols[c], types, crates) == OBJC_OK;
+                        for (c = 0; c < (t->symbol ? 1 : t->nsymbols) && t->valid; c++) {
+                            const char *sym = t->symbol ? t->symbol : t->symbols[c];
+                            if (own_symbol(t->path, sym, t->inlined, t->ninlined))
+                                t->valid = check_type_row(a, t, sym, types, crates) == OBJC_OK;
+                        }
+                        for (c = 0; c < nlv && t->valid; c++) {
+                            size_t from = a->n_errors;
+                            if (!(t->valid = check_type_row(a, t, lv[c].linkage, types, crates) == OBJC_OK))
+                                retag(a, from, t->path, &t->inlined[lv[c].entry]);
+                        }
                     }
+                    free(lv);
                 }
                 if (!t->valid) status = OBJC_CANNOT_MEASURE;
             }
@@ -345,16 +363,17 @@ int objc_apply_type_evidence(ObjcAnalysis *a) {
         ObjcSend *s = &a->sends[i];
         const ObjcEvidence *e = &a->evidence[s->evidence];
         if (s->origin != OBJC_ORIGIN_OPEN || !s->selector || !e->function) continue;
-        base_symbol(e->function, fn, sizeof fn);
         for (j = 0; j < a->n_types; j++) {
             ObjcTypeEvidence *t = &a->types[j];
             const ObjcTypeMap *m = type_map(a, t->rust_type);
             char basis[2048], prov[2048];
-            if (!names_function(fn, t->symbol, t->symbols, t->nsymbols) || !m) continue;
+            uint64_t copy;
+            if (!m || ROW_HOLDS(a, t, s->evidence, &copy) <= 0) continue;
             for (k = 0; k < t->nselectors && strcmp(t->selectors[k], s->selector); k++) ;
             if (k == t->nselectors) continue;
             snprintf(basis, sizeof basis, "R2 %s: %s %s of %s, objc2 maps it to %s", t->id, t->position, t->rust_type,
                      e->function, m->cls);
+            with_proof(basis, sizeof basis, e, copy);
             if (a->be_schema == 2) {
                 size_t at;
                 objc_cites_text(t->sources, t->nsources, prov, sizeof prov);
@@ -388,13 +407,71 @@ static int is_or_descends(const ObjcAnalysis *a, const char *cls, const char *ow
     return 0;
 }
 
-/* Whether a row naming `symbol` (or, in schema 2, `symbols`) names the function whose base is `fn`. */
-static int names_function(const char *fn, const char *symbol, char **symbols, size_t n) {
-    char row[4096];
-    size_t i;
-    if (symbol) { base_symbol(symbol, row, sizeof row); if (!strcmp(fn, row)) return 1; }
-    for (i = 0; i < n; i++) { base_symbol(symbols[i], row, sizeof row); if (!strcmp(fn, row)) return 1; }
-    return 0;
+/* Whether a row's symbol names its own function: one heading an inlined_path entry only if it demangles to the path. */
+static int own_symbol(const char *path, const char *sym, const ObjcInlinedPath *ip, size_t nip) {
+    ObjcV0Function f;
+    char why[200];
+    size_t k;
+    int own;
+    for (k = 0; k < nip && strcmp(ip[k].symbol, sym); k++) ;
+    if (k == nip) return 1;
+    if (objc_v0_function(sym, &f, why, sizeof why)) return 0;
+    own = !strcmp(f.path, path);
+    objc_v0_function_free(&f);
+    return own;
+}
+
+/* Whether a row reaches the send at dispatch evidence ev: in its own function (*copy 0), or in the inlined copy of it
+ * whose DIE is *copy, an inlined_path entry's chain leading the send's. -1 after inline-match-disagrees: the send is in
+ * an entry's outer function, but its chain is unknown. */
+static int row_holds_send(ObjcAnalysis *a, const char *id, const char *path, const char *symbol, char **symbols, size_t n,
+                          const ObjcInlinedPath *ip, size_t nip, size_t ev, uint64_t *copy) {
+    ObjcEvidence *e = &a->evidence[ev];
+    char fn[4096], row[4096];
+    size_t c, k, i;
+    int heads = 0;
+    *copy = 0;
+    if (!e->function) return 0;
+    base_symbol(e->function, fn, sizeof fn);
+    for (c = 0; c < (symbol ? 1 : n); c++) {
+        const char *sym = symbol ? symbol : symbols[c];
+        base_symbol(sym, row, sizeof row);
+        if (!strcmp(fn, row) && own_symbol(path, sym, ip, nip)) return 1;
+    }
+    for (k = 0; k < nip; k++) {
+        const ObjcInlinedPath *p = &ip[k];
+        base_symbol(p->symbol, row, sizeof row);
+        if (strcmp(fn, row)) continue;
+        heads = 1;
+        if (e->chain_ambiguous || !p->nchain || p->nchain > e->nchain) continue;
+        for (i = 0; i < p->nchain && e->chain[i] && p->chain[i] && !strcmp(e->chain[i], p->chain[i]); i++) ;
+        if (i == p->nchain && e->chain_die[i - 1]) { *copy = e->chain_die[i - 1]; return 1; }
+    }
+    if (!heads || (!e->chain_ambiguous && e->nchain)) return 0;
+    if (!e->chain_refused) {
+        e->chain_refused = 1;
+        objc_fail(a, "inline-match-disagrees", e->slice, e->address, "%s: this send in %s may lie in an inlined copy of %s, but %s",
+                  id, e->function, path, e->chain_ambiguous ? "the .dSYM's ranges do not nest here"
+                                                            : "the .dSYM gives no inline chain here");
+    }
+    return -1;
+}
+
+void objc_inline_proof(const ObjcEvidence *e, uint64_t copy, char *buf, size_t bufsz) {
+    size_t k, at;
+    if (bufsz) buf[0] = 0;
+    for (k = e->nchain; k-- && e->chain_die[k] != copy; ) ;
+    if (k == (size_t)-1 || !bufsz) return;
+    at = (size_t)snprintf(buf, bufsz, "reviewed in %s", e->chain[k] ? e->chain[k] : "?");
+    while (k-- && at < bufsz) at += (size_t)snprintf(buf + at, bufsz - at, ", inlined into %s", e->chain[k] ? e->chain[k] : "?");
+}
+
+/* A basis for a send in an inlined copy gains the chain it was matched through. */
+static void with_proof(char *buf, size_t bufsz, const ObjcEvidence *e, uint64_t copy) {
+    size_t at = strlen(buf);
+    if (!copy || at + 2 >= bufsz) return;
+    snprintf(buf + at, bufsz - at, "; ");
+    objc_inline_proof(e, copy, buf + at + 2, bufsz - at - 2);
 }
 
 void objc_cites_text(const ObjcCite *c, size_t n, char *buf, size_t bufsz) {
@@ -479,64 +556,110 @@ int objc_inlined_need_dsym(ObjcAnalysis *a, const char *id) {
     return objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: inlined_path needs the .dSYM it was resolved from; pass --dsym", id);
 }
 
-/* Each inlined_path entry is a symbol of the row's and a copy a bound slice of the .dSYM holds, the copy's own crate
- * pinned as an out-of-line symbol's must be. */
+/* Whether the artifact defines `sym` in a section. */
+static int artifact_defines(const ObjcImage *im, const char *sym) {
+    const char *nm;
+    uint8_t type;
+    uint64_t value;
+    size_t i;
+    for (i = 0; (nm = objc_image_nlist(im, i, &type, &value)); i++)
+        if (!(type & N_STAB) && (type & N_TYPE) == N_SECT && !strcmp(nm, sym)) return 1;
+    return 0;
+}
+
+/* Errors from `from` on, raised checking the copy of path along p, become inline-match-disagrees naming the copy. */
+static void retag(ObjcAnalysis *a, size_t from, const char *path, const ObjcInlinedPath *p) {
+    char text[4096];
+    size_t i;
+    chain_text(p->chain, p->nchain, text, sizeof text);
+    for (i = from; i < a->n_errors; i++) {
+        ObjcError *x = &a->errors[i];
+        size_t len = strlen(path) + strlen(text) + strlen(p->symbol) + (x->detail ? strlen(x->detail) : 0) + 64;
+        char *d = malloc(len), *code = strdup("inline-match-disagrees");
+        if (!d || !code) { free(d); free(code); continue; }
+        snprintf(d, len, "the copy of %s inlined along %s in %s: %s", path, text, p->symbol, x->detail ? x->detail : "");
+        free(x->detail); x->detail = d;
+        free(x->code); x->code = code;
+    }
+}
+
+/* Each inlined_path entry is a symbol of the row's and of the artifact, and a copy a bound slice of the .dSYM holds,
+ * each copy's own crate pinned as an out-of-line symbol's must be. *leaves (when asked) gets every copy confirmed. */
 static int check_inlined(ObjcAnalysis *a, const char *id, const char *path, const char *symbol, char **symbols, size_t n,
-                         const ObjcInlinedPath *in, size_t nin) {
+                         const ObjcInlinedPath *in, size_t nin, CopyLeaf **leaves, size_t *nleaves) {
     size_t i, j, k, s, c;
     char want[4096], got[4096], text[4096], why[200];
+    ObjcImage *im = NULL;
+    int status = OBJC_OK;
     if (nin && !a->dsym) return objc_inlined_need_dsym(a, id);
-    for (i = 0; i < nin; i++) {
+    if (nin && objc_image_open(a, a->artifact_path, &im)) return OBJC_CANNOT_MEASURE;
+    for (i = 0; i < nin && status == OBJC_OK; i++) {
         const ObjcInlinedPath *e = &in[i];
-        const char *leaf = NULL;
-        int listed = 0, any = 0, status;
+        size_t found = 0;
+        int listed = 0, any = 0;
         for (c = 0; c < (symbol ? 1 : n); c++) listed |= !strcmp(symbol ? symbol : symbols[c], e->symbol);
-        if (!listed)
-            return objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: inlined_path symbol %s is not among the record's symbols; "
-                             "run drydock-objc resolve", id, e->symbol);
+        if (!listed) {
+            status = objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: inlined_path symbol %s is not among the record's symbols; "
+                               "run drydock-objc resolve", id, e->symbol);
+            break;
+        }
+        if (!artifact_defines(im, e->symbol)) {
+            status = objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: inlined_path symbol %s is not a symbol of the artifact; "
+                               "run drydock-objc resolve", id, e->symbol);
+            break;
+        }
         base_symbol(e->symbol, want, sizeof want);
-        for (s = 0; s < a->dsym->nslices && !leaf; s++) {
+        for (s = 0; s < a->dsym->nslices && status == OBJC_OK; s++) {
             const ObjcInlineMap *m = &a->dsym->slices[s].map;
             ObjcInlinedPath *cp;
             uint32_t *lf;
             size_t ncp;
             for (k = 0; k < a->n_slice_uuids && strcmp(a->slice_uuids[k].arch, a->dsym->slices[s].arch); k++) ;
             if (k == a->n_slice_uuids) continue;
-            if (!a->dsym_paths && !(a->dsym_paths = calloc(a->dsym->nslices + 1, sizeof *a->dsym_paths)))
-                return objc_fail(a, "out-of-memory", NULL, 0, "inlined_path");
+            if (!a->dsym_paths && !(a->dsym_paths = calloc(a->dsym->nslices + 1, sizeof *a->dsym_paths))) {
+                status = objc_fail(a, "out-of-memory", NULL, 0, "inlined_path");
+                break;
+            }
             if ((!a->dsym_paths[s] && !(a->dsym_paths[s] = objc_inline_node_paths(m))) ||
-                objc_inline_copies(m, a->dsym_paths[s], path, &cp, &lf, &ncp))
-                return objc_fail(a, "out-of-memory", NULL, 0, "inlined_path");
+                objc_inline_copies(m, a->dsym_paths[s], path, &cp, &lf, &ncp)) {
+                status = objc_fail(a, "out-of-memory", NULL, 0, "inlined_path");
+                break;
+            }
             any |= ncp > 0;
-            for (j = 0; j < ncp && !leaf; j++) {
+            for (j = 0; j < ncp && status == OBJC_OK; j++) {
+                const char *leaf = m->nodes[lf[j]].linkage;
+                ObjcV0Function f;
                 base_symbol(cp[j].symbol, got, sizeof got);
                 if (strcmp(want, got) || cp[j].nchain != e->nchain) continue;
                 for (k = 0; k < e->nchain && !strcmp(cp[j].chain[k], e->chain[k]); k++) ;
-                if (k == e->nchain) leaf = m->nodes[lf[j]].linkage;
+                if (k < e->nchain) continue;
+                found++;
+                if (objc_v0_function(leaf, &f, why, sizeof why)) { status = objc_fail(a, "out-of-memory", NULL, 0, "inlined_path"); break; }
+                status = roots_agree(a, id, leaf, f.roots);
+                objc_v0_function_free(&f);
+                if (status == OBJC_OK && leaves) {
+                    CopyLeaf *g = realloc(*leaves, (*nleaves + 1) * sizeof *g);
+                    if (!g) { status = objc_fail(a, "out-of-memory", NULL, 0, "inlined_path"); break; }
+                    *leaves = g; g[*nleaves].linkage = leaf; g[(*nleaves)++].entry = i;
+                }
             }
             objc_inlined_free(cp, ncp); free(lf);
         }
+        if (status != OBJC_OK || found) continue;
         chain_text(e->chain, e->nchain, text, sizeof text);
-        if (!leaf)
-            return any ? objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: the .dSYM holds no copy of %s inlined along %s in %s; "
-                                   "run drydock-objc resolve --dsym", id, path, text, e->symbol)
-                       : objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: the .dSYM holds no inlined copy of %s, so inlined_path "
-                                   "%s in %s is not this build's; run drydock-objc resolve --dsym", id, path, text, e->symbol);
-        {
-            ObjcV0Function f;
-            if (objc_v0_function(leaf, &f, why, sizeof why)) return objc_fail(a, "out-of-memory", NULL, 0, "inlined_path");
-            status = roots_agree(a, id, leaf, f.roots);
-            objc_v0_function_free(&f);
-            if (status) return status;
-        }
+        status = any ? objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: the .dSYM holds no copy of %s inlined along %s in %s; "
+                                 "run drydock-objc resolve --dsym", id, path, text, e->symbol)
+                     : objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: the .dSYM holds no inlined copy of %s, so inlined_path "
+                                 "%s in %s is not this build's; run drydock-objc resolve --dsym", id, path, text, e->symbol);
     }
-    return OBJC_OK;
+    if (im) objc_image_close(im);
+    return status;
 }
 
 /* Otherwise the row would carry its review to another function. A symbol that is not the row's path must head one of
  * its inlined_path entries. */
 static int check_symbols(ObjcAnalysis *a, const char *id, const char *path, const char *symbol, char **symbols, size_t n,
-                         const ObjcInlinedPath *in, size_t nin) {
+                         const ObjcInlinedPath *in, size_t nin, CopyLeaf **leaves, size_t *nleaves) {
     ObjcV0Function first, f;
     const char *first_sym = NULL;
     char why[200];
@@ -565,15 +688,27 @@ static int check_symbols(ObjcAnalysis *a, const char *id, const char *path, cons
         if (first_sym) objc_v0_function_free(&f); else { first = f; first_sym = sym; }
     }
     objc_v0_function_free(&first);
-    return status == OBJC_OK ? check_inlined(a, id, path, symbol, symbols, n, in, nin) : status;
+    return status == OBJC_OK ? check_inlined(a, id, path, symbol, symbols, n, in, nin, leaves, nleaves) : status;
 }
 
-/* Schema 2: in each copy of the record's function, in each slice, the guarded sends classify.c
- * measures, per selector and call site, must be exactly the ones `covers` lists. */
-static int check_coverage(ObjcAnalysis *a, const ObjcGuardRecord *g) {
-    size_t c, k, i, j, sl, nslices = 0;
-    char fn[4096], other[4096], seen[4096];
+/* One place a guard record's coverage is counted: a slice, and the function there (its own, copy 0) or the inlined
+ * copy of it along entry `entry` whose DIE is `copy`. */
+typedef struct { const char *slice, *sym; uint64_t copy; size_t entry; } CoverUnit;
+
+static int add_unit(CoverUnit **u, size_t *n, const char *slice, const char *sym, uint64_t copy, size_t entry) {
+    CoverUnit *g = realloc(*u, (*n + 1) * sizeof *g);
+    if (!g) return -1;
+    *u = g; g[*n].slice = slice; g[*n].sym = sym; g[*n].copy = copy; g[(*n)++].entry = entry;
+    return 0;
+}
+
+/* Schema 2: in each copy of the record's function -- out of line, or inlined (with all inlined inside it) -- in each
+ * slice, the guarded sends classify.c measures, per selector and call site, must be exactly the ones `covers` lists. */
+static int check_coverage(ObjcAnalysis *a, ObjcGuardRecord *g) {
+    size_t c, k, i, j, sl, ds, u, nslices = 0, nunits = 0;
+    char fn[4096], other[4096], seen[4096], text[4096];
     const char **slices;
+    CoverUnit *units = NULL;
     int status = OBJC_OK;
     if (!(slices = malloc((a->n_sends + 1) * sizeof *slices))) return objc_fail(a, "out-of-memory", NULL, 0, "coverage");
     for (i = 0; i < a->n_sends; i++) {
@@ -583,39 +718,80 @@ static int check_coverage(ObjcAnalysis *a, const ObjcGuardRecord *g) {
     }
     if (!nslices) status = objc_fail(a, "guard-coverage-changed", NULL, 0, "%s: no slice measures a send", g->id);
     for (c = 0; c < (g->symbol ? 1 : g->nsymbols) && status == OBJC_OK; c++) {
-        base_symbol(g->symbol ? g->symbol : g->symbols[c], fn, sizeof fn);
-        for (k = 0; k < c; k++) { base_symbol(g->symbols[k], seen, sizeof seen); if (!strcmp(seen, fn)) break; }
-        if (k < c) continue;
-        for (sl = 0; sl < nslices && status == OBJC_OK; sl++) {
-            uint64_t *got;
-            if (!(got = calloc(g->ncovers + 1, sizeof *got))) { free(slices); return objc_fail(a, "out-of-memory", NULL, 0, "coverage"); }
-            for (i = 0; i < a->n_sends && status == OBJC_OK; i++) {
-                const ObjcSend *s = &a->sends[i];
-                const ObjcEvidence *e = &a->evidence[s->evidence];
-                if (!e->function || !s->selector || !e->slice || strcmp(e->slice, slices[sl])) continue;
-                base_symbol(e->function, other, sizeof other);
-                if (strcmp(fn, other) || !objc_send_guarded(a, i)) continue;
-                for (j = 0; j < i; j++) {   /* one call site reached on several paths is one send */
-                    const ObjcSend *t = &a->sends[j];
-                    const ObjcEvidence *f = &a->evidence[t->evidence];
-                    if (f->address == e->address && f->slice && !strcmp(f->slice, e->slice) && t->selector && !strcmp(t->selector, s->selector) &&
-                        f->function && !strcmp(f->function, e->function) && objc_send_guarded(a, j)) break;
-                }
-                if (j < i) continue;
-                for (k = 0; k < g->ncovers && strcmp(g->covers[k].selector, s->selector); k++) ;
-                if (k == g->ncovers)
-                    status = objc_fail(a, "guard-coverage-changed", e->slice, e->address, "%s: %s measures a guarded %s send the record does "
-                                       "not cover (measures 1 or more, covers 0)", g->id, fn, s->selector);
-                else got[k]++;
-            }
-            for (k = 0; k < g->ncovers && status == OBJC_OK; k++)
-                if (got[k] != g->covers[k].count)
-                    status = objc_fail(a, "guard-coverage-changed", NULL, 0, "%s: %s measures %llu guarded %s sends in %s; the record covers %llu",
-                                       g->id, fn, (unsigned long long)got[k], g->covers[k].selector, slices[sl],
-                                       (unsigned long long)g->covers[k].count);
-            free(got);
-        }
+        const char *sym = g->symbol ? g->symbol : g->symbols[c];
+        if (!own_symbol(g->path, sym, g->inlined, g->ninlined)) continue;
+        base_symbol(sym, fn, sizeof fn);
+        for (u = 0; u < nunits; u++) { base_symbol(units[u].sym, seen, sizeof seen); if (!strcmp(seen, fn)) break; }
+        if (u < nunits) continue;
+        for (sl = 0; sl < nslices; sl++)
+            if (add_unit(&units, &nunits, slices[sl], sym, 0, 0)) status = objc_fail(a, "out-of-memory", NULL, 0, "coverage");
     }
+    for (ds = 0; g->ninlined && a->dsym && a->dsym_paths && ds < a->dsym->nslices && status == OBJC_OK; ds++) {
+        const ObjcInlineMap *m = &a->dsym->slices[ds].map;
+        ObjcInlinedPath *cp;
+        uint32_t *lf;
+        size_t ncp;
+        for (sl = 0; sl < nslices && strcmp(slices[sl], a->dsym->slices[ds].arch); sl++) ;
+        if (sl == nslices || !a->dsym_paths[ds]) continue;
+        if (objc_inline_copies(m, a->dsym_paths[ds], g->path, &cp, &lf, &ncp)) { status = objc_fail(a, "out-of-memory", NULL, 0, "coverage"); break; }
+        for (j = 0; j < ncp && status == OBJC_OK; j++)
+            for (k = 0; k < g->ninlined && status == OBJC_OK; k++) {
+                const ObjcInlinedPath *e = &g->inlined[k];
+                base_symbol(cp[j].symbol, fn, sizeof fn);
+                base_symbol(e->symbol, seen, sizeof seen);
+                if (strcmp(fn, seen) || cp[j].nchain != e->nchain) continue;
+                for (i = 0; i < e->nchain && !strcmp(cp[j].chain[i], e->chain[i]); i++) ;
+                if (i == e->nchain && add_unit(&units, &nunits, slices[sl], e->symbol, m->nodes[lf[j]].die, k))
+                    status = objc_fail(a, "out-of-memory", NULL, 0, "coverage");
+            }
+        objc_inlined_free(cp, ncp); free(lf);
+    }
+    for (u = 0; u < nunits && status == OBJC_OK; u++) {
+        const CoverUnit *w = &units[u];
+        uint64_t *got;
+        if (w->copy) chain_text(g->inlined[w->entry].chain, g->inlined[w->entry].nchain, text, sizeof text);
+        base_symbol(w->sym, fn, sizeof fn);
+        if (!(got = calloc(g->ncovers + 1, sizeof *got))) { status = objc_fail(a, "out-of-memory", NULL, 0, "coverage"); break; }
+        for (i = 0; i < a->n_sends && status == OBJC_OK; i++) {
+            const ObjcSend *s = &a->sends[i];
+            const ObjcEvidence *e = &a->evidence[s->evidence];
+            uint64_t copy;
+            int h;
+            if (!e->function || !s->selector || !e->slice || strcmp(e->slice, w->slice)) continue;
+            base_symbol(e->function, other, sizeof other);
+            if (strcmp(fn, other) || !objc_send_guarded(a, i)) continue;
+            if (w->copy) {
+                if ((h = ROW_HOLDS(a, g, s->evidence, &copy)) < 0) { status = OBJC_CANNOT_MEASURE; break; }
+                if (!h || copy != w->copy) continue;
+            }
+            for (j = 0; j < i; j++) {   /* one call site reached on several paths is one send */
+                const ObjcSend *t = &a->sends[j];
+                const ObjcEvidence *f = &a->evidence[t->evidence];
+                if (f->address == e->address && f->slice && !strcmp(f->slice, e->slice) && t->selector && !strcmp(t->selector, s->selector) &&
+                    f->function && !strcmp(f->function, e->function) && objc_send_guarded(a, j)) break;
+            }
+            if (j < i) continue;
+            for (k = 0; k < g->ncovers && strcmp(g->covers[k].selector, s->selector); k++) ;
+            if (k == g->ncovers)
+                status = w->copy ? objc_fail(a, "inline-match-disagrees", e->slice, e->address, "%s: the copy of %s inlined along %s in %s "
+                                             "measures a guarded %s send the record does not cover (measures 1 or more, covers 0)", g->id,
+                                             g->path, text, w->sym, s->selector)
+                                 : objc_fail(a, "guard-coverage-changed", e->slice, e->address, "%s: %s measures a guarded %s send the record does "
+                                             "not cover (measures 1 or more, covers 0)", g->id, fn, s->selector);
+            else got[k]++;
+        }
+        for (k = 0; k < g->ncovers && status == OBJC_OK; k++)
+            if (got[k] != g->covers[k].count)
+                status = w->copy ? objc_fail(a, "inline-match-disagrees", NULL, 0, "%s: the copy of %s inlined along %s in %s (DIE 0x%llx) "
+                                             "measures %llu guarded %s sends in %s; the record covers %llu", g->id, g->path, text, w->sym,
+                                             (unsigned long long)w->copy, (unsigned long long)got[k], g->covers[k].selector, w->slice,
+                                             (unsigned long long)g->covers[k].count)
+                                 : objc_fail(a, "guard-coverage-changed", NULL, 0, "%s: %s measures %llu guarded %s sends in %s; the record covers %llu",
+                                             g->id, fn, (unsigned long long)got[k], g->covers[k].selector, w->slice,
+                                             (unsigned long long)g->covers[k].count);
+        free(got);
+    }
+    free(units);
     free(slices);
     return status;
 }
@@ -630,7 +806,6 @@ static int check_coverage(ObjcAnalysis *a, const ObjcGuardRecord *g) {
  * send another rule closed they are used when it names their class or a subclass, with their kind. */
 int objc_apply_position_evidence(ObjcAnalysis *a) {
     size_t i, j, k;
-    char fn[4096];
     int status = OBJC_OK;
     if (a->be_schema == 2) {
         char *types = malloc(TYPES_MAX), *crates = malloc(TYPES_MAX);
@@ -639,24 +814,34 @@ int objc_apply_position_evidence(ObjcAnalysis *a) {
             const ObjcSend *s = &a->sends[i];
             const ObjcEvidence *e = &a->evidence[s->evidence];
             if (!s->selector || !e->function) continue;
-            base_symbol(e->function, fn, sizeof fn);
             for (j = 0; j < a->n_positions; j++) {
                 ObjcPositionEvidence *u = &a->positions[j];
-                int resolved = u->symbol || u->nsymbols;
-                if (resolved && !names_function(fn, u->symbol, u->symbols, u->nsymbols)) continue;
+                int resolved = u->symbol || u->nsymbols, h = 0;
+                uint64_t copy;
+                if (resolved && (h = ROW_HOLDS(a, u, s->evidence, &copy)) <= 0) { if (h < 0) status = OBJC_CANNOT_MEASURE; continue; }
                 for (k = 0; k < u->nselectors && strcmp(u->selectors[k], s->selector); k++) ;
                 if (k == u->nselectors) continue;
                 u->used = 1;
                 if (!u->checked) {
-                    size_t c;
+                    size_t c, nlv = 0;
+                    CopyLeaf *lv = NULL;
                     u->checked = 1;
                     if (!resolved) unresolved(a, u->id, u->path);
-                    else if (check_symbols(a, u->id, u->path, u->symbol, u->symbols, u->nsymbols, u->inlined, u->ninlined) == OBJC_OK &&
+                    else if (check_symbols(a, u->id, u->path, u->symbol, u->symbols, u->nsymbols, u->inlined, u->ninlined, &lv, &nlv) == OBJC_OK &&
                              check_sources(a, u->id, u->sources, u->nsources, "position-source-changed") == OBJC_OK) {
                         u->valid = 1;
-                        for (c = 0; c < (u->symbol ? 1 : u->nsymbols) && u->valid; c++)
-                            u->valid = check_position_row(a, u, u->symbol ? u->symbol : u->symbols[c], types, crates) == OBJC_OK;
+                        for (c = 0; c < (u->symbol ? 1 : u->nsymbols) && u->valid; c++) {
+                            const char *sym = u->symbol ? u->symbol : u->symbols[c];
+                            if (own_symbol(u->path, sym, u->inlined, u->ninlined))
+                                u->valid = check_position_row(a, u, sym, types, crates) == OBJC_OK;
+                        }
+                        for (c = 0; c < nlv && u->valid; c++) {
+                            size_t from = a->n_errors;
+                            if (!(u->valid = check_position_row(a, u, lv[c].linkage, types, crates) == OBJC_OK))
+                                retag(a, from, u->path, &u->inlined[lv[c].entry]);
+                        }
                     }
+                    free(lv);
                 }
                 if (!u->valid) status = OBJC_CANNOT_MEASURE;
             }
@@ -670,16 +855,16 @@ int objc_apply_position_evidence(ObjcAnalysis *a) {
         ObjcPositionEvidence *t = NULL;   /* the first matching row; every other must agree with it */
         char basis[2048], prov[2048], cwhy[1024];
         const char *checked = "";
+        uint64_t copy, t_copy = 0;
         if (!s->selector || !e->function) continue;
-        base_symbol(e->function, fn, sizeof fn);
         /* All of a send's rows together, so their order never decides: any two that differ in class
          * or kind are refused, whichever comes first and even when one class descends from the other. */
         for (j = 0; j < a->n_positions; j++) {
             ObjcPositionEvidence *u = &a->positions[j];
-            if (!names_function(fn, u->symbol, u->symbols, u->nsymbols)) continue;
+            if (ROW_HOLDS(a, u, s->evidence, &copy) <= 0) continue;
             for (k = 0; k < u->nselectors && strcmp(u->selectors[k], s->selector); k++) ;
             if (k == u->nselectors) continue;
-            if (!t) { t = u; continue; }
+            if (!t) { t = u; t_copy = copy; continue; }
             if (strcmp(t->cls, u->cls) || strcmp(t->kind, u->kind))
                 return objc_fail(a, "position-contradicted", e->slice, e->address, "%s and %s: %s in %s is %s%s by one and %s%s by the other",
                                  t->id, u->id, s->selector, e->function, t->kind, t->cls, u->kind, u->cls);
@@ -713,7 +898,7 @@ int objc_apply_position_evidence(ObjcAnalysis *a) {
         }
         for (j = 0; j < a->n_positions; j++) {   /* every agreeing row is used */
             ObjcPositionEvidence *u = &a->positions[j];
-            if (!names_function(fn, u->symbol, u->symbols, u->nsymbols)) continue;
+            if (ROW_HOLDS(a, u, s->evidence, &copy) <= 0) continue;
             for (k = 0; k < u->nselectors && strcmp(u->selectors[k], s->selector); k++) ;
             if (k < u->nselectors) u->used = 1;
         }
@@ -724,6 +909,7 @@ int objc_apply_position_evidence(ObjcAnalysis *a) {
             snprintf(basis, sizeof basis, "R3 %s: a downcast to %s in %s is %s%s", t->id, t->rust_type, e->function, t->cls, checked);
         else
             snprintf(basis, sizeof basis, "R3 %s: field %s of %s in %s is %s%s", t->id, t->field, t->rust_type, e->function, t->cls, checked);
+        with_proof(basis, sizeof basis, e, t_copy);
         if (a->be_schema == 2) {
             size_t at;
             objc_cites_text(t->sources, t->nsources, prov, sizeof prov);
@@ -739,16 +925,16 @@ int objc_apply_position_evidence(ObjcAnalysis *a) {
     return OBJC_OK;
 }
 
-const ObjcGuardRecord *objc_guard_record(ObjcAnalysis *a, size_t ev) {
+const ObjcGuardRecord *objc_guard_record(ObjcAnalysis *a, size_t ev, uint64_t *copy) {
     const ObjcEvidence *e = &a->evidence[ev];
     const ObjcGuardRecord *hit = NULL;
-    char fn[4096];
     size_t i, s;
-    int refused = 0;
+    int refused = 0, h;
+    uint64_t at;
     const char *sel = NULL;
+    *copy = 0;
     for (s = 0; s < a->n_sends; s++) if (a->sends[s].evidence == ev) { sel = a->sends[s].selector; break; }
     if (!e->function || !sel) return NULL;
-    base_symbol(e->function, fn, sizeof fn);
     for (i = 0; i < a->n_guards; i++) {
         ObjcGuardRecord *g = &a->guards[i];
         if (strcmp(g->selector, sel)) continue;
@@ -758,18 +944,20 @@ const ObjcGuardRecord *objc_guard_record(ObjcAnalysis *a, size_t ev) {
             refused = 1;
             continue;
         }
-        if (!names_function(fn, g->symbol, g->symbols, g->nsymbols)) continue;
+        if ((h = ROW_HOLDS(a, g, ev, &at)) < 0) { g->used = 1; refused = 1; continue; }
+        if (!h) continue;
         g->used = 1;
         if (a->be_schema != 2) return g;
         if (!g->checked) {
             g->checked = 1;
-            g->valid = check_symbols(a, g->id, g->path, g->symbol, g->symbols, g->nsymbols, g->inlined, g->ninlined) == OBJC_OK &&
+            g->valid = check_symbols(a, g->id, g->path, g->symbol, g->symbols, g->nsymbols, g->inlined, g->ninlined, NULL, NULL) == OBJC_OK &&
                        check_sources(a, g->id, g->sources, g->nsources, "guard-source-changed") == OBJC_OK &&
                        check_coverage(a, g) == OBJC_OK;
         }
         if (!g->valid) refused = 1;
-        else if (!hit) hit = g;
+        else if (!hit) { hit = g; *copy = at; }
     }
+    if (refused) *copy = 0;
     return refused ? NULL : hit;
 }
 
