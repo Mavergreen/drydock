@@ -8,14 +8,15 @@
  *   objc-compat --artifact FILE --root SHIPPED_ROOT --references REF_DIR --report NEW_FILE
  *               [--build-evidence FILE] [--provider-prefix DIR [--source-receipt FILE]] [--mode inventory|strict]
  *               [--exceptions FILE] [--analyzer-id ID] [--source-root DIR] [--crate-sources DIR] [--sdk-root DIR]
- *               [--root-kind tree|volume] [--link-map FILE [--object-dir DIR]...]
+ *               [--root-kind tree|volume] [--link-map FILE [--object-dir DIR]...] [--dsym DSYM]
  *   objc-compat provider-link-args --prefix DIR --link-map FILE           (scripts/objc-provider-link-args.sh)
  *   objc-compat emit-build-evidence --artifact FILE --prestrip FILE --source-root DIR [--link-map FILE
  *               [--provider-prefix DIR]] --references REF_DIR --output NEW_FILE  (scripts/objc-build-evidence.sh)
- *   objc-compat resolve --artifact FILE --reviewed FILE --output NEW_FILE   (resolve_main)
+ *   objc-compat resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]   (resolve_main)
  *
  * --source-root, --crate-sources and --sdk-root are where schema-2 build evidence's cites resolve;
- * the analyzer hashes every cited file itself (source-hash.c).
+ * the analyzer hashes every cited file itself (source-hash.c). --dsym names the link-time .dSYM (bundle or its DWARF
+ * file), bound to every 64-bit artifact slice by LC_UUID (source-evidence.c objc_dsym_bind).
  * --provider-prefix loads a provider declaration (load_provider_prefix); its build-evidence record
  * and provider.c decide whether it is active. --source-receipt names the provider body's source receipt
  * (tools/objc-source-inventory.c); source-evidence.c maps it into verified provider code only. Every run recomputes the artifact, reference,
@@ -75,7 +76,7 @@
 static int usage(const char *why) {
     fprintf(stderr, "objc-compat: %s\nusage: objc-compat --artifact FILE --root SHIPPED_ROOT --references REF_DIR "
                     "--report NEW_FILE [--build-evidence FILE [--source-root DIR] [--crate-sources DIR] [--sdk-root DIR] [--link-map FILE [--object-dir DIR]...]] "
-                    "[--provider-prefix DIR [--source-receipt FILE]] [--mode inventory|strict] [--exceptions FILE] [--root-kind tree|volume]\n", why);
+                    "[--provider-prefix DIR [--source-receipt FILE]] [--mode inventory|strict] [--exceptions FILE] [--root-kind tree|volume] [--dsym DSYM]\n", why);
     return 2;
 }
 
@@ -1540,6 +1541,7 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
     else raw(o, "null");
     if (a->src_sha256) { key(o, "source_receipt", 0); raw(o, "{"); kstr(o, "sha256", a->src_sha256, 1); raw(o, "}"); }
     if (a->map) { key(o, "link_map", 0); raw(o, "{"); kstr(o, "sha256", a->link_map_sha256, 1); raw(o, "}"); }
+    if (a->dsym) { key(o, "dsym", 0); raw(o, "{"); kstr(o, "sha256", a->dsym->sha256, 1); raw(o, "}"); }
     kstr(o, "analyzer", analyzer_id, 0);
     kstr(o, "reader_profile", "objc2-0.6 caches; objc_msgSend family; x86_64", 0);
     key(o, "providers", 0); raw(o, "[");
@@ -1994,10 +1996,23 @@ static int rv_pins(const RvPins *p, const char *name, size_t len, const char *di
     return 0;
 }
 
+/* --dsym: the link-time .dSYM, opened; objc_dsym_bind binds it once the artifact's slices are read. */
+static int load_dsym(ObjcAnalysis *a, const char *path) {
+    char why[1024];
+    struct stat st;
+    if (stat(path, &st) != 0) return objc_fail(a, "unreadable-input", NULL, 0, ".dSYM %s: %s", path, strerror(errno));
+    if (!(a->dsym = calloc(1, sizeof *a->dsym))) return objc_fail(a, "out-of-memory", NULL, 0, "%s", ".dSYM");
+    if (objc_dsym_open(path, a->dsym, why, sizeof why)) {
+        free(a->dsym); a->dsym = NULL;
+        return objc_fail(a, "malformed-input", NULL, 0, ".dSYM %s", why);
+    }
+    return OBJC_OK;
+}
+
 static int resolve_main(int argc, char **argv) {
-    static const char *NAMES[] = { "--artifact", "--reviewed", "--output" };
+    static const char *NAMES[] = { "--artifact", "--reviewed", "--output", "--dsym" };
     static const char *const LISTS[] = { "guards", "position_evidence", "type_evidence" };
-    const char *v[3], *slash, *nm;
+    const char *v[4], *slash, *nm;
     char dir[PATH_MAX], why[200], where[300];
     struct stat st;
     ObjcAnalysis *a;
@@ -2014,8 +2029,8 @@ static int resolve_main(int argc, char **argv) {
     char group[4 * PATH_MAX] = "";
     int last_so = 0, rc = 0;
     Out o;
-    if (pairs(argc, argv, NAMES, 3, v, "resolve") || !v[0] || !v[1] || !v[2]) {
-        fprintf(stderr, "usage: drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE\n");
+    if (pairs(argc, argv, NAMES, 4, v, "resolve") || !v[0] || !v[1] || !v[2]) {
+        fprintf(stderr, "usage: drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]\n");
         return 2;
     }
     if (lstat(v[2], &st) == 0 || errno != ENOENT) { fprintf(stderr, "drydock-objc resolve: %s exists; it is never replaced\n", v[2]); return 2; }
@@ -2030,6 +2045,7 @@ static int resolve_main(int argc, char **argv) {
         goto done;
     }
     if (objc_image_open(a, v[0], &im)) goto done;
+    if (v[3] && (load_dsym(a, v[3]) || objc_image_slice_uuids(a, im) || objc_dsym_bind(a))) goto done;
     for (i = 0; (nm = objc_image_nlist(im, i, &type, &value)); i++) {
         ObjcV0Function f;
         uint32_t flags = 0;
@@ -2218,21 +2234,21 @@ int main(int argc, char **argv) {
     int i, rc = OBJC_OK, blocking = 0;
     size_t k;
     Out o;
-    int seen[16] = {0}, volume = 0;
+    int seen[17] = {0}, volume = 0;
     const char *root_kind = "tree", *prefix = NULL, *receipt = NULL, *exceptions = NULL, *source_root = NULL, *crate_sources = NULL, *sdk_root = NULL;
-    const char *link_map = NULL;
+    const char *link_map = NULL, *dsym = NULL;
     char **object_dirs = NULL;
     size_t n_object_dirs = 0;
     static const char *OPT[] = { "--artifact", "--root", "--references", "--report", "--build-evidence", "--mode", "--analyzer-id",
                                  "--provider-prefix", "--source-receipt", "--exceptions", "--source-root", "--crate-sources",
-                                 "--sdk-root", "--root-kind", "--link-map", "--object-dir" };
+                                 "--sdk-root", "--root-kind", "--link-map", "--object-dir", "--dsym" };
     if (argc > 1 && !strcmp(argv[1], "provider-link-args")) return link_args_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "emit-build-evidence")) return build_evidence_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "resolve")) return resolve_main(argc - 1, argv + 1);
     for (i = 1; i < argc; i++) {
         int n;
-        for (n = 0; n < 16 && strcmp(argv[i], OPT[n]); n++) ;
-        if (n == 16) return usage("unknown argument");
+        for (n = 0; n < 17 && strcmp(argv[i], OPT[n]); n++) ;
+        if (n == 17) return usage("unknown argument");
         if (i + 1 >= argc || !*argv[i + 1]) return usage("option without a value");
         if (seen[n]++ && n != 15) return usage("option given twice");
         switch (n) {
@@ -2251,6 +2267,7 @@ int main(int argc, char **argv) {
         case 12: sdk_root = argv[++i]; break;
         case 13: root_kind = argv[++i]; break;
         case 14: link_map = argv[++i]; break;
+        case 16: dsym = argv[++i]; break;
         default:
             if (stat(argv[++i], &st) != 0 || !S_ISDIR(st.st_mode)) return usage("--object-dir is not a directory");
             if (objc_strv_push(&object_dirs, &n_object_dirs, argv[i])) { fprintf(stderr, "objc-compat: out of memory\n"); return 4; }
@@ -2304,6 +2321,7 @@ int main(int argc, char **argv) {
         else rc = load_build_evidence(a, evidence, manifest_sha);
     }
     if (!rc && link_map) rc = load_link_map(a, link_map, evidence);
+    if (!rc && dsym) rc = load_dsym(a, dsym);
     if (!rc && receipt) rc = objc_load_source_receipt(a, receipt);
     if (!rc && exceptions) rc = load_exceptions(a, exceptions);
     if (!rc) rc = objc_load_references(a);
@@ -2311,6 +2329,7 @@ int main(int argc, char **argv) {
     for (k = 0; k < a->n_providers; k++) if (!a->providers[k].legacy) a->defer_computed_selectors = 1;   /* objc_verify_providers decides them */
     if (!rc) rc = objc_bridge_roots(a);
     if (!rc) rc = objc_collect_artifacts(a);
+    if (!rc) rc = objc_dsym_bind(a);
     if (!rc) rc = shipped_closure(a, rroot, rel, volume);
     if (!rc) rc = objc_floor_closure(a);
     if (!rc) {

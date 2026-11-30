@@ -11,6 +11,7 @@
 #define OBJC_COMPAT_REPORT_H
 #include <stddef.h>
 #include <stdint.h>
+#include "dwarf-info.h"
 
 #define OBJC_OK            0
 #define OBJC_CANNOT_MEASURE 4
@@ -100,6 +101,11 @@ typedef struct {
     /* The image the record was read from: 0 the artifact, k a shipped image (shipped[k - 1]). Only
      * class, category and method definitions come from shipped images (main.m "The shipped closure"). */
     size_t image;
+    /* OBJC_EV_DISPATCH_CALL under --dsym (objc_dsym_bind): the inline chain holding the site, outermost first, each a
+     * v0 path or NULL, with its DIE offset; nchain 0 when no subprogram holds it, and chain_ambiguous when the
+     * .dSYM's ranges there do not nest. */
+    char **chain; uint64_t *chain_die; size_t nchain;
+    int chain_ambiguous;
 } ObjcEvidence;
 
 /* A dylib load command of a measured slice: how is load, weak, reexport, lazy or upward. */
@@ -248,6 +254,9 @@ typedef struct {
     int used, checked, valid;
 } ObjcGuardRecord;
 
+/* A 64-bit slice of the artifact: its arch and LC_UUID, if it has one. */
+typedef struct { char arch[16]; uint8_t uuid[16]; int has_uuid; } ObjcSliceUuid;
+
 typedef enum { OBJC_FLOOR_SUPPORTED, OBJC_PROVIDED, OBJC_GUARDED, OBJC_UNSUPPORTED, OBJC_UNRESOLVED } ObjcVerdict;
 typedef struct {
     char *id;
@@ -360,6 +369,8 @@ typedef struct {
     ObjcMap *sel_relied;          /* selector -> what the reader's sends of it rely on (objc_rely_selector_gprs) */
     ObjcMap *sel_variadic;        /* selector -> "1": a signature catalog row declares it variadic */
     ObjcMap *sel_oversix;         /* selector -> "1": a declaration takes more than six parameter GPRs */
+    ObjcDsym *dsym;               /* --dsym, opened */
+    ObjcSliceUuid *slice_uuids; size_t n_slice_uuids;   /* the artifact's 64-bit slices */
 } ObjcAnalysis;
 
 ObjcAnalysis *objc_analysis_create(void);
@@ -601,6 +612,12 @@ const char *objc_floor_role(const ObjcAnalysis *a, const char *path);
 typedef struct ObjcImage ObjcImage;
 int objc_image_open(ObjcAnalysis *a, const char *path, ObjcImage **out);
 void objc_image_close(ObjcImage *im);
+/* Records the opened file's 64-bit slices in a->slice_uuids, as objc_collect_artifacts does for the artifact. 0 or 4. */
+int objc_image_slice_uuids(ObjcAnalysis *a, const ObjcImage *im);
+/* source-evidence.c: binds a->dsym to every slice in a->slice_uuids by arch and LC_UUID, then gives each of the artifact's
+ * dispatch calls its inline chain, whose outermost function must be the one the artifact's symbol names. 0, or 4
+ * after dsym-mismatch errors. Nothing to do without a->dsym. */
+int objc_dsym_bind(ObjcAnalysis *a);
 /* File bytes for [va, va+len) inside one section with file backing, or NULL. */
 const uint8_t *objc_image_bytes(const ObjcImage *im, uint64_t va, uint64_t len);
 size_t objc_image_nsections(const ObjcImage *im);

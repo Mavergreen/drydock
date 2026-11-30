@@ -1176,3 +1176,75 @@ int objc_apply_source_receipt(ObjcAnalysis *a) {
     }
     return status;
 }
+
+/* ---- --dsym (report.h objc_dsym_bind) ---- */
+static void uuid_text(const uint8_t *u, char out[37]) {
+    snprintf(out, 37, "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X", u[0], u[1], u[2], u[3], u[4], u[5],
+             u[6], u[7], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
+}
+
+/* e's inline chain from m. A chain whose outermost function is not the artifact's symbol for the site is a
+ * dsym-mismatch; one with no linkage name there (a C or Objective-C function) is kept unconfirmed. */
+static int bind_chain(ObjcAnalysis *a, ObjcEvidence *e, const ObjcInlineMap *m) {
+    size_t n = objc_inline_chain(m, e->address, NULL, 0), k;
+    uint32_t *nodes;
+    const char *outer;
+    char fn[4096], spelled[4096], dw[4096], why[200];
+    if (n == OBJC_INLINE_AMBIGUOUS) { e->chain_ambiguous = 1; return 0; }
+    if (!n || !e->function) return 0;
+    if (!(nodes = malloc(n * sizeof *nodes))) return objc_fail(a, "out-of-memory", e->slice, e->address, "inline chain");
+    objc_inline_chain(m, e->address, nodes, n);
+    outer = m->nodes[nodes[0]].linkage;
+    if (outer) {
+        /* As the artifact's symbol table spells it: Mach-O's leading '_', unless an asm label already wrote it. */
+        snprintf(spelled, sizeof spelled, "%s%s", strncmp(outer, "__", 2) ? "_" : "", outer);
+        base_symbol(e->function, fn, sizeof fn);
+        base_symbol(spelled, dw, sizeof dw);
+        if (strcmp(fn, dw)) {
+            free(nodes);
+            return objc_fail(a, "dsym-mismatch", e->slice, e->address, "the .dSYM puts this %s send in %s, the artifact's symbol "
+                             "there is %s", e->slice, outer, e->function);
+        }
+    }
+    if (!(e->chain = calloc(n, sizeof *e->chain)) || !(e->chain_die = calloc(n, sizeof *e->chain_die))) {
+        free(nodes); free(e->chain); e->chain = NULL;
+        return objc_fail(a, "out-of-memory", e->slice, e->address, "inline chain");
+    }
+    e->nchain = n;
+    for (k = 0; k < n; k++) {
+        const ObjcInlineNode *x = &m->nodes[nodes[k]];
+        ObjcV0Function f;
+        e->chain_die[k] = x->die;
+        if (x->linkage && !objc_v0_function(x->linkage, &f, why, sizeof why)) { e->chain[k] = f.path; f.path = NULL; objc_v0_function_free(&f); }
+    }
+    free(nodes);
+    return 0;
+}
+
+int objc_dsym_bind(ObjcAnalysis *a) {
+    const ObjcDsym *d = a->dsym;
+    size_t i, j;
+    int rc = OBJC_OK;
+    char ua[37], ud[37];
+    if (!d) return OBJC_OK;
+    for (i = 0; i < a->n_slice_uuids; i++) {
+        const ObjcSliceUuid *u = &a->slice_uuids[i];
+        for (j = 0; j < d->nslices && strcmp(d->slices[j].arch, u->arch); j++) ;
+        if (!u->has_uuid) { rc = objc_fail(a, "dsym-mismatch", u->arch, 0, "the artifact's %s slice has no LC_UUID to bind a .dSYM to", u->arch); continue; }
+        uuid_text(u->uuid, ua);
+        if (j == d->nslices) rc = objc_fail(a, "dsym-mismatch", u->arch, 0, "the .dSYM has no %s slice for the artifact's (LC_UUID %s)", u->arch, ua);
+        else if (memcmp(d->slices[j].uuid, u->uuid, 16)) {
+            uuid_text(d->slices[j].uuid, ud);
+            rc = objc_fail(a, "dsym-mismatch", u->arch, 0, "the artifact's %s slice has LC_UUID %s, the .dSYM's %s", u->arch, ua, ud);
+        }
+    }
+    if (rc) return rc;
+    for (i = 0; i < a->n_evidence; i++) {
+        ObjcEvidence *e = &a->evidence[i];
+        if (e->kind != OBJC_EV_DISPATCH_CALL || e->image || !e->slice) continue;
+        for (j = 0; j < d->nslices && strcmp(d->slices[j].arch, e->slice); j++) ;
+        if (j == d->nslices) { rc = objc_fail(a, "dsym-mismatch", e->slice, e->address, "the .dSYM has no %s slice", e->slice); continue; }
+        if (bind_chain(a, e, &d->slices[j].map)) rc = OBJC_CANNOT_MEASURE;
+    }
+    return rc;
+}

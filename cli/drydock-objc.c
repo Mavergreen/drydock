@@ -12,7 +12,7 @@
  *                                    [--provider-prefix DIR
  *                                    [--source-receipt FILE]] [--mode inventory|strict]
  *                                    [--exceptions FILE] [--analyzer-id ID]
- *                                    [--root-kind tree|volume]
+ *                                    [--root-kind tree|volume] [--dsym DSYM]
  *   drydock-objc evidence ARGS...    shipyard's scripts/objc-build-evidence.sh:
  *                                    --artifact FILE --prestrip FILE --source-root DIR
  *                                    [--link-map FILE [--provider-prefix DIR]]
@@ -31,7 +31,7 @@
  *                                    roots no own-absent group: the app's call to its root does
  *   (analyze)                       verifies each own-absent group per class its app names;
  *                                    the report's unused_super_fallbacks lists records excusing no send
- *   drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE
+ *   drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]
  *                                    schema-2 reviewed evidence with each record's
  *                                    path resolved to FILE's function symbols and
  *                                    each crate's disambiguator filled in
@@ -125,7 +125,7 @@ static void usage(void) {
             "       drydock-objc evidence --tree-digest-only --source-root DIR\n"
             "       drydock-objc evidence --sdk-digest-only --sdk-root DIR\n"
             "       drydock-objc link-args --prefix PREFIX --link-map FILE [--provider ID]...\n"
-            "       drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE\n"
+            "       drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]\n"
             "       drydock-objc receipt --clang-prefix PREFIX --sdk FLOOR_SDK --inputs FILE --root DIR [--root DIR]..."
             " --unit LABEL [--unit LABEL]... [--include LABELDIR]... [--unit-flags LABEL] --output NEW_FILE\n");
 }

@@ -3223,6 +3223,54 @@ static int analyze_slice(ObjcAnalysis *a, uint8_t *buf, size_t size, uint32_t cp
     return s.status;
 }
 
+/* Every 64-bit slice of the file in buf, with its LC_UUID when it has one, into a->slice_uuids. */
+typedef struct { const uint8_t *uuid; } SliceUuidCtx;
+static int slice_uuid_cb(const struct load_command *lc, void *ctx) {
+    if (lc->cmd == LC_UUID && lc->cmdsize >= sizeof(struct uuid_command)) ((SliceUuidCtx *)ctx)->uuid = ((const struct uuid_command *)lc)->uuid;
+    return 0;
+}
+static int note_slice(ObjcAnalysis *a, uint8_t *buf, size_t size, uint32_t cpu, uint32_t sub) {
+    ObjcSliceUuid *v, *u;
+    mi_image im;
+    SliceUuidCtx c = { NULL };
+    uint32_t magic;
+    char arch[32];
+    if (size < 4) return 0;
+    memcpy(&magic, buf, 4);
+    if (magic != MH_MAGIC_64) return 0;
+    if (!(v = realloc(a->slice_uuids, (a->n_slice_uuids + 1) * sizeof *v))) return objc_fail(a, "out-of-memory", NULL, 0, "slices");
+    a->slice_uuids = v;
+    u = &v[a->n_slice_uuids++];
+    memset(u, 0, sizeof *u);
+    ma_describe(cpu, sub, arch);
+    snprintf(u->arch, sizeof u->arch, "%s", arch);
+    if (mi_wrap(buf, size, &im) == 0) mi_each_lc(&im, slice_uuid_cb, &c);
+    if (c.uuid) { memcpy(u->uuid, c.uuid, 16); u->has_uuid = 1; }
+    return 0;
+}
+static int note_slices(ObjcAnalysis *a, uint8_t *buf, size_t size) {
+    uint32_t magic;
+    free(a->slice_uuids); a->slice_uuids = NULL; a->n_slice_uuids = 0;
+    if (size < 12) return 0;
+    memcpy(&magic, buf, 4);
+    if (magic == FAT_MAGIC || magic == FAT_CIGAM) {
+        uint32_t narch, i;
+        int swapped;
+        if (mfat_parse(buf, size, &narch, &swapped) != 0) return 0;
+        for (i = 0; i < narch; i++) {
+            mfat_arch ar;
+            mfat_get(buf, swapped, i, &ar);
+            if (note_slice(a, buf + ar.offset, ar.size, ar.cputype, ar.cpusubtype)) return OBJC_CANNOT_MEASURE;
+        }
+        return 0;
+    }
+    {
+        uint32_t cpu, sub;
+        memcpy(&cpu, buf + 4, 4); memcpy(&sub, buf + 8, 4);
+        return note_slice(a, buf, size, cpu, sub) ? OBJC_CANNOT_MEASURE : 0;
+    }
+}
+
 int objc_collect_artifacts(ObjcAnalysis *a) {
     FILE *f;
     struct stat st;
@@ -3247,6 +3295,7 @@ int objc_collect_artifacts(ObjcAnalysis *a) {
         return objc_fail(a, "unreadable-artifact", NULL, 0, "%s: short read", a->artifact_path);
     }
     fclose(f);
+    if (note_slices(a, buf, size)) { free(buf); return OBJC_CANNOT_MEASURE; }
     memcpy(&magic, buf, 4);
     if (magic == FAT_MAGIC || magic == FAT_CIGAM) {
         uint32_t narch, i;
@@ -3295,7 +3344,7 @@ int objc_collect_artifacts(ObjcAnalysis *a) {
 
 /* ---- image view (report.h ObjcImage) ---------------------------------------------------------- */
 
-struct ObjcImage { Slice s; LcCtx c; uint8_t *buf; };
+struct ObjcImage { Slice s; LcCtx c; uint8_t *buf; size_t size; };
 
 int objc_image_open(ObjcAnalysis *a, const char *path, ObjcImage **out) {
     FILE *f;
@@ -3331,7 +3380,7 @@ int objc_image_open(ObjcAnalysis *a, const char *path, ObjcImage **out) {
     }
     if (!slice) { free(buf); return objc_fail(a, "no-x86_64-slice", NULL, 0, "%s has no x86_64 slice", path); }
     if (!(im = calloc(1, sizeof *im))) { free(buf); return objc_fail(a, "out-of-memory", NULL, 0, "image"); }
-    im->buf = buf; im->s.a = a; im->s.quiet = 1; im->c.s = &im->s;
+    im->buf = buf; im->size = size; im->s.a = a; im->s.quiet = 1; im->c.s = &im->s;
     ma_describe(cpu, sub, im->s.slice);
     if (mi_wrap(slice, len, &im->s.im) != 0 || im->s.im.hdr->filetype == MH_OBJECT) {
         free(buf); free(im);
@@ -3341,6 +3390,8 @@ int objc_image_open(ObjcAnalysis *a, const char *path, ObjcImage **out) {
     *out = im;
     return OBJC_OK;
 }
+
+int objc_image_slice_uuids(ObjcAnalysis *a, const ObjcImage *im) { return note_slices(a, im->buf, im->size); }
 
 void objc_image_close(ObjcImage *im) {
     if (!im) return;

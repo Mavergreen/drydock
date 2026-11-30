@@ -11,6 +11,8 @@ ObjcAnalysis *objc_analysis_create(void) { return calloc(1, sizeof(ObjcAnalysis)
 static void free_evidence(ObjcEvidence *e) {
     free(e->slice); free(e->owner); free(e->method_kind); free(e->selector); free(e->name);
     free(e->symbol); free(e->types); free(e->bound); free(e->receiver.text); free(e->sel.text); free(e->arg.text); free(e->function);
+    while (e->nchain) free(e->chain[--e->nchain]);
+    free(e->chain); free(e->chain_die);
 }
 
 static void free_signature(ObjcSignature *s) {
@@ -179,6 +181,8 @@ void objc_analysis_destroy(ObjcAnalysis *a) {
         free(d->rpaths);
     }
     free(a->shipped);
+    if (a->dsym) objc_dsym_free(a->dsym);
+    free(a->dsym); free(a->slice_uuids);
     objc_attest_free(a);
     free(a);
 }
