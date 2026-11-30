@@ -55,14 +55,20 @@ find /usr/lib /System/Library/Frameworks /System/Library/PrivateFrameworks -type
 
 tab=$(printf '\t')
 fill=$(printf '%0890d' 0)
-raised=0
+raised=0 unknown=0
 : >"$T/rows"
 while IFS="$tab" read -r f sha; do
     rm -f "$T/in" "$T/out"
     "$RC" thin "$f" "$T/in" || { bad "$f" "no x86_64 slice to raise"; continue; }
     info=$("$DMR" info "$T/in" 2>/dev/null)
     pad=$(printf '%s\n' "$info" | awk '/^header pad: / { print $3; exit }')
-    n=$(( ${pad:-0} / 900 + 2 ))
+    case $pad in
+        '') bad "$f" "info prints no header pad line"; continue ;;
+        *[!0-9]*) printf '%s\n' "$info" | grep -q '^header pad: unknown (' ||
+                      { bad "$f" "info's header pad is neither a number nor unknown: $pad"; continue; }
+                  unknown=$((unknown + 1)); n=1 ;;
+        *) n=$((pad / 900 + 2)) ;;
+    esac
     {
         printf '%s\n' "$info" | grep -q ' LC_CODE_SIGNATURE ' && echo 'load-command delete codesig'
         i=0; while [ "$i" -lt "$n" ]; do echo "rpath append /nonexistent/raise-$i/$fill"; i=$((i + 1)); done
@@ -79,12 +85,17 @@ while IFS="$tab" read -r f sha; do
             [ "$v" = ok ] && echo "$f" >>"$T/resigned" || bad "$f" "the raised copy would not re-sign: resign 10.9: $v"
         fi
     else
-        said=$(sed -n '/^ERROR: /{p;q;}' "$T/err")
+        said=$(sed -n "/^ERROR: /{s|^ERROR: $T/in: |ERROR: |;p;q;}" "$T/err")
         [ -n "$said" ] || said="(exit $rc, no ERROR line)"
         [ ! -e "$T/out" ] || bad "$f" "refused (exit $rc) and wrote its output anyway"
     fi
+    case $pad in *[!0-9]*)
+        [ "$rc" -ne 0 ] && [ "$said" = 'ERROR: no section data bounds the header pad; refusing to rewrite its load commands' ] ||
+            bad "$f" "info calls its header pad unknown, yet the edit was not refused for it: exit $rc, $said" ;;
+    esac
     printf 'file\t%s\t%s\t%s\t%s\n' "$f" "$sha" "$rc" "$said" >>"$T/rows"
 done <"$T/corpus"
+echo "INFO $unknown file(s) whose header pad info calls unknown, each refused"
 
 # table ROWS: the counts derived from ROWS, then ROWS.
 reason() { sed 's/^ERROR: //; s/0x[0-9a-f]*/0x#/g; s/[(;,].*//; s/ *$//'; }
