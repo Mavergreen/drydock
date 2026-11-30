@@ -3,7 +3,7 @@
 drydock\-objc \- report which Objective\-C message sends the Mavericks runtime and SDK can answer
 .SH SYNOPSIS
 .B drydock\-objc analyze
-.RI "\-\-artifact FILE \-\-root DIR \-\-report NEW_FILE [\-\-references DIR] [\-\-root\-kind tree|volume] [option VALUE]..."
+.RI "\-\-artifact FILE \-\-root DIR \-\-report NEW_FILE [\-\-references DIR] [\-\-root\-kind tree|volume] [\-\-dsym DSYM] [option VALUE]..."
 .br
 .B drydock\-objc evidence
 .RI "\-\-artifact FILE \-\-prestrip FILE \-\-source\-root DIR [\-\-link\-map FILE [\-\-provider\-prefix DIR]] [\-\-references DIR] \-\-output NEW_FILE"
@@ -18,7 +18,7 @@ drydock\-objc \- report which Objective\-C message sends the Mavericks runtime a
 .RI "\-\-prefix PREFIX \-\-link\-map FILE [\-\-provider ID]..."
 .br
 .B drydock\-objc resolve
-.RI "\-\-artifact FILE \-\-reviewed FILE \-\-output NEW_FILE"
+.RI "\-\-artifact FILE \-\-reviewed FILE \-\-output NEW_FILE [\-\-dsym DSYM]"
 .br
 .B drydock\-objc receipt
 .RI "\-\-clang\-prefix PREFIX \-\-sdk FLOOR_SDK \-\-inputs FILE \-\-root DIR [\-\-root DIR]... \-\-unit LABEL [\-\-unit LABEL]... [\-\-include LABELDIR]... [\-\-unit\-flags LABEL] \-\-output NEW_FILE"
@@ -126,10 +126,31 @@ A row names its code by \fBpath\fR; \fBsymbol\fR or \fBsymbols\fR (the copies of
 A row used while it has neither, or whose symbols are not its path\(aqs, is \fBmalformed\-build\-evidence\fR.
 Schema 1 evidence is accepted and judged as before, revision and all.
 .PP
-\fBdrydock\-objc resolve \-\-artifact FILE \-\-reviewed FILE \-\-output NEW_FILE\fR reads schema-2 reviewed evidence and writes it again with every guard\(aqs, R2 row\(aqs and R3 row\(aqs \fBsymbol\fR or \fBsymbols\fR, and every crate\(aqs \fBdisambiguator\fR, read from the artifact.
+\fBdrydock\-objc resolve \-\-artifact FILE \-\-reviewed FILE \-\-output NEW_FILE [\-\-dsym DSYM]\fR reads schema-2 reviewed evidence and writes it again with every guard\(aqs, R2 row\(aqs and R3 row\(aqs \fBsymbol\fR or \fBsymbols\fR, and every crate\(aqs \fBdisambiguator\fR, read from the artifact.
 Everything else, \fBartifact\fR and \fBsource\fR included, is copied unchanged: the product\(aqs build stamps those.
 The output is the whole document with its keys sorted by Unicode code point (byte order of their UTF-8, so a non-ASCII key sorts after every ASCII one) and a 2-space indent.
 It exits 0 when it wrote the output; 2 for a usage error, or when \fBNEW_FILE\fR already exists (it never overwrites); 4 having written nothing, with each error on stderr: \fBstale\-build\-evidence\fR for a path no function of the artifact has or a crate no symbol names, \fBresolve\-ambiguous\fR as above, \fBmalformed\-build\-evidence\fR for evidence that is not schema 2.
+.SS Functions the build inlined
+A build that inlines a reviewed function into others (ThinLTO, for one) leaves sends in the callers that no symbol of the function names.
+\fB\-\-dsym DSYM\fR, accepted by \fBanalyze\fR and \fBresolve\fR, names the link-time \fB\&.dSYM\fR, as the bundle or the DWARF file inside it (\fBContents/Resources/DWARF/NAME\fR), thin or fat.
+Every 64-bit slice of the artifact needs a \fB\&.dSYM\fR slice of the same architecture and the same \fBLC_UUID\fR.
+A \fB\&.dSYM\fR that cannot be read is \fBunreadable\-input\fR, and one that is not a 64-bit DWARF Mach-O or whose DWARF is malformed is \fBmalformed\-input\fR; each exits 4.
+The report records the \fB\&.dSYM\fR\(aqs SHA-256 under \fBdsym\fR.
+.PP
+With \fB\-\-dsym\fR, \fBresolve\fR writes \fBinlined_path\fR on each schema-2 row whose function was inlined: an array of \fB{"symbol", "chain"}\fR entries, each \fBchain\fR running from the outer function to the row\(aqs path.
+The row\(aqs \fBsymbols\fR then holds its own out-of-line symbols and every entry\(aqs \fBsymbol\fR.
+\fBanalyze \-\-dsym\fR lets the row cover the sends in each inlined copy as it covers those in the function, and checks each copy as it checks the function; the proof reads "reviewed in P, inlined into Q".
+A copy is found by the Rust v0 linkage names the \fB\&.dSYM\fR gives each function on its chain, so C and Objective-C functions are matched only out of line.
+The row\(aqs functions, out of line and inlined, must be copies of one instance, as \fBresolve\fR requires of out-of-line symbols: otherwise \fBresolve\-ambiguous\fR from \fBresolve\fR and \fBmalformed\-build\-evidence\fR from \fBanalyze\fR.
+A copy from another version of a pinned crate is not the row\(aqs, and its sends stay open.
+.PP
+Two refusals, each exit 4:
+.IP \[bu] 2
+\fBdsym\-mismatch\fR: a 64-bit slice of the artifact has no \fB\&.dSYM\fR slice of its architecture and \fBLC_UUID\fR, or the \fB\&.dSYM\fR disagrees with the artifact\(aqs symbols.
+.IP \[bu] 2
+\fBinline\-match\-disagrees\fR: an inlined copy does not match the function it was reviewed as, or the \fB\&.dSYM\fR\(aqs ranges at an address do not nest.
+.PP
+An \fBinlined_path\fR the \fB\&.dSYM\fR does not confirm, or any \fBinlined_path\fR without \fB\-\-dsym\fR, is \fBmalformed\-build\-evidence\fR.
 .SS Absent-only groups entered twice
 \fBanalyze\fR proves an absent-only group\(aqs root from its constructor, with the image\(aqs data at its initial values.
 Other code may still call or jump to the entry of a function that run explored, such as a second initializer calling the root, when neither that function\(aqs own run nor the constructor\(aqs stores into image data, and its own run verifies as the root alone and reaches, reads and adds nothing the constructor\(aqs does not.
