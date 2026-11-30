@@ -1114,6 +1114,10 @@ drydock_add_test(NAME no_superpowers_citations_test COMMAND sh "${CMAKE_CURRENT_
 set_property(TEST no_superpowers_citations_test APPEND PROPERTY LABELS not-in-guest)
 set_tests_properties(no_superpowers_citations_test PROPERTIES SKIP_RETURN_CODE 77)
 
+# platform: host-agnostic -- reads tests/ and this build's CTestTestfile.cmake, and runs a trap under sh and bash.
+drydock_add_test(NAME runs_to_end_test
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/runs_to_end_test.sh" "${CMAKE_CURRENT_BINARY_DIR}/CTestTestfile.cmake")
+
 # The same bot's Jansson step, against a file:// codeload tree and a scratch git upstream.
 drydock_add_test(NAME jansson_pin_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/jansson_pin_test.sh")
 set_property(TEST jansson_pin_test APPEND PROPERTY LABELS not-in-guest)
