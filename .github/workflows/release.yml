@@ -665,6 +665,10 @@ jobs:
           echo "$(tr -d '[:space:]' < components/macfuse-debug/sha256)  $tbz" | shasum -a 256 -c
           echo "MACFUSE_DEBUG_TBZ=$tbz" >> "$GITHUB_ENV"
 
+      # platform: macOS 13 and later ship no groff, which manpage_lint_test runs.
+      - name: Install groff, for manpage_lint_test
+        run: command -v groff >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install groff
+
       # platform: builds only the suite's fixtures and helpers, with clang22 as the guest names it; the tools are the installed ones.
       - name: Configure + build arm64 with clang22, handing the suite the installed tools
         run: |
