@@ -13,7 +13,8 @@ else
 fi
 FIX="$(cd "$(dirname "$0")" && pwd)/fixtures/nib"
 T=$(mktemp -d "${TMPDIR:-/tmp}/nibarchive-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
@@ -131,3 +132,5 @@ fi
 
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }
 echo "all passed"
+passed=1
+echo 'PASS: nibarchive-test.sh'

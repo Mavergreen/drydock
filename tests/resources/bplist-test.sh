@@ -15,7 +15,8 @@ fi
 LC_ALL=C; export LC_ALL
 FIX="$(cd "$(dirname "$0")" && pwd)/fixtures"
 T=$(mktemp -d "${TMPDIR:-/tmp}/bplist-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; echo "$1" >> "$T/failed"; }
 size() { wc -c < "$1" | tr -d ' '; }
@@ -290,3 +291,5 @@ fi
 
 [ -s "$T/failed" ] && { echo "$(wc -l < "$T/failed" | tr -d ' ') failed"; exit 1; }
 echo "all passed"
+passed=1
+echo 'PASS: bplist-test.sh'

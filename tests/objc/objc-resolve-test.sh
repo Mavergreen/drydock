@@ -13,7 +13,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 : "${DRYDOCK_OBJC_DEMANGLE_DRIVER:?names the built objc-demangle-driver (CTest sets it)}"
 FX="$HERE/fixtures/resolve"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-resolve-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
 sha() { shasum -a 256 "$1" | cut -c1-64; }
 TAB=$(printf '\t')
@@ -270,3 +271,5 @@ rc=0; "$DRYDOCK_OBJC" analyze --artifact "$A" --root "$T/root" --references "$RE
 ! grep '"code": ' "$T/report" >/dev/null || fail "analyzing resolved evidence: $(grep '"code": ' "$T/report")"
 
 echo "PASS: objc-resolve"
+passed=1
+echo 'PASS: objc-resolve-test.sh'

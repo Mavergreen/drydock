@@ -18,7 +18,8 @@ V=${name#drydock-}; V=${V%-linux-x86_64.tar.gz}
   && ok "named drydock-$V-linux-x86_64.tar.gz" || bad "named $name"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/linux-archive.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 tar -tzf "$L" | sed 's|/$||' | LC_ALL=C sort > "$T/linux.list"
 [ "$(cut -d/ -f1 "$T/linux.list" | sort -u)" = "drydock-$V" ] \
   && ok "one top directory, drydock-$V" || bad "top directories: $(cut -d/ -f1 "$T/linux.list" | sort -u | tr '\n' ' ')"
@@ -100,4 +101,6 @@ if [ -n "$M" ]; then
 fi
 
 echo "linux_archive_test: $pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: linux_archive_test.sh'

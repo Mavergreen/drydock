@@ -11,7 +11,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 . "$ROOT/tests/lib/toolchain.sh"
 FX="$HERE/fixtures"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-binding-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/out" ] || tail -20 "$T/out" >&2; exit 1; }
 
 [ -x "${DRYDOCK_OBJC_READER_DRIVER:-}" ] || fail "binding harness: DRYDOCK_OBJC_READER_DRIVER names no built objc-reader-driver"
@@ -262,3 +263,5 @@ if [ -n "${MAVERGREEN_OBJC_CODEX_ARTIFACT:-}" ]; then
   echo "objc-binding: real Codex 0.165.0 closure: $(awk -F '\t' '$1 == "send" && $7 == "closed"' "$T/out" | wc -l | tr -d ' ') closed, 15 open"
 fi
 echo 'objc-binding: v0 forms, byte-derived selectors, receipts, refusals and receiver closure pass'
+passed=1
+echo 'PASS: objc-binding-test.sh'

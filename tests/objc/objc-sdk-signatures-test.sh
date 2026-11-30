@@ -7,7 +7,8 @@ set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-signatures-args.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
 run() { rc=0; sh "$ROOT/scripts/objc-sdk-inventory.sh" --clang-prefix "$T/none" --sdk "$T/sdk" --header "$T/h.h" "$@" >"$T/out" 2>"$T/err" || rc=$?; }
 usage_error() {
@@ -22,3 +23,5 @@ run --signature-output "$T/a" --function-output "$T/b"
 [ "$rc" = 4 ] && grep -F "missing compiler: $T/none/bin/clang" "$T/err" >/dev/null ||
   fail "well-formed companion arguments are not read as such: exit $rc"
 echo 'objc-sdk-signatures: the wrapper'"'"'s output-option argument checks pass'
+passed=1
+echo 'PASS: objc-sdk-signatures-test.sh'

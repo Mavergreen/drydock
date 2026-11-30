@@ -17,7 +17,8 @@ ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 . "$ROOT/tests/lib/toolchain.sh"
 SRC_DIR="$ROOT/src"
 T=$(mktemp -d /tmp/chained-fixups.XXXXXX)
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 cat > "$T/t.c" <<'CEOF'
 #include <stdio.h>
@@ -139,7 +140,7 @@ fi
 reached_end=0
 trap 'rc=$?; rm -rf "$T"; if [ "$reached_end" -eq 0 ]; then
     echo "chained-fixups: FATAL -- aborted early (a command exited $rc under set -e); the suite did NOT run to completion, and everything after the last line printed above never ran" >&2
-fi' EXIT
+fi; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 
 echo "chained-fixups: input uses LC_DYLD_CHAINED_FIXUPS, converting"
 
@@ -231,3 +232,5 @@ else
 fi
 reached_end=1
 echo "chained-fixups: OK"
+passed=1
+echo 'PASS: chained-fixups.sh'

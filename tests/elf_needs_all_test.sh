@@ -7,7 +7,8 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 S="$HERE/../packaging/elf-needs-all.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/elf-needs-all.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0
 ok() { echo "PASS $1"; }
 bad() { echo "FAIL $1" >&2; fails=$((fails + 1)); }
@@ -48,4 +49,6 @@ printf '\177ELF\nisa=x86-64-baseline\n' >"$T/bin/d"
 PATH="$T/stub:$PATH" sh "$S" "$T/bin" >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 1 ] && ok "an ELF that cannot be measured fails the whole directory" || bad "unmeasurable: rc $rc"
 
-[ "$fails" -eq 0 ]
+[ "$fails" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: elf_needs_all_test.sh'

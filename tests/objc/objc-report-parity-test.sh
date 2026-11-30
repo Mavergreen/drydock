@@ -10,7 +10,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 PAR="$HERE/parity"
 B="$PAR/root/bin"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-report-parity-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 sha() { shasum -a 256 "$1" | cut -c1-64; }
 row() { awk -F'\t' -v n="$1" '$1 == n { print $2 }' "$2"; }
@@ -51,3 +52,5 @@ if sh "$HERE/lib/objc_parity_build.sh" "$T/rebuilt" >"$T/rebuild.out" 2>"$T/rebu
 else
   echo "NOTE: drift check skipped, the fixtures cannot be rebuilt here: $(tail -1 "$T/rebuild.err")"
 fi
+passed=1
+echo 'PASS: objc-report-parity-test.sh'

@@ -23,7 +23,8 @@ ROOT=$REPO
 . "$REPO/build/msc.sh"
 tree=usr/local/mavergreen/drydock
 t=$(mktemp -d "${TMPDIR:-/tmp}/pkg-payload.XXXXXX")
-trap 'rm -rf "$t"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$t"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 
 fat_archs() { "$LIPO" -info "$1" 2>/dev/null | sed -n 's/^Architectures in the fat file: .* are: //p'; }
 fat_layout() {   # fat_layout FILE: each slice's offset and alignment, read from the fat header
@@ -165,3 +166,5 @@ case "$(uname -s) $([ "$(uname -s)" != Darwin ] || sw_vers -productVersion)" in
   *) echo "INFO: no codesign off macOS; the arm64 slices' signatures are checked on macOS 11 and later" ;;
 esac
 echo "PASS: pkg_payload_test (the package installs the two builds merged, $machos Mach-O files with both slices and signed arm64 slices, root-owned with executable tools, the docs, and the updater)"
+passed=1
+echo 'PASS: pkg_payload_test.sh'

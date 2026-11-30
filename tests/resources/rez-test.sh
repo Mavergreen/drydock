@@ -18,7 +18,8 @@ FIX=$ROOT/tests/resources/fixtures/nib
 GOLDEN=$ROOT/tests/resources/golden/values.rez
 REF=$ROOT/reference/objc
 T=$(mktemp -d "${TMPDIR:-/tmp}/rez-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; echo "$1" >> "$T/failed"; }
 dump() { "$R" dump --references "$REF" "$1"; }
@@ -360,3 +361,5 @@ fi
 
 [ -s "$T/failed" ] && { echo "$(wc -l < "$T/failed" | tr -d ' ') failed"; exit 1; }
 echo "all passed"
+passed=1
+echo 'PASS: rez-test.sh'

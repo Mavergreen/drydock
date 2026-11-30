@@ -7,7 +7,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 . "$ROOT/build/msc.sh"
 . "$ROOT/tests/lib/toolchain.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-inventory-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
 NEW_SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch arm64)
 PREFIX=${MAVERGREEN_OBJC_CLANG_PREFIX:-}
@@ -147,3 +148,5 @@ expect_failure 4 --sdk "$SDK" --header "$T/empty.h"
 PREFIX="$T/no compiler"
 expect_failure 4 --sdk "$SDK" --header "$T/empty.h"
 echo 'objc-sdk-inventory: semantic fixtures, failures, path isolation and real SDKs pass'
+passed=1
+echo 'PASS: objc-sdk-inventory-macos-test.sh'

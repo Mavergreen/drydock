@@ -2,6 +2,8 @@
 # platform: host-agnostic -- git grep over the checkout; needs a real git, which stock 10.9 lacks (not-in-guest).
 #   exec_arch_sweep_test owns tests/ for arch(1) launches; this owns the rest, and what no test launches.
 #   The controls' planted rows live in tests/data/arch-launch-probes.txt, which neither scan reads.
+passed=
+trap 'rc=$?; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SELF=tests/rosetta_free_test.sh
 PROBES=tests/data/arch-launch-probes.txt
@@ -82,4 +84,6 @@ n=$(git -C "$ROOT" grep -c -E '^- ' -- INGREDIENTS.md | cut -d: -f2)
 }
 
 [ "$fail" = 0 ] && echo "ok nothing in the repo runs x86_64 code under Rosetta"
-exit "$fail"
+[ "$fail" = 0 ] || exit "$fail"
+passed=1
+echo 'PASS: rosetta_free_test.sh'

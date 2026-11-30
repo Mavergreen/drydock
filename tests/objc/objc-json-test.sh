@@ -3,7 +3,8 @@
 set -u
 : "${DRYDOCK_OBJC_JSON_DRIVER:?names the built objc-json-driver (CTest sets it)}"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-json-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
@@ -96,3 +97,5 @@ refused "a missing file is unreadable" "$T/missing.json" unreadable-input
 
 [ "$fails" -eq 0 ] || { echo "objc-json-test: $fails failed"; exit 1; }
 echo "objc-json-test: all passed"
+passed=1
+echo 'PASS: objc-json-test.sh'

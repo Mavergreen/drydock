@@ -69,7 +69,8 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SRC_DIR="$SCRIPT_DIR/../src"
 T="${TMPDIR:-/tmp}/leaf-tool-crashes.$$"
 mkdir -p "$T"
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 fails=0
 ok()   { echo "PASS $1"; }
@@ -85,7 +86,7 @@ skip() { echo "SKIP $1: $2"; }
 reached_end=0
 trap 'rc=$?; rm -rf "$T"; if [ "$reached_end" -eq 0 ]; then
     echo "leaf-tool-crashes: FATAL -- aborted early (a command exited $rc under set -e); the suite did NOT run to completion, and everything after the last PASS/FAIL/SKIP line above never ran" >&2
-fi' EXIT
+fi; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 
 cat > "$T/mkfixture.c" <<'EOF'
 /* Writes one of two tiny, deliberately malformed-past-load-commands Mach-O
@@ -596,4 +597,6 @@ fi
 
 reached_end=1
 echo "leaf-tool-crashes: $fails failure(s)"
-[ "$fails" -eq 0 ]
+[ "$fails" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: leaf-tool-crashes.sh'

@@ -13,7 +13,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 FX="$HERE/fixtures"
 REF="$ROOT/reference/objc"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-cli-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
 
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
@@ -103,3 +104,5 @@ grep -F -- '[--unit-flags LABEL]' "$ROOT/cli/drydock-objc.c" >/dev/null && grep 
   fail 'header_documents_unit_flags: the usage lacks [--unit-flags LABEL] or drydock-objc(1) lacks objc-source-receipt 2'
 echo 'PASS: header_documents_unit_flags'
 echo 'objc-cli: usage, references_from_symlink, no_shipped_references, analyzer_id_override, default_id, header_documents_own_absent, header_documents_unit_flags and macos_only_honest pass'
+passed=1
+echo 'PASS: cli-test.sh'

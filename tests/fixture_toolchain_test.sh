@@ -3,7 +3,8 @@
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SELF=tests/fixture_toolchain_test.sh
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/fixture-toolchain.XXXXXX") || exit 1
-trap 'rm -rf "$TMP"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$TMP"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0
 fail() { printf "%s\n" "FAIL $*"; fails=$((fails + 1)); }
 
@@ -299,4 +300,6 @@ if [ "$rc" -ge 2 ]; then fail "grep exited $rc reading tests/live_test.c"
 elif [ -z "$c" ]; then echo "ok live_test.c takes no host compiler default"
 else fail "live_test.c: $c"; fi
 
-[ "$fails" = 0 ]
+[ "$fails" = 0 ] || exit 1
+passed=1
+echo 'PASS: fixture_toolchain_test.sh'

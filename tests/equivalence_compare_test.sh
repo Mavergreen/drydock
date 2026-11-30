@@ -5,7 +5,8 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/eqcmp.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0
 mk() {  # DIR IDENTITY: an output directory of 25 outputs, the fewest compare accepts, made by IDENTITY
   mkdir -p "$T/$1" && for f in $(seq 1 25); do echo "$f" > "$T/$1/o$f"; done && echo "$2" > "$T/$1/drydock.sha256"
@@ -19,4 +20,6 @@ sh "$HERE/equivalence.sh" compare "$T/x86" "$T/again" > "$T/same.out" 2>&1 \
   || { grep -q 'were made by the same drydock-macho-rewrite binary, running the same arch' "$T/same.out" \
     && echo "PASS one file running one arch is refused, saying why" \
     || { echo "FAIL the refusal does not say why: $(cat "$T/same.out")"; fails=$((fails + 1)); }; }
-[ "$fails" = 0 ]
+[ "$fails" = 0 ] || exit 1
+passed=1
+echo 'PASS: equivalence_compare_test.sh'

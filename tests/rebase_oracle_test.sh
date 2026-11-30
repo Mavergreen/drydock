@@ -25,7 +25,8 @@ done
 [ -f /usr/lib/libSystem.B.dylib ] || { echo "SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own"; exit 77; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/rebase-oracle.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 # dyldinfo's rows are "SEGMENT SECTION ADDRESS TYPE"; the type may be two
 # words, and the section may be blank, so the address is found by its 0x.
@@ -82,3 +83,5 @@ fi
 
 [ "$fail" -eq 0 ] || { echo "rebase_oracle_test: $fail failure(s)"; exit 1; }
 echo "rebase_oracle_test: all passed"
+passed=1
+echo 'PASS: rebase_oracle_test.sh'

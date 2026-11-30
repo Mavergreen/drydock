@@ -9,7 +9,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 git --version >/dev/null 2>&1 || { echo "SKIP jansson_pin_test: no git that runs"; exit 77; }
 [ -f "$ROOT/scripts/pin-jansson.sh" ] || { echo "FAIL: scripts/pin-jansson.sh does not exist"; exit 1; }
 fail() { echo "FAIL: $1"; exit 1; }
-t="$(mktemp -d "${TMPDIR:-/tmp}/drydock-jansson-pin.XXXXXX")"; trap 'rm -rf "$t"' EXIT INT TERM
+passed=
+t="$(mktemp -d "${TMPDIR:-/tmp}/drydock-jansson-pin.XXXXXX")"; trap 'rc=$?; rm -rf "$t"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 PIN=components/jansson
 up="$t/up/akheron/jansson.git"
 cl="$t/cl/akheron/jansson/tar.gz"
@@ -54,3 +55,5 @@ if sh "$P" values >/dev/null 2>&1; then fail "values must refuse a tarball whose
 rm -rf "$up"
 if sh "$P" values >/dev/null 2>&1; then fail "values must fail closed when the commit cannot be fetched"; fi
 echo "PASS: jansson_pin_test"
+passed=1
+echo 'PASS: jansson_pin_test.sh'

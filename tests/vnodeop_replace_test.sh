@@ -14,7 +14,8 @@ done
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/vnodeop_replace_test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 fail=0
 ok()  { echo "PASS $1"; }
@@ -121,3 +122,5 @@ refused 2 && said "line 1" && said "vnodeop replace: NEW is empty" \
 
 [ "$fail" -eq 0 ] || { echo "vnodeop_replace_test: $fail failure(s)"; exit 1; }
 echo "vnodeop_replace_test: all passed"
+passed=1
+echo 'PASS: vnodeop_replace_test.sh'

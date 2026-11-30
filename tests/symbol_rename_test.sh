@@ -19,7 +19,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 FIXTURE_FLAGS="-arch x86_64 -mmacosx-version-min=10.9"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/symbol_rename_test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 fail=0
 ok()  { echo "PASS $1"; }
@@ -294,4 +295,6 @@ printf 'drydock!' >>"$T/tail.o"
 run "$T/tail.o" "$T/x.o" 'symbol rename _foo _impl_foo'
 refused "string table not last" "symbol rename _foo _impl_foo: the string table is not the last thing in the file"
 
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: symbol_rename_test.sh'

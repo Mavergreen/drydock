@@ -15,7 +15,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/instantiate-test.XXXXXX") || exit 1
 ( . "$ROOT/tests/lib/toolchain.sh" ) > "$T/toolchain" 2>&1 \
   || { echo "SKIP: resources_instantiate: no clang22: $(tail -1 "$T/toolchain")"; rm -rf "$T"; exit 77; }
 . "$ROOT/tests/lib/toolchain.sh"
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; echo "$1" >> "$T/failed"; }
 TAB=$(printf '\t')
@@ -111,3 +112,5 @@ done
 
 [ -s "$T/failed" ] && { echo "$(wc -l < "$T/failed" | tr -d ' ') failed"; exit 1; }
 echo "all passed"
+passed=1
+echo 'PASS: instantiate-test.sh'

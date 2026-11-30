@@ -5,6 +5,8 @@
 #          output still hash as they did when nib-fixtures.yml compiled them; a row whose output_sha256
 #          is "refused" records an ibtool refusal, and its output must not exist
 set -u
+passed=
+trap 'rc=$?; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 FIX="$(cd "$(dirname "$0")" && pwd)/fixtures"
 MAN="$FIX/MANIFEST.tsv"
 status=0
@@ -41,4 +43,6 @@ done < "$MAN"
 [ "$rows" -gt 0 ] || { echo "FAIL: $MAN has no rows"; status=1; }
 
 [ "$status" -ne 0 ] || echo "PASS: $rows MANIFEST.tsv rows match their XIBs and outputs"
-exit "$status"
+[ "$status" -eq 0 ] || exit "$status"
+passed=1
+echo 'PASS: fixtures-current-test.sh'

@@ -67,7 +67,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 FIXTURE_FLAGS="-arch x86_64 -mmacosx-version-min=10.9"
 T="${TMPDIR:-/tmp}/cli_test.$$"
 mkdir -p "$T"
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 fails=0
 ok()   { echo "PASS $1"; }
@@ -152,7 +153,7 @@ mts() {
 reached_end=0
 trap 'rc=$?; if [ "$reached_end" -eq 0 ]; then
     echo "cli_test: FATAL -- aborted early (a command exited $rc under set -e); the suite did NOT run to completion, and everything after the last PASS/FAIL/SKIP line above never ran" >&2
-fi' EXIT
+fi; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 
 # --- fixtures --------------------------------------------------------------
 cat > "$T/a.c" <<'EOF'
@@ -5675,4 +5676,6 @@ printf '%s\n' "rpath append /opt/after-the-raise" | "$DRYDOCK_MACHO_REWRITE" \
 
 reached_end=1
 echo "cli_test: $fails failure(s)"
-[ "$fails" -eq 0 ]
+[ "$fails" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: cli_test.sh'

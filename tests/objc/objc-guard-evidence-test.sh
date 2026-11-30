@@ -13,7 +13,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 FX="$HERE/fixtures"
 REF="$ROOT/reference/objc"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-guard-evidence-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
 sha() { shasum -a 256 "$1" | cut -c1-64; }
 
@@ -320,3 +321,5 @@ analyze "$R2B" "$T/ev-r2-unused"
 grep -F '"unused_type_evidence": ["r2-unused"]' "$T/report" >/dev/null || fail 'r2_unused: r2-unused not reported unused'
 
 echo "PASS: objc-guard-evidence"
+passed=1
+echo 'PASS: objc-guard-evidence-test.sh'

@@ -31,7 +31,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/raise-runs.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 fail=0
 ok()  { echo "PASS $1"; }
@@ -194,3 +195,5 @@ fi
 
 [ "$fail" -eq 0 ] || { echo "raise_runs_test: $fail failure(s)"; exit 1; }
 echo "raise_runs_test: all passed"
+passed=1
+echo 'PASS: raise_runs_test.sh'

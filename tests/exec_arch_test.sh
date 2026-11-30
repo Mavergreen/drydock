@@ -4,7 +4,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 unset DRYDOCK_REQUIRE_EXEC DRYDOCK_HOST_ARM64
 HELPER="$ROOT/tests/lib/exec-arch.sh"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/exec-arch.XXXXXX") || exit 1
-trap 'rm -rf "$TMP"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$TMP"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0
 
 check() { # NAME EXPECTED ACTUAL
@@ -74,3 +75,5 @@ fi
 
 [ "$fails" = 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all passed"
+passed=1
+echo 'PASS: exec_arch_test.sh'

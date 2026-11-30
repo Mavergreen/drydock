@@ -12,7 +12,8 @@ fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -15 "$T/err" >&2; exit 1
 # spec: build/msc.sh -- SHIPYARD_SCRIPTS, where shipyard's fetchers are (CTest passes it; a standalone run finds it).
 . "$ROOT/build/msc.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-reference-rebuild-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 [ -n "${DRYDOCK_OBJC:-}" ] && [ -x "$DRYDOCK_OBJC" ] || fail 'DRYDOCK_OBJC (CTest passes it) names no built drydock-objc'
 . "$HERE/lib/objc_staged_scripts.sh"
 REFSET="$(stage_objc_scripts "$T/staged")/objc-reference-set.sh"
@@ -38,3 +39,5 @@ echo "objc-reference-rebuild: reference/objc rebuilds byte-identical from $RECIP
 exclusion_check "$(dirname "$REFSET")" "$RECIPE" "$PREFIX" "$T/ec" >"$T/flagged" 2>"$T/err" ||
   fail "exclusion reasons that do not state their header's first error in its unit: $(head -20 "$T/flagged")"
 echo "objc-reference-rebuild: $(wc -l <"$T/ec/all" | tr -d ' ') parse-failure exclusion reasons end with their first error in their unit"
+passed=1
+echo 'PASS: objc-reference-rebuild-test.sh'

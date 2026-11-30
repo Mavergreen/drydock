@@ -41,7 +41,8 @@ COMPAT_DIR="$ROOT_DIR/compat"
 FIXTURE_FLAGS="-arch x86_64 -mmacosx-version-min=10.9"
 T="${TMPDIR:-/tmp}/change_dylib_test.$$"
 mkdir -p "$T"
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 # Take the binaries CMake already built when a build dir is passed -- matching
 # chained-fixups.sh/characterize.sh/cli_test.sh/leaf-tool-crashes.sh, which
@@ -152,7 +153,7 @@ wrapper_why() {
 reached_end=0
 trap 'rc=$?; rm -rf "$T"; if [ "$reached_end" -eq 0 ]; then
     echo "change_dylib_test: FATAL -- aborted early (a command exited $rc under set -e); the suite did NOT run to completion, and everything after the last PASS/FAIL/SKIP line above never ran" >&2
-fi' EXIT
+fi; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 
 # A handful of cases below capture a helper's OUTPUT (a rewritten binary's
 # stdout, or ordinal_of's printed ordinal) with `2>&1` merged in, then compare
@@ -1984,5 +1985,7 @@ lp_skips=$(grep -c "not a 64-bit Mach-O; leaving this slice unchanged" "$T/lp_a.
 
 reached_end=1
 echo
-[ "$fails" -eq 0 ] && { echo "change_dylib_test: all cases pass"; exit 0; }
-echo "change_dylib_test: $fails FAILED"; exit 1
+[ "$fails" -eq 0 ] || { echo "change_dylib_test: $fails FAILED"; exit 1; }
+echo "change_dylib_test: all cases pass"
+passed=1
+echo 'PASS: change_dylib_test.sh'

@@ -13,10 +13,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 FX="$HERE/fixtures"
 REF="$ROOT/reference/objc"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-classification-test.XXXXXX")
-# platform: sh (bash 3.2) exits 0 through an EXIT trap after an expansion error under set -u, so only a run that
-#           reaches the last line passes.
 passed=
-trap 'rm -rf "$T"; [ -n "$passed" ] || exit 1' EXIT
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
 
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
@@ -1096,5 +1094,6 @@ printf '%s\n' "$by_name" | grep -Fx 'classify.c:floor_subclass_with' >/dev/null 
 [ "$(fns 'objc_floor_class[(]a, q->below_owner[[]b[]], &oq[)] != OBJC_FLOOR_ONE')" = 'classify.c:cluster_witness ' ] &&
   [ "$(fns '!objc_rt_method[(]a, oq[.]one, "-", s->selector[)]')" = 'classify.c:cluster_witness ' ] ||
   fail 'probe sweep: cluster_witness no longer requires its owner'"'"'s ONE and a method row in the closure'
-passed=1
 echo 'objc-classification: availability, ownership, guards, R1, R2, R3 and downcast fixtures pass'
+passed=1
+echo 'PASS: objc-classification-test.sh'

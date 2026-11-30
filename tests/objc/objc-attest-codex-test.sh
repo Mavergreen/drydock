@@ -35,7 +35,8 @@ RECEIPT=$PREFIX/share/recaulk/objc-source.receipt
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64) || skip 'no pinned 10.9 SDK'
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-attest-codex.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 REF=$ROOT/reference/objc
 
 EV=$SAVED
@@ -74,3 +75,5 @@ fi
 echo "objc-attest-codex: attested run exits $rc; its other findings, not judged here:"
 cat "$T/attested.json.err"
 echo "objc-attest-codex: codex's edwards25519 table at 0x10da61141 is attested, and refused without the inputs"
+passed=1
+echo 'PASS: objc-attest-codex-test.sh'

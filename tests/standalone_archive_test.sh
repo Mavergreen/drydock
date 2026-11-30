@@ -36,7 +36,8 @@ case "$b" in
 esac
 top=drydock-$v
 t=$(mktemp -d "${TMPDIR:-/tmp}/standalone-archive.XXXXXX")
-trap 'rm -rf "$t"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$t"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 
 tar -tzf "$archive" > "$t/list" || fail "tar cannot list $b"
 while IFS= read -r e; do
@@ -102,6 +103,7 @@ done < "$t/files"
 if [ "$(hardware_arch)" = none ]; then
   echo "INFO: this host executes no Mach-O, so none of $top/'s tools ran from it"
   echo "PASS: standalone_archive_test ($b is the package's tree without its manifest, $machos Mach-O files with both slices and no outside loads; not run here)"
+  passed=1
   exit 0
 fi
 
@@ -160,3 +162,5 @@ grep -q DRYDOCK_MACHO_REWRITE_COMPAT_DIR "$t/out" \
   || fail "insert_dylib through a symlink, given DRYDOCK_MACHO_REWRITE_COMPAT_DIR, failed: $(head -3 "$t/out")"
 
 echo "PASS: standalone_archive_test ($b is the package's tree without its manifest, $machos Mach-O files with both slices and no outside loads, and runs from anywhere)"
+passed=1
+echo 'PASS: standalone_archive_test.sh'

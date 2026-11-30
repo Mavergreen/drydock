@@ -10,7 +10,8 @@ BIN=${1?usage: tool_dir_test.sh BIN BUILD_BIN TOOLDIR CTESTFILE HANDED}
 BUILD_BIN=${2?} TOOLDIR=${3?} CTESTFILE=${4?} HANDED=${5?}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/tool-dir-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail=0
 ok() { echo "PASS $1"; }
 bad() { echo "FAIL $1"; fail=$((fail + 1)); }
@@ -82,4 +83,6 @@ else
 fi
 
 echo "tool_dir_test: $fail failed"
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: tool_dir_test.sh'

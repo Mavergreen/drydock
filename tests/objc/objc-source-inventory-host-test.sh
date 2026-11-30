@@ -13,7 +13,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 : "${DRYDOCK_OBJC:?names the built drydock-objc (CTest sets it)}"
 FX="$HERE/fixtures"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-source-inventory-host-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; [ ! -f "$T/err" ] || tail -15 "$T/err"; fails=$((fails + 1)); }
@@ -198,3 +199,5 @@ big=$(awk 'BEGIN { for (i = 0; i < 80000; i++) printf "arc-unit.m\\t-w\\n" }')
 uf_refused 'over 1 MiB' 'unit flags: unit.flags is over 1 MiB or unreadable' "$big"
 
 [ "$fails" = 0 ] && echo 'objc-source-inventory-host-test: all passed' || { echo "objc-source-inventory-host-test: $fails failed"; exit 1; }
+passed=1
+echo 'PASS: objc-source-inventory-host-test.sh'

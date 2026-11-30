@@ -30,7 +30,8 @@ case $("$LIPO" -info "$SRC" 2>/dev/null) in
 esac
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/mantle-raise.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 before=$(cksum <"$SRC")
 cp "$SRC" "$T/m0" || exit 1
@@ -80,4 +81,6 @@ printf '%s\n' "$info3" | grep -A1 'LC_LOAD_DYLIB' | grep -q 'path=/usr/lib/libz.
 [ "$(cksum <"$SRC")" = "$before" ] \
     && ok "the original is untouched" || bad "original" "changed"
 
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: mantle_raise_test.sh'

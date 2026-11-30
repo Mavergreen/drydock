@@ -14,7 +14,8 @@ CMAKE=${1:?usage: installed_layout_test.sh CMAKE BUILDDIR}
 B=${2:?usage: installed_layout_test.sh CMAKE BUILDDIR}
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d "${TMPDIR:-/tmp}/installed-layout.XXXXXX")
-trap 'rm -rf "$t"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$t"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 
 "$CMAKE" --install "$B" --prefix "$t/tree" >/dev/null
 for page in drydock-macho-rewrite drydock-objc drydock-resources; do
@@ -55,3 +56,5 @@ if grep -E 'cannot find|not next to me' "$t/err"; then
   echo "FAIL: a wrapper run through the farm did not find what sits beside it"; exit 1
 fi
 echo "PASS: installed_layout_test ($(ls "$t/farm" | wc -l | tr -d ' ') names in the farm)"
+passed=1
+echo 'PASS: installed_layout_test.sh'

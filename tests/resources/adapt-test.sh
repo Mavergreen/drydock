@@ -8,7 +8,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 FIX=$ROOT/tests/resources/fixtures
 RES=$ROOT/reference/resources
 T=$(mktemp -d "${TMPDIR:-/tmp}/adapt-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; echo "$1" >> "$T/failed"; }
 dump() { "$R" dump --references "$ROOT/reference/objc" "$1"; }
@@ -193,3 +194,5 @@ build keyed "$T/apple.out" --resource-references "$RES"
 
 [ -s "$T/failed" ] && { echo "$(wc -l < "$T/failed" | tr -d ' ') failed"; exit 1; }
 echo "all passed"
+passed=1
+echo 'PASS: adapt-test.sh'

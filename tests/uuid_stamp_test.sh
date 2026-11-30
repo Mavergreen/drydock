@@ -23,9 +23,10 @@ fails=0
 ok()   { echo "PASS $1"; }
 bad()  { echo "FAIL $1: $2"; fails=$((fails + 1)); }
 reached_end=0
+passed=
 trap 'rc=$?; rm -rf "$T"; if [ "$reached_end" -eq 0 ]; then
     echo "uuid_stamp_test: FATAL -- aborted early (exit $rc); everything after the last PASS/FAIL line never ran" >&2
-fi' EXIT
+fi; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 
 VF="$ROOT/VERSION"; [ -f "$VF" ] || VF="$ROOT/UPSTREAM_VERSION"
 VER=$(sed -n '1s/^\([0-9]*\)\.\([0-9]*\).*/\1.\2/p' "$VF")
@@ -153,4 +154,6 @@ run "$T/fat" "$T/fat.x" "arch x86_64" "uuid set stamped"
 
 reached_end=1
 echo "uuid_stamp_test: $fails failure(s)"
-[ "$fails" -eq 0 ]
+[ "$fails" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: uuid_stamp_test.sh'

@@ -8,7 +8,8 @@ command -v plutil > /dev/null || { echo "SKIP: no plutil"; exit 77; }
 LC_ALL=C; export LC_ALL
 FIX="$(cd "$(dirname "$0")" && pwd)/fixtures"
 T=$(mktemp -d "${TMPDIR:-/tmp}/bplist-plutil-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; echo "$1" >> "$T/failed"; }
 
@@ -54,3 +55,5 @@ done < "$T/keys"
 
 [ -s "$T/failed" ] && { echo "$(wc -l < "$T/failed" | tr -d ' ') failed"; exit 1; }
 echo "all passed"
+passed=1
+echo 'PASS: bplist-plutil-test.sh'

@@ -15,7 +15,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 EXC=$ROOT/tests/resources/macfuse-pane.exceptions
 [ -f "$NIB" ] || { echo "SKIP: resources_macfuse_pane: no macFUSE pane nib at $NIB"; exit 77; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/macfuse-pane-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; echo "$1" >> "$T/failed"; }
 refs() { echo --references "$ROOT/reference/objc" --resource-references "$ROOT/reference/resources"; }
@@ -78,7 +79,7 @@ host="$(uname -s) $(uname -r)"
 case $host in "Darwin 13."*) on_floor=1 ;; *) on_floor=0 ;; esac
 if [ "$on_floor" = 0 ]; then
   [ -s "$T/failed" ] && { echo "$(wc -l < "$T/failed" | tr -d ' ') failed"; exit 1; }
-  echo "all passed (AppKit's half needs 10.9, and this is $host)"; exit 0
+  echo "all passed (AppKit's half needs 10.9, and this is $host)"; passed=1; exit 0
 fi
 
 skip_floor() {
@@ -127,3 +128,5 @@ dropped=$(( $(wc -l < "$T/accepted.rez") - $(wc -l < "$T/unread.rez") ))
 
 [ -s "$T/failed" ] && { echo "$(wc -l < "$T/failed" | tr -d ' ') failed"; exit 1; }
 echo "all passed"
+passed=1
+echo 'PASS: macfuse-pane-test.sh'

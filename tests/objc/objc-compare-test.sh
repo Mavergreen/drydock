@@ -16,7 +16,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 FX="$HERE/fixtures"
 COMPARE="$HERE/baseline/compare.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-compare-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/log" ] || tail -20 "$T/log" >&2; exit 1; }
 
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
@@ -212,3 +213,5 @@ grep -q "^compare: jt0: exit 0, identical apart from analyzer and reference iden
 refuses 'undecoded bytes that fell' fewer-passed-arguments
 refuses 'undecoded bytes that fell' identical
 echo "PASS: objc-compare-test"
+passed=1
+echo 'PASS: objc-compare-test.sh'

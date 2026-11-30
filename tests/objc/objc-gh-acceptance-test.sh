@@ -12,7 +12,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 V=2.105.0-mavericks.5
 GH_REPORT=89f37bba8fe97f6516810c8c1408c4df23bdf146840a390ac664ec5f4f968447
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-gh-acceptance-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 GH="$T/root/usr/local/mavergreen/gh"
@@ -36,3 +37,5 @@ got=$(shasum -a 256 "$T/r.json" | cut -c1-64)
 [ "$got" = "$GH_REPORT" ] ||
   fail "gh $V's report has sha256 $got here, and the test says $GH_REPORT: a report must be byte-identical on every host; change GH_REPORT only in a commit that says what changed in the report"
 echo "PASS: gh $V: strict, zero sends, report $got"
+passed=1
+echo 'PASS: objc-gh-acceptance-test.sh'

@@ -7,7 +7,8 @@
 set -eu
 : "${DRYDOCK_OBJC_LINES_DRIVER:?names the built objc-lines-driver (CTest sets it)}"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-line-order-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # Rows: address A(i) = 0x1000 + 0x10 * (i % 3) with line 1 + (i * 37) % 120, in an LCG's order; want: each address's
@@ -33,3 +34,5 @@ for a in 4096 4112 4128; do
     fail "0x$x: its last row is its first, least or greatest line, so this would not tell emission order from those"
 done
 echo "PASS: line-order: of rows at one address, the last emitted governs it"
+passed=1
+echo 'PASS: objc-line-order-test.sh'

@@ -3,7 +3,8 @@
 set -u
 : "${DRYDOCK_OBJC_JANSSON_DRIVER:?names the built objc-jansson-driver (CTest sets it)}"
 T=$(mktemp -d "${TMPDIR:-/tmp}/jansson-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0
 parse() { "$DRYDOCK_OBJC_JANSSON_DRIVER" < "$T/in"; }
 expect() {  # expect NAME PREFIX [SUBSTRING]
@@ -28,3 +29,5 @@ printf '%s' '[]' > "$T/in"; expect "a top-level array is the caller's to refuse"
 
 [ "$fails" -eq 0 ] || { echo "jansson-test: $fails failed"; exit 1; }
 echo "jansson-test: all passed"
+passed=1
+echo 'PASS: jansson-test.sh'

@@ -44,7 +44,8 @@ want=$(awk -F'\t' '$1 == "build" { print $2; exit }' "$TABLE" 2>/dev/null)
     { echo "SKIP: the table pins Mac OS X build $want's files; this is ${build:-not Mac OS X}"; exit 77; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/raise-corpus.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 fail=0
 bad() { echo "FAIL $1: $2"; fail=$((fail + 1)); }
@@ -104,6 +105,7 @@ if [ "$MODE" = update ]; then
     { echo "# written by: sh tests/raise_corpus_test.sh <bindir> update -- say in the commit why a row changed"
       printf 'build\t%s\n' "$build"
       table "$T/rows"; } >"$TABLE" && echo "raise_corpus_test: wrote $TABLE"
+    passed=1
     exit 0
 fi
 
@@ -154,3 +156,5 @@ fi
 
 [ "$fail" -eq 0 ] || { echo "raise_corpus_test: $fail failure(s)"; exit 1; }
 echo "raise_corpus_test: all passed"
+passed=1
+echo 'PASS: raise_corpus_test.sh'

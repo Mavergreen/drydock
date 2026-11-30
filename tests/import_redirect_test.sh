@@ -30,9 +30,10 @@ fails=0
 ok()   { echo "PASS $1"; }
 bad()  { echo "FAIL $1: $2"; fails=$((fails + 1)); }
 reached_end=0
+passed=
 trap 'rc=$?; rm -rf "$T"; if [ "$reached_end" -eq 0 ]; then
     echo "import_redirect_test: FATAL -- aborted early (exit $rc); everything after the last PASS/FAIL line never ran" >&2
-fi' EXIT
+fi; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 
 "$HOST_CC" -O2 -o "$T/mkbindstream" "$HERE/mkbindstream.c"
 MKB="$T/mkbindstream"
@@ -339,4 +340,6 @@ rc=0; "$DMR" exports "$HERE/not-a-macho.txt" >/dev/null 2>&1 || rc=$?
 
 reached_end=1
 echo "import_redirect_test: $fails failure(s)"
-[ "$fails" -eq 0 ]
+[ "$fails" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: import_redirect_test.sh'

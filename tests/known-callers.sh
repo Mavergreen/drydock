@@ -69,7 +69,8 @@ done
 [ -r "$FIXTURE" ] || { echo "known-callers: $FIXTURE missing" >&2; exit 1; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/macho-known-callers.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 pass=0; fail=0
 ok()  { echo "PASS $1"; pass=$((pass + 1)); }
@@ -285,4 +286,5 @@ spacegot=$(ls -a "$T/dir with space" | LC_ALL=C sort)
 
 echo "known-callers: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
-exit 0
+passed=1
+echo 'PASS: known-callers.sh'

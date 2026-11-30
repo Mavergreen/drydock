@@ -5,6 +5,8 @@
 #
 #   sh tests/manpage_lint_test.sh [MANDIR]
 set -eu
+passed=
+trap 'rc=$?; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 command -v groff >/dev/null 2>&1 || { echo "SKIP manpage_lint: no groff"; exit 77; }
 here=$(cd "$(dirname "$0")" && pwd)
 dir=${1:-$here/../man}
@@ -17,3 +19,5 @@ for page in drydock-macho-rewrite drydock-objc drydock-resources; do
   n=$((n+1))
 done
 echo "ok: $n pages lint clean"
+passed=1
+echo 'PASS: manpage_lint_test.sh'

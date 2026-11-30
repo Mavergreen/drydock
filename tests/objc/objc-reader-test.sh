@@ -10,7 +10,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 . "$ROOT/tests/lib/toolchain.sh"
 FX="$HERE/fixtures"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-reader-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/out" ] || tail -20 "$T/out" >&2; exit 1; }
 
 [ -x "${DRYDOCK_OBJC_READER_DRIVER:-}" ] || fail "reader harness: DRYDOCK_OBJC_READER_DRIVER names no built objc-reader-driver"
@@ -762,3 +763,5 @@ lib=$("$DRYDOCK_OBJC_READER_DRIVER" --bound-lib "$T/weak-bind" "$(wslot lib_slot
 lib=$("$DRYDOCK_OBJC_READER_DRIVER" --bound-lib "$T/weak-bind" "$(wslot own_slot)")
 [ "$lib" = '(this image)' ] || fail "a slot only the weak-bind stream binds is bound to $lib, not (this image)"
 echo 'objc-reader: conventional, objc2, plain, fat and cannot-measure fixtures pass'
+passed=1
+echo 'PASS: objc-reader-test.sh'

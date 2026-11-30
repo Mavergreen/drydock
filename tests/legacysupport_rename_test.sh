@@ -35,7 +35,8 @@ fi
 echo "INFO: legacysupport_rename_test: using $LIB"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/legacysupport_rename_test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 fail=0
 ok()  { echo "PASS $1"; }
@@ -133,4 +134,6 @@ else
     bad "index" "differs from ranlib's: $(diff "$T/idx_ours" "$T/idx_ranlib" | head -5 | tr '\n' ' ')"
 fi
 
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: legacysupport_rename_test.sh'

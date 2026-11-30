@@ -30,12 +30,13 @@ for x in "$DMR" "$MK" "$BIN/makefat"; do
     [ -x "$x" ] || { echo "codesign_order_test: $x not found or not executable" >&2; exit 1; }
 done
 . "$ROOT/tests/lib/codesign-allocate.sh"
-CA=$(codesign_allocate_path) || { echo "N/A resign 10.9 against the oracle: no codesign_allocate on this host"; exit 0; }
+CA=$(codesign_allocate_path) || { echo "N/A resign 10.9 against the oracle: no codesign_allocate on this host"; passed=1; exit 0; }
 "$STRINGS" "$CA" | grep -qx 'cctools-862' ||
     { echo "SKIP: $CA is not cctools-862's, whose verdicts this test pins"; exit 77; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/codesign-order.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 fail=0 files=0 refused=0 corrupt=0 fat=0
 
@@ -194,4 +195,6 @@ if [ "$files" -lt 100 ] || [ "$refused" -eq 0 ] || [ "$corrupt" -eq 0 ] || [ "$f
     fail=$((fail + 1))
 fi
 echo "codesign_order_test: $files files ($refused refused by the tool, $corrupt written corrupt, $fat fat), $fail failure(s)"
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: codesign_order_test.sh'

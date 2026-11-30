@@ -38,7 +38,8 @@ for f in $CORPUS; do
 done
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/x86len-oracle.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 fail=0
 for f in $CORPUS; do
@@ -125,3 +126,5 @@ skips "llvm-otool" "$T/llvm" "is not cctools' otool"
 
 [ "$fail" -eq 0 ] || { echo "x86len_oracle_test: $fail failure(s)"; exit 1; }
 echo "x86len_oracle_test: all passed"
+passed=1
+echo 'PASS: x86len_oracle_test.sh'

@@ -9,7 +9,8 @@ ARCH=${4:?}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 [ "$(uname -s)" = Darwin ] || { echo "SKIP: not macOS"; exit 77; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/check-runs-gate.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok $1"; else echo "FAIL $1: expected '$2', got '$3'"; fails=$((fails + 1)); fi; }
 
@@ -41,3 +42,5 @@ check "allowed: the result is true" 1 "$(cat "$T/allowed/result" 2>/dev/null)"
 
 [ "$fails" = 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all passed"
+passed=1
+echo 'PASS: check_runs_gate_test.sh'

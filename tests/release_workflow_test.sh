@@ -4,6 +4,8 @@
 #          the signing-key scan reads every artifact that holds release files, the signed macOS
 #          dist included, so a release run that fails after signing still has its files scanned
 set -u
+passed=
+trap 'rc=$?; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=${1:-$HERE/../.github/workflows/release.yml}
 pass=0 fail=0
@@ -389,4 +391,6 @@ has "pins-bot's push job applies the Jansson digest" "$pb" 'sh scripts/pin-janss
 has "pins-bot's push job commits components/jansson/version" "$pb" 'components/objc-receipt-clang/linux-sha256 components/jansson/version'
 
 echo "release_workflow_test: $pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: release_workflow_test.sh'

@@ -17,7 +17,8 @@ BIN="${1:?usage: characterize.sh <bindir> [check]}"
 MODE="${2:-print}"
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d /tmp/macho-characterize.XXXXXX)
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 # `set -e` means any bare command above that exits nonzero kills the whole
 # script immediately, before the digest is ever computed or compared --
@@ -27,7 +28,7 @@ trap 'rm -rf "$T"' EXIT INT TERM
 reached_end=0
 trap 'rc=$?; rm -rf "$T"; if [ "$reached_end" -eq 0 ]; then
     echo "characterize: FATAL -- aborted early (a command exited $rc under set -e); the suite did NOT run to completion, and the digest was never computed or compared" >&2
-fi' EXIT
+fi; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 
 cp "$HERE/fixture.macho" "$T/in"
 "$BIN/patch_macho"     "$T/in" "$T/out" >/dev/null
@@ -59,3 +60,5 @@ if [ "$MODE" = check ]; then
 else
     echo "$DIGEST"
 fi
+passed=1
+echo 'PASS: characterize.sh'

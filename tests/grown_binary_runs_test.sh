@@ -36,7 +36,8 @@ skip() { echo "SKIP $1: $2"; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/grown-binary-runs.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 cat >"$T/prog.c" <<'EOF'
 #include <stdio.h>
@@ -335,3 +336,5 @@ done
 
 [ "$fail" -eq 0 ] || { echo "grown_binary_runs_test: $fail failure(s)"; exit 1; }
 echo "grown_binary_runs_test: all passed"
+passed=1
+echo 'PASS: grown_binary_runs_test.sh'

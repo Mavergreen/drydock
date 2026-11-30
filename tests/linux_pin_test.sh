@@ -9,7 +9,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 git --version >/dev/null 2>&1 || { echo "SKIP linux_pin_test: no git that runs"; exit 77; }
 [ -f "$ROOT/scripts/pin-linux-clang.sh" ] || { echo "FAIL: scripts/pin-linux-clang.sh does not exist"; exit 1; }
 fail() { echo "FAIL: $1"; exit 1; }
-t="$(mktemp -d "${TMPDIR:-/tmp}/drydock-linux-pin.XXXXXX")"; trap 'rm -rf "$t"' EXIT INT TERM
+passed=
+t="$(mktemp -d "${TMPDIR:-/tmp}/drydock-linux-pin.XXXXXX")"; trap 'rc=$?; rm -rf "$t"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 V=22.1.8-mavericks.99
 PIN=components/objc-receipt-clang
 rel="$t/rel/Mavergreen/clang-22/releases/download/$V"
@@ -43,3 +44,5 @@ if sh "$P" values >/dev/null 2>&1; then fail "values must refuse a digest the re
 printf '%064d  %s\n' 1 "clang22-$V-macos.pkg" > "$rel/SHA256SUMS"
 if sh "$P" values >/dev/null 2>&1; then fail "values must refuse a release whose SHA256SUMS does not list $asset"; fi
 echo "PASS: linux_pin_test"
+passed=1
+echo 'PASS: linux_pin_test.sh'

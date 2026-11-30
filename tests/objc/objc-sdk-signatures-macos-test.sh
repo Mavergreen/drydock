@@ -11,7 +11,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 # spec: build/msc.sh -- SHIPYARD_SCRIPTS, where shipyard's fetchers are (CTest passes it; a standalone run finds it).
 . "$ROOT/build/msc.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-signatures-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
 NEW_SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch arm64)
 PREFIX=${MAVERGREEN_OBJC_CLANG_PREFIX:-}
@@ -178,3 +179,5 @@ sig property-get NSWorkspace + sharedWorkspace class NSWorkspace
 sig property-get NSPasteboard - pasteboardItems class NSArray
 sig method NSObject + new instancetype -
 echo 'objc-sdk-signatures: typed/instancetype/id/alias results, parameter GPRs, C prototypes, atomic output and real SDKs pass'
+passed=1
+echo 'PASS: objc-sdk-signatures-macos-test.sh'

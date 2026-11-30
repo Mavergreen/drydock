@@ -37,7 +37,8 @@ skip() { echo "SKIP $1: $2"; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/bake-shim-test.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 sha() { shasum -a 256 < "$1" | cut -d' ' -f1; }
 # has_import FILE SYMBOL -- does FILE bind SYMBOL to the library $HI_LIB names?
 # The path reaches awk through the environment, which does not escape-process it.
@@ -298,4 +299,6 @@ else
 fi
 
 echo "bake_mavericks_shim_test: $fail failure(s)"
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: bake_mavericks_shim_test.sh'

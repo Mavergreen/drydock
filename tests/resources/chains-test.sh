@@ -16,7 +16,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 FIX=$ROOT/tests/resources/fixtures
 REF=$ROOT/reference/objc
 T=$(mktemp -d "${TMPDIR:-/tmp}/chains-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
@@ -136,3 +137,5 @@ run "$T/no-such-dir" 10.9 > "$T/out" 2>&1 && fail "chains_malformed: a missing r
 
 [ "$fails" -eq 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all chains tests passed"
+passed=1
+echo 'PASS: chains-test.sh'

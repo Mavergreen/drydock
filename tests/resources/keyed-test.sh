@@ -19,7 +19,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 FIX=$ROOT/tests/resources/fixtures
 REF=$ROOT/reference/objc
 T=$(mktemp -d "${TMPDIR:-/tmp}/keyed-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; echo "$1" >> "$T/failed"; }
 err() { grep -v '^GuardMalloc' "$T/err" | head -3; }
@@ -602,3 +603,5 @@ cli "dump of a malformed keyed nib" 4 "drydock-resources: $T/pastend.nib: malfor
 
 [ -s "$T/failed" ] && { echo "$(wc -l < "$T/failed" | tr -d ' ') failed"; exit 1; }
 echo "all passed"
+passed=1
+echo 'PASS: keyed-test.sh'

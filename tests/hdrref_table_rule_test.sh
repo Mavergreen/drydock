@@ -28,7 +28,8 @@ esac
 [ "$(uname -m)" = x86_64 ] || { echo "SKIP: the corpus is x86_64 slices run here; this is $(uname -m)"; exit 77; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/hdrref-table.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 find /usr/lib /System/Library/Frameworks /System/Library/PrivateFrameworks -type f 2>/dev/null |
     LC_ALL=C sort | "$AB" dylibs >"$T/out" || { echo "FAIL: hdrref_ab dylibs exited nonzero"; exit 1; }
@@ -53,4 +54,6 @@ awk -F'\t' '
         if (changed == 0) { print "FAIL (c): the rule changed no verdict, so the build without it is not without it"; fail++ }
         if (fail) { printf "hdrref_table_rule_test: %d failure(s)\n", fail; exit 1 }
         print "hdrref_table_rule_test: (a), (b) and (c) hold"
-    }' "$T/out"
+    }' "$T/out" || exit 1
+passed=1
+echo 'PASS: hdrref_table_rule_test.sh'

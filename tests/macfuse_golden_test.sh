@@ -39,7 +39,8 @@ sha256() {
 }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/macfuse_golden_test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 fail=0
 ok()  { echo "PASS $1"; }
@@ -83,4 +84,6 @@ n=$(diff "$T/r.in" "$T/r.out" | grep -c '^>')
 m=$(diff "$T/r.in" "$T/r.out" | grep -c '^<')
 [ "$n" = 2 ] && [ "$m" = 2 ] && ok "the relocation listings differ in exactly 2 lines" || bad "-r diff" "$m lines out, $n in"
 
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: macfuse_golden_test.sh'

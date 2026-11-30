@@ -10,7 +10,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 . "$ROOT/tests/lib/toolchain.sh"
 FX="$HERE/fixtures"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-reference-set-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 . "$HERE/lib/objc_staged_scripts.sh"
 REFSET="$(stage_objc_scripts "$T/staged")/objc-reference-set.sh"
 PREFIX=${MAVERGREEN_OBJC_CLANG_PREFIX:-}
@@ -1616,3 +1617,5 @@ if [ -n "$UNEXERCISED" ]; then
   echo "objc-reference-set: everything else passed, but NOT EXERCISED on this host: $UNEXERCISED" >&2
   exit 77
 fi
+passed=1
+echo 'PASS: objc-reference-set-test.sh'

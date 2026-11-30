@@ -5,6 +5,8 @@
 #          every EXE asks for no glibc above the Linux archive's stated floor, which this reads from
 #          tests/linux_archive_test.sh, so the build tree fails here before a release packages it
 set -u
+passed=
+trap 'rc=$?; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 HERE=$(cd "$(dirname "$0")" && pwd)
 [ $# -ge 1 ] || { echo "usage: linux_glibc_floor_test.sh EXE..." >&2; exit 2; }
 [ "$(uname -s)" = Linux ] || { echo "SKIP linux_glibc_floor_test: needs Linux: the executables measured are this build's, and only a Linux build makes ELF"; exit 77; }
@@ -25,4 +27,6 @@ for exe in "$@"; do
     fails=$((fails + 1))
   fi
 done
-[ "$fails" -eq 0 ]
+[ "$fails" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: linux_glibc_floor_test.sh'

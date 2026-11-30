@@ -13,7 +13,8 @@ FX="$HERE/fixtures"
 E2="$FX/evidence-schema2"
 REF="$ROOT/reference/objc"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-evidence-schema2-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
 
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
@@ -84,3 +85,5 @@ analyze "$T/schema1.json"
 grep -F '"unused_guard_records": ["g-1"]' "$T/report" >/dev/null || fail 'schema 1: g-1 not parsed as a guard record'
 
 echo "PASS: objc-evidence-schema2"
+passed=1
+echo 'PASS: objc-evidence-schema2-test.sh'

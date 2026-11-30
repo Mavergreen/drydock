@@ -22,7 +22,8 @@ ZERO_AR_DATE=1
 export ZERO_AR_DATE
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/archive_rename_test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 fail=0
 ok()  { echo "PASS $1"; }
@@ -411,4 +412,6 @@ append "$T/in/lib32.a" i386.o "$T/i386.o"
 run "$T/in/lib32.a" "$T/x.a" 'symbol rename _foo _impl_foo'
 refused "a 32-bit member" "member i386.o is a 32-bit Mach-O"
 
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: archive_rename_test.sh'

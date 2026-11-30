@@ -15,7 +15,8 @@ SHA=90e6f2bd3eb2d245f4ab2c9f856c627c8a1536bac024fb3989db417bc3147565
 ZIP="${HOME}/Library/Caches/mavericks-sources/iTerm2-resources-3.0.15-$SHA.zip"
 [ -f "$ZIP" ] || { echo "SKIP objc_iterm2_acceptance: $ZIP is not cached"; exit 77; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-iterm2-acceptance.XXXXXX")
-trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 EXPECTED=${ITERM2_EXPECTED_ERRORS:-$HERE/fixtures/iterm2-3.0.15.expected-errors}
 
@@ -42,3 +43,5 @@ if ! cmp -s "$EXPECTED" "$T/got"; then
   fail "iTerm2 3.0.15's errors are not those of $EXPECTED"
 fi
 echo "PASS: iTerm2 3.0.15 has exactly its $(wc -l <"$T/got" | tr -d ' ') expected errors"
+passed=1
+echo 'PASS: objc-iterm2-acceptance-test.sh'

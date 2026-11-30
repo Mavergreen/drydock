@@ -50,7 +50,8 @@ command -v codesign >/dev/null 2>&1 || { echo "SKIP: no codesign here"; exit 77;
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/apple-silicon-signing.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 cd "$T" || exit 1
 
 printf 'int main(void) { return 0; }\n' >probe.c
@@ -244,3 +245,5 @@ done
 
 [ "$fail" -eq 0 ] || { echo "$fail failed"; exit 1; }
 echo "all passed"
+passed=1
+echo 'PASS: apple_silicon_signing_test.sh'

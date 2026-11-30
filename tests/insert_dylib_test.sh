@@ -41,7 +41,8 @@ bad()  { echo "FAIL $1: $2" >&2; fail=$((fail + 1)); }
 skip() { echo "SKIP $1: $2"; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/insert-dylib-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 
 sha() { shasum -a 256 < "$1" | cut -d' ' -f1; }
 
@@ -543,4 +544,5 @@ fi
 
 echo "insert_dylib_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
-exit 0
+passed=1
+echo 'PASS: insert_dylib_test.sh'

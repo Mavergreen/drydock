@@ -12,7 +12,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 FX="$HERE/fixtures"
 REF="$ROOT/reference/objc"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-arity-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
 
 D=${DRYDOCK_OBJC_ARITY_DRIVER:-}
@@ -235,3 +236,5 @@ conf sdk_fixture_cycle MGOther MGNowhere 0
 conf sdk_fixture_cycle_member MGOther MGLoop2 1
 CONF_REF=
 echo PASS
+passed=1
+echo 'PASS: objc-arity-test.sh'

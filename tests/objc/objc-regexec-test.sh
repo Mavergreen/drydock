@@ -11,7 +11,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 . "$ROOT/tests/lib/toolchain.sh"
 FX="$HERE/fixtures"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-regexec-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/out" ] || tail -20 "$T/out" >&2; exit 1; }
 pass() { echo "PASS: regexec: $*"; }
 
@@ -379,3 +380,5 @@ runb TABLE_ESCAPE _FixtureBridge FixtureBridgedView --table _FixtureBridgeClasse
 pass "the class table's address escapes as any writable address does; values loaded from it do not"
 
 echo 'objc-regexec: table providers at every opt level, their mutants and every refusal pass'
+passed=1
+echo 'PASS: objc-regexec-test.sh'

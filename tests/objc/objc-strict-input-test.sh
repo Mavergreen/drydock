@@ -9,7 +9,8 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 : "${DRYDOCK_OBJC:?names the built drydock-objc (CTest sets it)}"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-strict-input-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0 n=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
@@ -107,3 +108,5 @@ rc=0; "$DRYDOCK_OBJC" link-args --prefix "$P" --link-map "$T/map" >"$T/out" 2>"$
 
 [ "$fails" -eq 0 ] || { echo "objc-strict-input-test: $fails failed"; exit 1; }
 echo "objc-strict-input-test: all passed"
+passed=1
+echo 'PASS: objc-strict-input-test.sh'

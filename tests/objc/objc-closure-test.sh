@@ -15,7 +15,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 FX="$HERE/fixtures"
 REF="$ROOT/reference/objc"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-closure-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
 
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
@@ -229,3 +230,5 @@ vrel "$T/vol.9" B
 analyze_vol "$T/vol.9/root" "$T/vol.9/root/usr/local/mavergreen/mgp/bin/App"
 exit_is 4 'volume relative link to nothing'; error_is missing-dependency 'volume relative link to nothing'
 echo "objc-closure: shipped images by interface, image-qualified findings, unchanged single-image reports and every refusal pass, in a tree and in a volume"
+passed=1
+echo 'PASS: objc-closure-test.sh'

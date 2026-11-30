@@ -13,7 +13,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 FX="$HERE/fixtures"
 REF="$ROOT/reference/objc"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-attest-test.XXXXXX")
-trap 'chmod -R u+rw "$T" 2>/dev/null; rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; chmod -R u+rw "$T" 2>/dev/null; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
 
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
@@ -469,3 +470,5 @@ test_straddle
 test_got_relax_opcode
 test_nested_atoms
 echo "objc-attest: link-map parse, provider-less evidence, the sweep's object resolution and its windows attested pass"
+passed=1
+echo 'PASS: objc-attest-test.sh'

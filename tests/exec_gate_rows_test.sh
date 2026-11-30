@@ -5,7 +5,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SUT="$ROOT/tests/symbol_rename_test.sh"
 [ "$(uname -s)" = Darwin ] || { echo "SKIP: not macOS"; exit 77; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/exec-gate-rows.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok $1"; else echo "FAIL $1: expected '$2', got '$3'"; fails=$((fails + 1)); fi; }
 
@@ -26,3 +27,5 @@ check "strict: a FAIL line names the row" 1 "$(grep -c '^FAIL forwarding: links 
 
 [ "$fails" = 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all passed"
+passed=1
+echo 'PASS: exec_gate_rows_test.sh'

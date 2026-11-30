@@ -13,7 +13,8 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 FX="$HERE/fixtures"
 REF="$ROOT/reference/objc"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-source-hash-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
 sha() { shasum -a 256 "$1" | cut -c1-64; }
 
@@ -248,3 +249,5 @@ rc=0; "$DRYDOCK_OBJC" analyze --artifact "$C" --root "$T/root" --references "$RE
 [ "$rc" = 2 ] || fail "--source-root without --build-evidence: exit $rc, want 2"
 
 echo "PASS: objc-source-hash"
+passed=1
+echo 'PASS: objc-source-hash-test.sh'
