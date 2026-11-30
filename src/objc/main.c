@@ -376,6 +376,28 @@ static int parse_symbols(ObjcAnalysis *a, const json_t *c, const char *where, ch
             return objc_fail(a, MBE, NULL, 0, "%s: symbols is not a list of non-empty strings", where);
     return OBJC_OK;
 }
+/* resolve --dsym's record of a row's inlined copies, each chain ending at the row's path. */
+static int parse_inlined(ObjcAnalysis *a, const json_t *c, const char *where, const char *path, ObjcInlinedPath **out, size_t *n) {
+    const json_t *e, *x;
+    size_t ei, xi;
+    if (!member(c, "inlined_path")) return OBJC_OK;
+    if (!json_array_size(arr(c, "inlined_path"))) return objc_fail(a, MBE, NULL, 0, "%s: inlined_path is not a non-empty list", where);
+    json_array_foreach(arr(c, "inlined_path"), ei, e) {
+        ObjcInlinedPath *v;
+        if (!exact_keys(e, KEYS("symbol", "chain")) || !has_text(e, "symbol") || json_array_size(arr(e, "chain")) < 2)
+            return objc_fail(a, MBE, NULL, 0, "%s: an inlined_path entry is not exactly {symbol, chain} with two or more paths", where);
+        if (!(v = realloc(*out, (*n + 1) * sizeof *v))) return objc_fail(a, "out-of-memory", NULL, 0, "inlined_path");
+        *out = v; v = &v[(*n)++]; memset(v, 0, sizeof *v);
+        if (objc_set_string(&v->symbol, S(e, "symbol"))) return objc_fail(a, "out-of-memory", NULL, 0, "inlined_path");
+        json_array_foreach(arr(e, "chain"), xi, x)
+            if (!json_is_string(x) || !*json_string_value(x) || objc_strv_push(&v->chain, &v->nchain, json_string_value(x)))
+                return objc_fail(a, MBE, NULL, 0, "%s: an inlined_path chain is not a list of non-empty strings", where);
+        if (strcmp(v->chain[v->nchain - 1], path))
+            return objc_fail(a, MBE, NULL, 0, "%s: an inlined_path chain ends at %s, not the record's path %s", where,
+                             v->chain[v->nchain - 1], path);
+    }
+    return OBJC_OK;
+}
 static int parse_guard2(ObjcAnalysis *a, const json_t *c, size_t i, ObjcGuardRecord *g) {
     const json_t *pv = obj(c, "provenance"), *rv = obj(c, "review");
     const json_t *cv = arr(c, "covers"), *e;
@@ -383,7 +405,7 @@ static int parse_guard2(ObjcAnalysis *a, const json_t *c, size_t i, ObjcGuardRec
     char where[256];
     if (has_text(c, "id")) snprintf(where, sizeof where, "guard %.200s", S(c, "id"));
     else snprintf(where, sizeof where, "guard #%zu", i + 1);
-    if (only_keys(a, c, where, KEYS("id", "path", "symbol", "symbols", "selector", "guard", "fallback", "sources", "covers", "provenance", "review")) ||
+    if (only_keys(a, c, where, KEYS("id", "path", "symbol", "symbols", "inlined_path", "selector", "guard", "fallback", "sources", "covers", "provenance", "review")) ||
         (pv && only_keys(a, pv, where, KEYS("revision", "patches_sha256", "features"))) ||
         (rv && only_keys(a, rv, where, KEYS("status", "reviewer", "reason"))))
         return OBJC_CANNOT_MEASURE;
@@ -401,7 +423,8 @@ static int parse_guard2(ObjcAnalysis *a, const json_t *c, size_t i, ObjcGuardRec
         objc_set_string(&g->review_status, S(rv, "status")) || objc_set_string(&g->reviewer, S(rv, "reviewer")) ||
         objc_set_string(&g->review_reason, S(rv, "reason")))
         return objc_fail(a, "out-of-memory", NULL, 0, "guard");
-    if (parse_symbols(a, c, where, &g->symbol, &g->symbols, &g->nsymbols) || parse_cites(a, c, where, &g->sources, &g->nsources))
+    if (parse_symbols(a, c, where, &g->symbol, &g->symbols, &g->nsymbols) || parse_cites(a, c, where, &g->sources, &g->nsources) ||
+        parse_inlined(a, c, where, g->path, &g->inlined, &g->ninlined))
         return OBJC_CANNOT_MEASURE;
     json_array_foreach(cv, ei, e) {
         ObjcCover *v;
@@ -421,7 +444,7 @@ static int parse_position2(ObjcAnalysis *a, const json_t *c, size_t i, ObjcPosit
     char where[256];
     if (has_text(c, "id")) snprintf(where, sizeof where, "position evidence %.200s", S(c, "id"));
     else snprintf(where, sizeof where, "position evidence #%zu", i + 1);
-    if (only_keys(a, c, where, KEYS("id", "path", "symbol", "symbols", "selectors", "kind", "class", "position", "sources", "note")) ||
+    if (only_keys(a, c, where, KEYS("id", "path", "symbol", "symbols", "inlined_path", "selectors", "kind", "class", "position", "sources", "note")) ||
         (pos && only_keys(a, pos, where, KEYS("form", "selector", "rust_type", "field"))))
         return OBJC_CANNOT_MEASURE;
     if (!has_text(c, "id") || !has_text(c, "path") || !has_text(c, "kind") || !has_text(c, "class") || !pos ||
@@ -436,7 +459,8 @@ static int parse_position2(ObjcAnalysis *a, const json_t *c, size_t i, ObjcPosit
     json_array_foreach(arr(c, "selectors"), si, s)
         if (!json_is_string(s) || objc_strv_push(&g->selectors, &g->nselectors, json_string_value(s)))
             return objc_fail(a, MBE, NULL, 0, "%s: selectors", where);
-    if (parse_symbols(a, c, where, &g->symbol, &g->symbols, &g->nsymbols) || parse_cites(a, c, where, &g->sources, &g->nsources))
+    if (parse_symbols(a, c, where, &g->symbol, &g->symbols, &g->nsymbols) || parse_cites(a, c, where, &g->sources, &g->nsources) ||
+        parse_inlined(a, c, where, g->path, &g->inlined, &g->ninlined))
         return OBJC_CANNOT_MEASURE;
     return OBJC_OK;
 }
@@ -447,7 +471,7 @@ static int parse_type2(ObjcAnalysis *a, const json_t *c, size_t i, ObjcTypeEvide
     char where[256];
     if (has_text(c, "id")) snprintf(where, sizeof where, "type evidence %.200s", S(c, "id"));
     else snprintf(where, sizeof where, "type evidence #%zu", i + 1);
-    if (only_keys(a, c, where, KEYS("id", "path", "symbol", "symbols", "rust_type", "position", "kind", "selectors", "sources", "note")))
+    if (only_keys(a, c, where, KEYS("id", "path", "symbol", "symbols", "inlined_path", "rust_type", "position", "kind", "selectors", "sources", "note")))
         return OBJC_CANNOT_MEASURE;
     if (!has_text(c, "id") || !has_text(c, "path") || !has_text(c, "rust_type") || !has_text(c, "position") ||
         !has_text(c, "kind") || !json_array_size(arr(c, "selectors")) || !string_or_absent(c, "note"))
@@ -459,7 +483,8 @@ static int parse_type2(ObjcAnalysis *a, const json_t *c, size_t i, ObjcTypeEvide
     json_array_foreach(arr(c, "selectors"), si, s)
         if (!json_is_string(s) || !*json_string_value(s) || objc_strv_push(&g->selectors, &g->nselectors, json_string_value(s)))
             return objc_fail(a, MBE, NULL, 0, "%s: selectors", where);
-    if (parse_symbols(a, c, where, &g->symbol, &g->symbols, &g->nsymbols) || parse_cites(a, c, where, &g->sources, &g->nsources))
+    if (parse_symbols(a, c, where, &g->symbol, &g->symbols, &g->nsymbols) || parse_cites(a, c, where, &g->sources, &g->nsources) ||
+        parse_inlined(a, c, where, g->path, &g->inlined, &g->ninlined))
         return OBJC_CANNOT_MEASURE;
     return OBJC_OK;
 }
@@ -2009,6 +2034,74 @@ static int load_dsym(ObjcAnalysis *a, const char *path) {
     return OBJC_OK;
 }
 
+/* Whether a function's crate roots name a pinned crate under another disambiguator: another version's function. */
+static int rv_other(const RvPins *p, const char *roots) {
+    const char *x, *eq;
+    for (x = roots; *x; x += strlen(x) + 1)
+        if ((eq = strchr(x, '=')) && rv_pinned(p, x, (size_t)(eq - x)) && !rv_pins(p, x, (size_t)(eq - x), eq + 1)) return 1;
+    return 0;
+}
+static int rv_inlined_sort(const void *x, const void *y) {
+    const ObjcInlinedPath *p = x, *q = y;
+    size_t k;
+    int c = strcmp(p->symbol, q->symbol);
+    for (k = 0; !c && k < p->nchain && k < q->nchain; k++) c = strcmp(p->chain[k], q->chain[k]);
+    return c ? c : (p->nchain > q->nchain) - (p->nchain < q->nchain);
+}
+/* resolve --dsym: each copy of path a bound slice of the .dSYM holds inlined, once per artifact symbol of its outermost
+ * function, sorted and unique. */
+static int rv_inlined(ObjcAnalysis *a, const RvFunction *fns, size_t nfns, const RvPins *pins, const char *path,
+                      ObjcInlinedPath **out, size_t *n) {
+    size_t s, j, k, f, ncp, w;
+    char want[4096], got[4096], why[200];
+    for (s = 0; s < a->dsym->nslices; s++) {
+        const ObjcInlineMap *m = &a->dsym->slices[s].map;
+        ObjcInlinedPath *cp;
+        uint32_t *lf;
+        int oom = 0;
+        if (!a->dsym_paths[s]) continue;
+        if (objc_inline_copies(m, a->dsym_paths[s], path, &cp, &lf, &ncp)) return objc_fail(a, "out-of-memory", NULL, 0, "resolve");
+        for (j = 0; j < ncp && !oom; j++) {
+            ObjcV0Function v;
+            int other;
+            if (objc_v0_function(m->nodes[lf[j]].linkage, &v, why, sizeof why)) continue;
+            other = rv_other(pins, v.roots);
+            objc_v0_function_free(&v);
+            objc_base_symbol(cp[j].symbol, want, sizeof want);
+            for (f = 0; f < nfns && !other && !oom; f++) {
+                ObjcInlinedPath *e;
+                objc_base_symbol(fns[f].name, got, sizeof got);
+                if (strcmp(want, got)) continue;
+                if (!(e = realloc(*out, (*n + 1) * sizeof *e))) { oom = 1; break; }
+                *out = e; e = &e[(*n)++];
+                e->symbol = strdup(fns[f].name); e->chain = NULL; e->nchain = 0;
+                oom = !e->symbol || !(e->chain = calloc(cp[j].nchain, sizeof *e->chain));
+                for (k = 0; !oom && k < cp[j].nchain; k++) oom = !(e->chain[e->nchain++] = strdup(cp[j].chain[k]));
+            }
+        }
+        objc_inlined_free(cp, ncp); free(lf);
+        if (oom) return objc_fail(a, "out-of-memory", NULL, 0, "resolve");
+    }
+    if (*n) qsort(*out, *n, sizeof **out, rv_inlined_sort);
+    for (j = w = 0; j < *n; j++) {
+        ObjcInlinedPath *e = &(*out)[j];
+        if (!w || rv_inlined_sort(&(*out)[w - 1], e)) { (*out)[w++] = *e; continue; }
+        for (k = 0; k < e->nchain; k++) free(e->chain[k]);
+        free(e->chain); free(e->symbol);
+    }
+    *n = w;
+    return OBJC_OK;
+}
+
+/* Without --dsym, no row may rest on inlined_path. */
+static int rows_without_inlining(ObjcAnalysis *a) {
+    size_t k;
+    for (k = 0; k < a->n_guards; k++) if (a->guards[k].ninlined) return objc_inlined_need_dsym(a, a->guards[k].id);
+    for (k = 0; k < a->n_positions; k++) if (a->positions[k].ninlined) return objc_inlined_need_dsym(a, a->positions[k].id);
+    for (k = 0; k < a->n_types; k++) if (a->types[k].ninlined) return objc_inlined_need_dsym(a, a->types[k].id);
+    return OBJC_OK;
+}
+
 static int resolve_main(int argc, char **argv) {
     static const char *NAMES[] = { "--artifact", "--reviewed", "--output", "--dsym" };
     static const char *const LISTS[] = { "guards", "position_evidence", "type_evidence" };
@@ -2046,6 +2139,13 @@ static int resolve_main(int argc, char **argv) {
     }
     if (objc_image_open(a, v[0], &im)) goto done;
     if (v[3] && (load_dsym(a, v[3]) || objc_image_slice_uuids(a, im) || objc_dsym_bind(a))) goto done;
+    if (a->dsym && !(a->dsym_paths = calloc(a->dsym->nslices + 1, sizeof *a->dsym_paths))) { objc_fail(a, "out-of-memory", NULL, 0, "resolve"); goto done; }
+    for (i = 0; a->dsym && i < a->dsym->nslices; i++) {
+        for (j = 0; j < a->n_slice_uuids && strcmp(a->slice_uuids[j].arch, a->dsym->slices[i].arch); j++) ;
+        if (j < a->n_slice_uuids && !(a->dsym_paths[i] = objc_inline_node_paths(&a->dsym->slices[i].map))) {
+            objc_fail(a, "out-of-memory", NULL, 0, "resolve"); goto done;
+        }
+    }
     for (i = 0; (nm = objc_image_nlist(im, i, &type, &value)); i++) {
         ObjcV0Function f;
         uint32_t flags = 0;
@@ -2145,7 +2245,8 @@ static int resolve_main(int argc, char **argv) {
             const char *path;
             char **hit = NULL;
             const char *own = NULL;
-            size_t nhit = 0, k;
+            ObjcInlinedPath *ent = NULL;
+            size_t nhit = 0, nent = 0, k;
             int copies = 1;
             i++;
             if (!json_is_object(r0)) { objc_fail(a, MBE, NULL, 0, "%s %zu is not an object", list, i); continue; }
@@ -2153,14 +2254,7 @@ static int resolve_main(int argc, char **argv) {
             if (!has_text(r0, "path")) { objc_fail(a, MBE, NULL, 0, "%s: no path", where); continue; }
             path = str(r0, "path");
             for (j = 0; j < nfns; j++) {
-                const char *x;
-                int other = 0;
-                if (strcmp(fns[j].f.path, path)) continue;
-                for (x = fns[j].f.roots; *x && !other; x += strlen(x) + 1) {
-                    const char *eq = strchr(x, '=');
-                    other = rv_pinned(&pins, x, (size_t)(eq - x)) && !rv_pins(&pins, x, (size_t)(eq - x), eq + 1);
-                }
-                if (other) continue;
+                if (strcmp(fns[j].f.path, path) || rv_other(&pins, fns[j].f.roots)) continue;
                 for (k = 0; k < nhit && strcmp(hit[k], fns[j].name); k++) ;
                 if (k < nhit) continue;
                 if (objc_strv_push(&hit, &nhit, fns[j].name)) { objc_fail(a, "out-of-memory", NULL, 0, "resolve"); goto done; }
@@ -2168,7 +2262,8 @@ static int resolve_main(int argc, char **argv) {
                 copies &= !strcmp(own, fns[j].f.own) && objc_v0_copy_suffix(fns[j].f.suffix);
             }
             qsort(hit, nhit, sizeof *hit, rv_sort);
-            if (!nhit) objc_fail(a, "stale-build-evidence", NULL, 0, "%s: no function of %s has path %s", where, v[0], path);
+            if (a->dsym && rv_inlined(a, fns, nfns, &pins, path, &ent, &nent)) goto row_done;
+            if (!nhit && !nent) objc_fail(a, "stale-build-evidence", NULL, 0, "%s: no function of %s has path %s", where, v[0], path);
             else if (nhit > 1 && !copies) {
                 Strv names = { hit, nhit };
                 char *nl = strv_join(&names, ", ");
@@ -2176,13 +2271,32 @@ static int resolve_main(int argc, char **argv) {
                           where, path, nhit, v[0], nl ? nl : "");
                 free(nl);
             } else {
-                json_t *names = nhit == 1 ? json_string_nocheck(hit[0]) : json_array();
+                json_t *names, *ip = nent ? json_array() : NULL;
+                for (k = 0; k < nent; k++)
+                    if (objc_strv_push(&hit, &nhit, ent[k].symbol)) { objc_fail(a, "out-of-memory", NULL, 0, "resolve"); goto row_done; }
+                qsort(hit, nhit, sizeof *hit, rv_sort);
+                for (j = k = 0; k < nhit; k++) if (!j || strcmp(hit[j - 1], hit[k])) hit[j++] = hit[k]; else free(hit[k]);
+                nhit = j;
+                names = nhit == 1 ? json_string_nocheck(hit[0]) : json_array();
                 for (k = 0; nhit > 1 && names && k < nhit; k++)
                     if (json_array_append_new(names, json_string_nocheck(hit[k]))) { json_decref(names); names = NULL; }
-                json_object_del(r0, "symbol"); json_object_del(r0, "symbols");
-                if (!names || json_object_set_new(r0, nhit == 1 ? "symbol" : "symbols", names))
+                for (k = 0; ip && k < nent; k++) {
+                    json_t *e = json_object(), *ch = json_array();
+                    size_t x;
+                    int bad = 0;
+                    if (!e || !ch) { json_decref(e); json_decref(ch); bad = 1; }
+                    else if (json_array_append_new(ip, e)) { json_decref(ch); bad = 1; }
+                    else bad = json_object_set_new(e, "chain", ch) || json_object_set_new(e, "symbol", json_string_nocheck(ent[k].symbol));
+                    for (x = 0; !bad && x < ent[k].nchain; x++) bad = json_array_append_new(ch, json_string_nocheck(ent[k].chain[x]));
+                    if (bad) { json_decref(ip); ip = NULL; }
+                }
+                json_object_del(r0, "symbol"); json_object_del(r0, "symbols"); json_object_del(r0, "inlined_path");
+                if (!names || json_object_set_new(r0, nhit == 1 ? "symbol" : "symbols", names) || (nent && !ip) ||
+                    (ip && json_object_set_new(r0, "inlined_path", ip)))
                     objc_fail(a, "out-of-memory", NULL, 0, "resolve");
             }
+        row_done:
+            objc_inlined_free(ent, nent);
             for (k = 0; k < nhit; k++) free(hit[k]);
             free(hit);
         }
@@ -2322,6 +2436,7 @@ int main(int argc, char **argv) {
     }
     if (!rc && link_map) rc = load_link_map(a, link_map, evidence);
     if (!rc && dsym) rc = load_dsym(a, dsym);
+    if (!rc && !dsym) rc = rows_without_inlining(a);
     if (!rc && receipt) rc = objc_load_source_receipt(a, receipt);
     if (!rc && exceptions) rc = load_exceptions(a, exceptions);
     if (!rc) rc = objc_load_references(a);

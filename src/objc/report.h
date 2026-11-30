@@ -228,10 +228,14 @@ typedef struct { char *rust_type, *cls, *source; } ObjcTypeMap;
 /* Schema 2: a file a row rests on, and a guarded send a guard record covers. */
 typedef struct { char *cite, *sha256; } ObjcCite;
 typedef struct { char *selector; uint64_t count; } ObjcCover;
+/* An inlined copy of a row's function (`inlined_path`): the artifact symbol of its outermost function, and the
+ * demangled paths from that function down to the row's. */
+typedef struct { char *symbol; char **chain; size_t nchain; } ObjcInlinedPath;
 typedef struct {
     char *id, *symbol, *rust_type, *position, *kind, *source;
     char **selectors; size_t nselectors;
     char *path, *note; char **symbols; size_t nsymbols;     /* schema 2 */
+    ObjcInlinedPath *inlined; size_t ninlined;
     ObjcCite *sources; size_t nsources;
     int used, checked, valid;
 } ObjcTypeEvidence;
@@ -240,6 +244,7 @@ typedef struct {
     char *id, *symbol, *kind, *cls, *form, *position_selector, *rust_type, *field, *source;
     char **selectors; size_t nselectors;
     char *path, *note; char **symbols; size_t nsymbols;     /* schema 2 */
+    ObjcInlinedPath *inlined; size_t ninlined;
     ObjcCite *sources; size_t nsources;
     int used, checked, valid;
 } ObjcPositionEvidence;
@@ -249,6 +254,7 @@ typedef struct {
     uint64_t source_line;
     char *review_status, *reviewer, *review_reason;
     char *path; char **symbols; size_t nsymbols;            /* schema 2 */
+    ObjcInlinedPath *inlined; size_t ninlined;
     ObjcCite *sources; size_t nsources;
     ObjcCover *covers; size_t ncovers;
     int used, checked, valid;
@@ -370,6 +376,7 @@ typedef struct {
     ObjcMap *sel_variadic;        /* selector -> "1": a signature catalog row declares it variadic */
     ObjcMap *sel_oversix;         /* selector -> "1": a declaration takes more than six parameter GPRs */
     ObjcDsym *dsym;               /* --dsym, opened */
+    char ***dsym_paths;           /* per .dSYM slice, its objc_inline_node_paths, once asked */
     ObjcSliceUuid *slice_uuids; size_t n_slice_uuids;   /* the artifact's 64-bit slices */
 } ObjcAnalysis;
 
@@ -618,6 +625,19 @@ int objc_image_slice_uuids(ObjcAnalysis *a, const ObjcImage *im);
  * dispatch calls its inline chain, whose outermost function must be the one the artifact's symbol names. 0, or 4
  * after dsym-mismatch errors. Nothing to do without a->dsym. */
 int objc_dsym_bind(ObjcAnalysis *a);
+/* Each node's demangled v0 path, NULL where it has no v0 linkage name; NULL when out of memory. */
+char **objc_inline_node_paths(const ObjcInlineMap *m);
+void objc_inline_node_paths_free(char **paths, size_t n);
+/* Every copy of the function at path that m holds inlined with code, every function on its chain named by a v0
+ * linkage name: its outermost function's linkage name as a Mach-O symbol table spells it, its chain, and (leaf) its
+ * node. 0, or -1 out of memory. */
+int objc_inline_copies(const ObjcInlineMap *m, char *const *paths, const char *path, ObjcInlinedPath **out, uint32_t **leaf,
+                       size_t *n);
+void objc_inlined_free(ObjcInlinedPath *p, size_t n);
+/* Refuses row id's inlined_path, as no --dsym was given. */
+int objc_inlined_need_dsym(ObjcAnalysis *a, const char *id);
+/* A symbol without the suffix (".llvm.N", ".cold", ...) its copies differ by. */
+void objc_base_symbol(const char *symbol, char *buf, size_t bufsz);
 /* File bytes for [va, va+len) inside one section with file backing, or NULL. */
 const uint8_t *objc_image_bytes(const ObjcImage *im, uint64_t va, uint64_t len);
 size_t objc_image_nsections(const ObjcImage *im);

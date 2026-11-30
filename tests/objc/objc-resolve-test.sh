@@ -203,6 +203,12 @@ cat >"$T/want.unique" <<EOF
 EOF
 diff "$T/want.unique" "$T/out.unique" >"$T/diff" || { cat "$T/diff" >&2; fail 'unique: the output is not the input with symbols and pins filled in'; }
 
+# spec: without --dsym resolve records no inlined copies: a stale inlined_path is dropped with the symbols it named.
+ev "$T/ev-stale-inlined" "$APP" "$(guard g-unique app::unique '"symbols": ["old1", "old2"], "inlined_path": [{"symbol": "old2", "chain": ["app::old", "app::unique"]}], ')" "$(pos p-unique app::unique)"
+resolve stale_inlined "$T/ev-stale-inlined"
+resolved stale_inlined
+diff "$T/want.unique" "$T/out.stale_inlined" >"$T/diff" || { cat "$T/diff" >&2; fail 'stale_inlined: the stale inlined_path survived'; }
+
 # generic_copies: one instance's copies, across instantiating crates and .llvm.N / .cold clones, are all of it.
 ev "$T/ev-copies" "$APP" "$(guard g-copies 'app::id::<u8>' '"symbol": "stale", ')"
 resolve generic_copies "$T/ev-copies"

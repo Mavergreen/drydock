@@ -91,6 +91,7 @@ static void destroy_pipeline(ObjcAnalysis *a) {
         free(t->id); free(t->symbol); free(t->rust_type); free(t->position); free(t->kind); free(t->source);
         free_strv(t->selectors, t->nselectors);
         free(t->path); free(t->note); free_strv(t->symbols, t->nsymbols); free_cites(t->sources, t->nsources);
+        objc_inlined_free(t->inlined, t->ninlined);
     }
     free(a->types);
     for (i = 0; i < a->n_positions; i++) {
@@ -99,6 +100,7 @@ static void destroy_pipeline(ObjcAnalysis *a) {
         free(t->rust_type); free(t->field); free(t->source);
         free_strv(t->selectors, t->nselectors);
         free(t->path); free(t->note); free_strv(t->symbols, t->nsymbols); free_cites(t->sources, t->nsources);
+        objc_inlined_free(t->inlined, t->ninlined);
     }
     free(a->positions);
     for (i = 0; i < a->n_guards; i++) {
@@ -107,6 +109,7 @@ static void destroy_pipeline(ObjcAnalysis *a) {
         free(g->source_file); free(g->source_sha256); free(g->source_revision); free(g->patches_sha256);
         free(g->features); free(g->review_status); free(g->reviewer); free(g->review_reason);
         free(g->path); free_strv(g->symbols, g->nsymbols); free_cites(g->sources, g->nsources);
+        objc_inlined_free(g->inlined, g->ninlined);
         for (j = 0; j < g->ncovers; j++) free(g->covers[j].selector);
         free(g->covers);
     }
@@ -181,6 +184,9 @@ void objc_analysis_destroy(ObjcAnalysis *a) {
         free(d->rpaths);
     }
     free(a->shipped);
+    for (i = 0; a->dsym && a->dsym_paths && i < a->dsym->nslices; i++)
+        if (a->dsym_paths[i]) objc_inline_node_paths_free(a->dsym_paths[i], a->dsym->slices[i].map.nnodes);
+    free(a->dsym_paths);
     if (a->dsym) objc_dsym_free(a->dsym);
     free(a->dsym); free(a->slice_uuids);
     objc_attest_free(a);

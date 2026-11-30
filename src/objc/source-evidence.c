@@ -302,7 +302,8 @@ int objc_check_build_evidence(ObjcAnalysis *a) {
 static int names_function(const char *fn, const char *symbol, char **symbols, size_t n);
 static int check_sources(ObjcAnalysis *a, const char *id, const ObjcCite *c, size_t n, const char *changed);
 static int unresolved(ObjcAnalysis *a, const char *id, const char *path);
-static int check_symbols(ObjcAnalysis *a, const char *id, const char *path, const char *symbol, char **symbols, size_t n);
+static int check_symbols(ObjcAnalysis *a, const char *id, const char *path, const char *symbol, char **symbols, size_t n,
+                         const ObjcInlinedPath *in, size_t nin);
 
 int objc_apply_type_evidence(ObjcAnalysis *a) {
     size_t i, j, k;
@@ -327,7 +328,7 @@ int objc_apply_type_evidence(ObjcAnalysis *a) {
                     size_t c;
                     t->checked = 1;
                     if (!resolved) unresolved(a, t->id, t->path);
-                    else if (check_symbols(a, t->id, t->path, t->symbol, t->symbols, t->nsymbols) == OBJC_OK &&
+                    else if (check_symbols(a, t->id, t->path, t->symbol, t->symbols, t->nsymbols, t->inlined, t->ninlined) == OBJC_OK &&
                              check_sources(a, t->id, t->sources, t->nsources, "position-source-changed") == OBJC_OK) {
                         t->valid = 1;
                         for (c = 0; c < (t->symbol ? 1 : t->nsymbols) && t->valid; c++)
@@ -445,46 +446,126 @@ static int unresolved(ObjcAnalysis *a, const char *id, const char *path) {
     return objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: unresolved path %s has no symbol; run drydock-objc resolve", id, path);
 }
 
-/* Otherwise the row would carry its review to another function. */
-static int check_symbols(ObjcAnalysis *a, const char *id, const char *path, const char *symbol, char **symbols, size_t n) {
+/* Every non-toolchain crate root sym names is pinned under its disambiguator. */
+static int roots_agree(ObjcAnalysis *a, const char *id, const char *sym, const char *roots) {
+    const char *r;
+    size_t k;
+    for (r = roots; *r; r += strlen(r) + 1) {
+        const char *eq = strchr(r, '=');
+        size_t len = (size_t)(eq - r);
+        int named = 0, agrees = 0;
+        if ((len == 4 && !strncmp(r, "core", 4)) || (len == 5 && !strncmp(r, "alloc", 5)) || (len == 3 && !strncmp(r, "std", 3)))
+            continue;
+        for (k = 0; k < a->n_crates; k++)
+            if (a->crates[k].name && strlen(a->crates[k].name) == len && !strncmp(a->crates[k].name, r, len)) {
+                named = 1;
+                agrees |= a->crates[k].disambiguator && !strcmp(a->crates[k].disambiguator, eq + 1);
+            }
+        if (!agrees)
+            return objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: symbol %s names crate %.*s with disambiguator %s, which "
+                             "the build evidence %s; run drydock-objc resolve", id, sym, (int)len, r, eq + 1,
+                             named ? "pins under another disambiguator" : "does not pin");
+    }
+    return OBJC_OK;
+}
+
+static void chain_text(char **chain, size_t n, char *buf, size_t bufsz) {
+    size_t k, at = 0;
+    buf[0] = 0;
+    for (k = 0; k < n && at < bufsz; k++) at += (size_t)snprintf(buf + at, bufsz - at, "%s%s", k ? " > " : "", chain[k]);
+}
+
+int objc_inlined_need_dsym(ObjcAnalysis *a, const char *id) {
+    return objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: inlined_path needs the .dSYM it was resolved from; pass --dsym", id);
+}
+
+/* Each inlined_path entry is a symbol of the row's and a copy a bound slice of the .dSYM holds, the copy's own crate
+ * pinned as an out-of-line symbol's must be. */
+static int check_inlined(ObjcAnalysis *a, const char *id, const char *path, const char *symbol, char **symbols, size_t n,
+                         const ObjcInlinedPath *in, size_t nin) {
+    size_t i, j, k, s, c;
+    char want[4096], got[4096], text[4096], why[200];
+    if (nin && !a->dsym) return objc_inlined_need_dsym(a, id);
+    for (i = 0; i < nin; i++) {
+        const ObjcInlinedPath *e = &in[i];
+        const char *leaf = NULL;
+        int listed = 0, any = 0, status;
+        for (c = 0; c < (symbol ? 1 : n); c++) listed |= !strcmp(symbol ? symbol : symbols[c], e->symbol);
+        if (!listed)
+            return objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: inlined_path symbol %s is not among the record's symbols; "
+                             "run drydock-objc resolve", id, e->symbol);
+        base_symbol(e->symbol, want, sizeof want);
+        for (s = 0; s < a->dsym->nslices && !leaf; s++) {
+            const ObjcInlineMap *m = &a->dsym->slices[s].map;
+            ObjcInlinedPath *cp;
+            uint32_t *lf;
+            size_t ncp;
+            for (k = 0; k < a->n_slice_uuids && strcmp(a->slice_uuids[k].arch, a->dsym->slices[s].arch); k++) ;
+            if (k == a->n_slice_uuids) continue;
+            if (!a->dsym_paths && !(a->dsym_paths = calloc(a->dsym->nslices + 1, sizeof *a->dsym_paths)))
+                return objc_fail(a, "out-of-memory", NULL, 0, "inlined_path");
+            if ((!a->dsym_paths[s] && !(a->dsym_paths[s] = objc_inline_node_paths(m))) ||
+                objc_inline_copies(m, a->dsym_paths[s], path, &cp, &lf, &ncp))
+                return objc_fail(a, "out-of-memory", NULL, 0, "inlined_path");
+            any |= ncp > 0;
+            for (j = 0; j < ncp && !leaf; j++) {
+                base_symbol(cp[j].symbol, got, sizeof got);
+                if (strcmp(want, got) || cp[j].nchain != e->nchain) continue;
+                for (k = 0; k < e->nchain && !strcmp(cp[j].chain[k], e->chain[k]); k++) ;
+                if (k == e->nchain) leaf = m->nodes[lf[j]].linkage;
+            }
+            objc_inlined_free(cp, ncp); free(lf);
+        }
+        chain_text(e->chain, e->nchain, text, sizeof text);
+        if (!leaf)
+            return any ? objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: the .dSYM holds no copy of %s inlined along %s in %s; "
+                                   "run drydock-objc resolve --dsym", id, path, text, e->symbol)
+                       : objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: the .dSYM holds no inlined copy of %s, so inlined_path "
+                                   "%s in %s is not this build's; run drydock-objc resolve --dsym", id, path, text, e->symbol);
+        {
+            ObjcV0Function f;
+            if (objc_v0_function(leaf, &f, why, sizeof why)) return objc_fail(a, "out-of-memory", NULL, 0, "inlined_path");
+            status = roots_agree(a, id, leaf, f.roots);
+            objc_v0_function_free(&f);
+            if (status) return status;
+        }
+    }
+    return OBJC_OK;
+}
+
+/* Otherwise the row would carry its review to another function. A symbol that is not the row's path must head one of
+ * its inlined_path entries. */
+static int check_symbols(ObjcAnalysis *a, const char *id, const char *path, const char *symbol, char **symbols, size_t n,
+                         const ObjcInlinedPath *in, size_t nin) {
     ObjcV0Function first, f;
+    const char *first_sym = NULL;
     char why[200];
     size_t c, k;
     int status = OBJC_OK;
     memset(&first, 0, sizeof first);
     for (c = 0; c < (symbol ? 1 : n) && status == OBJC_OK; c++) {
-        const char *sym = symbol ? symbol : symbols[c], *r;
+        const char *sym = symbol ? symbol : symbols[c];
         if (objc_v0_function(sym, &f, why, sizeof why)) {
             status = objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: symbol %s does not demangle (%s), so it is not the record's "
                                "path %s; run drydock-objc resolve", id, sym, why, path);
             break;
         }
-        if (strcmp(f.path, path))
-            status = objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: symbol %s demangles to %s, not the record's path %s; "
-                               "run drydock-objc resolve", id, sym, f.path, path);
-        else if (c && (strcmp(f.own, first.own) || !objc_v0_copy_suffix(first.suffix) || !objc_v0_copy_suffix(f.suffix)))
-            status = objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: symbols %s and %s are not copies of one instance of the "
-                               "record's path %s; run drydock-objc resolve", id, symbols[0], sym, path);
-        for (r = f.roots; *r && status == OBJC_OK; r += strlen(r) + 1) {
-            const char *eq = strchr(r, '=');
-            size_t len = (size_t)(eq - r);
-            int named = 0, agrees = 0;
-            if ((len == 4 && !strncmp(r, "core", 4)) || (len == 5 && !strncmp(r, "alloc", 5)) || (len == 3 && !strncmp(r, "std", 3)))
-                continue;
-            for (k = 0; k < a->n_crates; k++)
-                if (a->crates[k].name && strlen(a->crates[k].name) == len && !strncmp(a->crates[k].name, r, len)) {
-                    named = 1;
-                    agrees |= a->crates[k].disambiguator && !strcmp(a->crates[k].disambiguator, eq + 1);
-                }
-            if (!agrees)
-                status = objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: symbol %s names crate %.*s with disambiguator %s, which "
-                                   "the build evidence %s; run drydock-objc resolve", id, sym, (int)len, r, eq + 1,
-                                   named ? "pins under another disambiguator" : "does not pin");
+        if (strcmp(f.path, path)) {
+            for (k = 0; k < nin && strcmp(in[k].symbol, sym); k++) ;
+            if (k == nin)
+                status = objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: symbol %s demangles to %s, not the record's path %s; "
+                                   "run drydock-objc resolve", id, sym, f.path, path);
+            objc_v0_function_free(&f);
+            continue;
         }
-        if (c) objc_v0_function_free(&f); else first = f;
+        if (first_sym && (strcmp(f.own, first.own) || !objc_v0_copy_suffix(first.suffix) || !objc_v0_copy_suffix(f.suffix)))
+            status = objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: symbols %s and %s are not copies of one instance of the "
+                               "record's path %s; run drydock-objc resolve", id, first_sym, sym, path);
+        if (status == OBJC_OK) status = roots_agree(a, id, sym, f.roots);
+        if (first_sym) objc_v0_function_free(&f); else { first = f; first_sym = sym; }
     }
     objc_v0_function_free(&first);
-    return status;
+    return status == OBJC_OK ? check_inlined(a, id, path, symbol, symbols, n, in, nin) : status;
 }
 
 /* Schema 2: in each copy of the record's function, in each slice, the guarded sends classify.c
@@ -570,7 +651,7 @@ int objc_apply_position_evidence(ObjcAnalysis *a) {
                     size_t c;
                     u->checked = 1;
                     if (!resolved) unresolved(a, u->id, u->path);
-                    else if (check_symbols(a, u->id, u->path, u->symbol, u->symbols, u->nsymbols) == OBJC_OK &&
+                    else if (check_symbols(a, u->id, u->path, u->symbol, u->symbols, u->nsymbols, u->inlined, u->ninlined) == OBJC_OK &&
                              check_sources(a, u->id, u->sources, u->nsources, "position-source-changed") == OBJC_OK) {
                         u->valid = 1;
                         for (c = 0; c < (u->symbol ? 1 : u->nsymbols) && u->valid; c++)
@@ -682,7 +763,7 @@ const ObjcGuardRecord *objc_guard_record(ObjcAnalysis *a, size_t ev) {
         if (a->be_schema != 2) return g;
         if (!g->checked) {
             g->checked = 1;
-            g->valid = check_symbols(a, g->id, g->path, g->symbol, g->symbols, g->nsymbols) == OBJC_OK &&
+            g->valid = check_symbols(a, g->id, g->path, g->symbol, g->symbols, g->nsymbols, g->inlined, g->ninlined) == OBJC_OK &&
                        check_sources(a, g->id, g->sources, g->nsources, "guard-source-changed") == OBJC_OK &&
                        check_coverage(a, g) == OBJC_OK;
         }
@@ -1248,3 +1329,72 @@ int objc_dsym_bind(ObjcAnalysis *a) {
     }
     return rc;
 }
+
+char **objc_inline_node_paths(const ObjcInlineMap *m) {
+    char **p = calloc(m->nnodes ? m->nnodes : 1, sizeof *p), why[200];
+    size_t i;
+    for (i = 0; p && i < m->nnodes; i++) {
+        ObjcV0Function f;
+        if (m->nodes[i].linkage && !objc_v0_function(m->nodes[i].linkage, &f, why, sizeof why)) {
+            p[i] = f.path; f.path = NULL; objc_v0_function_free(&f);
+        }
+    }
+    return p;
+}
+
+void objc_inline_node_paths_free(char **paths, size_t n) {
+    size_t i;
+    for (i = 0; paths && i < n; i++) free(paths[i]);
+    free(paths);
+}
+
+void objc_inlined_free(ObjcInlinedPath *p, size_t n) {
+    size_t i, k;
+    for (i = 0; p && i < n; i++) {
+        free(p[i].symbol);
+        for (k = 0; k < p[i].nchain; k++) free(p[i].chain[k]);
+        free(p[i].chain);
+    }
+    free(p);
+}
+
+int objc_inline_copies(const ObjcInlineMap *m, char *const *paths, const char *path, ObjcInlinedPath **out, uint32_t **leaf,
+                       size_t *n) {
+    unsigned char *code = calloc(m->nnodes ? m->nnodes : 1, 1);
+    size_t i, k, depth;
+    *out = NULL; *leaf = NULL; *n = 0;
+    if (!code) return -1;
+    for (i = 0; i < m->nranges; i++) if (m->ranges[i].hi > m->ranges[i].lo) code[m->ranges[i].node] = 1;
+    for (i = 0; i < m->nnodes; i++) {
+        uint32_t x = (uint32_t)i, *l;
+        ObjcInlinedPath *e;
+        const char *root;
+        if (m->nodes[i].parent == UINT32_MAX || !code[i] || !paths[i] || strcmp(paths[i], path)) continue;
+        for (depth = 1; m->nodes[x].parent != UINT32_MAX && paths[x] && depth <= m->nnodes; depth++) x = m->nodes[x].parent;
+        if (m->nodes[x].parent != UINT32_MAX || !paths[x]) continue;
+        root = m->nodes[x].linkage;
+        if (!(e = realloc(*out, (*n + 1) * sizeof *e))) goto oom;
+        *out = e;
+        if (!(l = realloc(*leaf, (*n + 1) * sizeof *l))) goto oom;
+        *leaf = l; l[*n] = (uint32_t)i;
+        e = &e[(*n)++];
+        e->nchain = 0;
+        if (!(e->symbol = malloc(strlen(root) + 2)) || !(e->chain = calloc(depth, sizeof *e->chain))) {
+            if (!e->symbol) e->chain = NULL;
+            goto oom;
+        }
+        sprintf(e->symbol, "%s%s", strncmp(root, "__", 2) ? "_" : "", root);
+        e->nchain = depth;
+        for (x = (uint32_t)i, k = depth; k--; x = m->nodes[x].parent)
+            if (!(e->chain[k] = strdup(paths[x]))) goto oom;
+    }
+    free(code);
+    return 0;
+oom:
+    free(code);
+    objc_inlined_free(*out, *n); free(*leaf);
+    *out = NULL; *leaf = NULL; *n = 0;
+    return -1;
+}
+
+void objc_base_symbol(const char *symbol, char *buf, size_t bufsz) { base_symbol(symbol, buf, bufsz); }
