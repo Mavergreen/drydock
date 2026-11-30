@@ -4901,7 +4901,7 @@ tgt_o4=$(tgt_at "$T/tgt.err" "^    swift-abi set legacy  ")
 # fat. The thin image needs four of its lines; the fat one adds a plain chained
 # slice, where the rename and the retag are no-ops.
 sed -n '/^It is this script/,/^\\fR$/p' "$ROOT/man/drydock-macho-rewrite.1" \
-    | sed -n '/^\\f(CW$/,/^\\fR$/{/^\\f/d;s/ *#.*//;p;}' >"$T/tgt_script.edits"
+    | sed -n '/^\.nf$/,/^\\fR$/{/^\.nf$/d;/^\\f/d;s/ *#.*//;p;}' >"$T/tgt_script.edits"
 [ "$(sed -n '1p;$p' "$T/tgt_script.edits" | tr '\n' '|')" = "fixups set classic|objc-methods set absolute|" ] \
     && [ "$(wc -l <"$T/tgt_script.edits" | tr -d ' ')" -eq 5 ] \
     && ok "target: the man page's edit script reads as five statements" \

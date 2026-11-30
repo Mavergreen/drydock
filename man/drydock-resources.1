@@ -33,14 +33,12 @@ Every subcommand takes \fB\-\-target 10.9\fR, the only target.
 The tool finds Drydock\(aqs reference data beside its real binary, under \fBshare/drydock/objc/reference\fR and \fBshare/drydock/resources/reference\fR.
 \fB\-\-references DIR\fR names another of the first, for \fBdump\fR, \fBcheck\fR and \fBconvert\fR; \fB\-\-resource\-references DIR\fR another of the second, for \fBbuild\fR, \fBcheck\fR and \fBconvert\fR.
 .SS Strict by default
-.PP
 \fBconvert\fR is strict: any finding no exception accepts means it writes nothing at all.
 \fB\-\-no\-strict\fR writes every nib but those it cannot encode or whose objects\(aq classes it cannot resolve, and still exits 1.
 A NIBArchive nib held back this way, by a \fBblocks\-write\fR finding, stays NIBArchive, and its \fBnibarchive\-format\fR line becomes a \fBfinding\fR that says so, even when the \fBblocks\-write\fR finding is accepted.
 Every nib is staged beside itself before any is renamed into place, so a nib that cannot be staged leaves every nib as it was.
 The renames themselves are one at a time: if one fails partway through a bundle, the nibs before it are new and the rest old, and the report names those written.
 .SS Adaptation rules
-.PP
 Two rules rewrite what 10.9 takes literally in a modern nib.
 They are on by default, \fB\-\-no\-adapt\fR turns both off, and \fB\-\-no\-adapt=RULE\fR turns off one:
 .IP \[bu] 2
@@ -53,11 +51,9 @@ Before 10.11, a label with no preferred width is measured as one line.
 \fBcheck\fR reports what a rule will fix as \fBwill\-adapt\fR, which strict mode allows; with \fB\-\-no\-adapt\fR the same problem is an ordinary \fBfinding\fR.
 \fBconvert\fR and \fBbuild\fR print each rewrite as \fBNIB: adapted: RULE (@N KEY)\fR.
 .SS Accepting gaps
-.PP
 \fB\-\-exceptions FILE\fR accepts findings you have judged harmless, one per line, four fields separated by tabs:
 .IP
 .nf
-\f(CW
 NIB_GLOB<TAB>KIND<TAB>ITEM<TAB>REASON
 *MFPreferencePane.nib	named-color-missing	labelColor	10.9 draws it opaque black, where 10.10 draws it black at 85%
 \fR
@@ -68,13 +64,11 @@ An accepted \fBstoryboard\fR finding covers every finding in that storyboard\(aq
 A line that accepts nothing is named on stderr.
 A malformed line is exit 4, before any work.
 .SS The dump
-.PP
 A dump starts with its version, the archive\(aqs format, and the superclass chain of every class it names.
 Then come the objects, \fB@N CLASS\fR, each with one \fBKEY = TYPE VALUE\fR line per value.
 Some lines from macFUSE\(aqs pane:
 .IP
 .nf
-\f(CW
 drydock-resources dump 1
 format nibarchive 1 10
 chain NSTextField : NSControl : NSView : NSResponder : NSObject
@@ -93,7 +87,6 @@ chain NSTextField : NSControl : NSView : NSResponder : NSObject
 and from the keyed archive \fBconvert\fR writes of it, where the label has gained its preferred width:
 .IP
 .nf
-\f(CW
 @37 NSTextField
   NSPreferredMaxLayoutWidth = f64 0x1.108p+9  # 545
 \fR

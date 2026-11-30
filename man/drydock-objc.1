@@ -73,7 +73,6 @@ A report is written for exit statuses 0, 1 and 4, never for 2, and never over an
 .IP \[bu] 2
 \fBunresolved\fR: anything the analyzer cannot prove either way, such as an open receiver or selector, or a class from an image the floor capture did not record.
 .SS Input strictness
-.PP
 Every JSON input (the reference manifest and cluster witnesses, build evidence, a provider declaration, objc-api exception evidence, reviewed evidence for \fBresolve\fR) must be one UTF-8 JSON object.
 From 0.7.0 these are refused as cannot-measure (exit 4), where 0.6 took them:
 .IP \[bu] 2
@@ -96,7 +95,6 @@ Nesting deeper than 513 levels is refused, as 10.9\(aqs Foundation refused it.
 A parse failure is \fBmalformed\-input\fR, its detail naming the line and column.
 An unknown key is named in document order: the first one the document holds.
 .SS Build evidence, schema 2
-.PP
 Reviewed build evidence is a JSON file a product keeps beside its source.
 Schema 2 keys each review to the code it was about, not to the revision it was made at.
 It names a prepared source tree by \fBsource.tree_sha256\fR, which \fBdrydock\-objc evidence \-\-tree\-digest\-only \-\-source\-root DIR\fR prints.
@@ -133,13 +131,11 @@ Everything else, \fBartifact\fR and \fBsource\fR included, is copied unchanged: 
 The output is the whole document with its keys sorted by Unicode code point (byte order of their UTF-8, so a non-ASCII key sorts after every ASCII one) and a 2-space indent.
 It exits 0 when it wrote the output; 2 for a usage error, or when \fBNEW_FILE\fR already exists (it never overwrites); 4 having written nothing, with each error on stderr: \fBstale\-build\-evidence\fR for a path no function of the artifact has or a crate no symbol names, \fBresolve\-ambiguous\fR as above, \fBmalformed\-build\-evidence\fR for evidence that is not schema 2.
 .SS Absent-only groups entered twice
-.PP
 \fBanalyze\fR proves an absent-only group\(aqs root from its constructor, with the image\(aqs data at its initial values.
 Other code may still call or jump to the entry of a function that run explored, such as a second initializer calling the root, when neither that function\(aqs own run nor the constructor\(aqs stores into image data, and its own run verifies as the root alone and reaches, reads and adds nothing the constructor\(aqs does not.
 So a root that records its state in a global, or a constructor that stores anywhere in the image, is refused.
 Anything else that refers into that run\(aqs code is \fBprovider\-foreign\-entry\fR.
 .SS Bridges: own-absent groups
-.PP
 A provider group with \fB\(dqguard\(dq: \(dqown\-absent\(dq\fR verifies a runtime bridge: code the app itself names, that adds methods at run time to the app\(aqs own classes, where the floor SDK lacks them.
 The group names no \fBclass\fR.
 Its members are all \fB\(dq\-\(dq\fR instance methods that return no struct or union, each with the implementation symbol of its IMP.
@@ -187,7 +183,6 @@ No class is verified, its IMPs\(aq sends are unreachable, the exit is 0, and its
 If something takes the root\(aqs address other than a bridge call, that is \fBprovider\-foreign\-entry\fR, and a \fBclass_addMethod\fR call outside the root\(aqs own function is \fBprovider\-unexplored\-mutation\fR.
 An instruction the analyzer does not model in the root, such as a vectorized loop, makes it cannot-measure; build such loops with vectorization disabled.
 .SS Undecoded bytes in code
-.PP
 Bytes in code that no instruction covers can hold a value that happens to land on a selector reference or lazy pointer, and \fBanalyze\fR refuses such a window as \fBundecodable\-objc\-reference\fR.
 Constant tables in assembly (aws-lc\(aqs, for one) do this by chance.
 \fBdrydock\-objc evidence \-\-link\-map FILE\fR binds the link\(aqs map as \fBlink_map.sha256\fR, with or without \fB\-\-provider\-prefix\fR.

@@ -51,7 +51,6 @@ A statement with the wrong number of operands is refused, naming the line.
 .SS Statements
 .IP
 .nf
-\f(CW
 load-command  delete    KIND        uuid | codesig | source-version
                                     | build-version | code-sign-drs
 segment       rename    OLD NEW
@@ -194,7 +193,6 @@ because a run that changes anything in \fB__LINKEDIT\fR also puts
 The report says so:
 .IP
 .nf
-\f(CW
 Mantle: __LINKEDIT re-packed in codesign_allocate\[aq]s order: 40,992 -> 38,176 bytes, 2,828 unreferenced bytes dropped
 \fR
 .fi
@@ -203,7 +201,6 @@ Mantle: __LINKEDIT re-packed in codesign_allocate\[aq]s order: 40,992 -> 38,176 
 \fBcodesign_allocate\fR would re-sign the file as it stands:
 .IP
 .nf
-\f(CW
 resign 10.9: ok
 resign 10.9: malformed object (unknown load command 4)
 resign 10.9: slice x86_64h: malformed object (unknown load command 4)
@@ -233,7 +230,6 @@ docs/apple-silicon-signing.md.
 .SS Directives
 .IP
 .nf
-\f(CW
 arch NAME           apply the script only to the slice named NAME (lipo\[aq]s
                     names: x86_64, x86_64h, arm64, arm64e, i386); repeatable.
                     Without it, every 64-bit slice of a fat file is edited
@@ -292,7 +288,6 @@ compat/README.md records why for each.
 rewritten by Drydock:
 .IP
 .nf
-\f(CW
 DD0C0005-0F08-41F7-86BC-466EEFDF3D0F
 \fR
 .fi
@@ -316,7 +311,6 @@ Stamp when telling a rewritten binary from the original matters more.
 .SS The \fBtarget\fR statement
 .IP
 .nf
-\f(CW
 target        10.9
 \fR
 .fi
@@ -334,7 +328,6 @@ It is this script, with each conditional line kept only where its
 condition holds:
 .IP
 .nf
-\f(CW
 fixups set classic                   # where LC_DYLD_CHAINED_FIXUPS is present
 minos at-most 10.9
 segment rename __DATA_CONST __DATA   # where __DATA_CONST holds __objc_ sections
@@ -418,7 +411,6 @@ statements \[em] the script is the plan.
 Where you write the line is where the expansion lands:
 .IP
 .nf
-\f(CW
 target 10.9
 
 dylib replace /System/Library/Frameworks/Metal.framework/Versions/A/Metal  \[at]loader_path/libMetalStub.dylib
@@ -431,7 +423,6 @@ produced each, since the same line does different things to different
 binaries:
 .IP
 .nf
-\f(CW
   target 10.9
     fixups set classic  (LC_DYLD_CHAINED_FIXUPS present)
       chained fixups -> LC_DYLD_INFO_ONLY; LC_BUILD_VERSION 12.0 (sdk 12.3) kept as LC_VERSION_MIN_MACOSX
@@ -481,7 +472,6 @@ A script that breaks either rule is refused before any statement runs,
 naming the first statement that broke it:
 .IP
 .nf
-\f(CW
 drydock-macho-rewrite edit: impl.o: \[ga]rpath append\[ga] is for linked images; a relocatable object or archive takes only \[ga]symbol rename\[ga]
 drydock-macho-rewrite edit: prog: symbol rename renames symbols in .o and .a files; a linked image is not supported
 \fR
@@ -499,7 +489,6 @@ with another name, and no symbol moves.
 The report counts the entries renamed:
 .IP
 .nf
-\f(CW
   symbol rename _foo _impl_foo
       symbol rename _foo -> _impl_foo: 1 entry
 \fR
@@ -540,7 +529,6 @@ keep their order, names and dates, padded as the input pads them.
 The report names each member the statement changed, then the total:
 .IP
 .nf
-\f(CW
   symbol rename _foo _impl_foo
       impl.o: 1 entry
       other.o: 1 entry
@@ -591,7 +579,6 @@ the script has no \fBarch\fR directive, the message suggests \fBarch x86_64\fR.
 Thin the kext with \fBllvm-lipo\fR, or select its slice:
 .IP
 .nf
-\f(CW
 llvm-lipo -thin x86_64 in.kext.bin -output thin
 printf \[aq]arch x86_64\[rs]nvnodeop replace _vnop_renamex_desc _vnop_rename_desc\[rs]n\[aq] \[rs]
     | drydock-macho-rewrite thin out
@@ -601,7 +588,6 @@ printf \[aq]arch x86_64\[rs]nvnodeop replace _vnop_renamex_desc _vnop_rename_des
 It reports one line per statement:
 .IP
 .nf
-\f(CW
       vnodeop replace _vnop_renamex_desc -> _vnop_rename_desc: 2 entries; removed undefined symbol #2347; 42 external relocations renumbered
 \fR
 .fi
@@ -651,7 +637,6 @@ A statement that needs more header pad than the image has makes room
 first, and says so:
 .IP
 .nf
-\f(CW
 Mantle: grew the header pad by 4096 bytes (16 -> 4112 available); contents raised by 0x1000; new UUID
 \fR
 .fi
@@ -750,7 +735,6 @@ and its value is moved.
 Four verbs read a file and change nothing:
 .IP
 .nf
-\f(CW
 drydock-macho-rewrite verify FILE          is the file structurally plausible?
 drydock-macho-rewrite info [--thin] FILE   load commands, ordinals, sections, header pad
 drydock-macho-rewrite imports FILE         TSV, one row per bind
@@ -827,7 +811,6 @@ From \fBdrydock-macho-rewrite info hello\fR, on a two-slice x86_64 +
 i386 build:
 .IP
 .nf
-\f(CW
 hello: 16576 bytes, 2 slices
 slice x86_64: 4312 bytes, 15 load commands, filetype=2
 LC[0] LC_SEGMENT_64 cmdsize=72
