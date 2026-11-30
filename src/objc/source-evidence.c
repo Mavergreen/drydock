@@ -88,6 +88,7 @@
  *     disagree, leave it open and say so. A receipt never closes the consumer's own sends.
  */
 #include "report.h"
+#include "dwarf-rd.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -693,42 +694,6 @@ const ObjcGuardRecord *objc_guard_record(ObjcAnalysis *a, size_t ev) {
 
 /* ---- DWARF .debug_line ------------------------------------------------------------------------ */
 
-typedef struct { const uint8_t *p, *end; int bad; } Rd;
-static uint64_t rd_n(Rd *r, int n) {
-    uint64_t v = 0;
-    int i;
-    if (r->bad || r->end - r->p < n) { r->bad = 1; return 0; }
-    for (i = 0; i < n; i++) v |= (uint64_t)r->p[i] << (8 * i);
-    r->p += n;
-    return v;
-}
-static uint64_t rd_uleb(Rd *r) {
-    uint64_t v = 0;
-    int shift = 0;
-    while (!r->bad) {
-        uint8_t b;
-        if (r->p >= r->end || shift > 63) { r->bad = 1; return 0; }
-        b = *r->p++;
-        v |= (uint64_t)(b & 0x7f) << shift;
-        shift += 7;
-        if (!(b & 0x80)) break;
-    }
-    return v;
-}
-static int64_t rd_sleb(Rd *r) {
-    int64_t v = 0;
-    int shift = 0;
-    uint8_t b = 0;
-    while (!r->bad) {
-        if (r->p >= r->end || shift > 63) { r->bad = 1; return 0; }
-        b = *r->p++;
-        v |= (int64_t)(b & 0x7f) << shift;
-        shift += 7;
-        if (!(b & 0x80)) break;
-    }
-    if (shift < 64 && (b & 0x40)) v |= -((int64_t)1 << shift);
-    return v;
-}
 static const char *rd_str(Rd *r) {
     const uint8_t *s = r->p;
     while (!r->bad && r->p < r->end && *r->p) r->p++;

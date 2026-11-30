@@ -193,7 +193,7 @@ target_link_libraries(objc-jansson-driver PRIVATE drydock_jansson)
 # source-evidence.c requires a receipt's `tool` line to equal.
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/tools/objc-source-inventory.c" OBJC_SOURCE_INVENTORY_SHA256)
 set(DRYDOCK_OBJC_SOURCES)
-foreach(m x86 macho-reader binding demangle-v0 reference report classify source-evidence source-hash provider linkmap attest regexec json)
+foreach(m x86 macho-reader binding demangle-v0 reference report classify source-evidence source-hash provider linkmap attest regexec json dwarf-info dsym)
   list(APPEND DRYDOCK_OBJC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/${m}.c")
 endforeach()
 
@@ -201,7 +201,7 @@ endforeach()
 # release version plus the first 16 hex of a SHA-256 over the bytes
 # objc-compat-build.sh's sources() hashed, in its order, with its first line
 # (the Drydock pin's commit) replaced by drydock-VERSION, since the reader core
-# is now this tree's own: "analyzer", the modules, report.h, demangle-v0.h, linkmap.h, attest.h, x86.h, regexec.h, json.h, main.c, the
+# is now this tree's own: "analyzer", the modules, report.h, demangle-v0.h, linkmap.h, attest.h, x86.h, regexec.h, json.h, dwarf-info.h, dwarf-rd.h, main.c, the
 # receipt tool, the thirteen reader-core modules it named, then every src/*.h in
 # byte order (file(GLOB) sorts byte-wise in any locale, as LC_ALL=C did for
 # sources()), then the Jansson pin and its jansson_config.h (the parser's depth limit). Each file is a configure dependency, so an edit reconfigures and
@@ -214,6 +214,8 @@ set(DRYDOCK_OBJC_ID_FILES ${DRYDOCK_OBJC_SOURCES}
   "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/x86.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/regexec.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/json.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/dwarf-info.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/dwarf-rd.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/main.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/tools/objc-source-inventory.c")
 foreach(m image fat x86len ordinals uleb rebase objc_meth arch_names grow exports hdrref linkedit trie)
@@ -301,8 +303,9 @@ endif()
 
 # Test tools, never installed: the reader/binding harness (objc-compat-build.sh --reader-driver), the
 # registration executor's (objc-regexec-test.sh), the argument-register one (objc-arity-test.sh), the v0
-# demangler's (objc-resolve-test.sh), json.c's (objc-json-test.sh) and the line-row order's (objc-line-order-test.sh).
-foreach(d reader regexec arity demangle json lines)
+# demangler's (objc-resolve-test.sh), json.c's (objc-json-test.sh), the line-row order's (objc-line-order-test.sh) and the
+# .dSYM inline map's (objc-inline-map-test.sh).
+foreach(d reader regexec arity demangle json lines inline)
   add_executable(objc-${d}-driver tests/objc/fixtures/${d}-driver.c $<TARGET_OBJECTS:drydock_objc_core>)
   target_include_directories(objc-${d}-driver PRIVATE src/objc)
   set_target_properties(objc-${d}-driver PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -702,7 +705,7 @@ set_tests_properties(objc_strict_input PROPERTIES ENVIRONMENT "DRYDOCK_OBJC=${DR
 # resolves, which is find_package(MavericksShipyard)'s scripts. They fetch the
 # pinned SDKs and clang22, and the reference-set test regenerates the set, so
 # they take minutes.
-foreach(t arity attest binding classification closure compare evidence-schema2 source-hash guard-evidence resolve provider reader regexec report report-parity gh-acceptance line-order sdk-inventory sdk-signatures cli)
+foreach(t arity attest binding classification closure compare evidence-schema2 inline-map source-hash guard-evidence resolve provider reader regexec report report-parity gh-acceptance line-order sdk-inventory sdk-signatures cli)
   string(REPLACE "-" "_" n "${t}")
   if(t STREQUAL "cli")
     set(f cli-test.sh)
@@ -711,7 +714,7 @@ foreach(t arity attest binding classification closure compare evidence-schema2 s
   endif()
   drydock_add_test(NAME objc_${n} COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/objc/${f}")
   set_tests_properties(objc_${n} PROPERTIES TIMEOUT 3600 ENVIRONMENT
-    "DRYDOCK_OBJC=${DRYDOCK_OBJC_EXE};DRYDOCK_OBJC_ARCH=${CMAKE_OSX_ARCHITECTURES};DRYDOCK_OBJC_ANALYZER_ID=${DRYDOCK_OBJC_ANALYZER_ID};DRYDOCK_OBJC_READER_DRIVER=$<TARGET_FILE:objc-reader-driver>;DRYDOCK_OBJC_ARITY_DRIVER=$<TARGET_FILE:objc-arity-driver>;DRYDOCK_OBJC_DEMANGLE_DRIVER=$<TARGET_FILE:objc-demangle-driver>;DRYDOCK_OBJC_REGEXEC_DRIVER=$<TARGET_FILE:objc-regexec-driver>;DRYDOCK_OBJC_LINES_DRIVER=$<TARGET_FILE:objc-lines-driver>;DRYDOCK_MACHO_REWRITE=${DRYDOCK_DMR};DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>;SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS};DRYDOCK_BUILD_DIR=${CMAKE_BINARY_DIR};DRYDOCK_CTEST=${CMAKE_CTEST_COMMAND}")
+    "DRYDOCK_OBJC=${DRYDOCK_OBJC_EXE};DRYDOCK_OBJC_ARCH=${CMAKE_OSX_ARCHITECTURES};DRYDOCK_OBJC_ANALYZER_ID=${DRYDOCK_OBJC_ANALYZER_ID};DRYDOCK_OBJC_READER_DRIVER=$<TARGET_FILE:objc-reader-driver>;DRYDOCK_OBJC_ARITY_DRIVER=$<TARGET_FILE:objc-arity-driver>;DRYDOCK_OBJC_DEMANGLE_DRIVER=$<TARGET_FILE:objc-demangle-driver>;DRYDOCK_OBJC_REGEXEC_DRIVER=$<TARGET_FILE:objc-regexec-driver>;DRYDOCK_OBJC_LINES_DRIVER=$<TARGET_FILE:objc-lines-driver>;DRYDOCK_OBJC_INLINE_DRIVER=$<TARGET_FILE:objc-inline-driver>;DRYDOCK_MACHO_REWRITE=${DRYDOCK_DMR};DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>;SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS};DRYDOCK_BUILD_DIR=${CMAKE_BINARY_DIR};DRYDOCK_CTEST=${CMAKE_CTEST_COMMAND}")
 endforeach()
 # platform: the halves of these two that compile and run the Mach-O libclang semantic reader (objc-sdk-inventory.sh builds
 # it with the pinned clang22 and runs it) have no Linux form; the argument checks that need no compiler stay above.
@@ -916,6 +919,18 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS)
       target_compile_definitions(resources-${d}-asan-driver PRIVATE _XOPEN_SOURCE=700)
     endif()
   endforeach()
+  add_executable(objc-inline-asan-driver tests/objc/fixtures/inline-driver.c src/objc/dwarf-info.c src/objc/dsym.c)
+  target_include_directories(objc-inline-asan-driver PRIVATE src/objc)
+  set_target_properties(objc-inline-asan-driver PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+  target_compile_options(objc-inline-asan-driver PRIVATE -O1 -g -fsanitize=address -fno-omit-frame-pointer -Wall)
+  target_link_options(objc-inline-asan-driver PRIVATE -fsanitize=address)
+  target_link_libraries(objc-inline-asan-driver PRIVATE drydockcore)
+  if(NOT APPLE)
+    target_compile_definitions(objc-inline-asan-driver PRIVATE _XOPEN_SOURCE=700)
+  endif()
+  drydock_add_test(NAME objc_inline_map_asan COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/objc/objc-inline-map-test.sh)
+  set_tests_properties(objc_inline_map_asan PROPERTIES TIMEOUT 3600 ENVIRONMENT
+    "DRYDOCK_OBJC_INLINE_DRIVER=$<TARGET_FILE:objc-inline-asan-driver>;DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>;SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS}")
   drydock_add_test(NAME resources_nibarchive_asan COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/resources/nibarchive-test.sh)
   set_tests_properties(resources_nibarchive_asan PROPERTIES
     ENVIRONMENT "DRYDOCK_RESOURCES_GRAPH_DRIVER=$<TARGET_FILE:resources-graph-asan-driver>")

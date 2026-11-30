@@ -1,11 +1,11 @@
 # platform: host-agnostic -- every fixture a test builds comes from clang22 and its LLVM tools, never the host's.
 # Sourced; needs ROOT. CLANG22 (a prefix; ctest passes it) or, unset, shipyard's fetch_clang22.sh over the pin.
-# Exports CC CXX AR RANLIB LIBTOOL NM OTOOL LIPO STRINGS STRIP, each only if not already set. CC and CXX build x86_64
-# fixtures under clang22's own cfg (x86_64, 10.9), but against shipyard's pinned 10.9 SDK (fetch_sdk.sh), not the cfg's
-# <prefix>/SDKs, and with -fuse-ld=lld where clang does not link with ld64.lld unasked; that SDK has no arm64. CC_ARM64
-# builds arm64 fixtures, and HOST_CC the helpers a test runs on this host, for the hardware's arch (exec-arch.sh's
-# hardware_arch, never DRYDOCK_HOST_ARM64): both are clang22 without its cfg, against shipyard's pinned SDK for their
-# arch (fetch_sdk.sh), arm64 at 11.0 and x86_64 at 10.9.
+# Exports CC CXX AR RANLIB LIBTOOL NM OTOOL LIPO STRINGS STRIP DSYMUTIL DWARFDUMP, each only if not already set.
+# CC and CXX build x86_64 fixtures under clang22's own cfg (x86_64, 10.9), but against shipyard's pinned 10.9 SDK
+# (fetch_sdk.sh), not the cfg's <prefix>/SDKs, and with -fuse-ld=lld where clang does not link with ld64.lld unasked;
+# that SDK has no arm64. CC_ARM64 builds arm64 fixtures, and HOST_CC the helpers a test runs on this host, for the
+# hardware's arch (exec-arch.sh's hardware_arch, never DRYDOCK_HOST_ARM64): both are clang22 without its cfg, against
+# shipyard's pinned SDK for their arch (fetch_sdk.sh), arm64 at 11.0 and x86_64 at 10.9.
 
 _tc_scripts=${SHIPYARD_SCRIPTS:-/usr/local/mavergreen/shipyard/share/cmake/MavericksShipyard/scripts}
 _toolchain_prefix() {
@@ -70,6 +70,8 @@ _tc_cxx=$_tc_w/cxx
 : "${LIPO:=$_tc_bin/llvm-lipo}"
 : "${STRINGS:=$_tc_bin/llvm-strings}"
 : "${STRIP:=$_tc_bin/llvm-strip}"
-export CC CC_ARM64 HOST_CC CXX AR RANLIB LIBTOOL NM OTOOL LIPO STRINGS STRIP
+: "${DSYMUTIL:=$_tc_bin/dsymutil}"
+: "${DWARFDUMP:=$_tc_bin/llvm-dwarfdump}"
+export CC CC_ARM64 HOST_CC CXX AR RANLIB LIBTOOL NM OTOOL LIPO STRINGS STRIP DSYMUTIL DWARFDUMP
 unset _tc_cc _tc_cxx _tc_bin _tc_scripts _tc_out _tc_ld _tc_cfg_ld _tc_w _toolchain_prefix_dir
 unset -f _tc_wrap _tc_bare
