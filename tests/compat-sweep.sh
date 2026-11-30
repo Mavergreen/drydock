@@ -211,7 +211,7 @@ export MT_SOURCED
 . "$ROOT/compat/translate.sh"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/macho-compat-sweep.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+trap 'rc=$?; rm -rf "$T"; exit $rc' EXIT INT TERM
 mkdir -p "$T/A" "$T/B"
 
 # ---- the base image -----------------------------------------------------

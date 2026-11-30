@@ -129,7 +129,7 @@ produce() {
   mkdir -p "$out"
   out=$(cd "$out" && pwd)
   work=$(mktemp -d "${TMPDIR:-/tmp}/equivalence.XXXXXX")
-  trap 'rm -rf "$work"' EXIT
+  trap 'rc=$?; rm -rf "$work"; exit $rc' EXIT
   cp "$in"/* "$work/"
   printf '%s %s\n' "$(sha "$bin/drydock-macho-rewrite")" "$(uname -m)" > "$out/drydock.sha256"
   cases=0

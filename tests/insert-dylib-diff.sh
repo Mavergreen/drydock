@@ -111,7 +111,7 @@ NEWDIR=$(dirname "$NEWBIN")
 MR="$NEWDIR/drydock-macho-rewrite"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/insert-dylib-diff.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+trap 'rc=$?; rm -rf "$T"; exit $rc' EXIT INT TERM
 mkdir -p "$T/A" "$T/B"
 
 DYLIB=/usr/lib/libinsertdylibdiff.dylib

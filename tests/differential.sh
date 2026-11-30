@@ -87,7 +87,7 @@ done
 [ -n "$ref_bin" ] || { echo "differential: $REF has none of drydock-macho-rewrite/machorewrite/machotool/macho9" >&2; exit 1; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/macho-differential.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT INT TERM
+trap 'rc=$?; rm -rf "$T"; exit $rc' EXIT INT TERM
 mkdir -p "$T/A" "$T/B"
 
 # ---- corpus -------------------------------------------------------------

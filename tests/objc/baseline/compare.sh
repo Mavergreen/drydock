@@ -116,7 +116,7 @@ REFS=$(CDPATH= cd -- "$REFS" 2>/dev/null && pwd) || fail "no reference set $REFS
 if [ -n "${COMPARE_WORK:-}" ]; then
   WORK=$COMPARE_WORK; mkdir -p "$WORK"
 else
-  WORK=$(mktemp -d "${TMPDIR:-/tmp}/compare.XXXXXX"); trap 'rm -rf "$WORK"' EXIT
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/compare.XXXXXX"); trap 'rc=$?; rm -rf "$WORK"; exit $rc' EXIT
 fi
 
 # the baseline is stale if any recorded input changed
