@@ -381,6 +381,15 @@ OLO=$1 LLO=$2 LHI=$3 perl -0777 -pi -e '$o = pack("Q<Q<", hex $ENV{LLO}, hex $EN
   s/\Q$o\E/$n/ == 1 or die "the direct leaf copy not found once\n"' "$DA" || fail 'widening the direct leaf copy'
 analyze "$T/a/root" "$A" --build-evidence "$T/ev-r3-leaf" --source-root "$T/src" --dsym "$T/amb.dSYM"
 disagrees 'ranges that do not nest' 'p-leaf: this send in' "may lie in an inlined copy of fixture::leaf, but the .dSYM's ranges do not nest here"
+# A row whose selectors no send there has is not asked about those sends, so their ranges do not fail the run.
+ev3 "$T/ev-amb-r3" "$A" '' "$(pos p-leaf fixture::leaf "$LEAF_KEYS" NSDictionary '"copy"')" ''
+analyze "$T/a/root" "$A" --build-evidence "$T/ev-amb-r3" --source-root "$T/src" --dsym "$T/amb.dSYM"
+clean 'ranges that do not nest, an R3 row of another selector'
+grep -F '"unused_position_evidence": ["p-leaf"]' "$T/report" >/dev/null || fail 'ranges that do not nest: the R3 row was used'
+ev3 "$T/ev-amb-r2" "$A" '' '' "$(printf '{"id": "t-leaf", "path": "fixture::leaf", %s, "rust_type": "fixture::Dict", "position": "self", "selectors": ["copy"], "kind": "-", %s, "note": "n"}' "$LEAF_KEYS" "$SRC")"
+analyze "$T/a/root" "$A" --build-evidence "$T/ev-amb-r2" --source-root "$T/src" --dsym "$T/amb.dSYM"
+clean 'ranges that do not nest, an R2 row of another selector'
+grep -F '"unused_type_evidence": ["t-leaf"]' "$T/report" >/dev/null || fail 'ranges that do not nest: the R2 row was used'
 
 # A row whose function is not inlined: the same report with and without the .dSYM, but for its hash.
 ev3 "$T/ev-alone" "$A" '' "$(pos p-alone fixture::alone '"symbol": "__RNvCs1In_7fixture5alone"')" ''

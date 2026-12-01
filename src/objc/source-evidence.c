@@ -336,9 +336,9 @@ int objc_apply_type_evidence(ObjcAnalysis *a) {
                 ObjcTypeEvidence *t = &a->types[j];
                 int resolved = t->symbol || t->nsymbols, h = 0;
                 uint64_t copy;
-                if (resolved && (h = ROW_REACHES(a, t, s->evidence, &copy)) <= 0) { if (h < 0) status = OBJC_CANNOT_MEASURE; continue; }
                 for (k = 0; k < t->nselectors && strcmp(t->selectors[k], s->selector); k++) ;
                 if (k == t->nselectors) continue;
+                if (resolved && (h = ROW_REACHES(a, t, s->evidence, &copy)) <= 0) { if (h < 0) status = OBJC_CANNOT_MEASURE; continue; }
                 if (!t->checked) {
                     size_t c, nlv = 0;
                     CopyLeaf *lv = NULL;
@@ -376,9 +376,9 @@ int objc_apply_type_evidence(ObjcAnalysis *a) {
             const ObjcTypeMap *m = type_map(a, t->rust_type);
             char basis[2048], prov[2048];
             uint64_t copy;
-            if (!m || ROW_HOLDS(a, t, s->evidence, &copy) <= 0) continue;
+            if (!m) continue;
             for (k = 0; k < t->nselectors && strcmp(t->selectors[k], s->selector); k++) ;
-            if (k == t->nselectors) continue;
+            if (k == t->nselectors || ROW_HOLDS(a, t, s->evidence, &copy) <= 0) continue;
             snprintf(basis, sizeof basis, "R2 %s: %s %s of %s, objc2 maps it to %s", t->id, t->position, t->rust_type,
                      e->function, m->cls);
             with_proof(basis, sizeof basis, e, copy);
@@ -855,9 +855,9 @@ int objc_apply_position_evidence(ObjcAnalysis *a) {
                 ObjcPositionEvidence *u = &a->positions[j];
                 int resolved = u->symbol || u->nsymbols, h = 0;
                 uint64_t copy;
-                if (resolved && (h = ROW_REACHES(a, u, s->evidence, &copy)) <= 0) { if (h < 0) status = OBJC_CANNOT_MEASURE; continue; }
                 for (k = 0; k < u->nselectors && strcmp(u->selectors[k], s->selector); k++) ;
                 if (k == u->nselectors) continue;
+                if (resolved && (h = ROW_REACHES(a, u, s->evidence, &copy)) <= 0) { if (h < 0) status = OBJC_CANNOT_MEASURE; continue; }
                 if (!u->checked) {
                     size_t c, nlv = 0;
                     CopyLeaf *lv = NULL;
@@ -898,9 +898,8 @@ int objc_apply_position_evidence(ObjcAnalysis *a) {
          * or kind are refused, whichever comes first and even when one class descends from the other. */
         for (j = 0; j < a->n_positions; j++) {
             ObjcPositionEvidence *u = &a->positions[j];
-            if (ROW_HOLDS(a, u, s->evidence, &copy) <= 0) continue;
             for (k = 0; k < u->nselectors && strcmp(u->selectors[k], s->selector); k++) ;
-            if (k == u->nselectors) continue;
+            if (k == u->nselectors || ROW_HOLDS(a, u, s->evidence, &copy) <= 0) continue;
             if (!t) { t = u; t_copy = copy; continue; }
             if (strcmp(t->cls, u->cls) || strcmp(t->kind, u->kind))
                 return objc_fail(a, "position-contradicted", e->slice, e->address, "%s and %s: %s in %s is %s%s by one and %s%s by the other",
@@ -935,9 +934,8 @@ int objc_apply_position_evidence(ObjcAnalysis *a) {
         }
         for (j = 0; j < a->n_positions; j++) {   /* every agreeing row is used */
             ObjcPositionEvidence *u = &a->positions[j];
-            if (ROW_HOLDS(a, u, s->evidence, &copy) <= 0) continue;
             for (k = 0; k < u->nselectors && strcmp(u->selectors[k], s->selector); k++) ;
-            if (k < u->nselectors) u->used = 1;
+            if (k < u->nselectors && ROW_HOLDS(a, u, s->evidence, &copy) > 0) u->used = 1;
         }
         if (s->origin != OBJC_ORIGIN_OPEN) continue;
         if (!strcmp(t->form, "result"))
