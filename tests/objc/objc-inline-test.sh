@@ -8,6 +8,9 @@
 #       joining the row's symbols; analyze refuses an inlined_path the .dSYM does not confirm. A guard, R2 or R3 row
 #       reaches a send in an inlined copy of its function, nested copies included, and nothing else its outer function
 #       holds; each copy is checked as an out-of-line function is, and one that disagrees is inline-match-disagrees.
+#       A row's functions, out of line and inlined, are copies of one instance, else resolve-ambiguous (resolve) or
+#       malformed-build-evidence (analyze); a copy of another version of a pinned crate is not the row's, and a row
+#       reaches a copy only as analyze confirmed it.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
@@ -284,14 +287,15 @@ mkdir -p "$T/src"
 printf 'reviewed\n' >"$T/src/lib.rs"
 TREE=$("$DRYDOCK_OBJC" evidence --tree-digest-only --source-root "$T/src") || fail "--tree-digest-only: exit $?"
 SRC="\"sources\": [{\"cite\": \"tree:lib.rs\", \"sha256\": \"$(sha "$T/src/lib.rs")\"}]"
-# spec: ev3 OUT ARTIFACT GUARDS POSITIONS TYPES: schema-2 evidence for ARTIFACT, its cites under $T/src
+# spec: ev3 OUT ARTIFACT GUARDS POSITIONS TYPES [CRATES]: schema-2 evidence for ARTIFACT, its cites under $T/src,
+#       pinning fixture and CRATES
 ev3() {
   printf '{"schema": 2, "kind": "objc-build-evidence", "artifact": {"path": "bin/app", "sha256": "%s"},
  "source": {"tree_sha256": "%s", "revision": "r", "patches_sha256": "p", "features": "f"},
- "crates": [{"name": "fixture", "version": "1.0.0", "checksum": "c", "disambiguator": "1In"}],
+ "crates": [{"name": "fixture", "version": "1.0.0", "checksum": "c", "disambiguator": "1In"}%s],
  "type_map": [{"rust_type": "fixture::Dict", "class": "NSDictionary", "source": "s"}, {"rust_type": "fixture::Other", "class": "NSArray", "source": "s"}],
  "type_evidence": [%s], "binding_receipt": [], "guards": [%s], "position_evidence": [%s]}\n' \
-    "$(sha "$2")" "$TREE" "$5" "$3" "$4" >"$1"
+    "$(sha "$2")" "$TREE" "${6:+, $6}" "$5" "$3" "$4" >"$1"
 }
 ALL_SELS='"objectForKey:", "count", "description"'
 # spec: pos ID PATH KEYS [CLASS [SELECTORS]]: a position row, a downcast to CLASS (NSDictionary), of SELECTORS ($ALL_SELS)
@@ -449,6 +453,111 @@ ev3 "$T/ev-ge" "$T/ge/root/bin/app" "$(guard 1)" '' ''
 analyze "$T/ge/root" "$T/ge/root/bin/app" --build-evidence "$T/ev-ge" --source-root "$T/src" --dsym "$T/ge/app.dSYM"
 disagrees 'a copy holding a guarded send the guard does not cover' 'g-leaf: the copy of fixture::leaf inlined along ' \
   'measures 2 guarded objectForKey: sends in x86_64; the record covers 1'
+
+# spec: one path inlined from two versions of one crate: demo::helper of demo 1.0.0 and of 2.0.0 read alike, but are
+#       not copies of one instance. With both pinned, resolve is resolve-ambiguous and analyze refuses a row that
+#       lists both; with one pinned, the row reaches that version's copies alone, the other's sends staying open.
+VX=$HERE/fixtures/inline-versions
+# spec: vbuild NAME [CFLAG]...: $T/NAME/root/bin/app and $T/NAME/app.dSYM from inline-versions, demo built in a
+#       registry-style NAME-VERSION directory per version, since the debug map is what ties a disambiguator to a version
+vbuild() {
+  vn=$1; shift
+  mkdir -p "$T/$vn/root/bin" "$T/$vn/lto"
+  for v in 1 2; do
+    mkdir -p "$T/$vn/reg/demo-$v.0.0/src"
+    cp "$VX/demo.c" "$T/$vn/reg/demo-$v.0.0/src/lib.c"
+    (cd "$T/$vn/reg/demo-$v.0.0" && env -i PATH=/usr/bin:/bin "$CC" -g -O2 -flto=thin -DDIS=${v}V$v "$@" -c src/lib.c -o lib.o) ||
+      return 1
+  done
+  env -i PATH=/usr/bin:/bin "$CC" -g -O2 -flto=thin -c "$VX/app.c" -o "$T/$vn/app.o" &&
+  env -i PATH=/usr/bin:/bin "$CC" -O2 -flto=thin "$T/$vn/app.o" "$T/$vn/reg/demo-1.0.0/lib.o" "$T/$vn/reg/demo-2.0.0/lib.o" \
+    -lobjc ${LDX:-} -Wl,-dead_strip -o "$T/$vn/root/bin/app" -Wl,-object_path_lto,"$T/$vn/lto" &&
+  "$DSYMUTIL" "$T/$vn/root/bin/app" -o "$T/$vn/app.dSYM" 2>"$T/err"
+}
+vbuild v || fail 'building the two-version fixture'
+VA=$T/v/root/bin/app VONE=__RNvCs7Ab_3app3one VTWO=__RNvCs7Ab_3app3two VBOTH=__RNvCs7Ab_3app4both
+analyze "$T/v/root" "$VA" --dsym "$T/v/app.dSYM"
+[ "$(closures $VONE objectForKey:)" = 'null ' ] && [ "$(closures $VTWO objectForKey:)" = 'null ' ] &&
+  [ "$(closures $VBOTH objectForKey:)" = 'null null ' ] || fail 'the two-version fixture does not inline helper as its header says'
+DEMO1='{"name": "demo", "version": "1.0.0", "checksum": "c1", "disambiguator": "1V1"}'
+DEMO2='{"name": "demo", "version": "2.0.0", "checksum": "c2", "disambiguator": "2V2"}'
+# spec: vresolve OUT CRATES: resolve --dsym of a row for demo::helper, the reviewed evidence pinning CRATES; rc, $T/err
+vresolve() {
+  printf '{"schema": 2, "kind": "objc-build-evidence", "crates": [%s], "guards": [], "type_evidence": [],
+ "position_evidence": [{"id": "p-helper", "path": "demo::helper"}]}\n' "$2" >"$T/v/reviewed.json"
+  rc=0; "$DRYDOCK_OBJC" resolve --artifact "$VA" --reviewed "$T/v/reviewed.json" --output "$1" --dsym "$T/v/app.dSYM" \
+    2>"$T/err" || rc=$?
+}
+vresolve "$T/v/both.json" '{"name": "demo", "version": "1.0.0"}, {"name": "demo", "version": "2.0.0"}'
+[ "$rc" = 4 ] || fail "resolve, two versions pinned: exit $rc, want 4"
+grep -F 'resolve-ambiguous: p-helper: path demo::helper' "$T/err" | grep -F 'not copies of one instance' >/dev/null ||
+  fail 'resolve, two versions pinned: not resolve-ambiguous'
+[ ! -e "$T/v/both.json" ] || fail 'resolve, two versions pinned: wrote output'
+ev3 "$T/v/ev-both" "$VA" '' "$(pos p-helper demo::helper "\"symbols\": [\"$VONE\", \"$VTWO\", \"$VBOTH\"], \"inlined_path\": [$(chain $VONE app::one demo::helper), $(chain $VTWO app::two demo::helper), $(chain $VBOTH app::both demo::helper)]")" '' "$DEMO1, $DEMO2"
+analyze "$T/v/root" "$VA" --build-evidence "$T/v/ev-both" --source-root "$T/src" --dsym "$T/v/app.dSYM"
+rejected 'a row listing two versions' 'p-helper: symbols '
+grep '"code": "malformed-build-evidence"' "$T/report" | grep -F 'are not copies of one instance of the record'"'"'s path demo::helper' >/dev/null ||
+  fail "a row listing two versions: not 'not copies of one instance'"
+grep -F '"receiver_closure": "R3"' "$T/report" >/dev/null && fail 'a row listing two versions closed a send'
+vresolve "$T/v/one.json" '{"name": "demo", "version": "1.0.0"}'
+[ "$rc" = 0 ] || fail "resolve, one version pinned: exit $rc"
+cat >"$T/v/one.want" <<EOW
+{
+  "crates": [
+    {
+      "disambiguator": "1V1",
+      "name": "demo",
+      "version": "1.0.0"
+    }
+  ],
+  "guards": [],
+  "kind": "objc-build-evidence",
+  "position_evidence": [
+    {
+      "id": "p-helper",
+      "inlined_path": [
+$(entry $VONE app::one demo::helper),
+$(entry $VBOTH app::both demo::helper)
+      ],
+      "path": "demo::helper",
+      "symbols": [
+        "$VONE",
+        "$VBOTH"
+      ]
+    }
+  ],
+  "schema": 2,
+  "type_evidence": []
+}
+EOW
+diff "$T/v/one.want" "$T/v/one.json" >"$T/err" || fail 'resolve, one version pinned: not its copies alone'
+ev3 "$T/v/ev-one" "$VA" '' "$(pos p-helper demo::helper "\"symbols\": [\"$VONE\", \"$VBOTH\"], \"inlined_path\": [$(chain $VONE app::one demo::helper), $(chain $VBOTH app::both demo::helper)]")" '' "$DEMO1"
+analyze "$T/v/root" "$VA" --build-evidence "$T/v/ev-one" --source-root "$T/src" --dsym "$T/v/app.dSYM"
+clean 'one version pinned'
+[ "$(closures $VONE objectForKey:)" = 'R3 ' ] || fail "one version pinned: one's send is '$(closures $VONE objectForKey:)'"
+[ "$(closures $VBOTH objectForKey:)" = 'R3 null ' ] || fail "one version pinned: both's sends are '$(closures $VBOTH objectForKey:)'"
+[ "$(closures $VTWO objectForKey:)" = 'null ' ] || fail "one version pinned: two's send is '$(closures $VTWO objectForKey:)'"
+[ "$(proofs 'reviewed in demo::helper, inlined into app::both"')" = 1 ] || fail 'one version pinned: the proof in both'
+
+# The same for a guard row: listing both versions is refused, and with one pinned each copy of it holds what it covers.
+LDX=-Wl,-needed_framework,Foundation vbuild vg -DGUARD || fail 'building the guarded two-version fixture'
+VG=$T/vg/root/bin/app
+# spec: vguard KEYS: a reviewed guard row for demo::helper, resolved by KEYS, covering one guarded objectForKey: send
+vguard() {
+  printf '{"id": "g-helper", "path": "demo::helper", %s, "selector": "objectForKey:", "guard": "respondsToSelector:", "fallback": "returns d", %s, "covers": [{"selector": "objectForKey:", "count": 1}], "provenance": {"revision": "r", "patches_sha256": "p", "features": "f"}, "review": {"status": "reviewed", "reviewer": "A. Reviewer", "reason": "NO returns d"}}' \
+    "$1" "$SRC"
+}
+ev3 "$T/vg/ev-both" "$VG" "$(vguard "\"symbols\": [\"$VONE\", \"$VTWO\", \"$VBOTH\"], \"inlined_path\": [$(chain $VONE app::one demo::helper), $(chain $VTWO app::two demo::helper), $(chain $VBOTH app::both demo::helper)]")" '' '' "$DEMO1, $DEMO2"
+analyze "$T/vg/root" "$VG" --build-evidence "$T/vg/ev-both" --source-root "$T/src" --dsym "$T/vg/app.dSYM"
+rejected 'a guard row listing two versions' 'are not copies of one instance of the record'"'"'s path demo::helper'
+grep -F '"verdict": "guarded"' "$T/report" >/dev/null && fail 'a guard row listing two versions guarded a send'
+ev3 "$T/vg/ev-one" "$VG" "$(vguard "\"symbols\": [\"$VONE\", \"$VBOTH\"], \"inlined_path\": [$(chain $VONE app::one demo::helper), $(chain $VBOTH app::both demo::helper)]")" '' '' "$DEMO1"
+analyze "$T/vg/root" "$VG" --build-evidence "$T/vg/ev-one" --source-root "$T/src" --dsym "$T/vg/app.dSYM"
+clean 'a guard row, one version pinned'
+[ "$(verdicts $VONE objectForKey:)" = 'guarded ' ] || fail "a guard row, one version pinned: one's send is '$(verdicts $VONE objectForKey:)'"
+[ "$(verdicts $VBOTH objectForKey:)" = 'guarded unresolved ' ] ||
+  fail "a guard row, one version pinned: both's sends are '$(verdicts $VBOTH objectForKey:)'"
+[ "$(verdicts $VTWO objectForKey:)" = 'unresolved ' ] || fail "a guard row, one version pinned: two's send is '$(verdicts $VTWO objectForKey:)'"
 
 # Rows whose function is not inlined: objc-evidence-schema2-test.sh's row cases, with and without a matching .dSYM,
 # give the same report but for its hash.

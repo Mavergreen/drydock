@@ -232,11 +232,15 @@ typedef struct { char *selector; uint64_t count; } ObjcCover;
 /* An inlined copy of a row's function (`inlined_path`): the artifact symbol of its outermost function, and the
  * demangled paths from that function down to the row's. */
 typedef struct { char *symbol; char **chain; size_t nchain; } ObjcInlinedPath;
+/* An inlined copy analyze confirmed for a row (source-evidence.c check_inlined): the .dSYM slice's arch, the copy's DIE
+ * and its inlined_path entry. A row reaches a send in a copy only through one of these. */
+typedef struct { const char *slice; uint64_t die; size_t entry; } ObjcCopy;
 typedef struct {
     char *id, *symbol, *rust_type, *position, *kind, *source;
     char **selectors; size_t nselectors;
     char *path, *note; char **symbols; size_t nsymbols;     /* schema 2 */
     ObjcInlinedPath *inlined; size_t ninlined;
+    ObjcCopy *copies; size_t ncopies;
     ObjcCite *sources; size_t nsources;
     int used, checked, valid;
 } ObjcTypeEvidence;
@@ -246,6 +250,7 @@ typedef struct {
     char **selectors; size_t nselectors;
     char *path, *note; char **symbols; size_t nsymbols;     /* schema 2 */
     ObjcInlinedPath *inlined; size_t ninlined;
+    ObjcCopy *copies; size_t ncopies;
     ObjcCite *sources; size_t nsources;
     int used, checked, valid;
 } ObjcPositionEvidence;
@@ -256,6 +261,7 @@ typedef struct {
     char *review_status, *reviewer, *review_reason;
     char *path; char **symbols; size_t nsymbols;            /* schema 2 */
     ObjcInlinedPath *inlined; size_t ninlined;
+    ObjcCopy *copies; size_t ncopies;
     ObjcCite *sources; size_t nsources;
     ObjcCover *covers; size_t ncovers;
     int used, checked, valid;

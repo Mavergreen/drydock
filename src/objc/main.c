@@ -2049,11 +2049,14 @@ static int rv_inlined_sort(const void *x, const void *y) {
     return c ? c : (p->nchain > q->nchain) - (p->nchain < q->nchain);
 }
 /* resolve --dsym: each copy of path a bound slice of the .dSYM holds inlined, once per artifact symbol of its outermost
- * function, sorted and unique. */
+ * function, sorted and unique; a copy from another version of a pinned crate is not path's. Every copy recorded must be
+ * a copy of one instance with own0 (the row's own function's mangled path, *own0_ok its suffix one copies may differ
+ * by), or with the first copy when own0 is NULL: else *copies is 0. *leaves gets each recorded copy's linkage name. */
 static int rv_inlined(ObjcAnalysis *a, const RvFunction *fns, size_t nfns, const RvPins *pins, const char *path,
-                      ObjcInlinedPath **out, size_t *n) {
+                      const char *own0, int own0_ok, int *copies, Strv *leaves, ObjcInlinedPath **out, size_t *n) {
     size_t s, j, k, f, ncp, w;
-    char why[200];
+    char why[200], *own = own0 ? strdup(own0) : NULL;
+    if (own0 && !own) return objc_fail(a, "out-of-memory", NULL, 0, "resolve");
     for (s = 0; s < a->dsym->nslices; s++) {
         const ObjcInlineMap *m = &a->dsym->slices[s].map;
         ObjcInlinedPath *cp;
@@ -2063,11 +2066,10 @@ static int rv_inlined(ObjcAnalysis *a, const RvFunction *fns, size_t nfns, const
         if (objc_inline_copies(m, a->dsym_paths[s], path, &cp, &lf, &ncp)) return objc_fail(a, "out-of-memory", NULL, 0, "resolve");
         for (j = 0; j < ncp && !oom; j++) {
             ObjcV0Function v;
-            int other;
-            if (objc_v0_function(m->nodes[lf[j]].linkage, &v, why, sizeof why)) continue;
-            other = rv_other(pins, v.roots);
-            objc_v0_function_free(&v);
-            for (f = 0; f < nfns && !other && !oom; f++) {
+            const char *leaf = m->nodes[lf[j]].linkage;
+            size_t was = *n;
+            if (objc_v0_function(leaf, &v, why, sizeof why)) continue;
+            for (f = 0; f < nfns && !rv_other(pins, v.roots) && !oom; f++) {
                 ObjcInlinedPath *e;
                 if (!objc_symbol_names_linkage(fns[f].name, cp[j].symbol)) continue;
                 if (!(e = realloc(*out, (*n + 1) * sizeof *e))) { oom = 1; break; }
@@ -2076,10 +2078,17 @@ static int rv_inlined(ObjcAnalysis *a, const RvFunction *fns, size_t nfns, const
                 oom = !e->symbol || !(e->chain = calloc(cp[j].nchain, sizeof *e->chain));
                 for (k = 0; !oom && k < cp[j].nchain; k++) oom = !(e->chain[e->nchain++] = strdup(cp[j].chain[k]));
             }
+            if (!oom && *n > was) {
+                if (!own) { oom = !(own = strdup(v.own)); own0_ok = objc_v0_copy_suffix(v.suffix); }
+                else *copies &= !strcmp(own, v.own) && own0_ok && objc_v0_copy_suffix(v.suffix);
+                if (!oom && !strv_has(leaves, leaf)) oom = strv_add(leaves, leaf) != 0;
+            }
+            objc_v0_function_free(&v);
         }
         objc_inlined_free(cp, ncp); free(lf);
-        if (oom) return objc_fail(a, "out-of-memory", NULL, 0, "resolve");
+        if (oom) { free(own); return objc_fail(a, "out-of-memory", NULL, 0, "resolve"); }
     }
+    free(own);
     if (*n) qsort(*out, *n, sizeof **out, rv_inlined_sort);
     for (j = w = 0; j < *n; j++) {
         ObjcInlinedPath *e = &(*out)[j];
@@ -2244,8 +2253,9 @@ static int resolve_main(int argc, char **argv) {
             char **hit = NULL;
             const char *own = NULL;
             ObjcInlinedPath *ent = NULL;
+            Strv leaves = { NULL, 0 };
             size_t nhit = 0, nent = 0, k;
-            int copies = 1;
+            int copies = 1, inl_copies = 1, own_ok = 1;
             i++;
             if (!json_is_object(r0)) { objc_fail(a, MBE, NULL, 0, "%s %zu is not an object", list, i); continue; }
             if (has_text(r0, "id")) snprintf(where, sizeof where, "%.200s", S(r0, "id")); else snprintf(where, sizeof where, "%s #%zu", list, i);
@@ -2256,11 +2266,11 @@ static int resolve_main(int argc, char **argv) {
                 for (k = 0; k < nhit && strcmp(hit[k], fns[j].name); k++) ;
                 if (k < nhit) continue;
                 if (objc_strv_push(&hit, &nhit, fns[j].name)) { objc_fail(a, "out-of-memory", NULL, 0, "resolve"); goto done; }
-                if (!own) own = fns[j].f.own;
+                if (!own) { own = fns[j].f.own; own_ok = objc_v0_copy_suffix(fns[j].f.suffix); }
                 copies &= !strcmp(own, fns[j].f.own) && objc_v0_copy_suffix(fns[j].f.suffix);
             }
             qsort(hit, nhit, sizeof *hit, rv_sort);
-            if (a->dsym && rv_inlined(a, fns, nfns, &pins, path, &ent, &nent)) goto row_done;
+            if (a->dsym && rv_inlined(a, fns, nfns, &pins, path, own, own_ok, &inl_copies, &leaves, &ent, &nent)) goto row_done;
             if (!nhit && !nent) objc_fail(a, "stale-build-evidence", NULL, 0, "%s: no function of %s has path %s", where, v[0], path);
             else if (nhit > 1 && !copies) {
                 Strv names = { hit, nhit };
@@ -2268,6 +2278,12 @@ static int resolve_main(int argc, char **argv) {
                 objc_fail(a, "resolve-ambiguous", NULL, 0, "%s: path %s names %zu functions of %s that are not copies of one instance: %s",
                           where, path, nhit, v[0], nl ? nl : "");
                 free(nl);
+            } else if (!inl_copies) {
+                Strv names = { hit, nhit };
+                char *nl = strv_join(&names, ", "), *ll = strv_join(&leaves, ", ");
+                objc_fail(a, "resolve-ambiguous", NULL, 0, "%s: path %s names functions of %s, out of line (%s) and inlined (%s), that are "
+                          "not copies of one instance", where, path, v[0], nl && *nl ? nl : "none", ll ? ll : "");
+                free(nl); free(ll);
             } else {
                 json_t *names, *ip = nent ? json_array() : NULL;
                 for (k = 0; k < nent; k++)
@@ -2295,6 +2311,7 @@ static int resolve_main(int argc, char **argv) {
             }
         row_done:
             objc_inlined_free(ent, nent);
+            strv_free(&leaves);
             for (k = 0; k < nhit; k++) free(hit[k]);
             free(hit);
         }
