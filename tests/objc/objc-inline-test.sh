@@ -470,5 +470,26 @@ for ev in valid.json no-records.json crate-prerelease.json; do
   undsym "$T/report" | cmp - "$T/plain.bare" >/dev/null || fail "$ev: --dsym changes the report beyond its hash"
 done
 
+# Linkage names Mach-O spells with one more leading '_' (a block's invoke function) or alike (asm("_plain")) bind.
+mkdir -p "$T/spell/root/bin"
+env -i PATH=/usr/bin:/bin "$CC" -arch x86_64 -isysroot "$SDK" -mmacosx-version-min=10.9 -O1 -g -c \
+  "$HERE/fixtures/dsym-spellings.m" -o "$T/spell/s.o" &&
+  env -i PATH=/usr/bin:/bin "$CC" -arch x86_64 -isysroot "$SDK" -mmacosx-version-min=10.9 "$T/spell/s.o" -lobjc \
+    -o "$T/spell/root/bin/s" || fail 'building dsym-spellings'
+"$DSYMUTIL" "$T/spell/root/bin/s" -o "$T/spell/s.dSYM" 2>"$T/err" || fail 'dsymutil: dsym-spellings'
+"$DWARFDUMP" --debug-info "$T/spell/s.dSYM" >"$T/dump"
+grep -F '("__main_block_invoke")' "$T/dump" >/dev/null && grep -F '("_plain")' "$T/dump" >/dev/null ||
+  fail 'dsym-spellings: the .dSYM lacks the linkage names __main_block_invoke and _plain'
+analyze "$T/spell/root" "$T/spell/root/bin/s"
+spell_rc=$rc
+[ "$spell_rc" = 1 ] || fail "dsym-spellings without --dsym: exit $spell_rc, want 1"
+for f in ___main_block_invoke _plain; do
+  grep -F "\"function\": \"$f\"" "$T/report" >/dev/null || fail "dsym-spellings: no send in $f"
+done
+cp "$T/report" "$T/spell.bare"
+analyze "$T/spell/root" "$T/spell/root/bin/s" --dsym "$T/spell/s.dSYM"
+[ "$rc" = "$spell_rc" ] || fail "dsym-spellings with --dsym: exit $rc, errors '$(codes)'"
+undsym "$T/report" | cmp - "$T/spell.bare" >/dev/null || fail 'dsym-spellings: --dsym changes the report beyond its hash'
+
 passed=1
 echo 'PASS: objc-inline-test.sh'

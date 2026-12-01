@@ -588,7 +588,7 @@ static void retag(ObjcAnalysis *a, size_t from, const char *path, const ObjcInli
 static int check_inlined(ObjcAnalysis *a, const char *id, const char *path, const char *symbol, char **symbols, size_t n,
                          const ObjcInlinedPath *in, size_t nin, CopyLeaf **leaves, size_t *nleaves) {
     size_t i, j, k, s, c;
-    char want[4096], got[4096], text[4096], why[200];
+    char text[4096], why[200];
     ObjcImage *im = NULL;
     int status = OBJC_OK;
     if (nin && !a->dsym) return objc_inlined_need_dsym(a, id);
@@ -608,7 +608,6 @@ static int check_inlined(ObjcAnalysis *a, const char *id, const char *path, cons
                                "run drydock-objc resolve", id, e->symbol);
             break;
         }
-        base_symbol(e->symbol, want, sizeof want);
         for (s = 0; s < a->dsym->nslices && status == OBJC_OK; s++) {
             const ObjcInlineMap *m = &a->dsym->slices[s].map;
             ObjcInlinedPath *cp;
@@ -629,8 +628,7 @@ static int check_inlined(ObjcAnalysis *a, const char *id, const char *path, cons
             for (j = 0; j < ncp && status == OBJC_OK; j++) {
                 const char *leaf = m->nodes[lf[j]].linkage;
                 ObjcV0Function f;
-                base_symbol(cp[j].symbol, got, sizeof got);
-                if (strcmp(want, got) || cp[j].nchain != e->nchain) continue;
+                if (!objc_symbol_names_linkage(e->symbol, cp[j].symbol) || cp[j].nchain != e->nchain) continue;
                 for (k = 0; k < e->nchain && !strcmp(cp[j].chain[k], e->chain[k]); k++) ;
                 if (k < e->nchain) continue;
                 found++;
@@ -737,9 +735,7 @@ static int check_coverage(ObjcAnalysis *a, ObjcGuardRecord *g) {
         for (j = 0; j < ncp && status == OBJC_OK; j++)
             for (k = 0; k < g->ninlined && status == OBJC_OK; k++) {
                 const ObjcInlinedPath *e = &g->inlined[k];
-                base_symbol(cp[j].symbol, fn, sizeof fn);
-                base_symbol(e->symbol, seen, sizeof seen);
-                if (strcmp(fn, seen) || cp[j].nchain != e->nchain) continue;
+                if (!objc_symbol_names_linkage(e->symbol, cp[j].symbol) || cp[j].nchain != e->nchain) continue;
                 for (i = 0; i < e->nchain && !strcmp(cp[j].chain[i], e->chain[i]); i++) ;
                 if (i == e->nchain && add_unit(&units, &nunits, slices[sl], e->symbol, m->nodes[lf[j]].die, k))
                     status = objc_fail(a, "out-of-memory", NULL, 0, "coverage");
@@ -1458,22 +1454,16 @@ static int bind_chain(ObjcAnalysis *a, ObjcEvidence *e, const ObjcInlineMap *m) 
     size_t n = objc_inline_chain(m, e->address, NULL, 0), k;
     uint32_t *nodes;
     const char *outer;
-    char fn[4096], spelled[4096], dw[4096], why[200];
+    char why[200];
     if (n == OBJC_INLINE_AMBIGUOUS) { e->chain_ambiguous = 1; return 0; }
     if (!n || !e->function) return 0;
     if (!(nodes = malloc(n * sizeof *nodes))) return objc_fail(a, "out-of-memory", e->slice, e->address, "inline chain");
     objc_inline_chain(m, e->address, nodes, n);
     outer = m->nodes[nodes[0]].linkage;
-    if (outer) {
-        /* As the artifact's symbol table spells it: Mach-O's leading '_', unless an asm label already wrote it. */
-        snprintf(spelled, sizeof spelled, "%s%s", strncmp(outer, "__", 2) ? "_" : "", outer);
-        base_symbol(e->function, fn, sizeof fn);
-        base_symbol(spelled, dw, sizeof dw);
-        if (strcmp(fn, dw)) {
-            free(nodes);
-            return objc_fail(a, "dsym-mismatch", e->slice, e->address, "the .dSYM puts this %s send in %s, the artifact's symbol "
-                             "there is %s", e->slice, outer, e->function);
-        }
+    if (outer && !objc_symbol_names_linkage(e->function, outer)) {
+        free(nodes);
+        return objc_fail(a, "dsym-mismatch", e->slice, e->address, "the .dSYM puts this %s send in %s, the artifact's symbol "
+                         "there is %s", e->slice, outer, e->function);
     }
     if (!(e->chain = calloc(n, sizeof *e->chain)) || !(e->chain_die = calloc(n, sizeof *e->chain_die))) {
         free(nodes); free(e->chain); e->chain = NULL;
@@ -1567,11 +1557,10 @@ int objc_inline_copies(const ObjcInlineMap *m, char *const *paths, const char *p
         *leaf = l; l[*n] = (uint32_t)i;
         e = &e[(*n)++];
         e->nchain = 0;
-        if (!(e->symbol = malloc(strlen(root) + 2)) || !(e->chain = calloc(depth, sizeof *e->chain))) {
+        if (!(e->symbol = strdup(root)) || !(e->chain = calloc(depth, sizeof *e->chain))) {
             if (!e->symbol) e->chain = NULL;
             goto oom;
         }
-        sprintf(e->symbol, "%s%s", strncmp(root, "__", 2) ? "_" : "", root);
         e->nchain = depth;
         for (x = (uint32_t)i, k = depth; k--; x = m->nodes[x].parent)
             if (!(e->chain[k] = strdup(paths[x]))) goto oom;
@@ -1586,3 +1575,11 @@ oom:
 }
 
 void objc_base_symbol(const char *symbol, char *buf, size_t bufsz) { base_symbol(symbol, buf, bufsz); }
+
+int objc_symbol_names_linkage(const char *sym, const char *linkage) {
+    char s[4096], l[4096], u[4096];
+    base_symbol(sym, s, sizeof s);
+    base_symbol(linkage, l, sizeof l);
+    snprintf(u, sizeof u, "_%s", l);
+    return !strcmp(s, l) || !strcmp(s, u);
+}

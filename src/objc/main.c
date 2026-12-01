@@ -2053,7 +2053,7 @@ static int rv_inlined_sort(const void *x, const void *y) {
 static int rv_inlined(ObjcAnalysis *a, const RvFunction *fns, size_t nfns, const RvPins *pins, const char *path,
                       ObjcInlinedPath **out, size_t *n) {
     size_t s, j, k, f, ncp, w;
-    char want[4096], got[4096], why[200];
+    char why[200];
     for (s = 0; s < a->dsym->nslices; s++) {
         const ObjcInlineMap *m = &a->dsym->slices[s].map;
         ObjcInlinedPath *cp;
@@ -2067,11 +2067,9 @@ static int rv_inlined(ObjcAnalysis *a, const RvFunction *fns, size_t nfns, const
             if (objc_v0_function(m->nodes[lf[j]].linkage, &v, why, sizeof why)) continue;
             other = rv_other(pins, v.roots);
             objc_v0_function_free(&v);
-            objc_base_symbol(cp[j].symbol, want, sizeof want);
             for (f = 0; f < nfns && !other && !oom; f++) {
                 ObjcInlinedPath *e;
-                objc_base_symbol(fns[f].name, got, sizeof got);
-                if (strcmp(want, got)) continue;
+                if (!objc_symbol_names_linkage(fns[f].name, cp[j].symbol)) continue;
                 if (!(e = realloc(*out, (*n + 1) * sizeof *e))) { oom = 1; break; }
                 *out = e; e = &e[(*n)++];
                 e->symbol = strdup(fns[f].name); e->chain = NULL; e->nchain = 0;

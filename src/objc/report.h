@@ -632,8 +632,8 @@ int objc_dsym_bind(ObjcAnalysis *a);
 char **objc_inline_node_paths(const ObjcInlineMap *m);
 void objc_inline_node_paths_free(char **paths, size_t n);
 /* Every copy of the function at path that m holds inlined with code, every function on its chain named by a v0
- * linkage name: its outermost function's linkage name as a Mach-O symbol table spells it, its chain, and (leaf) its
- * node. 0, or -1 out of memory. */
+ * linkage name: its outermost function's linkage name (objc_symbol_names_linkage finds its symbol), its chain, and
+ * (leaf) its node. 0, or -1 out of memory. */
 int objc_inline_copies(const ObjcInlineMap *m, char *const *paths, const char *path, ObjcInlinedPath **out, uint32_t **leaf,
                        size_t *n);
 void objc_inlined_free(ObjcInlinedPath *p, size_t n);
@@ -641,6 +641,9 @@ void objc_inlined_free(ObjcInlinedPath *p, size_t n);
 int objc_inlined_need_dsym(ObjcAnalysis *a, const char *id);
 /* A symbol without the suffix (".llvm.N", ".cold", ...) its copies differ by. */
 void objc_base_symbol(const char *symbol, char *buf, size_t bufsz);
+/* Whether symbol-table name sym is the function whose DWARF linkage name is `linkage`, suffixes aside: Mach-O adds one
+ * leading '_' to a C name and none to an asm label, so either spelling. */
+int objc_symbol_names_linkage(const char *sym, const char *linkage);
 /* File bytes for [va, va+len) inside one section with file backing, or NULL. */
 const uint8_t *objc_image_bytes(const ObjcImage *im, uint64_t va, uint64_t len);
 size_t objc_image_nsections(const ObjcImage *im);
