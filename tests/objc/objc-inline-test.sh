@@ -12,6 +12,8 @@
 #       malformed-build-evidence (analyze); a copy of another version of a pinned crate is not the row's, and a row
 #       reaches a copy only as analyze confirmed it.
 set -eu
+# Assertions below compare sorted labels byte for byte, independent of the host's locale.
+export LC_ALL=C
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 . "$ROOT/build/msc.sh"
