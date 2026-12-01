@@ -391,6 +391,59 @@ analyze "$T/a/root" "$A" --build-evidence "$T/ev-amb-r2" --source-root "$T/src" 
 clean 'ranges that do not nest, an R2 row of another selector'
 grep -F '"unused_type_evidence": ["t-leaf"]' "$T/report" >/dev/null || fail 'ranges that do not nest: the R2 row was used'
 
+# A .dSYM with no subprogram over outer's code: a send there in a row's outer function has no chain, so is refused.
+DN=$T/nochain.dSYM/Contents/Resources/DWARF/app
+mkdir -p "$T/nochain.dSYM/Contents/Resources/DWARF"
+cp "$DW" "$DN"
+OHI=$(awk '/DW_TAG_subprogram/ { sp = 1; lo = ""; hi = "" } /DW_TAG_inlined_subroutine/ { sp = 0 }
+  sp && /DW_AT_low_pc/ { lo = $2 } sp && /DW_AT_high_pc/ { hi = $2 } sp && /linkage_name/ && /fixture5outer/ { print lo, hi; exit }' \
+  "$T/dump" | tr -d '()')
+set -- $OHI
+[ $# = 2 ] || fail "the fixture's .dSYM: no outer low_pc and high_pc in '$OHI'"
+OLO=$1 OHI=$2 perl -0777 -pi -e '$o = pack("Q<Q<", hex $ENV{OLO}, hex $ENV{OHI}); $n = pack("Q<Q<", hex $ENV{OLO}, hex $ENV{OLO});
+  s/\Q$o\E/$n/ == 1 or die "outer'"'"'s ranges not found once\n"' "$DN" || fail 'emptying outer'"'"'s ranges'
+ev3 "$T/ev-nochain" "$A" '' "$(pos p-leaf fixture::leaf "$LEAF_KEYS" NSDictionary '"description"')" ''
+analyze "$T/a/root" "$A" --build-evidence "$T/ev-nochain" --source-root "$T/src" --dsym "$T/nochain.dSYM"
+disagrees 'a send with no chain' "p-leaf: this send in $OUTER may lie in an inlined copy of fixture::leaf, but the .dSYM gives no inline chain here"
+
+# A function on a send's chain with no v0 linkage name is no path, and matches no entry: with mid's linkage name
+# unreadable, the leaf copies nested in mid stay open, the others close.
+DX=$T/nomid.dSYM/Contents/Resources/DWARF/app
+mkdir -p "$T/nomid.dSYM/Contents/Resources/DWARF"
+cp "$DW" "$DX"
+perl -0777 -pi -e 's/__RNvCs1In_7fixture3mid\0/__XNvCs1In_7fixture3mid\0/ == 1 or die "mid'"'"'s linkage name not found once\n"' "$DX" ||
+  fail 'renaming mid'
+ev3 "$T/ev-nomid" "$A" '' "$(pos p-leaf fixture::leaf "\"symbols\": [\"$OUTER\", \"$REMOTE\"], \"inlined_path\": [$(chain $OUTER fixture::outer fixture::leaf), $(chain $REMOTE fixture::remote fixture::leaf)]")" ''
+analyze "$T/a/root" "$A" --build-evidence "$T/ev-nomid" --source-root "$T/src" --dsym "$T/nomid.dSYM"
+clean 'a chain with no path for mid'
+[ "$(closures $OUTER objectForKey:)" = 'R3 null null ' ] || fail "a chain with no path for mid: outer's objectForKey: sends are '$(closures $OUTER objectForKey:)'"
+[ "$(closures $REMOTE objectForKey:)" = 'R3 ' ] || fail "a chain with no path for mid: remote's objectForKey: is '$(closures $REMOTE objectForKey:)'"
+
+# A function both out of line and inlined: the row reaches its own sends and its copy's, not host's own.
+ev3 "$T/ev-both" "$A" '' "$(pos p-both fixture::both "\"symbols\": [\"__RNvCs1In_7fixture4both\", \"$HOST\"], \"inlined_path\": [$(chain $HOST fixture::host fixture::both)]" NSDictionary '"copy", "hash"')" ''
+analyze "$T/a/root" "$A" --build-evidence "$T/ev-both" --source-root "$T/src" --dsym "$T/a/app.dSYM"
+clean 'a function both out of line and inlined'
+[ "$(closures __RNvCs1In_7fixture4both copy)" = 'R3 ' ] || fail "out of line and inlined: both's own copy is '$(closures __RNvCs1In_7fixture4both copy)'"
+[ "$(closures $HOST copy)" = 'R3 ' ] || fail "out of line and inlined: host's copy of both is '$(closures $HOST copy)'"
+[ "$(closures $HOST hash)" = 'null ' ] || fail "out of line and inlined: host's own hash is '$(closures $HOST hash)'"
+[ "$(proofs 'reviewed in fixture::both, inlined into fixture::host"')" = 1 ] || fail 'out of line and inlined: the proof in host'
+
+# Refused before use: an inlined_path entry whose symbol the row does not list, and entries that are not
+# {symbol, chain} with a chain of two or more paths ending at the row's path.
+ev3 "$T/ev-unlisted" "$A" '' "$(pos p-leaf fixture::leaf "\"symbols\": [\"$REMOTE\"], \"inlined_path\": [$LEAF_INL]")" ''
+analyze "$T/a/root" "$A" --build-evidence "$T/ev-unlisted" --source-root "$T/src" --dsym "$T/a/app.dSYM"
+rejected 'an inlined_path symbol not among the symbols' "p-leaf: inlined_path symbol $OUTER is not among the record's symbols"
+for bad in "[]|inlined_path is not a non-empty list" \
+  "[{\"symbol\": \"$REMOTE\", \"chain\": [\"fixture::remote\", \"fixture::leaf\"], \"why\": \"x\"}]|is not exactly {symbol, chain} with two or more paths" \
+  "[{\"symbol\": \"$REMOTE\"}]|is not exactly {symbol, chain} with two or more paths" \
+  "[{\"symbol\": \"$REMOTE\", \"chain\": [\"fixture::leaf\"]}]|is not exactly {symbol, chain} with two or more paths" \
+  "[{\"symbol\": \"$REMOTE\", \"chain\": [\"fixture::remote\", 7]}]|an inlined_path chain is not a list of non-empty strings" \
+  "[{\"symbol\": \"$REMOTE\", \"chain\": [\"fixture::leaf\", \"fixture::remote\"]}]|an inlined_path chain ends at fixture::remote, not the record's path fixture::leaf"; do
+  ev3 "$T/ev-parse" "$A" '' "$(pos p-leaf fixture::leaf "\"symbols\": [\"$REMOTE\"], \"inlined_path\": ${bad%%|*}")" ''
+  analyze "$T/a/root" "$A" --build-evidence "$T/ev-parse" --source-root "$T/src" --dsym "$T/a/app.dSYM"
+  rejected "inlined_path ${bad%%|*}" "${bad#*|}"
+done
+
 # A row whose function is not inlined: the same report with and without the .dSYM, but for its hash.
 ev3 "$T/ev-alone" "$A" '' "$(pos p-alone fixture::alone '"symbol": "__RNvCs1In_7fixture5alone"')" ''
 analyze "$T/a/root" "$A" --build-evidence "$T/ev-alone" --source-root "$T/src"
