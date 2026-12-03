@@ -123,13 +123,20 @@ The refusals, each exit 4:
 \fBresolve\-ambiguous\fR: from \fBresolve\fR, not \fBanalyze\fR: a reviewed path names several functions that are not copies of one instance, or a crate\(aqs disambiguator cannot be told from the artifact.
 .PP
 A row names its code by \fBpath\fR; \fBsymbol\fR or \fBsymbols\fR (the copies of one generic instance) are what \fBanalyze\fR matches, and \fBdrydock\-objc resolve\fR writes them.
-A row used while it has neither, or whose symbols are not its path\(aqs, is \fBmalformed\-build\-evidence\fR.
+A row with neither binding is unused when the measured sends rule out all of its selectors.
+If a selector could match, the unbound row is \fBmalformed\-build\-evidence\fR, as is an applicable row whose symbols do not name its path.
 Schema 1 evidence is accepted and judged as before, revision and all.
 .PP
-\fBdrydock\-objc resolve \-\-artifact FILE \-\-reviewed FILE \-\-output NEW_FILE [\-\-dsym DSYM]\fR reads schema-2 reviewed evidence and writes it again with every guard\(aqs, R2 row\(aqs and R3 row\(aqs \fBsymbol\fR or \fBsymbols\fR, and every crate\(aqs \fBdisambiguator\fR, read from the artifact.
-Everything else, \fBartifact\fR and \fBsource\fR included, is copied unchanged: the product\(aqs build stamps those.
+\fBdrydock\-objc resolve \-\-artifact FILE \-\-reviewed FILE \-\-output NEW_FILE [\-\-dsym DSYM]\fR reads schema-2 reviewed evidence and binds the paths and crate disambiguators it can establish from the artifact.
+For a path with no binding, it measures dispatch sites in the x86_64 code.
+When every measured selector differs from all the row\(aqs selectors, the row is carried without its old binding and \fBanalyze\fR rechecks its absence for the unused evidence list.
+A matching or unknown selector requires further evidence, such as a matching \fB\-\-dsym\fR for an inlined send.
+Crates with no disambiguator in the artifact or a confirmed inline chain are omitted along with their type map entries when measured Rust send and cache symbols do not name them.
+Applicable rows still require every crate pin, type mapping and cited source their proof uses.
+The product\(aqs build stamps \fBartifact\fR and \fBsource\fR when it merges the resolved evidence.
 The output is the whole document with its keys sorted by Unicode code point (byte order of their UTF-8, so a non-ASCII key sorts after every ASCII one) and a 2-space indent.
-It exits 0 when it wrote the output; 2 for a usage error, or when \fBNEW_FILE\fR already exists (it never overwrites); 4 having written nothing, with each error on stderr: \fBstale\-build\-evidence\fR for a path no function of the artifact has or a crate no symbol names, \fBresolve\-ambiguous\fR as above, \fBmalformed\-build\-evidence\fR for evidence that is not schema 2.
+It exits 0 when it wrote the output, 2 for a usage error or an existing destination, and 4 for a measurement or evidence error.
+An unbound row that could match a measured send is \fBstale\-build\-evidence\fR.
 .SS Functions the build inlined
 A build that inlines a reviewed function into others (ThinLTO, for one) leaves sends in the callers that no symbol of the function names.
 \fB\-\-dsym DSYM\fR, accepted by \fBanalyze\fR and \fBresolve\fR, names the link-time \fB\&.dSYM\fR, as the bundle or the DWARF file inside it (\fBContents/Resources/DWARF/NAME\fR), thin or fat.

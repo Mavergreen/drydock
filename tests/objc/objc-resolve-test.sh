@@ -2,8 +2,9 @@
 # platform: host-agnostic -- links x86_64 fixtures against the pinned 10.9 SDK, then resolves reviewed evidence against them
 # spec: src/objc/main.c resolve_main -- drydock-objc resolve fills each schema-2 record's symbol(s) and each
 #       crate's disambiguator from the artifact: one function, or the copies of one generic instance; any other
-#       repeated path, or a crate the debug map cannot tie to its version, is resolve-ambiguous; a missing path
-#       is named. src/objc/demangle-v0.c prints paths as rustc-demangle does, checked against its own vectors.
+#       repeated path, or a crate the debug map cannot tie to its version, is resolve-ambiguous. A missing
+#       path stays unbound when the measured sends rule it out. src/objc/demangle-v0.c prints paths as
+#       rustc-demangle does, checked against its own vectors.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
@@ -248,17 +249,30 @@ ev "$T/ev-part" "$APP" "$(guard g-part app::part)"
 resolve ambiguous_suffix "$T/ev-part"
 refused ambiguous_suffix resolve-ambiguous g-part app::part __RNvCs7Ab_3app4part.part.0
 
-# missing_path: a path no function has is named; so is a path only data has.
-ev "$T/ev-missing" "$APP" "$(guard g-unique app::unique), $(guard g-missing app::nowhere)"
+# The artifact has no dispatches. Keep the retired rows for the analyzer's unused lists.
+ev "$T/ev-missing" "$APP" "$(guard g-unique app::unique), $(guard g-missing app::nowhere '"symbol": "stale", ')" "$(pos p-missing app::nowhere)"
 resolve missing_path "$T/ev-missing"
-refused missing_path stale-build-evidence g-missing app::nowhere
+resolved missing_path
+want_symbols missing_path g-unique __RNvCs7Ab_3app6unique
+[ -z "$(symbols missing_path g-missing)" ] || fail 'retired row kept stale binding'
 ev "$T/ev-data" "$APP" "$(guard g-data app::table)"
 resolve data_path "$T/ev-data"
-refused data_path stale-build-evidence g-data app::table
-# A pinned crate the artifact does not name.
+resolved data_path
+[ -z "$(symbols data_path g-data)" ] || fail 'data symbol bound a retired row'
+# A missing crate's type map entries have no pin. Keep the retained crate's entries.
 ev "$T/ev-nocrate" "$APP, {\"name\": \"absent\", \"version\": \"1.0.0\", \"checksum\": \"c\"}" "$(guard g-unique app::unique)"
-resolve missing_crate "$T/ev-nocrate"
-refused missing_crate stale-build-evidence 'crate absent 1.0.0'
+sed 's/"type_map": \[\]/"type_map": [{"rust_type": "absent::Object", "class": "NSObject", "source": "s"}, {"rust_type": "app::Object", "class": "NSObject", "source": "s"}]/' \
+  "$T/ev-nocrate" >"$T/ev-retired-map"
+resolve missing_crate "$T/ev-retired-map"
+resolved missing_crate
+! grep -F 'absent' "$T/out.missing_crate" || fail 'retired crate or type map entry survived'
+grep -F '"rust_type": "app::Object"' "$T/out.missing_crate" >/dev/null || fail 'active crate lost its type map entry'
+
+# A fat image with an unsupported i386 slice cannot establish absence.
+"$HOST_CC" -O2 -o "$T/makefat" "$ROOT/tests/makefat.c"
+"$T/makefat" "$T/root/bin/incomplete" "$A" 0x1000007 3 12 "$A" 7 3 12 >/dev/null
+resolve incomplete "$T/ev-missing" "$T/root/bin/incomplete"
+refused incomplete unsupported-slice i386
 
 # Usage: a missing option, an existing destination; schema-1 evidence is not resolvable.
 rc=0; "$DRYDOCK_OBJC" resolve --artifact "$A" --reviewed "$T/ev-unique" 2>"$T/err" || rc=$?
@@ -275,6 +289,43 @@ rc=0; "$DRYDOCK_OBJC" analyze --artifact "$A" --root "$T/root" --references "$RE
   --build-evidence "$T/out.two_versions" --source-root "$T/src" 2>"$T/err" || rc=$?
 [ "$rc" = 0 ] || fail "analyzing resolved evidence: exit $rc, want 0"
 ! grep '"code": ' "$T/report" >/dev/null || fail "analyzing resolved evidence: $(grep '"code": ' "$T/report")"
+rc=0; "$DRYDOCK_OBJC" analyze --artifact "$A" --root "$T/root" --references "$REF" --report "$T/report.retired" \
+  --build-evidence "$T/out.missing_path" --mode strict --source-root "$T/src" 2>"$T/err" || rc=$?
+[ "$rc" = 0 ] || fail "analyzing retired evidence: exit $rc, want 0"
+grep -F '"unused_guard_records": ["g-unique", "g-missing"]' "$T/report.retired" >/dev/null || fail 'retired guard missing from report'
+grep -F '"unused_position_evidence": ["p-missing"]' "$T/report.retired" >/dev/null || fail 'retired position row missing from report'
+
+# A new send with a different selector remains blocking when the consumer
+# binds the same review rows to the new artifact.
+NEW="$T/root/bin/new"
+fxcc -DNEW_SEND "$FX/app.c" "$T/reg/demo-1.0.0/lib.o" "$T/reg/demo-2.0.0/lib.o" -lobjc -o "$NEW"
+sed "s/$(sha "$A")/$(sha "$NEW")/" "$T/ev-missing" >"$T/ev-new"
+resolve new "$T/ev-new" "$NEW"
+resolved new
+rc=0; "$DRYDOCK_OBJC" analyze --artifact "$NEW" --root "$T/root" --references "$REF" --report "$T/report.new" \
+  --build-evidence "$T/out.new" --mode strict --source-root "$T/src" 2>"$T/err" || rc=$?
+[ "$rc" = 1 ] || fail "new unresolved send: exit $rc, want 1"
+grep '"verdict": "unresolved"' "$T/report.new" | grep -F '"selector": "newSelector"' >/dev/null || fail 'new unresolved send missing'
+grep -F '"unused_position_evidence": ["p-missing"]' "$T/report.new" >/dev/null || fail 'new send consumed the retired row'
+
+# The instantiating crate can be absent from the own-path roots of every
+# symbol yet still appear in a live dispatch. Its pin cannot be pruned.
+INSTANTIATED="$T/root/bin/instantiated"
+fxcc -DNEW_SEND -DINSTANTIATING_CRATE "$FX/app.c" "$T/reg/demo-1.0.0/lib.o" "$T/reg/demo-2.0.0/lib.o" -lobjc -o "$INSTANTIATED"
+resolve instantiated "$T/ev-retired-map" "$INSTANTIATED"
+refused instantiated stale-build-evidence 'crate absent 1.0.0' '__RNvCs7Ab_3app7sendnewCs9Zz_6absent'
+
+# An unknown selector cannot rule a row out. Reject both resolution and a
+# direct analysis that supplies an unbound review for the same bytes.
+UNKNOWN="$T/root/bin/unknown"
+fxcc -DNEW_SEND -DUNKNOWN_SELECTOR "$FX/app.c" "$T/reg/demo-1.0.0/lib.o" "$T/reg/demo-2.0.0/lib.o" -lobjc -o "$UNKNOWN"
+sed "s/$(sha "$A")/$(sha "$UNKNOWN")/" "$T/out.missing_path" >"$T/ev-unknown"
+resolve unknown "$T/ev-unknown" "$UNKNOWN"
+refused unknown stale-build-evidence p-missing 'measured send could match'
+rc=0; "$DRYDOCK_OBJC" analyze --artifact "$UNKNOWN" --root "$T/root" --references "$REF" --report "$T/report.unknown" \
+  --build-evidence "$T/ev-unknown" --mode strict --source-root "$T/src" 2>"$T/err" || rc=$?
+[ "$rc" = 4 ] || fail "unknown selector with unbound review: exit $rc, want 4"
+grep '"code": "malformed-build-evidence"' "$T/report.unknown" | grep -F 'p-missing' >/dev/null || fail 'unknown selector was treated as absence'
 
 echo "PASS: objc-resolve"
 passed=1

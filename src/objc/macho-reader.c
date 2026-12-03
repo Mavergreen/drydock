@@ -3271,39 +3271,16 @@ static int note_slices(ObjcAnalysis *a, uint8_t *buf, size_t size) {
     }
 }
 
-int objc_collect_artifacts(ObjcAnalysis *a) {
-    FILE *f;
-    struct stat st;
-    uint8_t *buf;
-    size_t size;
+static int collect_image(ObjcAnalysis *a, uint8_t *buf, size_t size) {
     uint32_t magic;
     int status = OBJC_OK, measured = 0;
-    if (!a->artifact_path) return objc_fail(a, "no-artifact", NULL, 0, "no artifact path");
-    if (!(f = fopen(a->artifact_path, "rb")) || fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode)) {
-        int e = errno;
-        if (f) fclose(f);
-        return objc_fail(a, "unreadable-artifact", NULL, 0, "%s: %s", a->artifact_path, strerror(e ? e : EINVAL));
-    }
-    if (st.st_size < 4 || (uint64_t)st.st_size > (uint64_t)SIZE_MAX / 2) {
-        fclose(f);
-        return objc_fail(a, "malformed-macho", NULL, 0, "%s: implausible size", a->artifact_path);
-    }
-    size = (size_t)st.st_size;
-    if (!(buf = malloc(size))) { fclose(f); return objc_fail(a, "out-of-memory", NULL, 0, "artifact"); }
-    if (fread(buf, 1, size, f) != size) {
-        free(buf); fclose(f);
-        return objc_fail(a, "unreadable-artifact", NULL, 0, "%s: short read", a->artifact_path);
-    }
-    fclose(f);
-    if (note_slices(a, buf, size)) { free(buf); return OBJC_CANNOT_MEASURE; }
+    if (note_slices(a, buf, size)) return OBJC_CANNOT_MEASURE;
     memcpy(&magic, buf, 4);
     if (magic == FAT_MAGIC || magic == FAT_CIGAM) {
         uint32_t narch, i;
         int swapped;
-        if (mfat_parse(buf, size, &narch, &swapped) != 0) {
-            free(buf);
+        if (mfat_parse(buf, size, &narch, &swapped) != 0)
             return objc_fail(a, "malformed-macho", NULL, 0, "fat header does not validate");
-        }
         for (i = 0; i < narch; i++) {
             mfat_arch ar;
             char name[32];
@@ -3326,20 +3303,44 @@ int objc_collect_artifacts(ObjcAnalysis *a) {
         } else if (magic == MH_MAGIC_64 || magic == MH_MAGIC) {
             char name[32];
             ma_describe(cpu, sub, name);
-            free(buf);
             return objc_fail(a, "no-x86_64-slice", name, 0, "thin %s image", name);
         } else {
-            free(buf);
             return objc_fail(a, "malformed-macho", NULL, 0, "byte-swapped thin Mach-O");
         }
     } else {
-        free(buf);
         return objc_fail(a, "malformed-macho", NULL, 0, "%s: not a Mach-O file", a->artifact_path);
     }
-    free(buf);
     if (!measured && !status) status = objc_fail(a, "no-x86_64-slice", NULL, 0, "fat file without an x86_64 slice");
     if (status) return OBJC_CANNOT_MEASURE;
     return objc_bind_caches(a);
+}
+
+int objc_collect_artifacts(ObjcAnalysis *a) {
+    FILE *f;
+    struct stat st;
+    uint8_t *buf;
+    size_t size;
+    int status;
+    if (!a->artifact_path) return objc_fail(a, "no-artifact", NULL, 0, "no artifact path");
+    if (!(f = fopen(a->artifact_path, "rb")) || fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode)) {
+        int e = errno;
+        if (f) fclose(f);
+        return objc_fail(a, "unreadable-artifact", NULL, 0, "%s: %s", a->artifact_path, strerror(e ? e : EINVAL));
+    }
+    if (st.st_size < 4 || (uint64_t)st.st_size > (uint64_t)SIZE_MAX / 2) {
+        fclose(f);
+        return objc_fail(a, "malformed-macho", NULL, 0, "%s: implausible size", a->artifact_path);
+    }
+    size = (size_t)st.st_size;
+    if (!(buf = malloc(size))) { fclose(f); return objc_fail(a, "out-of-memory", NULL, 0, "artifact"); }
+    if (fread(buf, 1, size, f) != size) {
+        free(buf); fclose(f);
+        return objc_fail(a, "unreadable-artifact", NULL, 0, "%s: short read", a->artifact_path);
+    }
+    fclose(f);
+    status = collect_image(a, buf, size);
+    free(buf);
+    return status;
 }
 
 /* ---- image view (report.h ObjcImage) ---------------------------------------------------------- */
@@ -3391,7 +3392,7 @@ int objc_image_open(ObjcAnalysis *a, const char *path, ObjcImage **out) {
     return OBJC_OK;
 }
 
-int objc_image_slice_uuids(ObjcAnalysis *a, const ObjcImage *im) { return note_slices(a, im->buf, im->size); }
+int objc_image_collect(ObjcAnalysis *a, const ObjcImage *im) { return collect_image(a, im->buf, im->size); }
 
 void objc_image_close(ObjcImage *im) {
     if (!im) return;

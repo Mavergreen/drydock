@@ -331,6 +331,37 @@ VIA_OUTER='reviewed in fixture::leaf, inlined into fixture::outer"'
 VIA_REMOTE='reviewed in fixture::leaf, inlined into fixture::remote"'
 LEAF_KEYS="\"symbols\": [\"$OUTER\", \"$REMOTE\"], \"inlined_path\": [$LEAF_INL]"
 
+# Mixed reviews: a retired selector stays unused while the live leaf needs its inline binding.
+RETIRED=$(pos p-retired fixture::retired '"symbol": "old"' NSDictionary '"retiredOnly"' |
+  sed "s/$(sha "$T/src/lib.rs")/2222222222222222222222222222222222222222222222222222222222222222/")
+ev3 "$T/ev-mixed-reviewed" "$A" '' "$(pos p-leaf fixture::leaf '"symbol": "old"'),
+  $RETIRED" ''
+for debug in none wrong renamed; do
+  case "$debug" in
+    none) set -- ;;
+    wrong) set -- --dsym "$T/b/app.dSYM" ;;
+    renamed) set -- --dsym "$DC" ;;
+  esac
+  rc=0; "$DRYDOCK_OBJC" resolve --artifact "$A" --reviewed "$T/ev-mixed-reviewed" --output "$T/mixed.$debug" \
+    "$@" 2>"$T/err" || rc=$?
+  [ "$rc" = 4 ] && [ ! -e "$T/mixed.$debug" ] || fail "mixed reviews with $debug debug evidence: exit $rc"
+  [ "$debug" != renamed ] || grep -F 'dsym-mismatch' "$T/err" >/dev/null || fail 'resolve trusted a renamed function with a matching UUID'
+done
+"$DRYDOCK_OBJC" resolve --artifact "$A" --reviewed "$T/ev-mixed-reviewed" --output "$T/mixed.resolved" \
+  --dsym "$DW" 2>"$T/err" || fail 'mixed reviews with matching debug evidence'
+analyze "$T/a/root" "$A" --build-evidence "$T/mixed.resolved" --source-root "$T/src" --dsym "$DW"
+clean 'mixed reviews with unresolved sends'
+grep -F '"unused_position_evidence": ["p-retired"]' "$T/report" >/dev/null || fail 'mixed reviews: missing unused row'
+[ "$(closures $REMOTE objectForKey:)" = 'R3 ' ] || fail 'mixed reviews: missing inlined proof'
+[ "$(closures $OUTER count)" = 'null null ' ] || fail 'mixed reviews: other sends inherited the review'
+sed "s/$(sha "$T/src/lib.rs")/2222222222222222222222222222222222222222222222222222222222222222/" \
+  "$T/mixed.resolved" >"$T/mixed.changed"
+analyze "$T/a/root" "$A" --build-evidence "$T/mixed.changed" --source-root "$T/src" --dsym "$DW"
+[ "$rc" = 4 ] && [ "$(codes)" = "position-source-changed " ] ||
+  fail "mixed reviews with a changed live citation: exit $rc, errors '$(codes)'"
+grep '"code": "position-source-changed"' "$T/report" | grep -F 'p-leaf: tree:lib.rs has sha256' >/dev/null ||
+  fail 'mixed reviews: missing changed citation for live row'
+
 # R3, a leaf row: its four copies close, outer's own sends stay open though the row names their selectors.
 ev3 "$T/ev-r3-leaf" "$A" '' "$(pos p-leaf fixture::leaf "$LEAF_KEYS")" ''
 analyze "$T/a/root" "$A" --build-evidence "$T/ev-r3-leaf" --source-root "$T/src" --dsym "$T/a/app.dSYM"
@@ -407,6 +438,8 @@ OLO=$1 OHI=$2 perl -0777 -pi -e '$o = pack("Q<Q<", hex $ENV{OLO}, hex $ENV{OHI})
 ev3 "$T/ev-nochain" "$A" '' "$(pos p-leaf fixture::leaf "$LEAF_KEYS" NSDictionary '"description"')" ''
 analyze "$T/a/root" "$A" --build-evidence "$T/ev-nochain" --source-root "$T/src" --dsym "$T/nochain.dSYM"
 disagrees 'a send with no chain' "p-leaf: this send in $OUTER may lie in an inlined copy of fixture::leaf, but the .dSYM gives no inline chain here"
+analyze "$T/a/root" "$A" --build-evidence "$T/mixed.resolved" --source-root "$T/src" --dsym "$DN"
+disagrees 'mixed reviews with incomplete debug evidence' 'p-leaf:' 'no inline chain here'
 
 # A function on a send's chain with no v0 linkage name is no path, and matches no entry: with mid's linkage name
 # unreadable, the leaf copies nested in mid stay open, the others close.

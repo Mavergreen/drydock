@@ -1,0 +1,1 @@
+Drydock keeps reviewed Objective-C rows for removed code as unused when the artifact's measured dispatches rule out their selectors. A potentially live row still needs a binding, including matching debug evidence for inlined sends.
