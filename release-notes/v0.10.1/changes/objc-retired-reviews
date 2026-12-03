@@ -1,1 +1,1 @@
-Drydock keeps reviewed Objective-C rows for removed code as unused when the artifact's measured dispatches rule out their selectors. A potentially live row still needs a binding, including matching debug evidence for inlined sends.
+Drydock reports retired Objective-C reviews as unused when measured sends rule out their selectors. Live inlined sends still require matching debug evidence.
