@@ -269,8 +269,12 @@ resolved missing_crate
 grep -F '"rust_type": "app::Object"' "$T/out.missing_crate" >/dev/null || fail 'active crate lost its type map entry'
 
 # A fat image with an unsupported i386 slice cannot establish absence.
-"$HOST_CC" -O2 -o "$T/makefat" "$ROOT/tests/makefat.c"
-"$T/makefat" "$T/root/bin/incomplete" "$A" 0x1000007 3 12 "$A" 7 3 12 >/dev/null
+MAKEFAT=${DRYDOCK_MAKEFAT:-}
+if [ ! -x "$MAKEFAT" ]; then
+  MAKEFAT="$T/makefat"
+  "$HOST_CC" -O2 -o "$MAKEFAT" "$ROOT/tests/makefat.c"
+fi
+"$MAKEFAT" "$T/root/bin/incomplete" "$A" 0x1000007 3 12 "$A" 7 3 12 >/dev/null
 resolve incomplete "$T/ev-missing" "$T/root/bin/incomplete"
 refused incomplete unsupported-slice i386
 
