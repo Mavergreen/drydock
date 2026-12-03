@@ -223,6 +223,43 @@ static int check_type_row(ObjcAnalysis *a, const ObjcTypeEvidence *t, const char
     return crates_agree(a, crates, t->id);
 }
 
+static const char *reviewed_site_symbol(const ObjcEvidence *e) {
+    if (e->kind == OBJC_EV_DISPATCH_CALL) return e->function;
+    if (e->kind == OBJC_EV_SEL_CACHE || e->kind == OBJC_EV_CLASS_CACHE) return e->symbol;
+    return NULL;
+}
+
+/* The resolver's own-path roots omit instantiating crates. Before removing a
+ * pin, check the same dispatch and cache symbols analyze compares to its pins. */
+int objc_check_retired_crate(ObjcAnalysis *a, const char *name, const char *version) {
+    char *types = malloc(TYPES_MAX), *crates = malloc(TYPES_MAX), why[200];
+    size_t i, len = strlen(name);
+    int status = OBJC_OK;
+    if (!types || !crates) {
+        status = objc_fail(a, "out-of-memory", NULL, 0, "reviewed crate pins");
+        goto done;
+    }
+    for (i = 0; i < a->n_evidence && !status; i++) {
+        const ObjcEvidence *e = &a->evidence[i];
+        const char *symbol = reviewed_site_symbol(e), *root;
+        if (!symbol || strncmp(symbol, "__R", 3)) continue;
+        if (objc_binding_symbol_types(symbol, types, TYPES_MAX, crates, TYPES_MAX, why, sizeof why)) {
+            status = objc_fail(a, "stale-build-evidence", e->slice, e->address,
+                               "crate %s %s: cannot rule it out at %s (%s)", name, version, symbol, why);
+            continue;
+        }
+        for (root = crates; *root; root += strlen(root) + 1)
+            if (!strncmp(root, name, len) && root[len] == '=') {
+                status = objc_fail(a, "stale-build-evidence", e->slice, e->address,
+                                   "crate %s %s: measured site %s names it, but its pin could not be resolved", name, version, symbol);
+                break;
+            }
+    }
+done:
+    free(types); free(crates);
+    return status;
+}
+
 int objc_check_build_evidence(ObjcAnalysis *a) {
     size_t i;
     int status = OBJC_OK;
@@ -254,16 +291,10 @@ int objc_check_build_evidence(ObjcAnalysis *a) {
     /* The crate roots of every Rust symbol the reader attributed a record to -- cache statics
      * and the functions containing dispatch sites -- against the pins. */
     for (i = 0; i < a->n_evidence && status == OBJC_OK; i++) {
-        const ObjcEvidence *e = &a->evidence[i];
-        const char *sym[2];
-        int s;
-        sym[0] = e->kind == OBJC_EV_DISPATCH_CALL ? e->function : NULL;
-        sym[1] = e->kind == OBJC_EV_SEL_CACHE || e->kind == OBJC_EV_CLASS_CACHE ? e->symbol : NULL;
-        for (s = 0; s < 2 && status == OBJC_OK; s++) {
-            if (!sym[s] || strncmp(sym[s], "__R", 3)) continue;
-            if (objc_binding_symbol_types(sym[s], types, TYPES_MAX, crates, TYPES_MAX, why, sizeof why)) continue;
-            status = crates_agree(a, crates, sym[s]);
-        }
+        const char *symbol = reviewed_site_symbol(&a->evidence[i]);
+        if (!symbol || strncmp(symbol, "__R", 3)) continue;
+        if (objc_binding_symbol_types(symbol, types, TYPES_MAX, crates, TYPES_MAX, why, sizeof why)) continue;
+        status = crates_agree(a, crates, symbol);
     }
     for (i = 0; i < a->n_types && status == OBJC_OK && a->be_schema != 2; i++)
         status = check_type_row(a, &a->types[i], a->types[i].symbol, types, crates);
@@ -303,7 +334,6 @@ int objc_check_build_evidence(ObjcAnalysis *a) {
 /* An inlined copy check_inlined confirmed: the row's function as the .dSYM names it there, and its inlined_path entry. */
 typedef struct { const char *linkage; size_t entry; } CopyLeaf;
 static int check_sources(ObjcAnalysis *a, const char *id, const ObjcCite *c, size_t n, const char *changed);
-static int unresolved(ObjcAnalysis *a, const char *id, const char *path);
 static int check_symbols(ObjcAnalysis *a, const char *id, const char *path, const char *symbol, char **symbols, size_t n,
                          const ObjcInlinedPath *in, size_t nin, CopyLeaf **leaves, size_t *nleaves, ObjcCopy **copies,
                          size_t *ncopies);
@@ -334,17 +364,17 @@ int objc_apply_type_evidence(ObjcAnalysis *a) {
             if (s->origin != OBJC_ORIGIN_OPEN || !s->selector || !e->function) continue;
             for (j = 0; j < a->n_types; j++) {
                 ObjcTypeEvidence *t = &a->types[j];
-                int resolved = t->symbol || t->nsymbols, h = 0;
+                int h;
                 uint64_t copy;
+                if (!t->symbol && !t->nsymbols) continue;
                 for (k = 0; k < t->nselectors && strcmp(t->selectors[k], s->selector); k++) ;
                 if (k == t->nselectors) continue;
-                if (resolved && (h = ROW_REACHES(a, t, s->evidence, &copy)) <= 0) { if (h < 0) status = OBJC_CANNOT_MEASURE; continue; }
+                if ((h = ROW_REACHES(a, t, s->evidence, &copy)) <= 0) { if (h < 0) status = OBJC_CANNOT_MEASURE; continue; }
                 if (!t->checked) {
                     size_t c, nlv = 0;
                     CopyLeaf *lv = NULL;
                     t->checked = 1;
-                    if (!resolved) unresolved(a, t->id, t->path);
-                    else if (CHECK_SYMBOLS(a, t, &lv, &nlv) == OBJC_OK &&
+                    if (CHECK_SYMBOLS(a, t, &lv, &nlv) == OBJC_OK &&
                              check_sources(a, t->id, t->sources, t->nsources, "position-source-changed") == OBJC_OK) {
                         t->valid = 1;
                         for (c = 0; c < (t->symbol ? 1 : t->nsymbols) && t->valid; c++) {
@@ -531,9 +561,46 @@ static int check_sources(ObjcAnalysis *a, const char *id, const ObjcCite *c, siz
     return status;
 }
 
-/* A row that names no resolved symbol: a send that would use it cannot, so the evidence is refused. */
-static int unresolved(ObjcAnalysis *a, const char *id, const char *path) {
-    return objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: unresolved path %s has no symbol; run drydock-objc resolve", id, path);
+int objc_review_selector_possible(const ObjcAnalysis *a, const char *selector) {
+    size_t i;
+    for (i = 0; i < a->n_sends; i++)
+        if (!a->sends[i].selector || !strcmp(a->sends[i].selector, selector)) return 1;
+    return 0;
+}
+
+/* With no binding, only the measured absence of every reviewed selector proves the row unused.
+ * A matching selector anywhere could come from inlined code, even if no symbol or DWARF names it. */
+static int check_unbound(ObjcAnalysis *a, const char *id, const char *path, char *const *selectors, size_t n, int *used) {
+    size_t i;
+    for (i = 0; i < n; i++) {
+        if (!objc_review_selector_possible(a, selectors[i])) continue;
+        *used = 1;
+        return objc_fail(a, "malformed-build-evidence", NULL, 0, "%s: unresolved path %s could cover a measured send of %s; "
+                         "run drydock-objc resolve with matching --dsym for inlined code", id, path, selectors[i]);
+    }
+    return OBJC_OK;
+}
+
+int objc_check_unbound_reviews(ObjcAnalysis *a) {
+    size_t i;
+    int status = OBJC_OK;
+    if (a->be_schema != 2) return OBJC_OK;
+    for (i = 0; i < a->n_types; i++) {
+        ObjcTypeEvidence *t = &a->types[i];
+        if (!t->symbol && !t->nsymbols && check_unbound(a, t->id, t->path, t->selectors, t->nselectors, &t->used))
+            status = OBJC_CANNOT_MEASURE;
+    }
+    for (i = 0; i < a->n_positions; i++) {
+        ObjcPositionEvidence *p = &a->positions[i];
+        if (!p->symbol && !p->nsymbols && check_unbound(a, p->id, p->path, p->selectors, p->nselectors, &p->used))
+            status = OBJC_CANNOT_MEASURE;
+    }
+    for (i = 0; i < a->n_guards; i++) {
+        ObjcGuardRecord *g = &a->guards[i];
+        if (!g->symbol && !g->nsymbols && check_unbound(a, g->id, g->path, &g->selector, 1, &g->used))
+            status = OBJC_CANNOT_MEASURE;
+    }
+    return status;
 }
 
 /* Every non-toolchain crate root sym names is pinned under its disambiguator. */
@@ -853,17 +920,17 @@ int objc_apply_position_evidence(ObjcAnalysis *a) {
             if (!s->selector || !e->function) continue;
             for (j = 0; j < a->n_positions; j++) {
                 ObjcPositionEvidence *u = &a->positions[j];
-                int resolved = u->symbol || u->nsymbols, h = 0;
+                int h;
                 uint64_t copy;
+                if (!u->symbol && !u->nsymbols) continue;
                 for (k = 0; k < u->nselectors && strcmp(u->selectors[k], s->selector); k++) ;
                 if (k == u->nselectors) continue;
-                if (resolved && (h = ROW_REACHES(a, u, s->evidence, &copy)) <= 0) { if (h < 0) status = OBJC_CANNOT_MEASURE; continue; }
+                if ((h = ROW_REACHES(a, u, s->evidence, &copy)) <= 0) { if (h < 0) status = OBJC_CANNOT_MEASURE; continue; }
                 if (!u->checked) {
                     size_t c, nlv = 0;
                     CopyLeaf *lv = NULL;
                     u->checked = 1;
-                    if (!resolved) unresolved(a, u->id, u->path);
-                    else if (CHECK_SYMBOLS(a, u, &lv, &nlv) == OBJC_OK &&
+                    if (CHECK_SYMBOLS(a, u, &lv, &nlv) == OBJC_OK &&
                              check_sources(a, u->id, u->sources, u->nsources, "position-source-changed") == OBJC_OK) {
                         u->valid = 1;
                         for (c = 0; c < (u->symbol ? 1 : u->nsymbols) && u->valid; c++) {
@@ -973,12 +1040,7 @@ const ObjcGuardRecord *objc_guard_record(ObjcAnalysis *a, size_t ev, uint64_t *c
     for (i = 0; i < a->n_guards; i++) {
         ObjcGuardRecord *g = &a->guards[i];
         if (strcmp(g->selector, sel)) continue;
-        if (a->be_schema == 2 && !g->symbol && !g->nsymbols) {
-            g->used = 1;
-            if (!g->checked) { g->checked = 1; unresolved(a, g->id, g->path); }
-            refused = 1;
-            continue;
-        }
+        if (a->be_schema == 2 && !g->symbol && !g->nsymbols) continue;
         if ((h = ROW_REACHES(a, g, ev, &at)) < 0) { g->used = 1; refused = 1; continue; }
         if (!h) continue;
         if (a->be_schema != 2) { g->used = 1; return g; }

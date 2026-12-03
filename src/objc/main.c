@@ -1977,6 +1977,12 @@ static int rv_component(const char *path, const char *name, const char *version,
 
 static int rv_sort(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
 
+static int rv_add_roots(Strv *roots, const char *names) {
+    for (; *names; names += strlen(names) + 1)
+        if (!strv_has(roots, names) && strv_add(roots, names)) return -1;
+    return 0;
+}
+
 static void jvalue(Out *o, const json_t *v, int depth);
 static void jnl(Out *o, int depth) { int i; raw(o, "\n"); for (i = 0; i < depth; i++) raw(o, "  "); }
 static void jvalue(Out *o, const json_t *v, int depth) {
@@ -2109,6 +2115,84 @@ static int rows_without_inlining(ObjcAnalysis *a) {
     return OBJC_OK;
 }
 
+/* For an unbound row, selector absence over the measured slice is sufficient.
+ * An unknown selector or a possible match still needs a symbol or a proven inline copy. */
+static int rv_selector_possible(const ObjcAnalysis *a, const json_t *row, int guard) {
+    const json_t *selectors = arr(row, "selectors"), *sel;
+    const char *selector;
+    size_t i;
+    if (guard) return !has_text(row, "selector") || objc_review_selector_possible(a, str(row, "selector"));
+    if (!json_array_size(selectors)) return 1;
+    json_array_foreach(selectors, i, sel) {
+        selector = json_string_value(sel);
+        if (!selector || !*selector || objc_review_selector_possible(a, selector)) return 1;
+    }
+    return 0;
+}
+
+static void rv_clear_binding(json_t *row) {
+    json_object_del(row, "symbol");
+    json_object_del(row, "symbols");
+    json_object_del(row, "inlined_path");
+}
+
+/* A type map entry for an omitted crate cannot contribute to a proof. Live rows
+ * still require their pins, mapped types and source citations in analyze. */
+static void rv_drop_unpinned_types(json_t *b, const Strv *absent) {
+    json_t *types = arr(b, "type_map");
+    size_t i, j;
+    for (i = json_array_size(types); i--;) {
+        const char *type = str(json_array_get(types, i), "rust_type");
+        const char *end = type ? strstr(type, "::") : NULL;
+        for (j = 0; end && j < absent->n; j++) {
+            const char *name = absent->v[j];
+            if ((size_t)(end - type) == strlen(name) && !strncmp(type, name, end - type)) {
+                json_array_remove(types, i);
+                break;
+            }
+        }
+    }
+}
+
+static int rv_measure(ObjcAnalysis *a, const ObjcImage *im, const char *path) {
+    if (objc_set_string(&a->artifact_path, path)) return objc_fail(a, "out-of-memory", NULL, 0, "resolve");
+    a->findings_mode = 1;
+    /* Analyze can attest computed registrations through a provider. A dispatch
+     * using an unknown selector still prevents an absence decision here. */
+    a->defer_computed_selectors = 1;
+    if (objc_image_collect(a, im) || objc_dsym_bind(a)) return OBJC_CANNOT_MEASURE;
+    return objc_close_sends(a);
+}
+
+/* A crate can survive only as inlined code. Use the linkage on a measured
+ * send's confirmed chain so unused DWARF and unmeasured slices cannot pin it. */
+static int rv_inline_roots(ObjcAnalysis *a, Strv *roots, const ObjcDsymSlice *slice) {
+    const ObjcInlineMap *map = &slice->map;
+    size_t i, j;
+    for (i = 0; i < a->n_sends; i++) {
+        const ObjcEvidence *e = &a->evidence[a->sends[i].evidence];
+        uint32_t *nodes;
+        if (e->nchain < 2 || !e->chain[0] || strcmp(e->slice, slice->arch)) continue;
+        if (!(nodes = malloc(e->nchain * sizeof *nodes)))
+            return objc_fail(a, "out-of-memory", e->slice, e->address, "inline crate roots");
+        objc_inline_chain(map, e->address, nodes, e->nchain);
+        for (j = 1; j < e->nchain; j++) {
+            ObjcV0Function f;
+            char why[200];
+            int oom;
+            if (!e->chain[j] || objc_v0_function(map->nodes[nodes[j]].linkage, &f, why, sizeof why)) continue;
+            oom = rv_add_roots(roots, f.roots);
+            objc_v0_function_free(&f);
+            if (oom) {
+                free(nodes);
+                return objc_fail(a, "out-of-memory", e->slice, e->address, "inline crate roots");
+            }
+        }
+        free(nodes);
+    }
+    return OBJC_OK;
+}
+
 static int resolve_main(int argc, char **argv) {
     static const char *NAMES[] = { "--artifact", "--reviewed", "--output", "--dsym" };
     static const char *const LISTS[] = { "guards", "position_evidence", "type_evidence" };
@@ -2120,6 +2204,7 @@ static int resolve_main(int argc, char **argv) {
     json_t *b = NULL;
     RvPins pins = { { NULL, 0 }, { NULL, 0 } };    /* crate name -> its pinned disambiguators */
     Strv chosen = { NULL, 0 }, chosen_version = { NULL, 0 };   /* "name=dis" -> the version that chose it */
+    Strv absent = { NULL, 0 };                       /* crate pins with neither symbol nor debug linkage */
     RvFunction *fns = NULL;
     RvPlace *places = NULL;
     Strv roots = { NULL, 0 };                        /* "name=dis" of every v0 symbol's own path */
@@ -2127,7 +2212,7 @@ static int resolve_main(int argc, char **argv) {
     uint64_t schema = 0, value;
     uint8_t type;
     char group[4 * PATH_MAX] = "";
-    int last_so = 0, rc = 0;
+    int last_so = 0, rc = 0, measured = 0;
     Out o;
     if (pairs(argc, argv, NAMES, 4, v, "resolve") || !v[0] || !v[1] || !v[2]) {
         fprintf(stderr, "usage: drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]\n");
@@ -2145,18 +2230,23 @@ static int resolve_main(int argc, char **argv) {
         goto done;
     }
     if (objc_image_open(a, v[0], &im)) goto done;
-    if (v[3] && (load_dsym(a, v[3]) || objc_image_slice_uuids(a, im) || objc_dsym_bind(a))) goto done;
+    if (v[3]) {
+        if (load_dsym(a, v[3]) || (rc = rv_measure(a, im, v[0]))) goto done;
+        measured = 1;
+    }
     if (a->dsym && !(a->dsym_paths = calloc(a->dsym->nslices + 1, sizeof *a->dsym_paths))) { objc_fail(a, "out-of-memory", NULL, 0, "resolve"); goto done; }
     for (i = 0; a->dsym && i < a->dsym->nslices; i++) {
+        const ObjcInlineMap *map = &a->dsym->slices[i].map;
         for (j = 0; j < a->n_slice_uuids && strcmp(a->slice_uuids[j].arch, a->dsym->slices[i].arch); j++) ;
-        if (j < a->n_slice_uuids && !(a->dsym_paths[i] = objc_inline_node_paths(&a->dsym->slices[i].map))) {
+        if (j == a->n_slice_uuids) continue;
+        if (!(a->dsym_paths[i] = objc_inline_node_paths(map))) {
             objc_fail(a, "out-of-memory", NULL, 0, "resolve"); goto done;
         }
+        if ((rc = rv_inline_roots(a, &roots, &a->dsym->slices[i]))) goto done;
     }
     for (i = 0; (nm = objc_image_nlist(im, i, &type, &value)); i++) {
         ObjcV0Function f;
         uint32_t flags = 0;
-        const char *r;
         if (type == N_SO) {
             if (!*nm) group[0] = 0;
             else if (strlen(group) + strlen(nm) < sizeof group) { if (!last_so) group[0] = 0; strcat(group, nm); }
@@ -2178,24 +2268,24 @@ static int resolve_main(int argc, char **argv) {
             continue;
         }
         if ((type & N_STAB) || (type & N_TYPE) != N_SECT || objc_v0_function(nm, &f, why, sizeof why)) continue;
-        for (r = f.roots; *r; r += strlen(r) + 1)
-            if (!strv_has(&roots, r) && strv_add(&roots, r)) { objc_v0_function_free(&f); objc_fail(a, "out-of-memory", NULL, 0, "functions"); goto done; }
+        if (rv_add_roots(&roots, f.roots)) {
+            objc_v0_function_free(&f); objc_fail(a, "out-of-memory", NULL, 0, "functions"); goto done;
+        }
         if (objc_image_section_of(im, value, NULL, NULL, &flags) && (flags & (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS))) {
             RvFunction *g = realloc(fns, (nfns + 1) * sizeof *g);
             if (!g) { objc_v0_function_free(&f); objc_fail(a, "out-of-memory", NULL, 0, "functions"); goto done; }
             fns = g; fns[nfns].name = strdup(nm); fns[nfns].f = f; nfns++;
         } else objc_v0_function_free(&f);
     }
-    /* The reviewed evidence is rewritten in place: each crate gains its disambiguator, each record its symbols. */
+    /* Rewrite the reviewed evidence with the bindings this artifact supports. */
     {
-        json_t *c0;
-        i = 0;
-        json_array_foreach(arr(b, "crates"), ci, c0) {
+        json_t *crates = arr(b, "crates");
+        for (ci = 0; ci < json_array_size(crates);) {
+            json_t *c0 = json_array_get(crates, ci++);
             Strv dis = { NULL, 0 }, ties = { NULL, 0 };
             const char *name, *version;
-            i++;
             if (!json_is_object(c0) || !has_text(c0, "name") || !has_text(c0, "version")) {
-                objc_fail(a, MBE, NULL, 0, "crate %zu lacks name or version", i);
+                objc_fail(a, MBE, NULL, 0, "crate %zu lacks name or version", ci);
                 continue;
             }
             name = str(c0, "name"); version = str(c0, "version");
@@ -2215,8 +2305,15 @@ static int resolve_main(int argc, char **argv) {
                 }
                 if (mine && !other && strv_add(&ties, d)) { objc_fail(a, "out-of-memory", NULL, 0, "resolve"); goto done; }
             }
-            if (!dis.n) objc_fail(a, "stale-build-evidence", NULL, 0, "crate %s %s: no symbol of %s names it", name, version, v[0]);
-            else if (dis.n > 1 && ties.n != 1) {
+            if (!dis.n) {
+                if (!measured && (rc = rv_measure(a, im, v[0]))) goto done;
+                measured = 1;
+                if ((rc = objc_check_retired_crate(a, name, version))) goto done;
+                if (!strv_has(&absent, name) && strv_add(&absent, name)) {
+                    objc_fail(a, "out-of-memory", NULL, 0, "resolve"); goto done;
+                }
+                json_array_remove(crates, --ci);
+            } else if (dis.n > 1 && ties.n != 1) {
                 char *dl = strv_join(&dis, ", "), *tl = strv_join(&ties, " and ");
                 objc_fail(a, "resolve-ambiguous", NULL, 0, "crate %s %s: %s names it with disambiguators %s, and its debug map ties %s to version %s",
                           name, version, v[0], dl ? dl : "", ties.n ? (tl ? tl : "") : "none of them", version);
@@ -2243,6 +2340,7 @@ static int resolve_main(int argc, char **argv) {
             strv_free(&dis); strv_free(&ties);
         }
         if (member(b, "crates") && !arr(b, "crates")) json_object_set_new(b, "crates", json_array());
+        rv_drop_unpinned_types(b, &absent);
     }
     for (li = 0; li < sizeof LISTS / sizeof *LISTS; li++) {
         const char *list = LISTS[li];
@@ -2271,8 +2369,14 @@ static int resolve_main(int argc, char **argv) {
             }
             qsort(hit, nhit, sizeof *hit, rv_sort);
             if (a->dsym && rv_inlined(a, fns, nfns, &pins, path, own, own_ok, &inl_copies, &leaves, &ent, &nent)) goto row_done;
-            if (!nhit && !nent) objc_fail(a, "stale-build-evidence", NULL, 0, "%s: no function of %s has path %s", where, v[0], path);
-            else if (nhit > 1 && !copies) {
+            if (!nhit && !nent) {
+                if (!measured && (rc = rv_measure(a, im, v[0]))) goto row_done;
+                measured = 1;
+                if (rv_selector_possible(a, r0, !strcmp(list, "guards")))
+                    objc_fail(a, "stale-build-evidence", NULL, 0, "%s: no function of %s has path %s, and a measured send could match; "
+                              "supply matching --dsym for inlined code", where, v[0], path);
+                else rv_clear_binding(r0);
+            } else if (nhit > 1 && !copies) {
                 Strv names = { hit, nhit };
                 char *nl = strv_join(&names, ", ");
                 objc_fail(a, "resolve-ambiguous", NULL, 0, "%s: path %s names %zu functions of %s that are not copies of one instance: %s",
@@ -2304,7 +2408,7 @@ static int resolve_main(int argc, char **argv) {
                     for (x = 0; !bad && x < ent[k].nchain; x++) bad = json_array_append_new(ch, json_string_nocheck(ent[k].chain[x]));
                     if (bad) { json_decref(ip); ip = NULL; }
                 }
-                json_object_del(r0, "symbol"); json_object_del(r0, "symbols"); json_object_del(r0, "inlined_path");
+                rv_clear_binding(r0);
                 if (!names || json_object_set_new(r0, nhit == 1 ? "symbol" : "symbols", names) || (nent && !ip) ||
                     (ip && json_object_set_new(r0, "inlined_path", ip)))
                     objc_fail(a, "out-of-memory", NULL, 0, "resolve");
@@ -2314,6 +2418,7 @@ static int resolve_main(int argc, char **argv) {
             strv_free(&leaves);
             for (k = 0; k < nhit; k++) free(hit[k]);
             free(hit);
+            if (rc) goto done;
         }
         if (member(b, list) && !arr(b, list)) json_object_set_new(b, list, json_array());
     }
@@ -2322,8 +2427,8 @@ done:
     for (i = 0; i < nfns; i++) { free(fns[i].name); objc_v0_function_free(&fns[i].f); }
     for (i = 0; i < nplaces; i++) { free(places[i].crate); free(places[i].dis); free(places[i].where); }
     free(fns); free(places);
-    strv_free(&roots); strv_free(&chosen); strv_free(&chosen_version); strv_free(&pins.name); strv_free(&pins.dis);
-    if (a->n_errors) {
+    strv_free(&roots); strv_free(&chosen); strv_free(&chosen_version); strv_free(&pins.name); strv_free(&pins.dis); strv_free(&absent);
+    if (rc || a->n_errors) {
         for (i = 0; i < a->n_errors; i++)
             fprintf(stderr, "drydock-objc resolve: %s: %s\n", a->errors[i].code, a->errors[i].detail ? a->errors[i].detail : "");
         objc_analysis_destroy(a);

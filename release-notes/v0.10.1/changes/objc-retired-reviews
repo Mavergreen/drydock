@@ -1,0 +1,1 @@
+Drydock reports retired Objective-C reviews as unused when measured sends rule out their selectors. Live inlined sends still require matching debug evidence.

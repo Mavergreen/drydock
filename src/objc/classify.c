@@ -874,5 +874,6 @@ int objc_classify_findings(ObjcAnalysis *a) {
         f.alternatives = v.alternatives[0] ? v.alternatives : NULL;
         if (objc_add_finding(a, &f)) return OBJC_CANNOT_MEASURE;
     }
-    return a->n_errors ? OBJC_CANNOT_MEASURE : OBJC_OK;
+    if (objc_check_unbound_reviews(a) || a->n_errors) return OBJC_CANNOT_MEASURE;
+    return OBJC_OK;
 }

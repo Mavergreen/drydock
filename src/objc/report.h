@@ -576,6 +576,10 @@ int objc_binding_symbol_types(const char *symbol, char *buf, size_t bufsz, char 
 
 /* source-evidence.c: R2 and guard records against the artifact. 0 or 4. */
 int objc_check_build_evidence(ObjcAnalysis *a);
+int objc_check_retired_crate(ObjcAnalysis *a, const char *name, const char *version);
+/* After measuring sends, an unknown selector could match any reviewed selector. */
+int objc_review_selector_possible(const ObjcAnalysis *a, const char *selector);
+int objc_check_unbound_reviews(ObjcAnalysis *a);
 /* R3: close open sends by reviewed positional rows, after downcast refinement. 0 or 4. */
 int objc_apply_position_evidence(ObjcAnalysis *a);
 int objc_apply_type_evidence(ObjcAnalysis *a);
@@ -628,8 +632,8 @@ const char *objc_floor_role(const ObjcAnalysis *a, const char *path);
 typedef struct ObjcImage ObjcImage;
 int objc_image_open(ObjcAnalysis *a, const char *path, ObjcImage **out);
 void objc_image_close(ObjcImage *im);
-/* Records the opened file's 64-bit slices in a->slice_uuids, as objc_collect_artifacts does for the artifact. 0 or 4. */
-int objc_image_slice_uuids(ObjcAnalysis *a, const ObjcImage *im);
+/* Measures the same bytes that supplied the open image's symbols. */
+int objc_image_collect(ObjcAnalysis *a, const ObjcImage *im);
 /* source-evidence.c: binds a->dsym to every slice in a->slice_uuids by arch and LC_UUID, then gives each of the artifact's
  * dispatch calls its inline chain, whose outermost function must be the one the artifact's symbol names. 0, or 4
  * after dsym-mismatch errors. Nothing to do without a->dsym. */

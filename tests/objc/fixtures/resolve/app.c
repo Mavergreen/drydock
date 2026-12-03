@@ -30,8 +30,26 @@ __attribute__((used)) long table[2] __asm__("__RNvCs7Ab_3app5table") = { 1, 2 };
 
 extern long demo_helper_v1(void) __asm__("__RNvCs1V1_4demo6helper");
 extern long demo_helper_v2(void) __asm__("__RNvCs2V2_4demo6helper");
+#ifdef NEW_SEND
+#include <objc/message.h>
+#ifdef INSTANTIATING_CRATE
+static int send_new(char **argv) __asm__("__RNvCs7Ab_3app7sendnewCs9Zz_6absent");
+#endif
+__attribute__((noinline))
+static int send_new(char **argv) {
+#ifdef UNKNOWN_SELECTOR
+    SEL selector = (SEL)argv[1];
+#else
+    SEL selector = sel_registerName("newSelector");
+#endif
+    return (int)((long (*)(void *, SEL))objc_msgSend)(argv, selector);
+}
+#endif
 int main(int argc, char **argv) {
     (void)argv;
+#ifdef NEW_SEND
+    if (argc == 42) return send_new(argv);
+#endif
     if (argc > 99) return (int)(unique() + id_local() + id_other() + id_other_llvm() + id_other2_cold() + dup() + dup_again() + part() + part_split() +
                                 wrap_v1() + wrap_v2() + wrap_v2_other() + table[1] + demo_helper_v1() + demo_helper_v2());
     return 0;
