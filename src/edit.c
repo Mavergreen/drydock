@@ -35,6 +35,7 @@
 #include "swift_retag.h"
 #include "declassify.h"
 #include "redirect.h"
+#include "weaken.h"
 #include "weakdef.h"
 #include "uuid.h"
 #include "objc_abs.h"
@@ -224,6 +225,33 @@ static void me_log_redirect(FILE *log, const mrd_report *r, const char *symbol) 
     if (r->weak)
         me_say(stderr, "WARNING: %s appears in the weak-bind table %s time%s; weak binds "
                        "name no library, so %s not redirected\n", symbol,
+               me_count(c1, r->weak), r->weak == 1 ? "" : "s",
+               r->weak == 1 ? "it was" : "they were");
+}
+
+static void me_log_weaken(FILE *log, const mwk_report *r, const char *symbol) {
+    char c1[32], c2[32], c3[32], c4[32];
+    long n = r->bind + r->lazy_moved;
+    if (n == 0 && r->nlist == 0) {
+        me_say(log, "      no bind of %s names that library here\n", symbol);
+    } else {
+        me_say(log, "      weakened %s bind%s of %s (bind %s, lazy %s copied) and %s nlist "
+                    "entr%s, of ordinal %d\n",
+               me_count(c1, n), n == 1 ? "" : "s", symbol, me_count(c2, r->bind),
+               me_count(c3, r->lazy_moved), me_count(c4, r->nlist), r->nlist == 1 ? "y" : "ies",
+               r->lib);
+    }
+    if (r->linkedit_after != r->linkedit_before)
+        me_say(log, "      bind stream grew from %s to %s bytes; it now lives at the end of "
+                    "__LINKEDIT, which grew from %s to %s bytes to cover it\n",
+               me_count(c1, (long)r->bind_before), me_count(c2, (long)r->bind_after),
+               me_count(c3, (long)r->linkedit_before), me_count(c4, (long)r->linkedit_after));
+    else if (n)
+        me_say(log, "      bind stream rewritten in place (%s bytes)\n",
+               me_count(c1, (long)r->bind_after));
+    if (r->weak)
+        me_say(stderr, "WARNING: %s appears in the weak-bind table %s time%s; weak binds "
+                       "name no library, so %s not weakened\n", symbol,
                me_count(c1, r->weak), r->weak == 1 ? "" : "s",
                r->weak == 1 ? "it was" : "they were");
 }
@@ -540,6 +568,18 @@ static int me_apply(uint8_t **pbuf, size_t *psize, const char *path,
     }
 
     case MS_IMPORT: {
+        if (st->op == MS_WEAKEN) {
+            mwk_report w;
+            int rc = mwk_weaken(pbuf, psize, st->a, st->b, &w);
+            if (rc != 0) return rc;
+            me_log_weaken(log, &w, st->a);
+            *v->renamed += (int)(w.bind + w.lazy_moved + w.nlist);
+            if (!v->decide || *v->renamed > 0) return 0;
+            me_say(stderr, "drydock-macho-rewrite: import weaken %s %s matched nothing\n",
+                   st->a, st->b);
+            if (!s->allow_unmatched) { v->missed = 1; return MR_REFUSED; }
+            return 0;
+        }
         if (st->op != MS_REDIRECT) goto unknown;
         mrd_report r;
         int rc = mrd_redirect(pbuf, psize, st->a, st->b, st->c, &r);

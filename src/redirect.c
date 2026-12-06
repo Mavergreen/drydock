@@ -38,15 +38,7 @@ static int mrd_walk(const uint8_t *buf, uint32_t off, uint32_t size, const char 
     return 0;
 }
 
-typedef struct {
-    const char *names[MO_MAX_DYLIBS + 1];
-    int n, lazy_load, chained;
-    struct dyld_info_command *di;
-    struct symtab_command *st;
-    struct segment_command_64 *linkedit;
-} mrd_slice;
-
-static int mrd_lc(const struct load_command *lc, void *ctx) {
+int mrd_lc(const struct load_command *lc, void *ctx) {
     mrd_slice *s = ctx;
     if (mo_is_ordinal_lc(lc->cmd) && s->n < MO_MAX_DYLIBS) {
         const struct dylib_command *dc = (const struct dylib_command *)lc;
@@ -65,12 +57,6 @@ static int mrd_lc(const struct load_command *lc, void *ctx) {
     }
     return 0;
 }
-
-typedef struct {
-    const char *symbol;
-    const unsigned char *from;
-    int n;
-} mrd_sel;
 
 static int mrd_moved(const mrd_sel *sel, const mo_bind_state *b) {
     return b->symbol && strcmp(b->symbol, sel->symbol) == 0 &&
@@ -193,8 +179,8 @@ static int mrd_same(const char *what, const mrd_events *before, const uint8_t *b
     return 0;
 }
 
-static int mrd_nlist_selected(const uint8_t *buf, const struct symtab_command *st,
-                              const struct nlist_64 *n, const mrd_sel *sel) {
+int mrd_nlist_selected(const uint8_t *buf, const struct symtab_command *st,
+                       const struct nlist_64 *n, const mrd_sel *sel) {
     uint8_t type = n->n_type & N_TYPE;
     int ord = GET_LIBRARY_ORDINAL(n->n_desc);
     if ((n->n_type & N_STAB) || (type != N_UNDF && type != N_PBUD)) return 0;

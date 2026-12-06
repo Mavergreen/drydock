@@ -1,7 +1,8 @@
 # Bind-stream editing: per-symbol fixes for missing symbols
 
-Why Drydock plans `import weaken` and `import flatten`, and how they differ
-from the shim libraries the Mavericks community already uses. It is not built yet.
+Why Drydock has `import weaken` and plans `import flatten`, and how they
+differ from the shim libraries the Mavericks community already uses.
+`import flatten` is not built yet.
 
 ## The problem
 
@@ -45,7 +46,8 @@ binding as the app shipped it. There are three statements:
   app with that symbol set to NULL instead of refusing. It needs no shim at
   all. It is enough when the app checks for the API before calling it, or
   never reaches the call on 10.9. If the app does call it, it crashes there
-  instead of at launch.
+  instead of at launch. (Built. 10.9's lazy binder ignores the weak flag, so
+  each lazy bind of the symbol is also bound weak at launch.)
 - **`import redirect SYMBOL FROM TO`** (already built) points one import at
   a named library, such as a small shim.
 - **`import flatten SYMBOL LIB`** makes one import resolve from whichever

@@ -84,6 +84,7 @@ rpath         delete    PATH
 rpath         append    PATH
 rpath         insert    PATH
 import        redirect  SYMBOL FROM-LIB TO-LIB
+import        weaken    SYMBOL LIB  see \[dq]Making an import optional\[dq]
 weak-def      announce  SYMBOL...   see \[dq]Announcing strong definitions\[dq]
 objc-methods  set       absolute    see \[dq]Other statements\[dq]
 target        10.9                  the one statement whose meaning depends on
@@ -198,6 +199,30 @@ never been established;
 binds by flat namespace, so that no import names a library; or
 .IP \[bu] 2
 has no \fBLC_DYLD_INFO\fR, and so binds through relocation entries.
+.SS Making an import optional
+\fBimport weaken SYMBOL LIB\fR lets the image launch on 10.9 when LIB does
+not define SYMBOL.
+Every bind of SYMBOL that names LIB becomes a weak import, which dyld sets
+to NULL rather than refusing the launch, and the symbol table\[aq]s
+undefined SYMBOL gets \fBN_WEAK_REF\fR.
+10.9\[aq]s lazy binder ignores the weak flag, so each lazy bind of SYMBOL is
+also copied into the bind stream as a weak bind of the same pointer, and dyld
+binds it at launch; the lazy-bind stream is left as it was.
+That costs a bind at launch for each one copied.
+.PP
+The image then launches without SYMBOL.
+Code that tests the symbol\[aq]s address before calling it runs; code that
+calls it anyway crashes there, by \fBSIGSEGV\fR at address 0, rather than
+at launch with \[dq]Symbol not found\[dq].
+A weak bind names no library, so one of SYMBOL is left alone and counted.
+The bind stream is rewritten in place when it fits and otherwise moves to
+the end of \fB__LINKEDIT\fR, which grows to cover it, and the report says
+so.
+Before it writes anything, the statement reads the bind stream again and
+refuses unless it is the one intended and the lazy-bind and weak-bind
+streams are unchanged.
+LIB must be a library the image loads.
+It refuses what \fBimport redirect\fR refuses.
 .SS Announcing strong definitions
 \fBweak-def announce SYMBOL...\fR tells 10.9\[aq]s dyld that the image
 defines each SYMBOL strongly.
@@ -329,6 +354,8 @@ These are the statements that can match nothing:
 \fBsegment rename\fR (no segment of that name)
 .IP \[bu] 2
 \fBimport redirect\fR (no bind of that symbol names that library)
+.IP \[bu] 2
+\fBimport weaken\fR (no bind of that symbol names that library)
 .IP \[bu] 2
 \fBsymbol rename\fR (no symbol of that name)
 .IP \[bu] 2

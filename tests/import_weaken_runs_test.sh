@@ -3,7 +3,8 @@
 # tests/import_weaken_runs_test.sh -- 10.9's dyld binds a lazy import that has been
 # moved into the non-lazy bind stream as a weak import, at launch, so a program
 # whose library lacks the symbol still launches. Its lazy binder ignores the
-# weak-import flag, which is why the bind has to move. Tests dyld, not Drydock.
+# weak-import flag, which is why the bind has to move. `import weaken` makes
+# the move.
 set -u
 BIN="${1:?usage: import_weaken_runs_test.sh <bindir>}"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -44,34 +45,9 @@ C
 "$CC" -dynamiclib -install_name @rpath/libw.dylib -o "$T/absent/libw.dylib" "$T/o.c" || exit 1
 "$CC" -o "$T/build/prog" "$T/prog.c" "$T/build/lib/libw.dylib" -Wl,-rpath,@loader_path/lib || exit 1
 
-# ordinal DYLIB_BASENAME_FRAGMENT -- the 1-based position in the load commands.
-ordinal() { "$OBJDUMP" --macho --dylibs-used "$1" | awk -v n="$2" 'NR > 1 { i++; if (index($1, n)) { print i; exit } }'; }
-# segindex PROG SEG -- zero-based segment number and vmaddr
-segs() { "$OBJDUMP" --macho --private-headers "$1" | awk '/^  segname / { n++ } /^  segname / { s = $2 } /^   vmaddr / && s != "" && !seen[s]++ { print n - 1, s, $2 }'; }
-
 P="$T/build/prog"
-segs "$P" >"$T/segs"
-toks=
-"$OBJDUMP" --macho --bind "$P" | awk '$1 ~ /^__/ && $3 ~ /^0x/ { print $1, $3, $6, $7 }' >"$T/binds"
-[ -s "$T/binds" ] || { echo "import_weaken_runs_test: no binds read" >&2; exit 1; }
-while read -r seg addr dylib sym; do
-    set -- $(awk -v s="$seg" '$2 == s { print $1, $3 }' "$T/segs")
-    idx=$1 base=$2
-    o=$(ordinal "$P" "/$dylib.")
-    [ -n "$o" ] || o=$(ordinal "$P" "$dylib.")
-    case $sym in
-    _fw) kind=wsym ;;
-    *) kind=sym ;;
-    esac
-    toks="$toks ord:$o $kind:$sym type:1 seg:$idx:$(printf %x $((addr - base))) do"
-done <"$T/binds"
-"$OBJDUMP" --macho --lazy-bind "$P" | awk '$1 ~ /^__/ && $3 ~ /^0x/ && $5 == "_fw" { print $1, $3, $4 }' >"$T/lazy"
-[ "$(wc -l <"$T/lazy" | tr -d ' ')" = 1 ] || { echo "import_weaken_runs_test: expected one lazy _fw slot" >&2; exit 1; }
-read -r seg addr dylib <"$T/lazy"
-set -- $(awk -v s="$seg" '$2 == s { print $1, $3 }' "$T/segs")
-toks="$toks ord:$(ordinal "$P" "$dylib.") wsym:_fw type:1 seg:$1:$(printf %x $((addr - $2))) do"
-"$MKB" set "$P" "$T/build/prog.moved" bind $toks done || exit 1
-chmod +x "$T/build/prog.moved"
+echo 'import weaken _fw @rpath/libw.dylib' | "$BIN/drydock-macho-rewrite" "$P" "$T/build/prog.moved" \
+    || { echo "import_weaken_runs_test: import weaken refused" >&2; exit 1; }
 
 "$OBJDUMP" --macho --lazy-bind "$T/build/prog.moved" | grep -q '_fw$' \
     && ok "prog.moved: fw is still in the lazy stream" || bad "prog.moved lazy" "no lazy _fw"

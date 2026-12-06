@@ -134,7 +134,8 @@ int ms_split(char *line, char **argv, int max, char *err, size_t errsz) {
   R("symbol",       MS_SYMBOL,       "rename",   MS_RENAME,       2, NULL,        0,             0, MREL_NONE) \
   R("uuid",         MS_UUID,         "set",      MS_SET,          1, NULL,        0,             0, MREL_NONE) \
   R("vnodeop",      MS_VNODEOP,      "replace",  MS_REPLACE,      2, NULL,        0,             0, MREL_NONE) \
-  R("weak-def",     MS_WEAK_DEF,     "announce", MS_ANNOUNCE,     MS_ONE_OR_MORE, NULL, 0,         0, MREL_FILE_OFF)
+  R("weak-def",     MS_WEAK_DEF,     "announce", MS_ANNOUNCE,     MS_ONE_OR_MORE, NULL, 0,         0, MREL_FILE_OFF) \
+  R("import",       MS_IMPORT,       "weaken",   MS_WEAKEN,       2, NULL,        0,             0, MREL_FILE_OFF)
 
 static const struct { const char *kind; int k; const char *op; int o; int nargs;
                       const char *flag; unsigned modes; int ops_ord;

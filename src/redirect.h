@@ -29,6 +29,10 @@
  */
 #include <stddef.h>
 #include <stdint.h>
+#include <mach-o/loader.h>
+#include <mach-o/nlist.h>
+
+#include "ordinals.h"
 
 typedef struct {
     int      from, to;
@@ -43,5 +47,27 @@ typedef struct {
  * afterwards either way; on a refusal it is the image as it was. */
 int mrd_redirect(uint8_t **pbuf, size_t *psize, const char *symbol,
                  const char *from, const char *to, mrd_report *rep);
+
+/* What `import weaken` (src/weaken.c) shares. mrd_lc is an mi_each_lc
+ * callback filling an mrd_slice that starts zeroed. */
+typedef struct {
+    const char *names[MO_MAX_DYLIBS + 1];
+    int n, lazy_load, chained;
+    struct dyld_info_command *di;
+    struct symtab_command *st;
+    struct segment_command_64 *linkedit;
+} mrd_slice;
+int mrd_lc(const struct load_command *lc, void *ctx);
+
+/* SYMBOL, and the ordinals 1..n whose `from` byte is set. */
+typedef struct {
+    const char *symbol;
+    const unsigned char *from;
+    int n;
+} mrd_sel;
+/* Is `n` an undefined or prebound entry of the selection's symbol from one of
+ * its ordinals? `buf` holds the string table `st` names. */
+int mrd_nlist_selected(const uint8_t *buf, const struct symtab_command *st,
+                       const struct nlist_64 *n, const mrd_sel *sel);
 
 #endif

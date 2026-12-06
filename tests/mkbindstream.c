@@ -4,6 +4,7 @@
  *   mkbindstream info FILE
  *   mkbindstream noexports IN OUT
  *   mkbindstream nlist FILE SYMBOL
+ *   mkbindstream desc FILE SYMBOL
  *   mkbindstream alias IN OUT
  *   mkbindstream dump FILE bind|weak|lazy
  *   mkbindstream clearflag IN OUT HEX
@@ -29,7 +30,8 @@
  * and `flags HEX` (the mach header's), one per line. `noexports` zeroes
  * LC_DYLD_INFO's export offset and size, so the image has no export trie left
  * to read. `nlist` prints the library
- * ordinal the symbol table's undefined SYMBOL records. `alias` points the
+ * ordinal the symbol table's undefined SYMBOL records, and `desc` its whole
+ * n_desc in hex. `alias` points the
  * weak-bind table at the bind stream's own bytes, which no linker does and a
  * hostile file can. `dump` prints a stream's bytes as lowercase hex on one
  * line. `clearflag` clears the mach header flag bits HEX. `indr` makes the
@@ -121,7 +123,7 @@ int main(int argc, char **argv) {
         if (!f || fwrite(b, 1, n, f) != n || fclose(f) != 0) { perror(argv[3]); return 2; }
         return 0;
     }
-    if (argc == 4 && strcmp(argv[1], "nlist") == 0) {
+    if (argc == 4 && (strcmp(argv[1], "nlist") == 0 || strcmp(argv[1], "desc") == 0)) {
         uint8_t *b = slurp(argv[2], &n);
         struct mach_header_64 *h = (struct mach_header_64 *)b;
         uint8_t *p = b + sizeof *h;
@@ -132,7 +134,8 @@ int main(int argc, char **argv) {
             for (uint32_t k = 0; k < st->nsyms; k++) {
                 if ((nl[k].n_type & N_TYPE) != N_UNDF || !(nl[k].n_type & N_EXT)) continue;
                 if (strcmp((char *)b + st->stroff + nl[k].n_un.n_strx, argv[3]) != 0) continue;
-                printf("%d\n", GET_LIBRARY_ORDINAL(nl[k].n_desc));
+                if (argv[1][0] == 'd') printf("%x\n", nl[k].n_desc);
+                else printf("%d\n", GET_LIBRARY_ORDINAL(nl[k].n_desc));
                 return 0;
             }
         }
@@ -179,7 +182,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc < 5 || strcmp(argv[1], "set") != 0) {
-        fprintf(stderr, "usage: mkbindstream set IN OUT bind|weak|lazy TOKEN... | info FILE | noexports IN OUT | nlist FILE SYMBOL | alias IN OUT | dump FILE bind|weak|lazy | clearflag IN OUT HEX | indr IN OUT SYMBOL\n");
+        fprintf(stderr, "usage: mkbindstream set IN OUT bind|weak|lazy TOKEN... | info FILE | noexports IN OUT | nlist FILE SYMBOL | desc FILE SYMBOL | alias IN OUT | dump FILE bind|weak|lazy | clearflag IN OUT HEX | indr IN OUT SYMBOL\n");
         return 2;
     }
     uint8_t *b = slurp(argv[2], &n);
