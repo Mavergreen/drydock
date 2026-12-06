@@ -1,0 +1,1 @@
+The weak-defs report lists strong definitions a program has not announced against the libraries it loads, and prints the weak-def announce line that fixes them.

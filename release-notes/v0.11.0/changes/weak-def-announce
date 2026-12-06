@@ -1,0 +1,1 @@
+The weak-def announce statement tells 10.9's dyld about a program's strong definitions, so a library's weak operator new and delete coalesce to the program's own.
