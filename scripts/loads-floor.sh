@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: capture is 10.9.5-only (it reads that host's /usr/lib and /System/Library and runs its codesign); verify is host-agnostic
+# platform: macOS-only -- capture reads a 10.9.5 host's /usr/lib and /System/Library and runs its codesign (it refuses any other host); verify is host-agnostic
 #   usage: loads-floor.sh capture --output NEW_FILE [--tool DRYDOCK_MACHO_REWRITE]
 #                                 [--override PATH=BINARY]... [--override-reason TEXT]
 #                                 [--exclude PATH --exclude-reason TEXT]...

@@ -79,9 +79,9 @@ run "$T/c7" sh "$LF" capture --output "$T/never.tsv" --tool "$DMR" --exclude /us
 # ============================================================================
 # the capture (10.9.5 13F1911 x86_64 only)
 # ============================================================================
-if [ "$(uname -s)" != Darwin ] || [ "$(uname -r | cut -d. -f1)" != 13 ] ||
-   [ "$(sw_vers -productVersion)" != 10.9.5 ] || [ "$(sw_vers -buildVersion)" != 13F1911 ] ||
-   [ "$(uname -m)" != x86_64 ]; then
+# platform: guarded macOS-only call -- sw_vers runs only when uname -s says Darwin
+floor_host="$(uname -s) $(uname -m) $([ "$(uname -s)" != Darwin ] || echo "$(sw_vers -productVersion) $(sw_vers -buildVersion)")"
+if [ "$floor_host" != "Darwin x86_64 10.9.5 13F1911" ]; then
     reached_end=1
     [ "$fails" -eq 0 ] || exit 1
     echo "SKIP loads_floor_test capture half: needs 10.9.5 13F1911 x86_64"
