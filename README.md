@@ -40,6 +40,19 @@ drydock-macho-rewrite MyApp MyApp-mavericks < fixes
 
 (The wrappers will probably go away at some point, so take their guidance and change your call sites.)
 
+### Fix a C++ program's allocator on 10.9
+
+A program with its own `operator new` and `operator delete` crashes on 10.9 unless it announces them.
+
+1. See what it hasn't announced:
+
+```sh
+drydock-macho-rewrite weak-defs MyApp
+```
+
+2. Add the `weak-def announce` line it prints to `fixes`, and write the fixed copy as above.
+   If a universal binary's slices differ, it prints an `arch` block for each; run each block as its own script.
+
 ### Backport nibs
 
 Modern Xcode saves nibs in a format 10.9 can't read.

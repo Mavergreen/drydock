@@ -1,12 +1,15 @@
-/* weakdef.c -- `weak-def announce`. See weakdef.h. */
+/* weakdef.c -- `weak-def announce` and the `weak-defs` report. See weakdef.h. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <mach-o/loader.h>
+#include <mach-o/fat.h>
 
 #include "weakdef.h"
+#include "arch_names.h"
 #include "binddata.h"
 #include "exports.h"
+#include "fat.h"
 #include "image.h"
 #include "mach_compat.h"
 #include "ordinals.h"
@@ -223,4 +226,256 @@ int mwd_announce(uint8_t **pbuf, size_t *psize, const char *const *symbols, int 
     *pbuf = nb;
     *psize = nsize;
     return 0;
+}
+
+/* ---- weak-defs: the report ------------------------------------------------ */
+
+#define WDS "drydock-macho-rewrite weak-defs"
+
+typedef struct { char arch[32]; uint32_t cputype; uint8_t *buf; size_t size; } mwd_part;
+
+/* Every 64-bit slice of buf, thin or fat; *parts is malloc'd. */
+static int mwd_parts(const char *label, const uint8_t *buf, size_t size, mwd_part **parts, size_t *n) {
+    uint32_t magic = 0, narch;
+    int swapped;
+    *parts = NULL;
+    *n = 0;
+    if (size >= sizeof magic) memcpy(&magic, buf, sizeof magic);
+    if (magic == FAT_MAGIC || magic == FAT_CIGAM) {
+        if (mfat_parse(buf, size, &narch, &swapped) != 0) {
+            fprintf(stderr, WDS ": %s: a malformed fat file\n", label);
+            return MR_REFUSED;
+        }
+        if (!(*parts = calloc(narch ? narch : 1, sizeof **parts))) return MR_FAIL;
+        for (uint32_t i = 0; i < narch; i++) {
+            mfat_arch a;
+            mi_image im;
+            mfat_get(buf, swapped, i, &a);
+            if (mi_malformed_64(buf + a.offset, a.size)) {
+                fprintf(stderr, WDS ": %s: a slice is not a readable 64-bit Mach-O\n", label);
+                free(*parts);
+                *parts = NULL;
+                return MR_REFUSED;
+            }
+            if (mi_wrap((uint8_t *)buf + a.offset, a.size, &im) != 0) continue;
+            mwd_part *p = &(*parts)[(*n)++];
+            ma_describe(a.cputype, a.cpusubtype, p->arch);
+            p->cputype = a.cputype;
+            p->buf = (uint8_t *)buf + a.offset;
+            p->size = a.size;
+        }
+        return 0;
+    }
+    mi_image im;
+    if (mi_wrap((uint8_t *)buf, size, &im) != 0) {
+        fprintf(stderr, WDS ": %s: not a readable 64-bit Mach-O\n", label);
+        return MR_REFUSED;
+    }
+    if (!(*parts = calloc(1, sizeof **parts))) return MR_FAIL;
+    ma_describe(im.hdr->cputype, im.hdr->cpusubtype, (*parts)->arch);
+    (*parts)->cputype = im.hdr->cputype;
+    (*parts)->buf = (uint8_t *)buf;
+    (*parts)->size = size;
+    *n = 1;
+    return 0;
+}
+
+typedef struct { char **v; size_t n, cap; int want_weak, oom; } mwd_names;
+
+static void mwd_name_row(const mexp_row *row, void *ctx) {
+    mwd_names *x = ctx;
+    if (x->oom) return;
+    if (x->want_weak ? !row->weak
+                     : (row->weak || (strcmp(row->kind, "regular") && strcmp(row->kind, "thread-local"))))
+        return;
+    if (x->n == x->cap) {
+        size_t c = x->cap ? x->cap * 2 : 64;
+        char **v = realloc(x->v, c * sizeof *v);
+        if (!v) { x->oom = 1; return; }
+        x->v = v;
+        x->cap = c;
+    }
+    if (!(x->v[x->n] = strdup(row->symbol))) { x->oom = 1; return; }
+    x->n++;
+}
+
+static int mwd_strp_cmp(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static void mwd_names_free(mwd_names *x) {
+    for (size_t i = 0; i < x->n; i++) free(x->v[i]);
+    free(x->v);
+}
+
+/* The slice's strong (want_weak 0) or weak (1) definitions, sorted. */
+static int mwd_defs(const char *label, const mwd_part *p, int want_weak, mwd_names *x) {
+    memset(x, 0, sizeof *x);
+    x->want_weak = want_weak;
+    if (mexp_report(p->buf, p->size, mwd_name_row, x) != MEXP_OK) {
+        fprintf(stderr, WDS ": %s: slice %s: its exports cannot be read\n", label, p->arch);
+        mwd_names_free(x);
+        return MR_REFUSED;
+    }
+    if (x->oom) { mwd_names_free(x); return MR_FAIL; }
+    if (x->n) qsort(x->v, x->n, sizeof *x->v, mwd_strp_cmp);
+    return 0;
+}
+
+/* The slice's weak-bind announcements; none when it has no LC_DYLD_INFO. */
+static int mwd_announced(const char *label, const mwd_part *p, mbd_list *weak) {
+    mi_image im;
+    mwd_slice s;
+    memset(weak, 0, sizeof *weak);
+    memset(&s, 0, sizeof s);
+    if (mi_wrap(p->buf, p->size, &im) != 0) return MR_REFUSED;
+    mi_each_lc(&im, mwd_lc, &s);
+    if (!s.di || !s.di->weak_bind_size) return 0;
+    if (!mo_fits(s.di->weak_bind_off, s.di->weak_bind_size, p->size)) {
+        fprintf(stderr, WDS ": %s: slice %s: the weak-bind stream does not fit within the image\n",
+                label, p->arch);
+        return MR_REFUSED;
+    }
+    int rc = mbd_decode(p->buf + s.di->weak_bind_off, s.di->weak_bind_size, MBD_WEAK, weak);
+    if (rc == MR_REFUSED)
+        fprintf(stderr, WDS ": %s: slice %s: the weak-bind stream cannot be decoded\n", label, p->arch);
+    return rc;
+}
+
+static int mwd_add(mwd_collisions *c, const char *arch, const char *symbol, const char *library,
+                   int announced) {
+    if (c->n == c->cap) {
+        size_t cap = c->cap ? c->cap * 2 : 16;
+        mwd_collision *v = realloc(c->v, cap * sizeof *v);
+        if (!v) return MR_FAIL;
+        c->v = v;
+        c->cap = cap;
+    }
+    mwd_collision *r = &c->v[c->n];
+    snprintf(r->arch, sizeof r->arch, "%s", arch);
+    if (!(r->symbol = strdup(symbol))) return MR_FAIL;
+    r->library = library;
+    r->announced = announced;
+    c->n++;
+    return 0;
+}
+
+static int mwd_collision_cmp(const void *a, const void *b) {
+    const mwd_collision *x = a, *y = b;
+    int d = strcmp(x->arch, y->arch);
+    if (!d) d = strcmp(x->symbol, y->symbol);
+    if (!d) d = strcmp(x->library, y->library);
+    return d;
+}
+
+void mwd_collisions_free(mwd_collisions *c) {
+    for (size_t i = 0; i < c->n; i++) free(c->v[i].symbol);
+    free(c->v);
+    free(c->arches);
+    memset(c, 0, sizeof *c);
+}
+
+/* Compares one program slice with every library. */
+static int mwd_collide_part(const char *prog_label, const mwd_part *pp, const mwd_library *libs,
+                            int nlib, mwd_collisions *out) {
+    mwd_names strong;
+    mbd_list weak = {0};
+    int rc = mwd_defs(prog_label, pp, 0, &strong);
+    if (rc) return rc;
+    if ((rc = mwd_announced(prog_label, pp, &weak)) != 0) { mwd_names_free(&strong); return rc; }
+    for (int l = 0; l < nlib && !rc; l++) {
+        mwd_part *lp = NULL, *pick = NULL;
+        size_t nl = 0;
+        if ((rc = mwd_parts(libs[l].label, libs[l].buf, libs[l].size, &lp, &nl)) != 0) break;
+        for (size_t i = 0; i < nl && !pick; i++)
+            if (strcmp(lp[i].arch, pp->arch) == 0) pick = &lp[i];
+        for (size_t i = 0; i < nl && !pick; i++)
+            if (lp[i].cputype == pp->cputype) pick = &lp[i];
+        mwd_names lw;
+        if (pick && (rc = mwd_defs(libs[l].label, pick, 1, &lw)) == 0) {
+            for (size_t k = 0; k < strong.n && !rc; k++) {
+                if (!bsearch(&strong.v[k], lw.v, lw.n, sizeof *lw.v, mwd_strp_cmp)) continue;
+                int announced = 0;
+                for (size_t j = 0; j < weak.n; j++)
+                    if (mwd_is_announcement(&weak.v[j]) && strcmp(weak.v[j].symbol, strong.v[k]) == 0)
+                        announced = 1;
+                rc = mwd_add(out, pp->arch, strong.v[k], libs[l].label, announced);
+            }
+            mwd_names_free(&lw);
+        }
+        free(lp);
+    }
+    mbd_free(&weak);
+    mwd_names_free(&strong);
+    return rc;
+}
+
+int mwd_collide(const char *prog_label, const uint8_t *prog, size_t psize,
+                const mwd_library *libs, int nlib, mwd_collisions *out) {
+    mwd_part *pp = NULL;
+    size_t np = 0;
+    int rc = mwd_parts(prog_label, prog, psize, &pp, &np);
+    if (!rc && !(out->arches = calloc(np ? np : 1, sizeof *out->arches))) rc = MR_FAIL;
+    for (size_t i = 0; i < np && !rc; i++) {
+        memcpy(out->arches[out->narch++], pp[i].arch, sizeof pp[i].arch);
+        rc = mwd_collide_part(prog_label, &pp[i], libs, nlib, out);
+    }
+    free(pp);
+    if (rc == MR_FAIL) fprintf(stderr, WDS ": out of memory\n");
+    if (rc) return rc;
+    if (out->n) qsort(out->v, out->n, sizeof *out->v, mwd_collision_cmp);
+    size_t w = 0;
+    for (size_t i = 0; i < out->n; i++) {
+        if (w && mwd_collision_cmp(&out->v[w - 1], &out->v[i]) == 0) { free(out->v[i].symbol); continue; }
+        out->v[w++] = out->v[i];
+    }
+    out->n = w;
+    return 0;
+}
+
+/* `weak-def announce` and the arch's unannounced symbols, strcmp-sorted and
+ * de-duplicated (the rows already are sorted); "" when there are none. */
+static char *mwd_statement(const mwd_collisions *c, const char *arch) {
+    size_t len = 0;
+    const char *last = NULL;
+    for (size_t i = 0; i < c->n; i++)
+        if (!c->v[i].announced && !strcmp(c->v[i].arch, arch)) len += strlen(c->v[i].symbol) + 1;
+    char *s = malloc(len + sizeof "weak-def announce");
+    if (!s) return NULL;
+    if (!len) { s[0] = '\0'; return s; }
+    strcpy(s, "weak-def announce");
+    for (size_t i = 0; i < c->n; i++) {
+        const mwd_collision *r = &c->v[i];
+        if (r->announced || strcmp(r->arch, arch) || (last && !strcmp(last, r->symbol))) continue;
+        strcat(s, " ");
+        strcat(s, r->symbol);
+        last = r->symbol;
+    }
+    return s;
+}
+
+int mwd_print(const mwd_collisions *c, FILE *o) {
+    fprintf(o, "arch\tsymbol\tlibrary\tannounced\n");
+    for (size_t i = 0; i < c->n; i++)
+        fprintf(o, "%s\t%s\t%s\t%s\n", c->v[i].arch, c->v[i].symbol, c->v[i].library,
+                c->v[i].announced ? "yes" : "no");
+    char **st = calloc(c->narch ? c->narch : 1, sizeof *st);
+    int any = 0, differ = 0;
+    if (!st) { fprintf(stderr, WDS ": out of memory\n"); return -1; }
+    for (size_t a = 0; a < c->narch; a++) {
+        if (!(st[a] = mwd_statement(c, c->arches[a]))) {
+            fprintf(stderr, WDS ": out of memory\n");
+            for (size_t k = 0; k < a; k++) free(st[k]);
+            free(st);
+            return -1;
+        }
+        if (st[a][0]) any = 1;
+        if (a && strcmp(st[a], st[0])) differ = 1;
+    }
+    if (any && !differ) fprintf(o, "\n%s\n", st[0]);
+    for (size_t a = 0; a < c->narch && differ; a++)
+        if (st[a][0]) fprintf(o, "\narch %s\n%s\n", c->arches[a], st[a]);
+    for (size_t a = 0; a < c->narch; a++) free(st[a]);
+    free(st);
+    return any;
 }

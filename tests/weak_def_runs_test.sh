@@ -6,7 +6,7 @@
 # On 10.9 dyld2 coalesces weak definitions only among images that announce
 # them, so the library's own operator delete frees what the program's operator
 # new allocated, and free() aborts (132). Announcing the program's strong
-# definitions is the fix; announcing a subset is not.
+# definitions is the fix; announcing a subset is not. `weak-defs` names that set.
 set -u
 BIN="${1:?usage: weak_def_runs_test.sh <bindir>}"
 DMR="$BIN/drydock-macho-rewrite"
@@ -77,6 +77,23 @@ announce "$T/stripped" "$T/one" __ZdlPv \
 "$MKB" clearflag "$T/stripped" "$T/noflag" 8000 || exit 1
 announce "$T/noflag" "$T/allflag" __ZdlPv __ZdlPvm __Znwm \
     && runs "without MH_WEAK_DEFINES, announcing sets it and it runs" "$T/allflag" 0 ok
+
+# The weak-defs report names exactly the set that fixes it, and nothing once linked.
+FLOOR="$ROOT/reference/loads/floor.tsv"
+wd_rc=0
+"$DMR" weak-defs --floor "$FLOOR" "$T/stripped" >"$T/wd.out" 2>"$T/wd.err" || wd_rc=$?
+[ "$wd_rc" -eq 1 ] && [ "$(tail -1 "$T/wd.out")" = "weak-def announce __ZdlPv __ZdlPvm __Znwm" ] \
+    && ok "weak-defs on the stripped program: weak-def announce __ZdlPv __ZdlPvm __Znwm, exit 1" \
+    || bad "weak-defs stripped" "exit $wd_rc: $(cat "$T/wd.out" "$T/wd.err")"
+tail -1 "$T/wd.out" | "$DMR" "$T/stripped" "$T/fixed" >/dev/null 2>"$T/err" \
+    && runs "the report's statement, run, fixes it" "$T/fixed" 0 ok \
+    || bad "the report's statement" "$(cat "$T/err")"
+wd_rc=0
+"$DMR" weak-defs --floor "$FLOOR" "$T/t" >"$T/wd.out" 2>"$T/wd.err" || wd_rc=$?
+[ "$wd_rc" -eq 0 ] && [ "$(awk -F'\t' 'NR > 1 && $4 != "yes"' "$T/wd.out")" = "" ] \
+    && grep -q "__Znwm" "$T/wd.out" \
+    && ok "weak-defs on the program as linked: everything announced, exit 0" \
+    || bad "weak-defs linked" "exit $wd_rc: $(cat "$T/wd.out" "$T/wd.err")"
 
 echo "weak_def_runs_test: $fails failure(s)"
 [ "$fails" -eq 0 ] || exit 1

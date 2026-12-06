@@ -11,6 +11,7 @@
  *   drydock-macho-rewrite imports FILE
  *   drydock-macho-rewrite exports FILE
  *   drydock-macho-rewrite loads [--root DIR] [--floor FLOOR] FILE
+ *   drydock-macho-rewrite weak-defs [--root DIR] [--floor FLOOR] FILE [LIB...]
  *
  * `drydock-macho-rewrite --capabilities` is the machine-readable truth about what this
  * build accepts, so a wrapper and this binary never have to move in lockstep
@@ -64,6 +65,7 @@
 #include "linkedit_order.h"
 #include "uuid.h"
 #include "loads.h"
+#include "weakdef.h"
 
 /* Exit codes: 0 ok; EX_REFUSED (1) when drydock-macho-rewrite examined FILE
  * and declined on purpose; EX_FAIL (2) when something went wrong running it.
@@ -196,7 +198,7 @@ static int bad_out(const char *verb, const char *path, const char *out) {
  *       one line per verb this build actually implements. A verb's absence
  *       means "not implemented" -- never advertise one that errors out. Only
  *       the read-only queries are listed (verify, info, imports, exports,
- *       loads). `flags=` is the one attribute in use.
+ *       loads, weak-defs). `flags=` is the one attribute in use.
  *   line N+: "statement <kind> <op> <nargs>"
  *       one line per row of src/script.c's MS_TABLE -- the statement
  *       vocabulary ms_parse accepts, and so the whole mutating surface.
@@ -226,6 +228,7 @@ static int print_capabilities(void) {
     printf("verb imports\n");
     printf("verb exports\n");
     printf("verb loads flags=--root,--floor\n");
+    printf("verb weak-defs flags=--root,--floor\n");
     {
         /* NOT a hand-maintained copy of ordinals.c's MO_KINDS. MO_KIND_CANDIDATES
          * (ordinals.h) is every LC_* mach-o/loader.h defines for a
@@ -277,8 +280,14 @@ static void usage(const char *prog) {
         "                                                    source -- one row per export\n"
         "       %s loads [--root DIR] [--floor FLOOR] FILE  TSV: depth, loader, kind,\n"
         "                                                    install_name, path, status, via --\n"
-        "                                                    the dylibs 10.9's dyld would load\n",
-        prog, prog, prog, prog, prog, prog, prog, prog);
+        "                                                    the dylibs 10.9's dyld would load\n"
+        "       %s weak-defs [--root DIR] [--floor FLOOR] FILE [LIB...]\n"
+        "                                                    TSV: arch, symbol, library,\n"
+        "                                                    announced -- FILE's strong\n"
+        "                                                    definitions its libraries define\n"
+        "                                                    weakly, then the weak-def announce\n"
+        "                                                    statement for those not announced\n",
+        prog, prog, prog, prog, prog, prog, prog, prog, prog);
 }
 
 /* ---- verify: a thin shell over mg_plausible -----------------------------
@@ -743,6 +752,107 @@ static int cmd_loads(const char *path, const char *root, const char *floor_path)
     return rc == MLD_OK ? 0 : EX_LOADS_BAD;
 }
 
+/* ---- weak-defs: what FILE has not announced -------------------------------
+ *
+ * drydock-macho-rewrite(1) "Reporting unannounced definitions". Every LIB named,
+ * and every image `loads` finds for FILE, by real path and once each; floor
+ * images record no exports and are only counted. */
+struct wds_ctx { char **paths; size_t n, cap; int floor_images, unread, oom; };
+
+static int wds_add(struct wds_ctx *x, const char *path) {
+    char real[PATH_MAX];
+    if (!realpath(path, real)) return EX_LOADS_BAD;
+    for (size_t i = 0; i < x->n; i++)
+        if (!strcmp(x->paths[i], real)) return 0;
+    if (x->n == x->cap) {
+        size_t c = x->cap ? x->cap * 2 : 16;
+        char **v = realloc(x->paths, c * sizeof *v);
+        if (!v) return EX_FAIL;
+        x->paths = v;
+        x->cap = c;
+    }
+    if (!(x->paths[x->n] = strdup(real))) return EX_FAIL;
+    x->n++;
+    return 0;
+}
+
+static void wds_row(const mld_row *r, void *ctx) {
+    struct wds_ctx *x = ctx;
+    if (r->depth == 0) return;
+    if (!strcmp(r->status, "floor")) x->floor_images++;
+    else if (strcmp(r->status, "found")) x->unread++;
+    else if (wds_add(x, r->path) == EX_FAIL) x->oom = 1;
+}
+
+static int cmd_weak_defs(const char *path, const char *root, const char *floor_path,
+                         char *const *libs, int nlibs) {
+    char where[PATH_MAX], file[PATH_MAX];
+    mld_floor *floor;
+    struct wds_ctx x;
+    int rc = 0;
+    memset(&x, 0, sizeof x);
+    if (!realpath(path, file)) {
+        fprintf(stderr, "drydock-macho-rewrite weak-defs: %s: cannot open or read\n", path);
+        return EX_LOADS_BAD;
+    }
+    if (!floor_path && !(floor_path = mld_default_floor(where, sizeof where))) {
+        fprintf(stderr, "drydock-macho-rewrite weak-defs: no floor table beside this binary "
+                        "(share/drydock/loads/reference/floor.tsv); name one with --floor\n");
+        return EX_LOADS_BAD;
+    }
+    for (int i = 0; i < nlibs && !rc; i++)
+        if ((rc = wds_add(&x, libs[i])) == EX_LOADS_BAD)
+            fprintf(stderr, "drydock-macho-rewrite weak-defs: %s: cannot open or read\n", libs[i]);
+    if (!rc && mld_floor_open(floor_path, &floor) != MLD_OK) rc = EX_LOADS_BAD;
+    if (!rc) {
+        if (mld_resolve(file, root, floor, wds_row, &x) != MLD_OK) rc = EX_LOADS_BAD;
+        else if (x.oom) rc = EX_FAIL;
+        mld_floor_free(floor);
+    }
+    if (!rc)
+        fprintf(stderr, "drydock-macho-rewrite weak-defs: %d floor image%s not compared: the floor "
+                        "table records no exports\n", x.floor_images, x.floor_images == 1 ? "" : "s");
+    if (!rc && x.unread)
+        fprintf(stderr, "drydock-macho-rewrite weak-defs: %d load%s not compared: nothing was read "
+                        "for %s (see `loads`)\n", x.unread, x.unread == 1 ? "" : "s",
+                x.unread == 1 ? "it" : "them");
+
+    mwd_library *lib = calloc(x.n ? x.n : 1, sizeof *lib);
+    uint8_t *prog = NULL;
+    size_t psize = 0, nlib = 0;
+    if (!rc && !lib) rc = EX_FAIL;
+    if (!rc) rc = read_file("weak-defs", file, &prog, &psize) ? EX_LOADS_BAD : 0;
+    for (size_t i = 0; i < x.n && !rc; i++) {
+        uint8_t *b;
+        size_t sz;
+        if (!strcmp(x.paths[i], file)) continue;
+        if (read_file("weak-defs", x.paths[i], &b, &sz)) { rc = EX_LOADS_BAD; break; }
+        lib[nlib].label = x.paths[i];
+        lib[nlib].buf = b;
+        lib[nlib].size = sz;
+        nlib++;
+    }
+    if (rc == EX_FAIL) fprintf(stderr, "drydock-macho-rewrite weak-defs: out of memory\n");
+    if (!rc) {
+        mwd_collisions c;
+        memset(&c, 0, sizeof c);
+        int crc = mwd_collide(file, prog, psize, lib, (int)nlib, &c);
+        if (crc == MR_REFUSED) rc = EX_LOADS_BAD;
+        else if (crc) rc = EX_FAIL;
+        else {
+            int any = mwd_print(&c, stdout);
+            rc = any < 0 ? EX_FAIL : any ? EX_REFUSED : 0;
+        }
+        mwd_collisions_free(&c);
+    }
+    for (size_t i = 0; i < nlib; i++) free((void *)lib[i].buf);
+    free(lib);
+    free(prog);
+    for (size_t i = 0; i < x.n; i++) free(x.paths[i]);
+    free(x.paths);
+    return rc;
+}
+
 /* ---- the bare form: parse the script on stdin and run it through me_run ---
  *
  * `drydock-macho-rewrite FILE OUT`, and there is no other way to change a byte. It
@@ -886,6 +996,20 @@ int main(int argc, char **argv) {
             return EX_FAIL;
         }
         return cmd_loads(argv[ai], root, floor_path);
+    }
+    if (strcmp(verb, "weak-defs") == 0) {
+        const char *root = NULL, *floor_path = NULL;
+        int ai = 2;
+        while (ai + 1 < argc && (!strcmp(argv[ai], "--root") || !strcmp(argv[ai], "--floor"))) {
+            if (!strcmp(argv[ai], "--root")) root = argv[ai + 1];
+            else floor_path = argv[ai + 1];
+            ai += 2;
+        }
+        if (argc < ai + 1 || argv[ai][0] == '-') {
+            fprintf(stderr, "usage: %s weak-defs [--root DIR] [--floor FLOOR] FILE [LIB...]\n", argv[0]);
+            return EX_FAIL;
+        }
+        return cmd_weak_defs(argv[ai], root, floor_path, argv + ai + 1, argc - ai - 1);
     }
     /* The bare form: `drydock-macho-rewrite FILE OUT`, statements on stdin, and the
      * only way to change anything.

@@ -1,6 +1,7 @@
 #!/bin/sh
 # platform: macOS-only -- Mach-O fixtures built with clang22 and ld64.lld, and mkbindstream
-# tests/weak_def_test.sh -- the `weak-def announce SYMBOL...` statement.
+# tests/weak_def_test.sh -- the `weak-def announce SYMBOL...` statement, and the
+# `weak-defs` report that writes it.
 #
 # Facts about a result come from mkbindstream's `dump` (a stream's bytes) and
 # `info` (offsets, __LINKEDIT's size, the header's flags), and from the
@@ -178,6 +179,115 @@ for a in x86_64 x86_64h; do
         && ok "fat: the $a slice announces _strong and has MH_WEAK_DEFINES" \
         || bad "fat: $a" "$(weak_hex "$T/fat.$a"); $("$MKB" info "$T/fat.$a")"
 done
+
+# ============================================================================
+# weak-defs: the report of what the program has not announced
+# ============================================================================
+FLOOR="$ROOT/tests/data/loads/floor-mini.tsv"
+mkdir -p "$T/lib"
+cat >"$T/w.c" <<'EOF'
+__attribute__((weak)) int strong(void) { return 10; }
+__attribute__((weak)) int strong2(void) { return 20; }
+int w(void) { return strong() + strong2(); }
+EOF
+"$CC" $FF -dynamiclib -install_name @rpath/libw.dylib -o "$T/lib/libw.dylib" "$T/w.c"
+LIBW="$T/lib/libw.dylib"
+# Each program calls w(), so the linker keeps its load of libw.
+printf 'int w(void);\nint strong(void) { return 1; }\nint strong2(void) { return 2; }\nint main(void) { return strong() + strong2() + w(); }\n' >"$T/sw.c"
+printf 'int w(void);\nint strong(void) { return 1; }\nint main(void) { return strong() + w(); }\n' >"$T/s1.c"
+"$CC" $FF -o "$T/sw" "$T/sw.c" "$LIBW" -Wl,-rpath,"$T/lib"
+"$CC" $FF -o "$T/s1" "$T/s1.c" "$LIBW" -Wl,-rpath,"$T/lib"
+# The linker announces both itself; emptied, nothing is.
+"$MKB" set "$T/sw" "$T/sw0" weak done
+"$MKB" set "$T/s1" "$T/s10" weak done
+
+# wd OUT ARG... -- run `weak-defs`, stdout to OUT, stderr to OUT.err; sets wd_rc.
+wd() {
+    wd_out=$1; shift
+    wd_rc=0
+    "$DMR" weak-defs "$@" >"$wd_out" 2>"$wd_out.err" || wd_rc=$?
+}
+H=$(printf 'arch\tsymbol\tlibrary\tannounced')
+row() { printf '%s\t%s\t%s\t%s' "$1" "$2" "$LIBW" "$3"; }
+
+wd "$T/wd.sw0" --floor "$FLOOR" "$T/sw0"
+want=$(printf '%s\n%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" "$(row x86_64 _strong2 no)" \
+    "weak-def announce _strong _strong2")
+[ "$wd_rc" -eq 1 ] && [ "$(cat "$T/wd.sw0")" = "$want" ] \
+    && ok "weak-defs: both unannounced, a row each and one statement naming both, exit 1" \
+    || bad "weak-defs: unannounced" "exit $wd_rc; got [$(cat "$T/wd.sw0")], wanted [$want]; $(cat "$T/wd.sw0.err")"
+grep -q "1 floor image" "$T/wd.sw0.err" \
+    && ok "weak-defs: ... and stderr says one floor image went uncompared" \
+    || bad "weak-defs: floor count" "$(cat "$T/wd.sw0.err")"
+
+run "$T/sw0" "$T/sw1" "$(tail -1 "$T/wd.sw0")"
+wd "$T/wd.sw1" --floor "$FLOOR" "$T/sw1"
+want=$(printf '%s\n%s\n%s' "$H" "$(row x86_64 _strong yes)" "$(row x86_64 _strong2 yes)")
+[ "$run_rc" -eq 0 ] && [ "$wd_rc" -eq 0 ] && [ "$(cat "$T/wd.sw1")" = "$want" ] \
+    && ok "weak-defs: after its statement runs, both are announced and there is no statement, exit 0" \
+    || bad "weak-defs: after" "script exit $run_rc, report exit $wd_rc: [$(cat "$T/wd.sw1")]; $(cat "$T/run.err" "$T/wd.sw1.err")"
+
+wd "$T/wd.sw" --floor "$FLOOR" "$T/sw"
+[ "$wd_rc" -eq 0 ] && [ "$(cat "$T/wd.sw")" = "$want" ] \
+    && ok "weak-defs: as ld64.lld linked it, both are already announced" \
+    || bad "weak-defs: as linked" "exit $wd_rc: [$(cat "$T/wd.sw")]; $(cat "$T/wd.sw.err")"
+
+wd "$T/wd.s10" --floor "$FLOOR" "$T/s10"
+want=$(printf '%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" "weak-def announce _strong")
+[ "$wd_rc" -eq 1 ] && [ "$(cat "$T/wd.s10")" = "$want" ] \
+    && ok "weak-defs: a program defining only _strong gets one row; _strong2 is not its finding" \
+    || bad "weak-defs: subset" "exit $wd_rc: [$(cat "$T/wd.s10")], wanted [$want]; $(cat "$T/wd.s10.err")"
+
+wd "$T/wd.named" --floor "$FLOOR" "$T/sw0" "$T/lib/../lib/libw.dylib"
+[ "$wd_rc" -eq 1 ] && cmp -s "$T/wd.named" "$T/wd.sw0" \
+    && ok "weak-defs: libw reached through the graph and named too gives its rows once" \
+    || bad "weak-defs: named and reached" "exit $wd_rc: $(diff "$T/wd.sw0" "$T/wd.named")"
+wd "$T/wd.p0" --floor "$FLOOR" "$T/p0" "$LIBW"
+want=$(printf '%s\n%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" "$(row x86_64 _strong2 no)" \
+    "weak-def announce _strong _strong2")
+[ "$wd_rc" -eq 1 ] && [ "$(cat "$T/wd.p0")" = "$want" ] \
+    && ok "weak-defs: a library named on the command line is compared though the program does not load it" \
+    || bad "weak-defs: named only" "exit $wd_rc: [$(cat "$T/wd.p0")]; $(cat "$T/wd.p0.err")"
+
+"$BIN/makefat" "$T/fsame" "$T/sw0" 0x1000007 3 12 "$T/sw0" 0x1000007 8 12
+wd "$T/wd.fsame" --floor "$FLOOR" "$T/fsame"
+want=$(printf '%s\n%s\n%s\n%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" "$(row x86_64 _strong2 no)" \
+    "$(row x86_64h _strong no)" "$(row x86_64h _strong2 no)" "weak-def announce _strong _strong2")
+[ "$wd_rc" -eq 1 ] && [ "$(cat "$T/wd.fsame")" = "$want" ] \
+    && ok "weak-defs: fat, slices agreeing: rows per slice, one statement for both" \
+    || bad "weak-defs: fat agrees" "exit $wd_rc: [$(cat "$T/wd.fsame")], wanted [$want]; $(cat "$T/wd.fsame.err")"
+
+"$BIN/makefat" "$T/fdiff" "$T/s10" 0x1000007 3 12 "$T/sw0" 0x1000007 8 12
+wd "$T/wd.fdiff" --floor "$FLOOR" "$T/fdiff"
+want=$(printf '%s\n%s\n%s\n%s\n\n%s\n%s\n\n%s\n%s' "$H" "$(row x86_64 _strong no)" \
+    "$(row x86_64h _strong no)" "$(row x86_64h _strong2 no)" \
+    "arch x86_64" "weak-def announce _strong" "arch x86_64h" "weak-def announce _strong _strong2")
+[ "$wd_rc" -eq 1 ] && [ "$(cat "$T/wd.fdiff")" = "$want" ] \
+    && ok "weak-defs: fat, slices differing: one arch block per slice" \
+    || bad "weak-defs: fat differs" "exit $wd_rc: [$(cat "$T/wd.fdiff")], wanted [$want]; $(cat "$T/wd.fdiff.err")"
+awk 'BEGIN { RS = "" } NR == 2' "$T/wd.fdiff" >"$T/block1"
+awk 'BEGIN { RS = "" } NR == 3' "$T/wd.fdiff" >"$T/block2"
+rm -f "$T/fd1" "$T/fd2"
+"$DMR" "$T/fdiff" "$T/fd1" <"$T/block1" 2>"$T/run.err" && "$DMR" "$T/fd1" "$T/fd2" <"$T/block2" 2>>"$T/run.err"
+wd "$T/wd.fd2" --floor "$FLOOR" "$T/fd2"
+[ "$wd_rc" -eq 0 ] \
+    && ok "weak-defs: ... and each block, run as its own script, leaves nothing unannounced" \
+    || bad "weak-defs: fat blocks" "exit $wd_rc: [$(cat "$T/wd.fd2")]; $(cat "$T/run.err" "$T/wd.fd2.err")"
+
+mkdir -p "$T/emptyroot"
+wd "$T/wd.missing" --root "$T/emptyroot" --floor "$FLOOR" "$T/sw0"
+[ "$wd_rc" -eq 0 ] && [ "$(cat "$T/wd.missing")" = "$H" ] && grep -q "1 load not compared" "$T/wd.missing.err" \
+    && ok "weak-defs: a load not found is not compared, and stderr says so" \
+    || bad "weak-defs: missing" "exit $wd_rc: [$(cat "$T/wd.missing")]; $(cat "$T/wd.missing.err")"
+
+wd "$T/wd.usage" --floor "$FLOOR"
+[ "$wd_rc" -eq 2 ] && ok "weak-defs: no FILE is a usage error, exit 2" || bad "weak-defs: usage" "exit $wd_rc"
+wd "$T/wd.nofile" --floor "$FLOOR" "$T/no-such-file"
+[ "$wd_rc" -eq 3 ] && ok "weak-defs: an unreadable FILE exits 3" || bad "weak-defs: unreadable" "exit $wd_rc"
+wd "$T/wd.badlib" --floor "$FLOOR" "$T/sw0" "$T/w.c"
+[ "$wd_rc" -eq 3 ] && grep -q "w.c" "$T/wd.badlib.err" \
+    && ok "weak-defs: a LIB that is not a Mach-O exits 3, naming it" \
+    || bad "weak-defs: malformed lib" "exit $wd_rc: $(cat "$T/wd.badlib.err")"
 
 reached_end=1
 echo "weak_def_test: $fails failure(s)"
