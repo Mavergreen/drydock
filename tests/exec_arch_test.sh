@@ -49,7 +49,7 @@ EXECUTORS="apple_silicon_signing_test archive_rename_test bake_mavericks_shim_te
 grown_binary_runs_test import_redirect_test legacysupport_rename_test raise_rich_test symbol_rename_test"
 NEVER_EXEC="chained-fixups codesign_order_test equivalence fixture_toolchain_test insert_dylib_test leaf-tool-crashes
 standalone_archive_test uuid_stamp_test weak_def_test wrapper_test loads_test"
-TEN_NINE_ONLY="raise_runs_test weak_def_runs_test"
+TEN_NINE_ONLY="raise_runs_test weak_def_runs_test import_weaken_runs_test"
 
 for t in $EXECUTORS; do
   grep -q 'tests/lib/exec-arch.sh' "$ROOT/tests/$t.sh"; check "$t.sh sources the hardware gate" 0 "$?"

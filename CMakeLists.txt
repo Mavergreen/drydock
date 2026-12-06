@@ -1224,6 +1224,11 @@ drydock_add_test(NAME loads_floor_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/loads_floor_test.sh" "${DRYDOCK_BIN}")
 set_tests_properties(weak_def_runs_test PROPERTIES SKIP_RETURN_CODE 77)
 
+# A lazy import moved into the bind stream as weak: 10.9's dyld binds it at launch.
+drydock_macos_test(import_weaken_runs_test "runs fixtures on 10.9"
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_weaken_runs_test.sh" "${DRYDOCK_BIN}")
+set_tests_properties(import_weaken_runs_test PROPERTIES SKIP_RETURN_CODE 77)
+
 # `symbol rename` on objects built here, linked with ld64.lld and run;
 # the object gate's refusals.
 drydock_macos_test(uuid_stamp_test "x86_64 Mach-O fixtures linked with clang22 and ld64.lld"
