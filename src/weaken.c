@@ -40,11 +40,30 @@ static void mwk_free3(mbd_list *a, mbd_list *b, mbd_list *c) {
     mbd_free(a); mbd_free(b); mbd_free(c);
 }
 
+/* Does the lazy program holding `l` set its own library ordinal? dyld's lazy
+ * binder starts each program at ordinal 0, so a program that does not names
+ * no library, whatever the stream set before it. */
+static int mwk_own_ordinal(const mrd_events *lev, const uint8_t *base, const mbd_entry *l) {
+    for (size_t k = 0; k < lev->n; k++) {
+        const mo_bind_state *b = &lev->v[k];
+        uint32_t program = b->done_at ? (uint32_t)(b->done_at + 1 - base) : 0;
+        uint64_t step = 8 + b->skip;
+        if (program != l->program || b->seg != l->seg || l->offset < b->offset ||
+            (l->offset - b->offset) % step || (l->offset - b->offset) / step >= b->count)
+            continue;
+        return b->ord_at && !(b->done_at && b->ord_at < b->done_at);
+    }
+    return 0;
+}
+
 /* Weaken: the bind list `want` is the old one with every match flagged, then
  * a copy of each lazy match whose slot the bind stream does not already bind.
- * Flatten: every match in `want` and `wlazy` is flat lookup. */
-static int mwk_intend(int mode, const mbd_list *bind, const mbd_list *lazy, const mrd_sel *sel,
+ * Flatten: every match in `want` and `wlazy` is flat lookup. MR_REFUSED, naming
+ * why, when a lazy match to copy has no ordinal of its own. */
+static int mwk_intend(const mwk_how *h, const mbd_list *bind, const mbd_list *lazy,
+                      const mrd_events *lev, const uint8_t *lbase, const mrd_sel *sel,
                       mbd_list *want, mbd_list *wlazy, mwk_report *rep) {
+    int mode = h->mode;
     size_t k, j;
     for (k = 0; k < bind->n; k++) {
         mbd_entry e = bind->v[k];
@@ -71,6 +90,11 @@ static int mwk_intend(int mode, const mbd_list *bind, const mbd_list *lazy, cons
             bound = mwk_match(sel, &want->v[j]) && want->v[j].seg == l->seg &&
                     want->v[j].offset == l->offset;
         if (bound) continue;
+        if (!mwk_own_ordinal(lev, lbase, l)) {
+            fprintf(stderr, "%s: the lazy bind of %s sets no library ordinal of its "
+                            "own; refusing\n", h->what, sel->symbol);
+            return MR_REFUSED;
+        }
         mbd_entry e;
         memset(&e, 0, sizeof e);
         e.symbol = l->symbol;
@@ -192,8 +216,8 @@ static int mwk_run(const mwk_how *h, uint8_t **pbuf, size_t *psize, const char *
         mwk_free3(&bind, &lazy, &weak);
         return rc;
     }
-    if (h->mode == MWK_FLATTEN &&
-        ((rc = mrd_walk(h->what, buf, di->lazy_bind_off, di->lazy_bind_size, "lazy bind", &lev)) != 0 ||
+    if ((rc = mrd_walk(h->what, buf, di->lazy_bind_off, di->lazy_bind_size, "lazy bind", &lev)) != 0 ||
+        (h->mode == MWK_FLATTEN &&
          (rc = mrd_lazy_patchable(h->what, h->verb, h->verbing, &lev, &sel, MO_ORD_FLAT)) != 0)) {
         mwk_free3(&bind, &lazy, &weak); free(lev.v);
         return rc;
@@ -201,8 +225,9 @@ static int mwk_run(const mwk_how *h, uint8_t **pbuf, size_t *psize, const char *
     size_t k;
     for (k = 0; k < weak.n; k++)
         if (weak.v[k].seg != MBD_NO_ADDRESS && strcmp(weak.v[k].symbol, symbol) == 0) rep->weak++;
-    if ((rc = mwk_intend(h->mode, &bind, &lazy, &sel, &want, &wlazy, rep)) != 0) {
-        fprintf(stderr, "%s: out of memory\n", h->what);
+    if ((rc = mwk_intend(h, &bind, &lazy, &lev, buf + di->lazy_bind_off, &sel, &want, &wlazy,
+                         rep)) != 0) {
+        if (rc == MR_FAIL) fprintf(stderr, "%s: out of memory\n", h->what);
         mwk_free3(&bind, &lazy, &weak); mbd_free(&want); mbd_free(&wlazy); free(lev.v);
         return rc;
     }

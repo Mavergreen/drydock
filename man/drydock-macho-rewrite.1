@@ -231,7 +231,13 @@ refuses unless it is the one intended and the lazy-bind and weak-bind
 streams are unchanged.
 A slice that does not load LIB matches nothing there, as one that does not
 load FROM-LIB does for \fBimport redirect\fR.
-It refuses what \fBimport redirect\fR refuses.
+It refuses what \fBimport redirect\fR refuses, and a lazy bind to copy
+whose program sets no library ordinal of its own, which 10.9\[aq]s lazy
+binder reads as the image\[aq]s own.
+It also refuses a bind or weak-bind stream with bytes after its first
+\fBDONE\fR, where dyld stops reading, or a weak-bind name that no bind
+follows and that announces nothing: rewriting either would change what dyld
+reads.
 .SS Letting any image supply an import
 \fBimport flatten SYMBOL LIB\fR makes every bind of SYMBOL that names LIB a
 flat lookup, which dyld resolves from whichever loaded image defines SYMBOL,
@@ -250,7 +256,8 @@ Before it writes anything, the statement reads the bind and lazy-bind streams
 again and refuses unless they are the ones intended and the weak-bind stream
 is unchanged.
 A slice that does not load LIB matches nothing there.
-It refuses what \fBimport redirect\fR refuses.
+It refuses what \fBimport redirect\fR refuses, and the bind and weak-bind
+streams \fBimport weaken\fR refuses.
 .SS Announcing strong definitions
 \fBweak-def announce SYMBOL...\fR tells 10.9\[aq]s dyld that the image
 defines each SYMBOL strongly.
@@ -277,8 +284,9 @@ an image with chained fixups: write \fBfixups set classic\fR first;
 .IP \[bu] 2
 an image that is not an executable, a dylib or a bundle;
 .IP \[bu] 2
-an image with no \fBLC_DYLD_INFO\fR, or a weak-bind stream it cannot decode
-or that is not in name order;
+an image with no \fBLC_DYLD_INFO\fR, or a weak-bind stream it cannot decode,
+that holds bytes after its first \fBDONE\fR or a name no bind follows that
+announces nothing, or that is not in name order;
 .IP \[bu] 2
 a SYMBOL the image does not export, exports as a weak definition, or exports
 as a re-export, a stub with a resolver or an absolute symbol.

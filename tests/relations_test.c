@@ -554,7 +554,7 @@ static void test_bind_walk_reports_announcements(void) {
     const uint8_t stream[] = { 0x48, '_','_','Z','d','l','P','v',0, 0x48, '_','_','Z','n','w','m',0, 0x00 };
     struct evs e;
     memset(&e, 0, sizeof e);
-    CHECK(mo_bind_observe_symbols(stream, (uint32_t)sizeof stream, "test", keep_ev, &e) == 0, "walk failed");
+    CHECK(mo_bind_observe_symbols(stream, (uint32_t)sizeof stream, "test", keep_ev, &e, NULL) == 0, "walk failed");
     CHECK(e.n == 2, "saw %d events, wanted 2", e.n);
     if (e.n == 2) {
         CHECK(e.event[0] == MO_EV_SYMBOL && e.event[1] == MO_EV_SYMBOL, "both events are MO_EV_SYMBOL");
@@ -571,7 +571,7 @@ static void test_bind_walk_flags_ride_with_binds(void) {
     const uint8_t stream[] = { 0x41, '_','w',0, 0x51, 0x72, 0x00, 0x90, 0x00 };
     struct evs e;
     memset(&e, 0, sizeof e);
-    CHECK(mo_bind_observe_symbols(stream, (uint32_t)sizeof stream, "test", keep_ev, &e) == 0, "walk failed");
+    CHECK(mo_bind_observe_symbols(stream, (uint32_t)sizeof stream, "test", keep_ev, &e, NULL) == 0, "walk failed");
     CHECK(e.n == 2, "saw %d events, wanted 2", e.n);
     if (e.n == 2) {
         CHECK(e.event[0] == MO_EV_SYMBOL && e.event[1] == MO_EV_BIND, "wanted SYMBOL then BIND");

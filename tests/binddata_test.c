@@ -352,6 +352,50 @@ static void test_refuses_unknown_opcode(void) {
     mbd_free(&l);
 }
 
+/* A weak-bind name that no DO_BIND follows, and is no announcement: dropping
+ * it on re-encode would hide it from the verify, yet dyld still reads it. */
+static void test_refuses_weak_name_without_bind(void) {
+    const uint8_t last[] = { 0x48, '_','a',0, 0x40, '_','w',0, 0x00 };
+    const uint8_t mid[] = { 0x40, '_','w',0, 0x40, '_','x',0, 0x51, 0x72, 0x00, 0x90, 0x00 };
+    const uint8_t bound[] = { 0x40, '_','w',0, 0x51, 0x72, 0x00, 0x90, 0x00 };
+    mbd_list l = {0};
+    CHECK(mbd_decode(last, sizeof last, MBD_WEAK, &l) == MR_REFUSED,
+          "a flags-0 weak-bind name ending the stream with no DO_BIND must refuse");
+    mbd_free(&l);
+    CHECK(mbd_decode(mid, sizeof mid, MBD_WEAK, &l) == MR_REFUSED,
+          "a flags-0 weak-bind name followed by another name with no DO_BIND must refuse");
+    mbd_free(&l);
+    CHECK(mbd_decode(bound, sizeof bound, MBD_WEAK, &l) == 0 && l.n == 1,
+          "a flags-0 weak-bind name with its DO_BIND decodes (%zu entries)", l.n);
+    mbd_free(&l);
+}
+
+/* dyld stops at the first DONE of the bind and weak-bind streams; the lazy
+ * stream has one after every program. */
+static void test_refuses_bytes_after_done(void) {
+    const uint8_t bind[] = { 0x11, 0x40, '_','t',0, 0x51, 0x72, 0x00, 0x90, 0x00,
+                             0x40, '_','u',0, 0x90, 0x00 };
+    const uint8_t setter[] = { 0x00, 0x51, 0x00, 0x00 };
+    const uint8_t padded[] = { 0x11, 0x40, '_','t',0, 0x51, 0x72, 0x00, 0x90, 0x00, 0x00, 0x00 };
+    const uint8_t weak[] = { 0x48, '_','a',0, 0x00, 0x48, '_','b',0, 0x00 };
+    mbd_list l = {0};
+    CHECK(mbd_decode(bind, sizeof bind, MBD_BIND, &l) == MR_REFUSED,
+          "a bind after the bind stream's first DONE must refuse");
+    mbd_free(&l);
+    CHECK(mbd_decode(setter, sizeof setter, MBD_BIND, &l) == MR_REFUSED,
+          "any non-zero byte after the first DONE must refuse");
+    mbd_free(&l);
+    CHECK(mbd_decode(weak, sizeof weak, MBD_WEAK, &l) == MR_REFUSED,
+          "an announcement after the weak-bind stream's first DONE must refuse");
+    mbd_free(&l);
+    CHECK(mbd_decode(padded, sizeof padded, MBD_BIND, &l) == 0 && l.n == 1,
+          "zero padding after the DONE decodes (%zu entries)", l.n);
+    mbd_free(&l);
+    CHECK(mbd_decode(bind, sizeof bind, MBD_LAZY, &l) == 0 && l.n == 2,
+          "the lazy stream reads past each DONE (%zu entries)", l.n);
+    mbd_free(&l);
+}
+
 static const char *const new_delete[2] = { "__Znwm", "__ZdlPv" };
 
 static void merged_bytes(const char *what, const uint8_t *s, uint32_t size,
@@ -440,6 +484,8 @@ int main(int argc, char **argv) {
     test_lazy_program_offsets();
     test_same_and_insert();
     test_refuses_unknown_opcode();
+    test_refuses_weak_name_without_bind();
+    test_refuses_bytes_after_done();
     test_place_in_place();
     test_place_trims_to_live();
     test_place_appends();

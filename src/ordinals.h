@@ -312,9 +312,11 @@ int mo_bind_observe(const uint8_t *base, uint32_t size, const char *what,
 
 /* As mo_bind_observe, and also calls `obs` right after every
  * SET_SYMBOL_TRAILING_FLAGS_IMM with event MO_EV_SYMBOL (`at`/`len` span that
- * opcode and its name). mo_bind_observe's observers never see MO_EV_SYMBOL. */
+ * opcode and its name). mo_bind_observe's observers never see MO_EV_SYMBOL.
+ * *first_done, when first_done is not NULL, is the stream's first DONE, or
+ * NULL when it has none. */
 int mo_bind_observe_symbols(const uint8_t *base, uint32_t size, const char *what,
-                            mo_bind_obs obs, void *ctx);
+                            mo_bind_obs obs, void *ctx, const uint8_t **first_done);
 
 /* Does the `len`-byte region starting at `off` fit inside a `size`-byte
  * buffer? Written so the check itself cannot be fooled by the same integer

@@ -46,7 +46,15 @@ struct mbd_dec {
     int which, err;
     int pending;
     mbd_entry ann;
+    const char *unbound;   /* a weak-bind name, no announcement, that no DO_BIND has followed yet */
 };
+
+static void mbd_check_unbound(struct mbd_dec *d) {
+    if (!d->unbound || d->err) return;
+    fprintf(stderr, "ERROR: bind data: the weak-bind stream names %s with no bind after it, "
+                    "which dyld still reads and a re-encoding would drop; refusing\n", d->unbound);
+    d->err = MR_REFUSED;
+}
 
 static void mbd_flush(struct mbd_dec *d) {
     if (d->pending && !d->err && mbd_push(d->out, &d->ann)) d->err = MR_FAIL;
@@ -58,6 +66,9 @@ static void mbd_obs(const mo_bind_state *st, void *ctx) {
     if (d->err) return;
     if (st->event == MO_EV_SYMBOL) {
         mbd_flush(d);
+        mbd_check_unbound(d);
+        if (d->which == MBD_WEAK && !(st->flags & BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION))
+            d->unbound = st->symbol;
         if (st->flags & BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION) {
             memset(&d->ann, 0, sizeof d->ann);
             d->ann.symbol = st->symbol;
@@ -68,6 +79,7 @@ static void mbd_obs(const mo_bind_state *st, void *ctx) {
         return;
     }
     d->pending = 0;
+    d->unbound = NULL;
     if (!st->symbol || st->count > MBD_MAX_TIMES) {
         d->err = MR_REFUSED;
         return;
@@ -98,8 +110,19 @@ int mbd_decode(const uint8_t *s, uint32_t size, int which, mbd_list *out) {
     d.out = out;
     d.base = s;
     d.which = which;
-    if (mo_bind_observe_symbols(s, size, "bind data", mbd_obs, &d) != 0) return MR_REFUSED;
+    const uint8_t *done = NULL;
+    if (mo_bind_observe_symbols(s, size, "bind data", mbd_obs, &d, &done) != 0) return MR_REFUSED;
     mbd_flush(&d);
+    mbd_check_unbound(&d);
+    if (!d.err && which != MBD_LAZY && done)
+        for (const uint8_t *p = done + 1; p < s + size; p++)
+            if (*p) {
+                fprintf(stderr, "ERROR: bind data: the %s stream has bytes after its first DONE, "
+                                "where dyld stops reading; refusing\n",
+                        which == MBD_BIND ? "bind" : "weak-bind");
+                d.err = MR_REFUSED;
+                break;
+            }
     return d.err;
 }
 

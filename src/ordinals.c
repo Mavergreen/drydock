@@ -195,7 +195,8 @@ static const uint8_t *mo_sleb_read(const uint8_t *p, const uint8_t *end, int64_t
 
 static int mo_bind_walk_ev(uint8_t *base, uint32_t size, const int *map,
                            int nold, const char *what, long *changed,
-                           mo_bind_obs obs, void *ctx, int symbols) {
+                           mo_bind_obs obs, void *ctx, int symbols,
+                           const uint8_t **first_done) {
     uint8_t *p = base, *end = base + size;
     mo_bind_state st;
     memset(&st, 0, sizeof st);
@@ -208,6 +209,7 @@ static int mo_bind_walk_ev(uint8_t *base, uint32_t size, const int *map,
         st.skip = 0;
         switch (op) {
         case BIND_OPCODE_DONE:
+            if (first_done && !*first_done) *first_done = p;
             st.done_at = p;
             p++;
             break;
@@ -391,12 +393,13 @@ static int mo_bind_walk_ev(uint8_t *base, uint32_t size, const int *map,
 int mo_bind_walk(uint8_t *base, uint32_t size, const int *map,
                  int nold, const char *what, long *changed,
                  mo_bind_obs obs, void *ctx) {
-    return mo_bind_walk_ev(base, size, map, nold, what, changed, obs, ctx, 0);
+    return mo_bind_walk_ev(base, size, map, nold, what, changed, obs, ctx, 0, NULL);
 }
 
 int mo_bind_observe_symbols(const uint8_t *base, uint32_t size, const char *what,
-                            mo_bind_obs obs, void *ctx) {
-    return mo_bind_walk_ev((uint8_t *)base, size, NULL, 0, what, NULL, obs, ctx, 1);
+                            mo_bind_obs obs, void *ctx, const uint8_t **first_done) {
+    if (first_done) *first_done = NULL;
+    return mo_bind_walk_ev((uint8_t *)base, size, NULL, 0, what, NULL, obs, ctx, 1, first_done);
 }
 
 /* Thin renumber-only call into mo_bind_walk, for mo_map_apply's three

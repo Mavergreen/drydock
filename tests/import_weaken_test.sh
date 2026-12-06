@@ -303,6 +303,17 @@ run "$T/uleb" "$T/uleb.out" "import flatten _a_fn $L20"
     && ok "flatten ULEB: a lazy program whose ordinal opcode is a ULEB is refused, naming why, nothing written" \
     || bad "flatten ULEB" "exit $run_rc: $(cat "$T/run.err")"
 
+# _a_fn's program sets no ordinal: dyld's lazy binder reads it as 0, not liba.
+"$MKB" set "$T/two" "$T/noord" lazy seg:2:0 "ord:$A" sym:_a_fn2 do done seg:2:8 sym:_a_fn do done
+run "$T/noord" "$T/noord.out" "import weaken _a_fn $LIBA"
+[ "$run_rc" -eq 1 ] && [ ! -e "$T/noord.out" ] && grep -q "the lazy bind of _a_fn sets no library ordinal of its own" "$T/run.err" \
+    && ok "weaken: a lazy program with no ordinal of its own is refused, naming why, nothing written" \
+    || bad "weaken: lazy ordinal" "exit $run_rc: $(cat "$T/run.err")"
+run "$T/noord" "$T/noord2.out" "import weaken _a_fn2 $LIBA"
+[ "$run_rc" -eq 0 ] && [ "$(rows "$T/noord2.out" _a_fn2 "$LIBA" bind)" = "1 " ] \
+    && ok "weaken: ... while _a_fn2, whose program sets liba's ordinal, moves" \
+    || bad "weaken: lazy ordinal, own" "exit $run_rc: $(cat "$T/run.err")"
+
 "$MKB" set "$T/two" "$T/shared" lazy seg:2:0 "ord:$A" sym:_a_fn do sym:_a_fn2 do done
 run "$T/shared" "$T/shared.out" "import flatten _a_fn $LIBA"
 [ "$run_rc" -eq 1 ] && [ ! -e "$T/shared.out" ] && grep -q "cannot flatten the lazy bind of _a_fn without also flattening _a_fn2: they share one library-ordinal opcode" "$T/run.err" \
