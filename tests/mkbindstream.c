@@ -13,6 +13,7 @@
  *
  *   ord:N        SET_DYLIB_ORDINAL, the shortest form (IMM up to 15)
  *   flat         SET_DYLIB_SPECIAL_IMM, flat lookup
+ *   special:N    SET_DYLIB_SPECIAL_IMM with ordinal N, -8..0 (0 self, -1 main, -2 flat, -3 weak lookup)
  *   sym:NAME     SET_SYMBOL_TRAILING_FLAGS_IMM, no flags
  *   type:N       SET_TYPE_IMM
  *   seg:S:OFF    SET_SEGMENT_AND_OFFSET_ULEB
@@ -130,6 +131,7 @@ int main(int argc, char **argv) {
     for (int i = 5; i < argc; i++) {
         const char *t = argv[i];
         unsigned a;
+        int sp;
         unsigned long long off;
         if (strncmp(t, "ord:", 4) == 0 && sscanf(t + 4, "%u", &a) == 1) {
             if (a <= 15) b[o++] = (uint8_t)(BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | a);
@@ -147,6 +149,8 @@ int main(int argc, char **argv) {
         } else if (strcmp(t, "flat") == 0) {
             b[o++] = (uint8_t)(BIND_OPCODE_SET_DYLIB_SPECIAL_IMM |
                                (BIND_SPECIAL_DYLIB_FLAT_LOOKUP & BIND_IMMEDIATE_MASK));
+        } else if (strncmp(t, "special:", 8) == 0 && sscanf(t + 8, "%d", &sp) == 1 && sp >= -8 && sp <= 0) {
+            b[o++] = (uint8_t)(BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | (sp & BIND_IMMEDIATE_MASK));
         } else if (strcmp(t, "do") == 0) {
             b[o++] = BIND_OPCODE_DO_BIND;
         } else if (strcmp(t, "done") == 0) {
