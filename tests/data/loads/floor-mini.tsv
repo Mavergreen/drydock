@@ -1,0 +1,13 @@
+drydock-floor	1
+# A hand-written floor for tests/loads_test.sh: rows sorted by path, each image's deps in load-command order.
+os	10.9.5	13F1911	x86_64
+image	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation	no
+dep	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation	load	/usr/lib/libobjc.A.dylib
+image	/usr/lib/libSystem.B.dylib	/usr/lib/libSystem.B.dylib	no
+image	/usr/lib/libc++.1.dylib	/usr/lib/libc++.1.dylib	no
+dep	/usr/lib/libc++.1.dylib	reexport	/usr/lib/libc++abi.dylib
+alias	/usr/lib/libc++.dylib	/usr/lib/libc++.1.dylib
+image	/usr/lib/libc++abi.dylib	/usr/lib/libc++abi.dylib	yes
+image	/usr/lib/libobjc.A.dylib	/usr/lib/libobjc.A.dylib	no
+dep	/usr/lib/libobjc.A.dylib	load	/usr/lib/libc++.1.dylib
+dep	/usr/lib/libobjc.A.dylib	load	/usr/lib/libc++abi.dylib

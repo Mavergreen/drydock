@@ -436,7 +436,7 @@ echo "$caps" | grep -qxF "mutate bare script=stdin" \
     && ok "capabilities: the bare FILE OUT form is advertised, taking its script on stdin" \
     || bad "capabilities: mutate line" "the only mutating form is not advertised: $(echo "$caps" | grep '^mutate')"
 
-for v in verify info imports exports; do
+for v in verify info imports exports loads; do
     if echo "$caps" | grep -q "^verb $v"; then
         ok "capabilities: advertises $v"
     else
@@ -556,13 +556,18 @@ echo "$caps" | grep -qxF "dylib-kinds load weak reexport upward" \
 ! grep -q 'lazy' "$T/caps" || bad "capabilities kinds" "advertises lazy as a kind"
 ok "capabilities: retype kinds do not advertise lazy"
 
-# Directives are not advertised, so only `info`'s real `--thin` flag may
-# carry `flags=`. A wrapper cannot probe for allow-unmatched; its behaviour is
-# asserted per statement below.
-stray_flags=$(echo "$caps" | grep 'flags=' | grep -vxF 'verb info flags=--thin' || true)
+# Directives are not advertised, so only `info`'s `--thin` and `loads`'
+# `--root` and `--floor` may carry `flags=`. A wrapper cannot probe for
+# allow-unmatched; its behaviour is asserted per statement below.
+stray_flags=$(echo "$caps" | grep 'flags=' | grep -vxF -e 'verb info flags=--thin' \
+    -e 'verb loads flags=--root,--floor' || true)
 [ -z "$stray_flags" ] \
-    && ok "capabilities: the only flags= field advertised is info's --thin" \
+    && ok "capabilities: the only flags= fields advertised are info's and loads'" \
     || bad "capabilities: flags=" "an unexpected flags= field survived the verb collapse: $stray_flags"
+
+echo "$caps" | grep -qxF "verb loads flags=--root,--floor" \
+    && ok "capabilities: loads advertises --root and --floor" \
+    || bad "capabilities: loads flags" "no 'verb loads flags=--root,--floor' line: $(echo "$caps" | grep '^verb loads')"
 
 # ---- info --thin ---------------------------------------------------------
 echo "$caps" | grep -qxF "verb info flags=--thin" \

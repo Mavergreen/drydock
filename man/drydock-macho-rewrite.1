@@ -8,6 +8,13 @@ drydock-macho-rewrite \- rewrite and inspect Mach-O executables, objects and arc
 .B drydock-macho-rewrite
 .RI "verify FILE | info [--thin] FILE | imports FILE | exports FILE"
 .br
+.B drydock-macho-rewrite loads
+.RB [ --root
+.IR DIR ]
+.RB [ --floor
+.IR FLOOR ]
+.I FILE
+.br
 .B drydock-macho-rewrite
 .B --capabilities
 .SH DESCRIPTION
@@ -764,13 +771,14 @@ An unnamed \fBN_FUN\fR holds a size, which a raise does not move; one
 whose \fBn_strx\fR happens to name a non-empty string is taken for named,
 and its value is moved.
 .SS Queries
-Four verbs read a file and change nothing:
+Five verbs read a file and change nothing:
 .IP
 .nf
 drydock-macho-rewrite verify FILE          is the file structurally plausible?
 drydock-macho-rewrite info [--thin] FILE   load commands, ordinals, sections, header pad
 drydock-macho-rewrite imports FILE         TSV, one row per bind
 drydock-macho-rewrite exports FILE         TSV, one row per export
+drydock-macho-rewrite loads FILE           TSV, one row per dylib load
 \fR
 .fi
 .PP
@@ -868,6 +876,48 @@ resign 10.9: not checked: slice i386 is not a 64-bit Mach-O
 .fi
 .PP
 On a thin file there is no slice header: the first line names the path.
+.SS Load graphs
+\fBdrydock-macho-rewrite loads\fR [\fB--root\fR \fIDIR\fR]
+[\fB--floor\fR \fIFLOOR\fR] \fIFILE\fR lists the dylibs that 10.9\[aq]s
+dyld would load for FILE, reading the x86_64 slice of a fat file.
+System paths, those under \fB/usr/lib/\fR and \fB/System/\fR, never come
+from the host: they come from \fIDIR\fR when it holds them, else from the
+floor table, and a system path in neither is \fBunresolved\fR.
+Another absolute path is read at \fIDIR\fR/PATH with \fB--root\fR, or at
+PATH on the host without it.
+\fB--floor\fR names the floor table; without it, \fBloads\fR reads
+\fBshare/drydock/loads/reference/floor.tsv\fR beside the real binary.
+.PP
+The columns are \fBdepth\fR, \fBloader\fR, \fBkind\fR,
+\fBinstall_name\fR, \fBpath\fR, \fBstatus\fR and \fBvia\fR.
+The first row is FILE itself: depth 0, loader \fB-\fR, kind \fBentry\fR,
+its \fBLC_ID_DYLIB\fR or \fB-\fR, its path, \fBfound\fR and \fB-\fR.
+Each later row is one load: \fBloader\fR is the path of the image that
+loads it, \fBkind\fR is \fBload\fR, \fBweak\fR, \fBreexport\fR or
+\fBupward\fR, and \fBinstall_name\fR is the loaded image\[aq]s
+\fBLC_ID_DYLIB\fR, or the name as written when nothing was loaded.
+Rows come in dyld\[aq]s order: an image\[aq]s direct dependents in
+load-command order, then each dependent\[aq]s own, depth first.
+An image already in the graph, by its \fBLC_ID_DYLIB\fR or else its path,
+gets no second row, so the first load wins.
+.PP
+\fBstatus\fR is \fBfound\fR (read from \fBpath\fR), \fBfloor\fR (from the
+floor table), \fBmissing\fR (no such file), \fBunresolved\fR (a system
+path in neither \fIDIR\fR nor the floor table) or \fBno-slice\fR (a file
+with no x86_64 slice).
+\fBpath\fR is \fB-\fR when nothing was found.
+A missing load, weak or not, is a row and not an error.
+\fBvia\fR says how the name was resolved: \fBabsolute\fR,
+\fBrpath:\fR followed by the \fBLC_RPATH\fR as written,
+\fBloader_path\fR or \fBexecutable_path\fR, or \fB-\fR when no
+\fBLC_RPATH\fR found it.
+An \fB@rpath\fR name tries every \fBLC_RPATH\fR from the loader back to
+FILE, the loader\[aq]s first; an \fBLC_RPATH\fR may itself use
+\fB@loader_path\fR, its own image, or \fB@executable_path\fR, FILE.
+.PP
+\fBloads\fR exits 0 when it prints the graph, 3 when FILE, a dylib it
+loads, or the floor table is unreadable or malformed, and 2 for a usage
+error.
 .SS Limitations
 .IP \[bu] 2
 32-bit input is currently refused.

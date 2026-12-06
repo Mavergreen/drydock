@@ -1,5 +1,5 @@
 /*
- * drydock-macho-rewrite — one mutating form, driven by a script, beside four read-only
+ * drydock-macho-rewrite — one mutating form, driven by a script, beside five read-only
  * queries.
  *
  * The grammar this build implements, verbatim:
@@ -10,6 +10,7 @@
  *   drydock-macho-rewrite verify FILE
  *   drydock-macho-rewrite imports FILE
  *   drydock-macho-rewrite exports FILE
+ *   drydock-macho-rewrite loads [--root DIR] [--floor FLOOR] FILE
  *
  * `drydock-macho-rewrite --capabilities` is the machine-readable truth about what this
  * build accepts, so a wrapper and this binary never have to move in lockstep
@@ -36,6 +37,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <errno.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -61,6 +63,7 @@
 #include "arch_names.h"
 #include "linkedit_order.h"
 #include "uuid.h"
+#include "loads.h"
 
 /* Exit codes: 0 ok; EX_REFUSED (1) when drydock-macho-rewrite examined FILE
  * and declined on purpose; EX_FAIL (2) when something went wrong running it.
@@ -192,8 +195,8 @@ static int bad_out(const char *verb, const char *path, const char *out) {
  *   line 5+: "verb <name> [key=value ...]"
  *       one line per verb this build actually implements. A verb's absence
  *       means "not implemented" -- never advertise one that errors out. Only
- *       the four read-only queries are listed (verify, info, imports,
- *       exports). `info`'s `flags=--thin` is the one attribute in use.
+ *       the read-only queries are listed (verify, info, imports, exports,
+ *       loads). `flags=` is the one attribute in use.
  *   line N+: "statement <kind> <op> <nargs>"
  *       one line per row of src/script.c's MS_TABLE -- the statement
  *       vocabulary ms_parse accepts, and so the whole mutating surface.
@@ -222,6 +225,7 @@ static int print_capabilities(void) {
     printf("verb info flags=--thin\n");
     printf("verb imports\n");
     printf("verb exports\n");
+    printf("verb loads flags=--root,--floor\n");
     {
         /* NOT a hand-maintained copy of ordinals.c's MO_KINDS. MO_KIND_CANDIDATES
          * (ordinals.h) is every LC_* mach-o/loader.h defines for a
@@ -270,8 +274,11 @@ static void usage(const char *prog) {
         "                                                    install_name, symbol, weak,\n"
         "                                                    stream -- one row per bind\n"
         "       %s exports FILE                             TSV: arch, symbol, kind, weak,\n"
-        "                                                    source -- one row per export\n",
-        prog, prog, prog, prog, prog, prog, prog);
+        "                                                    source -- one row per export\n"
+        "       %s loads [--root DIR] [--floor FLOOR] FILE  TSV: depth, loader, kind,\n"
+        "                                                    install_name, path, status, via --\n"
+        "                                                    the dylibs 10.9's dyld would load\n",
+        prog, prog, prog, prog, prog, prog, prog, prog);
 }
 
 /* ---- verify: a thin shell over mg_plausible -----------------------------
@@ -700,6 +707,38 @@ static int cmd_exports(const char *path) {
     return 0;
 }
 
+/* ---- loads: the load graph, as TSV ---------------------------------------
+ *
+ * drydock-macho-rewrite(1) "Load graphs". Exit 3, not EX_REFUSED, for an
+ * unreadable or malformed FILE or floor table: the exit codes this verb
+ * shares with cxx-runtimes. */
+#define EX_LOADS_BAD 3
+
+static void loads_row(const mld_row *r, void *ctx) {
+    int *header_printed = ctx;
+    if (!*header_printed) {
+        printf("depth\tloader\tkind\tinstall_name\tpath\tstatus\tvia\n");
+        *header_printed = 1;
+    }
+    printf("%d\t%s\t%s\t%s\t%s\t%s\t%s\n", r->depth, r->loader, r->kind, r->install_name,
+           r->path, r->status, r->via);
+}
+
+static int cmd_loads(const char *path, const char *root, const char *floor_path) {
+    char where[PATH_MAX];
+    mld_floor *floor;
+    if (!floor_path && !(floor_path = mld_default_floor(where, sizeof where))) {
+        fprintf(stderr, "drydock-macho-rewrite loads: no floor table beside this binary "
+                        "(share/drydock/loads/reference/floor.tsv); name one with --floor\n");
+        return EX_LOADS_BAD;
+    }
+    if (mld_floor_open(floor_path, &floor) != MLD_OK) return EX_LOADS_BAD;
+    int header_printed = 0;
+    int rc = mld_resolve(path, root, floor, loads_row, &header_printed);
+    mld_floor_free(floor);
+    return rc == MLD_OK ? 0 : EX_LOADS_BAD;
+}
+
 /* ---- the bare form: parse the script on stdin and run it through me_run ---
  *
  * `drydock-macho-rewrite FILE OUT`, and there is no other way to change a byte. It
@@ -829,6 +868,20 @@ int main(int argc, char **argv) {
     if (strcmp(verb, "exports") == 0) {
         if (argc != 3) { fprintf(stderr, "usage: %s exports FILE\n", argv[0]); return EX_FAIL; }
         return cmd_exports(argv[2]);
+    }
+    if (strcmp(verb, "loads") == 0) {
+        const char *root = NULL, *floor_path = NULL;
+        int ai = 2;
+        while (ai + 1 < argc && (!strcmp(argv[ai], "--root") || !strcmp(argv[ai], "--floor"))) {
+            if (!strcmp(argv[ai], "--root")) root = argv[ai + 1];
+            else floor_path = argv[ai + 1];
+            ai += 2;
+        }
+        if (argc != ai + 1 || argv[ai][0] == '-') {
+            fprintf(stderr, "usage: %s loads [--root DIR] [--floor FLOOR] FILE\n", argv[0]);
+            return EX_FAIL;
+        }
+        return cmd_loads(argv[ai], root, floor_path);
     }
     /* The bare form: `drydock-macho-rewrite FILE OUT`, statements on stdin, and the
      * only way to change anything.

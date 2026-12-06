@@ -1,0 +1,243 @@
+#!/bin/sh
+# platform: host-agnostic -- Mach-O fixtures built with clang22 and ld64.lld; drydock-macho-rewrite reads them, nothing else runs
+# tests/loads_test.sh -- the `loads` verb: a program's dylib loads, resolved as
+# 10.9's dyld would, with system paths read from a floor table, never the host.
+#
+# Every expectation is an exact TSV row, read by column name.
+set -eu
+BIN="${1:?usage: loads_test.sh <bindir>}"
+DMR="$BIN/drydock-macho-rewrite"
+[ -x "$DMR" ] || { echo "loads_test: $DMR not found" >&2; exit 1; }
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+. "$ROOT/tests/lib/toolchain.sh"
+FF="-mmacosx-version-min=10.9"
+FLOOR="$ROOT/tests/data/loads/floor-mini.tsv"
+T=$(mktemp -d "${TMPDIR:-/tmp}/loads_test.XXXXXX")
+T=$(cd "$T" && pwd -P)
+
+fails=0
+ok()   { echo "PASS $1"; }
+bad()  { echo "FAIL $1: $2"; fails=$((fails + 1)); }
+reached_end=0
+passed=
+trap 'rc=$?; rm -rf "$T"; if [ "$reached_end" -eq 0 ]; then
+    echo "loads_test: FATAL -- aborted early (exit $rc); everything after the last PASS/FAIL line never ran" >&2
+fi; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
+
+# loads OUT ARG... -- run `loads`, stdout to OUT; sets loads_rc.
+loads() {
+    loads_out=$1; shift
+    loads_rc=0
+    "$DMR" loads "$@" >"$loads_out" 2>"$loads_out.err" || loads_rc=$?
+}
+# row OUT INSTALL_NAME -- that row's columns, in header order, TAB-separated
+# (the header names the columns, so a reorder fails here, not silently).
+row() {
+    awk -F'\t' -v n="$2" '
+        NR == 1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
+        $c["install_name"] == n {
+            print $c["depth"] "\t" $c["loader"] "\t" $c["kind"] "\t" $c["install_name"] "\t" \
+                  $c["path"] "\t" $c["status"] "\t" $c["via"] }' "$1"
+}
+# expect NAME OUT INSTALL_NAME DEPTH LOADER KIND PATH STATUS VIA
+expect() {
+    want=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' "$4" "$5" "$6" "$3" "$7" "$8" "$9")
+    got=$(row "$2" "$3")
+    [ "$got" = "$want" ] && ok "$1" || bad "$1" "wanted [$want], got [$got]; all: $(cat "$2" "$2.err")"
+}
+# names OUT -- the install_name column, in row order, minus /usr/lib's, space-separated.
+names() {
+    awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
+                $c["install_name"] !~ /^\/usr\/lib\// { printf "%s ", $c["install_name"] }' "$1"
+}
+
+R="$T/root"
+mkdir -p "$R/bin" "$R/lib/x1" "$R/lib/x2" "$T/stubs" "$T/sys/usr/lib"
+cd "$T"
+lib() { # NAME INSTALL_NAME [LINK ARGS...]
+    n=$1 id=$2; shift 2
+    printf 'int %s(void) { return 1; }\n' "$(basename "$n" .dylib | sed 's/^lib//')" >"$T/$(basename "$n").c"
+    "$CC" $FF -dynamiclib -install_name "$id" -o "$n" "$T/$(basename "$n").c" "$@"
+}
+caller() { # SOURCE FUNC... -- a C file calling every FUNC
+    { for f in "$@"; do [ "$f" = "$1" ] || printf 'int %s(void);\n' "$f"; done
+      printf 'int main(void) { return 0'
+      for f in "$@"; do [ "$f" = "$1" ] || printf ' + %s()' "$f"; done
+      printf '; }\n'; } >"$1"
+}
+
+# ============================================================================
+# @executable_path, @rpath (through an @loader_path rpath), @loader_path
+# ============================================================================
+lib "$R/lib/libc.dylib" @loader_path/libc.dylib
+printf 'int c(void); int a(void) { return c(); }\n' >"$T/a.c"
+"$CC" $FF -dynamiclib -install_name @executable_path/../lib/liba.dylib -o "$R/lib/liba.dylib" "$T/a.c" "$R/lib/libc.dylib"
+lib "$R/lib/libb.dylib" @rpath/libb.dylib
+caller "$T/e1.c" a b
+"$CC" $FF -o "$R/bin/e1" "$T/e1.c" "$R/lib/liba.dylib" "$R/lib/libb.dylib" -Wl,-rpath,@loader_path/../lib
+loads "$T/e1.tsv" --floor "$FLOOR" "$R/bin/e1"
+[ "$loads_rc" -eq 0 ] && ok "paths: exit 0" || bad "paths: exit" "$loads_rc: $(cat "$T/e1.tsv.err")"
+[ "$(head -1 "$T/e1.tsv")" = "$(printf 'depth\tloader\tkind\tinstall_name\tpath\tstatus\tvia')" ] \
+    && ok "header row" || bad "header row" "$(head -1 "$T/e1.tsv")"
+[ "$(sed -n 2p "$T/e1.tsv")" = "$(printf '0\t-\tentry\t-\t%s\tfound\t-' "$R/bin/e1")" ] \
+    && ok "row 0 is FILE itself" || bad "row 0" "$(sed -n 2p "$T/e1.tsv")"
+expect "@executable_path" "$T/e1.tsv" @executable_path/../lib/liba.dylib \
+    1 "$R/bin/e1" load "$R/bin/../lib/liba.dylib" found executable_path
+expect "@rpath through an @loader_path rpath" "$T/e1.tsv" @rpath/libb.dylib \
+    1 "$R/bin/e1" load "$R/bin/../lib/libb.dylib" found rpath:@loader_path/../lib
+expect "@loader_path, from liba" "$T/e1.tsv" @loader_path/libc.dylib \
+    2 "$R/bin/../lib/liba.dylib" load "$R/bin/../lib/libc.dylib" found loader_path
+expect "libSystem from the floor" "$T/e1.tsv" /usr/lib/libSystem.B.dylib \
+    1 "$R/bin/e1" load /usr/lib/libSystem.B.dylib floor absolute
+
+# ============================================================================
+# order: an image's direct dependents, then each one's own, depth first
+# ============================================================================
+lib "$R/lib/libd.dylib" @rpath/libd.dylib
+caller "$T/e2.c" a d
+"$CC" $FF -o "$R/bin/e2" "$T/e2.c" "$R/lib/liba.dylib" "$R/lib/libd.dylib" -Wl,-rpath,@loader_path/../lib
+loads "$T/e2.tsv" --floor "$FLOOR" "$R/bin/e2"
+want="- @executable_path/../lib/liba.dylib @rpath/libd.dylib @loader_path/libc.dylib "
+[ "$(names "$T/e2.tsv")" = "$want" ] && ok "order: exe, liba, libd, libc" \
+    || bad "order" "wanted [$want], got [$(names "$T/e2.tsv")]"
+
+# ============================================================================
+# a weak load that is absent: missing, not an error
+# ============================================================================
+lib "$R/lib/libgone.dylib" @rpath/libgone.dylib
+caller "$T/e3.c" gone
+"$CC" $FF -o "$R/bin/e3" "$T/e3.c" -Wl,-weak_library,"$R/lib/libgone.dylib" -Wl,-rpath,@loader_path/../lib
+rm "$R/lib/libgone.dylib"
+loads "$T/e3.tsv" --floor "$FLOOR" "$R/bin/e3"
+[ "$loads_rc" -eq 0 ] && ok "weak missing: exit 0" || bad "weak missing: exit" "$loads_rc: $(cat "$T/e3.tsv.err")"
+expect "weak missing: status missing" "$T/e3.tsv" @rpath/libgone.dylib 1 "$R/bin/e3" weak - missing -
+
+# ============================================================================
+# re-export and upward: both followed
+# ============================================================================
+lib "$R/lib/libe.dylib" @loader_path/libe.dylib
+printf 'int e(void); int re(void) { return e(); }\n' >"$T/re.c"
+"$CC" $FF -dynamiclib -install_name @loader_path/libre.dylib -o "$R/lib/libre.dylib" "$T/re.c" "$R/lib/libe.dylib"
+printf 'int re(void); int r(void) { return re(); }\n' >"$T/r.c"
+"$CC" $FF -dynamiclib -install_name @rpath/libr.dylib -o "$R/lib/libr.dylib" "$T/r.c" \
+    -Wl,-reexport_library,"$R/lib/libre.dylib"
+printf 'int c(void); int up(void) { return c(); }\n' >"$T/up.c"
+"$CC" $FF -dynamiclib -install_name @rpath/libup.dylib -o "$R/lib/libup.dylib" "$T/up.c" "$R/lib/libc.dylib"
+caller "$T/e4.c" re up
+# ld64.lld ignores -upward_library; the load is linked plain and retyped.
+"$CC" $FF -o "$T/e4.load" "$T/e4.c" "$R/lib/libr.dylib" "$R/lib/libup.dylib" -Wl,-rpath,@loader_path/../lib
+printf 'dylib retype @rpath/libup.dylib upward\n' | "$DMR" "$T/e4.load" "$R/bin/e4" 2>"$T/e4.retype.err" \
+    || bad "upward fixture" "$(cat "$T/e4.retype.err")"
+loads "$T/e4.tsv" --floor "$FLOOR" "$R/bin/e4"
+expect "reexport: kind reexport" "$T/e4.tsv" @loader_path/libre.dylib \
+    2 "$R/bin/../lib/libr.dylib" reexport "$R/bin/../lib/libre.dylib" found loader_path
+expect "reexport: followed" "$T/e4.tsv" @loader_path/libe.dylib \
+    3 "$R/bin/../lib/libre.dylib" load "$R/bin/../lib/libe.dylib" found loader_path
+expect "upward: kind upward" "$T/e4.tsv" @rpath/libup.dylib \
+    1 "$R/bin/e4" upward "$R/bin/../lib/libup.dylib" found rpath:@loader_path/../lib
+expect "upward: followed" "$T/e4.tsv" @loader_path/libc.dylib \
+    2 "$R/bin/../lib/libup.dylib" load "$R/bin/../lib/libc.dylib" found loader_path
+
+# ============================================================================
+# system paths: the floor without --root, the root's copy with it
+# ============================================================================
+printf 'int libcxx(void) { return 1; }\n' >"$T/cxx.c"
+"$CC" $FF -dynamiclib -install_name /usr/lib/libc++.1.dylib -o "$T/stubs/libc++.1.dylib" "$T/cxx.c"
+lib "$T/stubs/libnothere.dylib" /usr/lib/libnothere.dylib
+caller "$T/e5.c" libcxx nothere
+"$CC" $FF -o "$R/bin/e5" "$T/e5.c" "$T/stubs/libc++.1.dylib" "$T/stubs/libnothere.dylib"
+loads "$T/e5.tsv" --floor "$FLOOR" "$R/bin/e5"
+[ "$loads_rc" -eq 0 ] && ok "system: exit 0" || bad "system: exit" "$loads_rc: $(cat "$T/e5.tsv.err")"
+expect "system: libc++ from the floor" "$T/e5.tsv" /usr/lib/libc++.1.dylib \
+    1 "$R/bin/e5" load /usr/lib/libc++.1.dylib floor absolute
+expect "system: its re-exported libc++abi from the floor" "$T/e5.tsv" /usr/lib/libc++abi.dylib \
+    2 /usr/lib/libc++.1.dylib reexport /usr/lib/libc++abi.dylib floor absolute
+expect "system: in neither root nor floor" "$T/e5.tsv" /usr/lib/libnothere.dylib \
+    1 "$R/bin/e5" load - unresolved absolute
+cxx=$(awk -F'\t' 'NR > 1 && $4 == "/usr/lib/libc++.1.dylib" { print NR }' "$T/e5.tsv")
+abi=$(awk -F'\t' 'NR > 1 && $4 == "/usr/lib/libc++abi.dylib" { print NR }' "$T/e5.tsv")
+[ -n "$cxx" ] && [ -n "$abi" ] && [ "$abi" -gt "$cxx" ] && ok "system: the libc++abi row follows libc++'s" \
+    || bad "system: order" "libc++ at row ${cxx:-none}, libc++abi at ${abi:-none}"
+cp "$T/stubs/libc++.1.dylib" "$T/sys/usr/lib/libc++.1.dylib"
+loads "$T/e5r.tsv" --root "$T/sys" --floor "$FLOOR" "$R/bin/e5"
+expect "system: --root's copy" "$T/e5r.tsv" /usr/lib/libc++.1.dylib \
+    1 "$R/bin/e5" load "$T/sys/usr/lib/libc++.1.dylib" found absolute
+"$CC" $FF -dynamiclib -install_name /usr/lib/libc++.dylib -o "$T/stubs/libc++.dylib" "$T/cxx.c"
+caller "$T/e5a.c" libcxx
+"$CC" $FF -o "$R/bin/e5a" "$T/e5a.c" "$T/stubs/libc++.dylib"
+loads "$T/e5a.tsv" --floor "$FLOOR" "$R/bin/e5a"
+expect "system: a floor alias names its target" "$T/e5a.tsv" /usr/lib/libc++.1.dylib \
+    1 "$R/bin/e5a" load /usr/lib/libc++.1.dylib floor absolute
+
+# ============================================================================
+# dedupe: first load wins, by install name
+# ============================================================================
+lib "$R/lib/x1/libx.dylib" @rpath/libx.dylib
+lib "$R/lib/x2/libx.dylib" @rpath/libx.dylib
+# A third libx where the exe's own rpath looks: the loader's rpaths come first.
+lib "$R/lib/libx.dylib" @rpath/libx.dylib
+printf 'int x(void); int a2(void) { return x(); }\n' >"$T/a2.c"
+"$CC" $FF -dynamiclib -install_name @rpath/liba2.dylib -o "$R/lib/liba2.dylib" "$T/a2.c" "$R/lib/x1/libx.dylib" \
+    -Wl,-rpath,@loader_path/x1
+printf 'int x(void); int d2(void) { return x(); }\n' >"$T/d2.c"
+"$CC" $FF -dynamiclib -install_name @rpath/libd2.dylib -o "$R/lib/libd2.dylib" "$T/d2.c" "$R/lib/x2/libx.dylib" \
+    -Wl,-rpath,@loader_path/x2
+caller "$T/e6.c" a2 d2
+"$CC" $FF -o "$R/bin/e6" "$T/e6.c" "$R/lib/liba2.dylib" "$R/lib/libd2.dylib" -Wl,-rpath,@loader_path/../lib
+loads "$T/e6.tsv" --floor "$FLOOR" "$R/bin/e6"
+n=$(row "$T/e6.tsv" @rpath/libx.dylib | wc -l | tr -d ' ')
+[ "$n" = 1 ] && ok "dedupe: one libx row" || bad "dedupe: rows" "$n libx rows: $(cat "$T/e6.tsv")"
+expect "dedupe: the one liba2's rpath finds" "$T/e6.tsv" @rpath/libx.dylib \
+    2 "$R/bin/../lib/liba2.dylib" load "$R/bin/../lib/x1/libx.dylib" found rpath:@loader_path/x1
+
+# ============================================================================
+# a dependency with no x86_64 slice
+# ============================================================================
+lib "$R/lib/libarm.dylib" "$R/lib/libarm.dylib"
+caller "$T/e7.c" arm
+"$CC" $FF -o "$R/bin/e7" "$T/e7.c" "$R/lib/libarm.dylib"
+if printf 'int arm(void) { return 1; }\n' >"$T/arm.c" &&
+   "$CC_ARM64" -dynamiclib -install_name "$R/lib/libarm.dylib" -o "$T/libarm64.dylib" "$T/arm.c" 2>/dev/null; then
+    cp "$T/libarm64.dylib" "$R/lib/libarm.dylib"
+    echo "no-slice: arm64 dylib built by $CC_ARM64"
+else
+    # No arm64 target in this clang22: the x86_64 dylib's header is made
+    # arm64's (cputype CPU_TYPE_ARM64, cpusubtype ALL).
+    printf '\014\000\000\001\000\000\000\000' | dd of="$R/lib/libarm.dylib" bs=1 seek=4 conv=notrunc 2>/dev/null
+    echo "no-slice: $CC_ARM64 cannot build arm64; the x86_64 dylib's cputype is rewritten to arm64"
+fi
+loads "$T/e7.tsv" --floor "$FLOOR" "$R/bin/e7"
+[ "$loads_rc" -eq 0 ] && ok "no-slice: exit 0" || bad "no-slice: exit" "$loads_rc: $(cat "$T/e7.tsv.err")"
+expect "no-slice" "$T/e7.tsv" "$R/lib/libarm.dylib" 1 "$R/bin/e7" load "$R/lib/libarm.dylib" no-slice absolute
+
+# ============================================================================
+# refusals and usage
+# ============================================================================
+head -c 100 "$R/bin/e1" >"$T/trunc"
+loads "$T/trunc.tsv" --floor "$FLOOR" "$T/trunc"
+[ "$loads_rc" -eq 3 ] && ok "a truncated FILE exits 3" || bad "truncated" "exit $loads_rc"
+sed '1s/1$/2/' "$FLOOR" >"$T/floor2.tsv"
+loads "$T/f2.tsv" --floor "$T/floor2.tsv" "$R/bin/e1"
+[ "$loads_rc" -eq 3 ] && ok "a floor whose first line is 'drydock-floor 2' exits 3" \
+    || bad "malformed floor" "exit $loads_rc"
+loads "$T/none.tsv"
+[ "$loads_rc" -eq 2 ] && ok "loads with no FILE exits 2" || bad "no FILE" "exit $loads_rc"
+
+# ============================================================================
+# drift: the machinery ERE is shipyard's, verbatim
+# ============================================================================
+mach="${SHIPYARD_SCRIPTS:-/usr/local/mavergreen/shipyard/share/cmake/MavericksShipyard/scripts}/cxxabi-machinery.txt"
+ours=$(git -C "$ROOT" grep --untracked -h '^#define MLD_MACHINERY_ERE ' -- src/loads.c | sed 's/^[^"]*"//; s/"[^"]*$//')
+if [ ! -f "$mach" ]; then
+    echo "SKIP drift: no $mach"
+elif [ -n "$ours" ] && [ "$ours" = "$(cat "$mach")" ]; then
+    ok "drift: MLD_MACHINERY_ERE is shipyard's cxxabi-machinery.txt"
+else
+    bad "drift" "src/loads.c has [$ours], shipyard has [$(cat "$mach")]"
+fi
+
+reached_end=1
+echo "loads_test: $fails failure(s)"
+[ "$fails" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: loads_test.sh'
