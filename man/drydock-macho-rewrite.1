@@ -1092,7 +1092,7 @@ Two \fBlibc++\fR rows in one process are reported and not failed.
 \fBcxx-runtimes\fR exits 0 when every root reaches at most one
 \fBlibc++abi\fR with machinery \fByes\fR, and 1 when some root reaches
 more, naming it on standard error.
-It exits 3 when FILE, a file in DIR, a dylib a root loads, or the floor
+It exits 3 when FILE, a root in DIR, a dylib a root loads, or the floor
 table is unreadable or malformed, when a load that is not weak has no
 x86_64 slice, and when a load that is not weak and not a system path
 resolves nowhere; 2 is a usage error.

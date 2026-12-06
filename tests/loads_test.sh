@@ -363,6 +363,19 @@ cxx "$T/c9.tsv" --root "$X/sysroot" --floor "$FLOOR" "$X/bin/c9"
     && ok "cxx-runtimes: a system libsystem_c with machinery, read from --root, has no row and exits 0" \
     || bad "cxx-runtimes: --root system machinery" "exit $cxx_rc: $(cat "$T/c9.tsv" "$T/c9.tsv.err")"
 
+# A product dylib is not a system image because its id says so.
+printf 'int vend(void) { return 1; } void *__cxa_throw(void) { return 0; }\n' >"$T/vend.c"
+"$CC" $FF -dynamiclib -install_name @rpath/libvend.dylib -o "$X/stubs/libvend.dylib" "$T/vend.c"
+"$CC" $FF -dynamiclib -install_name /usr/lib/libvend.dylib -o "$X/lib/libvend.dylib" "$T/vend.c"
+caller "$T/c10.c" libcxx vend
+"$CC" $FF -o "$X/bin/c10" "$T/c10.c" "$T/stubs/libc++.1.dylib" "$X/stubs/libvend.dylib" -Wl,-rpath,@loader_path/../lib
+"$OTOOL" -L "$X/bin/c10" | grep -q '@rpath/libvend.dylib' && ok "cxx-runtimes: the product loads @rpath/libvend.dylib (precondition)" \
+    || bad "cxx-runtimes: precondition" "$("$OTOOL" -L "$X/bin/c10")"
+cxx "$T/c10.tsv" --floor "$FLOOR" "$X/bin/c10"
+[ "$cxx_rc" -eq 1 ] && [ -n "$(awk -F'\t' 'NR > 1 && $0 ~ /libvend/ && $0 ~ /libc\+\+abi/' "$T/c10.tsv")" ] \
+    && ok "cxx-runtimes: a product dylib claiming a /usr/lib id still counts, and exits 1" \
+    || bad "cxx-runtimes: id is not location" "exit $cxx_rc: $(cat "$T/c10.tsv" "$T/c10.tsv.err")"
+
 # DIR: an app's executable, a .plugin bundle, and a dylib nothing loads.
 A="$T/prod/App.app/Contents"
 mkdir -p "$A/MacOS" "$A/Frameworks" "$A/PlugIns/P.plugin/Contents/MacOS"

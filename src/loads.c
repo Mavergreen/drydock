@@ -1022,10 +1022,9 @@ static void cx_reach(cx *x, const char *path) {
     x->nreached++;
 }
 
-/* A system image, by its install name or by where it sits on the target
- * system: in the floor table, or under --root. */
+/* A system image is one that sits on the target system: in the floor table,
+ * or under --root. Its install name says nothing. */
 static int cx_system(const cx *x, const mld_row *r) {
-    if (is_system(r->install_name)) return 1;
     if (!strcmp(r->status, "floor")) return is_system(r->path);
     if (!x->root || !*x->root) return 0;
     size_t rl = strlen(x->root);
