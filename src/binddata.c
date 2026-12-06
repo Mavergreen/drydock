@@ -1,0 +1,238 @@
+/* binddata.c -- see binddata.h. */
+
+#include <stdlib.h>
+#include <string.h>
+#include <mach-o/loader.h>
+
+#include "binddata.h"
+#include "ordinals.h"
+#include "rewrite.h"
+
+/* More slots than any one ULEB_TIMES opcode in a real image binds. */
+#define MBD_MAX_TIMES (1u << 20)
+
+static int mbd_push(mbd_list *l, const mbd_entry *e) {
+    return mbd_insert(l, l->n, e);
+}
+
+int mbd_insert(mbd_list *l, size_t at, const mbd_entry *e) {
+    if (at > l->n) return MR_FAIL;
+    if (l->n == l->cap) {
+        size_t cap = l->cap ? l->cap * 2 : 16;
+        mbd_entry *v;
+        if (cap > SIZE_MAX / sizeof *v) return MR_FAIL;
+        v = realloc(l->v, cap * sizeof *v);
+        if (!v) return MR_FAIL;
+        l->v = v;
+        l->cap = cap;
+    }
+    memmove(l->v + at + 1, l->v + at, (l->n - at) * sizeof *l->v);
+    l->v[at] = *e;
+    l->n++;
+    return 0;
+}
+
+void mbd_free(mbd_list *l) {
+    free(l->v);
+    l->v = NULL;
+    l->n = l->cap = 0;
+}
+
+struct mbd_dec {
+    mbd_list *out;
+    const uint8_t *base;
+    int which, err;
+    int pending;
+    mbd_entry ann;
+};
+
+static void mbd_flush(struct mbd_dec *d) {
+    if (d->pending && !d->err && mbd_push(d->out, &d->ann)) d->err = MR_FAIL;
+    d->pending = 0;
+}
+
+static void mbd_obs(const mo_bind_state *st, void *ctx) {
+    struct mbd_dec *d = ctx;
+    if (d->err) return;
+    if (st->event == MO_EV_SYMBOL) {
+        mbd_flush(d);
+        if (st->flags & BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION) {
+            memset(&d->ann, 0, sizeof d->ann);
+            d->ann.symbol = st->symbol;
+            d->ann.flags = st->flags;
+            d->ann.seg = MBD_NO_ADDRESS;
+            d->pending = 1;
+        }
+        return;
+    }
+    d->pending = 0;
+    if (!st->symbol || st->count > MBD_MAX_TIMES) {
+        d->err = MR_REFUSED;
+        return;
+    }
+    mbd_entry e;
+    memset(&e, 0, sizeof e);
+    e.symbol = st->symbol;
+    e.flags = st->flags;
+    e.ordinal = d->which == MBD_WEAK ? 0 : st->ordinal;
+    e.type = st->type;
+    e.seg = st->seg;
+    e.addend = st->addend;
+    if (d->which == MBD_LAZY && st->done_at)
+        e.program = (uint32_t)(st->done_at + 1 - d->base);
+    for (uint64_t i = 0; i < st->count; i++) {
+        e.offset = st->offset + i * (8 + st->skip);
+        if (mbd_push(d->out, &e)) {
+            d->err = MR_FAIL;
+            return;
+        }
+    }
+}
+
+int mbd_decode(const uint8_t *s, uint32_t size, int which, mbd_list *out) {
+    struct mbd_dec d;
+    if (which != MBD_BIND && which != MBD_WEAK && which != MBD_LAZY) return MR_REFUSED;
+    memset(&d, 0, sizeof d);
+    d.out = out;
+    d.base = s;
+    d.which = which;
+    if (mo_bind_observe_symbols(s, size, "bind data", mbd_obs, &d) != 0) return MR_REFUSED;
+    mbd_flush(&d);
+    return d.err;
+}
+
+struct mbd_buf { uint8_t *p; size_t n, cap; int err; };
+
+static void mbd_put(struct mbd_buf *b, const void *src, size_t n) {
+    if (b->err) return;
+    if (b->n + n > b->cap) {
+        size_t cap = b->cap ? b->cap : 64;
+        while (cap < b->n + n) cap *= 2;
+        uint8_t *p = realloc(b->p, cap);
+        if (!p) { b->err = MR_FAIL; return; }
+        b->p = p;
+        b->cap = cap;
+    }
+    memcpy(b->p + b->n, src, n);
+    b->n += n;
+}
+
+static void mbd_byte(struct mbd_buf *b, uint8_t c) { mbd_put(b, &c, 1); }
+
+static void mbd_uleb(struct mbd_buf *b, uint64_t v) {
+    do {
+        uint8_t c = v & 0x7f;
+        v >>= 7;
+        if (v) c |= 0x80;
+        mbd_byte(b, c);
+    } while (v);
+}
+
+static void mbd_sleb(struct mbd_buf *b, int64_t v) {
+    int more = 1;
+    while (more) {
+        uint8_t c = v & 0x7f;
+        v >>= 7;
+        if ((v == 0 && !(c & 0x40)) || (v == -1 && (c & 0x40))) more = 0;
+        else c |= 0x80;
+        mbd_byte(b, c);
+    }
+}
+
+static int mbd_put_ordinal(struct mbd_buf *b, int ord) {
+    switch (ord) {
+    case MO_ORD_SELF: mbd_byte(b, BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | 0x0); return 0;
+    case MO_ORD_EXE:  mbd_byte(b, BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | 0xF); return 0;
+    case MO_ORD_FLAT: mbd_byte(b, BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | 0xE); return 0;
+    }
+    if (ord < 1 || ord > MO_MAX_DYLIBS) return MR_REFUSED;
+    if (ord <= BIND_IMMEDIATE_MASK) {
+        mbd_byte(b, (uint8_t)(BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | ord));
+    } else {
+        mbd_byte(b, BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB);
+        mbd_uleb(b, (uint64_t)ord);
+    }
+    return 0;
+}
+
+static void mbd_put_symbol(struct mbd_buf *b, const mbd_entry *e) {
+    mbd_byte(b, (uint8_t)(BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM | e->flags));
+    mbd_put(b, e->symbol, strlen(e->symbol) + 1);
+}
+
+int mbd_encode(const mbd_list *in, int which, uint8_t **out, uint32_t *len) {
+    struct mbd_buf b = { NULL, 0, 0, 0 };
+    const mbd_entry *prev = NULL;   /* symbol opcode in effect, NULL to force one */
+    int have_ord = 0, ord = 0, type = 0, rc = 0;
+    int64_t addend = 0;
+    if (which != MBD_BIND && which != MBD_WEAK) return MR_REFUSED;
+    for (size_t i = 0; i < in->n && !rc; i++) {
+        const mbd_entry *e = &in->v[i];
+        if (!e->symbol || e->flags > BIND_IMMEDIATE_MASK) { rc = MR_REFUSED; break; }
+        if (e->seg == MBD_NO_ADDRESS) {
+            mbd_put_symbol(&b, e);
+            prev = NULL;
+            continue;
+        }
+        if (e->seg < 0 || e->seg > BIND_IMMEDIATE_MASK ||
+            e->type < 0 || e->type > BIND_IMMEDIATE_MASK) { rc = MR_REFUSED; break; }
+        if (which == MBD_WEAK) {
+            if (e->ordinal != 0) { rc = MR_REFUSED; break; }
+        } else if (!have_ord || e->ordinal != ord) {
+            if ((rc = mbd_put_ordinal(&b, e->ordinal))) break;
+            have_ord = 1;
+            ord = e->ordinal;
+        }
+        if (!prev || prev->flags != e->flags || strcmp(prev->symbol, e->symbol)) {
+            mbd_put_symbol(&b, e);
+            prev = e;
+        }
+        if (e->type != type) {
+            mbd_byte(&b, (uint8_t)(BIND_OPCODE_SET_TYPE_IMM | e->type));
+            type = e->type;
+        }
+        if (e->addend != addend) {
+            mbd_byte(&b, BIND_OPCODE_SET_ADDEND_SLEB);
+            mbd_sleb(&b, e->addend);
+            addend = e->addend;
+        }
+        mbd_byte(&b, (uint8_t)(BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | e->seg));
+        mbd_uleb(&b, e->offset);
+        mbd_byte(&b, BIND_OPCODE_DO_BIND);
+    }
+    if (!rc) {
+        mbd_byte(&b, BIND_OPCODE_DONE);
+        while (b.n % 8) mbd_byte(&b, 0);
+        rc = b.err;
+    }
+    if (!rc && b.n > UINT32_MAX) rc = MR_REFUSED;
+    if (rc) {
+        free(b.p);
+        return rc;
+    }
+    *out = b.p;
+    *len = (uint32_t)b.n;
+    return 0;
+}
+
+static int mbd_entry_eq(const mbd_entry *x, const mbd_entry *y) {
+    if ((x->symbol == NULL) != (y->symbol == NULL)) return 0;
+    if (x->symbol && strcmp(x->symbol, y->symbol)) return 0;
+    return x->flags == y->flags && x->ordinal == y->ordinal && x->type == y->type &&
+           x->seg == y->seg && x->offset == y->offset && x->addend == y->addend &&
+           x->program == y->program;
+}
+
+int mbd_same(const mbd_list *a, const mbd_list *b, size_t *first_diff) {
+    size_t n = a->n < b->n ? a->n : b->n;
+    for (size_t i = 0; i < n; i++)
+        if (!mbd_entry_eq(&a->v[i], &b->v[i])) {
+            if (first_diff) *first_diff = i;
+            return 0;
+        }
+    if (a->n != b->n) {
+        if (first_diff) *first_diff = n;
+        return 0;
+    }
+    return 1;
+}

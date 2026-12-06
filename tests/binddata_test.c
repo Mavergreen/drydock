@@ -1,0 +1,219 @@
+/* binddata_test.c -- src/binddata.c against hand-built streams and against
+ * tests/fixture.macho (argv[1]). */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <mach-o/loader.h>
+
+#include "binddata.h"
+#include "image.h"
+#include "rewrite.h"
+
+static int fails;
+
+#define CHECK(cond, msg, ...) do { if (!(cond)) { \
+    printf("FAIL: " msg "\n", ##__VA_ARGS__); fails++; } } while (0)
+
+static const uint8_t announcements[] = {
+    0x48, '_','_','Z','d','l','P','v',0, 0x48, '_','_','Z','n','w','m',0, 0x00 };
+
+static void check_bytes(const char *what, const uint8_t *got, uint32_t got_len,
+                        const uint8_t *want, uint32_t want_len) {
+    CHECK(got_len == want_len, "%s: length %u, wanted %u", what, got_len, want_len);
+    if (got_len != want_len) return;
+    for (uint32_t i = 0; i < want_len; i++)
+        if (got[i] != want[i]) {
+            CHECK(0, "%s: byte %u is 0x%02x, wanted 0x%02x", what, i, got[i], want[i]);
+            return;
+        }
+}
+
+static void test_decode_announcements(void) {
+    mbd_list l = {0};
+    CHECK(mbd_decode(announcements, sizeof announcements, MBD_WEAK, &l) == 0, "decode failed");
+    CHECK(l.n == 2, "decoded %zu entries, wanted 2", l.n);
+    if (l.n == 2) {
+        CHECK(strcmp(l.v[0].symbol, "__ZdlPv") == 0 && strcmp(l.v[1].symbol, "__Znwm") == 0,
+              "symbols %s, %s", l.v[0].symbol, l.v[1].symbol);
+        for (int i = 0; i < 2; i++) {
+            CHECK(l.v[i].seg == MBD_NO_ADDRESS, "entry %d seg %d, wanted MBD_NO_ADDRESS", i, l.v[i].seg);
+            CHECK(l.v[i].flags == 0x8, "entry %d flags 0x%x, wanted 0x8", i, l.v[i].flags);
+            CHECK(l.v[i].ordinal == 0, "entry %d ordinal %d: the weak stream names no library", i, l.v[i].ordinal);
+        }
+    }
+    mbd_free(&l);
+}
+
+static void test_encode_announcements_golden(void) {
+    mbd_list l = {0};
+    uint8_t *out = NULL;
+    uint32_t len = 0;
+    uint8_t want[24] = {0};
+    memcpy(want, announcements, sizeof announcements);
+    CHECK(mbd_decode(announcements, sizeof announcements, MBD_WEAK, &l) == 0, "decode failed");
+    CHECK(mbd_encode(&l, MBD_WEAK, &out, &len) == 0, "encode failed");
+    if (out) check_bytes("announcements", out, len, want, sizeof want);
+    free(out);
+    mbd_free(&l);
+}
+
+static void test_encode_bind_golden(void) {
+    mbd_entry e[2];
+    memset(e, 0, sizeof e);
+    e[0].symbol = "_a"; e[0].ordinal = 2; e[0].type = 1; e[0].seg = 2; e[0].offset = 0x10;
+    e[1].symbol = "_b"; e[1].ordinal = 2; e[1].type = 1; e[1].seg = 2; e[1].offset = 0x18;
+    mbd_list l = { e, 2, 2 };
+    const uint8_t want[24] = { 0x12, 0x40, '_','a',0, 0x51, 0x72, 0x10, 0x90,
+                               0x40, '_','b',0, 0x72, 0x18, 0x90, 0x00 };
+    uint8_t *out = NULL;
+    uint32_t len = 0;
+    CHECK(mbd_encode(&l, MBD_BIND, &out, &len) == 0, "encode failed");
+    if (out) check_bytes("bind", out, len, want, sizeof want);
+    free(out);
+}
+
+static void test_encode_specials_and_uleb_ordinal(void) {
+    mbd_entry e[4];
+    memset(e, 0, sizeof e);
+    const char *names[4] = { "_s", "_f", "_x", "_u" };
+    const int ords[4] = { -1 /* MO_ORD_SELF */, -3 /* MO_ORD_FLAT */, -2 /* MO_ORD_EXE */, 20 };
+    for (int i = 0; i < 4; i++) {
+        e[i].symbol = names[i]; e[i].ordinal = ords[i]; e[i].type = 1; e[i].seg = 2; e[i].offset = 8 * (uint64_t)i;
+    }
+    mbd_list l = { e, 4, 4 }, back = {0};
+    uint8_t *out = NULL;
+    uint32_t len = 0;
+    CHECK(mbd_encode(&l, MBD_BIND, &out, &len) == 0, "encode failed");
+    if (!out) return;
+    CHECK(out[0] == 0x30, "self encodes as SET_DYLIB_SPECIAL_IMM 0 (got 0x%02x)", out[0]);
+    CHECK(len % 8 == 0, "length %u not a multiple of 8", len);
+    CHECK(mbd_decode(out, len, MBD_BIND, &back) == 0, "decode of encoded specials failed");
+    size_t d = 0;
+    CHECK(mbd_same(&l, &back, &d) == 1, "specials do not round-trip; first difference at %zu", d);
+    mbd_free(&back);
+    free(out);
+}
+
+static void test_encode_refuses_unknown_special(void) {
+    mbd_entry e;
+    memset(&e, 0, sizeof e);
+    e.symbol = "_w"; e.ordinal = -100; e.type = 1; e.seg = 2;
+    mbd_list l = { &e, 1, 1 };
+    uint8_t *out = NULL;
+    uint32_t len = 0;
+    CHECK(mbd_encode(&l, MBD_BIND, &out, &len) == MR_REFUSED,
+          "an undecoded special (MO_ORD_UNKNOWN) must refuse, not encode a guess");
+    free(out);
+}
+
+static void test_decode_expands_uleb_times(void) {
+    /* ord 1, _t, pointer, seg 2 off 0, ULEB_TIMES 3 skipping 8 */
+    const uint8_t s[] = { 0x11, 0x40, '_','t',0, 0x51, 0x72, 0x00, 0xC0, 0x03, 0x08, 0x00 };
+    mbd_list l = {0};
+    CHECK(mbd_decode(s, sizeof s, MBD_BIND, &l) == 0, "decode failed");
+    CHECK(l.n == 3, "decoded %zu entries, wanted 3", l.n);
+    if (l.n == 3)
+        CHECK(l.v[0].offset == 0 && l.v[1].offset == 16 && l.v[2].offset == 32,
+              "offsets 0x%llx 0x%llx 0x%llx", (unsigned long long)l.v[0].offset,
+              (unsigned long long)l.v[1].offset, (unsigned long long)l.v[2].offset);
+    mbd_free(&l);
+}
+
+static void test_lazy_program_offsets(void) {
+    const uint8_t s[] = { 0x72, 0x10, 0x11, 0x40, '_','p',0, 0x90, 0x00,
+                          0x72, 0x18, 0x11, 0x40, '_','q',0, 0x90, 0x00 };
+    mbd_list l = {0};
+    CHECK(mbd_decode(s, sizeof s, MBD_LAZY, &l) == 0, "decode failed");
+    CHECK(l.n == 2, "decoded %zu entries, wanted 2", l.n);
+    if (l.n == 2)
+        CHECK(l.v[0].program == 0 && l.v[1].program == 9, "programs at %u, %u; wanted 0, 9",
+              l.v[0].program, l.v[1].program);
+    uint8_t *out = NULL;
+    uint32_t len = 0;
+    CHECK(mbd_encode(&l, MBD_LAZY, &out, &len) == MR_REFUSED, "the lazy stream is never re-encoded");
+    free(out);
+    mbd_free(&l);
+}
+
+static void test_same_and_insert(void) {
+    mbd_list a = {0}, b = {0};
+    CHECK(mbd_decode(announcements, sizeof announcements, MBD_WEAK, &a) == 0, "decode a");
+    CHECK(mbd_decode(announcements, sizeof announcements, MBD_WEAK, &b) == 0, "decode b");
+    size_t d = 99;
+    CHECK(mbd_same(&a, &b, &d) == 1, "identical decodes differ at %zu", d);
+    mbd_entry e;
+    memset(&e, 0, sizeof e);
+    e.symbol = "__ZdaPv"; e.flags = 0x8; e.seg = MBD_NO_ADDRESS;
+    CHECK(mbd_insert(&b, 1, &e) == 0, "insert failed");
+    CHECK(b.n == 3 && strcmp(b.v[1].symbol, "__ZdaPv") == 0 && strcmp(b.v[2].symbol, "__Znwm") == 0,
+          "insert at 1 did not shift the tail");
+    CHECK(mbd_same(&a, &b, &d) == 0 && d == 1, "difference reported at %zu, wanted 1", d);
+    CHECK(mbd_insert(&b, 9, &e) == MR_FAIL, "insert past the end must fail");
+    mbd_free(&a);
+    mbd_free(&b);
+}
+
+static void roundtrip(const char *what, const uint8_t *s, uint32_t size, int which) {
+    mbd_list first = {0}, second = {0};
+    uint8_t *out = NULL;
+    uint32_t len = 0;
+    size_t d = 0;
+    CHECK(mbd_decode(s, size, which, &first) == 0, "%s: first decode failed", what);
+    CHECK(mbd_encode(&first, which, &out, &len) == 0, "%s: encode failed", what);
+    CHECK(out && mbd_decode(out, len, which, &second) == 0, "%s: second decode failed", what);
+    CHECK(mbd_same(&first, &second, &d) == 1, "%s: decode-encode-decode differs at entry %zu", what, d);
+    if (which == MBD_BIND)
+        CHECK(first.n > 0, "%s: fixture has no binds, so the round trip proves nothing", what);
+    free(out);
+    mbd_free(&first);
+    mbd_free(&second);
+}
+
+static void test_roundtrip_fixture(const char *path) {
+    mi_image im;
+    CHECK(mi_open(path, &im) == 0, "cannot open %s", path);
+    if (fails) return;
+    const struct load_command *lc = (const void *)(im.buf + sizeof(struct mach_header_64));
+    const struct dyld_info_command *di = NULL;
+    for (uint32_t i = 0; i < im.hdr->ncmds; i++) {
+        if (lc->cmd == LC_DYLD_INFO || lc->cmd == LC_DYLD_INFO_ONLY) di = (const void *)lc;
+        lc = (const void *)((const uint8_t *)lc + lc->cmdsize);
+    }
+    CHECK(di != NULL, "%s has no LC_DYLD_INFO", path);
+    if (di) {
+        roundtrip("bind", im.buf + di->bind_off, di->bind_size, MBD_BIND);
+        roundtrip("weak", im.buf + di->weak_bind_off, di->weak_bind_size, MBD_WEAK);
+    }
+    mi_close(&im);
+}
+
+static void test_refuses_unknown_opcode(void) {
+    const uint8_t s[] = { 0xE0, 0x00 };
+    mbd_list l = {0};
+    CHECK(mbd_decode(s, sizeof s, MBD_BIND, &l) == MR_REFUSED, "opcode 0xE0 must refuse");
+    mbd_free(&l);
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) {
+        fprintf(stderr, "usage: binddata_test FIXTURE\n");
+        return 2;
+    }
+    test_decode_announcements();
+    test_encode_announcements_golden();
+    test_encode_bind_golden();
+    test_encode_specials_and_uleb_ordinal();
+    test_encode_refuses_unknown_special();
+    test_decode_expands_uleb_times();
+    test_lazy_program_offsets();
+    test_same_and_insert();
+    test_refuses_unknown_opcode();
+    test_roundtrip_fixture(argv[1]);
+    if (fails) {
+        printf("%d failure(s)\n", fails);
+        return 1;
+    }
+    printf("binddata_test: 0 failure(s)\n");
+    return 0;
+}

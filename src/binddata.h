@@ -1,0 +1,36 @@
+/* binddata.h -- bind and weak-bind streams as lists of entries: decode (on
+ * mo_bind_observe_symbols, so there is one opcode decoder), re-encode in
+ * ld64's opcode order, compare. */
+
+#ifndef DRYDOCK_BINDDATA_H
+#define DRYDOCK_BINDDATA_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+enum { MBD_BIND, MBD_WEAK, MBD_LAZY };
+
+typedef struct {
+    const char *symbol;  /* into the decoded stream, or caller-owned for an added entry */
+    uint8_t  flags;      /* BIND_SYMBOL_FLAGS_* */
+    int      ordinal;    /* as mo_bind_state; 0 in the weak stream, which names no library */
+    int      type, seg;  /* seg == MBD_NO_ADDRESS: an announcement, which binds nothing */
+    uint64_t offset;     /* within seg; one entry per slot (ULEB_TIMES expands) */
+    int64_t  addend;
+    uint32_t program;    /* MBD_LAZY: offset of the entry's program from the stream start */
+} mbd_entry;
+#define MBD_NO_ADDRESS (-1)
+
+typedef struct { mbd_entry *v; size_t n, cap; } mbd_list;
+
+/* 0, MR_REFUSED or MR_FAIL. `out` starts empty ({0}); free it with mbd_free. */
+int  mbd_decode(const uint8_t *s, uint32_t size, int which, mbd_list *out);
+/* MBD_BIND or MBD_WEAK only; *out is malloc'd. 0, MR_REFUSED or MR_FAIL. */
+int  mbd_encode(const mbd_list *in, int which, uint8_t **out, uint32_t *len);
+/* 1 when equal entry by entry; else 0, with *first_diff (if non-NULL) the
+ * first differing index (the shorter length when one is a prefix). */
+int  mbd_same(const mbd_list *a, const mbd_list *b, size_t *first_diff);
+int  mbd_insert(mbd_list *l, size_t at, const mbd_entry *e);  /* 0 or MR_FAIL */
+void mbd_free(mbd_list *l);
+
+#endif /* DRYDOCK_BINDDATA_H */
