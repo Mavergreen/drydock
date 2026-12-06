@@ -240,7 +240,8 @@ enum { MO_ORD_SELF = -1, MO_ORD_EXE = -2, MO_ORD_FLAT = -3,
  * before any SET_DYLIB_ORDINAL_* opcode has run in this stream -- malformed
  * (a well-formed stream always sets an ordinal first), but reachable, since
  * this walk observes rather than validates stream structure. 0 is not a
- * value any SET_DYLIB_ORDINAL_* opcode or MO_ORD_* constant ever produces,
+ * value an observing walk ever produces from SET_DYLIB_ORDINAL_* (an
+ * immediate 0 there reads as MO_ORD_SELF, as SPECIAL_IMM 0 does) or MO_ORD_*,
  * so a caller that means to index an ordinal-keyed table with this field
  * must check for 0 the same way it already must check for MO_ORD_UNKNOWN and
  * the other MO_ORD_* values -- `if (ord >= 1) names[ord]`, not

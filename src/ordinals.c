@@ -259,7 +259,7 @@ int mo_bind_walk(uint8_t *base, uint32_t size, const int *map,
                 *p = (uint8_t)(BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | (neu & BIND_IMMEDIATE_MASK));
                 if (neu != old && changed) (*changed)++;
             }
-            st.ordinal = neu;
+            st.ordinal = (!map && old == 0) ? MO_ORD_SELF : neu;
             st.ord_at = p; st.ord_len = 1;
             p++;
             break;

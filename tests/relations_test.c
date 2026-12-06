@@ -522,6 +522,19 @@ static void test_bind_walk_observe_reports_undefined_special_as_unknown(void) {
           "must not collide with MO_ORD_FLAT, which is also -3", s.ord[0]);
 }
 
+static void test_bind_walk_observe_reports_ordinal_imm_zero_as_self(void) {
+    uint8_t stream[] = { 0x10, 0x40, '_', 'x', 0, 0x51, 0x72, 0x00, 0x90, 0x00 };
+    struct seen s;
+    memset(&s, 0, sizeof s);
+    int rc = mo_bind_observe(stream, (uint32_t)sizeof stream, "test", note, &s);
+    CHECK(rc == 0, "observe-only walk returned %d", rc);
+    CHECK(s.n == 1, "saw %d binds, wanted 1", s.n);
+    CHECK(s.ord[0] == MO_ORD_SELF,
+          "SET_DYLIB_ORDINAL_IMM 0 reported as %d, wanted MO_ORD_SELF -- an "
+          "ordinal-0 bind is this image's own, as SET_DYLIB_SPECIAL_IMM 0 is", s.ord[0]);
+    CHECK(strcmp(s.sym[0], "_x") == 0, "symbol '%s', wanted _x", s.sym[0]);
+}
+
 /* A decoded ULEB ordinal must be bounded
  * against MO_MAX_DYLIBS even in observe mode, where there is no map/nold to
  * check it against -- otherwise an untrusted, arbitrarily large ULEB value
@@ -638,6 +651,7 @@ int main(void) {
     test_bind_walk_observes();
     test_bind_walk_reports_positions_and_slots();
     test_bind_walk_observe_reports_undefined_special_as_unknown();
+    test_bind_walk_observe_reports_ordinal_imm_zero_as_self();
     test_bind_walk_observe_refuses_out_of_range_uleb_ordinal();
     test_bind_walk_observe_refuses_unterminated_symbol();
     test_bind_walk_observe_never_writes_even_under_mprotect();

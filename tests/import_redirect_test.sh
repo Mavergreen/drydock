@@ -338,6 +338,14 @@ nf=$("$DMR" exports "$T/shim_fat" | awk -F'\t' 'NR>1 && $2 == "_a_fn" { n++ } EN
 rc=0; "$DMR" exports "$HERE/not-a-macho.txt" >/dev/null 2>&1 || rc=$?
 [ "$rc" -eq 1 ] && ok "exports: refuses a non-Mach-O (exit 1)" || bad "exports: non-Mach-O" "exit $rc"
 
+# An ordinal-0 bind is the image's own symbol: `imports` names it self.
+"$MKB" set "$T/reg" "$T/self0" bind ord:0 sym:_a_fn type:1 seg:2:0 do done
+"$DMR" imports "$T/self0" 2>/dev/null | awk -F'\t' 'NR==1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
+    $c["symbol"] == "_a_fn" && $c["ordinal"] == "self" && $c["install_name"] == "-" { f = 1 }
+    END { exit !f }' \
+    && ok "ordinal 0: a bind of ordinal 0 is reported as self" \
+    || bad "ordinal 0" "$("$DMR" imports "$T/self0" 2>&1)"
+
 reached_end=1
 echo "import_redirect_test: $fails failure(s)"
 [ "$fails" -eq 0 ] || exit 1
