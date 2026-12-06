@@ -5,7 +5,7 @@ image	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation	/Sys
 dep	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation	load	/usr/lib/libobjc.A.dylib
 image	/usr/lib/libSystem.B.dylib	/usr/lib/libSystem.B.dylib	no
 image	/usr/lib/libc++.1.dylib	/usr/lib/libc++.1.dylib	no
-dep	/usr/lib/libc++.1.dylib	reexport	/usr/lib/libc++abi.dylib
+dep	/usr/lib/libc++.1.dylib	load	/usr/lib/libc++abi.dylib
 alias	/usr/lib/libc++.dylib	/usr/lib/libc++.1.dylib
 image	/usr/lib/libc++abi.dylib	/usr/lib/libc++abi.dylib	yes
 image	/usr/lib/libobjc.A.dylib	/usr/lib/libobjc.A.dylib	no

@@ -845,6 +845,8 @@ The declared minimum is on the line beneath its command:
 \fBversion=\&... sdk=\&...\fR under \fBLC_VERSION_MIN_MACOSX\fR,
 \fBplatform=\&... minos=\&... sdk=\&...\fR under
 \fBLC_BUILD_VERSION\fR.
+A dylib\[aq]s install name is beneath its \fBLC_ID_DYLIB\fR:
+\fBid=\fR\fIPATH\fR.
 .RE
 .PP
 From \fBdrydock-macho-rewrite info hello\fR, on a two-slice x86_64 +
@@ -886,7 +888,18 @@ floor table, and a system path in neither is \fBunresolved\fR.
 Another absolute path is read at \fIDIR\fR/PATH with \fB--root\fR, or at
 PATH on the host without it.
 \fB--floor\fR names the floor table; without it, \fBloads\fR reads
-\fBshare/drydock/loads/reference/floor.tsv\fR beside the real binary.
+\fB../share/drydock/loads/reference/floor.tsv\fR from the directory
+holding the real binary (symlinks resolved), where the release installs it.
+That table is 10.9.5 13F1911\[aq]s x86_64 system dylibs, captured by
+\fBscripts/loads-floor.sh\fR.
+Its \fB#\fR lines record its provenance: the capture host\[aq]s
+\fBsw_vers\fR, the date, each system file read from a substitute
+(its path, the substitute\[aq]s SHA-256 and why), each image left out
+and why, and that every image in it passed \fBcodesign --verify\fR as
+Apple-signed.
+A load of an image left out is \fBunresolved\fR.
+A table captured with substitutes or omissions says it is interim; one
+captured on a clean host replaces it.
 .PP
 The columns are \fBdepth\fR, \fBloader\fR, \fBkind\fR,
 \fBinstall_name\fR, \fBpath\fR, \fBstatus\fR and \fBvia\fR.

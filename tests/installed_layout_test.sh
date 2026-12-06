@@ -34,8 +34,17 @@ diff -r "$here/../reference/objc" "$t/tree/share/drydock/objc/reference" >/dev/n
 # spec: drydock-resources finds its own at realpath(binary)/../../share/drydock/resources/reference.
 diff -r "$here/../reference/resources" "$t/tree/share/drydock/resources/reference" >/dev/null \
   || { echo "FAIL: the installed resources reference is not reference/resources/, byte for byte"; exit 1; }
+# spec: drydock-macho-rewrite loads finds its floor table at realpath(binary)/../../share/drydock/loads/reference/floor.tsv.
+diff -r "$here/../reference/loads" "$t/tree/share/drydock/loads/reference" >/dev/null \
+  || { echo "FAIL: the installed floor table is not reference/loads/, byte for byte"; exit 1; }
 mkdir "$t/farm"
 for f in "$t/tree/bin/"*; do ln -s "$f" "$t/farm/${f##*/}"; done
+
+# spec: reached through the farm, loads reads the installed floor table, unasked.
+"$t/farm/drydock-macho-rewrite" loads "$here/fixture.macho" >"$t/out" 2>"$t/err" \
+  || { cat "$t/out" "$t/err"; echo "FAIL: loads through the farm, with no --floor, does not find the installed floor table"; exit 1; }
+awk -F'\t' '$3 == "load" && $4 == "/usr/lib/libSystem.B.dylib" && $6 == "floor"' "$t/out" | grep -q . \
+  || { cat "$t/out"; echo "FAIL: loads through the farm did not read libSystem from the installed floor table"; exit 1; }
 
 # spec: reached through the farm, drydock-resources finds both reference sets beside its real binary, unasked.
 "$t/farm/drydock-resources" check "$here/resources/fixtures/nib/int64.nib" >"$t/out" 2>"$t/err" \

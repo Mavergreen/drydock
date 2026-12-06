@@ -1138,6 +1138,15 @@ echo "$info_out" | grep -q "ordinal=1 path=.*liba.dylib" && ok "info: shows liba
     || bad "info: ordinal" "not found in output: $info_out"
 echo "$info_out" | grep -q "header pad:" && ok "info: shows header pad line" \
     || bad "info: header pad" "not found in output"
+if echo "$info_out" | grep -q '^  id='; then
+    bad "info: id= on an executable" "an image with no LC_ID_DYLIB printed an id= line: $info_out"
+else
+    ok "info: no id= line without an LC_ID_DYLIB"
+fi
+dylib_info=$("$DRYDOCK_MACHO_REWRITE" info "$T/liba.dylib") || bad "info: dylib exit" "nonzero"
+echo "$dylib_info" | grep -A1 '^LC\[[0-9]*\] LC_ID_DYLIB ' | grep -qx '  id=@loader_path/liba.dylib' \
+    && ok "info: id= under LC_ID_DYLIB gives the install name" \
+    || bad "info: id=" "no '  id=@loader_path/liba.dylib' under LC_ID_DYLIB (the floor capture reads it): $dylib_info"
 
 # ============================================================================
 # imports

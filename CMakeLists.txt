@@ -436,6 +436,8 @@ install(TARGETS drydock-objc RUNTIME DESTINATION bin)
 install(TARGETS drydock-resources RUNTIME DESTINATION bin)
 install(DIRECTORY "reference/objc/" DESTINATION share/drydock/objc/reference)
 install(DIRECTORY "reference/resources/" DESTINATION share/drydock/resources/reference)
+# spec: drydock-macho-rewrite loads finds its floor table at realpath(binary)/../../share/drydock/loads/reference/floor.tsv.
+install(DIRECTORY "reference/loads/" DESTINATION share/drydock/loads/reference)
 
 option(DRYDOCK_BUILD_UPDATER "Build the Sparkle updater the .pkg ships (fetches Sparkle at configure time)" OFF)
 if(DRYDOCK_BUILD_UPDATER)
@@ -1217,6 +1219,9 @@ drydock_macos_test(weak_def_runs_test "runs a C++ fixture through libcxx22 on 10
 # `loads`: a load graph from clang22-built fixtures and a hand-written floor table; nothing is executed.
 drydock_add_test(NAME loads_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/loads_test.sh" "${DRYDOCK_BIN}")
+# The floor table: verify on any host; capture on 10.9.5 13F1911, reading system dylibs and running codesign, else 77.
+drydock_add_test(NAME loads_floor_test
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/loads_floor_test.sh" "${DRYDOCK_BIN}")
 set_tests_properties(weak_def_runs_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # `symbol rename` on objects built here, linked with ld64.lld and run;

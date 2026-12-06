@@ -150,8 +150,8 @@ loads "$T/e5.tsv" --floor "$FLOOR" "$R/bin/e5"
 [ "$loads_rc" -eq 0 ] && ok "system: exit 0" || bad "system: exit" "$loads_rc: $(cat "$T/e5.tsv.err")"
 expect "system: libc++ from the floor" "$T/e5.tsv" /usr/lib/libc++.1.dylib \
     1 "$R/bin/e5" load /usr/lib/libc++.1.dylib floor absolute
-expect "system: its re-exported libc++abi from the floor" "$T/e5.tsv" /usr/lib/libc++abi.dylib \
-    2 /usr/lib/libc++.1.dylib reexport /usr/lib/libc++abi.dylib floor absolute
+expect "system: libc++'s libc++abi load, from the floor" "$T/e5.tsv" /usr/lib/libc++abi.dylib \
+    2 /usr/lib/libc++.1.dylib load /usr/lib/libc++abi.dylib floor absolute
 expect "system: in neither root nor floor" "$T/e5.tsv" /usr/lib/libnothere.dylib \
     1 "$R/bin/e5" load - unresolved absolute
 cxx=$(awk -F'\t' 'NR > 1 && $4 == "/usr/lib/libc++.1.dylib" { print NR }' "$T/e5.tsv")

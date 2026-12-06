@@ -347,6 +347,10 @@ static int info_cb(const struct load_command *lc, void *ctx_) {
         const struct dylib_command *dc = (const struct dylib_command *)lc;
         printf("  ordinal=%d path=%s\n", ctx->ordinal, lc_str_at(lc, dc->dylib.name.offset));
     }
+    if (lc->cmd == LC_ID_DYLIB) {
+        const struct dylib_command *dc = (const struct dylib_command *)lc;
+        printf("  id=%s\n", lc_str_at(lc, dc->dylib.name.offset));
+    }
     if (lc->cmd == LC_RPATH) {
         const struct rpath_command *rc = (const struct rpath_command *)lc;
         printf("  rpath=%s\n", lc_str_at(lc, rc->path.offset));
