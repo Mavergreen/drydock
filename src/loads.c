@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <regex.h>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
@@ -759,4 +760,224 @@ int mld_resolve(const char *file, const char *root, const mld_floor *floor,
     free(g.nodes);
     free(rootdup);
     return g.rc;
+}
+
+/* ---- cxx-runtimes ---------------------------------------------------------- */
+
+#define CX "drydock-macho-rewrite cxx-runtimes"
+
+typedef struct { char *path; uint32_t filetype; int in_bundle; } cx_file;
+
+typedef struct {
+    cx_file *f; size_t n, cap;
+    char **reached; size_t nreached, capreached;
+    const char *entry, *kind;
+    void (*row)(const mld_cxx_row *, void *); void *ctx;
+    int abis, unresolved, oom;
+} cx;
+
+/* 1 with *filetype set when `path` is a Mach-O with an x86_64 slice, 0 when it
+ * is not a Mach-O or has no x86_64 slice, or an MLD_ error already reported. */
+static int cx_filetype(const char *path, uint32_t *filetype, int quiet) {
+    uint8_t *buf;
+    size_t size;
+    uint32_t magic = 0;
+    mi_image im;
+    if (read_whole(path, &buf, &size) != 0) {
+        fprintf(stderr, CX ": %s: cannot open or read\n", path);
+        return MLD_UNREADABLE;
+    }
+    if (size >= sizeof magic) memcpy(&magic, buf, sizeof magic);
+    if (magic != FAT_MAGIC && magic != FAT_CIGAM && magic != MH_MAGIC_64 && magic != MH_MAGIC &&
+        magic != MH_CIGAM && magic != MH_CIGAM_64) {
+        free(buf);
+        if (!quiet) fprintf(stderr, CX ": %s: not a Mach-O\n", path);
+        return quiet ? 0 : MLD_MALFORMED;
+    }
+    int sl = x86_64_slice(buf, size, &im);
+    if (sl == SL_FOUND) *filetype = im.hdr->filetype;
+    free(buf);
+    if (sl == SL_BAD) {
+        fprintf(stderr, CX ": %s: not a readable Mach-O\n", path);
+        return MLD_MALFORMED;
+    }
+    if (sl == SL_NONE) fprintf(stderr, CX ": %s: no x86_64 slice; not a root\n", path);
+    return sl == SL_FOUND;
+}
+
+static int ends_with(const char *s, size_t len, const char *suffix) {
+    size_t n = strlen(suffix);
+    return len >= n && !memcmp(s + len - n, suffix, n);
+}
+
+static int cx_walk(cx *x, char *dir, int in_bundle) {
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    int rc = 0;
+    if (!d) { fprintf(stderr, CX ": %s: cannot open or read\n", dir); return MLD_UNREADABLE; }
+    while (!rc && (e = readdir(d))) {
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        size_t dl = strlen(dir), nl = strlen(e->d_name);
+        char *p = malloc(dl + nl + 2);
+        if (!p) { fprintf(stderr, CX ": out of memory\n"); rc = MLD_UNREADABLE; break; }
+        memcpy(p, dir, dl); p[dl] = '/'; memcpy(p + dl + 1, e->d_name, nl + 1);
+        if (lstat(p, &st) != 0) {
+            fprintf(stderr, CX ": %s: cannot open or read\n", p);
+            rc = MLD_UNREADABLE;
+        } else if (S_ISDIR(st.st_mode)) {
+            int b = in_bundle || ends_with(e->d_name, nl, ".bundle") || ends_with(e->d_name, nl, ".plugin") ||
+                    ends_with(e->d_name, nl, ".appex");
+            rc = cx_walk(x, p, b);
+        } else if (S_ISREG(st.st_mode)) {
+            uint32_t ft = 0;
+            int r = cx_filetype(p, &ft, 1);
+            if (r < 0) rc = r;
+            else if (r == 1 && (ft == MH_EXECUTE || ft == MH_BUNDLE || ft == MH_DYLIB)) {
+                if (grow((void **)&x->f, &x->cap, x->n, sizeof *x->f)) {
+                    fprintf(stderr, CX ": out of memory\n");
+                    rc = MLD_UNREADABLE;
+                } else {
+                    x->f[x->n].path = p; x->f[x->n].filetype = ft; x->f[x->n].in_bundle = in_bundle;
+                    x->n++;
+                    p = NULL;
+                }
+            }
+        }
+        free(p);
+    }
+    closedir(d);
+    return rc;
+}
+
+static int cx_file_cmp(const void *a, const void *b) {
+    return strcmp(((const cx_file *)a)->path, ((const cx_file *)b)->path);
+}
+
+static const char *base_of(const char *s) {
+    const char *slash = strrchr(s, '/');
+    return slash ? slash + 1 : s;
+}
+
+static void cx_emit(cx *x, const mld_row *r, const char *role, const char *machinery) {
+    mld_cxx_row out;
+    out.entry = x->entry; out.root_kind = x->kind; out.role = role;
+    out.install_name = r->install_name; out.path = r->path; out.machinery = machinery;
+    out.loaded_by = r->loader;
+    x->row(&out, x->ctx);
+}
+
+static void cx_reach(cx *x, const char *path) {
+    char real[PATH_MAX];
+    if (!realpath(path, real)) return;
+    if (grow((void **)&x->reached, &x->capreached, x->nreached, sizeof *x->reached) ||
+        !(x->reached[x->nreached] = dup_s(real))) { x->oom = 1; return; }
+    x->nreached++;
+}
+
+static void cx_row(const mld_row *r, void *ctx) {
+    cx *x = ctx;
+    int weak = !strcmp(r->kind, "weak");
+    if (!strcmp(r->status, "no-slice")) {
+        fprintf(stderr, CX ": %s: %s load %s has no x86_64 slice%s\n", x->entry, r->kind, r->path,
+                weak ? "; dyld skips it" : "");
+        if (!weak) x->unresolved = 1;
+        return;
+    }
+    if (!strcmp(r->status, "missing") || !strcmp(r->status, "unresolved")) {
+        if (!weak && !is_system(r->install_name)) {
+            fprintf(stderr, CX ": %s: %s loads %s, which resolves nowhere\n", x->entry, r->loader, r->install_name);
+            x->unresolved = 1;
+        }
+        return;
+    }
+    const char *base = base_of(strcmp(r->install_name, "-") ? r->install_name : r->path);
+    int floor = !strcmp(r->status, "floor");
+    if (!floor && r->depth > 0) cx_reach(x, r->path);
+    if (!strncmp(base, "libc++.", 7)) cx_emit(x, r, "libc++", r->machinery ? "yes" : "no");
+    if (floor) {
+        if (!strncmp(base, "libc++abi", 9)) {
+            cx_emit(x, r, "libc++abi", r->machinery ? "yes" : "no");
+            if (r->machinery == 1) x->abis++;
+        }
+    } else if (r->machinery == 1) {
+        cx_emit(x, r, "libc++abi", "yes");
+        x->abis++;
+    } else if (!strncmp(base, "libc++abi", 9)) {
+        cx_emit(x, r, "libc++abi", "re-export-only");
+    }
+}
+
+static int cx_root(cx *x, const char *file, const char *kind, const char *root, const mld_floor *floor) {
+    x->entry = file; x->kind = kind; x->abis = 0;
+    int rc = mld_resolve(file, root, floor, cx_row, x);
+    if (rc) return rc;
+    if (x->oom) { fprintf(stderr, CX ": out of memory\n"); return MLD_UNREADABLE; }
+    if (x->abis > 1) {
+        fprintf(stderr, CX ": %s reaches %d C++ ABI runtimes with machinery; a process may have one\n",
+                file, x->abis);
+        return 1;
+    }
+    return 0;
+}
+
+static const char *cx_kind(uint32_t filetype, int in_bundle) {
+    if (filetype == MH_BUNDLE || (filetype == MH_EXECUTE && in_bundle)) return "bundle";
+    return filetype == MH_EXECUTE ? "executable" : "orphan-dylib";
+}
+
+int mld_cxx_runtimes(const char *target, const char *root, const mld_floor *floor,
+                     void (*row)(const mld_cxx_row *, void *), void *ctx) {
+    cx x;
+    struct stat st;
+    int rc = 0, two = 0;
+    memset(&x, 0, sizeof x);
+    x.row = row; x.ctx = ctx;
+    if (stat(target, &st) != 0) {
+        fprintf(stderr, CX ": %s: cannot open or read\n", target);
+        return MLD_UNREADABLE;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        uint32_t ft = 0;
+        int r = cx_filetype(target, &ft, 0);
+        if (r < 0) return r;
+        if (r == 0) return MLD_MALFORMED;
+        if (ft != MH_EXECUTE && ft != MH_BUNDLE && ft != MH_DYLIB) {
+            fprintf(stderr, CX ": %s: not an executable, bundle or dylib\n", target);
+            return MLD_MALFORMED;
+        }
+        rc = cx_root(&x, target, cx_kind(ft, 0), root, floor);
+        for (size_t i = 0; i < x.nreached; i++) free(x.reached[i]);
+        free(x.reached);
+        if (rc < 0) return rc;
+        return x.unresolved ? MLD_UNRESOLVED : rc;
+    }
+    size_t tl = strlen(target);
+    while (tl > 1 && target[tl - 1] == '/') tl--;
+    char *dir = dup_n(target, tl);
+    if (!dir) { fprintf(stderr, CX ": out of memory\n"); return MLD_UNREADABLE; }
+    rc = cx_walk(&x, dir, 0);
+    free(dir);
+    if (!rc && x.f) qsort(x.f, x.n, sizeof *x.f, cx_file_cmp);
+    for (int pass = 0; pass < 2 && rc >= 0; pass++) {
+        for (size_t i = 0; i < x.n && rc >= 0; i++) {
+            const cx_file *f = &x.f[i];
+            if ((f->filetype == MH_DYLIB) != (pass == 1)) continue;
+            if (pass == 1) {
+                char real[PATH_MAX];
+                int seen = 0;
+                if (!realpath(f->path, real)) continue;
+                for (size_t j = 0; j < x.nreached && !seen; j++) seen = !strcmp(x.reached[j], real);
+                if (seen) continue;
+            }
+            rc = cx_root(&x, f->path, cx_kind(f->filetype, f->in_bundle), root, floor);
+            if (rc == 1) { two = 1; rc = 0; }
+        }
+    }
+    for (size_t i = 0; i < x.n; i++) free(x.f[i].path);
+    free(x.f);
+    for (size_t i = 0; i < x.nreached; i++) free(x.reached[i]);
+    free(x.reached);
+    if (rc < 0) return rc;
+    return x.unresolved ? MLD_UNRESOLVED : two;
 }

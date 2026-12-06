@@ -436,7 +436,7 @@ echo "$caps" | grep -qxF "mutate bare script=stdin" \
     && ok "capabilities: the bare FILE OUT form is advertised, taking its script on stdin" \
     || bad "capabilities: mutate line" "the only mutating form is not advertised: $(echo "$caps" | grep '^mutate')"
 
-for v in verify info imports exports loads weak-defs; do
+for v in verify info imports exports loads weak-defs cxx-runtimes; do
     if echo "$caps" | grep -q "^verb $v"; then
         ok "capabilities: advertises $v"
     else
@@ -556,13 +556,14 @@ echo "$caps" | grep -qxF "dylib-kinds load weak reexport upward" \
 ! grep -q 'lazy' "$T/caps" || bad "capabilities kinds" "advertises lazy as a kind"
 ok "capabilities: retype kinds do not advertise lazy"
 
-# Directives are not advertised, so only `info`'s `--thin` and `loads`' and
-# `weak-defs`' `--root` and `--floor` may carry `flags=`. A wrapper cannot probe for
+# Directives are not advertised, so only `info`'s `--thin` and `loads`',
+# `weak-defs`' and `cxx-runtimes`' `--root` and `--floor` may carry `flags=`. A wrapper cannot probe for
 # allow-unmatched; its behaviour is asserted per statement below.
 stray_flags=$(echo "$caps" | grep 'flags=' | grep -vxF -e 'verb info flags=--thin' \
-    -e 'verb loads flags=--root,--floor' -e 'verb weak-defs flags=--root,--floor' || true)
+    -e 'verb loads flags=--root,--floor' -e 'verb weak-defs flags=--root,--floor' \
+    -e 'verb cxx-runtimes flags=--root,--floor' || true)
 [ -z "$stray_flags" ] \
-    && ok "capabilities: the only flags= fields advertised are info's, loads' and weak-defs'" \
+    && ok "capabilities: the only flags= fields advertised are info's, loads', weak-defs' and cxx-runtimes'" \
     || bad "capabilities: flags=" "an unexpected flags= field survived the verb collapse: $stray_flags"
 
 echo "$caps" | grep -qxF "verb loads flags=--root,--floor" \
@@ -571,6 +572,12 @@ echo "$caps" | grep -qxF "verb loads flags=--root,--floor" \
 echo "$caps" | grep -qxF "verb weak-defs flags=--root,--floor" \
     && ok "capabilities: weak-defs advertises --root and --floor" \
     || bad "capabilities: weak-defs flags" "no 'verb weak-defs flags=--root,--floor' line: $(echo "$caps" | grep '^verb weak-defs')"
+echo "$caps" | grep -qxF "verb cxx-runtimes flags=--root,--floor" \
+    && ok "capabilities: cxx-runtimes advertises --root and --floor" \
+    || bad "capabilities: cxx-runtimes flags" "no 'verb cxx-runtimes flags=--root,--floor' line: $(echo "$caps" | grep '^verb cxx-runtimes')"
+grep -q "cxx-runtimes \[--root DIR\] \[--floor FLOOR\] FILE|DIR" "$T/usage.err" \
+    && ok "usage: cxx-runtimes is listed with its flags and operand" \
+    || bad "usage: cxx-runtimes" "$(cat "$T/usage.err")"
 grep -q "weak-defs \[--root DIR\] \[--floor FLOOR\] FILE \[LIB...\]" "$T/usage.err" \
     && ok "usage: weak-defs is listed with its flags and operands" \
     || bad "usage: weak-defs" "$(cat "$T/usage.err")"

@@ -211,6 +211,170 @@ loads "$T/e7.tsv" --floor "$FLOOR" "$R/bin/e7"
 expect "no-slice" "$T/e7.tsv" "$R/lib/libarm.dylib" 1 "$R/bin/e7" load "$R/lib/libarm.dylib" no-slice absolute
 
 # ============================================================================
+# cxx-runtimes: at most one libc++abi with machinery per process root
+# ============================================================================
+# cxx OUT ARG... -- run `cxx-runtimes`, stdout to OUT; sets cxx_rc.
+cxx() {
+    cxx_out=$1; shift
+    cxx_rc=0
+    "$DMR" cxx-runtimes "$@" >"$cxx_out" 2>"$cxx_out.err" || cxx_rc=$?
+}
+# crow OUT ENTRY INSTALL_NAME -- root_kind, role, path, machinery and loaded_by of
+# each row for that root and image, one per line, by column name.
+crow() {
+    awk -F'\t' -v e="$2" -v n="$3" '
+        NR == 1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
+        $c["entry"] == e && $c["install_name"] == n {
+            print $c["root_kind"] "\t" $c["role"] "\t" $c["path"] "\t" $c["machinery"] "\t" $c["loaded_by"] }' "$1"
+}
+# cexpect NAME OUT ENTRY INSTALL_NAME ROOT_KIND ROLE PATH MACHINERY LOADED_BY
+cexpect() {
+    want=$(printf '%s\t%s\t%s\t%s\t%s' "$5" "$6" "$7" "$8" "$9")
+    got=$(crow "$2" "$3" "$4")
+    [ "$got" = "$want" ] && ok "$1" || bad "$1" "wanted [$want], got [$got]; all: $(cat "$2" "$2.err")"
+}
+X="$T/cxx"
+mkdir -p "$X/lib" "$X/bin" "$X/stubs"
+printf 'int abi(void) { return 1; }\n' >"$T/abi.c"
+"$CC" $FF -dynamiclib -install_name /usr/lib/libc++abi.dylib -o "$X/stubs/libc++abi.dylib" "$T/abi.c"
+printf 'int fnd(void) { return 1; }\n' >"$T/fnd.c"
+"$CC" $FF -dynamiclib -install_name /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation \
+    -o "$X/stubs/Foundation" "$T/fnd.c"
+printf 'int objc(void) { return 1; }\n' >"$T/objc.c"
+"$CC" $FF -dynamiclib -install_name /usr/lib/libobjc.A.dylib -o "$X/stubs/libobjc.A.dylib" "$T/objc.c"
+# The shim: a libc++abi with no machinery of its own, re-exporting the floor's
+# (ld64.lld drops a re-export nothing calls into).
+printf 'int abi(void); int shim(void) { return abi(); }\n' >"$T/shim.c"
+"$CC" $FF -dynamiclib -install_name @rpath/libc++abi.1.dylib -o "$X/lib/libc++abi.1.dylib" "$T/shim.c" \
+    -Wl,-reexport_library,"$X/stubs/libc++abi.dylib"
+printf 'int shim(void); int ourcxx(void) { return shim(); }\n' >"$T/ourcxx.c"
+"$CC" $FF -dynamiclib -install_name @rpath/libc++.1.dylib -o "$X/lib/libc++.1.dylib" "$T/ourcxx.c" \
+    "$X/lib/libc++abi.1.dylib"
+"$OTOOL" -l "$X/lib/libc++abi.1.dylib" | grep -A2 LC_REEXPORT_DYLIB | grep -q 'name /usr/lib/libc++abi.dylib ' \
+    && ok "cxx-runtimes: the shim re-exports /usr/lib/libc++abi.dylib (precondition)" \
+    || bad "cxx-runtimes: precondition" "the shim does not re-export it: $("$OTOOL" -L "$X/lib/libc++abi.1.dylib")"
+printf 'void *__cxa_throw(void) { return 0; }\n' >"$T/thrower.c"
+"$CC" $FF -dynamiclib -install_name @rpath/libthrower.dylib -o "$X/lib/libthrower.dylib" "$T/thrower.c"
+"$NM" -gU "$X/lib/libthrower.dylib" | grep -q ' ___cxa_throw$' \
+    && ok "cxx-runtimes: libthrower defines ___cxa_throw (precondition)" \
+    || bad "cxx-runtimes: precondition" "libthrower lacks ___cxa_throw: $("$NM" -gU "$X/lib/libthrower.dylib")"
+caller "$T/c1.c" ourcxx fnd
+"$CC" $FF -o "$X/bin/c1" "$T/c1.c" "$X/lib/libc++.1.dylib" "$X/stubs/Foundation" -Wl,-rpath,@loader_path/../lib
+cxx "$T/c1.tsv" --floor "$FLOOR" "$X/bin/c1"
+[ "$cxx_rc" -eq 0 ] && ok "cxx-runtimes: one libc++abi with machinery exits 0" \
+    || bad "cxx-runtimes: one abi" "exit $cxx_rc: $(cat "$T/c1.tsv" "$T/c1.tsv.err")"
+[ "$(head -1 "$T/c1.tsv")" = "$(printf 'entry\troot_kind\trole\tinstall_name\tpath\tmachinery\tloaded_by')" ] \
+    && ok "cxx-runtimes: header row" || bad "cxx-runtimes: header" "$(head -1 "$T/c1.tsv")"
+cexpect "cxx-runtimes: the product's libc++" "$T/c1.tsv" "$X/bin/c1" @rpath/libc++.1.dylib \
+    executable libc++ "$X/bin/../lib/libc++.1.dylib" no "$X/bin/c1"
+cexpect "cxx-runtimes: the floor's libc++, through Foundation and libobjc" "$T/c1.tsv" "$X/bin/c1" \
+    /usr/lib/libc++.1.dylib executable libc++ /usr/lib/libc++.1.dylib no /usr/lib/libobjc.A.dylib
+cexpect "cxx-runtimes: the shim is re-export-only" "$T/c1.tsv" "$X/bin/c1" @rpath/libc++abi.1.dylib \
+    executable libc++abi "$X/bin/../lib/libc++abi.1.dylib" re-export-only "$X/bin/../lib/libc++.1.dylib"
+cexpect "cxx-runtimes: the floor's libc++abi has machinery" "$T/c1.tsv" "$X/bin/c1" /usr/lib/libc++abi.dylib \
+    executable libc++abi /usr/lib/libc++abi.dylib yes "$X/bin/../lib/libc++abi.1.dylib"
+n=$(awk 'END { print NR - 1 }' "$T/c1.tsv")
+[ "$n" = 4 ] && ok "cxx-runtimes: four rows, none for libobjc, Foundation or libSystem" \
+    || bad "cxx-runtimes: row count" "$n rows: $(cat "$T/c1.tsv")"
+
+caller "$T/c2.c" ourcxx fnd __cxa_throw
+"$CC" $FF -o "$X/bin/c2" "$T/c2.c" "$X/lib/libc++.1.dylib" "$X/lib/libthrower.dylib" "$X/stubs/Foundation" \
+    -Wl,-rpath,@loader_path/../lib
+cxx "$T/c2.tsv" --floor "$FLOOR" "$X/bin/c2"
+[ "$cxx_rc" -eq 1 ] && ok "cxx-runtimes: a second dylib with machinery exits 1" \
+    || bad "cxx-runtimes: two abis" "exit $cxx_rc: $(cat "$T/c2.tsv" "$T/c2.tsv.err")"
+cexpect "cxx-runtimes: a dylib with machinery is a libc++abi, whatever its name" "$T/c2.tsv" "$X/bin/c2" \
+    @rpath/libthrower.dylib executable libc++abi "$X/bin/../lib/libthrower.dylib" yes "$X/bin/c2"
+grep -q "$X/bin/c2" "$T/c2.tsv.err" && ok "cxx-runtimes: exit 1 names the root on stderr" \
+    || bad "cxx-runtimes: exit 1 message" "$(cat "$T/c2.tsv.err")"
+
+# static-abi: the C++ ABI runtime linked into the program itself.
+printf 'int objc(void); void *__cxa_throw(void) { return 0; } int main(void) { return objc(); }\n' >"$T/c3.c"
+"$CC" $FF -o "$X/bin/c3" "$T/c3.c" "$X/stubs/libobjc.A.dylib"
+cxx "$T/c3.tsv" --floor "$FLOOR" "$X/bin/c3"
+[ "$cxx_rc" -eq 1 ] && ok "cxx-runtimes: static-abi, a program with its own machinery beside libobjc's, exits 1" \
+    || bad "cxx-runtimes: static-abi" "exit $cxx_rc: $(cat "$T/c3.tsv" "$T/c3.tsv.err")"
+cexpect "cxx-runtimes: static-abi, the program's own row" "$T/c3.tsv" "$X/bin/c3" - \
+    executable libc++abi "$X/bin/c3" yes -
+
+# A floor image is a libc++abi by its name only: libsystem_c's ___cxa_atexit is not a C++ runtime.
+{ cat "$FLOOR"
+  printf 'dep\t/usr/lib/libSystem.B.dylib\treexport\t/usr/lib/system/libsystem_c.dylib\n'
+  printf 'dep\t/usr/lib/libSystem.B.dylib\treexport\t/usr/lib/system/libunwind.dylib\n'
+  printf 'image\t/usr/lib/system/libsystem_c.dylib\t/usr/lib/system/libsystem_c.dylib\tyes\n'
+  printf 'image\t/usr/lib/system/libunwind.dylib\t/usr/lib/system/libunwind.dylib\tyes\n'; } >"$T/floor-libc.tsv"
+caller "$T/c4.c" fnd
+"$CC" $FF -o "$X/bin/c4" "$T/c4.c" "$X/stubs/Foundation"
+loads "$T/c4.loads" --floor "$T/floor-libc.tsv" "$X/bin/c4"
+expect "cxx-runtimes: the test floor's libsystem_c is reached (precondition)" "$T/c4.loads" \
+    /usr/lib/system/libsystem_c.dylib 2 /usr/lib/libSystem.B.dylib reexport /usr/lib/system/libsystem_c.dylib floor absolute
+cxx "$T/c4.tsv" --floor "$T/floor-libc.tsv" "$X/bin/c4"
+[ "$cxx_rc" -eq 0 ] && ok "cxx-runtimes: a C program loading Foundation exits 0 though libsystem_c has machinery" \
+    || bad "cxx-runtimes: floor machinery" "exit $cxx_rc: $(cat "$T/c4.tsv" "$T/c4.tsv.err")"
+[ -z "$(crow "$T/c4.tsv" "$X/bin/c4" /usr/lib/system/libsystem_c.dylib)" ] \
+    && ok "cxx-runtimes: libsystem_c has no row" || bad "cxx-runtimes: libsystem_c row" "$(cat "$T/c4.tsv")"
+
+# DIR: an app's executable, a .plugin bundle, and a dylib nothing loads.
+A="$T/prod/App.app/Contents"
+mkdir -p "$A/MacOS" "$A/Frameworks" "$A/PlugIns/P.plugin/Contents/MacOS"
+printf 'int libcxx(void); int used(void) { return libcxx(); }\n' >"$T/used.c"
+"$CC" $FF -dynamiclib -install_name @rpath/libused.dylib -o "$A/Frameworks/libused.dylib" "$T/used.c" \
+    "$T/stubs/libc++.1.dylib"
+printf 'int libcxx(void); int unused(void) { return libcxx(); }\n' >"$T/unused.c"
+"$CC" $FF -dynamiclib -install_name @rpath/libunused.dylib -o "$A/Frameworks/libunused.dylib" "$T/unused.c" \
+    "$T/stubs/libc++.1.dylib"
+caller "$T/app.c" used
+"$CC" $FF -o "$A/MacOS/App" "$T/app.c" "$A/Frameworks/libused.dylib" -Wl,-rpath,@executable_path/../Frameworks
+printf 'int libcxx(void); int plug(void) { return libcxx(); }\n' >"$T/plug.c"
+"$CC" $FF -bundle -o "$A/PlugIns/P.plugin/Contents/MacOS/P" "$T/plug.c" "$T/stubs/libc++.1.dylib"
+printf 'not a Mach-O\n' >"$A/Info.plist"
+ln -s ../MacOS/App "$A/Frameworks/AppLink"
+cxx "$T/dir.tsv" --floor "$FLOOR" "$T/prod"
+[ "$cxx_rc" -eq 0 ] && ok "cxx-runtimes DIR: exit 0" || bad "cxx-runtimes DIR: exit" "$cxx_rc: $(cat "$T/dir.tsv" "$T/dir.tsv.err")"
+cexpect "cxx-runtimes DIR: the app's executable" "$T/dir.tsv" "$A/MacOS/App" /usr/lib/libc++.1.dylib \
+    executable libc++ /usr/lib/libc++.1.dylib no "$A/MacOS/../Frameworks/libused.dylib"
+cexpect "cxx-runtimes DIR: the .plugin bundle" "$T/dir.tsv" "$A/PlugIns/P.plugin/Contents/MacOS/P" \
+    /usr/lib/libc++.1.dylib bundle libc++ /usr/lib/libc++.1.dylib no "$A/PlugIns/P.plugin/Contents/MacOS/P"
+cexpect "cxx-runtimes DIR: a dylib nothing loads" "$T/dir.tsv" "$A/Frameworks/libunused.dylib" \
+    /usr/lib/libc++.1.dylib orphan-dylib libc++ /usr/lib/libc++.1.dylib no "$A/Frameworks/libunused.dylib"
+[ -z "$(crow "$T/dir.tsv" "$A/Frameworks/libused.dylib" /usr/lib/libc++.1.dylib)" ] \
+    && ok "cxx-runtimes DIR: a dylib the executable loads is not an orphan-dylib" \
+    || bad "cxx-runtimes DIR: libused" "$(cat "$T/dir.tsv")"
+[ -z "$(awk -F'\t' -v l="$A/Frameworks/AppLink" '$1 == l' "$T/dir.tsv")" ] \
+    && ok "cxx-runtimes DIR: a symlink is not followed" || bad "cxx-runtimes DIR: symlink" "$(cat "$T/dir.tsv")"
+P="$A/PlugIns/P.plugin/Contents/MacOS/P"
+cxx "$T/plug.tsv" --floor "$FLOOR" "$P"
+cexpect "cxx-runtimes: a FILE that is a bundle is a bundle root" "$T/plug.tsv" "$P" /usr/lib/libc++.1.dylib \
+    bundle libc++ /usr/lib/libc++.1.dylib no "$P"
+
+# Loads that do not resolve.
+lib "$R/lib/libgone2.dylib" @rpath/libgone2.dylib
+caller "$T/c5.c" gone2
+"$CC" $FF -o "$X/bin/c5" "$T/c5.c" "$R/lib/libgone2.dylib" -Wl,-rpath,@loader_path/../lib
+rm "$R/lib/libgone2.dylib"
+cxx "$T/c5.tsv" --floor "$FLOOR" "$X/bin/c5"
+[ "$cxx_rc" -eq 3 ] && ok "cxx-runtimes: a non-system @rpath load that resolves nowhere exits 3" \
+    || bad "cxx-runtimes: unresolved" "exit $cxx_rc: $(cat "$T/c5.tsv" "$T/c5.tsv.err")"
+grep -q '@rpath/libgone2.dylib' "$T/c5.tsv.err" && ok "cxx-runtimes: the unresolved load is named" \
+    || bad "cxx-runtimes: unresolved message" "$(cat "$T/c5.tsv.err")"
+cxx "$T/c6.tsv" --floor "$FLOOR" "$R/bin/e3"
+[ "$cxx_rc" -eq 0 ] && ok "cxx-runtimes: a weak load that resolves nowhere exits 0" \
+    || bad "cxx-runtimes: weak missing" "exit $cxx_rc: $(cat "$T/c6.tsv" "$T/c6.tsv.err")"
+cxx "$T/c7.tsv" --floor "$FLOOR" "$R/bin/e7"
+[ "$cxx_rc" -eq 3 ] && ok "cxx-runtimes: a non-weak load with no x86_64 slice exits 3" \
+    || bad "cxx-runtimes: no-slice" "exit $cxx_rc: $(cat "$T/c7.tsv" "$T/c7.tsv.err")"
+lib "$X/stubs/libarm.dylib" "$R/lib/libarm.dylib"
+"$CC" $FF -o "$X/bin/c8" "$T/e7.c" -Wl,-weak_library,"$X/stubs/libarm.dylib"
+cxx "$T/c8.tsv" --floor "$FLOOR" "$X/bin/c8"
+[ "$cxx_rc" -eq 0 ] && grep -q "$R/lib/libarm.dylib" "$T/c8.tsv.err" \
+    && ok "cxx-runtimes: a weak load with no x86_64 slice is reported and exits 0" \
+    || bad "cxx-runtimes: weak no-slice" "exit $cxx_rc: $(cat "$T/c8.tsv" "$T/c8.tsv.err")"
+cxx "$T/cnone.tsv"
+[ "$cxx_rc" -eq 2 ] && ok "cxx-runtimes with no FILE exits 2" || bad "cxx-runtimes: no FILE" "exit $cxx_rc"
+cxx "$T/ctrunc.tsv" --floor "$FLOOR" "$T/nonexistent"
+[ "$cxx_rc" -eq 3 ] && ok "cxx-runtimes: an unreadable FILE exits 3" || bad "cxx-runtimes: unreadable" "exit $cxx_rc"
+
+# ============================================================================
 # refusals and usage
 # ============================================================================
 head -c 100 "$R/bin/e1" >"$T/trunc"

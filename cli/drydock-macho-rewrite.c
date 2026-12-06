@@ -12,6 +12,7 @@
  *   drydock-macho-rewrite exports FILE
  *   drydock-macho-rewrite loads [--root DIR] [--floor FLOOR] FILE
  *   drydock-macho-rewrite weak-defs [--root DIR] [--floor FLOOR] FILE [LIB...]
+ *   drydock-macho-rewrite cxx-runtimes [--root DIR] [--floor FLOOR] FILE|DIR
  *
  * `drydock-macho-rewrite --capabilities` is the machine-readable truth about what this
  * build accepts, so a wrapper and this binary never have to move in lockstep
@@ -229,6 +230,7 @@ static int print_capabilities(void) {
     printf("verb exports\n");
     printf("verb loads flags=--root,--floor\n");
     printf("verb weak-defs flags=--root,--floor\n");
+    printf("verb cxx-runtimes flags=--root,--floor\n");
     {
         /* NOT a hand-maintained copy of ordinals.c's MO_KINDS. MO_KIND_CANDIDATES
          * (ordinals.h) is every LC_* mach-o/loader.h defines for a
@@ -286,8 +288,13 @@ static void usage(const char *prog) {
         "                                                    announced -- FILE's strong\n"
         "                                                    definitions its libraries define\n"
         "                                                    weakly, then the weak-def announce\n"
-        "                                                    statement for those not announced\n",
-        prog, prog, prog, prog, prog, prog, prog, prog, prog);
+        "                                                    statement for those not announced\n"
+        "       %s cxx-runtimes [--root DIR] [--floor FLOOR] FILE|DIR\n"
+        "                                                    TSV: entry, root_kind, role,\n"
+        "                                                    install_name, path, machinery,\n"
+        "                                                    loaded_by -- exit 1 when a process\n"
+        "                                                    reaches two C++ ABI runtimes\n",
+        prog, prog, prog, prog, prog, prog, prog, prog, prog, prog);
 }
 
 /* ---- verify: a thin shell over mg_plausible -----------------------------
@@ -752,6 +759,30 @@ static int cmd_loads(const char *path, const char *root, const char *floor_path)
     return rc == MLD_OK ? 0 : EX_LOADS_BAD;
 }
 
+/* ---- cxx-runtimes: one C++ ABI runtime per process -------------------------
+ *
+ * drydock-macho-rewrite(1) "C++ runtimes". */
+static void cxx_row(const mld_cxx_row *r, void *ctx) {
+    (void)ctx;
+    printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r->entry, r->root_kind, r->role, r->install_name,
+           r->path, r->machinery, r->loaded_by);
+}
+
+static int cmd_cxx_runtimes(const char *target, const char *root, const char *floor_path) {
+    char where[PATH_MAX];
+    mld_floor *floor;
+    if (!floor_path && !(floor_path = mld_default_floor(where, sizeof where))) {
+        fprintf(stderr, "drydock-macho-rewrite cxx-runtimes: no floor table beside this binary "
+                        "(share/drydock/loads/reference/floor.tsv); name one with --floor\n");
+        return EX_LOADS_BAD;
+    }
+    if (mld_floor_open(floor_path, &floor) != MLD_OK) return EX_LOADS_BAD;
+    printf("entry\troot_kind\trole\tinstall_name\tpath\tmachinery\tloaded_by\n");
+    int rc = mld_cxx_runtimes(target, root, floor, cxx_row, NULL);
+    mld_floor_free(floor);
+    return rc == 0 ? 0 : rc == 1 ? 1 : EX_LOADS_BAD;
+}
+
 /* ---- weak-defs: what FILE has not announced -------------------------------
  *
  * drydock-macho-rewrite(1) "Reporting unannounced definitions". Every LIB named,
@@ -1010,6 +1041,20 @@ int main(int argc, char **argv) {
             return EX_FAIL;
         }
         return cmd_weak_defs(argv[ai], root, floor_path, argv + ai + 1, argc - ai - 1);
+    }
+    if (strcmp(verb, "cxx-runtimes") == 0) {
+        const char *root = NULL, *floor_path = NULL;
+        int ai = 2;
+        while (ai + 1 < argc && (!strcmp(argv[ai], "--root") || !strcmp(argv[ai], "--floor"))) {
+            if (!strcmp(argv[ai], "--root")) root = argv[ai + 1];
+            else floor_path = argv[ai + 1];
+            ai += 2;
+        }
+        if (argc != ai + 1 || argv[ai][0] == '-') {
+            fprintf(stderr, "usage: %s cxx-runtimes [--root DIR] [--floor FLOOR] FILE|DIR\n", argv[0]);
+            return EX_FAIL;
+        }
+        return cmd_cxx_runtimes(argv[ai], root, floor_path);
     }
     /* The bare form: `drydock-macho-rewrite FILE OUT`, statements on stdin, and the
      * only way to change anything.

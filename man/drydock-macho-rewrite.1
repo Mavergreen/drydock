@@ -23,6 +23,13 @@ drydock-macho-rewrite \- rewrite and inspect Mach-O executables, objects and arc
 .I FILE
 .RI [ LIB ...]
 .br
+.B drydock-macho-rewrite cxx-runtimes
+.RB [ --root
+.IR DIR ]
+.RB [ --floor
+.IR FLOOR ]
+.IR FILE | DIR
+.br
 .B drydock-macho-rewrite
 .B --capabilities
 .SH DESCRIPTION
@@ -858,7 +865,7 @@ An unnamed \fBN_FUN\fR holds a size, which a raise does not move; one
 whose \fBn_strx\fR happens to name a non-empty string is taken for named,
 and its value is moved.
 .SS Queries
-Five verbs read a file and change nothing:
+These verbs read a file and change nothing:
 .IP
 .nf
 drydock-macho-rewrite verify FILE          is the file structurally plausible?
@@ -866,6 +873,7 @@ drydock-macho-rewrite info [--thin] FILE   load commands, ordinals, sections, he
 drydock-macho-rewrite imports FILE         TSV, one row per bind
 drydock-macho-rewrite exports FILE         TSV, one row per export
 drydock-macho-rewrite loads FILE           TSV, one row per dylib load
+drydock-macho-rewrite cxx-runtimes FILE    TSV, the C++ runtimes each process reaches
 \fR
 .fi
 .PP
@@ -1018,6 +1026,54 @@ FILE, the loader\[aq]s first; an \fBLC_RPATH\fR may itself use
 \fBloads\fR exits 0 when it prints the graph, 3 when FILE, a dylib it
 loads, or the floor table is unreadable or malformed, and 2 for a usage
 error.
+.SS C++ runtimes
+\fBdrydock-macho-rewrite cxx-runtimes\fR [\fB--root\fR \fIDIR\fR]
+[\fB--floor\fR \fIFLOOR\fR] \fIFILE\fR|\fIDIR\fR checks that each process
+a product can start reaches at most one C++ ABI runtime, a libc++abi that
+defines C++ runtime machinery.
+Two would each run their own exception handling and type information.
+It resolves each root as \fBloads\fR does, with the same \fB--root\fR
+and \fB--floor\fR.
+.PP
+FILE is one root: an executable, a bundle or a dylib.
+In DIR, walked without following symlinks, every executable and every
+bundle (\fBMH_BUNDLE\fR, or an executable inside a \fB.bundle\fR,
+\fB.plugin\fR or \fB.appex\fR) is a root, and then every dylib that no
+executable or bundle in DIR reaches.
+A file with no x86_64 slice is named on standard error and is not a root.
+.PP
+The columns are \fBentry\fR (the root), \fBroot_kind\fR
+(\fBexecutable\fR, \fBbundle\fR or \fBorphan-dylib\fR), \fBrole\fR,
+\fBinstall_name\fR, \fBpath\fR, \fBmachinery\fR and \fBloaded_by\fR,
+as in \fBloads\fR; the root\[aq]s own row has \fBloaded_by\fR \fB-\fR.
+Each root has a row for every image it reaches, itself included, whose
+role is \fBlibc++\fR or \fBlibc++abi\fR:
+.IP \[bu] 2
+\fBlibc++\fR: its install name\[aq]s last component starts with
+\fBlibc++.\fR; \fBmachinery\fR is \fByes\fR or \fBno\fR.
+.IP \[bu] 2
+\fBlibc++abi\fR, for an image read from a file: its install name\[aq]s last
+component starts with \fBlibc++abi\fR, or it defines a symbol matching
+shipyard\[aq]s \fBcxxabi-machinery.txt\fR.
+\fBmachinery\fR is \fByes\fR, or \fBre-export-only\fR for a
+\fBlibc++abi\fR that defines none.
+.IP \[bu] 2
+\fBlibc++abi\fR, for a floor image: only by its name, with the floor
+table\[aq]s \fByes\fR or \fBno\fR.
+The pattern also matches the C library\[aq]s \fB___cxa_atexit\fR and
+libunwind\[aq]s \fB__Unwind_\fR symbols, which are no second runtime.
+.PP
+Two \fBlibc++\fR rows in one process are reported and not failed.
+.PP
+\fBcxx-runtimes\fR exits 0 when every root reaches at most one
+\fBlibc++abi\fR with machinery \fByes\fR, and 1 when some root reaches
+more, naming it on standard error.
+It exits 3 when FILE, a file in DIR, a dylib a root loads, or the floor
+table is unreadable or malformed, when a load that is not weak has no
+x86_64 slice, and when a load that is not weak and not a system path
+resolves nowhere; 2 is a usage error.
+A weak load with no x86_64 slice is named on standard error, and a weak
+load that resolves nowhere is passed over, as dyld does.
 .SS Limitations
 .IP \[bu] 2
 32-bit input is currently refused.

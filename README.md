@@ -53,6 +53,14 @@ drydock-macho-rewrite weak-defs MyApp
 2. Add the `weak-def announce` line it prints to `fixes`, and write the fixed copy as above.
    If a universal binary's slices differ, it prints an `arch` block for each; run each block as its own script.
 
+### Check a product has one C++ runtime
+
+Shipyard's conformance check runs `drydock-macho-rewrite cxx-runtimes` on each product it builds. It fails (exit 1) when one process would load two C++ ABI runtimes: say, a bundled libc++abi beside the system's, or one linked statically into the program. Run it yourself on an app or a directory:
+
+```sh
+drydock-macho-rewrite cxx-runtimes MyApp.app
+```
+
 ### Backport nibs
 
 Modern Xcode saves nibs in a format 10.9 can't read.
