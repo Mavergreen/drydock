@@ -7,6 +7,7 @@
  *   mkbindstream alias IN OUT
  *   mkbindstream dump FILE bind|weak|lazy
  *   mkbindstream clearflag IN OUT HEX
+ *   mkbindstream indr IN OUT SYMBOL
  *
  * `set` writes the stream the tokens spell at the end of IN (8-aligned),
  * points LC_DYLD_INFO's offset and size at exactly it -- no padding after, so
@@ -24,13 +25,16 @@
  *   do           DO_BIND
  *   done         DONE
  *
- * `info` prints `bind OFF SIZE`, `weak ...`, `lazy ...` and `linkedit FILESIZE`,
- * one per line. `noexports` zeroes LC_DYLD_INFO's export offset and size, so
- * the image has no export trie left to read. `nlist` prints the library
+ * `info` prints `bind OFF SIZE`, `weak ...`, `lazy ...`, `linkedit FILESIZE`
+ * and `flags HEX` (the mach header's), one per line. `noexports` zeroes
+ * LC_DYLD_INFO's export offset and size, so the image has no export trie left
+ * to read. `nlist` prints the library
  * ordinal the symbol table's undefined SYMBOL records. `alias` points the
  * weak-bind table at the bind stream's own bytes, which no linker does and a
  * hostile file can. `dump` prints a stream's bytes as lowercase hex on one
- * line. `clearflag` clears the mach header flag bits HEX. Self-contained on
+ * line. `clearflag` clears the mach header flag bits HEX. `indr` makes the
+ * symbol table's defined external SYMBOL an N_INDR, a re-export, which
+ * ld64.lld cannot be asked for. Self-contained on
  * purpose: a fixture builder that shared the code under test could not catch
  * its mistakes. */
 #include <stdio.h>
@@ -88,9 +92,33 @@ int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "info") == 0) {
         uint8_t *b = slurp(argv[2], &n);
         find(b, &di, &le);
-        printf("bind %u %u\nweak %u %u\nlazy %u %u\nlinkedit %llu\n",
+        printf("bind %u %u\nweak %u %u\nlazy %u %u\nlinkedit %llu\nflags 0x%x\n",
                di->bind_off, di->bind_size, di->weak_bind_off, di->weak_bind_size,
-               di->lazy_bind_off, di->lazy_bind_size, (unsigned long long)le->filesize);
+               di->lazy_bind_off, di->lazy_bind_size, (unsigned long long)le->filesize,
+               ((struct mach_header_64 *)b)->flags);
+        return 0;
+    }
+    if (argc == 5 && strcmp(argv[1], "indr") == 0) {
+        uint8_t *b = slurp(argv[2], &n);
+        struct mach_header_64 *h = (struct mach_header_64 *)b;
+        uint8_t *p = b + sizeof *h;
+        int found = 0;
+        for (uint32_t i = 0; i < h->ncmds; i++, p += ((struct load_command *)p)->cmdsize) {
+            struct symtab_command *st = (struct symtab_command *)p;
+            if (st->cmd != LC_SYMTAB) continue;
+            struct nlist_64 *nl = (struct nlist_64 *)(b + st->symoff);
+            for (uint32_t k = 0; k < st->nsyms; k++) {
+                if ((nl[k].n_type & N_TYPE) != N_SECT || !(nl[k].n_type & N_EXT)) continue;
+                if (strcmp((char *)b + st->stroff + nl[k].n_un.n_strx, argv[4]) != 0) continue;
+                nl[k].n_type = N_INDR | N_EXT;
+                nl[k].n_sect = NO_SECT;
+                nl[k].n_value = nl[k].n_un.n_strx;
+                found = 1;
+            }
+        }
+        if (!found) { fprintf(stderr, "no defined external %s\n", argv[4]); return 1; }
+        FILE *f = fopen(argv[3], "wb");
+        if (!f || fwrite(b, 1, n, f) != n || fclose(f) != 0) { perror(argv[3]); return 2; }
         return 0;
     }
     if (argc == 4 && strcmp(argv[1], "nlist") == 0) {
@@ -151,7 +179,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc < 5 || strcmp(argv[1], "set") != 0) {
-        fprintf(stderr, "usage: mkbindstream set IN OUT bind|weak|lazy TOKEN... | info FILE | noexports IN OUT | nlist FILE SYMBOL | alias IN OUT | dump FILE bind|weak|lazy | clearflag IN OUT HEX\n");
+        fprintf(stderr, "usage: mkbindstream set IN OUT bind|weak|lazy TOKEN... | info FILE | noexports IN OUT | nlist FILE SYMBOL | alias IN OUT | dump FILE bind|weak|lazy | clearflag IN OUT HEX | indr IN OUT SYMBOL\n");
         return 2;
     }
     uint8_t *b = slurp(argv[2], &n);

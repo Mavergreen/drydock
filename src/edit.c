@@ -35,6 +35,7 @@
 #include "swift_retag.h"
 #include "declassify.h"
 #include "redirect.h"
+#include "weakdef.h"
 #include "uuid.h"
 #include "objc_abs.h"
 #include "objc_meth.h"
@@ -89,9 +90,13 @@ static void me_commas(char out[32], size_t n) {
 
 static void me_log_stmt(FILE *log, const ms_stmt *st) {
     me_say(log, "  %s %s", ms_kind_name(st->kind), ms_op_name(st->op));
-    if (st->a) me_say(log, " %s", st->a);
-    if (st->b) me_say(log, " %s", st->b);
-    if (st->c) me_say(log, " %s", st->c);
+    if (st->argv && st->argc > 3) {
+        for (int i = 0; i < st->argc; i++) me_say(log, " %s", st->argv[i]);
+    } else {
+        if (st->a) me_say(log, " %s", st->a);
+        if (st->b) me_say(log, " %s", st->b);
+        if (st->c) me_say(log, " %s", st->c);
+    }
     me_say(log, "\n");
 }
 
@@ -221,6 +226,15 @@ static void me_log_redirect(FILE *log, const mrd_report *r, const char *symbol) 
                        "name no library, so %s not redirected\n", symbol,
                me_count(c1, r->weak), r->weak == 1 ? "" : "s",
                r->weak == 1 ? "it was" : "they were");
+}
+
+static void me_log_announce(FILE *log, const mwd_report *r) {
+    char c1[32];
+    me_say(log, "      announced %d strong definition%s (%d already announced)\n",
+           r->added, r->added == 1 ? "" : "s", r->already);
+    if (r->linkedit_after > r->linkedit_before)
+        me_say(log, "      __LINKEDIT extended by %s bytes\n",
+               me_count(c1, (long)(r->linkedit_after - r->linkedit_before)));
 }
 
 static void me_log_declared(FILE *log, const mv_decl_report *r, const char *version) {
@@ -536,6 +550,15 @@ static int me_apply(uint8_t **pbuf, size_t *psize, const char *path,
         me_say(stderr, "drydock-macho-rewrite: import redirect %s %s %s matched nothing\n",
                st->a, st->b, st->c);
         if (!s->allow_unmatched) { v->missed = 1; return MR_REFUSED; }
+        return 0;
+    }
+
+    case MS_WEAK_DEF: {
+        mwd_report r;
+        if (st->op != MS_ANNOUNCE) goto unknown;
+        int rc = mwd_announce(pbuf, psize, st->argv, st->argc, &r);
+        if (rc != 0) return rc;
+        me_log_announce(log, &r);
         return 0;
     }
 

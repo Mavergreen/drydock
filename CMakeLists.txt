@@ -74,7 +74,7 @@ set(CMAKE_C_STANDARD_REQUIRED OFF)
 # the `drydock-macho-rewrite` CLI executable's target. It is deliberately NOT linked
 # into every tool: only what actually includes a header from src/ links it, so
 # a tool that gains a dependency does so visibly, in this file.
-add_library(drydockcore STATIC src/uleb.c src/image.c src/ordinals.c src/fat.c src/trie.c src/lc_kinds.c src/atomic_write.c src/linkedit.c src/grow.c src/rewrite.c src/version_min.c src/segname.c src/swift_retag.c src/declassify.c src/script.c src/edit.c src/arch_names.c src/relations.c src/imports.c src/redirect.c src/exports.c src/objc_meth.c src/hdrref.c src/x86len.c src/rebase.c src/objc_abs.c src/linkedit_order.c src/linkedit_pack.c src/symrename.c src/vnodeop.c src/archive.c src/uuid.c src/binddata.c)
+add_library(drydockcore STATIC src/uleb.c src/image.c src/ordinals.c src/fat.c src/trie.c src/lc_kinds.c src/atomic_write.c src/linkedit.c src/grow.c src/rewrite.c src/version_min.c src/segname.c src/swift_retag.c src/declassify.c src/script.c src/edit.c src/arch_names.c src/relations.c src/imports.c src/redirect.c src/exports.c src/objc_meth.c src/hdrref.c src/x86len.c src/rebase.c src/objc_abs.c src/linkedit_order.c src/linkedit_pack.c src/symrename.c src/vnodeop.c src/archive.c src/uuid.c src/binddata.c src/weakdef.c)
 # The version `uuid set stamped` writes into bytes 2 and 3 of the UUID (src/uuid.h).
 target_compile_definitions(drydockcore PRIVATE
   DRYDOCK_VERSION_MAJOR=${PROJECT_VERSION_MAJOR} DRYDOCK_VERSION_MINOR=${PROJECT_VERSION_MINOR})
@@ -1204,6 +1204,11 @@ set_tests_properties(insert_dylib_test PROPERTIES TIMEOUT 120)
 # streams tests/mkbindstream.c writes by hand into them.
 drydock_macos_test(import_redirect_test "Mach-O fixtures built with clang22 and ld64.lld, otool and codesign_allocate"
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_redirect_test.sh" "${DRYDOCK_BIN}")
+
+# `weak-def announce`, against fixtures linked here and weak-bind streams
+# tests/mkbindstream.c writes by hand into them.
+drydock_macos_test(weak_def_test "Mach-O fixtures built with clang22 and ld64.lld, mkbindstream"
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/weak_def_test.sh" "${DRYDOCK_BIN}")
 
 # `symbol rename` on objects built here, linked with ld64.lld and run;
 # the object gate's refusals.

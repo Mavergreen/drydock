@@ -7,6 +7,7 @@
 #include <mach-o/loader.h>
 
 #include "binddata.h"
+#include "weakdef.h"
 #include "image.h"
 #include "rewrite.h"
 #include "linkedit_fixture.h"
@@ -351,6 +352,79 @@ static void test_refuses_unknown_opcode(void) {
     mbd_free(&l);
 }
 
+static const char *const new_delete[2] = { "__Znwm", "__ZdlPv" };
+
+static void merged_bytes(const char *what, const uint8_t *s, uint32_t size,
+                         const uint8_t *want, uint32_t want_len, int want_added) {
+    mbd_list l = {0};
+    uint8_t *out = NULL;
+    uint32_t len = 0;
+    int added = -1;
+    CHECK(mbd_decode(s, size, MBD_WEAK, &l) == 0, "%s: decode failed", what);
+    CHECK(mwd_merge(&l, new_delete, 2, &added) == 0, "%s: merge failed", what);
+    CHECK(added == want_added, "%s: added %d, wanted %d", what, added, want_added);
+    CHECK(mbd_encode(&l, MBD_WEAK, &out, &len) == 0, "%s: encode failed", what);
+    if (out) check_bytes(what, out, len, want, want_len);
+    free(out);
+    mbd_free(&l);
+}
+
+static void test_merge_into_empty(void) {
+    uint8_t want[24] = {0};
+    memcpy(want, announcements, sizeof announcements);
+    merged_bytes("merge_into_empty", (const uint8_t *)"", 0, want, sizeof want, 2);
+}
+
+#define COUT '_','_','Z','N','S','t','3','_','_','1','4','c','o','u','t','E'
+
+static void test_merge_with_binds(void) {
+    const uint8_t s[] = { 0x51, 0x40, COUT, 0, 0x72, 0x10, 0x90, 0x00 };
+    const uint8_t want[40] = { 0x40, COUT, 0, 0x51, 0x72, 0x10, 0x90,
+                               0x48, '_','_','Z','d','l','P','v',0,
+                               0x48, '_','_','Z','n','w','m',0, 0x00 };
+    merged_bytes("merge_with_binds", s, sizeof s, want, sizeof want, 2);
+}
+
+/* A name with a real weak bind and no announcement: the announcement goes
+ * before the bind, which re-emits its own SET_SYMBOL with no flags. */
+static void test_merge_same_name(void) {
+    const uint8_t s[] = { 0x51, 0x40, '_','_','Z','n','w','m',0, 0x72, 0x10, 0x90, 0x00 };
+    const uint8_t want[32] = { 0x48, '_','_','Z','d','l','P','v',0,
+                               0x48, '_','_','Z','n','w','m',0,
+                               0x40, '_','_','Z','n','w','m',0, 0x51, 0x72, 0x10, 0x90, 0x00 };
+    merged_bytes("merge-same-name", s, sizeof s, want, sizeof want, 2);
+}
+
+static void test_merge_idempotent(void) {
+    const uint8_t s[] = { 0x51, 0x40, '_','_','Z','n','w','m',0, 0x72, 0x10, 0x90,
+                          0x40, '_','_','Z','n','w','m',0, 0x72, 0x18, 0x90, 0x00 };
+    mbd_list l = {0}, once = {0};
+    int added = -1;
+    size_t d = 0;
+    CHECK(mbd_decode(s, sizeof s, MBD_WEAK, &l) == 0, "idempotent: decode failed");
+    CHECK(mwd_merge(&l, new_delete, 2, &added) == 0 && added == 2, "idempotent: first merge added %d", added);
+    CHECK(mbd_insert(&once, 0, &l.v[0]) == 0, "idempotent: copy");
+    for (size_t i = 1; i < l.n; i++) mbd_insert(&once, i, &l.v[i]);
+    CHECK(mwd_merge(&l, new_delete, 2, &added) == 0, "idempotent: second merge failed");
+    CHECK(added == 0, "idempotent: second merge added %d, wanted 0", added);
+    CHECK(mbd_same(&l, &once, &d) == 1, "idempotent: second merge changed entry %zu", d);
+    mbd_free(&l);
+    mbd_free(&once);
+}
+
+static void test_merge_refuses_unsorted(void) {
+    const uint8_t s[] = { 0x51, 0x40, '_','b',0, 0x72, 0x10, 0x90,
+                          0x40, '_','a',0, 0x72, 0x18, 0x90, 0x00 };
+    mbd_list l = {0};
+    int added = -1;
+    CHECK(mbd_decode(s, sizeof s, MBD_WEAK, &l) == 0, "unsorted: decode failed");
+    size_t n = l.n;
+    CHECK(mwd_merge(&l, new_delete, 2, &added) == MR_REFUSED,
+          "unsorted: a stream dyld would not merge as a sorted list must refuse");
+    CHECK(l.n == n, "unsorted: a refused merge inserted entries");
+    mbd_free(&l);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         fprintf(stderr, "usage: binddata_test FIXTURE\n");
@@ -371,6 +445,11 @@ int main(int argc, char **argv) {
     test_place_appends();
     test_place_appends_when_none();
     test_place_refuses_linkedit_not_last();
+    test_merge_into_empty();
+    test_merge_with_binds();
+    test_merge_same_name();
+    test_merge_idempotent();
+    test_merge_refuses_unsorted();
     test_roundtrip_fixture(argv[1]);
     if (fails) {
         printf("%d failure(s)\n", fails);

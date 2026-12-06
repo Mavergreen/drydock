@@ -69,6 +69,7 @@ rpath         delete    PATH
 rpath         append    PATH
 rpath         insert    PATH
 import        redirect  SYMBOL FROM-LIB TO-LIB
+weak-def      announce  SYMBOL...   see \[dq]Announcing strong definitions\[dq]
 objc-methods  set       absolute    see \[dq]Other statements\[dq]
 target        10.9                  the one statement whose meaning depends on
                                     the binary; see \[dq]The \[ga]target\[ga] statement\[dq]
@@ -182,6 +183,37 @@ never been established;
 binds by flat namespace, so that no import names a library; or
 .IP \[bu] 2
 has no \fBLC_DYLD_INFO\fR, and so binds through relocation entries.
+.SS Announcing strong definitions
+\fBweak-def announce SYMBOL...\fR tells 10.9\[aq]s dyld that the image
+defines each SYMBOL strongly.
+That dyld lets a library\[aq]s weak definition, such as libc++\[aq]s
+\fBoperator new\fR and \fBoperator delete\fR, give way to a program\[aq]s
+own only when the program announces it; a program with its own allocator
+that does not crashes with \[dq]pointer being freed was not allocated\[dq].
+.PP
+Each announcement goes into the weak-bind stream, among its other entries in
+strcmp order of name, and the image gets \fBMH_WEAK_DEFINES\fR.
+No load command is added, so the header pad is untouched.
+An image with no weak-bind stream gets one; a stream that must grow moves to
+the end of \fB__LINKEDIT\fR, which grows to cover it.
+A SYMBOL already announced is left as it is, and the report counts both.
+.PP
+Name the whole colliding set: every strong definition of the image that a
+library it loads also defines weakly.
+Announcing only some of them still crashes.
+\fBweak-defs\fR reports that set as the statement to write.
+.PP
+It refuses, naming the symbols:
+.IP \[bu] 2
+an image with chained fixups: write \fBfixups set classic\fR first;
+.IP \[bu] 2
+an image that is not an executable, a dylib or a bundle;
+.IP \[bu] 2
+an image with no \fBLC_DYLD_INFO\fR, or a weak-bind stream it cannot decode
+or that is not in name order;
+.IP \[bu] 2
+a SYMBOL the image does not export, exports as a weak definition, or exports
+as a re-export, a stub with a resolver or an absolute symbol.
 .SS Re-signing
 Every edit invalidates a code signature, and known port flows re-sign ad
 hoc afterwards (\fBcodesign --force --sign -\fR).
