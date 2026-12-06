@@ -1012,19 +1012,24 @@ classref_lib() {
   fail "bound-plugin: the class reference's bind reads '$(classref_lib "$T/root/bin/bound-plugin")'"
 [ "$(classref_lib "$T/root/bin/bound-flat")" = '(flat lookup)' ] ||
   fail "bound-flat: the class reference's bind reads '$(classref_lib "$T/root/bin/bound-flat")'"
-"$HOST_CC" -O2 -o "$T/mkbindstream" "$ROOT/tests/mkbindstream.c" || fail 'bound-weaklookup: could not build mkbindstream'
-cr_idx=$("$OTOOL" -l "$T/root/bin/bound-flat" | awk '/^ *cmd LC_SEGMENT/ {i++} /sectname __objc_classrefs/ {print i - 1; exit}')
-cr_va=$("$OTOOL" -l "$T/root/bin/bound-flat" | awk '/sectname __objc_classrefs/ {f = 1} f && $1 == "addr" {print $2; exit}')
-cr_base=$("$OTOOL" -l "$T/root/bin/bound-flat" | awk '/^ *cmd LC_SEGMENT/ {i++} i == '"$((cr_idx + 1))"' && $1 == "vmaddr" {print $2; exit}')
-cr_off=$(printf '%x' $((cr_va - cr_base)))
-"$T/mkbindstream" set "$T/root/bin/bound-flat" "$T/root/bin/bound-weaklookup" bind special:-3 sym:'_OBJC_CLASS_$_NSString' type:1 "seg:$cr_idx:$cr_off" do done &&
-  chmod 755 "$T/root/bin/bound-weaklookup" || fail 'bound-weaklookup: could not rebind the class reference'
-[ "$(special "$T/root/bin/bound-weaklookup" '_OBJC_CLASS_$_NSString')" = unknown ] ||
-  fail "bound-weaklookup: the weak-lookup ordinal prints '$(special "$T/root/bin/bound-weaklookup" '_OBJC_CLASS_$_NSString')', not unknown"
-[ "$(classref_lib "$T/root/bin/bound-weaklookup")" = '(no library)' ] ||
-  fail "bound-weaklookup: the class reference's bind reads '$(classref_lib "$T/root/bin/bound-weaklookup")', not (no library)"
-analyze "$T/root/bin/bound-weaklookup" inventory; exit_is 0 'bound: a weak-lookup class reference'
-want _flat string unresolved
+# platform: mkbindstream needs <mach-o/loader.h>, so the weak-lookup fixture is built on a Mac; Linux skips only it.
+if [ "$(uname -s)" = Darwin ]; then
+  "$HOST_CC" -O2 -o "$T/mkbindstream" "$ROOT/tests/mkbindstream.c" || fail 'bound-weaklookup: could not build mkbindstream'
+  cr_idx=$("$OTOOL" -l "$T/root/bin/bound-flat" | awk '/^ *cmd LC_SEGMENT/ {i++} /sectname __objc_classrefs/ {print i - 1; exit}')
+  cr_va=$("$OTOOL" -l "$T/root/bin/bound-flat" | awk '/sectname __objc_classrefs/ {f = 1} f && $1 == "addr" {print $2; exit}')
+  cr_base=$("$OTOOL" -l "$T/root/bin/bound-flat" | awk '/^ *cmd LC_SEGMENT/ {i++} i == '"$((cr_idx + 1))"' && $1 == "vmaddr" {print $2; exit}')
+  cr_off=$(printf '%x' $((cr_va - cr_base)))
+  "$T/mkbindstream" set "$T/root/bin/bound-flat" "$T/root/bin/bound-weaklookup" bind special:-3 sym:'_OBJC_CLASS_$_NSString' type:1 "seg:$cr_idx:$cr_off" do done &&
+    chmod 755 "$T/root/bin/bound-weaklookup" || fail 'bound-weaklookup: could not rebind the class reference'
+  [ "$(special "$T/root/bin/bound-weaklookup" '_OBJC_CLASS_$_NSString')" = unknown ] ||
+    fail "bound-weaklookup: the weak-lookup ordinal prints '$(special "$T/root/bin/bound-weaklookup" '_OBJC_CLASS_$_NSString')', not unknown"
+  [ "$(classref_lib "$T/root/bin/bound-weaklookup")" = '(no library)' ] ||
+    fail "bound-weaklookup: the class reference's bind reads '$(classref_lib "$T/root/bin/bound-weaklookup")', not (no library)"
+  analyze "$T/root/bin/bound-weaklookup" inventory; exit_is 0 'bound: a weak-lookup class reference'
+  want _flat string unresolved
+else
+  echo "SKIP bound-weaklookup: mkbindstream builds only on a Mac"
+fi
 analyze "$T/root/bin/bound-plugin" inventory; exit_is 0 'bound: a bundle binding its host'"'"'s class'
 want _hosted new unresolved "the floor's NSPlaceholderString is Foundation's, which that reference does not reach"
 analyze "$T/root/bin/bound-flat" inventory; exit_is 0 'bound: a flat-namespace reference'

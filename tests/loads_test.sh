@@ -470,7 +470,7 @@ loads "$T/none.tsv"
 # drift: the machinery ERE is shipyard's, verbatim
 # ============================================================================
 mach="${SHIPYARD_SCRIPTS:-/usr/local/mavergreen/shipyard/share/cmake/MavericksShipyard/scripts}/cxxabi-machinery.txt"
-ours=$(git -C "$ROOT" grep --untracked -h '^#define MLD_MACHINERY_ERE ' -- src/loads.c | sed 's/^[^"]*"//; s/"[^"]*$//')
+ours=$(sed -n '/^#define MLD_MACHINERY_ERE /{s/^[^"]*"//; s/"[^"]*$//; p;}' "$ROOT/src/loads.c")
 if [ ! -f "$mach" ]; then
     echo "SKIP drift: no $mach"
 elif [ -n "$ours" ] && [ "$ours" = "$(cat "$mach")" ]; then
