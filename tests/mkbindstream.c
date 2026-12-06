@@ -5,6 +5,8 @@
  *   mkbindstream noexports IN OUT
  *   mkbindstream nlist FILE SYMBOL
  *   mkbindstream alias IN OUT
+ *   mkbindstream dump FILE bind|weak|lazy
+ *   mkbindstream clearflag IN OUT HEX
  *
  * `set` writes the stream the tokens spell at the end of IN (8-aligned),
  * points LC_DYLD_INFO's offset and size at exactly it -- no padding after, so
@@ -15,6 +17,8 @@
  *   flat         SET_DYLIB_SPECIAL_IMM, flat lookup
  *   special:N    SET_DYLIB_SPECIAL_IMM with ordinal N, -8..0 (0 self, -1 main, -2 flat, -3 weak lookup)
  *   sym:NAME     SET_SYMBOL_TRAILING_FLAGS_IMM, no flags
+ *   wsym:NAME    SET_SYMBOL_TRAILING_FLAGS_IMM, WEAK_IMPORT
+ *   ann:NAME     SET_SYMBOL_TRAILING_FLAGS_IMM, NON_WEAK_DEFINITION (0x48), no DO_BIND
  *   type:N       SET_TYPE_IMM
  *   seg:S:OFF    SET_SEGMENT_AND_OFFSET_ULEB
  *   do           DO_BIND
@@ -25,8 +29,10 @@
  * the image has no export trie left to read. `nlist` prints the library
  * ordinal the symbol table's undefined SYMBOL records. `alias` points the
  * weak-bind table at the bind stream's own bytes, which no linker does and a
- * hostile file can. Self-contained on purpose: a fixture builder that shared the
- * code under test could not catch its mistakes. */
+ * hostile file can. `dump` prints a stream's bytes as lowercase hex on one
+ * line. `clearflag` clears the mach header flag bits HEX. Self-contained on
+ * purpose: a fixture builder that shared the code under test could not catch
+ * its mistakes. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -105,6 +111,31 @@ int main(int argc, char **argv) {
         fprintf(stderr, "no undefined %s\n", argv[3]);
         return 1;
     }
+    if (argc == 4 && strcmp(argv[1], "dump") == 0) {
+        uint8_t *b = slurp(argv[2], &n);
+        uint32_t off, size;
+        find(b, &di, &le);
+        if (strcmp(argv[3], "bind") == 0)      { off = di->bind_off;      size = di->bind_size; }
+        else if (strcmp(argv[3], "weak") == 0) { off = di->weak_bind_off; size = di->weak_bind_size; }
+        else if (strcmp(argv[3], "lazy") == 0) { off = di->lazy_bind_off; size = di->lazy_bind_size; }
+        else { fprintf(stderr, "unknown stream '%s'\n", argv[3]); return 2; }
+        if ((uint64_t)off + size > n) { fprintf(stderr, "stream past the end of the file\n"); return 2; }
+        for (uint32_t i = 0; i < size; i++) printf("%02x", b[off + i]);
+        printf("\n");
+        return 0;
+    }
+    if (argc == 5 && strcmp(argv[1], "clearflag") == 0) {
+        uint8_t *b = slurp(argv[2], &n);
+        unsigned long bits = strtoul(argv[4], NULL, 16);
+        if (n < sizeof(struct mach_header_64) || ((struct mach_header_64 *)b)->magic != MH_MAGIC_64) {
+            fprintf(stderr, "not a thin 64-bit Mach-O\n");
+            return 2;
+        }
+        ((struct mach_header_64 *)b)->flags &= ~(uint32_t)bits;
+        FILE *f = fopen(argv[3], "wb");
+        if (!f || fwrite(b, 1, n, f) != n || fclose(f) != 0) { perror(argv[3]); return 2; }
+        return 0;
+    }
     if (argc == 4 && (strcmp(argv[1], "noexports") == 0 || strcmp(argv[1], "alias") == 0)) {
         uint8_t *b = slurp(argv[2], &n);
         find(b, &di, &le);
@@ -120,7 +151,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc < 5 || strcmp(argv[1], "set") != 0) {
-        fprintf(stderr, "usage: mkbindstream set IN OUT bind|weak|lazy TOKEN... | info FILE | noexports IN OUT | nlist FILE SYMBOL | alias IN OUT\n");
+        fprintf(stderr, "usage: mkbindstream set IN OUT bind|weak|lazy TOKEN... | info FILE | noexports IN OUT | nlist FILE SYMBOL | alias IN OUT | dump FILE bind|weak|lazy | clearflag IN OUT HEX\n");
         return 2;
     }
     uint8_t *b = slurp(argv[2], &n);
@@ -136,10 +167,14 @@ int main(int argc, char **argv) {
         if (strncmp(t, "ord:", 4) == 0 && sscanf(t + 4, "%u", &a) == 1) {
             if (a <= 15) b[o++] = (uint8_t)(BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | a);
             else { b[o++] = BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB; o += uleb(b + o, a); }
-        } else if (strncmp(t, "sym:", 4) == 0) {
-            b[o++] = BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM;
-            size_t l = strlen(t + 4) + 1;
-            memcpy(b + o, t + 4, l);
+        } else if (strncmp(t, "sym:", 4) == 0 || strncmp(t, "wsym:", 5) == 0 ||
+                   strncmp(t, "ann:", 4) == 0) {
+            const char *name = strchr(t, ':') + 1;
+            uint8_t flags = t[0] == 'w' ? BIND_SYMBOL_FLAGS_WEAK_IMPORT
+                          : t[0] == 'a' ? BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION : 0;
+            b[o++] = (uint8_t)(BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM | flags);
+            size_t l = strlen(name) + 1;
+            memcpy(b + o, name, l);
             o += l;
         } else if (strncmp(t, "type:", 5) == 0 && sscanf(t + 5, "%u", &a) == 1) {
             b[o++] = (uint8_t)(BIND_OPCODE_SET_TYPE_IMM | a);

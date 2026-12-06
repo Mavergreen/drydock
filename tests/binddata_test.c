@@ -9,6 +9,7 @@
 #include "binddata.h"
 #include "image.h"
 #include "rewrite.h"
+#include "linkedit_fixture.h"
 
 static int fails;
 
@@ -211,6 +212,138 @@ static void test_roundtrip_fixture(const char *path) {
     mi_close(&im);
 }
 
+/* A 16-byte stream, 9 live bytes (ord 1, _y, pointer, seg 1 +8, DO_BIND) and its DONE. */
+static const uint8_t placed16[16] = { 0x11, 0x40, '_','y',0, 0x51, 0x71, 0x08, 0x90, 0x00 };
+
+static uint8_t *place_image(const char *layout, unsigned opts, size_t *size) {
+    uint8_t *b = malloc(LKF_CAP);
+    if (!b) return NULL;
+    *size = lkf_build(b, layout, opts);
+    CHECK(*size != 0, "layout '%s' did not build", layout);
+    return b;
+}
+
+static void test_place_in_place(void) {
+    size_t size = 0;
+    uint8_t *b = place_image("rebase bind:24 weak lazy export fstarts dic drs symtab indirect strtab @16 sig",
+                             0, &size);
+    if (!b || !size) { free(b); return; }
+    const uint32_t off = lkf_di(b)->bind_off;
+    const size_t was = size;
+    memset(b + off, 0xAA, 24);
+    mbd_placed rep;
+    memset(&rep, 0xFF, sizeof rep);
+    CHECK(mbd_place("test", &b, &size, MBD_BIND, placed16, sizeof placed16, 9, &rep) == 0,
+          "in place: refused");
+    CHECK(size == was, "in place: image size %zu, wanted %zu", size, was);
+    CHECK(lkf_di(b)->bind_off == off && lkf_di(b)->bind_size == 24,
+          "in place: bind at %u+%u, wanted %u+24", lkf_di(b)->bind_off, lkf_di(b)->bind_size, off);
+    CHECK(memcmp(b + off, placed16, sizeof placed16) == 0, "in place: stream bytes differ");
+    for (int i = 16; i < 24; i++)
+        CHECK(b[off + i] == 0, "in place: byte %d past the stream is 0x%02x, wanted 0", i, b[off + i]);
+    CHECK(rep.off_before == off && rep.off_after == off && rep.size_before == 24 &&
+          rep.size_after == 24 && rep.linkedit_before == rep.linkedit_after,
+          "in place: report %u+%u -> %u+%u", rep.off_before, rep.size_before, rep.off_after,
+          rep.size_after);
+    free(b);
+}
+
+/* Too long for the slot, but its live bytes and a DONE fit: redirect's live + 1 rule. */
+static void test_place_trims_to_live(void) {
+    size_t size = 0;
+    uint8_t *b = place_image(LKF_CANON, 0, &size);
+    if (!b || !size) { free(b); return; }
+    const uint32_t off = lkf_di(b)->bind_off;
+    uint8_t s[24];
+    memset(s, 0, sizeof s);
+    memcpy(s, placed16, 9);
+    s[9] = 0x00;
+    memset(s + 10, 0x77, sizeof s - 10);   /* bytes past live that must not be written */
+    CHECK(mbd_place("test", &b, &size, MBD_BIND, s, sizeof s, 9, NULL) == 0, "trim: refused");
+    CHECK(lkf_di(b)->bind_off == off && lkf_di(b)->bind_size == 16, "trim: the stream moved");
+    CHECK(memcmp(b + off, placed16, 16) == 0, "trim: wanted the live bytes, a DONE, then zeros");
+    free(b);
+}
+
+static void test_place_appends(void) {
+    size_t size = 0;
+    uint8_t *b = place_image("rebase bind weak lazy export fstarts dic drs symtab indirect strtab +3",
+                             LKF_NOSIG, &size);
+    if (!b || !size) { free(b); return; }
+    struct dyld_info_command *di = lkf_di(b);
+    struct segment_command_64 *le = (struct segment_command_64 *)lkf_lc(b, LKF_LC_LINKEDIT);
+    const uint32_t old_off = di->bind_off;
+    const uint64_t fs = le->filesize;
+    const size_t was = size, new_off = (was + 7) & ~(size_t)7;
+    CHECK(was % 8 != 0, "fixture size %zu is already 8-aligned, so rounding goes untested", was);
+    uint8_t s[40];
+    memset(s, 0x5A, sizeof s);
+    s[32] = 0x00;
+    mbd_placed rep;
+    memset(&rep, 0xFF, sizeof rep);
+    CHECK(mbd_place("test", &b, &size, MBD_BIND, s, sizeof s, 32, &rep) == 0, "append: refused");
+    di = lkf_di(b);
+    le = (struct segment_command_64 *)lkf_lc(b, LKF_LC_LINKEDIT);
+    CHECK(di->bind_off == new_off, "append: bind at %u, wanted %zu", di->bind_off, new_off);
+    CHECK(di->bind_size == 40, "append: bind size %u, wanted 33 padded to 40", di->bind_size);
+    CHECK(size == new_off + 40, "append: image size %zu, wanted %zu", size, new_off + 40);
+    CHECK(le->filesize == fs + (new_off - was) + 40,
+          "append: __LINKEDIT filesize %llu, wanted %llu", (unsigned long long)le->filesize,
+          (unsigned long long)(fs + (new_off - was) + 40));
+    CHECK(le->vmsize >= ((le->filesize + 0xFFF) & ~0xFFFull), "append: vmsize below filesize");
+    CHECK(memcmp(b + new_off, s, 32) == 0 && b[new_off + 32] == 0x00, "append: stream bytes differ");
+    for (size_t i = 33; i < 40; i++)
+        CHECK(b[new_off + i] == 0, "append: padding byte %zu is 0x%02x", i, b[new_off + i]);
+    for (size_t i = was; i < new_off; i++)
+        CHECK(b[i] == 0, "append: alignment byte %zu is 0x%02x", i, b[i]);
+    for (uint32_t i = 0; i < 16; i++)
+        CHECK(b[old_off + i] == 0, "append: old slot byte %u not zeroed", i);
+    CHECK(rep.off_before == old_off && rep.off_after == new_off && rep.size_before == 16 &&
+          rep.size_after == 40 && rep.linkedit_before == fs && rep.linkedit_after == le->filesize,
+          "append: report %u+%u -> %u+%u, linkedit %llu -> %llu", rep.off_before, rep.size_before,
+          rep.off_after, rep.size_after, (unsigned long long)rep.linkedit_before,
+          (unsigned long long)rep.linkedit_after);
+    free(b);
+}
+
+static void test_place_appends_when_none(void) {
+    size_t size = 0;
+    uint8_t *b = place_image("rebase bind weak lazy export fstarts dic drs symtab indirect strtab",
+                             LKF_NOSIG, &size);
+    if (!b || !size) { free(b); return; }
+    lkf_di(b)->bind_size = 0;
+    const size_t was = size;
+    CHECK(mbd_place("test", &b, &size, MBD_BIND, placed16, sizeof placed16, 9, NULL) == 0,
+          "none yet: refused");
+    CHECK(lkf_di(b)->bind_off == ((was + 7) & ~(size_t)7) && lkf_di(b)->bind_size == 16,
+          "none yet: a stream of size 0 must be appended, got %u+%u", lkf_di(b)->bind_off,
+          lkf_di(b)->bind_size);
+    free(b);
+}
+
+static void test_place_refuses_linkedit_not_last(void) {
+    size_t size = 0;
+    uint8_t *b = place_image(LKF_CANON, 0, &size);
+    if (!b || !size) { free(b); return; }
+    size += 8;   /* a trailing byte range __LINKEDIT does not cover */
+    uint8_t *copy = malloc(size);
+    if (!copy) { free(b); return; }
+    memcpy(copy, b, size);
+    uint8_t *keep = b;
+    uint8_t s[40] = { 0x11, 0x40, '_','y',0, 0x51, 0x71, 0x08, 0x90, 0x00 };
+    const size_t was = size;
+    CHECK(mbd_place("test", &b, &size, MBD_BIND, s, sizeof s, sizeof s, NULL) == MR_REFUSED,
+          "growth with __LINKEDIT not last must refuse");
+    CHECK(b == keep && size == was && memcmp(b, copy, size) == 0,
+          "a refused place must leave the image untouched");
+    CHECK(mbd_place("test", &b, &size, MBD_LAZY, s, sizeof s, 9, NULL) == MR_REFUSED,
+          "the lazy stream is never placed: stub helpers address each program by offset");
+    CHECK(b == keep && size == was && memcmp(b, copy, size) == 0,
+          "a refused lazy place must leave the image untouched");
+    free(copy);
+    free(b);
+}
+
 static void test_refuses_unknown_opcode(void) {
     const uint8_t s[] = { 0xE0, 0x00 };
     mbd_list l = {0};
@@ -233,6 +366,11 @@ int main(int argc, char **argv) {
     test_lazy_program_offsets();
     test_same_and_insert();
     test_refuses_unknown_opcode();
+    test_place_in_place();
+    test_place_trims_to_live();
+    test_place_appends();
+    test_place_appends_when_none();
+    test_place_refuses_linkedit_not_last();
     test_roundtrip_fixture(argv[1]);
     if (fails) {
         printf("%d failure(s)\n", fails);

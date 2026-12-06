@@ -33,4 +33,17 @@ int  mbd_same(const mbd_list *a, const mbd_list *b, size_t *first_diff);
 int  mbd_insert(mbd_list *l, size_t at, const mbd_entry *e);  /* 0 or MR_FAIL */
 void mbd_free(mbd_list *l);
 
+typedef struct { uint32_t off_before, off_after, size_before, size_after;
+                 uint64_t linkedit_before, linkedit_after; } mbd_placed;
+/* Writes stream `s` (`len` bytes, the first `live` of them before its DONE
+ * and padding) as the image's MBD_BIND or MBD_WEAK stream: in place, zeroing
+ * the rest, when `len` fits the old slot; else `live` bytes and a DONE when
+ * those fit; else appended at the image's 8-aligned end, padded to 8, with
+ * __LINKEDIT grown over it. A stream of size 0 is always appended. *pbuf is
+ * malloc'd and may be reallocated. Refusals print to stderr prefixed by
+ * `what` and leave the image as it was. `rep` may be NULL. 0, MR_REFUSED or
+ * MR_FAIL. */
+int  mbd_place(const char *what, uint8_t **pbuf, size_t *psize, int which, const uint8_t *s,
+               uint32_t len, uint32_t live, mbd_placed *rep);
+
 #endif /* DRYDOCK_BINDDATA_H */

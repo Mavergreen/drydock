@@ -6,6 +6,7 @@
 #include <mach-o/nlist.h>
 
 #include "redirect.h"
+#include "binddata.h"
 #include "image.h"
 #include "ordinals.h"
 #include "rewrite.h"
@@ -329,8 +330,7 @@ int mrd_redirect(uint8_t **pbuf, size_t *psize, const char *symbol,
     rep->linkedit_before = rep->linkedit_after = s.linkedit ? s.linkedit->filesize : 0;
 
     mrd_buf nbind;
-    size_t live = 0, place_len = 0;
-    int grow = 0;
+    size_t live = 0, nsize = size;
     memset(&nbind, 0, sizeof nbind);
     if (rep->bind) {
         if ((rc = mrd_rewrite_bind(buf + di->bind_off, di->bind_size, &bind, &sel,
@@ -338,50 +338,32 @@ int mrd_redirect(uint8_t **pbuf, size_t *psize, const char *symbol,
             mrd_free3(&bind, &lazy, &weak);
             return rc;
         }
-        if (nbind.n <= di->bind_size) {
-            place_len = nbind.n;
-        } else if (live + 1 <= di->bind_size) {
-            place_len = live + 1;
-            nbind.p[live] = BIND_OPCODE_DONE;
-        } else {
-            grow = 1;
-            place_len = live + 1;
-            nbind.p[live] = BIND_OPCODE_DONE;
-        }
-    }
-
-    size_t nsize = size, new_off = 0, padded = 0;
-    if (grow) {
-        if (!s.linkedit || s.linkedit->fileoff + s.linkedit->filesize != size) {
-            fprintf(stderr, WHAT ": the bind stream must grow, and it can only grow at "
-                            "the end of __LINKEDIT, which does not end the image; "
-                            "refusing\n");
-            free(nbind.p); mrd_free3(&bind, &lazy, &weak);
-            return MR_REFUSED;
-        }
-        new_off = (size + 7) & ~(size_t)7;
-        padded = (place_len + 7) & ~(size_t)7;
-        nsize = new_off + padded;
-        if (nsize > UINT32_MAX) {
+        if (nbind.n > UINT32_MAX) {
             fprintf(stderr, WHAT ": the image would pass 4GB; refusing\n");
             free(nbind.p); mrd_free3(&bind, &lazy, &weak);
             return MR_REFUSED;
         }
     }
 
-    uint8_t *nb = malloc(nsize);
+    uint8_t *nb = malloc(size);
     if (!nb) {
         fprintf(stderr, WHAT ": out of memory\n");
         free(nbind.p); mrd_free3(&bind, &lazy, &weak);
         return MR_FAIL;
     }
     memcpy(nb, buf, size);
-    memset(nb + size, 0, nsize - size);
+    if (rep->bind &&
+        (rc = mbd_place(WHAT, &nb, &nsize, MBD_BIND, nbind.p, (uint32_t)nbind.n,
+                        (uint32_t)live, NULL)) != 0) {
+        free(nb); free(nbind.p); mrd_free3(&bind, &lazy, &weak);
+        return rc;
+    }
+    free(nbind.p);
     mi_image nim;
     mrd_slice ns;
     if (mi_wrap(nb, nsize, &nim) != 0) {
         fprintf(stderr, WHAT ": internal error: the copy is not a Mach-O\n");
-        free(nb); free(nbind.p); mrd_free3(&bind, &lazy, &weak);
+        free(nb); mrd_free3(&bind, &lazy, &weak);
         return MR_FAIL;
     }
     memset(&ns, 0, sizeof ns);
@@ -393,22 +375,6 @@ int mrd_redirect(uint8_t **pbuf, size_t *psize, const char *symbol,
         if (mrd_moved(&sel, b))
             mrd_encode_width(nb + (b->ord_at - buf), rep->to, b->ord_len);
     }
-    if (rep->bind) {
-        if (grow) {
-            memset(nb + di->bind_off, 0, di->bind_size);
-            memcpy(nb + new_off, nbind.p, place_len);
-            ndi->bind_off = (uint32_t)new_off;
-            ndi->bind_size = (uint32_t)padded;
-            uint64_t fs = nsize - ns.linkedit->fileoff;
-            uint64_t vs = (fs + 0xFFF) & ~(uint64_t)0xFFF;
-            ns.linkedit->filesize = fs;
-            if (vs > ns.linkedit->vmsize) ns.linkedit->vmsize = vs;
-        } else {
-            memset(nb + di->bind_off, 0, di->bind_size);
-            memcpy(nb + di->bind_off, nbind.p, place_len);
-        }
-    }
-    free(nbind.p);
     if (s.st) {
         struct nlist_64 *syms = (struct nlist_64 *)(nb + s.st->symoff);
         for (uint32_t q = 0; q < s.st->nsyms; q++) {

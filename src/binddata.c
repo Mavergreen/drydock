@@ -1,10 +1,12 @@
 /* binddata.c -- see binddata.h. */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <mach-o/loader.h>
 
 #include "binddata.h"
+#include "image.h"
 #include "ordinals.h"
 #include "rewrite.h"
 
@@ -236,4 +238,104 @@ int mbd_same(const mbd_list *a, const mbd_list *b, size_t *first_diff) {
         return 0;
     }
     return 1;
+}
+
+struct mbd_where { struct dyld_info_command *di; struct segment_command_64 *le; };
+
+static int mbd_where_lc(const struct load_command *lc, void *ctx) {
+    struct mbd_where *w = ctx;
+    if (lc->cmd == LC_DYLD_INFO || lc->cmd == LC_DYLD_INFO_ONLY) {
+        w->di = (struct dyld_info_command *)lc;
+    } else if (lc->cmd == LC_SEGMENT_64) {
+        struct segment_command_64 *sc = (struct segment_command_64 *)lc;
+        if (strncmp(sc->segname, "__LINKEDIT", 16) == 0) w->le = sc;
+    }
+    return 0;
+}
+
+static int mbd_find(uint8_t *buf, size_t size, int which, struct mbd_where *w,
+                    uint32_t **off, uint32_t **sz) {
+    mi_image im;
+    memset(w, 0, sizeof *w);
+    if (mi_wrap(buf, size, &im) != 0) return -1;
+    mi_each_lc(&im, mbd_where_lc, w);
+    if (!w->di) return -1;
+    *off = which == MBD_BIND ? &w->di->bind_off : &w->di->weak_bind_off;
+    *sz  = which == MBD_BIND ? &w->di->bind_size : &w->di->weak_bind_size;
+    return 0;
+}
+
+int mbd_place(const char *what, uint8_t **pbuf, size_t *psize, int which, const uint8_t *s,
+              uint32_t len, uint32_t live, mbd_placed *rep) {
+    const char *name = which == MBD_BIND ? "bind" : "weak-bind";
+    uint8_t *buf = *pbuf;
+    size_t size = *psize;
+    struct mbd_where w;
+    uint32_t *offp, *szp;
+    if ((which != MBD_BIND && which != MBD_WEAK) || live > len) {
+        fprintf(stderr, "%s: internal error: only a bind or weak-bind stream is placed, "
+                        "with its live bytes inside it; refusing\n", what);
+        return MR_REFUSED;
+    }
+    if (mbd_find(buf, size, which, &w, &offp, &szp) != 0) {
+        fprintf(stderr, "%s: the image has no LC_DYLD_INFO to place the %s stream through; "
+                        "refusing\n", what, name);
+        return MR_REFUSED;
+    }
+    const uint32_t off = *offp, old = *szp;
+    if (old && !mo_fits(off, old, size)) {
+        fprintf(stderr, "%s: the %s stream does not fit within the %zu-byte image; refusing\n",
+                what, name, size);
+        return MR_REFUSED;
+    }
+    mbd_placed r;
+    r.off_before = r.off_after = off;
+    r.size_before = r.size_after = old;
+    r.linkedit_before = r.linkedit_after = w.le ? w.le->filesize : 0;
+    if (old && len <= old) {
+        memcpy(buf + off, s, len);
+        memset(buf + off + len, 0, old - len);
+    } else if (old && (uint64_t)live + 1 <= old) {
+        memcpy(buf + off, s, live);
+        buf[off + live] = BIND_OPCODE_DONE;
+        memset(buf + off + live + 1, 0, old - live - 1);
+    } else {
+        if (!w.le || w.le->fileoff + w.le->filesize != size) {
+            fprintf(stderr, "%s: the %s stream must grow, and it can only grow at the end of "
+                            "__LINKEDIT, which does not end the image; refusing\n", what, name);
+            return MR_REFUSED;
+        }
+        size_t new_off = (size + 7) & ~(size_t)7;
+        size_t padded = ((size_t)live + 1 + 7) & ~(size_t)7;
+        size_t nsize = new_off + padded;
+        if (nsize > UINT32_MAX) {
+            fprintf(stderr, "%s: the image would pass 4GB; refusing\n", what);
+            return MR_REFUSED;
+        }
+        size_t at_off = (size_t)((uint8_t *)offp - buf), at_sz = (size_t)((uint8_t *)szp - buf),
+               at_le = (size_t)((uint8_t *)w.le - buf);
+        uint8_t *nb = realloc(buf, nsize);
+        if (!nb) {
+            fprintf(stderr, "%s: out of memory\n", what);
+            return MR_FAIL;
+        }
+        struct segment_command_64 *le = (struct segment_command_64 *)(nb + at_le);
+        memset(nb + size, 0, nsize - size);
+        if (old) memset(nb + off, 0, old);
+        memcpy(nb + new_off, s, live);
+        nb[new_off + live] = BIND_OPCODE_DONE;
+        *(uint32_t *)(nb + at_off) = (uint32_t)new_off;
+        *(uint32_t *)(nb + at_sz) = (uint32_t)padded;
+        uint64_t fs = nsize - le->fileoff;
+        uint64_t vs = (fs + 0xFFF) & ~(uint64_t)0xFFF;
+        le->filesize = fs;
+        if (vs > le->vmsize) le->vmsize = vs;
+        r.off_after = (uint32_t)new_off;
+        r.size_after = (uint32_t)padded;
+        r.linkedit_after = fs;
+        *pbuf = nb;
+        *psize = nsize;
+    }
+    if (rep) *rep = r;
+    return 0;
 }
