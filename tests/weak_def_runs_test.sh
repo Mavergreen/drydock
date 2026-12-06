@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: 10.9-only -- runs a C++ fixture through libcxx22 on 10.9's dyld
+# platform: macOS-only -- runs a C++ fixture through libcxx22 on 10.9's dyld; skips (77) on any other host
 # tests/weak_def_runs_test.sh -- `weak-def announce` fixes a mixed-allocator abort.
 #
 # The program defines operator new/delete itself and links libcxx22's libc++.
