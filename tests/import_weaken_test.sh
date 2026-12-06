@@ -1,6 +1,7 @@
 #!/bin/sh
 # platform: macOS-only -- Mach-O fixtures built with the host's clang and ld64
-# tests/import_weaken_test.sh -- the `import weaken SYMBOL LIB` statement.
+# tests/import_weaken_test.sh -- the `import weaken SYMBOL LIB` and
+# `import flatten SYMBOL LIB` statements.
 #
 # Fixtures are linked on this host with -mmacosx-version-min=10.9, so they
 # carry LC_DYLD_INFO. Where a case needs a bind stream no linker can be asked
@@ -12,6 +13,7 @@ set -eu
 BIN="${1:?usage: import_weaken_test.sh <bindir>}"
 DMR="$BIN/drydock-macho-rewrite"
 [ -x "$DMR" ] || { echo "import_weaken_test: $DMR not found" >&2; exit 1; }
+[ -x "$BIN/makefat" ] || { echo "import_weaken_test: need makefat in $BIN" >&2; exit 1; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib/toolchain.sh"
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -37,6 +39,22 @@ rows() {
     "$DMR" imports "$1" 2>/dev/null | awk -F'\t' -v s="$2" -v l="$3" -v st="$4" '
         NR==1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
         $c["symbol"] == s && $c["install_name"] == l && $c["stream"] == st { printf "%s ", $c["weak"] }'
+}
+# ords FILE SYMBOL STREAM -- the ordinal column of each `imports` row of
+# SYMBOL in STREAM, in order, space-separated.
+ords() {
+    "$DMR" imports "$1" 2>/dev/null | awk -F'\t' -v s="$2" -v st="$3" '
+        NR==1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
+        $c["symbol"] == s && $c["stream"] == st { printf "%s ", $c["ordinal"] }'
+}
+# bytes_differ A B -- OFFSET:NEWBYTE for each byte at which two `mkbindstream
+# dump` hex strings differ, or "len" if their lengths do.
+bytes_differ() {
+    awk -v a="$1" -v b="$2" 'BEGIN {
+        if (length(a) != length(b)) { print "len"; exit }
+        for (i = 1; i <= length(a); i += 2)
+            if (substr(a, i, 2) != substr(b, i, 2)) printf "%d:%s ", (i - 1) / 2, substr(b, i, 2)
+    }'
 }
 ordinal_of() {
     "$DMR" info "$1" | awk -v p="$2" 'index($0, "  ordinal=") == 1 {
@@ -204,10 +222,15 @@ run "$T/lazy" "$T/none.out" allow-unmatched "import weaken _nosuch $LIBA"
     && ok "matched nothing: ... and allow-unmatched reports it instead" \
     || bad "matched nothing: allow-unmatched" "exit $run_rc: $(cat "$T/run.err")"
 
+# A slice that does not load LIB matches nothing, as redirect's FROM-LIB does.
 run "$T/lazy" "$T/nolib.out" "import weaken _a_fn $LIBB"
-[ "$run_rc" -eq 1 ] && [ ! -e "$T/nolib.out" ] && grep -q "is not a library this image loads" "$T/run.err" \
-    && ok "LIB not loaded: refused, nothing written" \
+[ "$run_rc" -eq 1 ] && [ ! -e "$T/nolib.out" ] && grep -q "import weaken _a_fn $LIBB matched nothing" "$T/run.err" \
+    && ok "LIB not loaded: matches nothing, refused by default, nothing written" \
     || bad "LIB not loaded" "exit $run_rc: $(cat "$T/run.err")"
+run "$T/lazy" "$T/nolib.out" allow-unmatched "import weaken _a_fn $LIBB"
+[ "$run_rc" -eq 0 ] && grep -q "no bind of _a_fn names that library here" "$T/run.err" \
+    && ok "LIB not loaded: ... and allow-unmatched lets it through" \
+    || bad "LIB not loaded: allow-unmatched" "exit $run_rc: $(cat "$T/run.err")"
 
 run "$T/lazy" "$T/arity.out" "import weaken _a_fn"
 [ "$run_rc" -eq 2 ] && grep -q "takes 2 arguments (got 1)" "$T/run.err" \
@@ -226,6 +249,110 @@ run "$T/flat" "$T/flat.out" "import weaken _a_fn $LIBA"
 [ "$run_rc" -eq 1 ] && [ ! -e "$T/flat.out" ] && grep -q "flat namespace" "$T/run.err" \
     && ok "flat namespace: refused, nothing written" \
     || bad "flat namespace" "exit $run_rc: $(cat "$T/run.err")"
+
+# ============================================================================
+# import flatten
+# ============================================================================
+run "$T/reg" "$T/freg.out" "import flatten _a_data $LIBA"
+[ "$run_rc" -eq 0 ] && [ "$(ords "$T/freg.out" _a_data bind)" = "flat " ] \
+    && ok "flatten non-lazy: its bind row reads flat" \
+    || bad "flatten non-lazy" "exit $run_rc: $(cat "$T/run.err"); $("$DMR" imports "$T/freg.out" 2>&1)"
+[ "$("$MKB" nlist "$T/freg.out" _a_data)" = 254 ] && ! weakref "$T/freg.out" _a_data \
+    && ok "flatten non-lazy: ... the symbol table's _a_data is DYNAMIC_LOOKUP_ORDINAL, and not weak" \
+    || bad "flatten non-lazy: nlist" "ordinal $("$MKB" nlist "$T/freg.out" _a_data), n_desc $("$MKB" desc "$T/freg.out" _a_data)"
+grep -q "flattened 1 bind of _a_data (bind 1, lazy 0) and 1 nlist entry, of ordinal" "$T/run.err" \
+    && ok "flatten non-lazy: ... and the log says what it flattened" \
+    || bad "flatten non-lazy: log" "$(cat "$T/run.err")"
+
+run "$T/lazy" "$T/flazy.out" "import flatten _a_fn $LIBA"
+[ "$run_rc" -eq 0 ] && [ "$(ords "$T/flazy.out" _a_fn lazy)" = "flat " ] && [ -z "$(ords "$T/flazy.out" _a_fn bind)" ] \
+    && ok "flatten lazy: its lazy row reads flat, and no bind row is added" \
+    || bad "flatten lazy" "exit $run_rc: $(cat "$T/run.err"); $("$DMR" imports "$T/flazy.out" 2>&1)"
+d=$(bytes_differ "$("$MKB" dump "$T/lazy" lazy)" "$("$MKB" dump "$T/flazy.out" lazy)")
+[ "$(field "$T/flazy.out" lazy 2)" = "$(field "$T/lazy" lazy 2)" ] && [ "$(field "$T/flazy.out" lazy 3)" = "$(field "$T/lazy" lazy 3)" ] &&
+    [ "$(echo "$d" | wc -w | tr -d ' ')" = 1 ] && [ "${d#*:}" = "3e " ] \
+    && ok "flatten lazy: ... the lazy stream keeps its place and size, and only its ordinal opcode changed, to SET_DYLIB_SPECIAL_IMM flat" \
+    || bad "flatten lazy: in place" "differing bytes '$d'; $("$MKB" info "$T/flazy.out")"
+[ "$("$MKB" dump "$T/flazy.out" bind)" = "$("$MKB" dump "$T/lazy" bind)" ] && [ "$("$MKB" nlist "$T/flazy.out" _a_fn)" = 254 ] \
+    && ok "flatten lazy: ... the bind stream is untouched and the symbol table's _a_fn is DYNAMIC_LOOKUP_ORDINAL" \
+    || bad "flatten lazy: bind/nlist" "nlist $("$MKB" nlist "$T/flazy.out" _a_fn)"
+
+run "$T/gal" "$T/fgal.out" "import flatten _a_fn $LIBA"
+[ "$run_rc" -eq 0 ] && [ "$(ords "$T/fgal.out" _a_fn bind)" = "flat " ] && [ "$(ords "$T/fgal.out" _a_fn lazy)" = "flat " ] \
+    && ok "flatten got-and-lazy: both the bind and the lazy row read flat" \
+    || bad "flatten got-and-lazy" "exit $run_rc: $(cat "$T/run.err"); $("$DMR" imports "$T/fgal.out" 2>&1)"
+
+run "$T/dup" "$T/fdup.out" "import flatten _dup $LIBA"
+[ "$run_rc" -eq 0 ] && [ "$(ords "$T/fdup.out" _dup bind)" = "flat $B " ] && [ "$(rows "$T/fdup.out" _dup "$LIBB" bind)" = "0 " ] \
+    && ok "flatten other library: liba's _dup is flat, libb's still names libb" \
+    || bad "flatten other library" "exit $run_rc: $(cat "$T/run.err"); $("$DMR" imports "$T/fdup.out" 2>&1)"
+
+# Twenty appended libraries put the twentieth at ordinal 20, which only a
+# two-byte SET_DYLIB_ORDINAL_ULEB names; flat lookup's opcode is one byte.
+"$CC" $FF -Wl,-headerpad,0x1000 -o "$T/padlazy" "$T/lazy.c" "$LIBA"
+i=1
+set --
+while [ "$i" -le 20 ]; do set -- "$@" "dylib append $T/libx$i.dylib"; i=$((i + 1)); done
+run "$T/padlazy" "$T/lazy20" "$@"
+L20=$("$DMR" info "$T/lazy20" | awk 'index($0, "  ordinal=20 path=") == 1 { sub(/.* path=/, ""); print }')
+[ "$run_rc" -eq 0 ] && [ -n "$L20" ] \
+    || bad "flatten ULEB: precondition" "no ordinal 20: exit $run_rc: $(cat "$T/run.err")"
+"$MKB" set "$T/lazy20" "$T/uleb" lazy seg:2:0 ord:20 sym:_a_fn do done
+run "$T/uleb" "$T/uleb.out" "import flatten _a_fn $L20"
+[ "$run_rc" -eq 1 ] && [ ! -e "$T/uleb.out" ] && grep -q "sets its library ordinal with a 2-byte opcode, and flat lookup takes a 1-byte one" "$T/run.err" \
+    && ok "flatten ULEB: a lazy program whose ordinal opcode is a ULEB is refused, naming why, nothing written" \
+    || bad "flatten ULEB" "exit $run_rc: $(cat "$T/run.err")"
+
+"$MKB" set "$T/two" "$T/shared" lazy seg:2:0 "ord:$A" sym:_a_fn do sym:_a_fn2 do done
+run "$T/shared" "$T/shared.out" "import flatten _a_fn $LIBA"
+[ "$run_rc" -eq 1 ] && [ ! -e "$T/shared.out" ] && grep -q "cannot flatten the lazy bind of _a_fn without also flattening _a_fn2: they share one library-ordinal opcode" "$T/run.err" \
+    && ok "flatten shared lazy: an ordinal opcode that also serves _a_fn2 is refused, naming it, nothing written" \
+    || bad "flatten shared lazy" "exit $run_rc: $(cat "$T/run.err")"
+
+run "$T/flazy.out" "$T/fagain.out" "import flatten _a_fn $LIBA"
+[ "$run_rc" -eq 1 ] && grep -q "import flatten _a_fn $LIBA matched nothing" "$T/run.err" \
+    && ok "flatten twice: the second matches nothing, since no bind names liba any more" \
+    || bad "flatten twice" "exit $run_rc: $(cat "$T/run.err")"
+
+run "$T/lazy" "$T/fnolib.out" "import flatten _a_fn $LIBB"
+[ "$run_rc" -eq 1 ] && [ ! -e "$T/fnolib.out" ] && grep -q "import flatten _a_fn $LIBB matched nothing" "$T/run.err" \
+    && ok "flatten LIB not loaded: matches nothing, refused by default, nothing written" \
+    || bad "flatten LIB not loaded" "exit $run_rc: $(cat "$T/run.err")"
+
+run "$T/flat" "$T/fflat.out" "import flatten _a_fn $LIBA"
+[ "$run_rc" -eq 1 ] && [ ! -e "$T/fflat.out" ] && grep -q "flat namespace" "$T/run.err" \
+    && ok "flatten flat namespace: refused, nothing written" \
+    || bad "flatten flat namespace" "exit $run_rc: $(cat "$T/run.err")"
+
+run "$T/lazy" "$T/farity.out" "import flatten _a_fn"
+[ "$run_rc" -eq 2 ] && grep -q "takes 2 arguments (got 1)" "$T/run.err" \
+    && ok "flatten parse: one operand is a parse error (2)" \
+    || bad "flatten parse: arity" "exit $run_rc: $(cat "$T/run.err")"
+
+# ============================================================================
+# fat: a slice that does not load LIB matches nothing there
+# ============================================================================
+cat >"$T/onlyb.c" <<'EOF'
+int dup(void);
+int main(void) { return dup(); }
+EOF
+"$CC" $FF -o "$T/onlyb" "$T/onlyb.c" "$LIBB"
+"$BIN/makefat" "$T/fat" "$T/lazy" 0x1000007 3 12 "$T/onlyb" 0x1000007 8 12
+fatrows() {
+    "$DMR" imports "$1" 2>/dev/null | awk -F'\t' -v s="$2" -v st="$3" '
+        NR==1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
+        $c["symbol"] == s && $c["stream"] == st { printf "%s/%s/%s ", $c["arch"], $c["ordinal"], $c["weak"] }'
+}
+run "$T/fat" "$T/wfat.out" "import weaken _a_fn $LIBA"
+[ "$run_rc" -eq 0 ] && [ "$(fatrows "$T/wfat.out" _a_fn bind)" = "x86_64/1/1 " ] &&
+    [ "$(fatrows "$T/wfat.out" _dup lazy)" = "$(fatrows "$T/fat" _dup lazy)" ] \
+    && ok "fat: weaken applies to the slice that loads liba and leaves the other, exit 0" \
+    || bad "fat: weaken" "exit $run_rc: $(cat "$T/run.err"); $("$DMR" imports "$T/wfat.out" 2>&1)"
+run "$T/fat" "$T/ffat.out" "import flatten _a_fn $LIBA"
+[ "$run_rc" -eq 0 ] && [ "$(fatrows "$T/ffat.out" _a_fn lazy)" = "x86_64/flat/0 " ] &&
+    [ "$(fatrows "$T/ffat.out" _dup lazy)" = "$(fatrows "$T/fat" _dup lazy)" ] \
+    && ok "fat: flatten applies to the slice that loads liba and leaves the other, exit 0" \
+    || bad "fat: flatten" "exit $run_rc: $(cat "$T/run.err"); $("$DMR" imports "$T/ffat.out" 2>&1)"
 
 reached_end=1
 echo "import_weaken_test: $fails failure(s)"

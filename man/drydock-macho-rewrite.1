@@ -85,6 +85,7 @@ rpath         append    PATH
 rpath         insert    PATH
 import        redirect  SYMBOL FROM-LIB TO-LIB
 import        weaken    SYMBOL LIB  see \[dq]Making an import optional\[dq]
+import        flatten   SYMBOL LIB  see \[dq]Letting any image supply an import\[dq]
 weak-def      announce  SYMBOL...   see \[dq]Announcing strong definitions\[dq]
 objc-methods  set       absolute    see \[dq]Other statements\[dq]
 target        10.9                  the one statement whose meaning depends on
@@ -221,7 +222,27 @@ so.
 Before it writes anything, the statement reads the bind stream again and
 refuses unless it is the one intended and the lazy-bind and weak-bind
 streams are unchanged.
-LIB must be a library the image loads.
+A slice that does not load LIB matches nothing there, as one that does not
+load FROM-LIB does for \fBimport redirect\fR.
+It refuses what \fBimport redirect\fR refuses.
+.SS Letting any image supply an import
+\fBimport flatten SYMBOL LIB\fR makes every bind of SYMBOL that names LIB a
+flat lookup, which dyld resolves from whichever loaded image defines SYMBOL,
+in load order.
+A library the image loads, such as a shim added with \fBdylib append\fR, can
+then supply SYMBOL when LIB does not, without any bind naming it.
+The symbol table\[aq]s undefined SYMBOL gets library ordinal
+\fBDYNAMIC_LOOKUP_ORDINAL\fR.
+.PP
+The bind stream is rewritten as for \fBimport weaken\fR.
+The lazy-bind stream is patched in place as for \fBimport redirect\fR: each
+lazy bind\[aq]s ordinal opcode becomes the one-byte flat-lookup opcode, so one
+that is longer, or that also serves another symbol, is refused, naming why.
+A weak bind names no library, so one of SYMBOL is left alone and counted.
+Before it writes anything, the statement reads the bind and lazy-bind streams
+again and refuses unless they are the ones intended and the weak-bind stream
+is unchanged.
+A slice that does not load LIB matches nothing there.
 It refuses what \fBimport redirect\fR refuses.
 .SS Announcing strong definitions
 \fBweak-def announce SYMBOL...\fR tells 10.9\[aq]s dyld that the image
@@ -355,7 +376,8 @@ These are the statements that can match nothing:
 .IP \[bu] 2
 \fBimport redirect\fR (no bind of that symbol names that library)
 .IP \[bu] 2
-\fBimport weaken\fR (no bind of that symbol names that library)
+\fBimport weaken\fR and \fBimport flatten\fR (no bind of that symbol names
+that library, or no slice loads it)
 .IP \[bu] 2
 \fBsymbol rename\fR (no symbol of that name)
 .IP \[bu] 2

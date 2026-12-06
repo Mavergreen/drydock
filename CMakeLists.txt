@@ -1207,7 +1207,7 @@ set_tests_properties(insert_dylib_test PROPERTIES TIMEOUT 120)
 drydock_macos_test(import_redirect_test "Mach-O fixtures built with clang22 and ld64.lld, otool and codesign_allocate"
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_redirect_test.sh" "${DRYDOCK_BIN}")
 
-# `import weaken`, against host-linked fixtures and bind streams
+# `import weaken` and `import flatten`, against host-linked fixtures and bind streams
 # tests/mkbindstream.c writes by hand into them.
 drydock_macos_test(import_weaken_test "Mach-O fixtures built with clang22 and ld64.lld, mkbindstream"
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_weaken_test.sh" "${DRYDOCK_BIN}")

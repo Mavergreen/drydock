@@ -456,7 +456,7 @@ static void test_capabilities_table_round_trips(void) {
         }
         n_rows++;
     }
-    CHECK(n_rows == 24, "the statement table has 24 rows (got %d)", n_rows);
+    CHECK(n_rows == 25, "the statement table has 25 rows (got %d)", n_rows);
 }
 
 /* One assertion per MS_TABLE row. Each mask below was read out of
@@ -593,6 +593,9 @@ static void test_disturbs_matches_the_spec_table(void) {
 
     CHECK(ms_disturbs(MS_IMPORT, MS_WEAKEN) == MREL_FILE_OFF,
           "import weaken can move the bind stream within __LINKEDIT, and nothing else");
+
+    CHECK(ms_disturbs(MS_IMPORT, MS_FLATTEN) == MREL_FILE_OFF,
+          "import flatten can move the bind stream within __LINKEDIT, and nothing else");
 }
 
 static void test_uuid_set_takes_only_stamped(void) {

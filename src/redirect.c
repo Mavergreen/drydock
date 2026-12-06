@@ -15,8 +15,6 @@
 
 #define WHAT "drydock-macho-rewrite: import redirect"
 
-typedef struct { mo_bind_state *v; size_t n, cap; int oom; } mrd_events;
-
 static void mrd_collect(const mo_bind_state *st, void *ctx) {
     mrd_events *e = ctx;
     if (e->oom) return;
@@ -29,12 +27,12 @@ static void mrd_collect(const mo_bind_state *st, void *ctx) {
     e->v[e->n++] = *st;
 }
 
-static int mrd_walk(const uint8_t *buf, uint32_t off, uint32_t size, const char *what,
-                    mrd_events *e) {
+int mrd_walk(const char *who, const uint8_t *buf, uint32_t off, uint32_t size,
+             const char *what, mrd_events *e) {
     memset(e, 0, sizeof *e);
     if (size == 0) return 0;
     if (mo_bind_observe(buf + off, size, what, mrd_collect, e) != 0) return MR_REFUSED;
-    if (e->oom) { fprintf(stderr, WHAT ": out of memory\n"); return MR_FAIL; }
+    if (e->oom) { fprintf(stderr, "%s: out of memory\n", who); return MR_FAIL; }
     return 0;
 }
 
@@ -64,6 +62,11 @@ static int mrd_moved(const mrd_sel *sel, const mo_bind_state *b) {
 }
 
 static int mrd_encode_width(uint8_t *p, int ord, uint32_t width) {
+    if (ord == MO_ORD_FLAT) {
+        if (width != 1) return 0;
+        p[0] = (uint8_t)(BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | (BIND_SPECIAL_DYLIB_FLAT_LOOKUP & BIND_IMMEDIATE_MASK));
+        return 1;
+    }
     if (width == 1) {
         if (ord > BIND_IMMEDIATE_MASK) return 0;
         p[0] = (uint8_t)(BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | ord);
@@ -179,6 +182,55 @@ static int mrd_same(const char *what, const mrd_events *before, const uint8_t *b
     return 0;
 }
 
+/* drydock-macho-rewrite(1) "Other statements": a lazy program cannot move or grow. */
+int mrd_lazy_patchable(const char *who, const char *verb, const char *verbing,
+                       const mrd_events *lazy, const mrd_sel *sel, int to) {
+    size_t k, j;
+    for (k = 0; k < lazy->n; k++) {
+        const mo_bind_state *b = &lazy->v[k];
+        if (!mrd_moved(sel, b)) continue;
+        if (!b->ord_at || (b->done_at && b->ord_at < b->done_at)) {
+            fprintf(stderr, "%s: the lazy bind of %s sets no library ordinal of its "
+                            "own; refusing\n", who, sel->symbol);
+            return MR_REFUSED;
+        }
+        for (j = 0; j < lazy->n; j++) {
+            if (lazy->v[j].ord_at == b->ord_at && !mrd_moved(sel, &lazy->v[j])) {
+                fprintf(stderr, "%s: cannot %s the lazy bind of %s without also "
+                                "%s %s: they share one library-ordinal opcode; "
+                                "refusing\n", who, verb, sel->symbol, verbing,
+                        lazy->v[j].symbol ? lazy->v[j].symbol : "a bind with no symbol");
+                return MR_REFUSED;
+            }
+        }
+        uint8_t probe[16];
+        if (mrd_encode_width(probe, to, b->ord_len)) continue;
+        if (to == MO_ORD_FLAT)
+            fprintf(stderr, "%s: the lazy bind of %s sets its library ordinal with a "
+                            "%u-byte opcode, and flat lookup takes a 1-byte one; a lazy "
+                            "program cannot change size, because the stub helpers "
+                            "address each one by its offset; refusing\n",
+                    who, sel->symbol, b->ord_len);
+        else
+            fprintf(stderr, "%s: cannot encode ordinal %d in the %u-byte ordinal "
+                            "opcode of %s's lazy bind; a lazy program cannot grow, "
+                            "because the stub helpers address each one by its offset; "
+                            "refusing\n", who, to, b->ord_len, sel->symbol);
+        return MR_REFUSED;
+    }
+    return 0;
+}
+
+void mrd_lazy_patch(uint8_t *nb, const uint8_t *buf, const mrd_events *lazy,
+                    const mrd_sel *sel, int to) {
+    size_t k;
+    for (k = 0; k < lazy->n; k++) {
+        const mo_bind_state *b = &lazy->v[k];
+        if (mrd_moved(sel, b))
+            mrd_encode_width(nb + (b->ord_at - buf), to, b->ord_len);
+    }
+}
+
 int mrd_nlist_selected(const uint8_t *buf, const struct symtab_command *st,
                        const struct nlist_64 *n, const mrd_sel *sel) {
     uint8_t type = n->n_type & N_TYPE;
@@ -266,13 +318,13 @@ int mrd_redirect(uint8_t **pbuf, size_t *psize, const char *symbol,
     mrd_events bind, lazy, weak;
     int rc;
     memset(&bind, 0, sizeof bind); memset(&lazy, 0, sizeof lazy); memset(&weak, 0, sizeof weak);
-    if ((rc = mrd_walk(buf, di->bind_off, di->bind_size, "bind", &bind)) != 0 ||
-        (rc = mrd_walk(buf, di->lazy_bind_off, di->lazy_bind_size, "lazy bind", &lazy)) != 0 ||
-        (rc = mrd_walk(buf, di->weak_bind_off, di->weak_bind_size, "weak bind", &weak)) != 0) {
+    if ((rc = mrd_walk(WHAT, buf, di->bind_off, di->bind_size, "bind", &bind)) != 0 ||
+        (rc = mrd_walk(WHAT, buf, di->lazy_bind_off, di->lazy_bind_size, "lazy bind", &lazy)) != 0 ||
+        (rc = mrd_walk(WHAT, buf, di->weak_bind_off, di->weak_bind_size, "weak bind", &weak)) != 0) {
         mrd_free3(&bind, &lazy, &weak);
         return rc;
     }
-    size_t k, j;
+    size_t k;
     for (k = 0; k < weak.n; k++)
         if (weak.v[k].symbol && strcmp(weak.v[k].symbol, symbol) == 0) rep->weak += (long)weak.v[k].count;
     for (k = 0; k < bind.n; k++)
@@ -280,35 +332,9 @@ int mrd_redirect(uint8_t **pbuf, size_t *psize, const char *symbol,
     for (k = 0; k < lazy.n; k++)
         if (mrd_moved(&sel, &lazy.v[k])) rep->lazy += (long)lazy.v[k].count;
 
-    /* drydock-macho-rewrite(1) "Other statements": a lazy program cannot move or grow. */
-    for (k = 0; k < lazy.n; k++) {
-        const mo_bind_state *b = &lazy.v[k];
-        if (!mrd_moved(&sel, b)) continue;
-        if (!b->ord_at || (b->done_at && b->ord_at < b->done_at)) {
-            fprintf(stderr, WHAT ": the lazy bind of %s sets no library ordinal of its "
-                            "own; refusing\n", symbol);
-            mrd_free3(&bind, &lazy, &weak);
-            return MR_REFUSED;
-        }
-        for (j = 0; j < lazy.n; j++) {
-            if (lazy.v[j].ord_at == b->ord_at && !mrd_moved(&sel, &lazy.v[j])) {
-                fprintf(stderr, WHAT ": cannot redirect the lazy bind of %s without also "
-                                "redirecting %s: they share one library-ordinal opcode; "
-                                "refusing\n", symbol,
-                        lazy.v[j].symbol ? lazy.v[j].symbol : "a bind with no symbol");
-                mrd_free3(&bind, &lazy, &weak);
-                return MR_REFUSED;
-            }
-        }
-        uint8_t probe[16];
-        if (!mrd_encode_width(probe, rep->to, b->ord_len)) {
-            fprintf(stderr, WHAT ": cannot encode ordinal %d in the %u-byte ordinal "
-                            "opcode of %s's lazy bind; a lazy program cannot grow, "
-                            "because the stub helpers address each one by its offset; "
-                            "refusing\n", rep->to, b->ord_len, symbol);
-            mrd_free3(&bind, &lazy, &weak);
-            return MR_REFUSED;
-        }
+    if ((rc = mrd_lazy_patchable(WHAT, "redirect", "redirecting", &lazy, &sel, rep->to)) != 0) {
+        mrd_free3(&bind, &lazy, &weak);
+        return rc;
     }
 
     rep->bind_before = rep->bind_after = di->bind_size;
@@ -356,11 +382,7 @@ int mrd_redirect(uint8_t **pbuf, size_t *psize, const char *symbol,
     mi_each_lc(&nim, mrd_lc, &ns);
     struct dyld_info_command *ndi = ns.di;
 
-    for (k = 0; k < lazy.n; k++) {
-        const mo_bind_state *b = &lazy.v[k];
-        if (mrd_moved(&sel, b))
-            mrd_encode_width(nb + (b->ord_at - buf), rep->to, b->ord_len);
-    }
+    mrd_lazy_patch(nb, buf, &lazy, &sel, rep->to);
     if (s.st) {
         struct nlist_64 *syms = (struct nlist_64 *)(nb + s.st->symoff);
         for (uint32_t q = 0; q < s.st->nsyms; q++) {
@@ -383,8 +405,8 @@ int mrd_redirect(uint8_t **pbuf, size_t *psize, const char *symbol,
                         "refusing\n");
         rc = MR_REFUSED;
     }
-    if (!rc) rc = mrd_walk(nb, ndi->bind_off, ndi->bind_size, "bind", &nbind_ev);
-    if (!rc) rc = mrd_walk(nb, ndi->lazy_bind_off, ndi->lazy_bind_size, "lazy bind", &nlazy_ev);
+    if (!rc) rc = mrd_walk(WHAT, nb, ndi->bind_off, ndi->bind_size, "bind", &nbind_ev);
+    if (!rc) rc = mrd_walk(WHAT, nb, ndi->lazy_bind_off, ndi->lazy_bind_size, "lazy bind", &nlazy_ev);
     if (!rc) rc = mrd_same("bind", &bind, buf + di->bind_off, &nbind_ev,
                            nb + ndi->bind_off, &sel, rep->to, 0);
     if (!rc) rc = mrd_same("lazy bind", &lazy, buf + di->lazy_bind_off, &nlazy_ev,

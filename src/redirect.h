@@ -70,4 +70,20 @@ typedef struct {
 int mrd_nlist_selected(const uint8_t *buf, const struct symtab_command *st,
                        const struct nlist_64 *n, const mrd_sel *sel);
 
+/* Every bind of one stream, as mo_bind_observe sees it. `who` prefixes an
+ * out-of-memory line; free `v`. 0, MR_REFUSED or MR_FAIL. */
+typedef struct { mo_bind_state *v; size_t n, cap; int oom; } mrd_events;
+int mrd_walk(const char *who, const uint8_t *buf, uint32_t off, uint32_t size,
+             const char *what, mrd_events *e);
+
+/* Can every lazy bind of the selection have its own ordinal opcode rewritten,
+ * in its own width, to name `to` (an ordinal or MO_ORD_FLAT)? 0, or
+ * MR_REFUSED with the reason on stderr; `verb` and `verbing` name the
+ * statement's action. mrd_lazy_patch then rewrites them in `nb`, a copy of
+ * `buf`, whose lazy stream is where the events found it. */
+int mrd_lazy_patchable(const char *who, const char *verb, const char *verbing,
+                       const mrd_events *lazy, const mrd_sel *sel, int to);
+void mrd_lazy_patch(uint8_t *nb, const uint8_t *buf, const mrd_events *lazy,
+                    const mrd_sel *sel, int to);
+
 #endif

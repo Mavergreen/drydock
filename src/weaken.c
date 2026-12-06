@@ -1,4 +1,4 @@
-/* weaken.c -- `import weaken`. See weaken.h. */
+/* weaken.c -- `import weaken` and `import flatten`. See weaken.h. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,21 +13,26 @@
 #include "rewrite.h"
 #include "mach_compat.h"
 
-#define WHAT "drydock-macho-rewrite: import weaken"
+enum { MWK_WEAKEN, MWK_FLATTEN };
+typedef struct { int mode; const char *what, *verb, *verbing; } mwk_how;
+static const mwk_how mwk_weakening = { MWK_WEAKEN, "drydock-macho-rewrite: import weaken",
+                                       "weaken", "weakening" };
+static const mwk_how mwk_flattening = { MWK_FLATTEN, "drydock-macho-rewrite: import flatten",
+                                        "flatten", "flattening" };
 
 static int mwk_match(const mrd_sel *sel, const mbd_entry *e) {
     return e->seg != MBD_NO_ADDRESS && e->symbol && strcmp(e->symbol, sel->symbol) == 0 &&
            e->ordinal >= 1 && e->ordinal <= sel->n && sel->from[e->ordinal];
 }
 
-static int mwk_decode(const uint8_t *buf, uint32_t off, uint32_t size, int which,
-                      const char *name, mbd_list *out) {
+static int mwk_decode(const mwk_how *h, const uint8_t *buf, uint32_t off, uint32_t size,
+                      int which, const char *name, mbd_list *out) {
     int rc;
     if (size == 0) return 0;
     if ((rc = mbd_decode(buf + off, size, which, out)) == MR_REFUSED)
-        fprintf(stderr, WHAT ": the %s stream cannot be decoded; refusing\n", name);
+        fprintf(stderr, "%s: the %s stream cannot be decoded; refusing\n", h->what, name);
     else if (rc)
-        fprintf(stderr, WHAT ": out of memory\n");
+        fprintf(stderr, "%s: out of memory\n", h->what);
     return rc;
 }
 
@@ -35,18 +40,28 @@ static void mwk_free3(mbd_list *a, mbd_list *b, mbd_list *c) {
     mbd_free(a); mbd_free(b); mbd_free(c);
 }
 
-/* The bind list `want` is the old one with every match flagged, then a copy
- * of each lazy match whose slot the bind stream does not already bind. */
-static int mwk_intend(const mbd_list *bind, const mbd_list *lazy, const mrd_sel *sel,
-                      mbd_list *want, mwk_report *rep) {
+/* Weaken: the bind list `want` is the old one with every match flagged, then
+ * a copy of each lazy match whose slot the bind stream does not already bind.
+ * Flatten: every match in `want` and `wlazy` is flat lookup. */
+static int mwk_intend(int mode, const mbd_list *bind, const mbd_list *lazy, const mrd_sel *sel,
+                      mbd_list *want, mbd_list *wlazy, mwk_report *rep) {
     size_t k, j;
     for (k = 0; k < bind->n; k++) {
         mbd_entry e = bind->v[k];
         if (mwk_match(sel, &e)) {
-            e.flags |= BIND_SYMBOL_FLAGS_WEAK_IMPORT;
+            if (mode == MWK_FLATTEN) e.ordinal = MO_ORD_FLAT;
+            else e.flags |= BIND_SYMBOL_FLAGS_WEAK_IMPORT;
             rep->bind++;
         }
         if (mbd_insert(want, want->n, &e) != 0) return MR_FAIL;
+    }
+    if (mode == MWK_FLATTEN) {
+        for (k = 0; k < lazy->n; k++) {
+            mbd_entry e = lazy->v[k];
+            if (mwk_match(sel, &e)) { e.ordinal = MO_ORD_FLAT; rep->lazy_flat++; }
+            if (mbd_insert(wlazy, wlazy->n, &e) != 0) return MR_FAIL;
+        }
+        return 0;
     }
     for (k = 0; k < lazy->n; k++) {
         const mbd_entry *l = &lazy->v[k];
@@ -71,13 +86,43 @@ static int mwk_intend(const mbd_list *bind, const mbd_list *lazy, const mrd_sel 
     return 0;
 }
 
+static void mwk_nlist_edit(int mode, struct nlist_64 *n) {
+    if (mode == MWK_FLATTEN) {
+        uint16_t d = n->n_desc;
+        SET_LIBRARY_ORDINAL(d, DYNAMIC_LOOKUP_ORDINAL);
+        n->n_desc = d;
+    } else {
+        n->n_desc |= N_WEAK_REF;
+    }
+}
+
+/* The lazy stream as it should come back: unchanged, or for flatten with each
+ * matching program's one ordinal byte now SET_DYLIB_SPECIAL_IMM flat. */
+static uint8_t *mwk_expected_lazy(int mode, const uint8_t *buf,
+                                  const struct dyld_info_command *di,
+                                  const mrd_events *lev, const mrd_sel *sel) {
+    uint8_t *e = malloc(di->lazy_bind_size ? di->lazy_bind_size : 1);
+    size_t k;
+    if (!e) return NULL;
+    memcpy(e, buf + di->lazy_bind_off, di->lazy_bind_size);
+    if (mode != MWK_FLATTEN) return e;
+    for (k = 0; k < lev->n; k++) {
+        const mo_bind_state *b = &lev->v[k];
+        if (b->symbol && strcmp(b->symbol, sel->symbol) == 0 && b->ordinal >= 1 &&
+            b->ordinal <= sel->n && sel->from[b->ordinal])
+            e[b->ord_at - (buf + di->lazy_bind_off)] =
+                BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | (BIND_SPECIAL_DYLIB_FLAT_LOOKUP & BIND_IMMEDIATE_MASK);
+    }
+    return e;
+}
+
 static int mwk_same_bytes(const uint8_t *a, uint32_t aoff, uint32_t asize,
                           const uint8_t *b, uint32_t boff, uint32_t bsize) {
     return aoff == boff && asize == bsize && memcmp(a + aoff, b + boff, asize) == 0;
 }
 
-int mwk_weaken(uint8_t **pbuf, size_t *psize, const char *symbol, const char *lib,
-               mwk_report *rep) {
+static int mwk_run(const mwk_how *h, uint8_t **pbuf, size_t *psize, const char *symbol,
+                   const char *lib, mwk_report *rep) {
     uint8_t *buf = *pbuf;
     size_t size = *psize;
     mi_image im;
@@ -87,74 +132,78 @@ int mwk_weaken(uint8_t **pbuf, size_t *psize, const char *symbol, const char *li
 
     memset(rep, 0, sizeof *rep);
     if (mi_wrap(buf, size, &im) != 0) {
-        fprintf(stderr, WHAT ": the image is not a readable 64-bit Mach-O\n");
+        fprintf(stderr, "%s: the image is not a readable 64-bit Mach-O\n", h->what);
         return MR_REFUSED;
     }
     memset(&s, 0, sizeof s);
     mi_each_lc(&im, mrd_lc, &s);
     if (s.chained) {
-        fprintf(stderr, WHAT ": the image uses LC_DYLD_CHAINED_FIXUPS; put "
-                        "`fixups set classic` before this statement\n");
+        fprintf(stderr, "%s: the image uses LC_DYLD_CHAINED_FIXUPS; put "
+                        "`fixups set classic` before this statement\n", h->what);
         return MR_REFUSED;
     }
     if (s.lazy_load) {
-        fprintf(stderr, WHAT ": LC_LAZY_LOAD_DYLIB present; its place in the ordinal "
+        fprintf(stderr, "%s: LC_LAZY_LOAD_DYLIB present; its place in the ordinal "
                         "sequence has never been established, so refusing rather "
-                        "than guessing which library an ordinal names\n");
+                        "than guessing which library an ordinal names\n", h->what);
         return MR_REFUSED;
     }
     memset(islib, 0, sizeof islib);
     for (i = 1; i <= s.n; i++) {
         if (!s.names[i]) {
-            fprintf(stderr, WHAT ": dylib load command %d has no name inside it; refusing\n", i);
+            fprintf(stderr, "%s: dylib load command %d has no name inside it; refusing\n",
+                    h->what, i);
             return MR_REFUSED;
         }
         if (strcmp(s.names[i], lib) == 0) { islib[i] = 1; if (!rep->lib) rep->lib = i; }
     }
-    if (!rep->lib) {
-        fprintf(stderr, WHAT ": %s is not a library this image loads, so no import "
-                        "names it; refusing\n", lib);
-        return MR_REFUSED;
-    }
     if (!(im.hdr->flags & MH_TWOLEVEL)) {
-        fprintf(stderr, WHAT ": flat namespace: no import names a library, so there "
-                        "is none to weaken\n");
+        fprintf(stderr, "%s: flat namespace: no import names a library, so there "
+                        "is none to %s\n", h->what, h->verb);
         return MR_REFUSED;
     }
+    if (!rep->lib) return 0;
     if (!s.di) {
-        fprintf(stderr, WHAT ": no LC_DYLD_INFO: this image binds through relocation "
-                        "entries, which import weaken does not rewrite\n");
+        fprintf(stderr, "%s: no LC_DYLD_INFO: this image binds through relocation "
+                        "entries, which import %s does not rewrite\n", h->what, h->verb);
         return MR_REFUSED;
     }
     const struct dyld_info_command *di = s.di;
     if (!mo_fits(di->bind_off, di->bind_size, size) ||
         !mo_fits(di->lazy_bind_off, di->lazy_bind_size, size) ||
         !mo_fits(di->weak_bind_off, di->weak_bind_size, size)) {
-        fprintf(stderr, WHAT ": a bind stream does not fit within the %zu-byte image; "
-                        "refusing\n", size);
+        fprintf(stderr, "%s: a bind stream does not fit within the %zu-byte image; "
+                        "refusing\n", h->what, size);
         return MR_REFUSED;
     }
     if (s.st && (!mo_fits(s.st->symoff, (uint64_t)s.st->nsyms * sizeof(struct nlist_64), size) ||
                  !mo_fits(s.st->stroff, s.st->strsize, size))) {
-        fprintf(stderr, WHAT ": LC_SYMTAB does not fit within the %zu-byte image; "
-                        "refusing\n", size);
+        fprintf(stderr, "%s: LC_SYMTAB does not fit within the %zu-byte image; "
+                        "refusing\n", h->what, size);
         return MR_REFUSED;
     }
 
     mrd_sel sel = { symbol, islib, s.n };
-    mbd_list bind = {0}, lazy = {0}, weak = {0}, want = {0};
-    if ((rc = mwk_decode(buf, di->bind_off, di->bind_size, MBD_BIND, "bind", &bind)) != 0 ||
-        (rc = mwk_decode(buf, di->lazy_bind_off, di->lazy_bind_size, MBD_LAZY, "lazy bind", &lazy)) != 0 ||
-        (rc = mwk_decode(buf, di->weak_bind_off, di->weak_bind_size, MBD_WEAK, "weak bind", &weak)) != 0) {
+    mbd_list bind = {0}, lazy = {0}, weak = {0}, want = {0}, wlazy = {0};
+    mrd_events lev = {0};
+    if ((rc = mwk_decode(h, buf, di->bind_off, di->bind_size, MBD_BIND, "bind", &bind)) != 0 ||
+        (rc = mwk_decode(h, buf, di->lazy_bind_off, di->lazy_bind_size, MBD_LAZY, "lazy bind", &lazy)) != 0 ||
+        (rc = mwk_decode(h, buf, di->weak_bind_off, di->weak_bind_size, MBD_WEAK, "weak bind", &weak)) != 0) {
         mwk_free3(&bind, &lazy, &weak);
+        return rc;
+    }
+    if (h->mode == MWK_FLATTEN &&
+        ((rc = mrd_walk(h->what, buf, di->lazy_bind_off, di->lazy_bind_size, "lazy bind", &lev)) != 0 ||
+         (rc = mrd_lazy_patchable(h->what, h->verb, h->verbing, &lev, &sel, MO_ORD_FLAT)) != 0)) {
+        mwk_free3(&bind, &lazy, &weak); free(lev.v);
         return rc;
     }
     size_t k;
     for (k = 0; k < weak.n; k++)
         if (weak.v[k].seg != MBD_NO_ADDRESS && strcmp(weak.v[k].symbol, symbol) == 0) rep->weak++;
-    if ((rc = mwk_intend(&bind, &lazy, &sel, &want, rep)) != 0) {
-        fprintf(stderr, WHAT ": out of memory\n");
-        mwk_free3(&bind, &lazy, &weak); mbd_free(&want);
+    if ((rc = mwk_intend(h->mode, &bind, &lazy, &sel, &want, &wlazy, rep)) != 0) {
+        fprintf(stderr, "%s: out of memory\n", h->what);
+        mwk_free3(&bind, &lazy, &weak); mbd_free(&want); mbd_free(&wlazy); free(lev.v);
         return rc;
     }
 
@@ -163,8 +212,8 @@ int mwk_weaken(uint8_t **pbuf, size_t *psize, const char *symbol, const char *li
 
     uint8_t *nb = malloc(size);
     if (!nb) {
-        fprintf(stderr, WHAT ": out of memory\n");
-        mwk_free3(&bind, &lazy, &weak); mbd_free(&want);
+        fprintf(stderr, "%s: out of memory\n", h->what);
+        mwk_free3(&bind, &lazy, &weak); mbd_free(&want); mbd_free(&wlazy); free(lev.v);
         return MR_FAIL;
     }
     memcpy(nb, buf, size);
@@ -175,12 +224,13 @@ int mwk_weaken(uint8_t **pbuf, size_t *psize, const char *symbol, const char *li
         mbd_placed placed;
         rc = mbd_encode(&want, MBD_BIND, &enc, &len);
         if (rc == MR_REFUSED)
-            fprintf(stderr, WHAT ": the weakened bind stream cannot be encoded; refusing\n");
+            fprintf(stderr, "%s: the %sed bind stream cannot be encoded; refusing\n",
+                    h->what, h->verb);
         else if (rc)
-            fprintf(stderr, WHAT ": out of memory\n");
+            fprintf(stderr, "%s: out of memory\n", h->what);
         if (!rc) {
             for (live = len; live && enc[live - 1] == 0; live--) ;
-            rc = mbd_place(WHAT, &nb, &nsize, MBD_BIND, enc, len, live, &placed);
+            rc = mbd_place(h->what, &nb, &nsize, MBD_BIND, enc, len, live, &placed);
         }
         free(enc);
         if (!rc) {
@@ -188,11 +238,12 @@ int mwk_weaken(uint8_t **pbuf, size_t *psize, const char *symbol, const char *li
             rep->linkedit_after = placed.linkedit_after;
         }
     }
+    if (!rc && h->mode == MWK_FLATTEN) mrd_lazy_patch(nb, buf, &lev, &sel, MO_ORD_FLAT);
     if (!rc && s.st) {
         struct nlist_64 *syms = (struct nlist_64 *)(nb + s.st->symoff);
         for (uint32_t q = 0; q < s.st->nsyms; q++) {
             if (!mrd_nlist_selected(nb, s.st, &syms[q], &sel)) continue;
-            syms[q].n_desc |= N_WEAK_REF;
+            mwk_nlist_edit(h->mode, &syms[q]);
             rep->nlist++;
         }
     }
@@ -201,46 +252,68 @@ int mwk_weaken(uint8_t **pbuf, size_t *psize, const char *symbol, const char *li
     mrd_slice ns;
     memset(&ns, 0, sizeof ns);
     if (!rc && (mi_wrap(nb, nsize, &nim) != 0 || (mi_each_lc(&nim, mrd_lc, &ns), !ns.di))) {
-        fprintf(stderr, WHAT ": internal error: the copy is not a Mach-O\n");
+        fprintf(stderr, "%s: internal error: the copy is not a Mach-O\n", h->what);
         rc = MR_FAIL;
     }
     if (!rc) {
         const struct dyld_info_command *ndi = ns.di;
-        mbd_list back = {0};
+        mbd_list back = {0}, lback = {0};
         size_t diff = 0;
-        if (!mwk_same_bytes(buf, di->lazy_bind_off, di->lazy_bind_size,
-                            nb, ndi->lazy_bind_off, ndi->lazy_bind_size) ||
-            !mwk_same_bytes(buf, di->weak_bind_off, di->weak_bind_size,
-                            nb, ndi->weak_bind_off, ndi->weak_bind_size)) {
-            fprintf(stderr, WHAT ": verification failed: the lazy or weak-bind stream "
-                            "changed; refusing\n");
+        uint8_t *elazy = mwk_expected_lazy(h->mode, buf, di, &lev, &sel);
+        if (!elazy) {
+            fprintf(stderr, "%s: out of memory\n", h->what);
+            rc = MR_FAIL;
+        } else if (ndi->lazy_bind_off != di->lazy_bind_off ||
+                   ndi->lazy_bind_size != di->lazy_bind_size ||
+                   memcmp(elazy, nb + ndi->lazy_bind_off, di->lazy_bind_size) != 0 ||
+                   !mwk_same_bytes(buf, di->weak_bind_off, di->weak_bind_size,
+                                   nb, ndi->weak_bind_off, ndi->weak_bind_size)) {
+            fprintf(stderr, "%s: verification failed: the lazy or weak-bind stream "
+                            "changed; refusing\n", h->what);
             rc = MR_REFUSED;
         } else if (mbd_decode(nb + ndi->bind_off, ndi->bind_size, MBD_BIND, &back) != 0 ||
                    !mbd_same(&back, &want, &diff)) {
-            fprintf(stderr, WHAT ": verification failed: bind %zu is not what the weaken "
-                            "meant it to be; refusing\n", diff);
+            fprintf(stderr, "%s: verification failed: bind %zu is not what the %s "
+                            "meant it to be; refusing\n", h->what, diff, h->verb);
+            rc = MR_REFUSED;
+        } else if (h->mode == MWK_FLATTEN &&
+                   (mbd_decode(nb + ndi->lazy_bind_off, ndi->lazy_bind_size, MBD_LAZY, &lback) != 0 ||
+                    !mbd_same(&lback, &wlazy, &diff))) {
+            fprintf(stderr, "%s: verification failed: lazy bind %zu is not what the %s "
+                            "meant it to be; refusing\n", h->what, diff, h->verb);
             rc = MR_REFUSED;
         }
-        mbd_free(&back);
+        free(elazy);
+        mbd_free(&back); mbd_free(&lback);
     }
     if (!rc && s.st) {
         const struct nlist_64 *was = (const struct nlist_64 *)(buf + s.st->symoff);
         const struct nlist_64 *now = (const struct nlist_64 *)(nb + s.st->symoff);
         for (uint32_t q = 0; q < s.st->nsyms && !rc; q++) {
             struct nlist_64 expect = was[q];
-            if (mrd_nlist_selected(buf, s.st, &was[q], &sel)) expect.n_desc |= N_WEAK_REF;
+            if (mrd_nlist_selected(buf, s.st, &was[q], &sel)) mwk_nlist_edit(h->mode, &expect);
             if (memcmp(&expect, &now[q], sizeof expect) != 0) {
-                fprintf(stderr, WHAT ": verification failed: symbol-table entry %u is "
-                                "not what the weaken meant it to be; refusing\n", q);
+                fprintf(stderr, "%s: verification failed: symbol-table entry %u is "
+                                "not what the %s meant it to be; refusing\n", h->what, q, h->verb);
                 rc = MR_REFUSED;
             }
         }
     }
     mwk_free3(&bind, &lazy, &weak);
-    mbd_free(&want);
+    mbd_free(&want); mbd_free(&wlazy); free(lev.v);
     if (rc) { free(nb); return rc; }
     free(buf);
     *pbuf = nb;
     *psize = nsize;
     return 0;
+}
+
+int mwk_weaken(uint8_t **pbuf, size_t *psize, const char *symbol, const char *lib,
+               mwk_report *rep) {
+    return mwk_run(&mwk_weakening, pbuf, psize, symbol, lib, rep);
+}
+
+int mwk_flatten(uint8_t **pbuf, size_t *psize, const char *symbol, const char *lib,
+                mwk_report *rep) {
+    return mwk_run(&mwk_flattening, pbuf, psize, symbol, lib, rep);
 }

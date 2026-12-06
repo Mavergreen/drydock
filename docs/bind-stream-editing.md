@@ -1,8 +1,7 @@
 # Bind-stream editing: per-symbol fixes for missing symbols
 
-Why Drydock has `import weaken` and plans `import flatten`, and how they
-differ from the shim libraries the Mavericks community already uses.
-`import flatten` is not built yet.
+Why Drydock has `import weaken` and `import flatten`, and how they differ
+from the shim libraries the Mavericks community already uses.
 
 ## The problem
 
@@ -52,7 +51,9 @@ binding as the app shipped it. There are three statements:
   a named library, such as a small shim.
 - **`import flatten SYMBOL LIB`** makes one import resolve from whichever
   loaded library defines it (flat lookup). A shim library can then supply it
-  without anyone naming the shim in the binary.
+  without anyone naming the shim in the binary. (Built. A lazy bind is
+  patched in place, so its ordinal opcode must be one byte and serve no
+  other symbol.)
 
 ## When per-symbol beats per-library
 

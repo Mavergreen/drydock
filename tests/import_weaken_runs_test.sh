@@ -4,7 +4,8 @@
 # moved into the non-lazy bind stream as a weak import, at launch, so a program
 # whose library lacks the symbol still launches. Its lazy binder ignores the
 # weak-import flag, which is why the bind has to move. `import weaken` makes
-# the move.
+# the move. And `import flatten` makes a bind flat-lookup, so dyld takes it
+# from whichever loaded image defines it.
 set -u
 BIN="${1:?usage: import_weaken_runs_test.sh <bindir>}"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -81,6 +82,23 @@ runs "absent lib, prog.moved: launches, no guarded line" 0 "launched" "$T/run/pr
 runs "absent lib, prog.moved unguarded: launched, then SIGSEGV" 139 "launched" "$T/run/prog.moved" unguarded
 ! grep -q 'Symbol not found' "$T/err" && ok "absent lib, prog.moved unguarded: killed by the call, not by dyld" \
     || bad "unguarded stderr" "$(cat "$T/err")"
+
+# --- import flatten: fw from a second loaded library -------------------------
+echo 'int x(void) { return 0; }' >"$T/x.c"
+echo 'int fw(void) { return 43; }' >"$T/xfw.c"
+"$CC" -dynamiclib -install_name @rpath/libx.dylib -o "$T/build/lib/libx.dylib" "$T/x.c" || exit 1
+"$CC" -dynamiclib -install_name @rpath/libx.dylib -o "$T/absent/libx.dylib" "$T/xfw.c" || exit 1
+"$CC" -o "$T/build/progx" "$T/prog.c" "$T/build/lib/libw.dylib" \
+    -Wl,-needed_library,"$T/build/lib/libx.dylib" -Wl,-rpath,@loader_path/lib || exit 1
+echo 'import flatten _fw @rpath/libw.dylib' | "$BIN/drydock-macho-rewrite" "$T/build/progx" "$T/build/progx.flat" \
+    || { echo "import_weaken_runs_test: import flatten refused" >&2; exit 1; }
+cp "$T/build/progx" "$T/run/progx"; cp "$T/build/progx.flat" "$T/run/progx.flat"
+cp "$T/build/lib/libw.dylib" "$T/run/lib/libw.dylib"
+cp "$T/absent/libx.dylib" "$T/run/lib/libx.dylib"
+runs "flatten, both define fw: the first loaded, libw, supplies it" 0 "launched${nl}guarded 42" "$T/run/progx.flat"
+cp "$T/absent/libw.dylib" "$T/run/lib/libw.dylib"
+runs "flatten, libw lacks fw: progx is refused by dyld" 133 "" "$T/run/progx"
+runs "flatten, libw lacks fw: progx.flat takes fw from libx" 0 "launched${nl}guarded 43" "$T/run/progx.flat"
 
 echo "import_weaken_runs_test: $fails failure(s)"
 [ "$fails" -eq 0 ] || exit 1
