@@ -169,6 +169,42 @@ loads "$T/e5a.tsv" --floor "$FLOOR" "$R/bin/e5a"
 expect "system: a floor alias names its target" "$T/e5a.tsv" /usr/lib/libc++.1.dylib \
     1 "$R/bin/e5a" load /usr/lib/libc++.1.dylib floor absolute
 
+# A symlink under --root resolves under the root, never on the host.
+mkdir -p "$T/lnk/usr/lib"
+cp "$T/stubs/libc++.1.dylib" "$T/lnk/usr/lib/libc++.1.real.dylib"
+ln -s /usr/lib/libc++.1.real.dylib "$T/lnk/usr/lib/libc++.1.dylib"
+loads "$T/e5l.tsv" --root "$T/lnk" --floor "$FLOOR" "$R/bin/e5"
+expect "symlink: an absolute link under --root is re-rooted" "$T/e5l.tsv" /usr/lib/libc++.1.dylib \
+    1 "$R/bin/e5" load "$T/lnk/usr/lib/libc++.1.real.dylib" found absolute
+mkdir -p "$T/lnkrel/usr/lib/real"
+cp "$T/stubs/libc++.1.dylib" "$T/lnkrel/usr/lib/real/libc++.1.dylib"
+ln -s ../lib/./real//libc++.1.dylib "$T/lnkrel/usr/lib/libc++.1.dylib"
+loads "$T/e5rel.tsv" --root "$T/lnkrel" --floor "$FLOOR" "$R/bin/e5"
+expect "symlink: a relative link under --root resolves beside it" "$T/e5rel.tsv" /usr/lib/libc++.1.dylib \
+    1 "$R/bin/e5" load "$T/lnkrel/usr/lib/real/libc++.1.dylib" found absolute
+mkdir -p "$T/lnkloop/usr/lib"
+ln -s libc++.1.dylib "$T/lnkloop/usr/lib/libc++.1.dylib"
+loads "$T/e5loop.tsv" --root "$T/lnkloop" --floor "$FLOOR" "$R/bin/e5"
+[ "$loads_rc" -eq 3 ] && grep -q "symbolic links" "$T/e5loop.tsv.err" \
+    && ok "symlink: a loop under --root exits 3, naming it" \
+    || bad "symlink: loop" "exit $loads_rc: $(cat "$T/e5loop.tsv.err")"
+mkdir -p "$T/lnkout/usr/lib"
+ln -s ../../../../../../../../../../etc/hosts "$T/lnkout/usr/lib/libc++.1.dylib"
+loads "$T/e5out.tsv" --root "$T/lnkout" --floor "$FLOOR" "$R/bin/e5"
+[ "$loads_rc" -eq 3 ] && grep -q "outside" "$T/e5out.tsv.err" \
+    && ok "symlink: a link that leaves --root exits 3, naming it" \
+    || bad "symlink: escape" "exit $loads_rc: $(cat "$T/e5out.tsv.err")"
+
+# A floor lookup reads a doubled slash as one, as the kernel does.
+GL=/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries
+lib "$T/stubs/libLLVMContainer.dylib" "$GL//libLLVMContainer.dylib"
+caller "$T/e5g.c" LLVMContainer
+"$CC" $FF -o "$R/bin/e5g" "$T/e5g.c" "$T/stubs/libLLVMContainer.dylib"
+{ cat "$FLOOR"; printf 'image\t%s/libLLVMContainer.dylib\t%s/libLLVMContainer.dylib\tno\n' "$GL" "$GL"; } >"$T/floor-gl.tsv"
+loads "$T/e5g.tsv" --floor "$T/floor-gl.tsv" "$R/bin/e5g"
+expect "system: a load path with // finds its floor image" "$T/e5g.tsv" "$GL/libLLVMContainer.dylib" \
+    1 "$R/bin/e5g" load "$GL/libLLVMContainer.dylib" floor absolute
+
 # ============================================================================
 # dedupe: first load wins, by install name
 # ============================================================================
@@ -313,6 +349,19 @@ cxx "$T/c4.tsv" --floor "$T/floor-libc.tsv" "$X/bin/c4"
     || bad "cxx-runtimes: floor machinery" "exit $cxx_rc: $(cat "$T/c4.tsv" "$T/c4.tsv.err")"
 [ -z "$(crow "$T/c4.tsv" "$X/bin/c4" /usr/lib/system/libsystem_c.dylib)" ] \
     && ok "cxx-runtimes: libsystem_c has no row" || bad "cxx-runtimes: libsystem_c row" "$(cat "$T/c4.tsv")"
+# So is a system image read from --root: a staged libsystem_c is no second runtime.
+printf 'int atexit_stub(void) { return 0; } int __cxa_atexit(void) { return 0; }\n' >"$T/sysc.c"
+mkdir -p "$X/sysroot/usr/lib/system"
+"$CC" $FF -dynamiclib -install_name /usr/lib/system/libsystem_c.dylib -o "$X/sysroot/usr/lib/system/libsystem_c.dylib" "$T/sysc.c"
+"$NM" -gU "$X/sysroot/usr/lib/system/libsystem_c.dylib" | grep -q ' ___cxa_atexit$' \
+    && ok "cxx-runtimes: the staged libsystem_c defines ___cxa_atexit (precondition)" \
+    || bad "cxx-runtimes: precondition" "no ___cxa_atexit: $("$NM" -gU "$X/sysroot/usr/lib/system/libsystem_c.dylib")"
+caller "$T/c9.c" libcxx atexit_stub
+"$CC" $FF -o "$X/bin/c9" "$T/c9.c" "$T/stubs/libc++.1.dylib" "$X/sysroot/usr/lib/system/libsystem_c.dylib"
+cxx "$T/c9.tsv" --root "$X/sysroot" --floor "$FLOOR" "$X/bin/c9"
+[ "$cxx_rc" -eq 0 ] && [ -z "$(crow "$T/c9.tsv" "$X/bin/c9" /usr/lib/system/libsystem_c.dylib)" ] \
+    && ok "cxx-runtimes: a system libsystem_c with machinery, read from --root, has no row and exits 0" \
+    || bad "cxx-runtimes: --root system machinery" "exit $cxx_rc: $(cat "$T/c9.tsv" "$T/c9.tsv.err")"
 
 # DIR: an app's executable, a .plugin bundle, and a dylib nothing loads.
 A="$T/prod/App.app/Contents"
@@ -342,6 +391,23 @@ cexpect "cxx-runtimes DIR: a dylib nothing loads" "$T/dir.tsv" "$A/Frameworks/li
     || bad "cxx-runtimes DIR: libused" "$(cat "$T/dir.tsv")"
 [ -z "$(awk -F'\t' -v l="$A/Frameworks/AppLink" '$1 == l' "$T/dir.tsv")" ] \
     && ok "cxx-runtimes DIR: a symlink is not followed" || bad "cxx-runtimes DIR: symlink" "$(cat "$T/dir.tsv")"
+# Files that begin 0xCAFEBABE but are not Mach-O: a Java class (its "nfat_arch"
+# is its version, 52), and one whose one arch lies outside the file.
+J="$T/prodj"
+mkdir -p "$J/classes"
+cp "$X/bin/c4" "$J/c4"
+printf '\312\376\272\276\000\000\000\064\000\017\012\000\002\000\003' >"$J/classes/Main.class"
+printf '\312\376\272\276\000\000\000\001\001\000\000\007\000\000\000\003\000\000\020\000\000\000\020\000\000\000\000\014' >"$J/classes/outside.bin"
+# 52 "arches" inside the file, the first an x86_64 one too small to hold a header.
+{ printf '\312\376\272\276\000\000\000\064\001\000\000\007\000\000\000\003\000\000\000\000\000\000\000\020\000\000\000\000'
+  head -c 1100 /dev/zero; } >"$J/classes/Big.class"
+cxx "$T/dirj.tsv" --floor "$FLOOR" "$J"
+[ "$cxx_rc" -eq 0 ] && [ -n "$(crow "$T/dirj.tsv" "$J/c4" /usr/lib/libc++abi.dylib)" ] \
+    && ok "cxx-runtimes DIR: Java classes and a fat header pointing outside the file are not Mach-O, and are skipped" \
+    || bad "cxx-runtimes DIR: class file" "exit $cxx_rc: $(cat "$T/dirj.tsv" "$T/dirj.tsv.err")"
+cxx "$T/classfile.tsv" --floor "$FLOOR" "$J/classes/Main.class"
+[ "$cxx_rc" -eq 3 ] && ok "cxx-runtimes: a Java class named as FILE still exits 3" \
+    || bad "cxx-runtimes: class FILE" "exit $cxx_rc: $(cat "$T/classfile.tsv.err")"
 P="$A/PlugIns/P.plugin/Contents/MacOS/P"
 cxx "$T/plug.tsv" --floor "$FLOOR" "$P"
 cexpect "cxx-runtimes: a FILE that is a bundle is a bundle root" "$T/plug.tsv" "$P" /usr/lib/libc++.1.dylib \

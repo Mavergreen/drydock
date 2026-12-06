@@ -260,21 +260,27 @@ const char *mld_default_floor(char *out, size_t outlen) {
 #define SL_NONE     0
 #define SL_BAD    (-1)
 
+/* The fat file's x86_64 arch entry, CPU_SUBTYPE_X86_64_ALL first; -1 when none. */
+static int pick_x86_64(const uint8_t *buf, int swapped, uint32_t narch) {
+    int pick = -1;
+    for (uint32_t i = 0; i < narch; i++) {
+        mfat_arch a;
+        mfat_get(buf, swapped, i, &a);
+        if (a.cputype != CPU_TYPE_X86_64) continue;
+        if (pick < 0 || (a.cpusubtype & ~CPU_SUBTYPE_MASK) == CPU_SUBTYPE_X86_64_ALL) pick = (int)i;
+    }
+    return pick;
+}
+
 static int x86_64_slice(uint8_t *buf, size_t size, mi_image *im) {
     uint32_t magic;
     if (size < sizeof magic) return SL_BAD;
     memcpy(&magic, buf, sizeof magic);
     if (magic == FAT_MAGIC || magic == FAT_CIGAM) {
-        uint32_t narch, i;
-        int swapped, pick = -1;
+        uint32_t narch;
+        int swapped, pick;
         if (mfat_parse(buf, size, &narch, &swapped) != 0) return SL_BAD;
-        for (i = 0; i < narch; i++) {
-            mfat_arch a;
-            mfat_get(buf, swapped, i, &a);
-            if (a.cputype != CPU_TYPE_X86_64) continue;
-            if (pick < 0 || (a.cpusubtype & ~CPU_SUBTYPE_MASK) == CPU_SUBTYPE_X86_64_ALL) pick = (int)i;
-        }
-        if (pick < 0) return SL_NONE;
+        if ((pick = pick_x86_64(buf, swapped, narch)) < 0) return SL_NONE;
         mfat_arch a;
         mfat_get(buf, swapped, (uint32_t)pick, &a);
         return mi_wrap(buf + a.offset, a.size, im) == 0 ? SL_FOUND : SL_BAD;
@@ -361,12 +367,6 @@ static int image_machinery(const mi_image *im) {
         if (hit) return hit;
     }
     return 0;
-}
-
-int mld_machinery(const uint8_t *buf, size_t size) {
-    mi_image im;
-    if (x86_64_slice((uint8_t *)buf, size, &im) != SL_FOUND) return -1;
-    return image_machinery(&im);
 }
 
 /* ---- the graph ------------------------------------------------------------ */
@@ -530,15 +530,92 @@ static int try_host(graph *g, const char *hp, cand *c) {
     return 0;
 }
 
+#define MLD_MAX_LINKS 32
+
+/* *out: the host path of `v`, an absolute path on the target system, under
+ * --root, with each symlink resolved inside the root: an absolute target
+ * re-rooted, a relative one beside the link. */
+static int under_root(graph *g, const char *v, char **out) {
+    char path[PATH_MAX], todo[PATH_MAX], link[PATH_MAX], next[PATH_MAX];
+    size_t rl = strlen(g->root), len = rl;
+    int links = 0;
+    const char *p = todo;
+    *out = NULL;
+    if (rl >= sizeof path || strlen(v) >= sizeof todo) goto toolong;
+    memcpy(path, g->root, rl + 1);
+    memcpy(todo, v, strlen(v) + 1);
+    for (;;) {
+        while (*p == '/') p++;
+        if (!*p) break;
+        const char *q = strchr(p, '/');
+        size_t n = q ? (size_t)(q - p) : strlen(p);
+        if (n == 1 && p[0] == '.') { p += n; continue; }
+        if (n == 2 && p[0] == '.' && p[1] == '.') {
+            if (len == rl) {
+                fprintf(stderr, WHAT ": %s resolves outside %s; refusing\n", v, g->root);
+                return fail(g, MLD_MALFORMED);
+            }
+            while (len > rl && path[len] != '/') len--;
+            path[len] = '\0';
+            p += n;
+            continue;
+        }
+        size_t at = len;
+        if (len + 1 + n >= sizeof path) goto toolong;
+        path[len++] = '/';
+        memcpy(path + len, p, n);
+        len += n;
+        path[len] = '\0';
+        p += n;
+        struct stat st;
+        if (lstat(path, &st) != 0) {
+            if (len + strlen(p) >= sizeof path) goto toolong;
+            strcpy(path + len, p);
+            break;
+        }
+        if (!S_ISLNK(st.st_mode)) continue;
+        if (++links > MLD_MAX_LINKS) {
+            fprintf(stderr, WHAT ": %s: too many levels of symbolic links under %s; refusing\n", v, g->root);
+            return fail(g, MLD_MALFORMED);
+        }
+        ssize_t ln = readlink(path, link, sizeof link - 1);
+        if (ln < 0) {
+            fprintf(stderr, WHAT ": %s: cannot read the symbolic link\n", path);
+            return fail(g, MLD_UNREADABLE);
+        }
+        link[ln] = '\0';
+        if ((size_t)snprintf(next, sizeof next, "%s/%s", link, p) >= sizeof next) goto toolong;
+        memcpy(todo, next, strlen(next) + 1);
+        p = todo;
+        len = link[0] == '/' ? rl : at;
+        path[len] = '\0';
+    }
+    if (!(*out = dup_s(path))) return oom(g);
+    return 0;
+toolong:
+    fprintf(stderr, WHAT ": %s: the path under %s is too long\n", v, g->root);
+    return fail(g, MLD_MALFORMED);
+}
+
+/* A floor table's paths have no doubled slash; the kernel reads one as one. */
+static char *one_slash(const char *p) {
+    char *s = dup_s(p), *w = s;
+    if (!s) return NULL;
+    for (const char *r = s; *r; r++)
+        if (!(*r == '/' && w > s && w[-1] == '/')) *w++ = *r;
+    *w = '\0';
+    return s;
+}
+
 /* `p` on the target system when `virt`, else on the host. */
 static int try_path(graph *g, const char *p, int virt, cand *c) {
     memset(c, 0, sizeof *c);
     if (!virt) return try_host(g, p, c);
     if (is_system(p)) {
         if (g->root) {
-            char *hp = join(g->root, strlen(g->root), p);
+            char *hp;
             struct stat st;
-            if (!hp) return oom(g);
+            if (under_root(g, p, &hp)) return g->rc;
             if (stat(hp, &st) == 0 && S_ISREG(st.st_mode)) {
                 int r = try_host(g, hp, c);
                 free(hp);
@@ -546,7 +623,10 @@ static int try_path(graph *g, const char *p, int virt, cand *c) {
             }
             free(hp);
         }
-        long i = floor_lookup(g->floor, p);
+        char *fp = one_slash(p);
+        if (!fp) return oom(g);
+        long i = floor_lookup(g->floor, fp);
+        free(fp);
         if (i < 0) { c->status = R_UNRESOLVED; return 0; }
         if (!(c->n = floor_node(g->floor, i))) return oom(g);
         if (!(c->path = dup_s(c->n->path))) return oom(g);
@@ -554,8 +634,8 @@ static int try_path(graph *g, const char *p, int virt, cand *c) {
         return 0;
     }
     if (!g->root) return try_host(g, p, c);
-    char *hp = join(g->root, strlen(g->root), p);
-    if (!hp) return oom(g);
+    char *hp;
+    if (under_root(g, p, &hp)) return g->rc;
     int r = try_host(g, hp, c);
     free(hp);
     return r;
@@ -773,14 +853,14 @@ typedef struct { char *path; uint32_t filetype; int in_bundle; } cx_file;
 typedef struct {
     cx_file *f; size_t n, cap;
     char **reached; size_t nreached, capreached;
-    const char *entry, *kind;
+    const char *entry, *kind, *root;
     void (*row)(const mld_cxx_row *, void *); void *ctx;
     int abis, unresolved, oom;
 } cx;
 
 /* 1 with *filetype set when `path` is a Mach-O with an x86_64 slice, 0 when it
- * is not a Mach-O or has no x86_64 slice, or an MLD_ error already reported. */
-static int cx_filetype(const char *path, uint32_t *filetype, int quiet) {
+ * has no x86_64 slice, or an MLD_ error already reported. */
+static int cx_filetype(const char *path, uint32_t *filetype) {
     uint8_t *buf;
     size_t size;
     uint32_t magic = 0;
@@ -793,8 +873,8 @@ static int cx_filetype(const char *path, uint32_t *filetype, int quiet) {
     if (magic != FAT_MAGIC && magic != FAT_CIGAM && magic != MH_MAGIC_64 && magic != MH_MAGIC &&
         magic != MH_CIGAM && magic != MH_CIGAM_64) {
         free(buf);
-        if (!quiet) fprintf(stderr, CX ": %s: not a Mach-O\n", path);
-        return quiet ? 0 : MLD_MALFORMED;
+        fprintf(stderr, CX ": %s: not a Mach-O\n", path);
+        return MLD_MALFORMED;
     }
     int sl = x86_64_slice(buf, size, &im);
     if (sl == SL_FOUND) *filetype = im.hdr->filetype;
@@ -805,6 +885,71 @@ static int cx_filetype(const char *path, uint32_t *filetype, int quiet) {
     }
     if (sl == SL_NONE) fprintf(stderr, CX ": %s: no x86_64 slice; not a root\n", path);
     return sl == SL_FOUND;
+}
+
+static uint32_t be32(const uint8_t *b) {
+    return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3];
+}
+
+/* As cx_filetype, for a file found in DIR, from its first bytes and its
+ * x86_64 slice's header; the roots are read whole later. A file that is not
+ * a Mach-O is 0: so is a 0xCAFEBABE one with 20 or more arches, or with an
+ * arch outside the file, as file(1) judges, since a Java class begins so. */
+static int cx_peek(const char *path, uint32_t *filetype) {
+    uint8_t head[4096];
+    struct mach_header_64 mh;
+    struct stat st;
+    size_t n = 0, size;
+    uint32_t magic = 0;
+    int rc = 0, fd = open(path, O_RDONLY);
+    if (fd < 0 || fstat(fd, &st) != 0 || st.st_size < 0) goto unreadable;
+    size = (size_t)st.st_size;
+    while (n < sizeof head && n < size) {
+        ssize_t r = read(fd, head + n, (size < sizeof head ? size : sizeof head) - n);
+        if (r <= 0) goto unreadable;
+        n += (size_t)r;
+    }
+    if (n >= sizeof magic) memcpy(&magic, head, sizeof magic);
+    if (magic == MH_MAGIC_64) {
+        if (n < sizeof mh) goto bad;
+        memcpy(&mh, head, sizeof mh);
+        if (mh.cputype == CPU_TYPE_X86_64) { *filetype = mh.filetype; rc = 1; }
+    } else if (magic == FAT_MAGIC || magic == FAT_CIGAM) {
+        uint32_t narch = be32(head + 4);
+        int swapped = magic == FAT_CIGAM, pick;
+        if (narch >= 20 || sizeof(struct fat_header) + (uint64_t)narch * sizeof(struct fat_arch) > n) {
+            close(fd);
+            return 0;
+        }
+        for (uint32_t i = 0; i < narch; i++) {
+            mfat_arch a;
+            mfat_get(head, swapped, i, &a);
+            if ((uint64_t)a.offset + a.size > size) { close(fd); return 0; }
+        }
+        if ((pick = pick_x86_64(head, swapped, narch)) >= 0) {
+            mfat_arch a;
+            mfat_get(head, swapped, (uint32_t)pick, &a);
+            if (a.size < sizeof mh || pread(fd, &mh, sizeof mh, a.offset) != (ssize_t)sizeof mh ||
+                mh.magic != MH_MAGIC_64)
+                goto bad;
+            *filetype = mh.filetype;
+            rc = 1;
+        }
+    } else if (magic != MH_MAGIC && magic != MH_CIGAM && magic != MH_CIGAM_64) {
+        close(fd);
+        return 0;
+    }
+    close(fd);
+    if (!rc) fprintf(stderr, CX ": %s: no x86_64 slice; not a root\n", path);
+    return rc;
+bad:
+    close(fd);
+    fprintf(stderr, CX ": %s: not a readable Mach-O\n", path);
+    return MLD_MALFORMED;
+unreadable:
+    if (fd >= 0) close(fd);
+    fprintf(stderr, CX ": %s: cannot open or read\n", path);
+    return MLD_UNREADABLE;
 }
 
 static int ends_with(const char *s, size_t len, const char *suffix) {
@@ -833,7 +978,7 @@ static int cx_walk(cx *x, char *dir, int in_bundle) {
             rc = cx_walk(x, p, b);
         } else if (S_ISREG(st.st_mode)) {
             uint32_t ft = 0;
-            int r = cx_filetype(p, &ft, 1);
+            int r = cx_peek(p, &ft);
             if (r < 0) rc = r;
             else if (r == 1 && (ft == MH_EXECUTE || ft == MH_BUNDLE || ft == MH_DYLIB)) {
                 if (grow((void **)&x->f, &x->cap, x->n, sizeof *x->f)) {
@@ -877,6 +1022,17 @@ static void cx_reach(cx *x, const char *path) {
     x->nreached++;
 }
 
+/* A system image, by its install name or by where it sits on the target
+ * system: in the floor table, or under --root. */
+static int cx_system(const cx *x, const mld_row *r) {
+    if (is_system(r->install_name)) return 1;
+    if (!strcmp(r->status, "floor")) return is_system(r->path);
+    if (!x->root || !*x->root) return 0;
+    size_t rl = strlen(x->root);
+    while (rl > 1 && x->root[rl - 1] == '/') rl--;
+    return !strncmp(r->path, x->root, rl) && r->path[rl] == '/' && is_system(r->path + rl);
+}
+
 static void cx_row(const mld_row *r, void *ctx) {
     cx *x = ctx;
     int weak = !strcmp(r->kind, "weak");
@@ -897,7 +1053,7 @@ static void cx_row(const mld_row *r, void *ctx) {
     int floor = !strcmp(r->status, "floor");
     if (!floor && r->depth > 0) cx_reach(x, r->path);
     if (!strncmp(base, "libc++.", 7)) cx_emit(x, r, "libc++", r->machinery ? "yes" : "no");
-    if (floor) {
+    if (cx_system(x, r)) {
         if (!strncmp(base, "libc++abi", 9)) {
             cx_emit(x, r, "libc++abi", r->machinery ? "yes" : "no");
             if (r->machinery == 1) x->abis++;
@@ -911,7 +1067,7 @@ static void cx_row(const mld_row *r, void *ctx) {
 }
 
 static int cx_root(cx *x, const char *file, const char *kind, const char *root, const mld_floor *floor) {
-    x->entry = file; x->kind = kind; x->abis = 0;
+    x->entry = file; x->kind = kind; x->root = root; x->abis = 0;
     int rc = mld_resolve(file, root, floor, cx_row, x);
     if (rc) return rc;
     if (x->oom) { fprintf(stderr, CX ": out of memory\n"); return MLD_UNREADABLE; }
@@ -941,7 +1097,7 @@ int mld_cxx_runtimes(const char *target, const char *root, const mld_floor *floo
     }
     if (!S_ISDIR(st.st_mode)) {
         uint32_t ft = 0;
-        int r = cx_filetype(target, &ft, 0);
+        int r = cx_filetype(target, &ft);
         if (r < 0) return r;
         if (r == 0) return MLD_MALFORMED;
         if (ft != MH_EXECUTE && ft != MH_BUNDLE && ft != MH_DYLIB) {

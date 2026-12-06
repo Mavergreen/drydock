@@ -989,6 +989,10 @@ from the host: they come from \fIDIR\fR when it holds them, else from the
 floor table, and a system path in neither is \fBunresolved\fR.
 Another absolute path is read at \fIDIR\fR/PATH with \fB--root\fR, or at
 PATH on the host without it.
+A symlink under \fIDIR\fR is resolved inside it: an absolute target is read
+under \fIDIR\fR too, and a loop, or a path that leads outside \fIDIR\fR,
+is refused.
+A floor table lookup reads a doubled slash in the path as one.
 \fB--floor\fR names the floor table; without it, \fBloads\fR reads
 \fB../share/drydock/loads/reference/floor.tsv\fR from the directory
 holding the real binary (symlinks resolved), where the release installs it.
@@ -1048,6 +1052,9 @@ bundle (\fBMH_BUNDLE\fR, or an executable inside a \fB.bundle\fR,
 \fB.plugin\fR or \fB.appex\fR) is a root, and then every dylib that no
 executable or bundle in DIR reaches.
 A file with no x86_64 slice is named on standard error and is not a root.
+A file in DIR is classified by its header; one beginning 0xCAFEBABE with 20
+or more arches, or with an arch outside the file, such as a Java class, is
+not a Mach-O and is passed over, as \fBfile\fR(1) does.
 .PP
 The columns are \fBentry\fR (the root), \fBroot_kind\fR
 (\fBexecutable\fR, \fBbundle\fR or \fBorphan-dylib\fR), \fBrole\fR,
@@ -1065,8 +1072,10 @@ shipyard\[aq]s \fBcxxabi-machinery.txt\fR.
 \fBmachinery\fR is \fByes\fR, or \fBre-export-only\fR for a
 \fBlibc++abi\fR that defines none.
 .IP \[bu] 2
-\fBlibc++abi\fR, for a floor image: only by its name, with the floor
-table\[aq]s \fByes\fR or \fBno\fR.
+\fBlibc++abi\fR, for a system image, one whose install name, or path on
+the target system, is under \fB/usr/lib/\fR or \fB/System/\fR, whether
+read from the floor table or from \fB--root\fR: only by its name, with its
+\fByes\fR or \fBno\fR.
 The pattern also matches the C library\[aq]s \fB___cxa_atexit\fR and
 libunwind\[aq]s \fB__Unwind_\fR symbols, which are no second runtime.
 .PP
@@ -1093,6 +1102,18 @@ Growing the header.
 \fBsymbol rename\fR renames only in relocatable objects and thin
 archives of them; a linked image, or a universal archive, is refused.
 It does not rewrite DWARF, so a debugger shows the old name.
+.IP \[bu] 2
+\fBloads\fR and \fBcxx-runtimes\fR read a fat file\[aq]s plain
+x86_64 slice; on a Haswell Mac, 10.9 runs an
+\fBx86_64h\fR slice instead when there is one.
+.IP \[bu] 2
+\fBloads\fR does not model two dyld searches: the retry of an
+\fB@executable_path\fR or \fB@loader_path\fR name from the real path of a
+FILE or loader reached through a symlink, and the fallback search
+(\fBDYLD_FALLBACK_LIBRARY_PATH\fR, by default \fB$HOME/lib\fR,
+\fB/usr/local/lib\fR, \fB/lib\fR and \fB/usr/lib\fR) for a library not
+found.
+Either can make a load \fBmissing\fR that 10.9 would find.
 .IP \[bu] 2
 \fBvnodeop replace\fR takes only an x86_64 kext, in a script with no other
 statement; its output keeps the input\[aq]s size and \fB__LINKEDIT\fR layout.
