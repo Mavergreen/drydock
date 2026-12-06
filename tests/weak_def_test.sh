@@ -102,6 +102,9 @@ has_weak_defines "$T/one" \
 grep -q "announced 1 strong definition (0 already announced)" "$T/run.err" \
     && ok "empty: ... and the report counts what it announced" \
     || bad "empty: report" "$(cat "$T/run.err")"
+grep -q "^      set MH_WEAK_DEFINES$" "$T/run.err" \
+    && ok "empty: ... and says it set MH_WEAK_DEFINES" \
+    || bad "empty: flag log" "$(cat "$T/run.err")"
 
 run "$T/one" "$T/two" "weak-def announce _strong"
 [ "$run_rc" -eq 0 ] && cmp -s "$T/one" "$T/two" \
@@ -110,6 +113,16 @@ run "$T/one" "$T/two" "weak-def announce _strong"
 grep -q "announced 0 strong definitions (1 already announced)" "$T/run.err" \
     && ok "again: ... and the report says it was already announced" \
     || bad "again: report" "$(cat "$T/run.err")"
+grep -q "set MH_WEAK_DEFINES" "$T/run.err" \
+    && bad "again: flag log" "the flag was already set, yet: $(cat "$T/run.err")" \
+    || ok "again: ... and, the flag already set, does not say it set MH_WEAK_DEFINES"
+"$MKB" clearflag "$T/one" "$T/one0" 8000
+run "$T/one0" "$T/one1" "weak-def announce _strong"
+[ "$run_rc" -eq 0 ] && has_weak_defines "$T/one1" && [ "$(weak_hex "$T/one1")" = "$(hex _strong)" ] &&
+    grep -q "announced 0 strong definitions (1 already announced)" "$T/run.err" &&
+    grep -q "^      set MH_WEAK_DEFINES$" "$T/run.err" \
+    && ok "flag only: announced but with MH_WEAK_DEFINES clear, it sets the flag, adds nothing, and says so" \
+    || bad "flag only" "exit $run_rc: $(weak_hex "$T/one1" 2>&1): $(cat "$T/run.err")"
 
 # ============================================================================
 # merged with what is there, in strcmp order
@@ -232,6 +245,19 @@ wd "$T/wd.sw" --floor "$FLOOR" "$T/sw"
     && ok "weak-defs: as ld64.lld linked it, both are already announced" \
     || bad "weak-defs: as linked" "exit $wd_rc: [$(cat "$T/wd.sw")]; $(cat "$T/wd.sw.err")"
 
+"$MKB" clearflag "$T/sw" "$T/swnf" 8000
+wd "$T/wd.swnf" --floor "$FLOOR" "$T/swnf"
+want=$(printf '%s\n%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" "$(row x86_64 _strong2 no)" \
+    "weak-def announce _strong _strong2")
+[ "$wd_rc" -eq 1 ] && [ "$(cat "$T/wd.swnf")" = "$want" ] \
+    && ok "weak-defs: announcements without MH_WEAK_DEFINES abort like none, so the rows say no and the statement follows" \
+    || bad "weak-defs: flag clear" "exit $wd_rc: [$(cat "$T/wd.swnf")], wanted [$want]; $(cat "$T/wd.swnf.err")"
+run "$T/swnf" "$T/swnf1" "$(tail -1 "$T/wd.swnf")"
+wd "$T/wd.swnf1" --floor "$FLOOR" "$T/swnf1"
+[ "$run_rc" -eq 0 ] && [ "$wd_rc" -eq 0 ] && cmp -s "$T/wd.swnf1" "$T/wd.sw" \
+    && ok "weak-defs: ... and running that statement, which only sets the flag, leaves nothing unannounced" \
+    || bad "weak-defs: flag clear, after" "script exit $run_rc, report exit $wd_rc: [$(cat "$T/wd.swnf1")]; $(cat "$T/run.err" "$T/wd.swnf1.err")"
+
 wd "$T/wd.s10" --floor "$FLOOR" "$T/s10"
 want=$(printf '%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" "weak-def announce _strong")
 [ "$wd_rc" -eq 1 ] && [ "$(cat "$T/wd.s10")" = "$want" ] \
@@ -276,9 +302,23 @@ wd "$T/wd.fd2" --floor "$FLOOR" "$T/fd2"
 
 mkdir -p "$T/emptyroot"
 wd "$T/wd.missing" --root "$T/emptyroot" --floor "$FLOOR" "$T/sw0"
-[ "$wd_rc" -eq 0 ] && [ "$(cat "$T/wd.missing")" = "$H" ] && grep -q "1 load not compared" "$T/wd.missing.err" \
-    && ok "weak-defs: a load not found is not compared, and stderr says so" \
+[ "$wd_rc" -eq 3 ] && [ ! -s "$T/wd.missing" ] && grep -q "@rpath/libw.dylib" "$T/wd.missing.err" \
+    && ok "weak-defs: a library it loads and could not read exits 3, naming it, with no report" \
     || bad "weak-defs: missing" "exit $wd_rc: [$(cat "$T/wd.missing")]; $(cat "$T/wd.missing.err")"
+"$CC" $FF -o "$T/swk" "$T/s1.c" -Wl,-weak_library,"$LIBW" -Wl,-rpath,"$T/lib"
+"$MKB" set "$T/swk" "$T/swk0" weak done
+wd "$T/wd.swk" --root "$T/emptyroot" --floor "$FLOOR" "$T/swk0"
+[ "$wd_rc" -eq 0 ] && [ "$(cat "$T/wd.swk")" = "$H" ] && grep -q "1 load not compared" "$T/wd.swk.err" \
+    && ok "weak-defs: a weak load not found is not compared, as dyld skips it, and stderr says so" \
+    || bad "weak-defs: missing weak load" "exit $wd_rc: [$(cat "$T/wd.swk")]; $(cat "$T/wd.swk.err")"
+# A load of a system path that is in neither --root nor the floor table.
+"$CC" $FF -dynamiclib -install_name /usr/lib/libdrydocknotinfloor.dylib -o "$T/libnf.dylib" "$T/w.c"
+"$CC" $FF -o "$T/snf" "$T/s1.c" "$T/libnf.dylib"
+"$MKB" set "$T/snf" "$T/snf0" weak done
+wd "$T/wd.snf" --floor "$FLOOR" "$T/snf0"
+[ "$wd_rc" -eq 0 ] && [ "$(cat "$T/wd.snf")" = "$H" ] && grep -q "1 load not compared" "$T/wd.snf.err" \
+    && ok "weak-defs: an unread system load is not compared, and stderr says so" \
+    || bad "weak-defs: unread system load" "exit $wd_rc: [$(cat "$T/wd.snf")]; $(cat "$T/wd.snf.err")"
 
 wd "$T/wd.usage" --floor "$FLOOR"
 [ "$wd_rc" -eq 2 ] && ok "weak-defs: no FILE is a usage error, exit 2" || bad "weak-defs: usage" "exit $wd_rc"

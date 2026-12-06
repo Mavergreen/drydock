@@ -292,14 +292,20 @@ definitions of every LIB and of every image \fBloads\fR finds for FILE
 with status \fBfound\fR, each library once by its real path.
 \fB--root\fR and \fB--floor\fR are as for \fBloads\fR.
 The floor table records no exports, so floor images are not compared, and
-a line on standard error says how many; another names how many loads were
-not found.
+a line on standard error says how many; another says how many weak or
+system loads were not found, which are not compared either.
+A load that is neither weak nor a system path and that was not read
+(\fBmissing\fR, \fBunresolved\fR or \fBno-slice\fR) is named on
+standard error, with no report, since its definitions could not be compared.
 A library\[aq]s slice is the one with FILE\[aq]s slice\[aq]s arch name,
 else its cputype.
 .PP
 Standard output is TSV with the columns \fBarch\fR, \fBsymbol\fR,
 \fBlibrary\fR and \fBannounced\fR (\fByes\fR or \fBno\fR), one row per
 slice, symbol and library, sorted.
+A symbol is \fBannounced\fR only when the slice\[aq]s weak-bind stream
+announces it and its header has \fBMH_WEAK_DEFINES\fR: without the flag,
+10.9\[aq]s dyld ignores the announcements.
 If any row says \fBno\fR, a blank line and the statement follow: one
 \fBweak-def announce\fR line naming every unannounced symbol, sorted, each
 once.
@@ -311,7 +317,8 @@ each block as its own script.
 .PP
 \fBweak-defs\fR exits 0 when nothing is unannounced, 1 when something
 is, 2 for a usage error, and 3 when FILE, a LIB, a dylib it loads, or the
-floor table is unreadable or malformed.
+floor table is unreadable or malformed, or when a load that is neither weak
+nor a system path was not read.
 .SS Re-signing
 Every edit invalidates a code signature, and known port flows re-sign ad
 hoc afterwards (\fBcodesign --force --sign -\fR).

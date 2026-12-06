@@ -383,6 +383,7 @@ static int mwd_collide_part(const char *prog_label, const mwd_part *pp, const mw
     int rc = mwd_defs(prog_label, pp, 0, &strong);
     if (rc) return rc;
     if ((rc = mwd_announced(prog_label, pp, &weak)) != 0) { mwd_names_free(&strong); return rc; }
+    const int flagged = (((const struct mach_header_64 *)pp->buf)->flags & MH_WEAK_DEFINES) != 0;
     for (int l = 0; l < nlib && !rc; l++) {
         mwd_part *lp = NULL, *pick = NULL;
         size_t nl = 0;
@@ -396,7 +397,7 @@ static int mwd_collide_part(const char *prog_label, const mwd_part *pp, const mw
             for (size_t k = 0; k < strong.n && !rc; k++) {
                 if (!bsearch(&strong.v[k], lw.v, lw.n, sizeof *lw.v, mwd_strp_cmp)) continue;
                 int announced = 0;
-                for (size_t j = 0; j < weak.n; j++)
+                for (size_t j = 0; j < weak.n && flagged; j++)
                     if (mwd_is_announcement(&weak.v[j]) && strcmp(weak.v[j].symbol, strong.v[k]) == 0)
                         announced = 1;
                 rc = mwd_add(out, pp->arch, strong.v[k], libs[l].label, announced);

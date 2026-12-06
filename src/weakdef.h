@@ -29,7 +29,7 @@ int mwd_merge(mbd_list *weak, const char *const *symbols, int n, int *added);
  * program exports the symbol as a strong definition of its own (kind regular
  * or thread-local) and the library's matching slice (same arch name, else
  * same cputype) exports it as a weak definition. `announced` says whether the
- * slice's weak-bind stream announces it. */
+ * slice's weak-bind stream announces it and its header has MH_WEAK_DEFINES. */
 typedef struct { char arch[32]; char *symbol; const char *library; int announced; } mwd_collision;
 typedef struct {
     mwd_collision *v; size_t n, cap;

@@ -260,6 +260,7 @@ static void me_log_announce(FILE *log, const mwd_report *r) {
     char c1[32];
     me_say(log, "      announced %d strong definition%s (%d already announced)\n",
            r->added, r->added == 1 ? "" : "s", r->already);
+    if (r->set_weak_defines) me_say(log, "      set MH_WEAK_DEFINES\n");
     if (r->linkedit_after > r->linkedit_before)
         me_say(log, "      __LINKEDIT extended by %s bytes\n",
                me_count(c1, (long)(r->linkedit_after - r->linkedit_before)));

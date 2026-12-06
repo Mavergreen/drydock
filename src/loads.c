@@ -504,6 +504,8 @@ static int is_system(const char *p) {
     return !strncmp(p, "/usr/lib/", 9) || !strncmp(p, "/System/", 8);
 }
 
+int mld_is_system(const char *path) { return is_system(path); }
+
 static char *join(const char *a, size_t alen, const char *b) {
     size_t blen = strlen(b);
     char *p = malloc(alen + blen + 1);

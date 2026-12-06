@@ -788,7 +788,7 @@ static int cmd_cxx_runtimes(const char *target, const char *root, const char *fl
  * drydock-macho-rewrite(1) "Reporting unannounced definitions". Every LIB named,
  * and every image `loads` finds for FILE, by real path and once each; floor
  * images record no exports and are only counted. */
-struct wds_ctx { char **paths; size_t n, cap; int floor_images, unread, oom; };
+struct wds_ctx { char **paths; size_t n, cap; int floor_images, unread, unread_needed, oom; };
 
 static int wds_add(struct wds_ctx *x, const char *path) {
     char real[PATH_MAX];
@@ -811,7 +811,15 @@ static void wds_row(const mld_row *r, void *ctx) {
     struct wds_ctx *x = ctx;
     if (r->depth == 0) return;
     if (!strcmp(r->status, "floor")) x->floor_images++;
-    else if (strcmp(r->status, "found")) x->unread++;
+    else if (strcmp(r->status, "found")) {
+        x->unread++;
+        if (strcmp(r->kind, "weak") && !mld_is_system(r->install_name)) {
+            fprintf(stderr, "drydock-macho-rewrite weak-defs: %s loads %s, which is %s; its weak "
+                            "definitions cannot be compared (see `loads`)\n",
+                    r->loader, r->install_name, r->status);
+            x->unread_needed++;
+        }
+    }
     else if (wds_add(x, r->path) == EX_FAIL) x->oom = 1;
 }
 
@@ -838,6 +846,7 @@ static int cmd_weak_defs(const char *path, const char *root, const char *floor_p
     if (!rc) {
         if (mld_resolve(file, root, floor, wds_row, &x) != MLD_OK) rc = EX_LOADS_BAD;
         else if (x.oom) rc = EX_FAIL;
+        else if (x.unread_needed) rc = EX_LOADS_BAD;
         mld_floor_free(floor);
     }
     if (!rc)
