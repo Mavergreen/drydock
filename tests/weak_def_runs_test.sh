@@ -1,0 +1,84 @@
+#!/bin/sh
+# platform: 10.9-only -- runs a C++ fixture through libcxx22 on 10.9's dyld
+# tests/weak_def_runs_test.sh -- `weak-def announce` fixes a mixed-allocator abort.
+#
+# The program defines operator new/delete itself and links libcxx22's libc++.
+# On 10.9 dyld2 coalesces weak definitions only among images that announce
+# them, so the library's own operator delete frees what the program's operator
+# new allocated, and free() aborts (132). Announcing the program's strong
+# definitions is the fix; announcing a subset is not.
+set -u
+BIN="${1:?usage: weak_def_runs_test.sh <bindir>}"
+DMR="$BIN/drydock-macho-rewrite"
+[ -x "$DMR" ] || { echo "weak_def_runs_test: $DMR not found" >&2; exit 1; }
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+L=${LIBCXX22:-/usr/local/mavergreen/libcxx22}
+if [ "$(uname -s)" != Darwin ] || [ "$(uname -r | cut -d. -f1)" != 13 ] || [ "${DRYDOCK_HOST_ARM64:-}" = 1 ]; then
+    echo "SKIP: dyld2's weak-definition coalescing is 10.9's; this is not 10.9"; exit 77
+fi
+[ -f "$L/lib/libc++.1.dylib" ] || { echo "SKIP: no libcxx22 ($L/lib/libc++.1.dylib; set LIBCXX22)"; exit 77; }
+. "$ROOT/tests/lib/toolchain.sh"
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/weak_def_runs_test.XXXXXX") || exit 1
+T=$(cd "$T" && pwd -P)
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
+
+fails=0
+ok()  { echo "PASS $1"; }
+bad() { echo "FAIL $1: $2"; fails=$((fails + 1)); }
+
+"$HOST_CC" -O2 -o "$T/mkbindstream" "$HERE/mkbindstream.c" || exit 1
+MKB="$T/mkbindstream"
+
+cat >"$T/t.cc" <<'CC'
+#include <cstdlib>
+#include <cstdio>
+#include <new>
+#include <thread>
+void *operator new(std::size_t n) { char *p = (char *)std::malloc(n + 16); if (!p) throw std::bad_alloc(); return p + 16; }
+void operator delete(void *p) noexcept { if (p) std::free((char *)p - 16); }
+void operator delete(void *p, std::size_t) noexcept { if (p) std::free((char *)p - 16); }
+int main() {
+  std::thread t([] {}); t.join();
+  std::thread u([] {}); u.join();
+  std::puts("ok");
+  return 0;
+}
+CC
+"$CXX" -std=c++17 -O1 -c -o "$T/t.o" "$T/t.cc" || exit 1
+"$CXX" --no-default-config --target=x86_64-apple-macos10.9 -nostdlib++ -o "$T/t" "$T/t.o" \
+    "$L/lib/libc++.1.dylib" "$L/lib/libc++abi.1.dylib" -Wl,-rpath,"$L/lib" -fuse-ld=lld || exit 1
+
+# runs NAME FILE WANTED_RC WANTED_OUT
+runs() {
+    chmod +x "$2"
+    out=$("$2" 2>/dev/null); rc=$?
+    [ "$rc" -eq "$3" ] && [ "$out" = "$4" ] && ok "$1" || bad "$1" "exit $rc (wanted $3), output '$out'"
+}
+announce() { # IN OUT NAME...
+    in=$1 out=$2; shift 2
+    printf '%s\n' "weak-def announce $*" | "$DMR" "$in" "$out" >/dev/null 2>"$T/err" \
+        || { bad "announce $*" "$(cat "$T/err")"; return 1; }
+}
+
+runs "as linked, it prints ok" "$T/t" 0 ok
+
+"$MKB" set "$T/t" "$T/stripped" weak done || exit 1
+runs "with its weak-bind stream emptied, the allocator mismatch aborts" "$T/stripped" 132 ""
+
+announce "$T/stripped" "$T/all" __ZdlPv __ZdlPvm __Znwm \
+    && runs "announcing all three of its strong definitions fixes it" "$T/all" 0 ok
+
+announce "$T/stripped" "$T/one" __ZdlPv \
+    && runs "announcing __ZdlPv alone still aborts" "$T/one" 132 ""
+
+"$MKB" clearflag "$T/stripped" "$T/noflag" 8000 || exit 1
+announce "$T/noflag" "$T/allflag" __ZdlPv __ZdlPvm __Znwm \
+    && runs "without MH_WEAK_DEFINES, announcing sets it and it runs" "$T/allflag" 0 ok
+
+echo "weak_def_runs_test: $fails failure(s)"
+[ "$fails" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: weak_def_runs_test.sh'

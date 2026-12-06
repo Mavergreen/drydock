@@ -1210,6 +1210,11 @@ drydock_macos_test(import_redirect_test "Mach-O fixtures built with clang22 and 
 drydock_macos_test(weak_def_test "Mach-O fixtures built with clang22 and ld64.lld, mkbindstream"
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/weak_def_test.sh" "${DRYDOCK_BIN}")
 
+# The same statement at run time: a C++ fixture through libcxx22 on 10.9.
+drydock_macos_test(weak_def_runs_test "runs a C++ fixture through libcxx22 on 10.9"
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/weak_def_runs_test.sh" "${DRYDOCK_BIN}")
+set_tests_properties(weak_def_runs_test PROPERTIES SKIP_RETURN_CODE 77)
+
 # `symbol rename` on objects built here, linked with ld64.lld and run;
 # the object gate's refusals.
 drydock_macos_test(uuid_stamp_test "x86_64 Mach-O fixtures linked with clang22 and ld64.lld"
