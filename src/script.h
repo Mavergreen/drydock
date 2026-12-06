@@ -40,17 +40,22 @@ int ms_split(char *line, char **argv, int max, char *err, size_t errsz);
  * every other statement. */
 enum { MS_LOAD_COMMAND, MS_SEGMENT, MS_SWIFT_ABI,
        MS_FIXUPS, MS_DYLIB, MS_RPATH, MS_TARGET, MS_IMPORT, MS_MINOS,
-       MS_OBJC_METHODS, MS_SYMBOL, MS_UUID, MS_VNODEOP };
+       MS_OBJC_METHODS, MS_SYMBOL, MS_UUID, MS_VNODEOP, MS_WEAK_DEF };
 enum { MS_DELETE, MS_RENAME, MS_SET, MS_REPLACE, MS_APPEND,
        MS_INSERT, MS_REEXPORT, MS_PROFILE_10_9, MS_RETYPE, MS_REDIRECT,
-       MS_AT_MOST, MS_IF_ABSENT };
+       MS_AT_MOST, MS_IF_ABSENT, MS_ANNOUNCE };
+
+/* An MS_TABLE row's operand count when it takes one or more. */
+#define MS_ONE_OR_MORE (-1)
 
 /* One operation line from an edit script. `a`/`.b`/`.c` (NULL when the
  * statement's arity doesn't use them) point into the owning ms_script's
  * `text`, not into separately allocated storage. `line` is the 1-based
  * source line, for diagnostics raised later (e.g. by whatever applies the
- * script) that still need to name where a statement came from. */
-typedef struct { int kind, op; const char *a, *b, *c; int line; } ms_stmt;
+ * script) that still need to name where a statement came from. `argv`/`argc`
+ * are every operand, in order, for the rows that take a list. */
+typedef struct { int kind, op; const char *a, *b, *c; int line;
+                 const char **argv; int argc; } ms_stmt;
 
 /* A parsed edit script: every operation line (not directive lines -- those
  * only set the two fields below) in source order. Every directive --
@@ -66,6 +71,7 @@ typedef struct {
                            * src/arch_names.h's table; 0 when the script names
                            * no arch, which means every 64-bit slice */
     char    *text;      /* owns every operand's storage */
+    const char **argv_pool; /* owns every statement's argv */
 } ms_script;
 
 /* Parses a whole edit script from `buf`/`len` (need not be NUL-terminated;

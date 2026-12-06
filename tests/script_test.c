@@ -330,8 +330,8 @@ static void test_kind_and_op_names(void) {
     CHECK(strcmp(ms_op_name(-1), "unknown") == 0, "ms_op_name of an out-of-table value");
 }
 
-/* MS_MAX_FIELDS' comment claims this reports arity, not overflow, for a
- * line with a handful of stray extra fields. Prove it. */
+/* A line with a handful of stray extra fields is refused for its arity,
+ * not with a generic overflow message. */
 static void test_extra_fields_report_arity_not_overflow(void) {
     static const char src[] = "dylib replace a b c d e f\n";
     ms_script s; char err[256] = {0};
@@ -339,6 +339,49 @@ static void test_extra_fields_report_arity_not_overflow(void) {
     CHECK(strstr(err, "argument") != NULL, "names arity (got: %s)", err);
     CHECK(strstr(err, "too many fields") == NULL,
           "does not fall back to ms_split's generic overflow message (got: %s)", err);
+}
+
+static void test_list_statement_takes_forty_operands(void) {
+    char src[1024] = "weak-def announce";
+    ms_script s; char err[256] = {0};
+    int i;
+    for (i = 0; i < 40; i++) {
+        char w[16];
+        snprintf(w, sizeof w, " _sym%d", i);
+        strcat(src, w);
+    }
+    strcat(src, "\n");
+    CHECK(ms_parse(src, strlen(src), &s, err, sizeof err) == 0, "a 40-symbol line parses (%s)", err);
+    if (s.n == 1) {
+        CHECK(s.stmts[0].kind == MS_WEAK_DEF && s.stmts[0].op == MS_ANNOUNCE,
+              "kind/op are weak-def announce");
+        CHECK(s.stmts[0].argc == 40, "argc is 40 (got %d)", s.stmts[0].argc);
+        if (s.stmts[0].argc == 40) {
+            CHECK(strcmp(s.stmts[0].argv[0], "_sym0") == 0, "argv[0] is the first symbol");
+            CHECK(strcmp(s.stmts[0].argv[39], "_sym39") == 0, "argv[39] is the last symbol");
+        }
+        CHECK(s.stmts[0].a != NULL && strcmp(s.stmts[0].a, "_sym0") == 0, "a is still the first operand");
+    } else CHECK(0, "one statement (got %d)", s.n);
+    ms_free(&s);
+}
+
+static void test_list_statement_needs_one(void) {
+    static const char src[] = "weak-def announce\n";
+    ms_script s; char err[256] = {0};
+    CHECK(ms_parse(src, sizeof src - 1, &s, err, sizeof err) == -1, "no operand refused");
+    CHECK(strstr(err, "takes one or more arguments") != NULL, "says so (got: %s)", err);
+    CHECK(strstr(err, "(got 0)") != NULL, "names the count (got: %s)", err);
+}
+
+static void test_fixed_arity_row_with_many_fields_reports_arity(void) {
+    char src[512] = "dylib replace";
+    ms_script s; char err[256] = {0};
+    int i;
+    for (i = 0; i < 18; i++) strcat(src, " x");
+    strcat(src, "\n");
+    CHECK(ms_parse(src, strlen(src), &s, err, sizeof err) == -1, "20 fields refused");
+    CHECK(strstr(err, "takes 2 arguments") != NULL, "names arity (got: %s)", err);
+    CHECK(strstr(err, "too many fields") == NULL, "not the overflow message (got: %s)", err);
 }
 
 /* The FIRST error in source order must be reported, not whichever kind of
@@ -385,7 +428,9 @@ static void test_capabilities_table_round_trips(void) {
         else if (strcmp(kind, "uuid") == 0) a = "stamped";
         else if (strcmp(kind, "dylib") == 0 && strcmp(op, "retype") == 0) b = "weak";
 
-        if (nargs == 3)
+        if (nargs == MS_ONE_OR_MORE)
+            snprintf(line, sizeof line, "%s %s %s %s\n", kind, op, a, b);
+        else if (nargs == 3)
             snprintf(line, sizeof line, "%s %s %s %s %s\n", kind, op, a, b, c);
         else if (nargs == 2)
             snprintf(line, sizeof line, "%s %s %s %s\n", kind, op, a, b);
@@ -411,7 +456,7 @@ static void test_capabilities_table_round_trips(void) {
         }
         n_rows++;
     }
-    CHECK(n_rows == 22, "the statement table has 22 rows (got %d)", n_rows);
+    CHECK(n_rows == 23, "the statement table has 23 rows (got %d)", n_rows);
 }
 
 /* One assertion per MS_TABLE row. Each mask below was read out of
@@ -542,6 +587,9 @@ static void test_disturbs_matches_the_spec_table(void) {
      * the freed nlist: the file's size and every offset stay put. */
     CHECK(ms_disturbs(MS_VNODEOP, MS_REPLACE) == MREL_NONE,
           "vnodeop replace rewrites the symbol and relocation tables in place, and disturbs nothing");
+
+    CHECK(ms_disturbs(MS_WEAK_DEF, MS_ANNOUNCE) == MREL_FILE_OFF,
+          "weak-def announce grows the weak-bind stream, which moves the bytes after it");
 }
 
 static void test_uuid_set_takes_only_stamped(void) {
@@ -943,6 +991,9 @@ int main(void) {
     test_fixups_value_refusal();
     test_kind_and_op_names();
     test_extra_fields_report_arity_not_overflow();
+    test_list_statement_takes_forty_operands();
+    test_list_statement_needs_one();
+    test_fixed_arity_row_with_many_fields_reports_arity();
     test_first_error_reported_is_earliest_in_line_order();
     test_capabilities_table_round_trips();
     test_disturbs_matches_the_spec_table();

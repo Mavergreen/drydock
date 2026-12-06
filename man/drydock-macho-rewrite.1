@@ -44,7 +44,7 @@ Inside single quotes everything is literal.
 Inside double quotes a backslash escapes only \fB"\fR, \fB\e\fR, \fB$\fR and
 \fB`\fR; any other backslash is literal.
 Outside quotes a backslash makes the next character literal.
-A line with more than 16 fields, an unterminated quote, or a byte that is an
+A line with an unterminated quote, or a byte that is an
 ASCII control character other than tab and newline (NUL and CR included) is
 refused, naming the line.
 A statement with the wrong number of operands is refused, naming the line.

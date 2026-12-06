@@ -133,7 +133,8 @@ int ms_split(char *line, char **argv, int max, char *err, size_t errsz) {
   R("objc-methods", MS_OBJC_METHODS, "set",      MS_SET,          1, NULL,        0,             0, MREL_FILE_OFF) \
   R("symbol",       MS_SYMBOL,       "rename",   MS_RENAME,       2, NULL,        0,             0, MREL_NONE) \
   R("uuid",         MS_UUID,         "set",      MS_SET,          1, NULL,        0,             0, MREL_NONE) \
-  R("vnodeop",      MS_VNODEOP,      "replace",  MS_REPLACE,      2, NULL,        0,             0, MREL_NONE)
+  R("vnodeop",      MS_VNODEOP,      "replace",  MS_REPLACE,      2, NULL,        0,             0, MREL_NONE) \
+  R("weak-def",     MS_WEAK_DEF,     "announce", MS_ANNOUNCE,     MS_ONE_OR_MORE, NULL, 0,         0, MREL_FILE_OFF)
 
 static const struct { const char *kind; int k; const char *op; int o; int nargs;
                       const char *flag; unsigned modes; int ops_ord;
@@ -220,16 +221,6 @@ int ms_parse_version(const char *s, uint32_t *out, uint32_t *mask) {
     return 0;
 }
 
-/* Room for a statement's kind, op, and its operands, plus slack above the
- * largest accepted arity (3) so that a handful of stray extra fields on an
- * otherwise-recognizable line is matched against MS_TABLE and refused for
- * its arity (see test_extra_fields_report_arity_not_overflow in
- * tests/script_test.c), rather than every overlong line getting the same
- * generic "too many fields on one line" from ms_split. No accepted
- * statement needs more than 5 fields; a line with more than MS_MAX_FIELDS
- * still falls back to that generic message. */
-#define MS_MAX_FIELDS 16
-
 /* Formats "line N: " + the given message into err (best-effort; silently
  * truncated if errsz is too small, same as every other ms_err use in this
  * file), THEN frees `stmts` and `text` and zeros *out, and returns -1.
@@ -244,7 +235,7 @@ int ms_parse_version(const char *s, uint32_t *out, uint32_t *mask) {
  * (cap == 0: pass 1 found no non-blank, non-comment line); `text` is never
  * NULL here (pass 2 only starts once it's allocated). free(NULL) is a
  * no-op either way. */
-static int ms_failf(ms_stmt *stmts, char *text, ms_script *out,
+static int ms_failf(ms_stmt *stmts, char *text, const char **pool, ms_script *out,
                      char *err, size_t errsz, int line, const char *fmt, ...) {
     if (err && errsz) {
         int off = snprintf(err, errsz, "line %d: ", line);
@@ -257,6 +248,7 @@ static int ms_failf(ms_stmt *stmts, char *text, ms_script *out,
     }
     free(stmts);
     free(text);
+    free(pool);
     memset(out, 0, sizeof *out);
     return -1;
 }
@@ -279,28 +271,47 @@ int ms_parse(const char *buf, size_t len, ms_script *out, char *err, size_t errs
     char *scratch = len ? malloc(len + 1) : NULL;
     if (len && !scratch) return ms_err(err, errsz, "out of memory");
     int cap = 0;
+    size_t poolcap = 0, maxfields = 2;
+    const char **aux = NULL;
+    char **fields = NULL;
+    {
+        size_t i = 0;
+        while (i < len) {
+            size_t e = i;
+            while (e < len && buf[e] != '\n') e++;
+            if ((e - i) / 2 + 2 > maxfields) maxfields = (e - i) / 2 + 2;
+            i = e + 1;
+        }
+    }
+    fields = malloc(maxfields * sizeof *fields);
+    if (!fields) { free(scratch); return ms_err(err, errsz, "out of memory"); }
     {
         size_t i = 0;
         while (i < len) {
             size_t start = i;
             while (i < len && buf[i] != '\n') i++;
             size_t linelen = i - start;
-            char *fields[MS_MAX_FIELDS];
             int n;
             memcpy(scratch, buf + start, linelen);
             scratch[linelen] = '\0';
             if (i < len) i++;   /* skip the newline */
-            n = ms_split(scratch, fields, MS_MAX_FIELDS, NULL, 0);
-            if (n > 0) cap++;
+            n = ms_split(scratch, fields, (int)maxfields, NULL, 0);
+            if (n > 0) { cap++; poolcap += (size_t)n; }
         }
     }
     free(scratch);
+    free(fields);
+    fields = NULL;
 
     ms_stmt *stmts = cap ? malloc(sizeof(ms_stmt) * (size_t)cap) : NULL;
     if (cap && !stmts) return ms_err(err, errsz, "out of memory");
 
     char *text = malloc(len + 1);
     if (!text) { free(stmts); return ms_err(err, errsz, "out of memory"); }
+    aux = malloc((poolcap + maxfields) * sizeof *aux);
+    if (!aux) { free(stmts); free(text); return ms_err(err, errsz, "out of memory"); }
+    fields = (char **)(aux + poolcap);
+    size_t pool_used = 0;
     memcpy(text, buf, len);
     text[len] = '\0';
 
@@ -333,36 +344,35 @@ int ms_parse(const char *buf, size_t len, ms_script *out, char *err, size_t errs
         while (i < len && text[i] != '\n') {
             unsigned char c = (unsigned char)text[i];
             if (c == '\0' || (c < 0x20 && c != '\t') || c == 0x7f)
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "control character");
             i++;
         }
         int had_nl = (i < len);
         char *line = text + start;
-        char *fields[MS_MAX_FIELDS];
         char lerr[128] = {0};
         int n, t, found, nargs;
 
         text[i] = '\0';
         if (had_nl) i++;
 
-        n = ms_split(line, fields, MS_MAX_FIELDS, lerr, sizeof lerr);
+        n = ms_split(line, fields, (int)maxfields, lerr, sizeof lerr);
         if (n < 0)
-            return ms_failf(stmts, text, out, err, errsz, lineno, "%s", lerr);
+            return ms_failf(stmts, text, aux, out, err, errsz, lineno, "%s", lerr);
         if (n == 0) continue;   /* blank or comment */
 
         if (strcmp(fields[0], "arch") == 0) {
             if (n != 2)
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "directive 'arch' takes exactly one operand, an arch name");
             if (seen_operation)
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "directive 'arch' must precede every operation");
             int row = ma_lookup(fields[1]);
             if (row < 0) {
                 char names[128];
                 ma_list(names, sizeof names);
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "unknown arch '%s' (expected one of: %s)", fields[1], names);
             }
             arch_mask |= 1u << row;
@@ -371,10 +381,10 @@ int ms_parse(const char *buf, size_t len, ms_script *out, char *err, size_t errs
 
         if (strcmp(fields[0], "allow-unmatched") == 0) {
             if (n != 1)
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "directive '%s' takes no operands", fields[0]);
             if (seen_operation)
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "directive '%s' must precede every operation", fields[0]);
             allow_unmatched = 1;
             continue;
@@ -389,12 +399,12 @@ int ms_parse(const char *buf, size_t len, ms_script *out, char *err, size_t errs
         if (strcmp(fields[0], "target") == 0 && n < 2) {
             char profiles[64];
             ms_target_list(profiles, sizeof profiles);
-            return ms_failf(stmts, text, out, err, errsz, lineno,
+            return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                 "target names a profile (%s)", profiles);
         }
 
         if (n < 2)
-            return ms_failf(stmts, text, out, err, errsz, lineno,
+            return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                 "unknown statement '%s'", fields[0]);
 
         found = -1;
@@ -405,16 +415,20 @@ int ms_parse(const char *buf, size_t len, ms_script *out, char *err, size_t errs
         if (found < 0 && strcmp(fields[0], "target") == 0) {
             char profiles[64];
             ms_target_list(profiles, sizeof profiles);
-            return ms_failf(stmts, text, out, err, errsz, lineno,
+            return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                 "unknown target '%s' (this build knows: %s)", fields[1], profiles);
         }
         if (found < 0)
-            return ms_failf(stmts, text, out, err, errsz, lineno,
+            return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                 "unknown statement '%s %s'", fields[0], fields[1]);
 
         nargs = n - 2;
-        if (nargs != MS_TABLE[found].nargs)
-            return ms_failf(stmts, text, out, err, errsz, lineno,
+        if (MS_TABLE[found].nargs == MS_ONE_OR_MORE) {
+            if (nargs < 1)
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
+                    "%s %s takes one or more arguments (got 0)", fields[0], fields[1]);
+        } else if (nargs != MS_TABLE[found].nargs)
+            return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                 "%s %s takes %d argument%s (got %d)", fields[0], fields[1],
                 MS_TABLE[found].nargs, MS_TABLE[found].nargs == 1 ? "" : "s",
                 nargs);
@@ -426,50 +440,50 @@ int ms_parse(const char *buf, size_t len, ms_script *out, char *err, size_t errs
             if (kind == MS_LOAD_COMMAND && op == MS_DELETE) {
                 uint32_t cmd;
                 if (lc_kind_by_name(fields[2], &cmd) != 0)
-                    return ms_failf(stmts, text, out, err, errsz, lineno,
+                    return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                         "load-command delete: unknown kind '%s'", fields[2]);
             } else if (kind == MS_MINOS && ms_parse_version(fields[2], &ver, NULL) != 0) {
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "minos %s: '%s' is not a version (MAJOR[.MINOR[.PATCH]], "
                     "at most 65535.255.255)", fields[1], fields[2]);
             } else if (kind == MS_SWIFT_ABI && op == MS_SET &&
                        strcmp(fields[2], "legacy") != 0) {
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "swift-abi set accepts only 'legacy' (got '%s')", fields[2]);
             } else if (kind == MS_FIXUPS && op == MS_SET &&
                        strcmp(fields[2], "classic") != 0) {
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "fixups set accepts only 'classic' (got '%s')", fields[2]);
             } else if (kind == MS_DYLIB && op == MS_RETYPE &&
                        mo_kind_from_name(fields[3]) == 0) {
                 if (strcmp(fields[3], "lazy") == 0)
-                    return ms_failf(stmts, text, out, err, errsz, lineno,
+                    return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                         "dylib retype: 'lazy' is not a retype target -- an "
                         "image carrying LC_LAZY_LOAD_DYLIB is refused, because "
                         "whether it takes a slot in the ordinal sequence has "
                         "never been established");
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "dylib retype: unknown kind '%s'; accepted: load, weak, "
                     "reexport, upward", fields[3]);
             } else if (kind == MS_IMPORT && op == MS_REDIRECT &&
                        strcmp(fields[3], fields[4]) == 0) {
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "import redirect: FROM-LIB and TO-LIB are both '%s'", fields[3]);
             } else if ((kind == MS_SYMBOL || kind == MS_VNODEOP) &&
                        (fields[2][0] == '\0' || fields[3][0] == '\0')) {
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "%s %s: %s is empty; name a symbol as the symbol table spells it",
                     fields[0], fields[1], fields[2][0] == '\0' ? "OLD" : "NEW");
             } else if (kind == MS_VNODEOP && strcmp(fields[2], fields[3]) == 0) {
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "vnodeop replace: OLD and NEW are both '%s'", fields[2]);
             } else if (kind == MS_OBJC_METHODS && op == MS_SET &&
                        strcmp(fields[2], "absolute") != 0) {
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "objc-methods set accepts only 'absolute' (got '%s')", fields[2]);
             } else if (kind == MS_UUID && op == MS_SET &&
                        strcmp(fields[2], "stamped") != 0) {
-                return ms_failf(stmts, text, out, err, errsz, lineno,
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "uuid set accepts only 'stamped' (got '%s')", fields[2]);
             }
 
@@ -478,7 +492,7 @@ int ms_parse(const char *buf, size_t len, ms_script *out, char *err, size_t errs
              * nothing the first did not. */
             if (kind == MS_UUID) {
                 if (seen_stamp)
-                    return ms_failf(stmts, text, out, err, errsz, lineno,
+                    return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                         "one uuid set stamped per script");
                 seen_stamp = 1;
             }
@@ -489,7 +503,7 @@ int ms_parse(const char *buf, size_t len, ms_script *out, char *err, size_t errs
              * two profiles has not decided what it is porting to. */
             if (kind == MS_TARGET) {
                 if (seen_target)
-                    return ms_failf(stmts, text, out, err, errsz, lineno,
+                    return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                         "a script names at most one target");
                 seen_target = 1;
             }
@@ -500,6 +514,12 @@ int ms_parse(const char *buf, size_t len, ms_script *out, char *err, size_t errs
             stmts[n_stmts].b = nargs >= 2 ? fields[3] : NULL;
             stmts[n_stmts].c = nargs >= 3 ? fields[4] : NULL;
             stmts[n_stmts].line = lineno;
+            stmts[n_stmts].argv = (const char **)(aux + pool_used);
+            stmts[n_stmts].argc = nargs;
+            {
+                int k;
+                for (k = 0; k < nargs; k++) aux[pool_used++] = fields[2 + k];
+            }
             n_stmts++;
             seen_operation = 1;
         }
@@ -510,6 +530,7 @@ int ms_parse(const char *buf, size_t len, ms_script *out, char *err, size_t errs
     out->allow_unmatched = allow_unmatched;
     out->arch_mask = arch_mask;
     out->text = text;
+    out->argv_pool = aux;
     return 0;
 }
 
@@ -517,6 +538,8 @@ void ms_free(ms_script *s) {
     if (!s) return;
     free(s->stmts);
     free(s->text);
+    free(s->argv_pool);
+    s->argv_pool = NULL;
     s->stmts = NULL;
     s->text = NULL;
     s->n = 0;
