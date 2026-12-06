@@ -574,9 +574,8 @@ static void imports_row(const mimp_row *row, void *ctx_) {
     case MO_ORD_SELF: special = "self"; break;
     case MO_ORD_EXE:  special = "exe";  break;
     case MO_ORD_FLAT: special = "flat"; break;
-    /* MO_ORD_UNKNOWN, or -- belt and suspenders -- anything else this build
-     * does not itself assign a meaning to: printed as "unknown" rather than
-     * as a raw number, per ordinals.h's own warning on MO_ORD_UNKNOWN. */
+    /* MO_ORD_WEAK_LOOKUP, MO_ORD_UNKNOWN, or anything else this build does
+     * not itself assign a meaning to: printed as "unknown", never a number. */
     default:          special = "unknown"; break;
     }
     printf("%s\t%s\t%s\t%s\t%s\t%d\t%s\n", row->arch, special, row->kind,

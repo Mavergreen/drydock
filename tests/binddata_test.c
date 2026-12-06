@@ -107,6 +107,29 @@ static void test_encode_refuses_unknown_special(void) {
     free(out);
 }
 
+static void test_weak_lookup_roundtrips(void) {
+    /* ord 1 _a; SET_DYLIB_SPECIAL_IMM -3 (weak lookup) _w; both pointers in seg 2 */
+    const uint8_t s[] = { 0x11, 0x40, '_','a',0, 0x51, 0x72, 0x00, 0x90,
+                          0x3D, 0x40, '_','w',0, 0x72, 0x08, 0x90, 0x00 };
+    mbd_list first = {0}, second = {0};
+    uint8_t *out = NULL;
+    uint32_t len = 0;
+    size_t d = 0;
+    CHECK(mbd_decode(s, sizeof s, MBD_BIND, &first) == 0, "weak-lookup: decode failed");
+    CHECK(mbd_encode(&first, MBD_BIND, &out, &len) == 0,
+          "weak-lookup: encode refused a special -3 it decoded");
+    if (out) {
+        int seen = 0;
+        for (uint32_t i = 0; i < len; i++) seen |= out[i] == 0x3D;
+        CHECK(seen, "weak-lookup: encoded stream lacks 0x3d (SET_DYLIB_SPECIAL_IMM | 0xD)");
+        CHECK(mbd_decode(out, len, MBD_BIND, &second) == 0, "weak-lookup: second decode failed");
+        CHECK(mbd_same(&first, &second, &d) == 1, "weak-lookup: round trip differs at entry %zu", d);
+    }
+    free(out);
+    mbd_free(&first);
+    mbd_free(&second);
+}
+
 static void test_decode_expands_uleb_times(void) {
     /* ord 1, _t, pointer, seg 2 off 0, ULEB_TIMES 3 skipping 8 */
     const uint8_t s[] = { 0x11, 0x40, '_','t',0, 0x51, 0x72, 0x00, 0xC0, 0x03, 0x08, 0x00 };
@@ -205,6 +228,7 @@ int main(int argc, char **argv) {
     test_encode_bind_golden();
     test_encode_specials_and_uleb_ordinal();
     test_encode_refuses_unknown_special();
+    test_weak_lookup_roundtrips();
     test_decode_expands_uleb_times();
     test_lazy_program_offsets();
     test_same_and_insert();

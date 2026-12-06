@@ -218,16 +218,16 @@ int mo_map_apply(uint8_t *buf, size_t size, const mo_map *map, int verbose,
  * the bug class this module exists to prevent. */
 enum { MO_ORD_SELF = -1, MO_ORD_EXE = -2, MO_ORD_FLAT = -3,
        /* Any BIND_OPCODE_SET_DYLIB_SPECIAL_IMM value this module does not
-        * itself assign a meaning to -- a newer SDK's
-        * BIND_SPECIAL_DYLIB_WEAK_LOOKUP (-3) among them, since these bytes
-        * come from a file, not from the SDK this was built with. -100 is
-        * chosen to fall outside BOTH ranges a real value could ever be: a
-        * raw special immediate is a 4-bit signed field (-8..7), and a real
-        * ordinal is 1..MO_MAX_DYLIBS. Echoing the undecoded value back
-        * instead (an earlier version of this code did) is what let an
-        * undefined special of -3 misreport as MO_ORD_FLAT, which is also
-        * -3. */
-       MO_ORD_UNKNOWN = -100 };
+        * itself assign a meaning to, since these bytes come from a file, not
+        * from the SDK this was built with. -100 and -101 are chosen to fall
+        * outside BOTH ranges a real value could ever be: a raw special
+        * immediate is a 4-bit signed field (-8..7), and a real ordinal is
+        * 1..MO_MAX_DYLIBS. Echoing the raw value back instead (an earlier
+        * version of this code did) is what let a special of -3 misreport as
+        * MO_ORD_FLAT, which is also -3. */
+       MO_ORD_UNKNOWN = -100,
+       /* A newer SDK's BIND_SPECIAL_DYLIB_WEAK_LOOKUP (raw -3). */
+       MO_ORD_WEAK_LOOKUP = -101 };
 
 /* The state of one DO_BIND-family opcode, as seen by an observer: the
  * ordinal currently in effect (>= 1, MO_ORD_UNKNOWN, or one of the other

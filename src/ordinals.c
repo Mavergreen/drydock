@@ -225,6 +225,7 @@ static int mo_bind_walk_ev(uint8_t *base, uint32_t size, const int *map,
             case  0: st.ordinal = MO_ORD_SELF;    break;
             case -1: st.ordinal = MO_ORD_EXE;     break;
             case -2: st.ordinal = MO_ORD_FLAT;    break;
+            case -3: st.ordinal = MO_ORD_WEAK_LOOKUP; break;
             default: st.ordinal = MO_ORD_UNKNOWN; break;
             }
             st.ord_at = p; st.ord_len = 1;

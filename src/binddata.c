@@ -144,6 +144,7 @@ static int mbd_put_ordinal(struct mbd_buf *b, int ord) {
     case MO_ORD_SELF: mbd_byte(b, BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | 0x0); return 0;
     case MO_ORD_EXE:  mbd_byte(b, BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | 0xF); return 0;
     case MO_ORD_FLAT: mbd_byte(b, BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | 0xE); return 0;
+    case MO_ORD_WEAK_LOOKUP: mbd_byte(b, BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | 0xD); return 0;
     }
     if (ord < 1 || ord > MO_MAX_DYLIBS) return MR_REFUSED;
     if (ord <= BIND_IMMEDIATE_MASK) {

@@ -446,12 +446,10 @@ static void test_bind_walk_observes(void) {
           "observe-only walk modified the stream");
 }
 
-/* An undefined BIND_OPCODE_SET_DYLIB_SPECIAL_IMM
- * value must report MO_ORD_UNKNOWN, not the raw (sign-extended) special
- * value echoed back -- because MO_ORD_FLAT is itself the integer -3, and an
- * undefined special of -3 (this SDK has no name for it; a newer SDK calls it
- * BIND_SPECIAL_DYLIB_WEAK_LOOKUP) would otherwise be indistinguishable from
- * a real FLAT lookup to any caller comparing against MO_ORD_FLAT. */
+/* A special of -3 (a newer SDK's BIND_SPECIAL_DYLIB_WEAK_LOOKUP) must report
+ * MO_ORD_WEAK_LOOKUP and an undefined one MO_ORD_UNKNOWN, never the raw
+ * (sign-extended) value echoed back -- because MO_ORD_FLAT is itself the
+ * integer -3. */
 struct places { int n; mo_bind_state st[4]; };
 
 static void keep(const mo_bind_state *st, void *ctx) {
@@ -510,16 +508,20 @@ static void test_bind_walk_observe_reports_undefined_special_as_unknown(void) {
     uint8_t stream[] = {
         BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | 0x0D,   /* raw -3, sign-extended */
         BIND_OPCODE_DO_BIND,
+        BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | 0x0C,   /* raw -4, defined by no SDK */
+        BIND_OPCODE_DO_BIND,
         BIND_OPCODE_DONE,
     };
     struct seen s;   /* see the other test's own comment on why not `= {0}` */
     memset(&s, 0, sizeof s);
     int rc = mo_bind_observe(stream, (uint32_t)sizeof stream, "test", note, &s);
     CHECK(rc == 0, "observe-only walk returned %d", rc);
-    CHECK(s.n == 1, "saw %d binds, wanted 1", s.n);
-    CHECK(s.ord[0] == MO_ORD_UNKNOWN,
-          "undefined special -3 reported as %d, wanted MO_ORD_UNKNOWN -- it "
+    CHECK(s.n == 2, "saw %d binds, wanted 2", s.n);
+    CHECK(s.ord[0] == MO_ORD_WEAK_LOOKUP,
+          "special -3 reported as %d, wanted MO_ORD_WEAK_LOOKUP -- it "
           "must not collide with MO_ORD_FLAT, which is also -3", s.ord[0]);
+    CHECK(s.ord[1] == MO_ORD_UNKNOWN,
+          "undefined special -4 reported as %d, wanted MO_ORD_UNKNOWN", s.ord[1]);
 }
 
 static void test_bind_walk_observe_reports_ordinal_imm_zero_as_self(void) {
