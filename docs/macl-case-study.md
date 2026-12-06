@@ -17,8 +17,8 @@ to measure how much of a real GUI-app port is binary editing. Citations are
 Classes:
 
 - **(a)** Drydock does it today.
-- **(b)** Planned bind-stream editing (`import weaken`, `import flatten`); see
-  [bind-stream-editing.md](bind-stream-editing.md).
+- **(b)** Bind-stream editing (`import weaken`, `import flatten`), which Drydock
+  now does too; see [bind-stream-editing.md](bind-stream-editing.md).
 - **(c)** Planned conversion of relative Objective-C method lists to absolute
   ones.
 - **(d)** None of these.

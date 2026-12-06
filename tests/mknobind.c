@@ -20,20 +20,20 @@
  *
  * WHY -special EXISTS. self/exe/flat/unknown are each printed by their own
  * arm of cli/drydock-macho-rewrite.c's imports_row switch, and nothing a linker
- * produces reliably exercises all four on every host -- BIND_SPECIAL_DYLIB_
+ * produces reliably exercises all of them on every host -- BIND_SPECIAL_DYLIB_
  * FLAT_LOOKUP only shows up in a flat-namespace or `-undefined
  * dynamic_lookup` link, which is exactly the kind of host/linker-version
- * dependence tests/README.md's host-portability section warns against, and
- * MO_ORD_UNKNOWN (a raw SET_DYLIB_SPECIAL_IMM value no real linker ever
- * emits, by construction -- see ordinals.h's own comment on it) is not
- * reachable from a linker at all. So -special hand-encodes one BIND opcode
+ * dependence tests/README.md's host-portability section warns against; -3,
+ * weak lookup (MO_ORD_WEAK_LOOKUP), only from newer ld64; and -4
+ * (MO_ORD_UNKNOWN, a raw SET_DYLIB_SPECIAL_IMM value no linker assigns a
+ * meaning to) from none. So -special hand-encodes one BIND opcode
  * stream, byte by byte, binding one distinctly-named symbol against each of
  * BIND_SPECIAL_DYLIB_SELF (0), BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE (-1),
- * BIND_SPECIAL_DYLIB_FLAT_LOOKUP (-2), and one 4-bit signed immediate (-3)
- * outside all three -- the same "not one of the values this module assigns
- * a meaning to" case ordinals.c's MO_ORD_UNKNOWN exists to name rather than
- * misreport. No segment/symbol table is needed: mo_bind_walk's decode never
- * looks at either to recognise a DO_BIND-family opcode.
+ * BIND_SPECIAL_DYLIB_FLAT_LOOKUP (-2), BIND_SPECIAL_DYLIB_WEAK_LOOKUP (-3)
+ * and one 4-bit signed immediate (-4) outside them all -- the case
+ * ordinals.c's MO_ORD_UNKNOWN exists to name rather than misreport. No
+ * segment/symbol table is needed: mo_bind_walk's decode never looks at
+ * either to recognise a DO_BIND-family opcode.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,12 +64,12 @@ int main(int argc, char **argv) {
         if (!buf) { fprintf(stderr, "out of memory\n"); return 2; }
         memcpy(buf, &h, sizeof h);
     } else {
-        /* One BIND stream, four binds: SET_DYLIB_SPECIAL_IMM(v), then a
+        /* One BIND stream, five binds: SET_DYLIB_SPECIAL_IMM(v), then a
          * trailing-flags symbol name unique to that ordinal, SET_TYPE_IMM
          * (pointer), DO_BIND. No SET_SEGMENT_AND_OFFSET_ULEB/ADD_ADDR: the
          * decode (ordinals.c's mo_bind_walk) never requires one before a
          * DO_BIND-family opcode fires the observer. imm is the 4-bit
-         * two's-complement encoding of v: 0x0=0, 0xF=-1, 0xE=-2, 0xD=-3. */
+         * two's-complement encoding of v: 0x0=0, 0xF=-1, 0xE=-2, 0xD=-3, 0xC=-4. */
         static const uint8_t bind[] = {
             0x30,                                       /* SPECIAL_IMM(0)  = self */
             0x40, '_','s','e','l','f','_','s','y','m',0, /* trailing flags + name */
@@ -83,7 +83,11 @@ int main(int argc, char **argv) {
             0x40, '_','f','l','a','t','_','s','y','m',0,
             0x51,
             0x90,
-            0x3D,                                       /* SPECIAL_IMM(-3) = unknown */
+            0x3D,                                       /* SPECIAL_IMM(-3) = weak lookup */
+            0x40, '_','w','l','k','_','s','y','m',0,
+            0x51,
+            0x90,
+            0x3C,                                       /* SPECIAL_IMM(-4) = unknown */
             0x40, '_','u','n','k','_','s','y','m',0,
             0x51,
             0x90,

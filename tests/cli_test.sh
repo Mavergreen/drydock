@@ -1333,12 +1333,11 @@ imp_nb_lines=$(wc -l < "$T/imp_nobind.out" | tr -d ' ')
 [ "$imp_nb_lines" = 1 ] && ok "imports: ... reporting the header alone (zero rows)" \
     || bad "imports: no bind stream lines" "wanted 1 line (header only), got $imp_nb_lines"
 
-# Every special ordinal this build assigns a meaning to -- self/exe/flat, and
-# MO_ORD_UNKNOWN, the one a raw SET_DYLIB_SPECIAL_IMM value outside all three
-# maps to rather than being misreported as one of them. None of the four is
-# reliably reachable from a linker on every host (tests/mknobind.c's own
-# comment on -special says why), so the fixture is hand-built, the same
-# device as the no-bind-stream fixture just above.
+# Every special ordinal: self/exe/flat; -3, MO_ORD_WEAK_LOOKUP, which newer
+# ld64 emits; and -4, MO_ORD_UNKNOWN, a value no linker assigns a meaning to.
+# The last two both print "unknown". None is reliably reachable from a linker
+# on every host (tests/mknobind.c's comment on -special says why), so the
+# fixture is hand-built, the same device as the no-bind-stream fixture above.
 "$T/mknobind" "$T/imp_special" -special
 rc=0
 "$DRYDOCK_MACHO_REWRITE" imports "$T/imp_special" >"$T/imp_special.out" 2>"$T/imp_special.err" || rc=$?
@@ -1353,12 +1352,13 @@ awk -F'\t' '
         if (got["_self_sym"] != "self")    ok = 0
         if (got["_exe_sym"]  != "exe")     ok = 0
         if (got["_flat_sym"] != "flat")    ok = 0
+        if (got["_wlk_sym"]  != "unknown") ok = 0
         if (got["_unk_sym"]  != "unknown") ok = 0
         for (s in kind) if (kind[s] != "-" || name[s] != "-") ok = 0
         exit !ok
     }
 ' "$T/imp_special.out" \
-    && ok "imports: self/exe/flat/unknown each print their own ordinal name" \
+    && ok "imports: self/exe/flat each print their own ordinal name, and weak-lookup and unknown print unknown" \
     || bad "imports: special ordinals" "wrong mapping: $(cat "$T/imp_special.out")"
 
 # A fat container reports every 64-bit slice, and the arch column tells them

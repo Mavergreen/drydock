@@ -9,7 +9,8 @@
 #          capture refuses unless the host is 10.9.5 13F1911 on x86_64 with no DYLD_* set. It walks
 #          /usr/lib and /System/Library and takes every regular file whose x86_64 slice is MH_DYLIB
 #          (`info` filetype=6): an image row (id from `info`'s id= line; machinery yes when a
-#          non-reexport x86_64 export matches shipyard's cxxabi-machinery.txt), a dep row per
+#          non-reexport x86_64 export, less any .eh suffix, matches shipyard's
+#          cxxabi-machinery.txt), a dep row per
 #          LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB and LC_LOAD_UPWARD_DYLIB, an rpath
 #          row per LC_RPATH, and an alias row per symlink under those trees whose target is a
 #          captured image. Rows are grouped by PATH (LC_ALL=C), image, dep, rpath, alias, each
@@ -30,8 +31,8 @@
 #          interim capture host that framework was itself the replaced one.
 #          LOADS_FLOOR_ONLY, a space-separated list of paths, replaces the walk (for tests).
 #          verify: FILE parses (`loads --floor FILE` on tests/fixture.macho), and
-#          /usr/lib/libc++.1.dylib loads (LC_LOAD_DYLIB) /usr/lib/libc++abi.dylib, which has machinery
-#          and it not.
+#          /usr/lib/libc++.1.dylib loads (LC_LOAD_DYLIB) /usr/lib/libc++abi.dylib; libc++abi has
+#          machinery and libc++ has none.
 #          Exit 0 done, 1 refused, 2 usage.
 set -eu
 SELF=$0
@@ -92,7 +93,7 @@ image() {
   if awk -F'\t' 'NF != ($1 == "rpath" ? 3 : 4) { exit 1 }' "$WORK/r/$n.rows"; then :; else bad "a tab in a load command's name"; fi
   "$TOOL" exports "$read_path" >"$WORK/i/$n.exp" 2>"$WORK/i/$n.experr" || bad "exports failed: $(head -3 "$WORK/i/$n.experr")"
   mach=no
-  if awk -F'\t' 'NR > 1 && $1 == "x86_64" && $3 != "reexport" { print $2 }' "$WORK/i/$n.exp" | grep -Eq -f "$ERE"; then mach=yes; fi
+  if awk -F'\t' 'NR > 1 && $1 == "x86_64" && $3 != "reexport" { s = $2; sub(/\.eh$/, "", s); print s }' "$WORK/i/$n.exp" | grep -Eq -f "$ERE"; then mach=yes; fi
   # Signed by Apple: exit 0, or 10.9.5's one-line verdict on a pristine v1 resource seal.
   sig_rc=0
   codesign --verify -R='anchor apple' "$sig_path" 2>"$WORK/i/$n.cs" || sig_rc=$?
