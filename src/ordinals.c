@@ -193,10 +193,9 @@ static const uint8_t *mo_sleb_read(const uint8_t *p, const uint8_t *end, int64_t
     return p;
 }
 
-/* See ordinals.h for the full contract. */
-int mo_bind_walk(uint8_t *base, uint32_t size, const int *map,
-                  int nold, const char *what, long *changed,
-                  mo_bind_obs obs, void *ctx) {
+static int mo_bind_walk_ev(uint8_t *base, uint32_t size, const int *map,
+                           int nold, const char *what, long *changed,
+                           mo_bind_obs obs, void *ctx, int symbols) {
     uint8_t *p = base, *end = base + size;
     mo_bind_state st;
     memset(&st, 0, sizeof st);
@@ -204,6 +203,7 @@ int mo_bind_walk(uint8_t *base, uint32_t size, const int *map,
         uint8_t op = *p & BIND_OPCODE_MASK, imm = *p & BIND_IMMEDIATE_MASK;
         uint8_t *op_at = p;
         st.at = p;
+        st.event = MO_EV_BIND;
         st.count = 1;
         st.skip = 0;
         switch (op) {
@@ -323,8 +323,15 @@ int mo_bind_walk(uint8_t *base, uint32_t size, const int *map,
                 if (!map) {
                     st.symbol = (const char *)name;
                     st.weak = (imm & BIND_SYMBOL_FLAGS_WEAK_IMPORT) != 0;
+                    st.flags = imm;
                 }
                 p++;
+                if (symbols && obs) {
+                    st.len = (uint32_t)(p - op_at);
+                    st.event = MO_EV_SYMBOL;
+                    obs(&st, ctx);
+                    st.event = MO_EV_BIND;
+                }
             } else if (!map) {
                 /* Observe-only, and the trailing symbol name runs off the
                  * end of the stream with no NUL: refuse rather than hand
@@ -377,6 +384,18 @@ int mo_bind_walk(uint8_t *base, uint32_t size, const int *map,
         }
     }
     return 0;
+}
+
+/* See ordinals.h for the full contract. */
+int mo_bind_walk(uint8_t *base, uint32_t size, const int *map,
+                 int nold, const char *what, long *changed,
+                 mo_bind_obs obs, void *ctx) {
+    return mo_bind_walk_ev(base, size, map, nold, what, changed, obs, ctx, 0);
+}
+
+int mo_bind_observe_symbols(const uint8_t *base, uint32_t size, const char *what,
+                            mo_bind_obs obs, void *ctx) {
+    return mo_bind_walk_ev((uint8_t *)base, size, NULL, 0, what, NULL, obs, ctx, 1);
 }
 
 /* Thin renumber-only call into mo_bind_walk, for mo_map_apply's three

@@ -535,6 +535,49 @@ static void test_bind_walk_observe_reports_ordinal_imm_zero_as_self(void) {
     CHECK(strcmp(s.sym[0], "_x") == 0, "symbol '%s', wanted _x", s.sym[0]);
 }
 
+/* An announcement (weak-bind 0x48 + name, no DO_BIND) is visible only to an observer that asks. */
+struct evs { int n; int event[4]; uint8_t flags[4]; int weak[4]; char sym[4][16]; };
+
+static void keep_ev(const mo_bind_state *st, void *ctx) {
+    struct evs *e = ctx;
+    if (e->n >= 4) return;
+    e->event[e->n] = st->event;
+    e->flags[e->n] = st->flags;
+    e->weak[e->n] = st->weak;
+    snprintf(e->sym[e->n], sizeof e->sym[0], "%s", st->symbol ? st->symbol : "");
+    e->n++;
+}
+
+static void test_bind_walk_reports_announcements(void) {
+    const uint8_t stream[] = { 0x48, '_','_','Z','d','l','P','v',0, 0x48, '_','_','Z','n','w','m',0, 0x00 };
+    struct evs e;
+    memset(&e, 0, sizeof e);
+    CHECK(mo_bind_observe_symbols(stream, (uint32_t)sizeof stream, "test", keep_ev, &e) == 0, "walk failed");
+    CHECK(e.n == 2, "saw %d events, wanted 2", e.n);
+    if (e.n == 2) {
+        CHECK(e.event[0] == MO_EV_SYMBOL && e.event[1] == MO_EV_SYMBOL, "both events are MO_EV_SYMBOL");
+        CHECK(e.flags[0] == 0x8 && e.flags[1] == 0x8, "flags are 0x8 (got 0x%x, 0x%x)", e.flags[0], e.flags[1]);
+        CHECK(strcmp(e.sym[0], "__ZdlPv") == 0 && strcmp(e.sym[1], "__Znwm") == 0,
+              "symbols in order (got %s, %s)", e.sym[0], e.sym[1]);
+    }
+    memset(&e, 0, sizeof e);
+    CHECK(mo_bind_observe(stream, (uint32_t)sizeof stream, "test", keep_ev, &e) == 0, "walk failed");
+    CHECK(e.n == 0, "mo_bind_observe saw %d events, wanted 0 -- its observers never see MO_EV_SYMBOL", e.n);
+}
+
+static void test_bind_walk_flags_ride_with_binds(void) {
+    const uint8_t stream[] = { 0x41, '_','w',0, 0x51, 0x72, 0x00, 0x90, 0x00 };
+    struct evs e;
+    memset(&e, 0, sizeof e);
+    CHECK(mo_bind_observe_symbols(stream, (uint32_t)sizeof stream, "test", keep_ev, &e) == 0, "walk failed");
+    CHECK(e.n == 2, "saw %d events, wanted 2", e.n);
+    if (e.n == 2) {
+        CHECK(e.event[0] == MO_EV_SYMBOL && e.event[1] == MO_EV_BIND, "wanted SYMBOL then BIND");
+        CHECK(e.flags[0] == 0x1 && e.flags[1] == 0x1, "flags 0x1 on both (got 0x%x, 0x%x)", e.flags[0], e.flags[1]);
+        CHECK(e.weak[0] == 1 && e.weak[1] == 1, "weak == 1 on both");
+    }
+}
+
 /* A decoded ULEB ordinal must be bounded
  * against MO_MAX_DYLIBS even in observe mode, where there is no map/nold to
  * check it against -- otherwise an untrusted, arbitrarily large ULEB value
@@ -652,6 +695,8 @@ int main(void) {
     test_bind_walk_reports_positions_and_slots();
     test_bind_walk_observe_reports_undefined_special_as_unknown();
     test_bind_walk_observe_reports_ordinal_imm_zero_as_self();
+    test_bind_walk_reports_announcements();
+    test_bind_walk_flags_ride_with_binds();
     test_bind_walk_observe_refuses_out_of_range_uleb_ordinal();
     test_bind_walk_observe_refuses_unterminated_symbol();
     test_bind_walk_observe_never_writes_even_under_mprotect();

@@ -259,7 +259,10 @@ typedef struct {
     int         seg, type;
     uint64_t    offset, count, skip;
     int64_t     addend;
+    uint8_t     flags;   /* the immediate of the SET_SYMBOL_TRAILING_FLAGS_IMM in effect */
+    int         event;   /* MO_EV_BIND, or MO_EV_SYMBOL from mo_bind_observe_symbols */
 } mo_bind_state;
+enum { MO_EV_BIND = 0, MO_EV_SYMBOL = 1 };
 
 typedef void (*mo_bind_obs)(const mo_bind_state *st, void *ctx);
 
@@ -306,6 +309,12 @@ int mo_bind_walk(uint8_t *base, uint32_t size, const int *map, int nold,
  * with a NULL map. */
 int mo_bind_observe(const uint8_t *base, uint32_t size, const char *what,
                     mo_bind_obs obs, void *ctx);
+
+/* As mo_bind_observe, and also calls `obs` right after every
+ * SET_SYMBOL_TRAILING_FLAGS_IMM with event MO_EV_SYMBOL (`at`/`len` span that
+ * opcode and its name). mo_bind_observe's observers never see MO_EV_SYMBOL. */
+int mo_bind_observe_symbols(const uint8_t *base, uint32_t size, const char *what,
+                            mo_bind_obs obs, void *ctx);
 
 /* Does the `len`-byte region starting at `off` fit inside a `size`-byte
  * buffer? Written so the check itself cannot be fooled by the same integer
