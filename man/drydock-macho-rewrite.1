@@ -295,8 +295,10 @@ The report counts the libraries and the symbols, and names the symbols it
 announced and those already announced.
 The result depends on each LIB as well as the image: a caller that caches the
 rewritten image must key the cache on every LIB too.
-It refuses what \fBweak-def announce\fR refuses, and a LIB that cannot be
-read, is not a 64-bit Mach-O, or has no slice for the image\[aq]s.
+A LIB with no slice for the image\[aq]s is not compared for that slice,
+since dyld would not load it there, and the report says so.
+It refuses a LIB that cannot be read or is not a 64-bit Mach-O, and what
+\fBweak-def announce\fR refuses, in messages that name this statement.
 \fBweak-defs\fR reports the set and writes this statement.
 .PP
 It refuses, naming the symbols:
@@ -338,6 +340,10 @@ announces it and its header has \fBMH_WEAK_DEFINES\fR: without the flag,
 If any row says \fBno\fR, a blank line and the statement follow: one
 \fBweak-def announce-colliding\fR line naming every library in the rows,
 sorted, each once, quoted where the script reader needs it.
+Each library is named by its directory\[aq]s real path and its own file
+name, so a link such as \fBlibc++.1.dylib\fR keeps its name; under
+\fB--root\fR, change \fIDIR\fR to where the libraries will be when the
+script runs.
 Add it to the script; it serves every slice of a fat FILE.
 .PP
 \fBweak-defs\fR exits 0 when nothing is unannounced, 1 when something

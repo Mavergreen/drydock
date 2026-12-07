@@ -409,11 +409,9 @@ static int mwd_collide_part(const char *who, const char *prog_label, const mwd_p
             if (strcmp(lp[i].arch, pp->arch) == 0) pick = &lp[i];
         for (size_t i = 0; i < nl && !pick; i++)
             if (lp[i].cputype == pp->cputype) pick = &lp[i];
-        if (!pick && strict) {
-            fprintf(stderr, WDC ": %s has no %s slice\n",
+        if (!pick && strict)
+            fprintf(stderr, WDC ": %s has no %s slice; not compared, as dyld would not load it\n",
                     libs[l].label, pp->arch);
-            rc = MR_REFUSED;
-        }
         mwd_names lw;
         if (pick && (rc = mwd_defs(who, libs[l].label, pick, 1, &lw)) == 0) {
             for (size_t k = 0; k < strong.n && !rc; k++) {
@@ -478,9 +476,9 @@ int mwd_colliding(const char *prog_label, const uint8_t *slice, size_t size,
 }
 
 /* An operand as the script reader takes it back: quoted, with " and \\
- * escaped, when it is empty or holds a blank, a quote, a backslash or a #. */
+ * escaped, when it is empty or holds a blank, either quote, a backslash or a #. */
 static void mwd_operand(FILE *o, const char *s) {
-    if (*s && !strpbrk(s, " \t\"\\#")) { fprintf(o, " %s", s); return; }
+    if (*s && !strpbrk(s, " \t\"'\\#")) { fprintf(o, " %s", s); return; }
     fputs(" \"", o);
     for (; *s; s++) {
         if (*s == '"' || *s == '\\') fputc('\\', o);

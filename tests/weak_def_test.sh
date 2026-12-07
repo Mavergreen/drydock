@@ -297,12 +297,25 @@ wd "$T/wd.fd2" --floor "$FLOOR" "$T/fd2"
     || bad "weak-defs: fat statement" "script exit $run_rc, report exit $wd_rc: [$(cat "$T/wd.fd2")]; $(cat "$T/run.err" "$T/wd.fd2.err")"
 
 mkdir -p "$T/lib dir"
-cp "$LIBW" "$T/lib dir/libw \"#1\".dylib"
-wd "$T/wd.space" --floor "$FLOOR" "$T/p0" "$T/lib dir/libw \"#1\".dylib"
+cp "$LIBW" "$T/lib dir/libw \"#1\" bob's.dylib"
+wd "$T/wd.space" --floor "$FLOOR" "$T/p0" "$T/lib dir/libw \"#1\" bob's.dylib"
 run "$T/p0" "$T/space" "$(tail -1 "$T/wd.space")"
 [ "$wd_rc" -eq 1 ] && [ "$run_rc" -eq 0 ] && [ "$(weak_hex "$T/space")" = "$(hex _strong _strong2)" ] \
-    && ok "weak-defs: a library path with a blank, quotes and a # is quoted so its statement runs" \
+    && ok "weak-defs: a library path with a blank, both quotes and a # is quoted so its statement runs" \
     || bad "weak-defs: quoting" "report exit $wd_rc, script exit $run_rc: $(tail -1 "$T/wd.space"): $(cat "$T/run.err")"
+
+cp "$LIBW" "$T/lib/bob's.dylib"
+wd "$T/wd.apos" --floor "$FLOOR" "$T/p0" "$T/lib/bob's.dylib"
+run "$T/p0" "$T/apos" "$(tail -1 "$T/wd.apos")"
+[ "$wd_rc" -eq 1 ] && [ "$run_rc" -eq 0 ] && [ "$(weak_hex "$T/apos")" = "$(hex _strong _strong2)" ] \
+    && ok "weak-defs: a library path whose only special character is a single quote is quoted so its statement runs" \
+    || bad "weak-defs: single quote" "report exit $wd_rc, script exit $run_rc: $(tail -1 "$T/wd.apos"): $(cat "$T/run.err")"
+
+ln -s libw.dylib "$T/lib/libw-link.dylib"
+wd "$T/wd.link" --floor "$FLOOR" "$T/p0" "$T/lib/libw-link.dylib"
+[ "$wd_rc" -eq 1 ] && [ "$(tail -1 "$T/wd.link")" = "weak-def announce-colliding $T/lib/libw-link.dylib" ] \
+    && ok "weak-defs: a library reached through a symlink is named by the link, which survives the file's next version" \
+    || bad "weak-defs: symlink" "exit $wd_rc: $(cat "$T/wd.link")"
 
 mkdir -p "$T/emptyroot"
 wd "$T/wd.missing" --root "$T/emptyroot" --floor "$FLOOR" "$T/sw0"
@@ -391,8 +404,20 @@ refused "colliding: a LIB that is not a Mach-O" "$T/sw0" "w.c" "weak-def announc
 # libw with its cputype made CPU_TYPE_ARM64 (0x0100000c, little-endian at offset 4): no slice for x86_64.
 cp "$LIBW" "$T/lib/libarm.dylib"
 printf '\014\000\000\001' | dd of="$T/lib/libarm.dylib" bs=1 seek=4 conv=notrunc 2>/dev/null
-refused "colliding: a LIB with no slice for the program's" "$T/sw0" "has no x86_64 slice" \
-    "weak-def announce-colliding $T/lib/libarm.dylib"
+run "$T/sw0" "$T/c8" "weak-def announce-colliding $T/lib/libarm.dylib $LIBW"
+[ "$run_rc" -eq 0 ] && cmp -s "$T/c1" "$T/c8" &&
+    grep -q "libarm.dylib has no x86_64 slice; not compared" "$T/run.err" \
+    && ok "colliding: a LIB with no slice for this one is skipped, as dyld would not load it, and the report says so" \
+    || bad "colliding: no slice" "exit $run_rc: $(cmp "$T/c1" "$T/c8" 2>&1): $(cat "$T/run.err")"
+# A universal program whose second slice no LIB serves: the line weak-defs writes still runs.
+cp "$T/sw0" "$T/sw0arm"
+printf '\014\000\000\001' | dd of="$T/sw0arm" bs=1 seek=4 conv=notrunc 2>/dev/null
+"$BIN/makefat" "$T/funi" "$T/sw0" 0x1000007 3 12 "$T/sw0arm" 0x100000c 0 12
+wd "$T/wd.funi" --floor "$FLOOR" "$T/funi" "$LIBW"
+run "$T/funi" "$T/funi.out" "$(tail -1 "$T/wd.funi")"
+[ "$wd_rc" -eq 1 ] && [ "$run_rc" -eq 0 ] \
+    && ok "colliding: weak-defs' line runs on a universal program whose arm64 slice libw does not serve" \
+    || bad "colliding: universal" "report exit $wd_rc, script exit $run_rc: $(cat "$T/wd.funi" "$T/run.err")"
 
 reached_end=1
 echo "weak_def_test: $fails failure(s)"

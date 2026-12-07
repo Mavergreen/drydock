@@ -50,8 +50,7 @@ int  mwd_collide(const char *prog_label, const uint8_t *prog, size_t psize,
 void mwd_collisions_free(mwd_collisions *c);
 
 /* `weak-def announce-colliding`: mwd_collide's rows for one thin 64-bit
- * slice, refusing (MR_REFUSED, named on stderr) a library with no slice
- * matching it. */
+ * slice, saying on stderr which library has no slice matching it. */
 int  mwd_colliding(const char *prog_label, const uint8_t *slice, size_t size,
                    const mwd_library *libraries, int nlib, mwd_collisions *out);
 
