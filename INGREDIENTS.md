@@ -33,6 +33,10 @@ calls' Apple argument lists).
 
 - semver
 
+## Trust
+
+- trust: none: VM tooling; only the shared updater and system curl fetch
+
 ## Conformance deviations
 
 `check-artifact-conformance.sh`'s `scheme` check is repo-wide, not per-artifact, so it is declared
