@@ -48,7 +48,7 @@
     },
     {
       "customType": "regex",
-      "description": "Mavergreen's mandoc, CI only: the Linux job, modern-smoke and the 10.9 guest install it for manpage_lint_test, the family's one pinned man-page linter. Nothing of it ships, so a bump re-runs CI and releases nothing.",
+      "description": "Mavergreen's mandoc, CI only: modern-smoke and the 10.9 guest install it for manpage_lint_test (the Linux job uses apt's until install@v1 takes its Linux archive), the family's one pinned man-page linter. Nothing of it ships, so a bump re-runs CI and releases nothing.",
       "managerFilePatterns": [
         "/^components/mandoc/version$/"
       ],

@@ -251,11 +251,14 @@ jobs:
     runs-on: ubuntu-latest
     container: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
     steps:
+      # Deviation: mandoc comes from apt here, not Mavergreen/mandoc at components/mandoc/version, because
+      # install@v1 refuses mandoc's Linux archive (its entries sit under mandoc-VERSION/, not
+      # opt/mavergreen/mandoc/). Retire it when shipyard or the mandoc product fixes that layout.
       - name: The image's toolchain
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            ca-certificates git curl xz-utils bzip2 cpio perl gcc libc6-dev make cmake binutils python3 python3-yaml bats
+            ca-certificates git curl xz-utils bzip2 cpio perl gcc libc6-dev make cmake binutils python3 python3-yaml bats mandoc
 
       - uses: actions/checkout@v7
         with:
@@ -264,14 +267,8 @@ jobs:
       - name: Trust the checkout, which the runner's user owns
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Read the pins
-        id: pins
-        run: echo "mandoc=$(tr -d '[:space:]' < components/mandoc/version)" >> "$GITHUB_OUTPUT"
-
-      - name: Install mavericks-shipyard, and mandoc for manpage_lint_test
+      - name: Install mavericks-shipyard
         uses: Mavergreen/shipyard/.github/actions/install@v1
-        with:
-          products: mandoc@${{ steps.pins.outputs.mandoc }}
 
       - name: Out of tree, at the derived version
         env:
