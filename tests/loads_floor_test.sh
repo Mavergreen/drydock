@@ -34,7 +34,7 @@ run() {
 run "$T/verify" sh "$LF" verify --tool "$DMR" "$FLOOR"
 [ "$run_rc" -eq 0 ] && ok "verify: the committed table" || bad "verify" "exit $run_rc: $(cat "$T/verify.err")"
 n=$(awk -F'\t' '$1 == "image"' "$FLOOR" | wc -l | tr -d ' ')
-[ "$n" -gt 800 ] && ok "the table has $n images" || bad "image count" "$n image rows, not more than 800 (the interim table, WebKit excluded, has 871)"
+[ "$n" -gt 800 ] && ok "the table has $n images" || bad "image count" "$n image rows, not more than 800 (stock 10.9.5 on the mavericks-vm guest has 834)"
 awk -F'\t' '$1 == "os"' "$FLOOR" | grep -qx "$(printf 'os\t10.9.5\t13F1911\tx86_64')" \
     && ok "the table is 10.9.5 13F1911 x86_64's" || bad "os row" "$(grep '^os' "$FLOOR" || :)"
 grep -q '^# every image verified: codesign anchor apple$' "$FLOOR" \

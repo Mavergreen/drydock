@@ -1,19 +1,9 @@
 drydock-floor	1
 # interim: captured on a non-pristine host, with the overrides and exclusions below; a capture on a clean 10.9.5 host replaces it
 # sw_vers: Mac OS X 10.9.5 13F1911
-# captured: 2026-12-06
-# override: /System/Library/Frameworks/Security.framework/Versions/A/Security read from /System/Library/Frameworks/Security.framework/Versions/A/Security.original, sha256 d84b99af62c29eb27ede6ed111f799688fd44a22542cc34322ac122ab34341d3: AquaTransport replaced this file on the capture host; Apple's original is preserved beside it as .original
-# override: /usr/lib/libssl.0.9.8.dylib read from /usr/lib/libssl.0.9.8.dylib.original, sha256 a526546ae6d69e4aa1a79f101714fde7d911296ffb031eb0e50a7a6a242c042f: AquaTransport replaced this file on the capture host; Apple's original is preserved beside it as .original
-# exclude: /System/Library/Frameworks/WebKit.framework/: replaced on the capture host by a WebKit backport; no Apple original kept
-# exclude: /System/Library/Frameworks/JavaScriptCore.framework/: replaced on the capture host by a WebKit backport; no Apple original kept
-# exclude: /System/Library/PrivateFrameworks/WebKit2.framework/: replaced on the capture host by a WebKit backport; no Apple original kept
-# exclude: /System/Library/PrivateFrameworks/Safari.framework/: replaced on the capture host by a WebKit backport; no Apple original kept
-# exclude: /System/Library/StagedFrameworks/Safari/: replaced on the capture host by a WebKit backport; no Apple original kept
-# exclude: /usr/lib/libssl.0.9.8.apple: fails codesign on the capture host: code object is not signed at all
-# exclude: /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libTrueTypeScaler.dylib: fails codesign on the capture host: ad-hoc signed, so not anchor apple (test-requirement: code failed to satisfy specified code requirement(s))
-# exclude: /System/Library/PrivateFrameworks/NetworkMenusCommon.framework/NetworkMenusCommon: fails codesign on the capture host: invalid Info.plist (plist or signature have been modified)
-# exclude: /usr/lib/libpmenergy.dylib: fails codesign on the capture host: code object is not signed at all
-# exclude: /usr/lib/libpmsample.dylib: fails codesign on the capture host: code object is not signed at all
+# captured: 2026-12-07
+# override: /System/Library/Frameworks/Security.framework/Versions/A/Security read from /System/Library/Frameworks/Security.framework/Versions/A/Security.original, sha256 d84b99af62c29eb27ede6ed111f799688fd44a22542cc34322ac122ab34341d3: mavericks-vm's Aqua Transport replaced this file; Apple's original is preserved beside it as .original
+# exclude: /System/Library/PrivateFrameworks/NetworkMenusCommon.framework/NetworkMenusCommon: fails codesign on the mavericks-vm guest and on the maintainer's 10.9.5 host alike: invalid Info.plist (plist or signature have been modified)
 # the signature check ran with this host's codesign and Security.framework, not an override's binary
 # every image verified: codesign anchor apple
 os	10.9.5	13F1911	x86_64
@@ -553,6 +543,12 @@ dep	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Framewor
 dep	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libFontWorkerAccess.dylib	load	/usr/lib/libicucore.A.dylib
 dep	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libFontWorkerAccess.dylib	load	/usr/lib/libc++.1.dylib
 dep	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libFontWorkerAccess.dylib	load	/usr/lib/libSystem.B.dylib
+image	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libTrueTypeScaler.dylib	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libTrueTypeScaler.dylib	no
+dep	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libTrueTypeScaler.dylib	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+dep	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libTrueTypeScaler.dylib	load	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libFontParser.dylib
+dep	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libTrueTypeScaler.dylib	load	/usr/lib/libc++.1.dylib
+dep	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libTrueTypeScaler.dylib	load	/usr/lib/libSystem.B.dylib
+dep	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libTrueTypeScaler.dylib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 image	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libType1Scaler.dylib	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libType1Scaler.dylib	no
 dep	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libType1Scaler.dylib	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
 dep	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libType1Scaler.dylib	load	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libFontParser.dylib
@@ -1633,20 +1629,29 @@ image	/System/Library/Frameworks/JavaFrameEmbedding.framework/Versions/A/JavaFra
 dep	/System/Library/Frameworks/JavaFrameEmbedding.framework/Versions/A/JavaFrameEmbedding	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
 dep	/System/Library/Frameworks/JavaFrameEmbedding.framework/Versions/A/JavaFrameEmbedding	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
 dep	/System/Library/Frameworks/JavaFrameEmbedding.framework/Versions/A/JavaFrameEmbedding	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Frameworks/JavaFrameEmbedding.framework/Versions/A/JavaFrameEmbedding	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Frameworks/JavaFrameEmbedding.framework/Versions/A/JavaFrameEmbedding	load	/usr/lib/libobjc.A.dylib
-dep	/System/Library/Frameworks/JavaFrameEmbedding.framework/Versions/A/JavaFrameEmbedding	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 dep	/System/Library/Frameworks/JavaFrameEmbedding.framework/Versions/A/JavaFrameEmbedding	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/Frameworks/JavaFrameEmbedding.framework/Versions/A/JavaFrameEmbedding	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/Frameworks/JavaFrameEmbedding.framework/Versions/A/JavaFrameEmbedding	load	/usr/lib/libSystem.B.dylib
 dep	/System/Library/Frameworks/JavaFrameEmbedding.framework/Versions/A/JavaFrameEmbedding	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+dep	/System/Library/Frameworks/JavaFrameEmbedding.framework/Versions/A/JavaFrameEmbedding	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+alias	/System/Library/Frameworks/JavaScriptCore.framework/JavaScriptCore	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore
+image	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore	no
+dep	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore	reexport	/usr/lib/libobjc.A.dylib
+dep	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+dep	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+dep	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore	load	/usr/lib/libicucore.A.dylib
+dep	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore	load	/usr/lib/libc++.1.dylib
+dep	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore	load	/usr/lib/libSystem.B.dylib
 alias	/System/Library/Frameworks/JavaVM.framework/JavaVM	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
 alias	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/JavaNativeFoundation	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
 image	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation	no
 dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
 dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation	load	/usr/lib/libobjc.A.dylib
-dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation	load	/usr/lib/libSystem.B.dylib
+dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
 alias	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/JavaRuntimeSupport	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport
 image	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	no
@@ -1658,17 +1663,19 @@ dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntim
 dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
 dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
 dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/System/Library/PrivateFrameworks/CoreSymbolication.framework/Versions/A/CoreSymbolication
-dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/usr/lib/libobjc.A.dylib
-dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
-dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/usr/lib/libSystem.B.dylib
+dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText
 dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
 image	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM	no
 dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM	load	/System/Library/PrivateFrameworks/JavaLaunching.framework/Versions/A/JavaLaunching
 dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM	load	/usr/lib/libSystem.B.dylib
 dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM	load	/usr/lib/libSystem.B.dylib
 dep	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 alias	/System/Library/Frameworks/Kerberos.framework/Kerberos	/System/Library/Frameworks/Kerberos.framework/Versions/A/Kerberos
 image	/System/Library/Frameworks/Kerberos.framework/Versions/A/Kerberos	/System/Library/Frameworks/Kerberos.framework/Versions/A/Kerberos	no
@@ -2564,488 +2571,69 @@ dep	/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox	lo
 dep	/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox	load	/usr/lib/libSystem.B.dylib
 dep	/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox	load	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
 alias	/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox	/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox
-image	/System/Library/Java/Extensions/libAppleScriptEngine.jnilib	/System/Library/Java/Extensions/libAppleScriptEngine.jnilib	no
-dep	/System/Library/Java/Extensions/libAppleScriptEngine.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/Extensions/libAppleScriptEngine.jnilib	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
-dep	/System/Library/Java/Extensions/libAppleScriptEngine.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/Extensions/libAppleScriptEngine.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/Extensions/libAppleScriptEngine.jnilib	load	/System/Library/Frameworks/ScriptingBridge.framework/Versions/A/ScriptingBridge
-dep	/System/Library/Java/Extensions/libAppleScriptEngine.jnilib	load	/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
-dep	/System/Library/Java/Extensions/libAppleScriptEngine.jnilib	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Java/Extensions/libAppleScriptEngine.jnilib	load	/usr/lib/libobjc.A.dylib
-dep	/System/Library/Java/Extensions/libAppleScriptEngine.jnilib	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
-dep	/System/Library/Java/Extensions/libAppleScriptEngine.jnilib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-image	/System/Library/Java/Extensions/libJ3D.jnilib	/System/Library/Java/Extensions/libJ3D.jnilib	no
-dep	/System/Library/Java/Extensions/libJ3D.jnilib	load	/usr/lib/libobjc.A.dylib
-dep	/System/Library/Java/Extensions/libJ3D.jnilib	load	/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL
-dep	/System/Library/Java/Extensions/libJ3D.jnilib	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
-dep	/System/Library/Java/Extensions/libJ3D.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/Extensions/libJ3D.jnilib	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Java/Extensions/libJ3D.jnilib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-dep	/System/Library/Java/Extensions/libJ3D.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/Extensions/libJ3D.jnilib	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
-image	/System/Library/Java/Extensions/libJ3DAudio.jnilib	/System/Library/Java/Extensions/libJ3DAudio.jnilib	no
-dep	/System/Library/Java/Extensions/libJ3DAudio.jnilib	load	/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio
-dep	/System/Library/Java/Extensions/libJ3DAudio.jnilib	load	/System/Library/Frameworks/AudioUnit.framework/Versions/A/AudioUnit
-dep	/System/Library/Java/Extensions/libJ3DAudio.jnilib	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
-dep	/System/Library/Java/Extensions/libJ3DAudio.jnilib	load	/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox
-dep	/System/Library/Java/Extensions/libJ3DAudio.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/Extensions/libJ3DAudio.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/Extensions/libJ3DAudio.jnilib	load	/usr/lib/libSystem.B.dylib
-image	/System/Library/Java/Extensions/libJ3DUtils.jnilib	/System/Library/Java/Extensions/libJ3DUtils.jnilib	no
-dep	/System/Library/Java/Extensions/libJ3DUtils.jnilib	load	/usr/lib/libobjc.A.dylib
-dep	/System/Library/Java/Extensions/libJ3DUtils.jnilib	load	/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio
-dep	/System/Library/Java/Extensions/libJ3DUtils.jnilib	load	/usr/lib/libSystem.B.dylib
-image	/System/Library/Java/Extensions/libmlib_jai.jnilib	/System/Library/Java/Extensions/libmlib_jai.jnilib	no
-dep	/System/Library/Java/Extensions/libmlib_jai.jnilib	load	/usr/lib/libSystem.B.dylib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libattach.jnilib	@rpath/libattach.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libattach.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libattach.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libattach.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libattach.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libattach.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libattach.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libattach.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libattach.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libattach.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libattach.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libattach.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	@rpath/libawt.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/usr/lib/libcups.2.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/usr/lib/libobjc.A.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	../Home/lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libawt.jnilib	../bundle/Libraries
-alias	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libclient64.dylib	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libserver.dylib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libcmm.jnilib	@rpath/libcmm.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libcmm.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libcmm.jnilib	../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libcmm.jnilib	../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libcmm.jnilib	../Home/lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libcmm.jnilib	../bundle/Libraries
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libcolorsync.jnilib	@rpath/libcolorsync.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libcolorsync.jnilib	load	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libcolorsync.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libcolorsync.jnilib	../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libcolorsync.jnilib	../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libcolorsync.jnilib	../Home/lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libcolorsync.jnilib	../bundle/Libraries
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdcpr.jnilib	@rpath/libdcpr.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdcpr.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdcpr.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdcpr.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdcpr.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdcpr.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdcpr.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdcpr.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdcpr.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdcpr.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdcpr.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdcpr.jnilib	@loader_path/../Home/lib
-alias	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdeploy.jnilib	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_local.jnilib	@rpath/libdt_local.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_local.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_local.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_local.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_local.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_local.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_local.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_local.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_local.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_local.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_local.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_local.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_socket.jnilib	@rpath/libdt_socket.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_socket.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_socket.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_socket.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_socket.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_socket.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libdt_socket.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libfontmanager.jnilib	@rpath/libfontmanager.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libfontmanager.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libfontmanager.jnilib	load	@rpath/libawt.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libfontmanager.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libfontmanager.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libfontmanager.jnilib	../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libfontmanager.jnilib	../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libfontmanager.jnilib	../Home/lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libfontmanager.jnilib	../bundle/Libraries
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	@rpath/libframeembedding.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	load	/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	load	@rpath/libawt.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	load	/System/Library/Frameworks/JavaFrameEmbedding.framework/Versions/A/JavaFrameEmbedding
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	load	/usr/lib/libobjc.A.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	../Home/lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libframeembedding.jnilib	../bundle/Libraries
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libgssapi.jnilib	@rpath/libgssapi.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libgssapi.jnilib	load	/System/Library/Frameworks/Kerberos.framework/Versions/A/Kerberos
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libgssapi.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libgssapi.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libgssapi.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libgssapi.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libgssapi.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libgssapi.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libgssapi.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libgssapi.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libgssapi.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libgssapi.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libgssapi.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhpi.dylib	@rpath/libhpi.dylib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhpi.dylib	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhpi.dylib	load	/usr/lib/libstdc++.6.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhpi.dylib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhpi.dylib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhpi.dylib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhpi.dylib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhprof.jnilib	@rpath/libhprof.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhprof.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhprof.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhprof.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhprof.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhprof.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhprof.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhsdbd.jnilib	@rpath/libhsdbd.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhsdbd.jnilib	load	/System/Library/PrivateFrameworks/CoreSymbolication.framework/Versions/A/CoreSymbolication
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhsdbd.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhsdbd.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhsdbd.jnilib	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libhsdbd.jnilib	load	/usr/lib/libobjc.A.dylib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libinstrument.jnilib	@rpath/libinstrument.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libinstrument.jnilib	load	@rpath/libjli.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libinstrument.jnilib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libinstrument.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libinstrument.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libinstrument.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libinstrument.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libinstrument.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libinstrument.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libinstrument.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libinstrument.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libinstrument.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libinstrument.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libioser12.jnilib	@rpath/libioser12.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libioser12.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libioser12.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libioser12.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libioser12.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libioser12.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libioser12.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libioser12.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libioser12.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libioser12.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libioser12.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libioser12.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2gss.jnilib	@rpath/libj2gss.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2gss.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2gss.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2gss.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2gss.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2gss.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2gss.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2gss.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2gss.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2gss.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2gss.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2gss.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pcsc.jnilib	@rpath/libj2pcsc.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pcsc.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pcsc.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pcsc.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pcsc.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pcsc.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pcsc.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pcsc.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pcsc.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pcsc.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pcsc.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pcsc.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pkcs11.jnilib	@rpath/libj2pkcs11.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pkcs11.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pkcs11.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pkcs11.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pkcs11.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pkcs11.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pkcs11.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pkcs11.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pkcs11.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pkcs11.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pkcs11.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libj2pkcs11.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjaas_unix.jnilib	@rpath/libjaas_unix.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjaas_unix.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjaas_unix.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjaas_unix.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjaas_unix.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjaas_unix.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjaas_unix.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjaas_unix.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjaas_unix.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjaas_unix.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjaas_unix.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjaas_unix.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	@rpath/libjava.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	load	@rpath/libverify.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	load	/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	load	/usr/lib/libobjc.A.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava_crw_demo.jnilib	@rpath/libjava_crw_demo.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava_crw_demo.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava_crw_demo.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava_crw_demo.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava_crw_demo.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava_crw_demo.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava_crw_demo.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjawt.dylib	@rpath/libjawt.dylib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjawt.dylib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjawt.dylib	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjawt.dylib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjawt.dylib	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjawt.dylib	load	/usr/lib/libobjc.A.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjawt.dylib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjawt.dylib	../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjawt.dylib	../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjawt.dylib	../Home/lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjawt.dylib	../bundle/Libraries
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjdwp.jnilib	@rpath/libjdwp.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjdwp.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjdwp.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjdwp.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjdwp.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjdwp.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjdwp.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjli.jnilib	@rpath/libjli.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjli.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjli.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjli.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjli.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjli.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjli.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjpeg.jnilib	@rpath/libjpeg.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjpeg.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjpeg.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjpeg.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjpeg.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjpeg.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjpeg.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjpeg.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjpeg.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjpeg.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjpeg.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjpeg.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	@rpath/libjsound.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	/System/Library/Frameworks/CoreMIDI.framework/Versions/A/CoreMIDI
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	/System/Library/Frameworks/AudioUnit.framework/Versions/A/AudioUnit
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	/usr/lib/libobjc.A.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjsound.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjvmlinkage.dylib	@rpath/libjvmlinkage.dylib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjvmlinkage.dylib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjvmlinkage.dylib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjvmlinkage.dylib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjvmlinkage.dylib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjvmlinkage.dylib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjvmlinkage.dylib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libkeychain.jnilib	@rpath/libkeychain.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libkeychain.jnilib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libkeychain.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libkeychain.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libkeychain.jnilib	load	/System/Library/Frameworks/Security.framework/Versions/A/Security
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libkeychain.jnilib	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libkeychain.jnilib	load	/usr/lib/libobjc.A.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libkeychain.jnilib	../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libkeychain.jnilib	../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libkeychain.jnilib	../Home/lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libkeychain.jnilib	../bundle/Libraries
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libmanagement.jnilib	@rpath/libmanagement.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libmanagement.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libmanagement.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libmanagement.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libmanagement.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libmanagement.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libmanagement.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libmanagement.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libmanagement.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libmanagement.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libmanagement.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libmanagement.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnet.jnilib	@rpath/libnet.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnet.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnet.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnet.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnet.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnet.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnet.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnet.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnet.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnet.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnet.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnet.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnio.jnilib	@rpath/libnio.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnio.jnilib	load	@rpath/libnet.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnio.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnio.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnio.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnio.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnio.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnio.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnio.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnpt.jnilib	@rpath/libnpt.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnpt.jnilib	load	/usr/lib/libiconv.2.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnpt.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnpt.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnpt.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnpt.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnpt.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libnpt.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/librmi.jnilib	@rpath/librmi.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/librmi.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/librmi.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/librmi.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/librmi.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/librmi.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/librmi.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/librmi.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/librmi.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/librmi.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/librmi.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/librmi.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libserver.dylib	@rpath/libclient.dylib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libserver.dylib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libserver.dylib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libserver.dylib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libserver.dylib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libserver.dylib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libserver.dylib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libserver.dylib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsplashscreen.jnilib	@rpath/libsplashscreen.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsplashscreen.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsplashscreen.jnilib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsplashscreen.jnilib	load	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsplashscreen.jnilib	load	/usr/lib/libiconv.2.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsplashscreen.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsplashscreen.jnilib	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsplashscreen.jnilib	load	/usr/lib/libobjc.A.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsplashscreen.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsplashscreen.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsplashscreen.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsplashscreen.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsuncmm.jnilib	@rpath/libsuncmm.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsuncmm.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsuncmm.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsuncmm.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsuncmm.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsuncmm.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsuncmm.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsuncmm.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsuncmm.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsuncmm.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsuncmm.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libsuncmm.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libunpack.jnilib	@rpath/libunpack.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libunpack.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libunpack.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libunpack.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libunpack.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libunpack.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libunpack.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libunpack.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libunpack.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libunpack.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libunpack.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libunpack.jnilib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libverify.dylib	@rpath/libverify.dylib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libverify.dylib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libverify.dylib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libverify.dylib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libverify.dylib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libverify.dylib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libverify.dylib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libverify.dylib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libverify.dylib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libverify.dylib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libverify.dylib	@loader_path/../Home/lib
-image	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libzip.jnilib	@rpath/libzip.jnilib	no
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libzip.jnilib	load	@rpath/libjava.jnilib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libzip.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libzip.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libzip.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libzip.jnilib	load	@rpath/libjvmlinkage.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libzip.jnilib	load	/usr/lib/libstdc++.6.dylib
-dep	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libzip.jnilib	load	/usr/lib/libSystem.B.dylib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libzip.jnilib	@loader_path/../Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libzip.jnilib	@loader_path/../lib
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libzip.jnilib	@loader_path/../bundle/Libraries
-rpath	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libzip.jnilib	@loader_path/../Home/lib
-alias	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/MacOS/libjava.jnilib	/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Libraries/libjava.jnilib
-image	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	@rpath/libdeploy.jnilib	no
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaRuntimeSupport.framework/Versions/A/JavaRuntimeSupport
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/PrivateFrameworks/JavaLaunching.framework/Versions/A/JavaLaunching
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/Security.framework/Versions/A/Security
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/SecurityInterface.framework/Versions/A/SecurityInterface
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/usr/lib/libobjc.A.dylib
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/SecurityFoundation.framework/Versions/A/SecurityFoundation
-dep	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
-alias	/System/Library/Java/Support/Deploy.bundle/Contents/Resources/Java/libdeploy.jnilib	/System/Library/Java/Support/CoreDeploy.bundle/Contents/Resources/Java/libdeploy.jnilib
+image	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	no
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/usr/lib/libsqlite3.dylib
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	reexport	/usr/lib/libobjc.A.dylib
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/AudioUnit.framework/Versions/A/AudioUnit
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/usr/lib/libicucore.A.dylib
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/usr/lib/libxml2.2.dylib
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/usr/lib/libz.1.dylib
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/usr/lib/libc++.1.dylib
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/usr/lib/libSystem.B.dylib
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	load	/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork
+alias	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/WebCore	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore
+image	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	no
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/usr/lib/libicucore.A.dylib
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	reexport	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/DiskArbitration.framework/Versions/A/DiskArbitration
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/Security.framework/Versions/A/Security
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/usr/lib/libc++.1.dylib
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/usr/lib/libSystem.B.dylib
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+dep	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	load	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+alias	/System/Library/Frameworks/WebKit.framework/WebKit	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit
+image	/System/Library/Frameworks/WebKit.framework/WebKitPluginHost.app/Contents/MacOS/WebKitPluginHostShim.dylib	/usr/local/lib/WebKitPluginHostShim.dylib	no
+dep	/System/Library/Frameworks/WebKit.framework/WebKitPluginHost.app/Contents/MacOS/WebKitPluginHostShim.dylib	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+dep	/System/Library/Frameworks/WebKit.framework/WebKitPluginHost.app/Contents/MacOS/WebKitPluginHostShim.dylib	load	/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
+dep	/System/Library/Frameworks/WebKit.framework/WebKitPluginHost.app/Contents/MacOS/WebKitPluginHostShim.dylib	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/Frameworks/WebKit.framework/WebKitPluginHost.app/Contents/MacOS/WebKitPluginHostShim.dylib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/Frameworks/WebKit.framework/WebKitPluginHost.app/Contents/MacOS/WebKitPluginHostShim.dylib	load	/usr/lib/libc++.1.dylib
+dep	/System/Library/Frameworks/WebKit.framework/WebKitPluginHost.app/Contents/MacOS/WebKitPluginHostShim.dylib	load	/usr/lib/libSystem.B.dylib
+dep	/System/Library/Frameworks/WebKit.framework/WebKitPluginHost.app/Contents/MacOS/WebKitPluginHostShim.dylib	load	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
+dep	/System/Library/Frameworks/WebKit.framework/WebKitPluginHost.app/Contents/MacOS/WebKitPluginHostShim.dylib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 image	/System/Library/MonitorPanels/AppleDisplay.monitorPanels/Contents/Resources/AppleDisplayPanelsCommon.dylib	/System/Library/MonitorPanels/AppleDisplay.monitorPanels/Contents/Resources/AppleDisplayPanelsCommon.dylib	no
 dep	/System/Library/MonitorPanels/AppleDisplay.monitorPanels/Contents/Resources/AppleDisplayPanelsCommon.dylib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 dep	/System/Library/MonitorPanels/AppleDisplay.monitorPanels/Contents/Resources/AppleDisplayPanelsCommon.dylib	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
@@ -3301,10 +2889,9 @@ dep	/System/Library/PrivateFrameworks/Admin.framework/Versions/A/Admin	load	/Sys
 dep	/System/Library/PrivateFrameworks/Admin.framework/Versions/A/Admin	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 alias	/System/Library/PrivateFrameworks/AirTrafficHost.framework/AirTrafficHost	/System/Library/PrivateFrameworks/AirTrafficHost.framework/Versions/A/AirTrafficHost
 image	/System/Library/PrivateFrameworks/AirTrafficHost.framework/Versions/A/AirTrafficHost	/System/Library/PrivateFrameworks/AirTrafficHost.framework/Versions/A/AirTrafficHost	no
-dep	/System/Library/PrivateFrameworks/AirTrafficHost.framework/Versions/A/AirTrafficHost	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 dep	/System/Library/PrivateFrameworks/AirTrafficHost.framework/Versions/A/AirTrafficHost	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-dep	/System/Library/PrivateFrameworks/AirTrafficHost.framework/Versions/A/AirTrafficHost	load	/usr/lib/libobjc.A.dylib
 dep	/System/Library/PrivateFrameworks/AirTrafficHost.framework/Versions/A/AirTrafficHost	load	/usr/lib/libSystem.B.dylib
+dep	/System/Library/PrivateFrameworks/AirTrafficHost.framework/Versions/A/AirTrafficHost	load	/usr/lib/libgcc_s.1.dylib
 alias	/System/Library/PrivateFrameworks/Altitude.framework/Altitude	/System/Library/PrivateFrameworks/Altitude.framework/Versions/A/Altitude
 image	/System/Library/PrivateFrameworks/Altitude.framework/Versions/A/Altitude	/System/Library/PrivateFrameworks/Altitude.framework/Versions/A/Altitude	no
 dep	/System/Library/PrivateFrameworks/Altitude.framework/Versions/A/Altitude	load	/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface
@@ -3903,6 +3490,7 @@ dep	/System/Library/PrivateFrameworks/ContactsUI.framework/Versions/A/ContactsUI
 dep	/System/Library/PrivateFrameworks/ContactsUI.framework/Versions/A/ContactsUI	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 alias	/System/Library/PrivateFrameworks/CoreADI.framework/CoreADI	/System/Library/PrivateFrameworks/CoreADI.framework/Versions/A/CoreADI
 image	/System/Library/PrivateFrameworks/CoreADI.framework/Versions/A/CoreADI	/System/Library/PrivateFrameworks/CoreADI.framework/CoreADI	no
+dep	/System/Library/PrivateFrameworks/CoreADI.framework/Versions/A/CoreADI	load	/usr/lib/libcrypto.0.9.8.dylib
 dep	/System/Library/PrivateFrameworks/CoreADI.framework/Versions/A/CoreADI	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 dep	/System/Library/PrivateFrameworks/CoreADI.framework/Versions/A/CoreADI	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 dep	/System/Library/PrivateFrameworks/CoreADI.framework/Versions/A/CoreADI	load	/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
@@ -3975,6 +3563,7 @@ dep	/System/Library/PrivateFrameworks/CoreDaemon.framework/Versions/B/CoreDaemon
 dep	/System/Library/PrivateFrameworks/CoreDaemon.framework/Versions/B/CoreDaemon	load	/usr/lib/libSystem.B.dylib
 alias	/System/Library/PrivateFrameworks/CoreFP.framework/CoreFP	/System/Library/PrivateFrameworks/CoreFP.framework/Versions/A/CoreFP
 image	/System/Library/PrivateFrameworks/CoreFP.framework/Versions/A/CoreFP	/System/Library/PrivateFrameworks/CoreFP.framework/CoreFP	no
+dep	/System/Library/PrivateFrameworks/CoreFP.framework/Versions/A/CoreFP	load	/usr/lib/libcrypto.0.9.8.dylib
 dep	/System/Library/PrivateFrameworks/CoreFP.framework/Versions/A/CoreFP	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
 dep	/System/Library/PrivateFrameworks/CoreFP.framework/Versions/A/CoreFP	load	/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
 dep	/System/Library/PrivateFrameworks/CoreFP.framework/Versions/A/CoreFP	load	/System/Library/Frameworks/DiskArbitration.framework/Versions/A/DiskArbitration
@@ -4283,11 +3872,13 @@ dep	/System/Library/PrivateFrameworks/DesktopServicesPriv.framework/Versions/A/D
 dep	/System/Library/PrivateFrameworks/DesktopServicesPriv.framework/Versions/A/DesktopServicesPriv	load	/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO
 alias	/System/Library/PrivateFrameworks/DeviceLink.framework/DeviceLink	/System/Library/PrivateFrameworks/DeviceLink.framework/Versions/A/DeviceLink
 image	/System/Library/PrivateFrameworks/DeviceLink.framework/Versions/A/DeviceLink	/System/Library/PrivateFrameworks/DeviceLink.framework/Versions/A/DeviceLink	no
+dep	/System/Library/PrivateFrameworks/DeviceLink.framework/Versions/A/DeviceLink	load	/usr/lib/libssl.0.9.8.dylib
 dep	/System/Library/PrivateFrameworks/DeviceLink.framework/Versions/A/DeviceLink	load	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice
 dep	/System/Library/PrivateFrameworks/DeviceLink.framework/Versions/A/DeviceLink	load	/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
 dep	/System/Library/PrivateFrameworks/DeviceLink.framework/Versions/A/DeviceLink	load	/System/Library/Frameworks/Security.framework/Versions/A/Security
 dep	/System/Library/PrivateFrameworks/DeviceLink.framework/Versions/A/DeviceLink	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 dep	/System/Library/PrivateFrameworks/DeviceLink.framework/Versions/A/DeviceLink	load	/usr/lib/libSystem.B.dylib
+dep	/System/Library/PrivateFrameworks/DeviceLink.framework/Versions/A/DeviceLink	load	/usr/lib/libgcc_s.1.dylib
 alias	/System/Library/PrivateFrameworks/DeviceToDeviceKit.framework/DeviceToDeviceKit	/System/Library/PrivateFrameworks/DeviceToDeviceKit.framework/Versions/A/DeviceToDeviceKit
 image	/System/Library/PrivateFrameworks/DeviceToDeviceKit.framework/Versions/A/DeviceToDeviceKit	/System/Library/PrivateFrameworks/DeviceToDeviceKit.framework/Versions/A/DeviceToDeviceKit	no
 dep	/System/Library/PrivateFrameworks/DeviceToDeviceKit.framework/Versions/A/DeviceToDeviceKit	load	/System/Library/PrivateFrameworks/PreferencePanesSupport.framework/Versions/A/PreferencePanesSupport
@@ -5075,23 +4666,25 @@ dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions
 dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/JavaApplicationLauncher	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
 dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/JavaApplicationLauncher	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
 dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/JavaApplicationLauncher	load	/System/Library/PrivateFrameworks/JavaLaunching.framework/Versions/A/JavaLaunching
-dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/JavaApplicationLauncher	load	/usr/lib/libstdc++.6.dylib
+dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/JavaApplicationLauncher	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/JavaApplicationLauncher	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/JavaApplicationLauncher	load	/usr/lib/libc++.1.dylib
 dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/JavaApplicationLauncher	load	/usr/lib/libSystem.B.dylib
 dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/JavaApplicationLauncher	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 image	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/Resources/liblauncher.jnilib	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/Resources/liblauncher.jnilib	no
 dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/Resources/liblauncher.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
 dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/Resources/liblauncher.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/Frameworks/JavaNativeFoundation.framework/Versions/A/JavaNativeFoundation
 dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/Resources/liblauncher.jnilib	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
-dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/Resources/liblauncher.jnilib	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/Resources/liblauncher.jnilib	load	/usr/lib/libobjc.A.dylib
-dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/Resources/liblauncher.jnilib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/Resources/liblauncher.jnilib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/Resources/liblauncher.jnilib	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/Resources/liblauncher.jnilib	load	/usr/lib/libSystem.B.dylib
 dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/Resources/liblauncher.jnilib	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+dep	/System/Library/PrivateFrameworks/JavaApplicationLauncher.framework/Versions/A/Resources/liblauncher.jnilib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 alias	/System/Library/PrivateFrameworks/JavaLaunching.framework/JavaLaunching	/System/Library/PrivateFrameworks/JavaLaunching.framework/Versions/A/JavaLaunching
 image	/System/Library/PrivateFrameworks/JavaLaunching.framework/Versions/A/JavaLaunching	/System/Library/PrivateFrameworks/JavaLaunching.framework/Versions/A/JavaLaunching	no
 dep	/System/Library/PrivateFrameworks/JavaLaunching.framework/Versions/A/JavaLaunching	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
-dep	/System/Library/PrivateFrameworks/JavaLaunching.framework/Versions/A/JavaLaunching	load	/usr/lib/libSystem.B.dylib
 dep	/System/Library/PrivateFrameworks/JavaLaunching.framework/Versions/A/JavaLaunching	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/PrivateFrameworks/JavaLaunching.framework/Versions/A/JavaLaunching	load	/usr/lib/libSystem.B.dylib
 dep	/System/Library/PrivateFrameworks/JavaLaunching.framework/Versions/A/JavaLaunching	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 alias	/System/Library/PrivateFrameworks/KerberosHelper.framework/KerberosHelper	/System/Library/PrivateFrameworks/KerberosHelper.framework/Versions/A/KerberosHelper
 image	/System/Library/PrivateFrameworks/KerberosHelper.framework/Versions/A/KerberosHelper	/System/Library/PrivateFrameworks/KerberosHelper.framework/Versions/A/KerberosHelper	no
@@ -5387,9 +4980,6 @@ dep	/System/Library/PrivateFrameworks/MessagesKit.framework/Versions/A/MessagesK
 dep	/System/Library/PrivateFrameworks/MessagesKit.framework/Versions/A/MessagesKit	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
 alias	/System/Library/PrivateFrameworks/MobileDevice.framework/MobileDevice	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice
 image	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice	no
-dep	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice	load	/System/Library/PrivateFrameworks/CrashReporterSupport.framework/Versions/A/CrashReporterSupport
-dep	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice	load	/usr/lib/libc++.1.dylib
-dep	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 dep	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice	load	/System/Library/PrivateFrameworks/DiskImages.framework/Versions/A/DiskImages
 dep	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice	load	/System/Library/Frameworks/DiskArbitration.framework/Versions/A/DiskArbitration
 dep	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice	load	/usr/lib/libbz2.1.0.dylib
@@ -5405,7 +4995,6 @@ dep	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDe
 dep	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice	load	/System/Library/Frameworks/Security.framework/Versions/A/Security
 dep	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice	load	/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration
 dep	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice	load	/usr/lib/libSystem.B.dylib
-dep	/System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice	load	/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork
 alias	/System/Library/PrivateFrameworks/MonitorPanel.framework/MonitorPanel	/System/Library/PrivateFrameworks/MonitorPanel.framework/Versions/A/MonitorPanel
 image	/System/Library/PrivateFrameworks/MonitorPanel.framework/Versions/A/MonitorPanel	/System/Library/PrivateFrameworks/MonitorPanel.framework/Versions/A/MonitorPanel	no
 dep	/System/Library/PrivateFrameworks/MonitorPanel.framework/Versions/A/MonitorPanel	load	/System/Library/PrivateFrameworks/MediaControlSender.framework/Versions/A/MediaControlSender
@@ -5819,6 +5408,43 @@ dep	/System/Library/PrivateFrameworks/SPSupport.framework/Versions/A/SPSupport	l
 dep	/System/Library/PrivateFrameworks/SPSupport.framework/Versions/A/SPSupport	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
 dep	/System/Library/PrivateFrameworks/SPSupport.framework/Versions/A/SPSupport	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 dep	/System/Library/PrivateFrameworks/SPSupport.framework/Versions/A/SPSupport	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+alias	/System/Library/PrivateFrameworks/Safari.framework/Safari	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari
+image	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	no
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/Accounts.framework/Versions/A/Accounts
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/usr/lib/libquit.dylib
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/PrivateFrameworks/Apple80211.framework/Versions/A/Apple80211
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/PrivateFrameworks/CrashReporterSupport.framework/Versions/A/CrashReporterSupport
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/usr/lib/libicucore.A.dylib
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/usr/lib/libsqlite3.dylib
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/usr/lib/libtidy.A.dylib
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/usr/lib/libxar.1.dylib
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/PrivateFrameworks/PerformanceAnalysis.framework/Versions/A/PerformanceAnalysis
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/Security.framework/Versions/A/Security
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/SecurityFoundation.framework/Versions/A/SecurityFoundation
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/SecurityInterface.framework/Versions/A/SecurityInterface
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/usr/lib/libc++.1.dylib
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/usr/lib/libSystem.B.dylib
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/usr/lib/libDiagnosticMessagesClient.dylib
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+dep	/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
 alias	/System/Library/PrivateFrameworks/SafariServices.framework/SafariServices	/System/Library/PrivateFrameworks/SafariServices.framework/Versions/A/SafariServices
 image	/System/Library/PrivateFrameworks/SafariServices.framework/Versions/A/SafariServices	/System/Library/PrivateFrameworks/SafariServices.framework/Versions/A/SafariServices	no
 dep	/System/Library/PrivateFrameworks/SafariServices.framework/Versions/A/SafariServices	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
@@ -6794,6 +6420,51 @@ alias	/System/Library/PrivateFrameworks/WebInspector.framework/WebInspector	/Sys
 image	/System/Library/PrivateFrameworks/WebInspectorUI.framework/Versions/A/WebInspectorUI	/System/Library/PrivateFrameworks/WebInspectorUI.framework/Versions/A/WebInspectorUI	no
 dep	/System/Library/PrivateFrameworks/WebInspectorUI.framework/Versions/A/WebInspectorUI	load	/usr/lib/libSystem.B.dylib
 alias	/System/Library/PrivateFrameworks/WebInspectorUI.framework/WebInspectorUI	/System/Library/PrivateFrameworks/WebInspectorUI.framework/Versions/A/WebInspectorUI
+image	/System/Library/PrivateFrameworks/WebKit2.framework/NetworkProcess.app/Contents/MacOS/SecItemShim.dylib	/usr/local/lib/SecItemShim.dylib	no
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/NetworkProcess.app/Contents/MacOS/SecItemShim.dylib	load	/System/Library/Frameworks/Security.framework/Versions/A/Security
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/NetworkProcess.app/Contents/MacOS/SecItemShim.dylib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/NetworkProcess.app/Contents/MacOS/SecItemShim.dylib	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/NetworkProcess.app/Contents/MacOS/SecItemShim.dylib	load	/usr/lib/libc++.1.dylib
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/NetworkProcess.app/Contents/MacOS/SecItemShim.dylib	load	/usr/lib/libSystem.B.dylib
+image	/System/Library/PrivateFrameworks/WebKit2.framework/PluginProcess.app/Contents/MacOS/PluginProcessShim.dylib	/usr/local/lib/PluginProcessShim.dylib	no
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/PluginProcess.app/Contents/MacOS/PluginProcessShim.dylib	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/PluginProcess.app/Contents/MacOS/PluginProcessShim.dylib	load	/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/PluginProcess.app/Contents/MacOS/PluginProcessShim.dylib	load	/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/PluginProcess.app/Contents/MacOS/PluginProcessShim.dylib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/PluginProcess.app/Contents/MacOS/PluginProcessShim.dylib	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/PluginProcess.app/Contents/MacOS/PluginProcessShim.dylib	load	/usr/lib/libc++.1.dylib
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/PluginProcess.app/Contents/MacOS/PluginProcessShim.dylib	load	/usr/lib/libSystem.B.dylib
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/PluginProcess.app/Contents/MacOS/PluginProcessShim.dylib	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+image	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	no
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/usr/lib/libicucore.A.dylib
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/Security.framework/Versions/A/Security
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/usr/lib/libc++.1.dylib
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/usr/lib/libSystem.B.dylib
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2	load	/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork
+alias	/System/Library/PrivateFrameworks/WebKit2.framework/WebKit2	/System/Library/PrivateFrameworks/WebKit2.framework/Versions/A/WebKit2
+image	/System/Library/PrivateFrameworks/WebKit2.framework/WebProcess.app/Contents/MacOS/WebProcessShim.dylib	/usr/local/lib/WebProcessShim.dylib	no
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/WebProcess.app/Contents/MacOS/WebProcessShim.dylib	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/WebProcess.app/Contents/MacOS/WebProcessShim.dylib	load	/System/Library/Frameworks/Security.framework/Versions/A/Security
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/WebProcess.app/Contents/MacOS/WebProcessShim.dylib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/WebProcess.app/Contents/MacOS/WebProcessShim.dylib	load	/usr/lib/libobjc.A.dylib
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/WebProcess.app/Contents/MacOS/WebProcessShim.dylib	load	/usr/lib/libc++.1.dylib
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/WebProcess.app/Contents/MacOS/WebProcessShim.dylib	load	/usr/lib/libSystem.B.dylib
+dep	/System/Library/PrivateFrameworks/WebKit2.framework/WebProcess.app/Contents/MacOS/WebProcessShim.dylib	load	/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork
 image	/System/Library/PrivateFrameworks/WhitePages.framework/Versions/A/WhitePages	/System/Library/PrivateFrameworks/WhitePages.framework/Versions/A/WhitePages	no
 dep	/System/Library/PrivateFrameworks/WhitePages.framework/Versions/A/WhitePages	load	/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa
 dep	/System/Library/PrivateFrameworks/WhitePages.framework/Versions/A/WhitePages	load	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook
@@ -6912,24 +6583,16 @@ dep	/System/Library/PrivateFrameworks/iPodSync.framework/Versions/A/iPodSync	loa
 dep	/System/Library/PrivateFrameworks/iPodSync.framework/Versions/A/iPodSync	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 alias	/System/Library/PrivateFrameworks/iPodSync.framework/iPodSync	/System/Library/PrivateFrameworks/iPodSync.framework/Versions/A/iPodSync
 image	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	no
-dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate
-dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
-dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox
-dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio
-dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/DiskArbitration.framework/Versions/A/DiskArbitration
-dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
-dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration
+dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
 dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/usr/lib/libz.1.dylib
+dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox
 dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/usr/lib/libobjc.A.dylib
-dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/usr/lib/libc++.1.dylib
+dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/usr/lib/libstdc++.6.dylib
 dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/usr/lib/libSystem.B.dylib
 dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
-dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork
-dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
 dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
-dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO
+dep	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess	load	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 alias	/System/Library/PrivateFrameworks/iTunesAccess.framework/iTunesAccess	/System/Library/PrivateFrameworks/iTunesAccess.framework/Versions/A/iTunesAccess
 image	/System/Library/PrivateFrameworks/kperf.framework/Versions/A/kperf	/System/Library/PrivateFrameworks/kperf.framework/Versions/A/kperf	no
 dep	/System/Library/PrivateFrameworks/kperf.framework/Versions/A/kperf	load	/usr/lib/libSystem.B.dylib
@@ -7135,9 +6798,6 @@ dep	/System/Library/Tcl/sqlite3/libtclsqlite3.dylib	load	/usr/lib/libSystem.B.dy
 image	/usr/lib/dtrace/libdtrace_dyld.dylib	/usr/lib/dtrace/libdtrace_dyld.dylib	no
 dep	/usr/lib/dtrace/libdtrace_dyld.dylib	load	/usr/lib/libc++.1.dylib
 dep	/usr/lib/dtrace/libdtrace_dyld.dylib	load	/usr/lib/libSystem.B.dylib
-image	/usr/lib/java/libjdns_sd.jnilib	/usr/lib/java/libjdns_sd.jnilib	no
-dep	/usr/lib/java/libjdns_sd.jnilib	load	/System/Library/Frameworks/JavaVM.framework/Versions/A/JavaVM
-dep	/usr/lib/java/libjdns_sd.jnilib	load	/usr/lib/libSystem.B.dylib
 image	/usr/lib/libACSClient.dylib	/usr/lib/libACSClient.dylib	no
 dep	/usr/lib/libACSClient.dylib	load	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 dep	/usr/lib/libACSClient.dylib	load	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
@@ -7211,39 +6871,7 @@ dep	/usr/lib/libSystem.B.dylib	reexport	/usr/lib/system/libsystem_stats.dylib
 dep	/usr/lib/libSystem.B.dylib	reexport	/usr/lib/system/libunc.dylib
 dep	/usr/lib/libSystem.B.dylib	reexport	/usr/lib/system/libunwind.dylib
 dep	/usr/lib/libSystem.B.dylib	reexport	/usr/lib/system/libxpc.dylib
-image	/usr/lib/libSystem.B_debug.dylib	/usr/lib/libSystem.B_debug.dylib	no
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libcache.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libcommonCrypto.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libcompiler_rt.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libcopyfile.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libcorecrypto.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libdispatch.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libdyld.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libkeymgr.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/liblaunch.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libmacho.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libquarantine.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libremovefile.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_asl.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_blocks.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_c.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_configuration.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_dnssd.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_info.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_kernel.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_m.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_malloc.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_network.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_notify.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_platform.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_pthread.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_sandbox.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libsystem_stats.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libunc.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libunwind.dylib
-dep	/usr/lib/libSystem.B_debug.dylib	reexport	/usr/lib/system/libxpc.dylib
 alias	/usr/lib/libSystem.dylib	/usr/lib/libSystem.B.dylib
-alias	/usr/lib/libSystem_debug.dylib	/usr/lib/libSystem.B_debug.dylib
 image	/usr/lib/libUniversalAccess.dylib	/usr/lib/libUniversalAccess.dylib	no
 dep	/usr/lib/libUniversalAccess.dylib	load	/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
 dep	/usr/lib/libUniversalAccess.dylib	load	/System/Library/PrivateFrameworks/UniversalAccess.framework/Versions/A/Libraries/libUAPreferences.dylib
