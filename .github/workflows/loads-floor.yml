@@ -52,8 +52,16 @@ jobs:
             sudo installer -pkg deps/drydock-*.pkg -target /
             export SHIPYARD_SCRIPTS="$PWD/.shipyard-scripts"
             rc=0
+            # The guest's Aqua Transport replaces Security, keeping Apple's beside it as .original;
+            # NetworkMenusCommon fails codesign on this guest as on the maintainer's 10.9.5 host.
+            S=/System/Library/Frameworks/Security.framework/Versions/A/Security
             sh scripts/loads-floor.sh capture --output out/floor.tsv \
-              --tool /usr/local/mavergreen/drydock/bin/drydock-macho-rewrite 2> out/capture.err || rc=$?
+              --tool /usr/local/mavergreen/drydock/bin/drydock-macho-rewrite \
+              --override "$S=$S.original" \
+              --override-reason "mavericks-vm's Aqua Transport replaced this file; Apple's original is preserved beside it as .original" \
+              --exclude /System/Library/PrivateFrameworks/NetworkMenusCommon.framework/NetworkMenusCommon \
+              --exclude-reason "fails codesign on the mavericks-vm guest and on the maintainer's 10.9.5 host alike: invalid Info.plist (plist or signature have been modified)" \
+              2> out/capture.err || rc=$?
             cat out/capture.err
             echo "capture exited $rc"
             [ "$rc" -eq 0 ] || exit "$rc"
