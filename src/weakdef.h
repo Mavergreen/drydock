@@ -55,10 +55,10 @@ void mwd_collisions_free(mwd_collisions *c);
 int  mwd_colliding(const char *prog_label, const uint8_t *slice, size_t size,
                    const mwd_library *libraries, int nlib, mwd_collisions *out);
 
-/* The TSV rows, then, if any is unannounced, a blank line and the
- * `weak-def announce` statement; or, when the slices' unannounced sets
- * differ, one `arch NAME` block per slice with something unannounced. 1 when
- * something is unannounced, 0 when nothing is, -1 out of memory. */
+/* The TSV rows, then, if any is unannounced, a blank line and one
+ * `weak-def announce-colliding` statement naming every library in the rows,
+ * sorted, quoted where the script reader needs it. 1 when something is
+ * unannounced, 0 when nothing is, -1 out of memory. */
 int  mwd_print(const mwd_collisions *c, FILE *out);
 
 #endif

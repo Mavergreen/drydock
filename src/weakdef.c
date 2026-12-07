@@ -477,49 +477,39 @@ int mwd_colliding(const char *prog_label, const uint8_t *slice, size_t size,
     return 0;
 }
 
-/* `weak-def announce` and the arch's unannounced symbols, strcmp-sorted and
- * de-duplicated (the rows already are sorted); "" when there are none. */
-static char *mwd_statement(const mwd_collisions *c, const char *arch) {
-    size_t len = 0;
-    const char *last = NULL;
-    for (size_t i = 0; i < c->n; i++)
-        if (!c->v[i].announced && !strcmp(c->v[i].arch, arch)) len += strlen(c->v[i].symbol) + 1;
-    char *s = malloc(len + sizeof "weak-def announce");
-    if (!s) return NULL;
-    if (!len) { s[0] = '\0'; return s; }
-    strcpy(s, "weak-def announce");
-    for (size_t i = 0; i < c->n; i++) {
-        const mwd_collision *r = &c->v[i];
-        if (r->announced || strcmp(r->arch, arch) || (last && !strcmp(last, r->symbol))) continue;
-        strcat(s, " ");
-        strcat(s, r->symbol);
-        last = r->symbol;
+/* An operand as the script reader takes it back: quoted, with " and \\
+ * escaped, when it is empty or holds a blank, a quote, a backslash or a #. */
+static void mwd_operand(FILE *o, const char *s) {
+    if (*s && !strpbrk(s, " \t\"\\#")) { fprintf(o, " %s", s); return; }
+    fputs(" \"", o);
+    for (; *s; s++) {
+        if (*s == '"' || *s == '\\') fputc('\\', o);
+        fputc(*s, o);
     }
-    return s;
+    fputc('"', o);
+}
+
+static int mwd_cstrp_cmp(const void *a, const void *b) {
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
 int mwd_print(const mwd_collisions *c, FILE *o) {
+    int any = 0;
     fprintf(o, "arch\tsymbol\tlibrary\tannounced\n");
-    for (size_t i = 0; i < c->n; i++)
+    for (size_t i = 0; i < c->n; i++) {
         fprintf(o, "%s\t%s\t%s\t%s\n", c->v[i].arch, c->v[i].symbol, c->v[i].library,
                 c->v[i].announced ? "yes" : "no");
-    char **st = calloc(c->narch ? c->narch : 1, sizeof *st);
-    int any = 0, differ = 0;
-    if (!st) { fprintf(stderr, WDS ": out of memory\n"); return -1; }
-    for (size_t a = 0; a < c->narch; a++) {
-        if (!(st[a] = mwd_statement(c, c->arches[a]))) {
-            fprintf(stderr, WDS ": out of memory\n");
-            for (size_t k = 0; k < a; k++) free(st[k]);
-            free(st);
-            return -1;
-        }
-        if (st[a][0]) any = 1;
-        if (a && strcmp(st[a], st[0])) differ = 1;
+        if (!c->v[i].announced) any = 1;
     }
-    if (any && !differ) fprintf(o, "\n%s\n", st[0]);
-    for (size_t a = 0; a < c->narch && differ; a++)
-        if (st[a][0]) fprintf(o, "\narch %s\n%s\n", c->arches[a], st[a]);
-    for (size_t a = 0; a < c->narch; a++) free(st[a]);
-    free(st);
-    return any;
+    if (!any) return 0;
+    const char **libs = malloc(c->n * sizeof *libs);
+    if (!libs) { fprintf(stderr, WDS ": out of memory\n"); return -1; }
+    for (size_t i = 0; i < c->n; i++) libs[i] = c->v[i].library;
+    qsort(libs, c->n, sizeof *libs, mwd_cstrp_cmp);
+    fprintf(o, "\nweak-def announce-colliding");
+    for (size_t i = 0; i < c->n; i++)
+        if (!i || strcmp(libs[i - 1], libs[i])) mwd_operand(o, libs[i]);
+    fputc('\n', o);
+    free(libs);
+    return 1;
 }

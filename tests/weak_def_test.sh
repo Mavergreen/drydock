@@ -225,9 +225,9 @@ row() { printf '%s\t%s\t%s\t%s' "$1" "$2" "$LIBW" "$3"; }
 
 wd "$T/wd.sw0" --floor "$FLOOR" "$T/sw0"
 want=$(printf '%s\n%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" "$(row x86_64 _strong2 no)" \
-    "weak-def announce _strong _strong2")
+    "weak-def announce-colliding $LIBW")
 [ "$wd_rc" -eq 1 ] && [ "$(cat "$T/wd.sw0")" = "$want" ] \
-    && ok "weak-defs: both unannounced, a row each and one statement naming both, exit 1" \
+    && ok "weak-defs: both unannounced, a row each and one announce-colliding statement naming libw, exit 1" \
     || bad "weak-defs: unannounced" "exit $wd_rc; got [$(cat "$T/wd.sw0")], wanted [$want]; $(cat "$T/wd.sw0.err")"
 grep -q "1 floor image" "$T/wd.sw0.err" \
     && ok "weak-defs: ... and stderr says one floor image went uncompared" \
@@ -248,7 +248,7 @@ wd "$T/wd.sw" --floor "$FLOOR" "$T/sw"
 "$MKB" clearflag "$T/sw" "$T/swnf" 8000
 wd "$T/wd.swnf" --floor "$FLOOR" "$T/swnf"
 want=$(printf '%s\n%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" "$(row x86_64 _strong2 no)" \
-    "weak-def announce _strong _strong2")
+    "weak-def announce-colliding $LIBW")
 [ "$wd_rc" -eq 1 ] && [ "$(cat "$T/wd.swnf")" = "$want" ] \
     && ok "weak-defs: announcements without MH_WEAK_DEFINES abort like none, so the rows say no and the statement follows" \
     || bad "weak-defs: flag clear" "exit $wd_rc: [$(cat "$T/wd.swnf")], wanted [$want]; $(cat "$T/wd.swnf.err")"
@@ -259,7 +259,7 @@ wd "$T/wd.swnf1" --floor "$FLOOR" "$T/swnf1"
     || bad "weak-defs: flag clear, after" "script exit $run_rc, report exit $wd_rc: [$(cat "$T/wd.swnf1")]; $(cat "$T/run.err" "$T/wd.swnf1.err")"
 
 wd "$T/wd.s10" --floor "$FLOOR" "$T/s10"
-want=$(printf '%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" "weak-def announce _strong")
+want=$(printf '%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" "weak-def announce-colliding $LIBW")
 [ "$wd_rc" -eq 1 ] && [ "$(cat "$T/wd.s10")" = "$want" ] \
     && ok "weak-defs: a program defining only _strong gets one row; _strong2 is not its finding" \
     || bad "weak-defs: subset" "exit $wd_rc: [$(cat "$T/wd.s10")], wanted [$want]; $(cat "$T/wd.s10.err")"
@@ -270,7 +270,7 @@ wd "$T/wd.named" --floor "$FLOOR" "$T/sw0" "$T/lib/../lib/libw.dylib"
     || bad "weak-defs: named and reached" "exit $wd_rc: $(diff "$T/wd.sw0" "$T/wd.named")"
 wd "$T/wd.p0" --floor "$FLOOR" "$T/p0" "$LIBW"
 want=$(printf '%s\n%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" "$(row x86_64 _strong2 no)" \
-    "weak-def announce _strong _strong2")
+    "weak-def announce-colliding $LIBW")
 [ "$wd_rc" -eq 1 ] && [ "$(cat "$T/wd.p0")" = "$want" ] \
     && ok "weak-defs: a library named on the command line is compared though the program does not load it" \
     || bad "weak-defs: named only" "exit $wd_rc: [$(cat "$T/wd.p0")]; $(cat "$T/wd.p0.err")"
@@ -278,27 +278,31 @@ want=$(printf '%s\n%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" "$(row x86_64 _
 "$BIN/makefat" "$T/fsame" "$T/sw0" 0x1000007 3 12 "$T/sw0" 0x1000007 8 12
 wd "$T/wd.fsame" --floor "$FLOOR" "$T/fsame"
 want=$(printf '%s\n%s\n%s\n%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" "$(row x86_64 _strong2 no)" \
-    "$(row x86_64h _strong no)" "$(row x86_64h _strong2 no)" "weak-def announce _strong _strong2")
+    "$(row x86_64h _strong no)" "$(row x86_64h _strong2 no)" "weak-def announce-colliding $LIBW")
 [ "$wd_rc" -eq 1 ] && [ "$(cat "$T/wd.fsame")" = "$want" ] \
-    && ok "weak-defs: fat, slices agreeing: rows per slice, one statement for both" \
+    && ok "weak-defs: fat, slices agreeing: rows per slice, one statement" \
     || bad "weak-defs: fat agrees" "exit $wd_rc: [$(cat "$T/wd.fsame")], wanted [$want]; $(cat "$T/wd.fsame.err")"
 
 "$BIN/makefat" "$T/fdiff" "$T/s10" 0x1000007 3 12 "$T/sw0" 0x1000007 8 12
 wd "$T/wd.fdiff" --floor "$FLOOR" "$T/fdiff"
-want=$(printf '%s\n%s\n%s\n%s\n\n%s\n%s\n\n%s\n%s' "$H" "$(row x86_64 _strong no)" \
-    "$(row x86_64h _strong no)" "$(row x86_64h _strong2 no)" \
-    "arch x86_64" "weak-def announce _strong" "arch x86_64h" "weak-def announce _strong _strong2")
+want=$(printf '%s\n%s\n%s\n%s\n\n%s' "$H" "$(row x86_64 _strong no)" \
+    "$(row x86_64h _strong no)" "$(row x86_64h _strong2 no)" "weak-def announce-colliding $LIBW")
 [ "$wd_rc" -eq 1 ] && [ "$(cat "$T/wd.fdiff")" = "$want" ] \
-    && ok "weak-defs: fat, slices differing: one arch block per slice" \
+    && ok "weak-defs: fat, slices differing: still one statement, which computes each slice's set" \
     || bad "weak-defs: fat differs" "exit $wd_rc: [$(cat "$T/wd.fdiff")], wanted [$want]; $(cat "$T/wd.fdiff.err")"
-awk 'BEGIN { RS = "" } NR == 2' "$T/wd.fdiff" >"$T/block1"
-awk 'BEGIN { RS = "" } NR == 3' "$T/wd.fdiff" >"$T/block2"
-rm -f "$T/fd1" "$T/fd2"
-"$DMR" "$T/fdiff" "$T/fd1" <"$T/block1" 2>"$T/run.err" && "$DMR" "$T/fd1" "$T/fd2" <"$T/block2" 2>>"$T/run.err"
+run "$T/fdiff" "$T/fd2" "$(tail -1 "$T/wd.fdiff")"
 wd "$T/wd.fd2" --floor "$FLOOR" "$T/fd2"
-[ "$wd_rc" -eq 0 ] \
-    && ok "weak-defs: ... and each block, run as its own script, leaves nothing unannounced" \
-    || bad "weak-defs: fat blocks" "exit $wd_rc: [$(cat "$T/wd.fd2")]; $(cat "$T/run.err" "$T/wd.fd2.err")"
+[ "$run_rc" -eq 0 ] && [ "$wd_rc" -eq 0 ] \
+    && ok "weak-defs: ... and that statement, run, leaves nothing unannounced in either slice" \
+    || bad "weak-defs: fat statement" "script exit $run_rc, report exit $wd_rc: [$(cat "$T/wd.fd2")]; $(cat "$T/run.err" "$T/wd.fd2.err")"
+
+mkdir -p "$T/lib dir"
+cp "$LIBW" "$T/lib dir/libw \"#1\".dylib"
+wd "$T/wd.space" --floor "$FLOOR" "$T/p0" "$T/lib dir/libw \"#1\".dylib"
+run "$T/p0" "$T/space" "$(tail -1 "$T/wd.space")"
+[ "$wd_rc" -eq 1 ] && [ "$run_rc" -eq 0 ] && [ "$(weak_hex "$T/space")" = "$(hex _strong _strong2)" ] \
+    && ok "weak-defs: a library path with a blank, quotes and a # is quoted so its statement runs" \
+    || bad "weak-defs: quoting" "report exit $wd_rc, script exit $run_rc: $(tail -1 "$T/wd.space"): $(cat "$T/run.err")"
 
 mkdir -p "$T/emptyroot"
 wd "$T/wd.missing" --root "$T/emptyroot" --floor "$FLOOR" "$T/sw0"
