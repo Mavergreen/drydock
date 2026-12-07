@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <mach-o/loader.h>
 
 #include "binddata.h"
@@ -405,7 +406,7 @@ static void merged_bytes(const char *what, const uint8_t *s, uint32_t size,
     uint32_t len = 0;
     int added = -1;
     CHECK(mbd_decode(s, size, MBD_WEAK, &l) == 0, "%s: decode failed", what);
-    CHECK(mwd_merge(&l, new_delete, 2, &added) == 0, "%s: merge failed", what);
+    CHECK(mwd_merge(&l, new_delete, 2, &added, NULL) == 0, "%s: merge failed", what);
     CHECK(added == want_added, "%s: added %d, wanted %d", what, added, want_added);
     CHECK(mbd_encode(&l, MBD_WEAK, &out, &len) == 0, "%s: encode failed", what);
     if (out) check_bytes(what, out, len, want, want_len);
@@ -446,10 +447,10 @@ static void test_merge_idempotent(void) {
     int added = -1;
     size_t d = 0;
     CHECK(mbd_decode(s, sizeof s, MBD_WEAK, &l) == 0, "idempotent: decode failed");
-    CHECK(mwd_merge(&l, new_delete, 2, &added) == 0 && added == 2, "idempotent: first merge added %d", added);
+    CHECK(mwd_merge(&l, new_delete, 2, &added, NULL) == 0 && added == 2, "idempotent: first merge added %d", added);
     CHECK(mbd_insert(&once, 0, &l.v[0]) == 0, "idempotent: copy");
     for (size_t i = 1; i < l.n; i++) mbd_insert(&once, i, &l.v[i]);
-    CHECK(mwd_merge(&l, new_delete, 2, &added) == 0, "idempotent: second merge failed");
+    CHECK(mwd_merge(&l, new_delete, 2, &added, NULL) == 0, "idempotent: second merge failed");
     CHECK(added == 0, "idempotent: second merge added %d, wanted 0", added);
     CHECK(mbd_same(&l, &once, &d) == 1, "idempotent: second merge changed entry %zu", d);
     mbd_free(&l);
@@ -463,10 +464,34 @@ static void test_merge_refuses_unsorted(void) {
     int added = -1;
     CHECK(mbd_decode(s, sizeof s, MBD_WEAK, &l) == 0, "unsorted: decode failed");
     size_t n = l.n;
-    CHECK(mwd_merge(&l, new_delete, 2, &added) == MR_REFUSED,
+    CHECK(mwd_merge(&l, new_delete, 2, &added, NULL) == MR_REFUSED,
           "unsorted: a stream dyld would not merge as a sorted list must refuse");
     CHECK(l.n == n, "unsorted: a refused merge inserted entries");
     mbd_free(&l);
+}
+
+static void test_colliding_refuses_aloud_without_one_slice(void) {
+    const uint8_t empty_fat[] = { 0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 0 };
+    mwd_collisions c = {0};
+    char said[256] = "";
+    FILE *t = tmpfile();
+    int saved = dup(2);
+    CHECK(t && saved >= 0, "no slice: cannot capture stderr");
+    if (!t || saved < 0) return;
+    fflush(stderr);
+    dup2(fileno(t), 2);
+    int rc = mwd_colliding("empty-fat", empty_fat, sizeof empty_fat, NULL, 0, &c);
+    fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    rewind(t);
+    size_t got = fread(said, 1, sizeof said - 1, t);
+    said[got] = 0;
+    fclose(t);
+    CHECK(rc == MR_REFUSED, "no slice: rc %d, wanted MR_REFUSED", rc);
+    CHECK(strstr(said, "weak-def announce-colliding: empty-fat") != NULL,
+          "no slice: the refusal says nothing on stderr: [%s]", said);
+    mwd_collisions_free(&c);
 }
 
 int main(int argc, char **argv) {
@@ -496,6 +521,7 @@ int main(int argc, char **argv) {
     test_merge_same_name();
     test_merge_idempotent();
     test_merge_refuses_unsorted();
+    test_colliding_refuses_aloud_without_one_slice();
     test_roundtrip_fixture(argv[1]);
     if (fails) {
         printf("%d failure(s)\n", fails);

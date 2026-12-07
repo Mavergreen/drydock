@@ -508,8 +508,8 @@ caps_rpath_ops=$(echo "$caps" | sed -n 's/^statement rpath \([a-z-]*\) [0-9]*$/\
 # tests/script_test.c checks the table itself.
 n_statements=$(echo "$caps" | grep -c '^statement ' || true)
 n_unique=$(echo "$caps" | grep '^statement ' | sort -u | wc -l | tr -d ' ')
-[ "$n_statements" -eq 25 ] && [ "$n_unique" -eq 25 ] \
-    && ok "capabilities: exactly 25 unique statement lines" \
+[ "$n_statements" -eq 26 ] && [ "$n_unique" -eq 26 ] \
+    && ok "capabilities: exactly 26 unique statement lines" \
     || bad "capabilities statement count" "got $n_statements line(s), $n_unique unique: $(echo "$caps" | grep '^statement')"
 echo "$caps" | grep -qxF "statement weak-def announce 1+" \
     && ok "capabilities: weak-def announce advertised as a list" \
@@ -544,9 +544,9 @@ echo "$caps" | grep -qxF "statement symbol rename 2" \
     && ok "capabilities: symbol rename statement is advertised" \
     || bad "capabilities: symbol rename" "no 'statement symbol rename 2' line: $(echo "$caps" | grep '^statement symbol')"
 # A new statement is appended, so the lines before it keep their places.
-[ "$(echo "$caps" | grep '^statement ' | tail -4 | tr '\n' '|')" = "statement vnodeop replace 2|statement weak-def announce 1+|statement import weaken 2|statement import flatten 2|" ] \
-    && ok "capabilities: import flatten is the last statement line, after vnodeop replace, weak-def announce and import weaken" \
-    || bad "capabilities: statement order" "the last four statement lines are not vnodeop replace, weak-def announce, import weaken, import flatten, so existing lines moved: $(echo "$caps" | grep '^statement ' | tail -4)"
+[ "$(echo "$caps" | grep '^statement ' | tail -5 | tr '\n' '|')" = "statement vnodeop replace 2|statement weak-def announce 1+|statement import weaken 2|statement import flatten 2|statement weak-def announce-colliding 1+|" ] \
+    && ok "capabilities: weak-def announce-colliding is the last statement line, after vnodeop replace, weak-def announce, import weaken and import flatten" \
+    || bad "capabilities: statement order" "the last five statement lines are not vnodeop replace, weak-def announce, import weaken, import flatten, weak-def announce-colliding, so existing lines moved: $(echo "$caps" | grep '^statement ' | tail -5)"
 echo "$caps" | grep -qxF "statement dylib retype 2" \
     && ok "capabilities: dylib retype statement is advertised" \
     || bad "capabilities: dylib retype" "no 'statement dylib retype 2' line: $(echo "$caps" | grep '^statement dylib retype')"

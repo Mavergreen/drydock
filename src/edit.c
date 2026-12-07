@@ -457,6 +457,68 @@ static int me_rewrite(uint8_t **pbuf, size_t *psize, const char *path,
  * work it did beyond what it names: the ordinal renumbering of a dylib insert
  * or delete, what `fixups set classic` converted or that it passed the image
  * through, what `swift-abi set legacy` retagged, and what `minos` declared. */
+static int me_read(const char *path, uint8_t **pbuf, size_t *psize, FILE *f, const char *who);
+
+static int me_strp_cmp(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+#define ME_COLLIDING "drydock-macho-rewrite: weak-def announce-colliding"
+
+/* `weak-def announce-colliding LIB...` on one slice. */
+static int me_announce_colliding(uint8_t **pbuf, size_t *psize, const char *path, const ms_stmt *st,
+                                 FILE *log) {
+    int n = st->argc, rc = 0, k = 0;
+    mwd_library *libs = calloc((size_t)n, sizeof *libs);
+    mwd_collisions c = {0};
+    const char **names = NULL;
+    unsigned char *already = NULL;
+    if (!libs) { me_say(log, "drydock-macho-rewrite edit: out of memory\n"); return MR_FAIL; }
+    for (int i = 0; i < n && !rc; i++) {
+        size_t sz = 0;
+        libs[i].label = st->argv[i];
+        rc = me_read(st->argv[i], (uint8_t **)&libs[i].buf, &sz, stderr, ME_COLLIDING);
+        libs[i].size = sz;
+    }
+    if (!rc) rc = mwd_colliding(path, *pbuf, *psize, libs, n, &c);
+    if (!rc && (!(names = calloc(c.n ? c.n : 1, sizeof *names)) ||
+                !(already = calloc(c.n ? c.n : 1, 1)))) {
+        me_say(log, "drydock-macho-rewrite edit: out of memory\n");
+        rc = MR_FAIL;
+    }
+    if (!rc) {
+        for (size_t i = 0; i < c.n; i++) names[k++] = c.v[i].symbol;
+        qsort(names, (size_t)k, sizeof *names, me_strp_cmp);
+        int w = 0;
+        for (int i = 0; i < k; i++)
+            if (!w || strcmp(names[w - 1], names[i])) names[w++] = names[i];
+        k = w;
+        me_say(log, "      colliding with %d librar%s: %d symbol%s\n", n, n == 1 ? "y" : "ies",
+               k, k == 1 ? "" : "s");
+        mwd_report r;
+        rc = mwd_announce_each(ME_COLLIDING, pbuf, psize, names, k, &r, already);
+        if (!rc && k) {
+            me_log_announce(log, &r);
+            for (int pass = 0; pass < 2; pass++) {
+                int any = 0;
+                for (int i = 0; i < k; i++) {
+                    if (already[i] != pass) continue;
+                    if (!any) me_say(log, pass ? "      already announced:" : "      newly announced:");
+                    me_say(log, " %s", names[i]);
+                    any = 1;
+                }
+                if (any) me_say(log, "\n");
+            }
+        }
+    }
+    free(already);
+    free(names);
+    mwd_collisions_free(&c);
+    for (int i = 0; i < n; i++) free((void *)libs[i].buf);
+    free(libs);
+    return rc;
+}
+
 static int me_apply(uint8_t **pbuf, size_t *psize, const char *path,
                     const ms_script *s, const ms_stmt *st, FILE *log,
                     me_verdict *v) {
@@ -598,6 +660,7 @@ static int me_apply(uint8_t **pbuf, size_t *psize, const char *path,
 
     case MS_WEAK_DEF: {
         mwd_report r;
+        if (st->op == MS_ANNOUNCE_COLLIDING) return me_announce_colliding(pbuf, psize, path, st, log);
         if (st->op != MS_ANNOUNCE) goto unknown;
         int rc = mwd_announce(pbuf, psize, st->argv, st->argc, &r);
         if (rc != 0) return rc;
@@ -1173,25 +1236,36 @@ static uint32_t me_magic(const char *path, int *archive) {
 }
 
 /* Read `path` whole into a malloc'd buffer. 0, or MR_FAIL having said so. */
-static int me_slurp(const char *path, uint8_t **pbuf, size_t *psize, FILE *log) {
+/* The whole file: MR_REFUSED when it cannot be opened or read, MR_FAIL when
+ * out of memory, either said on f headed by who. */
+static int me_read(const char *path, uint8_t **pbuf, size_t *psize, FILE *f, const char *who) {
     int fd = open(path, O_RDONLY);
     struct stat st;
     if (fd < 0 || fstat(fd, &st) != 0) {
         if (fd >= 0) close(fd);
-        me_say(log, "drydock-macho-rewrite edit: %s: cannot open or read\n", path);
-        return MR_FAIL;
+        me_say(f, "%s: %s: cannot open or read\n", who, path);
+        return MR_REFUSED;
     }
     size_t size = (size_t)st.st_size;
     uint8_t *buf = (uint8_t *)malloc(size ? size : 1);
-    if (!buf || read(fd, buf, size) != (ssize_t)size) {
-        close(fd); free(buf);
-        me_say(log, "drydock-macho-rewrite edit: %s: cannot open or read\n", path);
+    if (!buf) {
+        close(fd);
+        me_say(f, "%s: %s: out of memory\n", who, path);
         return MR_FAIL;
+    }
+    if (read(fd, buf, size) != (ssize_t)size) {
+        close(fd); free(buf);
+        me_say(f, "%s: %s: cannot open or read\n", who, path);
+        return MR_REFUSED;
     }
     close(fd);
     *pbuf = buf;
     *psize = size;
     return 0;
+}
+
+static int me_slurp(const char *path, uint8_t **pbuf, size_t *psize, FILE *log) {
+    return me_read(path, pbuf, psize, log, "drydock-macho-rewrite edit");
 }
 
 /* What the pre-pass decided about one slice.

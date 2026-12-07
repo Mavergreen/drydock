@@ -329,6 +329,67 @@ wd "$T/wd.badlib" --floor "$FLOOR" "$T/sw0" "$T/w.c"
     && ok "weak-defs: a LIB that is not a Mach-O exits 3, naming it" \
     || bad "weak-defs: malformed lib" "exit $wd_rc: $(cat "$T/wd.badlib.err")"
 
+# ============================================================================
+# announce-colliding: the set weak-defs reports, computed at rewrite time
+# ============================================================================
+run "$T/sw0" "$T/c1" "weak-def announce-colliding $LIBW"
+[ "$run_rc" -eq 0 ] && [ "$(weak_hex "$T/c1")" = "$(hex _strong _strong2)" ] && has_weak_defines "$T/c1" \
+    && ok "colliding: both of libw's weak definitions the program defines strongly are announced" \
+    || bad "colliding" "exit $run_rc: $(weak_hex "$T/c1" 2>&1): $(cat "$T/run.err")"
+grep -q "^      colliding with 1 library: 2 symbols$" "$T/run.err" &&
+    grep -q "^      newly announced: _strong _strong2$" "$T/run.err" \
+    && ok "colliding: ... and the report counts the library and names what it announced" \
+    || bad "colliding: report" "$(cat "$T/run.err")"
+run "$T/sw0" "$T/c1x" "weak-def announce _strong _strong2"
+cmp -s "$T/c1" "$T/c1x" \
+    && ok "colliding: ... byte for byte what naming them gives" \
+    || bad "colliding: same bytes" "$(cmp "$T/c1" "$T/c1x" 2>&1)"
+run "$T/c1" "$T/c2" "weak-def announce-colliding $LIBW"
+[ "$run_rc" -eq 0 ] && cmp -s "$T/c1" "$T/c2" &&
+    grep -q "^      already announced: _strong _strong2$" "$T/run.err" &&
+    ! grep -q "newly announced" "$T/run.err" \
+    && ok "colliding again: no byte changes, and the report says both were already announced" \
+    || bad "colliding again" "exit $run_rc: $(cmp "$T/c1" "$T/c2" 2>&1): $(cat "$T/run.err")"
+run "$T/s10" "$T/c3" "weak-def announce-colliding $LIBW"
+[ "$run_rc" -eq 0 ] && [ "$(weak_hex "$T/c3")" = "$(hex _strong)" ] \
+    && ok "colliding: a program defining only _strong announces only _strong" \
+    || bad "colliding: subset" "exit $run_rc: $(weak_hex "$T/c3" 2>&1): $(cat "$T/run.err")"
+run "$T/swnf" "$T/c4" "weak-def announce-colliding $LIBW"
+[ "$run_rc" -eq 0 ] && has_weak_defines "$T/c4" &&
+    grep -q "announced 0 strong definitions (2 already announced)" "$T/run.err" &&
+    grep -q "^      set MH_WEAK_DEFINES$" "$T/run.err" \
+    && ok "colliding: announced but with MH_WEAK_DEFINES clear, it sets the flag and adds nothing" \
+    || bad "colliding: flag only" "exit $run_rc: $(cat "$T/run.err")"
+printf 'int other(void) { return 0; }\n' >"$T/none.c"
+"$CC" $FF -dynamiclib -install_name @rpath/libnone.dylib -o "$T/lib/libnone.dylib" "$T/none.c"
+run "$T/sw0" "$T/c5" "weak-def announce-colliding $T/lib/libnone.dylib"
+[ "$run_rc" -eq 0 ] && cmp -s "$T/sw0" "$T/c5" &&
+    grep -q "^      colliding with 1 library: 0 symbols$" "$T/run.err" \
+    && ok "colliding: nothing collides, so it succeeds and changes no byte" \
+    || bad "colliding: empty" "exit $run_rc: $(cmp "$T/sw0" "$T/c5" 2>&1): $(cat "$T/run.err")"
+"$CC" $FF -dynamiclib -install_name @rpath/libw2.dylib -o "$T/lib/libw2.dylib" "$T/w.c"
+run "$T/sw0" "$T/c6" "weak-def announce-colliding $LIBW $LIBW $T/lib/libw2.dylib"
+[ "$run_rc" -eq 0 ] && cmp -s "$T/c1" "$T/c6" &&
+    grep -q "^      colliding with 3 libraries: 2 symbols$" "$T/run.err" \
+    && ok "colliding: a symbol several LIBs define weakly is announced once" \
+    || bad "colliding: duplicates" "exit $run_rc: $(cmp "$T/c1" "$T/c6" 2>&1): $(cat "$T/run.err")"
+run "$T/fdiff" "$T/c7" "weak-def announce-colliding $LIBW"
+[ "$run_rc" -eq 0 ] || bad "colliding: fat" "exit $run_rc: $(cat "$T/run.err")"
+"$LIPO" -thin x86_64 -output "$T/c7.x86_64" "$T/c7"
+"$LIPO" -thin x86_64h -output "$T/c7.x86_64h" "$T/c7"
+[ "$(weak_hex "$T/c7.x86_64")" = "$(hex _strong)" ] && [ "$(weak_hex "$T/c7.x86_64h")" = "$(hex _strong _strong2)" ] \
+    && ok "colliding: fat, each slice announces its own set" \
+    || bad "colliding: fat sets" "$(weak_hex "$T/c7.x86_64") / $(weak_hex "$T/c7.x86_64h")"
+refused "colliding: a LIB that does not exist" "$T/sw0" "weak-def announce-colliding: $T/no-such-lib.dylib: cannot open or read" "weak-def announce-colliding $T/no-such-lib.dylib"
+refused "colliding: announce's refusals speak for this statement" "$T/chained" "weak-def announce-colliding _strong _strong2: .*write \`fixups set classic\` first" "weak-def announce-colliding $LIBW"
+refused "colliding: nothing collides, but announce could never write this image" "$T/chained" "weak-def announce-colliding: .*write \`fixups set classic\` first" "weak-def announce-colliding $T/lib/libnone.dylib"
+refused "colliding: a LIB that is not a Mach-O" "$T/sw0" "w.c" "weak-def announce-colliding $T/w.c"
+# libw with its cputype made CPU_TYPE_ARM64 (0x0100000c, little-endian at offset 4): no slice for x86_64.
+cp "$LIBW" "$T/lib/libarm.dylib"
+printf '\014\000\000\001' | dd of="$T/lib/libarm.dylib" bs=1 seek=4 conv=notrunc 2>/dev/null
+refused "colliding: a LIB with no slice for the program's" "$T/sw0" "has no x86_64 slice" \
+    "weak-def announce-colliding $T/lib/libarm.dylib"
+
 reached_end=1
 echo "weak_def_test: $fails failure(s)"
 [ "$fails" -eq 0 ] || exit 1

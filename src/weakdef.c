@@ -21,22 +21,28 @@ static int mwd_is_announcement(const mbd_entry *e) {
     return e->seg == MBD_NO_ADDRESS && (e->flags & BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION);
 }
 
-int mwd_merge(mbd_list *weak, const char *const *symbols, int n, int *added) {
-    size_t i;
-    *added = 0;
-    for (i = 1; i < weak->n; i++)
+static int mwd_sorted(const char *who, const mbd_list *weak) {
+    for (size_t i = 1; i < weak->n; i++)
         if (strcmp(weak->v[i - 1].symbol, weak->v[i].symbol) > 0) {
-            fprintf(stderr, WHAT ": the weak-bind stream is not in name order (%s before %s), "
+            fprintf(stderr, "%s: the weak-bind stream is not in name order (%s before %s), "
                             "and dyld merges it as a sorted list; refusing\n",
-                    weak->v[i - 1].symbol, weak->v[i].symbol);
+                    who, weak->v[i - 1].symbol, weak->v[i].symbol);
             return MR_REFUSED;
         }
+    return 0;
+}
+
+static int mwd_merge_as(const char *who, mbd_list *weak, const char *const *symbols, int n, int *added,
+                        unsigned char *already) {
+    *added = 0;
+    if (mwd_sorted(who, weak)) return MR_REFUSED;
     for (int k = 0; k < n; k++) {
         size_t at = 0, j;
         int announced = 0;
         while (at < weak->n && strcmp(weak->v[at].symbol, symbols[k]) < 0) at++;
         for (j = at; j < weak->n && strcmp(weak->v[j].symbol, symbols[k]) == 0; j++)
             if (mwd_is_announcement(&weak->v[j])) announced = 1;
+        if (already) already[k] = (unsigned char)announced;
         if (announced) continue;
         mbd_entry e;
         memset(&e, 0, sizeof e);
@@ -44,12 +50,16 @@ int mwd_merge(mbd_list *weak, const char *const *symbols, int n, int *added) {
         e.flags = BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION;
         e.seg = MBD_NO_ADDRESS;
         if (mbd_insert(weak, at, &e) != 0) {
-            fprintf(stderr, WHAT ": out of memory\n");
+            fprintf(stderr, "%s: out of memory\n", who);
             return MR_FAIL;
         }
         (*added)++;
     }
     return 0;
+}
+
+int mwd_merge(mbd_list *weak, const char *const *symbols, int n, int *added, unsigned char *already) {
+    return mwd_merge_as(WHAT, weak, symbols, n, added, already);
 }
 
 typedef struct {
@@ -85,36 +95,36 @@ static void mwd_row(const mexp_row *row, void *ctx) {
 }
 
 /* The refusals that name no one symbol name every operand. */
-static void mwd_refuse(const char *const *symbols, int n, const char *why) {
-    fprintf(stderr, WHAT);
+static void mwd_refuse(const char *who, const char *const *symbols, int n, const char *why) {
+    fprintf(stderr, "%s", who);
     for (int k = 0; k < n; k++) fprintf(stderr, " %s", symbols[k]);
     fprintf(stderr, ": %s; refusing\n", why);
 }
 
-static int mwd_check_exports(const uint8_t *buf, size_t size, const char *const *symbols, int n) {
+static int mwd_check_exports(const char *who, const uint8_t *buf, size_t size, const char *const *symbols, int n) {
     mwd_exports x = { symbols, n, calloc((size_t)n, sizeof(const char *)), calloc((size_t)n, sizeof(int)) };
     int rc = 0;
     if (!x.kind || !x.weak) {
-        fprintf(stderr, WHAT ": out of memory\n");
+        fprintf(stderr, "%s: out of memory\n", who);
         rc = MR_FAIL;
     } else if (mexp_report(buf, size, mwd_row, &x) != MEXP_OK) {
-        mwd_refuse(symbols, n, "the image's exports cannot be read");
+        mwd_refuse(who, symbols, n, "the image's exports cannot be read");
         rc = MR_REFUSED;
     }
     for (int k = 0; k < n && !rc; k++) {
         const char *kind = x.kind[k];
         if (!kind) {
-            fprintf(stderr, WHAT " %s: the image does not export %s, so it has no strong "
-                            "definition to announce; refusing\n", symbols[k], symbols[k]);
+            fprintf(stderr, "%s %s: the image does not export %s, so it has no strong "
+                            "definition to announce; refusing\n", who, symbols[k], symbols[k]);
             rc = MR_REFUSED;
         } else if (x.weak[k]) {
-            fprintf(stderr, WHAT " %s: the image exports %s as a weak definition, not a "
-                            "strong one; refusing\n", symbols[k], symbols[k]);
+            fprintf(stderr, "%s %s: the image exports %s as a weak definition, not a "
+                            "strong one; refusing\n", who, symbols[k], symbols[k]);
             rc = MR_REFUSED;
         } else if (strcmp(kind, "reexport") == 0 || strcmp(kind, "stub-resolver") == 0 ||
                    strcmp(kind, "absolute") == 0) {
-            fprintf(stderr, WHAT " %s: the image exports %s as %s, not a definition of its "
-                            "own; refusing\n", symbols[k], symbols[k], kind);
+            fprintf(stderr, "%s %s: the image exports %s as %s, not a definition of its "
+                            "own; refusing\n", who, symbols[k], symbols[k], kind);
             rc = MR_REFUSED;
         }
     }
@@ -124,6 +134,11 @@ static int mwd_check_exports(const uint8_t *buf, size_t size, const char *const 
 }
 
 int mwd_announce(uint8_t **pbuf, size_t *psize, const char *const *symbols, int n, mwd_report *rep) {
+    return mwd_announce_each(WHAT, pbuf, psize, symbols, n, rep, NULL);
+}
+
+int mwd_announce_each(const char *who, uint8_t **pbuf, size_t *psize, const char *const *symbols, int n,
+                      mwd_report *rep, unsigned char *already) {
     uint8_t *buf = *pbuf;
     size_t size = *psize;
     mi_image im;
@@ -132,13 +147,13 @@ int mwd_announce(uint8_t **pbuf, size_t *psize, const char *const *symbols, int 
 
     memset(rep, 0, sizeof *rep);
     if (mi_wrap(buf, size, &im) != 0) {
-        mwd_refuse(symbols, n, "the image is not a readable 64-bit Mach-O");
+        mwd_refuse(who, symbols, n, "the image is not a readable 64-bit Mach-O");
         return MR_REFUSED;
     }
     memset(&s, 0, sizeof s);
     mi_each_lc(&im, mwd_lc, &s);
     if (s.chained) {
-        mwd_refuse(symbols, n, "the image uses LC_DYLD_CHAINED_FIXUPS, which has no weak-bind "
+        mwd_refuse(who, symbols, n, "the image uses LC_DYLD_CHAINED_FIXUPS, which has no weak-bind "
                                "stream; write `fixups set classic` first");
         return MR_REFUSED;
     }
@@ -147,31 +162,32 @@ int mwd_announce(uint8_t **pbuf, size_t *psize, const char *const *symbols, int 
         char why[160];
         snprintf(why, sizeof why, "filetype %u is not an executable, a dylib or a bundle, "
                                   "the images dyld coalesces weak definitions across", ft);
-        mwd_refuse(symbols, n, why);
+        mwd_refuse(who, symbols, n, why);
         return MR_REFUSED;
     }
     if (!s.di) {
-        mwd_refuse(symbols, n, "no LC_DYLD_INFO, so no weak-bind stream to announce in");
+        mwd_refuse(who, symbols, n, "no LC_DYLD_INFO, so no weak-bind stream to announce in");
         return MR_REFUSED;
     }
     const uint32_t woff = s.di->weak_bind_off, wsize = s.di->weak_bind_size;
     if (wsize && !mo_fits(woff, wsize, size)) {
-        mwd_refuse(symbols, n, "the weak-bind stream does not fit within the image");
+        mwd_refuse(who, symbols, n, "the weak-bind stream does not fit within the image");
         return MR_REFUSED;
     }
     /* A copy: the decoded names point into it, and placing may move the image. */
     uint8_t *old = malloc(wsize ? wsize : 1);
-    if (!old) { fprintf(stderr, WHAT ": out of memory\n"); return MR_FAIL; }
+    if (!old) { fprintf(stderr, "%s: out of memory\n", who); return MR_FAIL; }
     memcpy(old, buf + woff, wsize);
     mbd_list weak = {0};
     if ((rc = mbd_decode(old, wsize, MBD_WEAK, &weak)) != 0) {
-        if (rc == MR_REFUSED) mwd_refuse(symbols, n, "the weak-bind stream cannot be decoded");
-        else fprintf(stderr, WHAT ": out of memory\n");
+        if (rc == MR_REFUSED) mwd_refuse(who, symbols, n, "the weak-bind stream cannot be decoded");
+        else fprintf(stderr, "%s: out of memory\n", who);
         mbd_free(&weak); free(old);
         return rc;
     }
-    if ((rc = mwd_check_exports(buf, size, symbols, n)) != 0 ||
-        (rc = mwd_merge(&weak, symbols, n, &rep->added)) != 0) {
+    if ((rc = mwd_sorted(who, &weak)) != 0 || n == 0 ||
+        (rc = mwd_check_exports(who, buf, size, symbols, n)) != 0 ||
+        (rc = mwd_merge_as(who, &weak, symbols, n, &rep->added, already)) != 0) {
         mbd_free(&weak); free(old);
         return rc;
     }
@@ -181,7 +197,7 @@ int mwd_announce(uint8_t **pbuf, size_t *psize, const char *const *symbols, int 
 
     uint8_t *nb = malloc(size);
     if (!nb) {
-        fprintf(stderr, WHAT ": out of memory\n");
+        fprintf(stderr, "%s: out of memory\n", who);
         mbd_free(&weak); free(old);
         return MR_FAIL;
     }
@@ -195,8 +211,8 @@ int mwd_announce(uint8_t **pbuf, size_t *psize, const char *const *symbols, int 
         size_t diff = 0;
         rc = mbd_encode(&weak, MBD_WEAK, &enc, &len);
         if (rc == MR_REFUSED)
-            mwd_refuse(symbols, n, "the merged weak-bind stream cannot be encoded");
-        if (!rc) rc = mbd_place(WHAT, &nb, &nsize, MBD_WEAK, enc, len, len - 1, &placed);
+            mwd_refuse(who, symbols, n, "the merged weak-bind stream cannot be encoded");
+        if (!rc) rc = mbd_place(who, &nb, &nsize, MBD_WEAK, enc, len, len - 1, &placed);
         free(enc);
         if (!rc) {
             mi_image nim;
@@ -205,8 +221,8 @@ int mwd_announce(uint8_t **pbuf, size_t *psize, const char *const *symbols, int 
             if (mi_wrap(nb, nsize, &nim) == 0) mi_each_lc(&nim, mwd_lc, &ns);
             if (!ns.di || mbd_decode(nb + ns.di->weak_bind_off, ns.di->weak_bind_size, MBD_WEAK,
                                      &back) != 0 || !mbd_same(&back, &weak, &diff)) {
-                fprintf(stderr, WHAT ": verification failed: the weak-bind stream written is "
-                                "not the one merged (entry %zu); refusing\n", diff);
+                fprintf(stderr, "%s: verification failed: the weak-bind stream written is "
+                                "not the one merged (entry %zu); refusing\n", who, diff);
                 rc = MR_REFUSED;
             }
             mbd_free(&back);
@@ -231,11 +247,12 @@ int mwd_announce(uint8_t **pbuf, size_t *psize, const char *const *symbols, int 
 /* ---- weak-defs: the report ------------------------------------------------ */
 
 #define WDS "drydock-macho-rewrite weak-defs"
+#define WDC "drydock-macho-rewrite: weak-def announce-colliding"
 
 typedef struct { char arch[32]; uint32_t cputype; uint8_t *buf; size_t size; } mwd_part;
 
 /* Every 64-bit slice of buf, thin or fat; *parts is malloc'd. */
-static int mwd_parts(const char *label, const uint8_t *buf, size_t size, mwd_part **parts, size_t *n) {
+static int mwd_parts(const char *who, const char *label, const uint8_t *buf, size_t size, mwd_part **parts, size_t *n) {
     uint32_t magic = 0, narch;
     int swapped;
     *parts = NULL;
@@ -243,7 +260,7 @@ static int mwd_parts(const char *label, const uint8_t *buf, size_t size, mwd_par
     if (size >= sizeof magic) memcpy(&magic, buf, sizeof magic);
     if (magic == FAT_MAGIC || magic == FAT_CIGAM) {
         if (mfat_parse(buf, size, &narch, &swapped) != 0) {
-            fprintf(stderr, WDS ": %s: a malformed fat file\n", label);
+            fprintf(stderr, "%s: %s: a malformed fat file\n", who, label);
             return MR_REFUSED;
         }
         if (!(*parts = calloc(narch ? narch : 1, sizeof **parts))) return MR_FAIL;
@@ -252,7 +269,7 @@ static int mwd_parts(const char *label, const uint8_t *buf, size_t size, mwd_par
             mi_image im;
             mfat_get(buf, swapped, i, &a);
             if (mi_malformed_64(buf + a.offset, a.size)) {
-                fprintf(stderr, WDS ": %s: a slice is not a readable 64-bit Mach-O\n", label);
+                fprintf(stderr, "%s: %s: a slice is not a readable 64-bit Mach-O\n", who, label);
                 free(*parts);
                 *parts = NULL;
                 return MR_REFUSED;
@@ -268,7 +285,7 @@ static int mwd_parts(const char *label, const uint8_t *buf, size_t size, mwd_par
     }
     mi_image im;
     if (mi_wrap((uint8_t *)buf, size, &im) != 0) {
-        fprintf(stderr, WDS ": %s: not a readable 64-bit Mach-O\n", label);
+        fprintf(stderr, "%s: %s: not a readable 64-bit Mach-O\n", who, label);
         return MR_REFUSED;
     }
     if (!(*parts = calloc(1, sizeof **parts))) return MR_FAIL;
@@ -309,11 +326,11 @@ static void mwd_names_free(mwd_names *x) {
 }
 
 /* The slice's strong (want_weak 0) or weak (1) definitions, sorted. */
-static int mwd_defs(const char *label, const mwd_part *p, int want_weak, mwd_names *x) {
+static int mwd_defs(const char *who, const char *label, const mwd_part *p, int want_weak, mwd_names *x) {
     memset(x, 0, sizeof *x);
     x->want_weak = want_weak;
     if (mexp_report(p->buf, p->size, mwd_name_row, x) != MEXP_OK) {
-        fprintf(stderr, WDS ": %s: slice %s: its exports cannot be read\n", label, p->arch);
+        fprintf(stderr, "%s: %s: slice %s: its exports cannot be read\n", who, label, p->arch);
         mwd_names_free(x);
         return MR_REFUSED;
     }
@@ -323,7 +340,7 @@ static int mwd_defs(const char *label, const mwd_part *p, int want_weak, mwd_nam
 }
 
 /* The slice's weak-bind announcements; none when it has no LC_DYLD_INFO. */
-static int mwd_announced(const char *label, const mwd_part *p, mbd_list *weak) {
+static int mwd_announced(const char *who, const char *label, const mwd_part *p, mbd_list *weak) {
     mi_image im;
     mwd_slice s;
     memset(weak, 0, sizeof *weak);
@@ -332,13 +349,13 @@ static int mwd_announced(const char *label, const mwd_part *p, mbd_list *weak) {
     mi_each_lc(&im, mwd_lc, &s);
     if (!s.di || !s.di->weak_bind_size) return 0;
     if (!mo_fits(s.di->weak_bind_off, s.di->weak_bind_size, p->size)) {
-        fprintf(stderr, WDS ": %s: slice %s: the weak-bind stream does not fit within the image\n",
-                label, p->arch);
+        fprintf(stderr, "%s: %s: slice %s: the weak-bind stream does not fit within the image\n",
+                who, label, p->arch);
         return MR_REFUSED;
     }
     int rc = mbd_decode(p->buf + s.di->weak_bind_off, s.di->weak_bind_size, MBD_WEAK, weak);
     if (rc == MR_REFUSED)
-        fprintf(stderr, WDS ": %s: slice %s: the weak-bind stream cannot be decoded\n", label, p->arch);
+        fprintf(stderr, "%s: %s: slice %s: the weak-bind stream cannot be decoded\n", who, label, p->arch);
     return rc;
 }
 
@@ -376,24 +393,29 @@ void mwd_collisions_free(mwd_collisions *c) {
 }
 
 /* Compares one program slice with every library. */
-static int mwd_collide_part(const char *prog_label, const mwd_part *pp, const mwd_library *libs,
-                            int nlib, mwd_collisions *out) {
+static int mwd_collide_part(const char *who, const char *prog_label, const mwd_part *pp, const mwd_library *libs,
+                            int nlib, int strict, mwd_collisions *out) {
     mwd_names strong;
     mbd_list weak = {0};
-    int rc = mwd_defs(prog_label, pp, 0, &strong);
+    int rc = mwd_defs(who, prog_label, pp, 0, &strong);
     if (rc) return rc;
-    if ((rc = mwd_announced(prog_label, pp, &weak)) != 0) { mwd_names_free(&strong); return rc; }
+    if ((rc = mwd_announced(who, prog_label, pp, &weak)) != 0) { mwd_names_free(&strong); return rc; }
     const int flagged = (((const struct mach_header_64 *)pp->buf)->flags & MH_WEAK_DEFINES) != 0;
     for (int l = 0; l < nlib && !rc; l++) {
         mwd_part *lp = NULL, *pick = NULL;
         size_t nl = 0;
-        if ((rc = mwd_parts(libs[l].label, libs[l].buf, libs[l].size, &lp, &nl)) != 0) break;
+        if ((rc = mwd_parts(who, libs[l].label, libs[l].buf, libs[l].size, &lp, &nl)) != 0) break;
         for (size_t i = 0; i < nl && !pick; i++)
             if (strcmp(lp[i].arch, pp->arch) == 0) pick = &lp[i];
         for (size_t i = 0; i < nl && !pick; i++)
             if (lp[i].cputype == pp->cputype) pick = &lp[i];
+        if (!pick && strict) {
+            fprintf(stderr, WDC ": %s has no %s slice\n",
+                    libs[l].label, pp->arch);
+            rc = MR_REFUSED;
+        }
         mwd_names lw;
-        if (pick && (rc = mwd_defs(libs[l].label, pick, 1, &lw)) == 0) {
+        if (pick && (rc = mwd_defs(who, libs[l].label, pick, 1, &lw)) == 0) {
             for (size_t k = 0; k < strong.n && !rc; k++) {
                 if (!bsearch(&strong.v[k], lw.v, lw.n, sizeof *lw.v, mwd_strp_cmp)) continue;
                 int announced = 0;
@@ -415,11 +437,11 @@ int mwd_collide(const char *prog_label, const uint8_t *prog, size_t psize,
                 const mwd_library *libs, int nlib, mwd_collisions *out) {
     mwd_part *pp = NULL;
     size_t np = 0;
-    int rc = mwd_parts(prog_label, prog, psize, &pp, &np);
+    int rc = mwd_parts(WDS, prog_label, prog, psize, &pp, &np);
     if (!rc && !(out->arches = calloc(np ? np : 1, sizeof *out->arches))) rc = MR_FAIL;
     for (size_t i = 0; i < np && !rc; i++) {
         memcpy(out->arches[out->narch++], pp[i].arch, sizeof pp[i].arch);
-        rc = mwd_collide_part(prog_label, &pp[i], libs, nlib, out);
+        rc = mwd_collide_part(WDS, prog_label, &pp[i], libs, nlib, 0, out);
     }
     free(pp);
     if (rc == MR_FAIL) fprintf(stderr, WDS ": out of memory\n");
@@ -431,6 +453,27 @@ int mwd_collide(const char *prog_label, const uint8_t *prog, size_t psize,
         out->v[w++] = out->v[i];
     }
     out->n = w;
+    return 0;
+}
+
+int mwd_colliding(const char *prog_label, const uint8_t *slice, size_t size,
+                  const mwd_library *libs, int nlib, mwd_collisions *out) {
+    mwd_part *pp = NULL;
+    size_t np = 0;
+    int rc = mwd_parts(WDC, prog_label, slice, size, &pp, &np);
+    if (!rc && np != 1) {
+        fprintf(stderr, WDC ": %s: %zu 64-bit slices, where one thin slice was expected\n", prog_label, np);
+        rc = MR_REFUSED;
+    }
+    if (!rc && !(out->arches = calloc(1, sizeof *out->arches))) rc = MR_FAIL;
+    if (!rc) {
+        memcpy(out->arches[out->narch++], pp[0].arch, sizeof pp[0].arch);
+        rc = mwd_collide_part(WDC, prog_label, &pp[0], libs, nlib, 1, out);
+    }
+    free(pp);
+    if (rc == MR_FAIL) fprintf(stderr, WDC ": out of memory\n");
+    if (rc) return rc;
+    if (out->n) qsort(out->v, out->n, sizeof *out->v, mwd_collision_cmp);
     return 0;
 }
 
