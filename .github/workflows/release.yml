@@ -255,7 +255,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            ca-certificates git curl xz-utils bzip2 cpio perl gcc libc6-dev make cmake binutils python3 python3-yaml bats groff-base
+            ca-certificates git curl xz-utils bzip2 cpio perl gcc libc6-dev make cmake binutils python3 python3-yaml bats
 
       - uses: actions/checkout@v7
         with:
@@ -264,8 +264,14 @@ jobs:
       - name: Trust the checkout, which the runner's user owns
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Install mavericks-shipyard
+      - name: Read the pins
+        id: pins
+        run: echo "mandoc=$(tr -d '[:space:]' < components/mandoc/version)" >> "$GITHUB_OUTPUT"
+
+      - name: Install mavericks-shipyard, and mandoc for manpage_lint_test
         uses: Mavergreen/shipyard/.github/actions/install@v1
+        with:
+          products: mandoc@${{ steps.pins.outputs.mandoc }}
 
       - name: Out of tree, at the derived version
         env:
@@ -416,7 +422,7 @@ jobs:
       # On Linux, install@v1 installs nothing and leaves SHIPYARD_SCRIPTS in its own checkout, whose
       # components/cmake/version is the cmake its shipyard pkg requires.
       # VERSION reaches the guest with the workspace, so its native build carries the derived version too.
-      - name: Stage VERSION, shipyard's scripts, Longboat, make, cmake, shipyard, clang22, libcxx22, legacy-support and the 10.9 SDK
+      - name: Stage VERSION, shipyard's scripts, Longboat, make, cmake, shipyard, clang22, libcxx22, legacy-support, mandoc and the 10.9 SDK
         run: |
           set -eu
           printf '%s\n' '${{ needs.build.outputs.version }}' > VERSION
@@ -435,6 +441,8 @@ jobs:
           fetch clang-22 "$c" "libcxx22-$c.pkg"
           mls="$(tr -d '[:space:]' < components/macports-legacy-support/version)"
           fetch recaulk "$mls" "macports-legacy-support-$mls.pkg"
+          md="$(tr -d '[:space:]' < components/mandoc/version)"
+          fetch mandoc "$md" "mandoc-$md.pkg"
           MAVERICKS_SDK_CACHE="$PWD/deps/mavericks-sdk" sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64
           ls dist deps eq
 
@@ -449,7 +457,7 @@ jobs:
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
             for p in deps/longboat-*.pkg; do sudo installer -pkg "$p" -target /; done
             sudo /usr/local/mavergreen/longboat/bin/longboat sdk install 10.9
-            for p in deps/mavericks-clang-22-native-*.pkg deps/libcxx22-*.pkg deps/make-*.pkg deps/cmake-*.pkg deps/mavericks-shipyard-*.pkg; do
+            for p in deps/mavericks-clang-22-native-*.pkg deps/libcxx22-*.pkg deps/make-*.pkg deps/cmake-*.pkg deps/mavericks-shipyard-*.pkg deps/mandoc-*.pkg; do
               sudo installer -pkg "$p" -target /
             done
             must() { status=0; "$@" || status=$?; [ "$status" -eq 0 ] || { echo "$* exited $status (77, a skip, is a failure here)"; exit 1; }; }
@@ -592,8 +600,14 @@ jobs:
           fetch-depth: 0   # the suite's git checks read history
           persist-credentials: false
 
-      - name: Install mavericks-shipyard
+      - name: Read the pins
+        id: pins
+        run: echo "mandoc=$(tr -d '[:space:]' < components/mandoc/version)" >> "$GITHUB_OUTPUT"
+
+      - name: Install mavericks-shipyard, and mandoc for manpage_lint_test
         uses: Mavergreen/shipyard/.github/actions/install@v1
+        with:
+          products: mandoc@${{ steps.pins.outputs.mandoc }}
 
       - uses: actions/download-artifact@v8
         with:
@@ -664,10 +678,6 @@ jobs:
           [ -f "$tbz" ] || curl -fsSL -o "$tbz" "https://github.com/macfuse/macfuse/releases/download/macfuse-$v/macfuse-$v-debug.tbz"
           echo "$(tr -d '[:space:]' < components/macfuse-debug/sha256)  $tbz" | shasum -a 256 -c
           echo "MACFUSE_DEBUG_TBZ=$tbz" >> "$GITHUB_ENV"
-
-      # platform: macOS 13 and later ship no groff, which manpage_lint_test runs.
-      - name: Install groff, for manpage_lint_test
-        run: command -v groff >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install groff
 
       # platform: builds only the suite's fixtures and helpers, with clang22 as the guest names it; the tools are the installed ones.
       - name: Configure + build arm64 with clang22, handing the suite the installed tools

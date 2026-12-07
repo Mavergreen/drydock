@@ -48,6 +48,19 @@
     },
     {
       "customType": "regex",
+      "description": "Mavergreen's mandoc, CI only: the Linux job, modern-smoke and the 10.9 guest install it for manpage_lint_test, the family's one pinned man-page linter. Nothing of it ships, so a bump re-runs CI and releases nothing.",
+      "managerFilePatterns": [
+        "/^components/mandoc/version$/"
+      ],
+      "matchStrings": [
+        "^(?<currentValue>\\S+)\\s*$"
+      ],
+      "depNameTemplate": "Mavergreen/mandoc",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-mavericks\\.(?<build>\\d+)$"
+    },
+    {
+      "customType": "regex",
       "description": "Jansson, fetched at configure time as GitHub's tarball of the pinned commit and compiled into drydock-objc.",
       "managerFilePatterns": [
         "/^components/jansson/version$/"

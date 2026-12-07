@@ -1117,7 +1117,7 @@ drydock_add_test(NAME characterize
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/characterize.sh" "${DRYDOCK_BIN}" check)
 drydock_add_test(NAME installed_layout_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/installed_layout_test.sh" "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}")
-# platform: host-agnostic -- groff on the committed pages; a skip, exit 77, where groff is absent.
+# platform: host-agnostic -- mandoc on the committed pages; a skip, exit 77, where no mandoc is found.
 drydock_add_test(NAME manpage_lint_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/manpage_lint_test.sh" "${CMAKE_CURRENT_SOURCE_DIR}/man")
 
