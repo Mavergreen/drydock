@@ -325,6 +325,8 @@ raise_corpus_test: SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own
 raise_oracle_counts_test: SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own
 hdrref_table_rule_test: SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own
 raise_runs_test: SKIP: these are 10.9's libraries and programs; this is not 10.9
+weak_def_runs_test: SKIP: dyld2's weak-definition coalescing is 10.9's; this is not 10.9
+import_weaken_runs_test: SKIP: a lazy bind's weak-import handling is 10.9's dyld; this is not 10.9
 mantle_raise_test: SKIP: */Downloads/OpenCode.app/Contents/Frameworks/Mantle.framework/Versions/A/Mantle is absent
 legacysupport_rename_test: SKIP: legacysupport_rename_test: no libMacportsLegacySupport.a (set LEGACYSUPPORT_A)"
 [ "$allowed" = "$want_allowed" ] && ok "the runner allows exactly these tests not to run, each for one reason" \
@@ -335,7 +337,7 @@ has "... or of 10.9's corpus" "$two" "is absent; the corpus is 10.9's own images
 has "rebase_oracle_test may not run, for want of dyldinfo" "$two" "SKIP: no dyldinfo here"
 has "... or of 10.9's corpus" "$two" "SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own"
 for t in resources_instantiate resources_macfuse_pane objc_attest_codex objc_reference_set objc_reference_rebuild objc_iterm2_acceptance codesign_order_test \
-         raise_corpus_test raise_oracle_counts_test hdrref_table_rule_test raise_runs_test mantle_raise_test \
+         raise_corpus_test raise_oracle_counts_test hdrref_table_rule_test raise_runs_test weak_def_runs_test import_weaken_runs_test mantle_raise_test \
          legacysupport_rename_test x86len_oracle_test rebase_oracle_test; do
   has "the runner says why $t may not run" "$su" "#   $t: "
 done
@@ -348,6 +350,8 @@ has "the runner names every disallowed row before it fails, not only the first" 
   '[ "$badrows" -eq 0 ] || { echo "::error::$badrows row(s) did not run, and the runner does not allow them"; exit 1; }'
 has "exec_arch_test's 10.9-only row may skip: on-target runs it" "$su" \
   '"exec_arch_test: SKIP this-host: not 10.9") ;;'
+has "loads_floor_test's capture half may skip: on-target runs it" "$su" \
+  '"loads_floor_test: SKIP loads_floor_test capture half: needs 10.9.5 13F1911 x86_64") ;;'
 has "the row parse reads each test's whole SKIP and N/A lines from LastTest.log" "$su" \
   't != "" && /^(SKIP|N\/A) / { print t ": " $0 }'
 has "the row parse leaves out the tests that did not run, whose own SKIP lines the first list judged" "$su" \

@@ -697,6 +697,8 @@ jobs:
           #   raise_oracle_counts_test: the same corpus
           #   hdrref_table_rule_test: the same corpus, x86_64 slices; on-target runs all three
           #   raise_runs_test: it raises and runs 10.9's own libraries and programs
+          #   weak_def_runs_test: it runs a program under 10.9's dyld2, whose weak-definition coalescing it pins
+          #   import_weaken_runs_test: it runs a program under 10.9's dyld, whose lazy binder ignores weak imports
           #   mantle_raise_test: its subject is an app in one maintainer's ~/Downloads
           #   legacysupport_rename_test: MacPorts' library is x86_64 for 10.9; on-target hands it over and runs it
           #   x86len_oracle_test: its oracle is cctools' otool, not Xcode's llvm-otool, over 10.9's images
@@ -714,6 +716,8 @@ jobs:
               raise_oracle_counts_test) echo "SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own" ;;
               hdrref_table_rule_test) echo "SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own" ;;
               raise_runs_test) echo "SKIP: these are 10.9's libraries and programs; this is not 10.9" ;;
+              weak_def_runs_test) echo "SKIP: dyld2's weak-definition coalescing is 10.9's; this is not 10.9" ;;
+              import_weaken_runs_test) echo "SKIP: a lazy bind's weak-import handling is 10.9's dyld; this is not 10.9" ;;
               mantle_raise_test) echo "SKIP: */Downloads/OpenCode.app/Contents/Frameworks/Mantle.framework/Versions/A/Mantle is absent" ;;
               legacysupport_rename_test) echo "SKIP: legacysupport_rename_test: no libMacportsLegacySupport.a (set LEGACYSUPPORT_A)" ;;
               x86len_oracle_test) echo "SKIP: * is not cctools' otool, whose linear sweep is the oracle: *"
@@ -727,12 +731,14 @@ jobs:
           #   any x86_64 row: no Rosetta by policy; on-target runs them all
           #   grown_binary_runs_test's system: /usr/bin/printf is fat with chained fixups here; 10.9's qualifies
           #   wrapper_test's rename_segment LC_LAZY_LOAD_DYLIB: ld64.lld writes none, so no host runs it
+          #   loads_floor_test's capture half: it captures 10.9.5's own images; on-target runs it
           row_allowed() {
             case "$1" in
               *": SKIP "*": cannot execute x86_64 on this host (Apple Silicon, no Rosetta by policy)") ;;
               "grown_binary_runs_test: SKIP system: /usr/bin/printf: does not qualify here: "*) ;;
               "wrapper_test: SKIP rename_segment: LC_LAZY_LOAD_DYLIB classification: "*) ;;
               "exec_arch_test: SKIP this-host: not 10.9") ;;
+              "loads_floor_test: SKIP loads_floor_test capture half: needs 10.9.5 13F1911 x86_64") ;;
               *) return 1 ;;
             esac
           }
