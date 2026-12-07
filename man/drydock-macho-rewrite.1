@@ -94,6 +94,8 @@ import        redirect  SYMBOL FROM-LIB TO-LIB
 import        weaken    SYMBOL LIB  see \[dq]Making an import optional\[dq]
 import        flatten   SYMBOL LIB  see \[dq]Letting any image supply an import\[dq]
 weak-def      announce  SYMBOL...\&   see \[dq]Announcing strong definitions\[dq]
+weak-def      announce-colliding LIB...\&
+                                    see \[dq]Announcing strong definitions\[dq]
 objc-methods  set       absolute    see \[dq]Other statements\[dq]
 target        10.9                  the one statement whose meaning depends on
                                     the binary; see \[dq]The \[ga]target\[ga] statement\[dq]
@@ -276,7 +278,26 @@ A SYMBOL already announced is left as it is, and the report counts both.
 Name the whole colliding set: every strong definition of the image that a
 library it loads also defines weakly.
 Announcing only some of them still crashes.
-\fBweak-defs\fR reports that set as the statement to write.
+.PP
+\fBweak-def announce-colliding LIB...\fR finds that set itself, in each
+slice, when the script runs: the slice\[aq]s exports of kind \fBregular\fR
+or \fBthread-local\fR that are not weak and that a LIB\[aq]s matching slice
+exports as a weak definition, then announces them as \fBweak-def announce\fR
+would.
+A recipe that names its libraries this way holds for later builds of the
+program, which may define more or fewer of them.
+Each LIB is a path, read as given, relative to the working directory.
+A LIB\[aq]s slice is the one with the slice\[aq]s arch name, else its cputype.
+When nothing collides the statement changes nothing, though it still refuses
+an image \fBweak-def announce\fR could never write, so a recipe fails the
+first time it runs rather than the day a library starts to collide.
+The report counts the libraries and the symbols, and names the symbols it
+announced and those already announced.
+The result depends on each LIB as well as the image: a caller that caches the
+rewritten image must key the cache on every LIB too.
+It refuses what \fBweak-def announce\fR refuses, and a LIB that cannot be
+read, is not a 64-bit Mach-O, or has no slice for the image\[aq]s.
+\fBweak-defs\fR reports the set and writes this statement.
 .PP
 It refuses, naming the symbols:
 .IP \[bu] 2
@@ -315,13 +336,9 @@ A symbol is \fBannounced\fR only when the slice\[aq]s weak-bind stream
 announces it and its header has \fBMH_WEAK_DEFINES\fR: without the flag,
 10.9\[aq]s dyld ignores the announcements.
 If any row says \fBno\fR, a blank line and the statement follow: one
-\fBweak-def announce\fR line naming every unannounced symbol, sorted, each
-once.
-Add it to the script.
-When the slices of a fat FILE differ in what they leave unannounced, each
-slice with something unannounced instead gets its own block, \fBarch\fR
-\fINAME\fR and then its statement, blocks separated by blank lines; run
-each block as its own script.
+\fBweak-def announce-colliding\fR line naming every library in the rows,
+sorted, each once, quoted where the script reader needs it.
+Add it to the script; it serves every slice of a fat FILE.
 .PP
 \fBweak-defs\fR exits 0 when nothing is unannounced, 1 when something
 is, 2 for a usage error, and 3 when FILE, a LIB, a dylib it loads, or the

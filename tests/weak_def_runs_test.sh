@@ -1,6 +1,6 @@
 #!/bin/sh
 # platform: macOS-only -- runs a C++ fixture through libcxx22 on 10.9's dyld; skips (77) on any other host
-# tests/weak_def_runs_test.sh -- `weak-def announce` fixes a mixed-allocator abort.
+# tests/weak_def_runs_test.sh -- `weak-def announce` and `announce-colliding` fix a mixed-allocator abort.
 #
 # The program defines operator new/delete itself and links libcxx22's libc++.
 # On 10.9 dyld2 coalesces weak definitions only among images that announce
@@ -78,6 +78,14 @@ announce "$T/stripped" "$T/one" __ZdlPv \
 announce "$T/noflag" "$T/allflag" __ZdlPv __ZdlPvm __Znwm \
     && runs "without MH_WEAK_DEFINES, announcing sets it and it runs" "$T/allflag" 0 ok
 
+if printf 'weak-def announce-colliding %s\n' "$L/lib/libc++.1.dylib" | "$DMR" "$T/stripped" "$T/colliding" >/dev/null 2>"$T/err"; then
+    runs "announce-colliding libc++ alone fixes it" "$T/colliding" 0 ok
+else
+    bad "announce-colliding" "$(cat "$T/err")"
+fi
+cmp -s "$T/colliding" "$T/all" \
+    && ok "... with the same bytes as naming all three" \
+    || bad "announce-colliding bytes" "$(cmp "$T/colliding" "$T/all" 2>&1)"
 # The weak-defs report names exactly the set that fixes it, and a statement that announces it; nothing once linked.
 FLOOR="$ROOT/reference/loads/floor.tsv"
 wd_rc=0
@@ -88,9 +96,11 @@ wd_libs=$(awk -F'\t' 'NR > 1 && NF == 4 { print $3 }' "$T/wd.out" | sort -u | tr
     [ "$(tail -1 "$T/wd.out")" = "weak-def announce-colliding ${wd_libs% }" ] \
     && ok "weak-defs on the stripped program: rows for __ZdlPv __ZdlPvm __Znwm, and announce-colliding naming their libraries, exit 1" \
     || bad "weak-defs stripped" "exit $wd_rc: $(cat "$T/wd.out" "$T/wd.err")"
-tail -1 "$T/wd.out" | "$DMR" "$T/stripped" "$T/fixed" >/dev/null 2>"$T/err" \
-    && runs "the report's statement, run, fixes it" "$T/fixed" 0 ok \
-    || bad "the report's statement" "$(cat "$T/err")"
+if tail -1 "$T/wd.out" | "$DMR" "$T/stripped" "$T/fixed" >/dev/null 2>"$T/err"; then
+    runs "the report's statement, run, fixes it" "$T/fixed" 0 ok
+else
+    bad "the report's statement" "$(cat "$T/err")"
+fi
 wd_rc=0
 "$DMR" weak-defs --floor "$FLOOR" "$T/t" >"$T/wd.out" 2>"$T/wd.err" || wd_rc=$?
 [ "$wd_rc" -eq 0 ] && [ "$(awk -F'\t' 'NR > 1 && $4 != "yes"' "$T/wd.out")" = "" ] \
