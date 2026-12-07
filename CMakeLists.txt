@@ -749,7 +749,14 @@ foreach(t reference-set reference-rebuild iterm2-acceptance)
     # Registered by hand, not through drydock_macos_test: its ARGN would split the script at each semicolon.
     drydock_add_test(NAME objc_${n} COMMAND sh -c "if [ \"$(uname -r | cut -d. -f1)\" = 13 ] || [ \"\${DRYDOCK_OBJC_MAINTAINER:-}\" = 1 ]; then exec sh \"$0\"; fi; echo \"SKIP $1: a maintainer test -- it runs on 10.9, or here with DRYDOCK_OBJC_MAINTAINER=1\"; exit 77"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/objc/${f}" objc_${n})
-    set_tests_properties(objc_${n} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600 ENVIRONMENT
+    # reference-set and reference-rebuild are serial, ~25 and ~47 minutes on a quiet 10.9 host, and twice that
+    # beside a VM and other builds; an hour's limit timed both out (2026-12-07).
+    if(t STREQUAL "iterm2-acceptance")
+      set(limit 3600)
+    else()
+      set(limit 7200)
+    endif()
+    set_tests_properties(objc_${n} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT ${limit} ENVIRONMENT
       "DRYDOCK_OBJC=${DRYDOCK_OBJC_EXE};DRYDOCK_OBJC_ARCH=${CMAKE_OSX_ARCHITECTURES};DRYDOCK_OBJC_ANALYZER_ID=${DRYDOCK_OBJC_ANALYZER_ID};DRYDOCK_MACHO_REWRITE=${DRYDOCK_DMR};SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS}")
   else()
     if(t STREQUAL "reference-rebuild")

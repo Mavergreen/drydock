@@ -1550,17 +1550,10 @@ rt_tamper 'an image-dep kind' 'not an image-dep row' "s/^\(image-dep${TAB}Founda
 rt_tamper 'a schema-2 map without image-dep rows' 'a schema-2 capture without image-dep rows; recapture' "/^image-dep${TAB}/d"
 rt_tamper 'image-dep rows in a schema-1 map' 'image-dep rows in a schema-1 capture' "1s/ 2\$/ 1/"
 
-# spec: scripts/objc-reference-set.sh header -- reference/objc is exactly what build regenerates from the pinned inputs.
+# spec: scripts/objc-reference-set.sh header -- the committed set verifies against its recipe; that build
+#       regenerates it byte for byte is objc_reference_rebuild's check, not repeated here.
 REF="$ROOT/reference/objc"
 sh "$REFSET" verify --recipe "$RECIPE" "$REF" >"$T/out" 2>"$T/err" || fail 'the committed reference set does not verify against the committed recipe'
-runtime_args=
-[ ! -f "$REF/floor-runtime.tsv" ] || { mkdir "$T/committed-runtime"; cp "$REF/floor-runtime.tsv" "$REF/cluster-witnesses.json" "$T/committed-runtime/"; runtime_args="--runtime $T/committed-runtime"; }
-# shellcheck disable=SC2086  # option list
-build --output "$T/regen" --recipe "$RECIPE" $runtime_args
-[ "$rc" = 0 ] || fail "regenerating the committed reference exits $rc"
-for f in "$REF/"* "$T/regen/"*; do
-  cmp -s "$REF/$(basename "$f")" "$T/regen/$(basename "$f")" || fail "regenerated $(basename "$f") differs from the committed one"
-done
 # spec: tools/objc-sdk-inventory.c header -- the committed set carries schema-2 signatures and the floor's
 #       C prototypes, libobjc's among them: the 10.9 objc/message.h declares objc_msgSend variadic.
 for s in floor newer; do
