@@ -1,0 +1,108 @@
+
+
+##
+## ez Files
+##
+
+set( EZ_SOURCES
+f0.c
+)
+
+
+##
+## éz Files
+##
+
+set( ÉZ_SOURCES
+f1.c
+)
+
+
+##
+## Éa Files
+##
+
+set( ÉA_SOURCES
+f2.c
+)
+
+
+##
+## Éb Files
+##
+
+set( ÉB_SOURCES
+f3.c
+)
+
+
+##
+## Ea Files
+##
+
+set( EA_SOURCES
+f4.c
+)
+
+
+##
+## Straße Files
+##
+
+set( STRASSE_SOURCES
+f5.c
+)
+
+
+##
+## Strasse Files
+##
+
+set( STRASSE_SOURCES
+f6.c
+)
+
+
+##
+## Ø Files
+##
+
+set( Ø_SOURCES
+f7.c
+)
+
+
+##
+## ~ Files
+##
+
+set( __SOURCES
+f8.c
+)
+
+
+##
+## _ Files
+##
+
+set( __SOURCES
+f9.c
+)
+
+
+##
+## Å Files
+##
+
+set( Å_SOURCES
+f10.c
+)
+
+
+##
+## Ab Files
+##
+
+set( AB_SOURCES
+f11.c
+)

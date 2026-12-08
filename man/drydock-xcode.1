@@ -4,6 +4,15 @@ drydock\-xcode \- read Xcode projects without Xcode
 .SH SYNOPSIS
 .B drydock\-xcode plist\-dump
 .I FILE
+.br
+.B drydock\-xcode inputs \-\-project
+.I ABS.xcodeproj
+.B \-\-target
+.I NAME
+.RB [ \-\-target
+.IR NAME ...]
+.B \-\-output
+.I FILE.json
 .SH DESCRIPTION
 \fBdrydock\-xcode\fR reads the \fBproject.pbxproj\fR of an Xcode project on any host, without Foundation.
 It runs on macOS and Linux.
@@ -53,11 +62,60 @@ malformed\-ascii\-plist: WHAT at line L column C
 .PP
 where the column counts bytes from 1.
 An XML or binary plist is refused as \fBnot an ASCII plist: XML\fR or \fBnot an ASCII plist: binary\fR, even where Foundation would read it.
+.SS inputs
+\fBdrydock\-xcode inputs\fR writes the named targets' Sources, Headers and Resources build phases to \fBFILE.json\fR, byte for byte as shipyard's \fBmavericks\-xcode\-inputs\fR writes them, so shipyard can call either.
+\fBABS.xcodeproj\fR must be an absolute path.
+Each \fB\-\-target\fR names a \fBPBXNativeTarget\fR, once; a repeated \fB\-\-project\fR or \fB\-\-output\fR takes the last.
+.PP
+The file is schema 1:
+.IP
+.nf
+{"schema":1,"targets":{
+"NAME":{"headers":[
+ {"kind":"header","path":"include/a.h"}],"resources":[],"sources":[
+ {"kind":"source","path":"a.c"}]}}}
+\fR
+.fi
+.PP
+Targets are sorted as Foundation's \fBcompare:\fR sorts them, by code point once each name is canonically decomposed.
+Each entry is on its own line, in phase order, duplicates kept.
+\fBpath\fR is relative to the project's directory.
+\fBkind\fR is one of:
+.IP \[bu] 2
+\fBsource\fR: C, C++, Objective\-C or Objective\-C++;
+.IP \[bu] 2
+\fBnot\-compiled\fR: a source the product never compiles, such as a Metal shader, with its file type in \fBtype\fR;
+.IP \[bu] 2
+\fBmodel\fR: a version group (\fB.xcdatamodeld\fR);
+.IP \[bu] 2
+\fBheader\fR, \fBfile\fR, or \fBvariant\fR (one language's file of a variant group);
+.IP \[bu] 2
+\fBproduct\fR: another target's product that a Resources phase copies, by its name.
+.PP
+A path resolves through the project's group tree: a \fBsourceTree\fR of \fB<group>\fR or \fBSOURCE_ROOT\fR only.
+Nothing in the project is executed, and nothing outside the project's directory is read.
+Refused, naming the object, path or target at fault:
+.IP \[bu] 2
+a path that is absolute or leaves the project's directory, physically included, or names nothing on disk;
+.IP \[bu] 2
+a target that is missing, named twice, or not a \fBPBXNativeTarget\fR;
+.IP \[bu] 2
+a record in a phase that the rules do not read, or an object whose \fBisa\fR drydock does not know;
+.IP \[bu] 2
+a reference to an object the project does not define, a group cycle, and a file in two groups;
+.IP \[bu] 2
+a build file whose \fBATTRIBUTES\fR are not a list;
+.IP \[bu] 2
+two or more target names, one holding a character past Latin Extended\-A, or two that \fBcompare:\fR calls equal.
+.PP
+Several of these \fBmavericks\-xcode\-inputs\fR accepts where \fBmulle\-xcode\-to\-cmake\fR fails: drydock refuses what either refuses.
+An XML project is refused, as \fBplist\-dump\fR refuses it.
+On any refusal, \fBFILE.json\fR is left as it was: the file is written as \fBFILE.json.tmp\fR and renamed.
 .SH EXIT STATUS
 .IP \[bu] 2
-0: the plist was printed.
+0: the plist was printed, or the file written.
 .IP \[bu] 2
-1: a file that cannot be read or is refused, or a dump that cannot be written; the reason is on stderr.
+1: a file that cannot be read or is refused, or output that cannot be written; the reason is on stderr, and \fBinputs\fR writes no file.
 .IP \[bu] 2
 2: a usage error.
 .SH SEE ALSO

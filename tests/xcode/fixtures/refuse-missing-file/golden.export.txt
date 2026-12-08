@@ -1,0 +1,10 @@
+
+
+##
+## Lib Files
+##
+
+set( SOURCES
+a.c
+gone.c
+)

@@ -1,0 +1,25 @@
+{"schema":1,"targets":{
+"Ab":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"f11.c"}]},
+"Å":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"f10.c"}]},
+"Ea":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"f4.c"}]},
+"Éa":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"f2.c"}]},
+"Éb":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"f3.c"}]},
+"Strasse":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"f6.c"}]},
+"Straße":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"f5.c"}]},
+"_":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"f9.c"}]},
+"ez":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"f0.c"}]},
+"éz":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"f1.c"}]},
+"~":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"f8.c"}]},
+"Ø":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"f7.c"}]}}}

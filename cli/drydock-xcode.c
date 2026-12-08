@@ -5,21 +5,35 @@
  *     prints the OpenStep ASCII plist FILE (a project.pbxproj, say) one line per leaf, PATH<TAB>TYPE<TAB>VALUE,
  *     keys sorted by their bytes (see src/xcode/plist_dump.h). An XML or binary plist is refused, naming it.
  *
- * Exit status: 0 printed; 1 refused or failed, the reason on stderr; 2 usage.
+ *   drydock-xcode inputs --project ABS.xcodeproj --target NAME [--target NAME...] --output FILE.json
+ *     writes the targets' Sources, Headers and Resources phases as shipyard's mavericks-xcode-inputs does, byte for
+ *     byte (see src/xcode/write_inputs.h), through FILE.json.tmp, so FILE.json is whole or as it was.
+ *
+ * Exit status: 0 printed or written; 1 refused or failed, the reason on stderr, nothing written; 2 usage.
  */
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "asciiplist.h"
+#include "pbxproj.h"
 #include "plist_dump.h"
+#include "write_inputs.h"
 
 #define PLIST_MAX ((size_t)1 << 28)
 
+#define INPUTS_USAGE "drydock-xcode inputs --project ABS.xcodeproj --target NAME [--target NAME...] --output FILE.json"
+
 static int usage(void) {
-    fprintf(stderr, "usage: drydock-xcode plist-dump FILE\n");
+    fprintf(stderr, "usage: drydock-xcode plist-dump FILE\n       " INPUTS_USAGE "\n");
+    return 2;
+}
+
+static int inputs_usage(void) {
+    fprintf(stderr, "usage: " INPUTS_USAGE "\n");
     return 2;
 }
 
@@ -70,7 +84,57 @@ static int plist_dump_file(const char *path) {
     return 0;
 }
 
+/* xcode-project-inputs.m's arguments: FLAG VALUE pairs, the last --project and --output winning. */
+static int inputs(int argc, char **argv) {
+    const char *project = NULL, *output = NULL, **names;
+    size_t n = 0, i;
+    XProject *p;
+    char why[1024], *tmp;
+    FILE *f;
+    int rc, ok;
+    if (!(names = malloc((size_t)argc * sizeof *names))) { fprintf(stderr, "drydock-xcode: out of memory\n"); return 1; }
+    for (i = 2; i < (size_t)argc; i += 2) {
+        if (i + 1 >= (size_t)argc) { free(names); return inputs_usage(); }
+        if (!strcmp(argv[i], "--project")) project = argv[i + 1];
+        else if (!strcmp(argv[i], "--target")) names[n++] = argv[i + 1];
+        else if (!strcmp(argv[i], "--output")) output = argv[i + 1];
+        else { free(names); return inputs_usage(); }
+    }
+    if (!project || !output || !n || project[0] != '/') { free(names); return inputs_usage(); }
+    rc = xp_open(project, names, n, &p, why, sizeof why);
+    free(names);
+    if (rc) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
+    {
+        size_t *order = malloc(xp_count(p) * sizeof *order);
+        if (!order) { xp_close(p); fprintf(stderr, "drydock-xcode: out of memory\n"); return 1; }
+        rc = inputs_order(p, order, why, sizeof why);
+        free(order);
+        if (rc) { xp_close(p); fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
+    }
+    if (!(tmp = malloc(strlen(output) + 5))) { xp_close(p); fprintf(stderr, "drydock-xcode: out of memory\n"); return 1; }
+    sprintf(tmp, "%s.tmp", output);
+    if (!(f = fopen(tmp, "wb"))) {
+        fprintf(stderr, "drydock-xcode: cannot write %s: %s\n", tmp, strerror(errno));
+        xp_close(p);
+        free(tmp);
+        return 1;
+    }
+    rc = write_inputs(p, f);
+    xp_close(p);
+    ok = fclose(f) == 0 && rc == 0;
+    if (ok && rename(tmp, output) != 0) {
+        fprintf(stderr, "drydock-xcode: cannot write %s: %s\n", output, strerror(errno));
+        ok = 0;
+    } else if (!ok) {
+        fprintf(stderr, "drydock-xcode: cannot write %s%s\n", tmp, rc == -2 ? ": out of memory" : "");
+    }
+    if (!ok) unlink(tmp);
+    free(tmp);
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
+    if (argc >= 2 && !strcmp(argv[1], "inputs")) return inputs(argc, argv);
     if (argc != 3 || strcmp(argv[1], "plist-dump") || (argv[2][0] == '-' && argv[2][1])) return usage();
     return plist_dump_file(argv[2]);
 }

@@ -1,0 +1,580 @@
+/* pbxproj.c -- see pbxproj.h. A port of shipyard's tools/xcode-project-inputs.m: its resolution rules, kinds and
+ * refusals, with first-error-wins in place of its gError. */
+
+#include <errno.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include "asciiplist.h"
+#include "pbxproj.h"
+
+#define PBXPROJ_MAX ((size_t)1 << 28)
+
+typedef struct {
+    const char *id;   /* NULL: an empty slot */
+    const BpNode *obj;
+    const char *isa;
+    long parent;      /* the group listing it, a slot, or -1 */
+    char *resolved;
+    int state;        /* 0, 1 resolving, 2 resolved */
+    int product;
+} Slot;
+
+struct XProject {
+    BpNode *plist;
+    Slot *slots;
+    size_t cap;
+    char *root, *root_real;
+    const char *main_group;
+    XTarget *targets;
+    size_t ntargets;
+    char **strs;
+    size_t nstrs, capstrs;
+    char *why;
+    size_t whysz;
+    int failed;
+};
+
+static int fail(XProject *p, const char *fmt, ...) {
+    va_list ap;
+    if (!p->failed) {
+        va_start(ap, fmt);
+        vsnprintf(p->why, p->whysz, fmt, ap);
+        va_end(ap);
+        p->failed = 1;
+    }
+    return -1;
+}
+
+static int oom(XProject *p) { return fail(p, "out of memory"); }
+
+/* Keeps s for xp_close to free; s, or NULL (out of memory, s freed). */
+static char *keep(XProject *p, char *s) {
+    if (!s) { oom(p); return NULL; }
+    if (p->nstrs == p->capstrs) {
+        size_t c = p->capstrs ? p->capstrs * 2 : 64;
+        char **m = realloc(p->strs, c * sizeof *m);
+        if (!m) { free(s); oom(p); return NULL; }
+        p->strs = m;
+        p->capstrs = c;
+    }
+    return p->strs[p->nstrs++] = s;
+}
+
+static char *dup_n(const char *s, size_t n) {
+    char *d = malloc(n + 1);
+    if (d) { memcpy(d, s, n); d[n] = 0; }
+    return d;
+}
+
+/* 1 with *s for a string without NUL, 0 (and *s NULL) for no value, -1 for anything else. */
+static int as_str(const BpNode *v, const char **s) {
+    size_t n;
+    const uint8_t *b;
+    *s = NULL;
+    if (!v) return 0;
+    if (bp_type(v) != BP_STRING) return -1;
+    b = bp_bytes(v, &n);
+    if (memchr(b, 0, n)) return -1;
+    *s = (const char *)b;
+    return 1;
+}
+
+/* KEY of object ID as a string, or NULL when absent; -1 (refused) when it is something else. */
+static int str_of(XProject *p, const Slot *o, const char *key, const char **s) {
+    if (as_str(bp_get(o->obj, key), s) < 0) return fail(p, "%s has a %s that is not a string", o->id, key);
+    return 0;
+}
+
+static int eq(const char *a, const char *b) { return a && b && strcmp(a, b) == 0; }
+
+static size_t hash(const char *s) {
+    uint32_t h = 2166136261u;
+    for (; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+    return h;
+}
+
+static long lookup(const XProject *p, const char *id) {
+    size_t i;
+    if (!id || !p->cap) return -1;
+    for (i = hash(id) & (p->cap - 1); p->slots[i].id; i = (i + 1) & (p->cap - 1))
+        if (strcmp(p->slots[i].id, id) == 0) return (long)i;
+    return -1;
+}
+
+/* The object ID names, or NULL refusing it as undefined. */
+static Slot *object(XProject *p, const char *id) {
+    long i = lookup(p, id);
+    if (i < 0) { fail(p, "the project names object %s, which it does not define", id ? id : "(none)"); return NULL; }
+    return &p->slots[i];
+}
+
+static const char *const kKnownIsa[] = {
+    "PBXAggregateTarget", "PBXBuildFile", "PBXContainerItemProxy", "PBXCopyFilesBuildPhase", "PBXFileReference",
+    "PBXFrameworksBuildPhase", "PBXGroup", "PBXHeadersBuildPhase", "PBXLegacyTarget", "PBXNativeTarget", "PBXProject",
+    "PBXReferenceProxy", "PBXResourcesBuildPhase", "PBXRezBuildPhase", "PBXShellScriptBuildPhase",
+    "PBXSourcesBuildPhase", "PBXTargetDependency", "PBXVariantGroup", "XCBuildConfiguration", "XCConfigurationList",
+    "XCVersionGroup",
+};
+static const char *const kCodeTypes[] = {"sourcecode.c.objc", "sourcecode.c.c", "sourcecode.cpp.objcpp",
+                                         "sourcecode.cpp.cpp"};
+static const char *const kNotCompiledTypes[] = {"sourcecode.metal"};
+static const char *const kIgnoredPhases[] = {"PBXFrameworksBuildPhase", "PBXCopyFilesBuildPhase",
+                                             "PBXShellScriptBuildPhase", "PBXRezBuildPhase"};
+
+static int in(const char *s, const char *const *set, size_t n) {
+    size_t i;
+    for (i = 0; s && i < n; i++)
+        if (strcmp(s, set[i]) == 0) return 1;
+    return 0;
+}
+#define IN(s, set) in((s), (set), sizeof(set) / sizeof(set)[0])
+
+static int is_group(const char *isa) {
+    return eq(isa, "PBXGroup") || eq(isa, "PBXVariantGroup") || eq(isa, "XCVersionGroup");
+}
+
+/* An array's elements, each a string: 0 (n 0 when absent), or -1 refused naming WHAT of ID. */
+static int str_list(XProject *p, const BpNode *v, const char *id, const char *what) {
+    size_t i;
+    const char *s;
+    if (!v) return 0;
+    if (bp_type(v) != BP_ARRAY) return fail(p, "%s has %s that are not a list", id, what);
+    for (i = 0; i < bp_count(v); i++)
+        if (as_str(bp_at(v, i), &s) != 1) return fail(p, "%s has %s that are not all strings", id, what);
+    return 0;
+}
+static size_t count(const BpNode *v) { return v ? bp_count(v) : 0; }
+static const char *at(const BpNode *v, size_t i) {
+    const char *s;
+    as_str(bp_at(v, i), &s);
+    return s;
+}
+
+/* BASE joined with PATH, normalized; NULL refusing a PATH absolute or leaving the project directory. */
+static char *join(XProject *p, const char *base, const char *path, const char *id) {
+    size_t bl = strlen(base), len;
+    char *r;
+    const char *c, *e;
+    if (!path || !*path) return keep(p, dup_n(base, bl));
+    if (*path == '/') {
+        fail(p, "%s has the absolute path %s; only paths inside the project are read", id, path);
+        return NULL;
+    }
+    if (!(r = keep(p, malloc(bl + strlen(path) + 2)))) return NULL;
+    memcpy(r, base, bl + 1);
+    len = bl;
+    for (c = path; *c; c = *e ? e + 1 : e) {
+        size_t n;
+        e = strchr(c, '/');
+        if (!e) e = c + strlen(c);
+        n = (size_t)(e - c);
+        if (n == 0 || (n == 1 && c[0] == '.')) continue;
+        if (n == 2 && c[0] == '.' && c[1] == '.') {
+            char *slash;
+            if (len == 0) {
+                fail(p, "%s's path %s leaves the project directory", id, path);
+                return NULL;
+            }
+            slash = strrchr(r, '/');
+            len = slash ? (size_t)(slash - r) : 0;
+            r[len] = 0;
+            continue;
+        }
+        if (len) r[len++] = '/';
+        memcpy(r + len, c, n);
+        len += n;
+        r[len] = 0;
+    }
+    return r;
+}
+
+/* The path of object S relative to the project directory, or NULL refused. */
+static const char *resolve(XProject *p, Slot *s) {
+    const char *tree, *path, *base;
+    if (s->state == 2) return s->resolved;
+    if (s->state == 1) { fail(p, "group %s is its own ancestor: a group cycle", s->id); return NULL; }
+    s->state = 1;
+    if (str_of(p, s, "sourceTree", &tree) || str_of(p, s, "path", &path)) return NULL;
+    if (eq(s->id, p->main_group) || eq(tree, "SOURCE_ROOT")) {
+        base = "";
+    } else if (eq(tree, "<group>")) {
+        if (s->parent < 0) { fail(p, "%s is relative to its group but belongs to none", s->id); return NULL; }
+        if (!(base = resolve(p, &p->slots[s->parent]))) return NULL;
+    } else {
+        fail(p, "%s has sourceTree %s; only <group> and SOURCE_ROOT are read", s->id, tree ? tree : "(none)");
+        return NULL;
+    }
+    if (!(s->resolved = join(p, base, path, s->id))) return NULL;
+    s->state = 2;
+    return s->resolved;
+}
+
+static char *path_append(const char *a, const char *b) {
+    size_t al = strlen(a), bl = strlen(b);
+    int slash = al && a[al - 1] != '/';
+    char *r = malloc(al + (size_t)slash + bl + 1);
+    if (!r) return NULL;
+    memcpy(r, a, al);
+    if (slash) r[al] = '/';
+    memcpy(r + al + (size_t)slash, b, bl + 1);
+    return r;
+}
+
+/* The resolved path of S, checked to exist and to stay inside the project directory physically; NULL refused. */
+static const char *existing(XProject *p, Slot *s) {
+    const char *rel = resolve(p, s);
+    char *full, real[PATH_MAX];
+    struct stat st;
+    size_t rl;
+    if (!rel) return NULL;
+    if (!*rel) { fail(p, "%s resolves to the project directory itself", s->id); return NULL; }
+    if (!(full = path_append(p->root, rel))) { oom(p); return NULL; }
+    if (lstat(full, &st) != 0) {
+        free(full);
+        fail(p, "%s resolves to %s, which does not exist", s->id, rel);
+        return NULL;
+    }
+    if (!realpath(full, real)) {
+        free(full);
+        fail(p, "%s resolves to %s, which cannot be resolved", s->id, rel);
+        return NULL;
+    }
+    free(full);
+    rl = strlen(p->root_real);
+    if (strncmp(real, p->root_real, rl) != 0 || real[rl] != '/') {
+        fail(p, "%s resolves to %s, which leads outside the project directory to %s", s->id, rel, real);
+        return NULL;
+    }
+    return rel;
+}
+
+/* NAME for a file directly in NAME.lproj, else NULL. */
+static const char *lproj_of(XProject *p, const char *rel) {
+    const char *end = strrchr(rel, '/'), *start;
+    size_t n;
+    if (!end) return NULL;
+    for (start = end; start > rel && start[-1] != '/'; start--) {}
+    n = (size_t)(end - start);
+    if (n <= 6 || memcmp(end - 6, ".lproj", 6) != 0) return NULL;
+    return keep(p, dup_n(start, n - 6));
+}
+
+static int add(XProject *p, XTarget *t, size_t *cap, XPhase ph, XKind k, const char *path, const char *type,
+               const char *vis, const char *variant, const char *ref) {
+    XEntry *e;
+    if (t->n == *cap) {
+        size_t c = *cap ? *cap * 2 : 16;
+        XEntry *m = realloc(t->entries, c * sizeof *m);
+        if (!m) return oom(p);
+        t->entries = m;
+        *cap = c;
+    }
+    e = &t->entries[t->n++];
+    e->phase = ph;
+    e->kind = k;
+    e->path = path;
+    e->type = type;
+    e->visibility = vis;
+    e->variant = variant;
+    e->ref_id = ref;
+    return 0;
+}
+
+static int add_existing(XProject *p, XTarget *t, size_t *cap, XPhase ph, XKind k, Slot *s, const char *type,
+                        const char *vis) {
+    const char *rel = existing(p, s), *variant = NULL;
+    if (!rel) return -1;
+    if (k == XK_VARIANT && !(variant = lproj_of(p, rel)) && p->failed) return -1;
+    return add(p, t, cap, ph, k, rel, type, vis, variant, s->id);
+}
+
+/* "public", "private" or "project", from build file BF's ATTRIBUTES (checked to be a list of strings at open).
+ * (Public, Private) is private, as mulle-header-visibility's golden has it; Private before Public no golden pins. */
+static const char *visibility(XProject *p, const Slot *bf) {
+    const BpNode *settings = bp_get(bf->obj, "settings"), *attrs = settings ? bp_get(settings, "ATTRIBUTES") : NULL;
+    size_t i;
+    int pub = 0, priv = 0;
+    for (i = 0; i < count(attrs); i++) {
+        if (eq(at(attrs, i), "Public")) {
+            if (priv) { fail(p, "build file %s's ATTRIBUTES list Private before Public", bf->id); return NULL; }
+            pub = 1;
+        }
+        priv |= eq(at(attrs, i), "Private");
+    }
+    return priv ? "private" : pub ? "public" : "project";
+}
+
+static int phase_file(XProject *p, XTarget *t, size_t *cap, XPhase ph, const char *phname, const Slot *bf,
+                      const char *ref) {
+    Slot *o = object(p, ref);
+    const char *type, *tree, *path;
+    if (!o) return -1;
+    if (str_of(p, o, "lastKnownFileType", &type)) return -1;
+    if (!type && str_of(p, o, "explicitFileType", &type)) return -1;
+    if (ph == XP_SOURCES) {
+        if (eq(o->isa, "XCVersionGroup")) return add_existing(p, t, cap, ph, XK_MODEL, o, NULL, NULL);
+        if (eq(o->isa, "PBXFileReference") && IN(type, kCodeTypes))
+            return add_existing(p, t, cap, ph, XK_SOURCE, o, NULL, NULL);
+        if (eq(o->isa, "PBXFileReference") && IN(type, kNotCompiledTypes))
+            return add_existing(p, t, cap, ph, XK_NOT_COMPILED, o, type, NULL);
+    } else if (ph == XP_HEADERS) {
+        if (eq(o->isa, "PBXFileReference") && eq(type, "sourcecode.c.h")) {
+            const char *vis = visibility(p, bf);
+            return vis ? add_existing(p, t, cap, ph, XK_HEADER, o, NULL, vis) : -1;
+        }
+    } else {
+        if (str_of(p, o, "sourceTree", &tree)) return -1;
+        if (eq(o->isa, "PBXFileReference") && eq(tree, "BUILT_PRODUCTS_DIR")) {
+            if (str_of(p, o, "path", &path)) return -1;
+            if (!o->product || !path || !*path || strchr(path, '/'))
+                return fail(p, "%s is a built-products reference that is no target's product", ref);
+            return add(p, t, cap, ph, XK_PRODUCT, path, NULL, NULL, NULL, o->id);
+        }
+        if (eq(o->isa, "PBXFileReference")) return add_existing(p, t, cap, ph, XK_FILE, o, NULL, NULL);
+        if (eq(o->isa, "XCVersionGroup")) return add_existing(p, t, cap, ph, XK_MODEL, o, NULL, NULL);
+        if (eq(o->isa, "PBXVariantGroup")) {
+            const BpNode *kids = bp_get(o->obj, "children");
+            size_t i;
+            for (i = 0; i < count(kids); i++) {
+                Slot *c = object(p, at(kids, i));
+                if (!c) return -1;
+                if (!eq(c->isa, "PBXFileReference"))
+                    return fail(p, "variant group %s holds %s, a %s", ref, c->id, c->isa);
+                if (add_existing(p, t, cap, ph, XK_VARIANT, c, NULL, NULL)) return -1;
+            }
+            return 0;
+        }
+    }
+    return fail(p, "the %s phase holds %s, a %s of type %s, which this does not read", phname, ref, o->isa,
+                type ? type : "(null)");
+}
+
+static int walk_target(XProject *p, const Slot *ts, XTarget *t) {
+    const BpNode *phases = bp_get(ts->obj, "buildPhases");
+    size_t i, j, cap = 0;
+    if (str_list(p, phases, ts->id, "buildPhases")) return -1;
+    for (i = 0; i < count(phases); i++) {
+        Slot *ph = object(p, at(phases, i));
+        const BpNode *files;
+        XPhase kind;
+        const char *name;
+        if (!ph) return -1;
+        if (eq(ph->isa, "PBXSourcesBuildPhase")) kind = XP_SOURCES, name = "sources";
+        else if (eq(ph->isa, "PBXHeadersBuildPhase")) kind = XP_HEADERS, name = "headers";
+        else if (eq(ph->isa, "PBXResourcesBuildPhase")) kind = XP_RESOURCES, name = "resources";
+        else if (IN(ph->isa, kIgnoredPhases)) continue;
+        else return fail(p, "target %s has a %s (%s), which this does not read", t->name, ph->isa, ph->id);
+        files = bp_get(ph->obj, "files");
+        if (str_list(p, files, ph->id, "files")) return -1;
+        for (j = 0; j < count(files); j++) {
+            Slot *bf = object(p, at(files, j));
+            const char *ref;
+            if (!bf) return -1;
+            if (!eq(bf->isa, "PBXBuildFile"))
+                return fail(p, "phase %s lists %s, a %s, not a PBXBuildFile", ph->id, bf->id, bf->isa);
+            if (as_str(bp_get(bf->obj, "fileRef"), &ref) != 1) return fail(p, "build file %s names no file", bf->id);
+            if (phase_file(p, t, &cap, kind, name, bf, ref)) return -1;
+        }
+    }
+    return 0;
+}
+
+static uint8_t *read_all(XProject *p, const char *path, size_t *outn) {
+    FILE *f = fopen(path, "rb");
+    uint8_t *buf = NULL, *more;
+    size_t n = 0, cap = 1 << 16;
+    if (!f) { fail(p, "%s: cannot read: %s", path, strerror(errno)); return NULL; }
+    for (;;) {
+        if (!(more = realloc(buf, cap))) { oom(p); goto bad; }
+        buf = more;
+        n += fread(buf + n, 1, cap - n, f);
+        if (n < cap) break;
+        if (cap >= PBXPROJ_MAX) { fail(p, "%s: larger than %lu bytes", path, (unsigned long)PBXPROJ_MAX); goto bad; }
+        cap *= 2;
+    }
+    if (ferror(f)) { fail(p, "%s: cannot read: %s", path, strerror(errno)); goto bad; }
+    fclose(f);
+    *outn = n;
+    return buf;
+bad:
+    free(buf);
+    fclose(f);
+    return NULL;
+}
+
+/* The directory holding the .xcodeproj, as Foundation's stringByDeletingLastPathComponent gives it. */
+static char *parent_dir(const char *path) {
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/') n--;
+    while (n > 0 && path[n - 1] != '/') n--;
+    while (n > 1 && path[n - 1] == '/') n--;
+    return n ? dup_n(path, n) : dup_n("/", 1);
+}
+
+/* Indexes every object, refusing one that is not a dictionary with a known isa, and a build file with settings
+ * other than a dictionary, or ATTRIBUTES other than a list of strings. */
+static int index_objects(XProject *p, const BpNode *objects) {
+    size_t n = bp_count(objects), i, k;
+    for (p->cap = 16; p->cap < 2 * n + 1; p->cap *= 2) {}
+    if (!(p->slots = calloc(p->cap, sizeof *p->slots))) return oom(p);
+    for (i = 0; i < n; i++) {
+        const char *id, *isa;
+        const BpNode *o = bp_value_at(objects, i);
+        Slot *s;
+        as_str(bp_key_at(objects, i), &id);
+        if (!id) return fail(p, "an object's id holds NUL");
+        if (bp_type(o) != BP_DICT) return fail(p, "object %s is not a dictionary", id);
+        if (as_str(bp_get(o, "isa"), &isa) != 1) return fail(p, "object %s has no isa", id);
+        if (!IN(isa, kKnownIsa)) return fail(p, "object %s is a %s, which drydock does not read", id, isa);
+        for (k = hash(id) & (p->cap - 1); p->slots[k].id; k = (k + 1) & (p->cap - 1)) {}
+        s = &p->slots[k];
+        s->id = id;
+        s->obj = o;
+        s->isa = isa;
+        s->parent = -1;
+        if (eq(isa, "PBXBuildFile")) {
+            const BpNode *settings = bp_get(o, "settings");
+            if (settings && bp_type(settings) != BP_DICT)
+                return fail(p, "build file %s has settings that are not a dictionary", id);
+            if (settings && str_list(p, bp_get(settings, "ATTRIBUTES"), id, "ATTRIBUTES")) return -1;
+        }
+    }
+    return 0;
+}
+
+/* Each group's children: every one defined, and in one group only. */
+static int index_parents(XProject *p, const BpNode *objects) {
+    size_t i, j;
+    for (i = 0; i < bp_count(objects); i++) {
+        const char *id;
+        long gi;
+        const BpNode *kids;
+        as_str(bp_key_at(objects, i), &id);
+        gi = lookup(p, id);
+        if (!is_group(p->slots[gi].isa)) continue;
+        kids = bp_get(p->slots[gi].obj, "children");
+        if (str_list(p, kids, id, "children")) return -1;
+        for (j = 0; j < count(kids); j++) {
+            long c = lookup(p, at(kids, j));
+            if (c < 0) return fail(p, "group %s lists %s, which the project does not define", id, at(kids, j));
+            if (p->slots[c].parent >= 0 && p->slots[c].parent != gi)
+                return fail(p, "%s belongs to two groups, %s and %s", at(kids, j), p->slots[p->slots[c].parent].id, id);
+            p->slots[c].parent = gi;
+        }
+    }
+    return 0;
+}
+
+static int open_project(XProject *p, const char *xcodeproj, const char *const *names, size_t nnames) {
+    char *file, real[PATH_MAX];
+    uint8_t *buf;
+    size_t n, i, j;
+    const BpNode *objects, *targets;
+    const char *root_id, *dirpath, *dir;
+    Slot *proj;
+    int rc;
+    if (!(file = keep(p, path_append(xcodeproj, "project.pbxproj")))) return -1;
+    if (!(buf = read_all(p, file, &n))) return -1;
+    rc = ap_read(buf, n, &p->plist, p->why, p->whysz);
+    free(buf);
+    if (rc) {
+        char inner[512];
+        snprintf(inner, sizeof inner, "%s", p->why);
+        return fail(p, "%s: %s", file, inner);
+    }
+    if (bp_type(p->plist) != BP_DICT) return fail(p, "%s has no readable project", file);
+    objects = bp_get(p->plist, "objects");
+    if (!objects || bp_type(objects) != BP_DICT) return fail(p, "the project has no objects");
+    if (index_objects(p, objects)) return -1;
+    if (as_str(bp_get(p->plist, "rootObject"), &root_id) != 1) return fail(p, "the project has no rootObject");
+    if (!(proj = object(p, root_id))) return -1;
+    if (!eq(proj->isa, "PBXProject")) return fail(p, "the root object is a %s, not a PBXProject", proj->isa);
+    if (str_of(p, proj, "projectDirPath", &dirpath)) return -1;
+    if (!(dir = join(p, "", dirpath, "projectDirPath"))) return -1;
+    if (!(p->root = parent_dir(xcodeproj))) return oom(p);
+    if (*dir) {
+        char *r = path_append(p->root, dir);
+        if (!r) return oom(p);
+        free(p->root);
+        p->root = r;
+    }
+    if (!realpath(p->root, real)) return fail(p, "the project directory %s cannot be resolved", p->root);
+    if (!(p->root_real = dup_n(real, strlen(real)))) return oom(p);
+    if (str_of(p, proj, "mainGroup", &p->main_group)) return -1;
+    targets = bp_get(proj->obj, "targets");
+    if (str_list(p, targets, proj->id, "targets")) return -1;
+    for (i = 0; i < count(targets); i++) {
+        Slot *t = object(p, at(targets, i));
+        const char *pr;
+        if (!t) return -1;
+        if (str_of(p, t, "productReference", &pr)) return -1;
+        if (pr) {
+            Slot *ps = object(p, pr);
+            if (!ps) return -1;
+            ps->product = 1;
+        }
+    }
+    if (index_parents(p, objects)) return -1;
+    if (!(p->targets = calloc(nnames ? nnames : 1, sizeof *p->targets))) return oom(p);
+    for (i = 0; i < nnames; i++) {
+        const Slot *found = NULL;
+        for (j = 0; j < i; j++)
+            if (strcmp(names[i], names[j]) == 0) return fail(p, "target %s is named twice", names[i]);
+        for (j = 0; j < count(targets); j++) {
+            Slot *t = object(p, at(targets, j));
+            const char *tn;
+            if (str_of(p, t, "name", &tn)) return -1;
+            if (eq(tn, names[i])) {
+                if (!eq(t->isa, "PBXNativeTarget"))
+                    return fail(p, "target %s is a %s, not a PBXNativeTarget", names[i], t->isa);
+                found = t;
+            }
+        }
+        if (!found) return fail(p, "the project has no target %s", names[i]);
+        if (!(p->targets[i].name = keep(p, dup_n(names[i], strlen(names[i]))))) return -1;
+        p->ntargets = i + 1;
+        if (walk_target(p, found, &p->targets[i])) return -1;
+    }
+    return 0;
+}
+
+int xp_open(const char *xcodeproj, const char *const *targets, size_t ntargets, XProject **out, char *why,
+            size_t whysz) {
+    XProject *p = calloc(1, sizeof *p);
+    *out = NULL;
+    if (!p) { snprintf(why, whysz, "out of memory"); return 1; }
+    p->why = why;
+    p->whysz = whysz;
+    if (open_project(p, xcodeproj, targets, ntargets) || p->failed) {
+        p->failed = 1;
+        xp_close(p);
+        return 1;
+    }
+    p->why = NULL;
+    *out = p;
+    return 0;
+}
+
+size_t xp_count(const XProject *p) { return p->ntargets; }
+
+const XTarget *xp_target(const XProject *p, size_t i) { return i < p->ntargets ? &p->targets[i] : NULL; }
+
+void xp_close(XProject *p) {
+    size_t i;
+    if (!p) return;
+    for (i = 0; i < p->ntargets; i++) free(p->targets[i].entries);
+    free(p->targets);
+    for (i = 0; i < p->nstrs; i++) free(p->strs[i]);
+    free(p->strs);
+    free(p->slots);
+    free(p->root);
+    free(p->root_real);
+    bp_free(p->plist);
+    free(p);
+}
