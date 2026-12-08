@@ -31,7 +31,14 @@ cat > "$T/bin/drydock-resources" <<'EOF'
 while [ $# -gt 1 ]; do [ "$1" = --report ] && { echo '{"findings": 1}' > "$2"; }; shift; done
 echo "resources $1"; exit 1
 EOF
-printf '#!/bin/sh\necho "xcode $1"\n' > "$T/bin/drydock-xcode"
+cat > "$T/bin/drydock-xcode" <<'EOF'
+#!/bin/sh
+case $* in
+  *refuse-missing-file*) echo "drydock-xcode: refused: $*" >&2; exit 1 ;;
+  "inputs "*) while [ $# -gt 1 ]; do [ "$1" = --output ] && echo "{\"inputs\": 1}" > "$2"; shift; done ;;
+esac
+echo "xcode $*"
+EOF
 objc() {  # BODY: the stub drydock-objc
   printf '#!/bin/sh\n%s\n' "$1" > "$T/bin/drydock-objc"
   chmod +x "$T/bin"/*

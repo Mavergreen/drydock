@@ -199,6 +199,32 @@ produce() {
   cp "$work/resources-check-collections.json" "$out/resources-check-collections.json"
   tool xcode-plist-dump 0 drydock-xcode plist-dump "$HERE/xcode/fixtures/shipyard-xcode-inputs/project.xcodeproj/project.pbxproj"
 
+  # drydock-xcode over fixtures laid out as their skeletons beside $work; inputs takes an absolute project, so the refusal's
+  # message has the scratch directory made WORK. Exit codes pinned: 0 where mulle and shipyard's tools read
+  # the project, 1 where inputs refuses it (its message is the output).
+  . "$HERE/xcode/lib/skeleton.sh"
+  xcode_fixture() {  # FIXTURE: lays it out in $work/xc-FIXTURE; sets xt to its -t arguments and xi to its --target ones
+    lay_skeleton "$HERE/xcode/fixtures/$1" "$work/xc-$1" || fail "$1: cannot lay out its skeleton"
+    xt= xi=
+    while IFS= read -r _t || [ -n "$_t" ]; do xt="$xt -t $_t" xi="$xi --target $_t"; done <"$HERE/xcode/fixtures/$1/targets.txt"
+  }
+  for f in names iterm2-3.2.9; do
+    xcode_fixture "$f"
+    # shellcheck disable=SC2086
+    tool "xcode-export-$f" 0 drydock-xcode export -r $xt sexport "xc-$f/project.xcodeproj"
+    # shellcheck disable=SC2086
+    tool "xcode-inputs-$f" 0 drydock-xcode inputs --project "$work/xc-$f/project.xcodeproj" $xi --output "xcode-inputs-$f.json"
+    cp "$work/xcode-inputs-$f.json" "$out/xcode-inputs-$f.json"
+    [ -s "$out/xcode-inputs-$f.json" ] || fail "xcode-inputs-$f: wrote no inputs"
+    [ -s "$out/xcode-export-$f.txt" ] || fail "xcode-export-$f: printed nothing"
+  done
+  xcode_fixture refuse-missing-file
+  # shellcheck disable=SC2086
+  tool xcode-inputs-refuse-missing-file 1 drydock-xcode inputs --project "$work/xc-refuse-missing-file/project.xcodeproj" $xi --output xcode-refused.json
+  [ ! -e "$work/xcode-refused.json" ] || fail "xcode-inputs-refuse-missing-file: a refusal wrote a file"
+  sed "s|$work|WORK|g" "$work/xcode-inputs-refuse-missing-file.err" > "$out/xcode-inputs-refuse-missing-file.err.txt"
+  [ -s "$out/xcode-inputs-refuse-missing-file.err.txt" ] || fail "xcode-inputs-refuse-missing-file: refused without saying why"
+
   echo "equivalence: $cases outputs of $bin/drydock-macho-rewrite ($(cat "$out/drydock.sha256")) in $out"
 }
 
@@ -223,7 +249,7 @@ compare() {
       bad=$((bad + 1))
     fi
   done
-  [ "$n" -ge 31 ] || fail "only $n outputs compared"
+  [ "$n" -ge 39 ] || fail "only $n outputs compared"
   [ "$bad" -eq 0 ] || fail "$bad of $n outputs differ between $a and $b"
   echo "equivalence: all $n outputs byte-identical ($a, $b)"
 }

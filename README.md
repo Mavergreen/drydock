@@ -93,3 +93,19 @@ drydock-objc analyze --artifact MyApp.app/Contents/MacOS/MyApp --root MyApp.app 
 | `guarded` or `provided` | 10.9 lacks it, but the app checks first or ships it | None |
 | `unresolved` | Drydock can't tell | Check by hand |
 | `unsupported` | Fails on 10.9 | Fix this |
+
+### List what an Xcode project builds
+
+Name the targets, and Drydock reads each one's Sources, Headers and Resources build phases from the project file:
+
+```sh
+drydock-xcode inputs --project MyApp.xcodeproj --target MyApp --output inputs.json
+```
+
+To write them as CMake `set()` lists instead, run it from the project's directory:
+
+```sh
+drydock-xcode export -t MyApp sexport MyApp.xcodeproj
+```
+
+Both refuse a project they can't read exactly, and say what they stopped at.
