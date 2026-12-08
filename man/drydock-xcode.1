@@ -1,0 +1,65 @@
+.TH DRYDOCK-XCODE 1 "2026-12-08" "Drydock" "User Commands"
+.SH NAME
+drydock\-xcode \- read Xcode projects without Xcode
+.SH SYNOPSIS
+.B drydock\-xcode plist\-dump
+.I FILE
+.SH DESCRIPTION
+\fBdrydock\-xcode\fR reads the \fBproject.pbxproj\fR of an Xcode project on any host, without Foundation.
+It runs on macOS and Linux.
+.PP
+\fBdrydock\-xcode plist\-dump FILE\fR prints the OpenStep ASCII property list \fBFILE\fR one line per leaf value:
+.IP
+.nf
+PATH<TAB>TYPE<TAB>VALUE
+\fR
+.fi
+.PP
+\fBPATH\fR is the dictionary keys and array indices from the top, joined with \fB/\fR.
+\fBTYPE\fR is \fBstring\fR, \fBdata\fR, \fBempty\-array\fR or \fBempty\-dict\fR.
+\fBVALUE\fR is the string, the data in lowercase hexadecimal, or nothing for the two empty types.
+In a key or a string, \fB%\fR, \fB/\fR, tab and newline are written \fB%25\fR, \fB%2F\fR, \fB%09\fR and \fB%0A\fR.
+Keys are sorted by their UTF\-8 bytes, and arrays keep their order.
+Two plists that Foundation reads alike print alike.
+.PP
+Some lines from a project:
+.IP
+.nf
+archiveVersion	string	1
+classes	empty\-dict
+objects/A1B2C3D40001000000000002/isa	string	PBXFileReference
+objects/A1B2C3D40001000000000002/path	string	main.m
+\fR
+.fi
+.SS The format read
+.IP \[bu] 2
+dictionaries \fB{ KEY = VALUE; }\fR, each key once, and arrays \fB( A, B )\fR, which may end with a comma;
+.IP \[bu] 2
+quoted strings with the escapes \fB\e\e \e" \en \et \er \ea \eb \ef \ev\fR, \fB\eUXXXX\fR (exactly four hexadecimal digits; a surrogate pair is one character) and octal \fB\eo\fR to \fB\eooo\fR up to \fB\e177\fR;
+.IP \[bu] 2
+unquoted strings of letters, digits and \fB_$+/:.\-\fR;
+.IP \[bu] 2
+data in hexadecimal, \fB<0aff 1234>\fR;
+.IP \[bu] 2
+\fB//\fR and \fB/* */\fR comments, the \fB// !$*UTF8*$!\fR line among them.
+.PP
+The file must be UTF\-8, and is nested at most 512 deep.
+Anything else is refused, never guessed at:
+.IP
+.nf
+malformed\-ascii\-plist: WHAT at line L column C
+\fR
+.fi
+.PP
+where the column counts bytes from 1.
+An XML or binary plist is refused as \fBnot an ASCII plist: XML\fR or \fBnot an ASCII plist: binary\fR, even where Foundation would read it.
+.SH EXIT STATUS
+.IP \[bu] 2
+0: the plist was printed.
+.IP \[bu] 2
+1: a file that cannot be read or is refused, or a dump that cannot be written; the reason is on stderr.
+.IP \[bu] 2
+2: a usage error.
+.SH SEE ALSO
+.BR drydock\-resources (1),
+.BR plutil (1)

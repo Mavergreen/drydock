@@ -365,6 +365,18 @@ if(APPLE)
   mavericks_assert_binary_compatible(drydock-resources)
 endif()
 
+# drydock-xcode: Xcode projects. Its plist reader lives in src/resources, which drydock-resources will reuse.
+add_executable(drydock-xcode cli/drydock-xcode.c src/xcode/plist_dump.c src/resources/asciiplist.c src/resources/bplist.c)
+target_include_directories(drydock-xcode PRIVATE src/resources src/xcode)
+set_target_properties(drydock-xcode PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(drydock-xcode PRIVATE -O2 -Wall -Wextra -Werror)
+if(NOT APPLE)
+  target_compile_definitions(drydock-xcode PRIVATE _XOPEN_SOURCE=700)
+endif()
+if(APPLE)
+  mavericks_assert_binary_compatible(drydock-xcode)
+endif()
+
 # Stage the wrappers and the two files they source NEXT TO drydock-macho-rewrite in the build
 # tree, under their installed names, so ctest exercises exactly the layout
 # that ships -- a wrapper looks for drydock-macho-rewrite, drydock-macho-rewrite-compat.sh and
@@ -398,7 +410,7 @@ add_custom_command(TARGET compat_wrappers POST_BUILD
 
 # Stage the manual pages in the build tree alongside the built commands'
 # documentation, matching the installed share/man/man1 location.
-set(DRYDOCK_MANPAGES drydock-macho-rewrite.1 drydock-objc.1 drydock-resources.1)
+set(DRYDOCK_MANPAGES drydock-macho-rewrite.1 drydock-objc.1 drydock-resources.1 drydock-xcode.1)
 set(DRYDOCK_MANPAGE_DIR "$<TARGET_FILE_DIR:drydock-macho-rewrite>/man1")
 set(DRYDOCK_MANPAGE_SOURCES)
 foreach(page IN LISTS DRYDOCK_MANPAGES)
@@ -428,12 +440,14 @@ foreach(tool IN LISTS MACHO_WRAPPERS)
 endforeach()
 install(PROGRAMS "compat/drydock-macho-rewrite-compat.sh" DESTINATION bin)
 install(PROGRAMS "compat/translate.sh" DESTINATION bin RENAME drydock-macho-rewrite-translate.sh)
-install(FILES "man/drydock-macho-rewrite.1" "man/drydock-objc.1" "man/drydock-resources.1" DESTINATION share/man/man1)
+install(FILES "man/drydock-macho-rewrite.1" "man/drydock-objc.1" "man/drydock-resources.1" "man/drydock-xcode.1"
+  DESTINATION share/man/man1)
 
 # spec: drydock-objc finds its reference set at realpath(binary)/../../share/drydock/objc/reference, and
 #       drydock-resources finds that and its own at realpath(binary)/../../share/drydock/resources/reference.
 install(TARGETS drydock-objc RUNTIME DESTINATION bin)
 install(TARGETS drydock-resources RUNTIME DESTINATION bin)
+install(TARGETS drydock-xcode RUNTIME DESTINATION bin)
 install(DIRECTORY "reference/objc/" DESTINATION share/drydock/objc/reference)
 install(DIRECTORY "reference/resources/" DESTINATION share/drydock/resources/reference)
 # spec: drydock-macho-rewrite loads finds its floor table at realpath(binary)/../../share/drydock/loads/reference/floor.tsv.
@@ -477,11 +491,13 @@ if(DRYDOCK_TOOL_DIR STREQUAL "")
   set(DRYDOCK_DMR "$<TARGET_FILE:drydock-macho-rewrite>")
   set(DRYDOCK_OBJC_EXE "$<TARGET_FILE:drydock-objc>")
   set(DRYDOCK_RESOURCES_EXE "$<TARGET_FILE:drydock-resources>")
+  set(DRYDOCK_XCODE_EXE "$<TARGET_FILE:drydock-xcode>")
 else()
   set(DRYDOCK_BIN "${CMAKE_BINARY_DIR}/tool-dir")
   set(DRYDOCK_DMR "${DRYDOCK_BIN}/drydock-macho-rewrite")
   set(DRYDOCK_OBJC_EXE "${DRYDOCK_BIN}/drydock-objc")
   set(DRYDOCK_RESOURCES_EXE "${DRYDOCK_BIN}/drydock-resources")
+  set(DRYDOCK_XCODE_EXE "${DRYDOCK_BIN}/drydock-xcode")
   set(helpers "")
   foreach(h IN LISTS DRYDOCK_TOOL_HELPERS)
     list(APPEND helpers "$<TARGET_FILE:${h}>")
@@ -664,7 +680,7 @@ if(NOT APPLE)
   # platform: non-Apple only -- the built ELF executables against the Linux archive's glibc floor. Not registered
   # on macOS, so the 10.9 guest's did-not-run allowlist never meets it; on an old-glibc host it SKIPs (77).
   drydock_add_test(NAME linux_glibc_floor_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/linux_glibc_floor_test.sh
-    "${DRYDOCK_DMR}" "${DRYDOCK_OBJC_EXE}" "${DRYDOCK_RESOURCES_EXE}")
+    "${DRYDOCK_DMR}" "${DRYDOCK_OBJC_EXE}" "${DRYDOCK_RESOURCES_EXE}" "${DRYDOCK_XCODE_EXE}")
 endif()
 
 # The hardware gate every test is launched through.
@@ -965,6 +981,17 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS)
   drydock_add_test(NAME resources_keyed_asan COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/resources/keyed-test.sh)
   set_tests_properties(resources_keyed_asan PROPERTIES ENVIRONMENT
     "DRYDOCK_RESOURCES=${DRYDOCK_RESOURCES_EXE};DRYDOCK_RESOURCES_KEYED_DRIVER=$<TARGET_FILE:resources-keyed-asan-driver>;DRYDOCK_RESOURCES_BPLIST_DRIVER=$<TARGET_FILE:resources-bplist-driver>")
+  add_executable(drydock-xcode-asan cli/drydock-xcode.c src/xcode/plist_dump.c src/resources/asciiplist.c src/resources/bplist.c)
+  target_include_directories(drydock-xcode-asan PRIVATE src/resources src/xcode)
+  set_target_properties(drydock-xcode-asan PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+  target_compile_options(drydock-xcode-asan PRIVATE -O1 -g -fsanitize=address -fno-omit-frame-pointer -Wall -Wextra)
+  target_link_options(drydock-xcode-asan PRIVATE -fsanitize=address)
+  if(NOT APPLE)
+    target_compile_definitions(drydock-xcode-asan PRIVATE _XOPEN_SOURCE=700)
+  endif()
+  drydock_add_test(NAME xcode_plist_asan COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+    sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/plist_test.sh")
+  set_tests_properties(xcode_plist_asan PROPERTIES TIMEOUT 300 ENVIRONMENT "DRYDOCK_XCODE=$<TARGET_FILE:drydock-xcode-asan>")
 endif()
 
 # Hermetic tests for src/linkedit.c's ml_bump_all: a synthetic
@@ -1285,6 +1312,18 @@ drydock_add_test(NAME slow_label_hint_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DI
 drydock_add_test(NAME reference_inputs_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_inputs_test.sh")
 # platform: host-agnostic -- reads the committed Xcode project fixtures and lays their skeletons out in a temp dir.
 drydock_add_test(NAME xcode_goldens_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode_goldens_test.sh")
+# platform: host-agnostic -- drydock-xcode plist-dump on the committed Xcode fixtures and hand-written plists.
+drydock_add_test(NAME xcode_plist COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+  sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/plist_test.sh")
+set_tests_properties(xcode_plist PROPERTIES TIMEOUT 60 ENVIRONMENT "DRYDOCK_XCODE=${DRYDOCK_XCODE_EXE}")
+if(APPLE)
+  # platform: Apple only -- guard malloc, where ASan is absent (10.9), under truncated and malformed plists.
+  drydock_add_test(NAME xcode_plist_gmalloc COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+    sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/plist_test.sh")
+  set_property(TEST xcode_plist_gmalloc APPEND PROPERTY LABELS macos-only)
+  set_tests_properties(xcode_plist_gmalloc PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 ENVIRONMENT
+    "DRYDOCK_XCODE=${DRYDOCK_XCODE_EXE};DRYDOCK_XCODE_GMALLOC=1")
+endif()
 # platform: host-agnostic -- stub commands under tests/lib/leaves-no-tmp.sh.
 drydock_add_test(NAME leaves_no_tmp_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/leaves_no_tmp_test.sh")
 drydock_add_test(NAME installed_bin_test

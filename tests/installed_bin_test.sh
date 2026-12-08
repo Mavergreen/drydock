@@ -15,7 +15,7 @@ ok() { echo "PASS $1"; }
 bad() { echo "FAIL $1"; fail=$((fail + 1)); }
 
 mkdir "$T/bin" "$T/cwd"
-names="drydock-macho-rewrite drydock-objc drydock-resources drydock-macho-rewrite-compat.sh drydock-macho-rewrite-translate.sh"
+names="drydock-macho-rewrite drydock-objc drydock-resources drydock-xcode drydock-macho-rewrite-compat.sh drydock-macho-rewrite-translate.sh"
 for w in "$ROOT"/compat/*.sh; do
   case ${w##*/} in translate.sh|drydock-macho-rewrite-compat.sh|bake-mavericks-shim.sh) ;; *) n=${w##*/}; names="$names ${n%.sh}" ;; esac
 done

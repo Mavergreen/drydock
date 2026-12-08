@@ -25,7 +25,7 @@ if "$MANDOC" -T lint -W warning "$T/bad.1" >"$T/bad.out" 2>&1 || [ ! -s "$T/bad.
 fi
 
 n=0 bad=0
-for page in drydock-macho-rewrite drydock-objc drydock-resources; do
+for page in drydock-macho-rewrite drydock-objc drydock-resources drydock-xcode; do
   f=$dir/$page.1
   [ -f "$f" ] || { echo "FAIL: no $f"; bad=$((bad+1)); continue; }
   if out=$("$MANDOC" -T lint -W warning "$f" 2>&1) && [ -z "$out" ]; then

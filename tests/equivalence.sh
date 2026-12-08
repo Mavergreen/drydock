@@ -1,8 +1,8 @@
 #!/bin/sh
 # platform: host-agnostic -- builds its Mach-O inputs with clang22 and its llvm-ar and llvm-libtool-darwin; produce runs BINDIR's tools, so only where they execute
 #   usage: equivalence.sh inputs DIR                 build the Mach-O inputs into DIR (needs clang22)
-#          equivalence.sh produce BINDIR INPUTS OUT  run BINDIR's drydock-macho-rewrite, wrappers, drydock-objc and
-#                                                    drydock-resources over INPUTS, into OUT
+#          equivalence.sh produce BINDIR INPUTS OUT  run BINDIR's drydock-macho-rewrite, wrappers, drydock-objc,
+#                                                    drydock-resources and drydock-xcode over INPUTS, into OUT
 #          equivalence.sh compare A B                every output in A is byte-identical to its namesake in B
 set -eu
 usage='usage: equivalence.sh inputs DIR | produce BINDIR INPUTS OUT | compare A B'
@@ -197,6 +197,7 @@ produce() {
   tool resources-check-collections 1 drydock-resources check --references "$REF/objc" --resource-references "$REF/resources" \
     --report resources-check-collections.json collections.nib
   cp "$work/resources-check-collections.json" "$out/resources-check-collections.json"
+  tool xcode-plist-dump 0 drydock-xcode plist-dump "$HERE/xcode/fixtures/shipyard-xcode-inputs/project.xcodeproj/project.pbxproj"
 
   echo "equivalence: $cases outputs of $bin/drydock-macho-rewrite ($(cat "$out/drydock.sha256")) in $out"
 }

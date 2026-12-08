@@ -31,6 +31,7 @@ cat > "$T/bin/drydock-resources" <<'EOF'
 while [ $# -gt 1 ]; do [ "$1" = --report ] && { echo '{"findings": 1}' > "$2"; }; shift; done
 echo "resources $1"; exit 1
 EOF
+printf '#!/bin/sh\necho "xcode $1"\n' > "$T/bin/drydock-xcode"
 objc() {  # BODY: the stub drydock-objc
   printf '#!/bin/sh\n%s\n' "$1" > "$T/bin/drydock-objc"
   chmod +x "$T/bin"/*

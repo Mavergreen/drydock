@@ -18,7 +18,7 @@ passed=
 trap 'rc=$?; rm -rf "$t"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 
 "$CMAKE" --install "$B" --prefix "$t/tree" >/dev/null
-for page in drydock-macho-rewrite drydock-objc drydock-resources; do
+for page in drydock-macho-rewrite drydock-objc drydock-resources drydock-xcode; do
   [ -f "$t/tree/share/man/man1/$page.1" ] \
     || { echo "FAIL: the install has no share/man/man1/$page.1"; exit 1; }
 done
@@ -26,6 +26,8 @@ done
   || { echo "FAIL: the install has no executable bin/drydock-objc"; exit 1; }
 [ -x "$t/tree/bin/drydock-resources" ] \
   || { echo "FAIL: the install has no executable bin/drydock-resources"; exit 1; }
+[ -x "$t/tree/bin/drydock-xcode" ] \
+  || { echo "FAIL: the install has no executable bin/drydock-xcode"; exit 1; }
 [ -f "$t/tree/share/drydock/objc/reference/manifest.json" ] \
   || { echo "FAIL: the install has no share/drydock/objc/reference/manifest.json"; exit 1; }
 # spec: drydock-objc finds its references at realpath(binary)/../../share/drydock/objc/reference.
