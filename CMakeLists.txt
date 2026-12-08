@@ -1277,6 +1277,8 @@ drydock_add_test(NAME equivalence_compare_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/equivalence_compare_test.sh")
 # platform: host-agnostic -- hand-made test lists; the equivalence job compares macOS's and Linux's real ones.
 drydock_add_test(NAME macos_only_list_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/macos_only_list_test.sh")
+# platform: host-agnostic -- stub tools; a crash in produce is named as a signal, a findings exit kept as an output.
+drydock_add_test(NAME equivalence_produce_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/equivalence_produce_test.sh")
 drydock_add_test(NAME installed_bin_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/installed_bin_test.sh" "${DRYDOCK_BIN}")
 

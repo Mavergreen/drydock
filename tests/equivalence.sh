@@ -1,7 +1,8 @@
 #!/bin/sh
 # platform: host-agnostic -- builds its Mach-O inputs with clang22 and its llvm-ar and llvm-libtool-darwin; produce runs BINDIR's tools, so only where they execute
 #   usage: equivalence.sh inputs DIR                 build the Mach-O inputs into DIR (needs clang22)
-#          equivalence.sh produce BINDIR INPUTS OUT  run BINDIR's drydock-macho-rewrite and wrappers over INPUTS, into OUT
+#          equivalence.sh produce BINDIR INPUTS OUT  run BINDIR's drydock-macho-rewrite, wrappers, drydock-objc and
+#                                                    drydock-resources over INPUTS, into OUT
 #          equivalence.sh compare A B                every output in A is byte-identical to its namesake in B
 set -eu
 usage='usage: equivalence.sh inputs DIR | produce BINDIR INPUTS OUT | compare A B'
@@ -75,6 +76,13 @@ build_inputs() {
   (cd "$dir" && "$AR" rcs libimpl-ar.a impl.o user.o) || fail "ar failed"
   (cd "$dir" && "$LIBTOOL" -static -o libimpl-libtool.a impl.o user.o) || fail "libtool failed"
   rm -f "$dir/impl.c" "$dir/user.c" "$dir/chained.c"
+  # drydock-objc's input, built as objc_classification builds it, against the pinned 10.9 SDK.
+  sdk=$(sh "${SHIPYARD_SCRIPTS:?names the scripts holding fetch_sdk.sh}/fetch_sdk.sh" --arch x86_64) || fail "no 10.9 SDK"
+  mkdir -p "$dir/objc/root/bin"
+  env -i PATH=/usr/bin:/bin "$CC" -arch x86_64 -isysroot "$sdk" -mmacosx-version-min=10.9 -O1 \
+    "$ROOT/tests/objc/fixtures/classify.c" -o "$dir/objc/root/bin/classify" \
+    -Wl,-needed_framework,AppKit -lobjc -Wl,-U,_objc_alloc -Wl,-U,_fixture_use || fail "cannot link the objc fixture"
+  cp "$ROOT/tests/resources/fixtures/nib/collections.nib" "$dir/collections.nib"
 }
 
 recaulk_script() {
@@ -106,6 +114,21 @@ read_verb() {
   cases=$((cases + 1))
 }
 
+# tool NAME RC TOOL ARG...: TOOL's stdout, run in $work, as output NAME.txt; it must exit RC (1 where it reports
+# findings), so a failure alike on every slice still fails, and a signal is named: an arm64-only crash reads as one.
+tool() {
+  name=$1 want=$2 t=$3; shift 3
+  rc=0
+  (cd "$work" && "$bin/$t" "$@" >"$name.txt" 2>"$name.err") || rc=$?
+  if [ "$rc" -gt 128 ]; then
+    cat "$work/$name.err" >&2
+    fail "$name: $t died of signal $((rc - 128)) ($(kill -l $((rc - 128)) 2>/dev/null || echo unknown))"
+  fi
+  [ "$rc" -eq "$want" ] || { cat "$work/$name.err" >&2; fail "$name: $t exited $rc, not $want"; }
+  cp "$work/$name.txt" "$out/$name.txt"
+  cases=$((cases + 1))
+}
+
 pipeline() {
   name=$1; shift
   cp "$work/fixture.macho" "$work/$name.in"
@@ -122,7 +145,8 @@ produce() {
   [ -x "$bin/drydock-macho-rewrite" ] || fail "no $bin/drydock-macho-rewrite"
   [ -d "$in" ] || fail "no inputs at $in"
   [ ! -e "$out" ] || fail "$out already exists"
-  for input in fixture.macho libimpl.dylib impl.o impl-fat.o user.o chained-x86_64.dylib chained-arm64.dylib libimpl-ar.a libimpl-libtool.a; do
+  for input in fixture.macho libimpl.dylib impl.o impl-fat.o user.o chained-x86_64.dylib chained-arm64.dylib libimpl-ar.a libimpl-libtool.a \
+               collections.nib objc/root/bin/classify; do
     [ -f "$in/$input" ] || fail "no $input in $in"
   done
   bin=$(cd "$bin" && pwd)
@@ -130,7 +154,7 @@ produce() {
   out=$(cd "$out" && pwd)
   work=$(mktemp -d "${TMPDIR:-/tmp}/equivalence.XXXXXX")
   trap 'rc=$?; rm -rf "$work"; exit $rc' EXIT
-  cp "$in"/* "$work/"
+  cp -R "$in"/* "$work/"
   printf '%s %s\n' "$(sha "$bin/drydock-macho-rewrite")" "$(uname -m)" > "$out/drydock.sha256"
   cases=0
 
@@ -164,6 +188,16 @@ produce() {
   edit recaulk-libimpl-ar.a libimpl-ar.a "$rs"
   edit recaulk-libimpl-libtool.a libimpl-libtool.a "$rs"
 
+  REF=$(cd "$HERE/.." && pwd)/reference
+  tool objc-analyze 1 drydock-objc analyze --artifact objc/root/bin/classify --root objc/root --references "$REF/objc" \
+    --report objc-analyze.json --mode strict
+  cp "$work/objc-analyze.json" "$out/objc-analyze.json"
+  tool objc-tree-digest 0 drydock-objc evidence --tree-digest-only --source-root "$HERE/objc/fixtures"
+  tool resources-dump-collections 0 drydock-resources dump collections.nib
+  tool resources-check-collections 1 drydock-resources check --references "$REF/objc" --resource-references "$REF/resources" \
+    --report resources-check-collections.json collections.nib
+  cp "$work/resources-check-collections.json" "$out/resources-check-collections.json"
+
   echo "equivalence: $cases outputs of $bin/drydock-macho-rewrite ($(cat "$out/drydock.sha256")) in $out"
 }
 
@@ -188,7 +222,7 @@ compare() {
       bad=$((bad + 1))
     fi
   done
-  [ "$n" -ge 25 ] || fail "only $n outputs compared"
+  [ "$n" -ge 31 ] || fail "only $n outputs compared"
   [ "$bad" -eq 0 ] || fail "$bad of $n outputs differ between $a and $b"
   echo "equivalence: all $n outputs byte-identical ($a, $b)"
 }

@@ -8,8 +8,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/eqcmp.XXXXXX") || exit 1
 passed=
 trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0
-mk() {  # DIR IDENTITY: an output directory of 25 outputs, the fewest compare accepts, made by IDENTITY
-  mkdir -p "$T/$1" && for f in $(seq 1 25); do echo "$f" > "$T/$1/o$f"; done && echo "$2" > "$T/$1/drydock.sha256"
+mk() {  # DIR IDENTITY: an output directory of 31 outputs, the fewest compare accepts, made by IDENTITY
+  mkdir -p "$T/$1" && for f in $(seq 1 31); do echo "$f" > "$T/$1/o$f"; done && echo "$2" > "$T/$1/drydock.sha256"
 }
 mk x86 "abc x86_64"; mk arm "abc arm64"; mk again "abc x86_64"
 sh "$HERE/equivalence.sh" compare "$T/x86" "$T/arm" > "$T/ok.out" 2>&1 \
