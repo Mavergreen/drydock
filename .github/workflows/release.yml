@@ -140,6 +140,19 @@ jobs:
       - name: Build + compat guard
         run: shipyard-cmake --build --preset x86_64
 
+      # modern-smoke runs only these; the equivalence job checks the list against Linux's.
+      - name: Which tests only a Mac runs, as macOS registers them
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/macos-only"
+          sh tests/macos-only-list.sh list "$X86_64_BUILD_DIR" > "$RUNNER_TEMP/macos-only/macos.list"
+          grep '^macos-only ' "$RUNNER_TEMP/macos-only/macos.list"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: drydock-macos-only-macos
+          path: ${{ runner.temp }}/macos-only/macos.list
+
       # The arm64 slice: a second configure, because a deployment floor is per-configure and
       # arm64 has no 10.9. shipyard's toolchain pins the 11.3 SDK and an 11.0 floor, and the
       # compat guard holds each binary to that.
@@ -331,6 +344,17 @@ jobs:
           cat "$RUNNER_TEMP/skips.txt"
           got="$(wc -l < "$RUNNER_TEMP/skips.txt" | tr -d ' ')"
           [ -n "$want" ] && [ "$got" -eq "$want" ] || { echo "::error::$got of ${want:-?} macOS-only tests said why they skip"; exit 1; }
+
+      - name: Which tests Linux runs, and which it leaves to a Mac
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/macos-only"
+          CTEST="$(command -v ctest)" sh tests/macos-only-list.sh list "$LINUX_BUILD_DIR" > "$RUNNER_TEMP/macos-only/linux.list"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: drydock-macos-only-linux
+          path: ${{ runner.temp }}/macos-only/linux.list
 
       - name: Package the Linux archive
         run: |
@@ -862,6 +886,19 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: drydock-macos-only-macos
+          path: ${{ runner.temp }}/macos-only
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: drydock-macos-only-linux
+          path: ${{ runner.temp }}/macos-only
+
+      - name: Every test macOS registers runs on Linux or is macos-only, which modern-smoke runs
+        run: sh tests/macos-only-list.sh compare "$RUNNER_TEMP/macos-only/macos.list" "$RUNNER_TEMP/macos-only/linux.list"
 
       - uses: actions/download-artifact@v8
         with:

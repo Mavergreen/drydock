@@ -386,6 +386,18 @@ has "equivalence downloads modern-smoke's macos-arm64 outputs into macos-arm64" 
   'name: drydock-equivalence-arm64
           path: ${{ runner.temp }}/equivalence/macos-arm64'
 
+for jl in "build macos" "linux linux"; do
+  set -- $jl
+  has "$1 lists its tests, each macos-only or run" "$(step "$1" 'macos-only-list.sh list')" "macos-only-list.sh list"
+  has "$1 uploads its list as drydock-macos-only-$2" "$(job "$1")" "name: drydock-macos-only-$2"
+  has "equivalence reads drydock-macos-only-$2" "$(job equivalence)" "name: drydock-macos-only-$2"
+done
+has "equivalence compares macOS's list with Linux's" "$(step equivalence 'macos-only-list.sh compare')" \
+  'macos-only-list.sh compare "$RUNNER_TEMP/macos-only/macos.list" "$RUNNER_TEMP/macos-only/linux.list"'
+lacks "the label compare runs on every push, not only when modern-smoke ran" \
+  "$(step equivalence 'macos-only-list.sh compare')" "needs.modern-smoke"
+lacks "assemble ships no test list" "$(job assemble)" "drydock-macos-only"
+
 PB=${PINS_BOT:-$HERE/../.github/workflows/pins-bot.yml}
 pb=$(cat "$PB")
 has "pins-bot's pins job runs the Jansson fill against origin/main" "$pb" 'sh scripts/pin-jansson.sh fill origin/main'

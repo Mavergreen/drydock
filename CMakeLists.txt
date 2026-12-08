@@ -1275,6 +1275,8 @@ drydock_add_test(NAME macfuse_golden_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/macfuse_golden_test.sh" "${DRYDOCK_BIN}")
 drydock_add_test(NAME equivalence_compare_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/equivalence_compare_test.sh")
+# platform: host-agnostic -- hand-made test lists; the equivalence job compares macOS's and Linux's real ones.
+drydock_add_test(NAME macos_only_list_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/macos_only_list_test.sh")
 drydock_add_test(NAME installed_bin_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/installed_bin_test.sh" "${DRYDOCK_BIN}")
 
