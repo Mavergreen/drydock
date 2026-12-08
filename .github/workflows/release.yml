@@ -715,7 +715,8 @@ jobs:
             -DDRYDOCK_TOOL_DIR=/usr/local/mavergreen/drydock/bin
           shipyard-cmake --build --preset arm64
 
-      - name: Run the repo's tests (arm64) on the installed tools
+      # Linux and the 10.9 guest run every other test; the equivalence job checks this label leaves none out.
+      - name: Run the tests only a Mac runs (arm64) on the installed tools
         run: |
           set -eu
           ARM64="${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/$(basename "$PWD")-arm64"
@@ -765,19 +766,16 @@ jobs:
           #   any x86_64 row: no Rosetta by policy; on-target runs them all
           #   grown_binary_runs_test's system: /usr/bin/printf is fat with chained fixups here; 10.9's qualifies
           #   wrapper_test's rename_segment LC_LAZY_LOAD_DYLIB: ld64.lld writes none, so no host runs it
-          #   loads_floor_test's capture half: it captures 10.9.5's own images; on-target runs it
           row_allowed() {
             case "$1" in
               *": SKIP "*": cannot execute x86_64 on this host (Apple Silicon, no Rosetta by policy)") ;;
               "grown_binary_runs_test: SKIP system: /usr/bin/printf: does not qualify here: "*) ;;
               "wrapper_test: SKIP rename_segment: LC_LAZY_LOAD_DYLIB classification: "*) ;;
-              "exec_arch_test: SKIP this-host: not 10.9") ;;
-              "loads_floor_test: SKIP loads_floor_test capture half: needs 10.9.5 13F1911 x86_64") ;;
               *) return 1 ;;
             esac
           }
           log="$RUNNER_TEMP/ctest.log" status=0
-          DRYDOCK_REQUIRE_EXEC=arm64 sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" arm64 > "$log" 2>&1 || status=$?
+          DRYDOCK_REQUIRE_EXEC=arm64 shipyard-ctest --preset arm64 -L macos-only --output-on-failure > "$log" 2>&1 || status=$?
           cat "$log"
           [ "$status" -eq 0 ] || { echo "::error::the arm64 suite failed (ctest exited $status)"; exit 1; }
           export LC_ALL=C

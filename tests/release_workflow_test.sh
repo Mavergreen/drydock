@@ -231,7 +231,10 @@ for j in publish required equivalence; do
   needs "$j" | grep -qx modern-smoke && ok "$j needs modern-smoke" || bad "$j does not need modern-smoke"
 done
 has "modern-smoke parses ctest's logs as bytes, which hold non-UTF-8 output" \
-  "$(step modern-smoke 'run-repo-tests.sh" arm64')" "export LC_ALL=C"
+  "$(step modern-smoke 'shipyard-ctest --preset arm64 -L macos-only')" "export LC_ALL=C"
+lacks "modern-smoke runs no whole suite: the tests Linux runs are not run again on arm64" "$(job modern-smoke)" "run-repo-tests.sh"
+has "modern-smoke's row parse keeps its positive control, a macos-only test's row" \
+  "$(step modern-smoke 'shipyard-ctest --preset arm64 -L macos-only')" "symbol_rename_test: SKIP forwarding"
 has "modern-smoke runs only on a publishing run, the family's publish-only smoke" "$m" "
     if: needs.build.outputs.publish == 'yes'"
 for j in equivalence assemble; do
@@ -305,9 +308,9 @@ has "modern-smoke builds the suite's helpers with shipyard's clang22, as the gue
   '-DMAVERICKS_REQUIRE_APPLECLANG=OFF -DCMAKE_C_COMPILER="$CLANG22/bin/clang"'
 has "modern-smoke hands the suite the installed tools" "$cfg" '-DDRYDOCK_TOOL_DIR=/usr/local/mavergreen/drydock/bin'
 lacks "modern-smoke builds no updater" "$cfg" "DRYDOCK_BUILD_UPDATER"
-su=$(step modern-smoke 'run-repo-tests.sh" arm64')
-has "modern-smoke runs the arm64 suite, arm64 skips fatal" "$su" \
-  'DRYDOCK_REQUIRE_EXEC=arm64 sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" arm64 > "$log" 2>&1 || status=$?'
+su=$(step modern-smoke 'shipyard-ctest --preset arm64 -L macos-only')
+has "modern-smoke runs only the tests no other job runs, on the installed arm64 slice, arm64 skips fatal" "$su" \
+  'DRYDOCK_REQUIRE_EXEC=arm64 shipyard-ctest --preset arm64 -L macos-only --output-on-failure > "$log" 2>&1 || status=$?'
 has "a test that did not run on the runner fails the job unless allowed" "$su" "/did not run:/"
 has "the did-not-run parse has a positive control: raise_runs_test, which runs only on 10.9" "$su" \
   'grep -qx raise_runs_test "$RUNNER_TEMP/skipped"'
@@ -348,10 +351,9 @@ has "a row that says SKIP or N/A in a test that ran fails the job unless allowed
   'row_allowed "$r" || { echo "::error::$r: a row did not run, and the runner does not allow that"; badrows=$((badrows + 1)); continue; }'
 has "the runner names every disallowed row before it fails, not only the first" "$su" \
   '[ "$badrows" -eq 0 ] || { echo "::error::$badrows row(s) did not run, and the runner does not allow them"; exit 1; }'
-has "exec_arch_test's 10.9-only row may skip: on-target runs it" "$su" \
-  '"exec_arch_test: SKIP this-host: not 10.9") ;;'
-has "loads_floor_test's capture half may skip: on-target runs it" "$su" \
-  '"loads_floor_test: SKIP loads_floor_test capture half: needs 10.9.5 13F1911 x86_64") ;;'
+for t in exec_arch_test loads_floor_test; do
+  lacks "modern-smoke allows no row of $t, which Linux runs, so modern-smoke does not" "$su" "\"$t: "
+done
 has "the row parse reads each test's whole SKIP and N/A lines from LastTest.log" "$su" \
   't != "" && /^(SKIP|N\/A) / { print t ": " $0 }'
 has "the row parse leaves out the tests that did not run, whose own SKIP lines the first list judged" "$su" \
