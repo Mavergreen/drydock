@@ -212,7 +212,11 @@ counted() {  # NAME DEPTH PATHS FIRST FILES DIR: rc, kept, steps; the files made
   _j=1
   while [ "$_j" -lt "$5" ]; do : >"$T/w/$1/$6/f$_j.c" || { flunk "$1: could not write f$_j.c"; rc=99; return; }
     _j=$((_j + 1)); done
-  rc=0
+  stats_of "$1"
+}
+stats_of() {  # NAME: inputs run on $T/w/NAME with DRYDOCK_XCODE_STATS=1: rc, kept, steps
+  rm -f "$T/w/$1.json"
+  kept= steps= rc=0
   DRYDOCK_XCODE_STATS=1 limit 60 "$X" inputs --project "$T/w/$1/project.xcodeproj" --target Lib \
     --output "$T/w/$1.json" >/dev/null 2>"$T/w/$1.err" || rc=$?
   kept=$(sed -n 's/^drydock-xcode: stats: kept \([0-9][0-9]*\) bytes, walked [0-9][0-9]* group steps$/\1/p' "$T/w/$1.err")
@@ -235,6 +239,33 @@ counted wide 1000 '' '' 200 .
 if [ "$rc" = 0 ] && grep -q '"path":"f199.c"' "$T/w/wide.json" && [ "$steps" -le $((4 * (1000 + 200))) ]; then
   pass "200 files under 1000 groups walk $steps group steps (at most 4 x (200 + 1000))"
 else flunk "200 files under 1000 groups: exit $rc, $steps group steps (want at most $((4 * 1200))), $(cut -c1-200 "$T/w/wide.err")"
+fi
+
+# The spelling keeps nodes, not strings, for its groups: SOURCE_ROOT groups x, which resolving stops at but spelling
+# climbs, keep bytes in proportion to their number (500 of them keep at most 2.5 times what 250 keep), and 1000
+# branches of 12 groups y under 500 of them, each ending in a file whose spelling is too long, keep fewer bytes than
+# the project has.
+spine() {  # NAME SPINE BRANCHES: comb_project laid out, its files made, stats_of run
+  rm -rf "$T/w/$1"; kept=
+  if comb_project "$TPL" "$2" "$3" 12 "$T/w/$1" && mkdir -p "$T/w/$1/x/y/y/y/y/y/y/y/y/y/y/y/y" \
+    && : >"$T/w/$1/x/a.c"; then
+    _j=1
+    while [ "$_j" -le "$3" ]; do : >"$T/w/$1/x/y/y/y/y/y/y/y/y/y/y/y/y/f$_j.c" || break; _j=$((_j + 1)); done
+    stats_of "$1"
+  else flunk "$1: could not write its project"; rc=99
+  fi
+}
+spine spine250 250 0; k250=$kept r250=$rc
+spine spine500 500 0
+if [ "$r250:$rc" = 0:0 ] && [ $((2 * kept)) -le $((5 * k250)) ]; then
+  pass "500 SOURCE_ROOT groups keep $kept bytes, 250 keep $k250"
+else flunk "SOURCE_ROOT groups: exits $r250 and $rc, 500 keep $kept bytes, 250 keep $k250 (want at most 2.5 times)"
+fi
+spine comb 500 1000
+size=$(wc -c <"$T/w/comb/project.xcodeproj/project.pbxproj")
+if [ "$rc" = 0 ] && grep -q '"path":"x/y/y/y/y/y/y/y/y/y/y/y/y/f1000.c"' "$T/w/comb.json" && [ "$kept" -le "$size" ]; then
+  pass "1000 branches of too-long spellings under 500 SOURCE_ROOT groups keep $kept bytes of a $size-byte project"
+else flunk "1000 branches under 500 SOURCE_ROOT groups: exit $rc, $kept bytes kept of a $size-byte project, $(cut -c1-200 "$T/w/comb.err")"
 fi
 
 # A refusal leaves an existing FILE as it was.
