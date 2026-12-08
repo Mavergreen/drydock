@@ -1279,6 +1279,8 @@ drydock_add_test(NAME equivalence_compare_test
 drydock_add_test(NAME macos_only_list_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/macos_only_list_test.sh")
 # platform: host-agnostic -- stub tools; a crash in produce is named as a signal, a findings exit kept as an output.
 drydock_add_test(NAME equivalence_produce_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/equivalence_produce_test.sh")
+# platform: host-agnostic -- a hand-made CTestCostData.txt and a stub ctest.
+drydock_add_test(NAME slow_label_hint_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/slow_label_hint_test.sh")
 drydock_add_test(NAME installed_bin_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/installed_bin_test.sh" "${DRYDOCK_BIN}")
 
@@ -1347,4 +1349,14 @@ endif()
 get_property(drydock_all_tests DIRECTORY PROPERTY TESTS)
 foreach(t IN LISTS drydock_all_tests)
   set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "CLANG22=${DRYDOCK_CLANG22}")
+endforeach()
+
+# Over two minutes on a quiet 10.9 host (CTestCostData, 2026-12-08); the x86_64-quick preset leaves them out, and
+# scripts/slow-label-hint.sh names any other test that grows past that.
+foreach(t objc_reference_rebuild objc_compare objc_provider objc_classification objc_reference_set raise_corpus_test
+          hdrref_table_rule_test objc_inline objc_closure objc_guard_evidence objc_attest objc_reader objc_regexec
+          objc_source_hash)
+  if(TEST ${t})
+    set_property(TEST ${t} APPEND PROPERTY LABELS slow)
+  endif()
 endforeach()
