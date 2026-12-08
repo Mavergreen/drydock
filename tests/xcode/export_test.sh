@@ -1,5 +1,6 @@
 #!/bin/sh
-# platform: host-agnostic -- runs drydock-xcode export on the committed Xcode fixtures, each laid out as its skeleton
+# platform: host-agnostic -- runs drydock-xcode export on the committed Xcode fixtures, each laid out as its skeleton,
+#   and on group chains generated here; with DRYDOCK_XCODE_GMALLOC=1 under macOS guard malloc, SKIP (77) without it
 # spec: drydock-xcode export -r -t T... sexport PROJECT, run from the project's directory as shipyard runs
 #   mulle-xcode-to-cmake, prints what mulle printed, byte for byte: where a fixture's exit.export is 0, stdout
 #   equals golden.export.txt; where it is not, drydock-xcode exits 1 and prints nothing (a crash's partial output
@@ -14,15 +15,18 @@ LC_ALL=C; export LC_ALL
 HERE=$(cd "$(dirname "$0")" && pwd)
 FX=$HERE/fixtures
 . "$HERE/lib/skeleton.sh"
+. "$HERE/lib/chain.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/xcode-export.XXXXXX") || exit 1
 passed=
 trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
+. "$HERE/lib/gmalloc.sh"
 fails=0
 pass() { echo "PASS $1"; }
 flunk() { echo "FAIL $1"; fails=$((fails + 1)); }
 
 # Deliberate differences from golden.export.txt: mulle printed these (exit.export 0), drydock-xcode refuses them,
-# because inputs refused them (exit.inputs) or drydock-xcode inputs refuses them by design. WHY is in its stderr.
+# because inputs refused them (exit.inputs) or drydock-xcode inputs refuses them by design (by_design: inputs_test
+# names them too). WHY is in its stderr.
 differs() {  # NAME: the reason drydock-xcode gives, or nothing
   case $1 in
     (mulle-absolute-paths) echo '<absolute>' ;;
@@ -48,7 +52,16 @@ differs() {  # NAME: the reason drydock-xcode gives, or nothing
     (mulle-unknown-build-phase-kind) echo 'PBXFutureThingBuildPhase' ;;
     (mulle-xml-plist-project) echo 'not an ASCII plist: XML' ;;
     (refuse-group-cycle) echo 'cycle' ;;
+    (refuse-group-cycle-above-source-root) echo 'its own ancestor' ;;
+    (refuse-two-group-cycle-above-source-root) echo 'its own ancestor' ;;
     (refuse-missing-file) echo 'gone.c' ;;
+  esac
+}
+
+by_design() {  # NAME: inputs accepted it, drydock-xcode inputs refuses it
+  case $1 in
+    (mulle-xml-plist-project | refuse-group-cycle-above-source-root | refuse-two-group-cycle-above-source-root) ;;
+    (*) return 1 ;;
   esac
 }
 
@@ -81,7 +94,7 @@ shipyard_reads() {  # FILE
     }' "$1"
 }
 
-# run NAME [ARG...]: lays out fixture NAME in $T/w/NAME and runs export there, as shipyard runs mulle; rc,
+# run NAME [ARG...]: lays out fixture NAME in $T/w/NAME and runs export there, as shipyard runs mulle, 20 s at most; rc,
 # $T/w/NAME.out, .err. ARGs replace the default -r -t T... sexport project.xcodeproj.
 run() {
   _n=$1 _d=$FX/$1 _w=$T/w/$1
@@ -94,7 +107,7 @@ run() {
     set -- "$@" sexport project.xcodeproj
   fi
   rc=0
-  (cd "$_w" && exec "$X" export "$@") >"$_w.out" 2>"$_w.err" || rc=$?
+  (cd "$_w" && limit 20 "$X" export "$@") >"$_w.out" 2>"$_w.err" || rc=$?
 }
 
 # Goldens: every fixture.
@@ -109,7 +122,7 @@ for d in "$FX"/*/; do
   want=$(cat "$d/exit.export")
   if [ -n "$why" ]; then
     if [ "$want" != 0 ]; then flunk "$name: named as a difference, but mulle failed too (exit $want)"
-    elif [ "$(cat "$d/exit.inputs")" = 0 ] && [ "$name" != mulle-xml-plist-project ]; then
+    elif [ "$(cat "$d/exit.inputs")" = 0 ] && ! by_design "$name"; then
       flunk "$name: named as a difference, but inputs accepted it"
     elif [ "$rc" != 0 ] && [ ! -s "$w.out" ]; then
       case $(cat "$w.err") in
@@ -135,9 +148,9 @@ for d in "$FX"/*/; do
     else flunk "$name: mulle exited $want; drydock-xcode exited $rc (want 1) with $(wc -c <"$w.out") bytes"; fi
   fi
 done
-[ "$n" -ge 93 ] && [ $((same + refused + named)) = "$n" ] && [ "$named" = 24 ] && [ "$shapes" = "$same" ] \
+[ "$n" -ge 93 ] && [ $((same + refused + named)) = "$n" ] && [ "$named" = 26 ] && [ "$shapes" = "$same" ] \
   && pass "$same fixtures equal golden.export.txt, $refused are refused as mulle failed, $named are named differences, of $n" \
-  || flunk "of $n fixtures, $same equal their golden, $refused are refused, $named are named (want 93 or more, 24)"
+  || flunk "of $n fixtures, $same equal their golden, $refused are refused, $named are named (want 93 or more, 26)"
 
 # Shipyard's checks read the real projects' exports, and the awk is falsifiable: a stray line, a variable defined
 # twice and an undefined reference are each refused.
@@ -173,6 +186,49 @@ refusal() {  # CASE FIXTURE WORD...: every WORD is in stderr; the fixture was la
 # uncovered: a file type no rule names in a Headers phase (mulle prints it; inputs refuses it).
 run mulle-non-header-files-in-headers-phase
 refusal uncovered mulle-non-header-files-in-headers-phase A1B2C3D4 'of type'
+
+# Groups above a SOURCE_ROOT group, which resolving stops at but the spelling climbs past: one its own child, and
+# two each the other's. A walk without a bound loops forever on both.
+run refuse-group-cycle-above-source-root
+refusal cycle-above-source-root refuse-group-cycle-above-source-root E1E1E1E10000000000000062 'its own ancestor'
+run refuse-two-group-cycle-above-source-root
+refusal two-group-cycle-above-source-root refuse-two-group-cycle-above-source-root E1E1E1E10000000000000063 \
+  'its own ancestor'
+
+# Group chains generated here, each under a time limit (142 is the limit, 139 a crash): 120000 groups without
+# paths, deeper than a recursive walk's stack, are printed; 120000 groups each with a path, and 3000 each with a
+# 50-character one, are refused at the group whose path first outgrows PATH_MAX, before memory grows with depth
+# times length.
+TPL=$FX/refuse-group-cycle-above-source-root/project.xcodeproj/project.pbxproj
+P50=pppppppppppppppppppppppppppppppppppppppppppppppppp
+chain() {  # NAME DEPTH PATH: rc, $T/w/NAME.out, .err
+  rm -rf "$T/w/$1"
+  chain_project "$TPL" "$2" "$3" "$T/w/$1" && : >"$T/w/$1/a.c" || { flunk "$1: could not write its project"; rc=99; return; }
+  rc=0
+  (cd "$T/w/$1" && limit 60 "$X" export -r -t Lib sexport project.xcodeproj) \
+    >"$T/w/$1.out" 2>"$T/w/$1.err" || rc=$?
+}
+if [ "${DRYDOCK_XCODE_GMALLOC:-}" = 1 ]; then
+  echo "NOTE the 120000-group chains are left out under guard malloc, a page an allocation"
+else
+  chain deep 120000 ''
+  if [ "$rc" = 0 ] && grep -qx 'a.c' "$T/w/deep.out"; then pass "a chain of 120000 groups without paths is printed"
+  else flunk "a chain of 120000 groups without paths: exit $rc, $(cat "$T/w/deep.err")"; fi
+  chain deep-paths 120000 g
+  case $rc:$(cat "$T/w/deep-paths.err") in
+    (1:*C0C0C0C0*"longer than"*) [ ! -s "$T/w/deep-paths.out" ] \
+      && pass "a chain of 120000 groups with paths is refused: $(cat "$T/w/deep-paths.err")" \
+      || flunk "a chain of 120000 groups with paths printed $(wc -c <"$T/w/deep-paths.out") bytes" ;;
+    (*) flunk "a chain of 120000 groups with paths: exit $rc, $(cut -c1-200 "$T/w/deep-paths.err")" ;;
+  esac
+fi
+chain long 3000 "$P50"
+case $rc:$(cat "$T/w/long.err") in
+  (1:*C0C0C0C0*"longer than"*) [ ! -s "$T/w/long.out" ] \
+    && pass "a chain of 3000 groups with long paths is refused: $(cat "$T/w/long.err")" \
+    || flunk "a chain of 3000 groups with long paths printed $(wc -c <"$T/w/long.out") bytes" ;;
+  (*) flunk "a chain of 3000 groups with long paths: exit $rc, $(cut -c1-200 "$T/w/long.err")" ;;
+esac
 
 # A fixture whose golden pins it, edited into what no golden pins: the edit is refused, the original printed.
 edited() {  # FIXTURE SED-EXPR [TARGETS-SED-EXPR [MOVE-FROM MOVE-TO]]: laid out, the project edited, export run

@@ -20,8 +20,9 @@ typedef struct {
     const BpNode *obj;
     const char *isa;
     long parent;      /* the group listing it, a slot, or -1 */
-    char *resolved;
+    const char *resolved;
     int state;        /* 0, 1 resolving, 2 resolved */
+    size_t walk;      /* the last spelling() walk to pass it */
     int product;
 } Slot;
 
@@ -39,6 +40,8 @@ struct XProject {
     char *why;
     size_t whysz;
     int failed;
+    Slot **chain;     /* resolve()'s groups, p->cap of them */
+    size_t walks;
 };
 
 static int fail(XProject *p, const char *fmt, ...) {
@@ -157,12 +160,13 @@ static const char *at(const BpNode *v, size_t i) {
     return s;
 }
 
-/* BASE joined with PATH, normalized; NULL refusing a PATH absolute or leaving the project directory. */
-static char *join(XProject *p, const char *base, const char *path, const char *id) {
+/* BASE joined with PATH, normalized; NULL refusing a PATH absolute, leaving the project directory, or making a
+ * path no file system call takes. */
+static const char *join(XProject *p, const char *base, const char *path, const char *id) {
     size_t bl = strlen(base), len;
     char *r;
     const char *c, *e;
-    if (!path || !*path) return keep(p, dup_n(base, bl));
+    if (!path || !*path) return base;
     if (*path == '/') {
         fail(p, "%s has the absolute path %s; only paths inside the project are read", id, path);
         return NULL;
@@ -192,28 +196,39 @@ static char *join(XProject *p, const char *base, const char *path, const char *i
         len += n;
         r[len] = 0;
     }
+    if (len >= PATH_MAX) {
+        fail(p, "%s's path, joined to its groups', is longer than %d bytes", id, PATH_MAX);
+        return NULL;
+    }
     return r;
 }
 
-/* The path of object S relative to the project directory, or NULL refused. */
+/* The path of object S relative to the project directory, or NULL refused. S and the groups above it up to one
+ * resolved, the main group or a SOURCE_ROOT group are collected, then joined from the top down, each kept. */
 static const char *resolve(XProject *p, Slot *s) {
-    const char *tree, *path, *base;
-    if (s->state == 2) return s->resolved;
-    if (s->state == 1) { fail(p, "group %s is its own ancestor: a group cycle", s->id); return NULL; }
-    s->state = 1;
-    if (str_of(p, s, "sourceTree", &tree) || str_of(p, s, "path", &path)) return NULL;
-    if (eq(s->id, p->main_group) || eq(tree, "SOURCE_ROOT")) {
-        base = "";
-    } else if (eq(tree, "<group>")) {
-        if (s->parent < 0) { fail(p, "%s is relative to its group but belongs to none", s->id); return NULL; }
-        if (!(base = resolve(p, &p->slots[s->parent]))) return NULL;
-    } else {
-        fail(p, "%s has sourceTree %s; only <group> and SOURCE_ROOT are read", s->id, tree ? tree : "(none)");
-        return NULL;
+    const char *tree, *path, *base = NULL;
+    size_t n = 0;
+    Slot *c;
+    if (!p->chain && !(p->chain = malloc(p->cap * sizeof *p->chain))) { oom(p); return NULL; }
+    for (c = s;; c = &p->slots[c->parent]) {
+        if (c->state == 2) { base = c->resolved; break; }
+        if (c->state == 1) { fail(p, "group %s is its own ancestor: a group cycle", c->id); return NULL; }
+        c->state = 1;
+        p->chain[n++] = c;
+        if (str_of(p, c, "sourceTree", &tree)) return NULL;
+        if (eq(c->id, p->main_group) || eq(tree, "SOURCE_ROOT")) { base = ""; break; }
+        if (!eq(tree, "<group>")) {
+            fail(p, "%s has sourceTree %s; only <group> and SOURCE_ROOT are read", c->id, tree ? tree : "(none)");
+            return NULL;
+        }
+        if (c->parent < 0) { fail(p, "%s is relative to its group but belongs to none", c->id); return NULL; }
     }
-    if (!(s->resolved = join(p, base, path, s->id))) return NULL;
-    s->state = 2;
-    return s->resolved;
+    while (n--) {
+        c = p->chain[n];
+        if (str_of(p, c, "path", &path) || !(base = c->resolved = join(p, base, path, c->id))) return NULL;
+        c->state = 2;
+    }
+    return base;
 }
 
 static char *path_append(const char *a, const char *b) {
@@ -285,10 +300,11 @@ static int plain_rel(const char *s) {
  * (iterm2-3.2.9's sources/), and a SOURCE_ROOT group counting as <group>
  * (mulle-source-root-group-inside-group, where inputs and mulle disagree). NULL with *why for a spelling no golden
  * pins: a ./, .. or // inside a group's path or a <group> file's, a group above S of another sourceTree, a chain that
- * does not reach the main group, a non-empty projectDirPath. */
+ * does not reach the main group, a non-empty projectDirPath, a spelling longer than PATH_MAX. NULL refused for a
+ * group above S that is its own ancestor. */
 static const char *spelling(XProject *p, const Slot *s, const char **why) {
     const char *tree, *path, *gtree, *gpath;
-    char *r, *m;
+    char *r, *m, *gp;
     long g;
     *why = NULL;
     if (p->dirpath_set) { *why = "the project's projectDirPath is not empty"; return NULL; }
@@ -297,24 +313,32 @@ static const char *spelling(XProject *p, const Slot *s, const char **why) {
     if (eq(tree, "SOURCE_ROOT") && path && *path && *path != '/') return path;
     if (eq(s->id, p->main_group) || !eq(tree, "<group>")) { *why = "its sourceTree"; return NULL; }
     if (!plain_rel(path)) { *why = "its path holds ./, .. or // (or none), inside a group"; return NULL; }
-    if (!(r = keep(p, dup_n(path, strlen(path))))) return NULL;
+    if (!(r = dup_n(path, strlen(path)))) { oom(p); return NULL; }
+    p->walks++;
     for (g = s->parent; g >= 0; g = p->slots[g].parent) {
-        const Slot *gs = &p->slots[g];
+        Slot *gs = &p->slots[g];
+        if (gs->walk == p->walks) { fail(p, "group %s is its own ancestor: a group cycle", gs->id); goto out; }
+        gs->walk = p->walks;
         as_str(bp_get(gs->obj, "sourceTree"), &gtree);
         as_str(bp_get(gs->obj, "path"), &gpath);
-        if (!eq(gtree, "<group>") && !eq(gtree, "SOURCE_ROOT")) { *why = "a group above it has another sourceTree"; return NULL; }
+        if (!eq(gtree, "<group>") && !eq(gtree, "SOURCE_ROOT")) { *why = "a group above it has another sourceTree"; goto out; }
         if (gpath && *gpath) {   /* a trailing / adds nothing: iTerm2's sources/ */
             size_t gl = strlen(gpath);
-            char *gp;
             while (gl > 1 && gpath[gl - 1] == '/') gl--;
-            if (!(gp = keep(p, dup_n(gpath, gl)))) return NULL;
-            if (!plain_rel(gp)) { *why = "a group above it has a path holding ./, .. or //"; return NULL; }
-            if (!(m = keep(p, path_append(gp, r)))) return NULL;
+            if (!(gp = dup_n(gpath, gl))) { oom(p); goto out; }
+            if (!plain_rel(gp)) { free(gp); *why = "a group above it has a path holding ./, .. or //"; goto out; }
+            m = path_append(gp, r);
+            free(gp);
+            if (!m) { oom(p); goto out; }
+            free(r);
             r = m;
+            if (strlen(r) >= PATH_MAX) { *why = "its groups' paths, joined, are longer than PATH_MAX"; goto out; }
         }
-        if (eq(gs->id, p->main_group)) return r;
+        if (eq(gs->id, p->main_group)) return keep(p, r);
     }
     *why = "its groups do not reach the main group";
+out:
+    free(r);
     return NULL;
 }
 
@@ -643,6 +667,7 @@ void xp_close(XProject *p) {
     for (i = 0; i < p->nstrs; i++) free(p->strs[i]);
     free(p->strs);
     free(p->slots);
+    free(p->chain);
     free(p->root);
     free(p->root_real);
     bp_free(p->plist);

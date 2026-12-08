@@ -1,5 +1,6 @@
 #!/bin/sh
-# platform: host-agnostic -- runs drydock-xcode inputs on the committed Xcode fixtures, each laid out as its skeleton
+# platform: host-agnostic -- runs drydock-xcode inputs on the committed Xcode fixtures, each laid out as its skeleton,
+#   and on group chains generated here; with DRYDOCK_XCODE_GMALLOC=1 under macOS guard malloc, SKIP (77) without it
 # spec: drydock-xcode inputs --project ABS.xcodeproj --target NAME... --output FILE.json writes what shipyard's
 #   mavericks-xcode-inputs (xcode-project-inputs.m) wrote, byte for byte: where a fixture's exit.inputs is 0, FILE
 #   equals golden.inputs.json; where it is not, drydock-xcode exits 1 (2 where inputs saw a usage error) and writes
@@ -13,9 +14,11 @@ LC_ALL=C; export LC_ALL
 HERE=$(cd "$(dirname "$0")" && pwd)
 FX=$HERE/fixtures
 . "$HERE/lib/skeleton.sh"
+. "$HERE/lib/chain.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/xcode-inputs.XXXXXX") || exit 1
 passed=
 trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
+. "$HERE/lib/gmalloc.sh"
 fails=0
 pass() { echo "PASS $1"; }
 flunk() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -27,10 +30,12 @@ differs() {  # NAME: the reason drydock-xcode gives, or nothing for a fixture it
     (mulle-header-attributes-not-a-list) echo 'ATTRIBUTES' ;;              # mulle aborts on ATTRIBUTES = Public
     (mulle-object-kind-without-xcode-prefix) echo 'MyCustomThing' ;;       # mulle aborts on an unknown isa
     (mulle-xml-plist-project) echo 'not an ASCII plist: XML' ;;            # drydock reads ASCII plists only
+    (refuse-group-cycle-above-source-root) echo 'its own ancestor' ;;      # a cycle drydock never walks
+    (refuse-two-group-cycle-above-source-root) echo 'its own ancestor' ;;
   esac
 }
 
-# run NAME: lays out fixture NAME in $T/w/NAME and runs inputs on it with its targets; rc, $T/w/NAME.json, .err
+# run NAME: lays out fixture NAME in $T/w/NAME and runs inputs on it with its targets, 20 s at most; rc, $T/w/NAME.json, .err
 run() {
   _d=$FX/$1 _w=$T/w/$1
   rm -rf "$_w" "$_w.json" "$_w.json.tmp"
@@ -38,7 +43,7 @@ run() {
   set --
   while IFS= read -r _t || [ -n "$_t" ]; do set -- "$@" --target "$_t"; done <"$_d/targets.txt"
   rc=0
-  "$X" inputs --project "$_w/project.xcodeproj" "$@" --output "$_w.json" >"$_w.out" 2>"$_w.err" || rc=$?
+  limit 20 "$X" inputs --project "$_w/project.xcodeproj" "$@" --output "$_w.json" >"$_w.out" 2>"$_w.err" || rc=$?
 }
 
 # Goldens: every fixture.
@@ -72,9 +77,9 @@ for d in "$FX"/*/; do
     else flunk "$name: inputs exited $want; drydock-xcode exited $rc (want $wrc), file $(ls "$w.json" 2>/dev/null)"; fi
   fi
 done
-[ "$n" -ge 88 ] && [ $((same + refused + named)) = "$n" ] && [ "$named" = 4 ] \
+[ "$n" -ge 88 ] && [ $((same + refused + named)) = "$n" ] && [ "$named" = 6 ] \
   && pass "$same fixtures equal golden.inputs.json, $refused are refused as inputs refused them, $named are named differences, of $n" \
-  || flunk "of $n fixtures, $same equal their golden, $refused are refused, $named are named differences (want 88 or more, 4)"
+  || flunk "of $n fixtures, $same equal their golden, $refused are refused, $named are named differences (want 88 or more, 6)"
 
 # The rule compare: sorts targets by is in the goldens: case-order (App, B, app) and sort-order (decomposed
 # characters, ß, Ø past ~). A positive control: the golden with two targets swapped does not match.
@@ -152,6 +157,43 @@ refusal dangling-group-child mulle-group-lists-missing-child DEADBEEFDEADBEEFDEA
 refusal group-cycle refuse-group-cycle E1E1E1E1000000000000006 cycle
 refusal two-groups mulle-file-in-two-groups A1B2C3D4002E000000000002 'two groups'
 refusal attributes-not-a-list mulle-header-attributes-not-a-list A1B2C3D40049000000000003 ATTRIBUTES
+# Groups above a SOURCE_ROOT group, which resolving stops at but spelling climbs past: one its own child, and two
+# each the other's. A walk without a bound loops forever on both.
+refusal cycle-above-source-root refuse-group-cycle-above-source-root E1E1E1E10000000000000062 'its own ancestor'
+refusal two-group-cycle-above-source-root refuse-two-group-cycle-above-source-root E1E1E1E10000000000000063 \
+  'its own ancestor'
+
+# Group chains generated here, each under a time limit (142 is the limit, 139 a crash): 120000 groups without
+# paths, deeper than a recursive walk's stack, resolve; 120000 groups each with a path, and 3000 each with a
+# 50-character one, are refused at the group whose path first outgrows PATH_MAX, before memory grows with depth
+# times length.
+TPL=$FX/refuse-group-cycle-above-source-root/project.xcodeproj/project.pbxproj
+P50=pppppppppppppppppppppppppppppppppppppppppppppppppp
+chain() {  # NAME DEPTH PATH: rc, $T/w/NAME.json, .err
+  rm -rf "$T/w/$1" "$T/w/$1.json"
+  chain_project "$TPL" "$2" "$3" "$T/w/$1" && : >"$T/w/$1/a.c" || { flunk "$1: could not write its project"; rc=99; return; }
+  rc=0
+  limit 60 "$X" inputs --project "$T/w/$1/project.xcodeproj" --target Lib --output "$T/w/$1.json" >/dev/null \
+    2>"$T/w/$1.err" || rc=$?
+}
+if [ "${DRYDOCK_XCODE_GMALLOC:-}" = 1 ]; then
+  echo "NOTE the 120000-group chains are left out under guard malloc, a page an allocation"
+else
+  chain deep 120000 ''
+  if [ "$rc" = 0 ] && grep -q '"path":"a.c"' "$T/w/deep.json"; then pass "a chain of 120000 groups without paths resolves"
+  else flunk "a chain of 120000 groups without paths: exit $rc, $(cat "$T/w/deep.err")"; fi
+  chain deep-paths 120000 g
+  case $rc:$(cat "$T/w/deep-paths.err") in
+    (1:*C0C0C0C0*"longer than"*) pass "a chain of 120000 groups with paths is refused: $(cat "$T/w/deep-paths.err")" ;;
+    (*) flunk "a chain of 120000 groups with paths: exit $rc, $(cut -c1-200 "$T/w/deep-paths.err")" ;;
+  esac
+fi
+chain long 3000 "$P50"
+case $rc:$(cat "$T/w/long.err") in
+  (1:*C0C0C0C0*"longer than"*) pass "a chain of 3000 groups with long paths is refused: $(cat "$T/w/long.err")" ;;
+  (*) flunk "a chain of 3000 groups with long paths: exit $rc, $(cut -c1-200 "$T/w/long.err")" ;;
+esac
+[ ! -e "$T/w/deep-paths.json" ] && [ ! -e "$T/w/long.json" ] || flunk "a refused chain left a file"
 
 # A refusal leaves an existing FILE as it was.
 rm -rf "$T/w/keep"

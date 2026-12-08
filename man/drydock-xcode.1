@@ -105,13 +105,13 @@ A path resolves through the project's group tree: a \fBsourceTree\fR of \fB<grou
 Nothing in the project is executed, and nothing outside the project's directory is read.
 Refused, naming the object, path or target at fault:
 .IP \[bu] 2
-a path that is absolute or leaves the project's directory, physically included, or names nothing on disk;
+a path that is absolute or leaves the project's directory, physically included, names nothing on disk, or, joined to its groups' paths, is longer than \fBPATH_MAX\fR;
 .IP \[bu] 2
 a target that is missing, named twice, or not a \fBPBXNativeTarget\fR;
 .IP \[bu] 2
 a record in a phase that the rules do not read, or an object whose \fBisa\fR drydock does not know;
 .IP \[bu] 2
-a reference to an object the project does not define, a group cycle, and a file in two groups;
+a reference to an object the project does not define, a group cycle (above a \fBSOURCE_ROOT\fR group too, where both real tools accept it), and a file in two groups;
 .IP \[bu] 2
 a build file whose \fBATTRIBUTES\fR are not a list;
 .IP \[bu] 2

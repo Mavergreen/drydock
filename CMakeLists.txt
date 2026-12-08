@@ -996,6 +996,12 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS)
   drydock_add_test(NAME xcode_plist_asan COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
     sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/plist_test.sh")
   set_tests_properties(xcode_plist_asan PROPERTIES TIMEOUT 300 ENVIRONMENT "DRYDOCK_XCODE=$<TARGET_FILE:drydock-xcode-asan>")
+  foreach(cmd inputs export)
+    drydock_add_test(NAME xcode_${cmd}_asan COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+      sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/${cmd}_test.sh")
+    set_tests_properties(xcode_${cmd}_asan PROPERTIES TIMEOUT 600 ENVIRONMENT
+      "DRYDOCK_XCODE=$<TARGET_FILE:drydock-xcode-asan>")
+  endforeach()
 endif()
 
 # Hermetic tests for src/linkedit.c's ml_bump_all: a synthetic
@@ -1335,6 +1341,13 @@ if(APPLE)
   set_property(TEST xcode_plist_gmalloc APPEND PROPERTY LABELS macos-only)
   set_tests_properties(xcode_plist_gmalloc PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 ENVIRONMENT
     "DRYDOCK_XCODE=${DRYDOCK_XCODE_EXE};DRYDOCK_XCODE_GMALLOC=1")
+  foreach(cmd inputs export)
+    drydock_add_test(NAME xcode_${cmd}_gmalloc COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+      sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/${cmd}_test.sh")
+    set_property(TEST xcode_${cmd}_gmalloc APPEND PROPERTY LABELS macos-only)
+    set_tests_properties(xcode_${cmd}_gmalloc PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 ENVIRONMENT
+      "DRYDOCK_XCODE=${DRYDOCK_XCODE_EXE};DRYDOCK_XCODE_GMALLOC=1")
+  endforeach()
 endif()
 # platform: host-agnostic -- stub commands under tests/lib/leaves-no-tmp.sh.
 drydock_add_test(NAME leaves_no_tmp_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/leaves_no_tmp_test.sh")
