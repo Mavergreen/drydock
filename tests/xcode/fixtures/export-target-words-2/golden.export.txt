@@ -1,0 +1,216 @@
+
+
+##
+## NSFoo Files
+##
+
+set( NSFOO_SOURCES
+)
+
+
+##
+## UIView Files
+##
+
+set( UIVIEW_SOURCES
+)
+
+
+##
+## CFBar Files
+##
+
+set( CFBAR_SOURCES
+)
+
+
+##
+## iOSApp Files
+##
+
+set( IOSAPP_SOURCES
+)
+
+
+##
+## macOSApp Files
+##
+
+set( MAC_OSAPP_SOURCES
+)
+
+
+##
+## FooIOSBar Files
+##
+
+set( FOO_IOSBAR_SOURCES
+)
+
+
+##
+## JSONParser Files
+##
+
+set( JSONPARSER_SOURCES
+)
+
+
+##
+## URLSession Files
+##
+
+set( URLSESSION_SOURCES
+)
+
+
+##
+## IOKitBar Files
+##
+
+set( IOKIT_BAR_SOURCES
+)
+
+
+##
+## OpenGLView Files
+##
+
+set( OPEN_GLVIEW_SOURCES
+)
+
+
+##
+## PSMTabBarControl Files
+##
+
+set( PSMTAB_BAR_CONTROL_SOURCES
+)
+
+
+##
+## NMSSH Files
+##
+
+set( NMSSH_SOURCES
+)
+
+
+##
+## OSX Files
+##
+
+set( OSX_SOURCES
+)
+
+
+##
+## OSXFoo Files
+##
+
+set( OSXFOO_SOURCES
+)
+
+
+##
+## MulleOSXFoo Files
+##
+
+set( MULLE_OSXFOO_SOURCES
+)
+
+
+##
+## BSDx Files
+##
+
+set( BSDX_SOURCES
+)
+
+
+##
+## OSa Files
+##
+
+set( OSA_SOURCES
+)
+
+
+##
+## FooObjCOSBar Files
+##
+
+set( FOO_OBJ_COSBAR_SOURCES
+)
+
+
+##
+## 2OSFoo Files
+##
+
+set( 2OSFOO_SOURCES
+)
+
+
+##
+## _OSFoo Files
+##
+
+set( _OSFOO_SOURCES
+)
+
+
+##
+## A OSFoo Files
+##
+
+set( A__OSFOO_SOURCES
+)
+
+
+##
+## xOSFoo Files
+##
+
+set( XOSFOO_SOURCES
+)
+
+
+##
+## MulleObjCBSD Files
+##
+
+set( MULLE_OBJC_BSD_SOURCES
+)
+
+
+##
+## MulleObjCObjCFoo Files
+##
+
+set( MULLE_OBJC_OBJ_CFOO_SOURCES
+)
+
+
+##
+## MulleMulleOS Files
+##
+
+set( MULLE_MULLE_OS_SOURCES
+)
+
+
+##
+## MulleosFoo Files
+##
+
+set( MULLEOS_FOO_SOURCES
+)
+
+
+##
+## MulleObjc Files
+##
+
+set( MULLE_OBJC_SOURCES
+)

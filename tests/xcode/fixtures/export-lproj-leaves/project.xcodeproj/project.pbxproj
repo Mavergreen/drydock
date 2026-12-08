@@ -1,0 +1,233 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+		A1B2C3D4E004000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4E004000000000002,
+				A1B2C3D4E004000000000004,
+				A1B2C3D4E004000000000006,
+				A1B2C3D4E004000000000008,
+				A1B2C3D4E00400000000000A,
+				A1B2C3D4E00400000000000C,
+				A1B2C3D4E00400000000000E,
+				A1B2C3D4E004000000000010,
+				A1B2C3D4E004000000000012,
+				A1B2C3D4E004000000000014,
+				A1B2C3D4E004000000000016,
+				A1B2C3D4E004000000000018,
+				A1B2C3D4E00400000000001A,
+			);
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E004000000000002 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = 12_ab.lproj;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E004000000000003 = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4E004000000000002;
+		};
+		A1B2C3D4E004000000000004 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = 7_Seven_Up.lproj;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E004000000000005 = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4E004000000000004;
+		};
+		A1B2C3D4E004000000000006 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = 0.lproj;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E004000000000007 = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4E004000000000006;
+		};
+		A1B2C3D4E004000000000008 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = x_1.lproj;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E004000000000009 = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4E004000000000008;
+		};
+		A1B2C3D4E00400000000000A = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = 01_x_y.lproj;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E00400000000000B = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4E00400000000000A;
+		};
+		A1B2C3D4E00400000000000C = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = 00_.lproj;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E00400000000000D = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4E00400000000000C;
+		};
+		A1B2C3D4E00400000000000E = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = _x.lproj;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E00400000000000F = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4E00400000000000E;
+		};
+		A1B2C3D4E004000000000010 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = a_b.lproj;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E004000000000011 = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4E004000000000010;
+		};
+		A1B2C3D4E004000000000012 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = dir/00_Deep.lproj;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E004000000000013 = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4E004000000000012;
+		};
+		A1B2C3D4E004000000000014 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = 5_Five.lproj;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E004000000000015 = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4E004000000000014;
+		};
+		A1B2C3D4E004000000000016 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = 00_extra.lproj;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E004000000000017 = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4E004000000000016;
+		};
+		A1B2C3D4E004000000000018 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = "00-Dash.lproj";
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E004000000000019 = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4E004000000000018;
+		};
+		A1B2C3D4E00400000000001A = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = 99_Zed.lproj;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E00400000000001B = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4E00400000000001A;
+		};
+		A1B2C3D4E00400000000001C = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E00400000000001D = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B2C3D4E004000000000003,
+				A1B2C3D4E004000000000005,
+				A1B2C3D4E004000000000007,
+				A1B2C3D4E004000000000009,
+				A1B2C3D4E00400000000000B,
+				A1B2C3D4E00400000000000D,
+				A1B2C3D4E00400000000000F,
+				A1B2C3D4E004000000000011,
+				A1B2C3D4E004000000000013,
+				A1B2C3D4E004000000000015,
+				A1B2C3D4E004000000000017,
+				A1B2C3D4E004000000000019,
+				A1B2C3D4E00400000000001B,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E00400000000001E = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E00400000000001C,
+				A1B2C3D4E00400000000001D,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = App;
+			productName = App;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E00400000000001F = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D4E004000000000020,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1B2C3D4E004000000000020 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		A1B2C3D4E004000000000021 = {
+			isa = PBXProject;
+			attributes = {
+			};
+			buildConfigurationList = A1B2C3D4E00400000000001F;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = English;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = A1B2C3D4E004000000000001;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A1B2C3D4E00400000000001E,
+			);
+		};
+	};
+	rootObject = A1B2C3D4E004000000000021;
+}

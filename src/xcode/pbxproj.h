@@ -10,11 +10,15 @@ typedef enum { XK_SOURCE, XK_MODEL, XK_NOT_COMPILED, XK_HEADER, XK_FILE, XK_VARI
 typedef enum { XP_SOURCES, XP_HEADERS, XP_RESOURCES } XPhase;
 /* path: relative to the project's directory, or a product's name; type: the file type of a not-compiled entry, else
  * NULL; visibility: "public", "private" or "project" for a header (its build file's ATTRIBUTES), else NULL; variant:
- * for a variant's file in a directory NAME.lproj, NAME, else NULL; ref_id: the object the entry came from. */
+ * for a variant's file in a directory NAME.lproj, NAME, else NULL; ref_id: the object the entry came from; spelled:
+ * the path as mulle-xcode-to-cmake spells it (pbxproj.c's spelling() says how), or NULL where no golden pins its
+ * spelling (spelled_why then says why, for the export to refuse with). */
 typedef struct { XPhase phase; XKind kind; const char *path; const char *type; const char *visibility;
-                 const char *variant; const char *ref_id; } XEntry;
-/* entries: every phase's entries in phase order, duplicates kept. */
-typedef struct { const char *name; XEntry *entries; size_t n; } XTarget;
+                 const char *variant; const char *ref_id; const char *spelled; const char *spelled_why;
+                 size_t phase_no; } XEntry;
+/* entries: every phase's entries in phase order, duplicates kept, each with phase_no, its phase's index in phases;
+ * phases: the kind of each Sources, Headers and Resources phase the target lists, in its order, empty ones too. */
+typedef struct { const char *name; XEntry *entries; size_t n; XPhase *phases; size_t nphases; } XTarget;
 typedef struct XProject XProject;
 
 /* Reads XCODEPROJ/project.pbxproj (an ASCII plist) and resolves the named targets: 0 with *out, or 1 with *out NULL
@@ -27,6 +31,11 @@ typedef struct XProject XProject;
  * cycle, and a value of a type the rules do not read. */
 int xp_open(const char *xcodeproj, const char *const *targets, size_t ntargets, XProject **out, char *why,
             size_t whysz);
+/* As xp_open; with XP_FIRST_TARGET, of two targets with a name the first is read, as mulle-xcode-to-cmake reads it
+ * (mulle-two-targets-same-name), where xcode-project-inputs.m reads the last. */
+#define XP_FIRST_TARGET 1
+int xp_open_flags(const char *xcodeproj, const char *const *targets, size_t ntargets, int flags, XProject **out,
+                  char *why, size_t whysz);
 size_t xp_count(const XProject *);
 const XTarget *xp_target(const XProject *, size_t i);   /* in the order given */
 void xp_close(XProject *);

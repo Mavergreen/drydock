@@ -1,0 +1,15 @@
+{"schema":1,"targets":{
+"App":{"headers":[],"resources":[
+ {"kind":"file","path":"12_ab.lproj"},
+ {"kind":"file","path":"7_Seven_Up.lproj"},
+ {"kind":"file","path":"0.lproj"},
+ {"kind":"file","path":"x_1.lproj"},
+ {"kind":"file","path":"01_x_y.lproj"},
+ {"kind":"file","path":"00_.lproj"},
+ {"kind":"file","path":"_x.lproj"},
+ {"kind":"file","path":"a_b.lproj"},
+ {"kind":"file","path":"dir/00_Deep.lproj"},
+ {"kind":"file","path":"5_Five.lproj"},
+ {"kind":"file","path":"00_extra.lproj"},
+ {"kind":"file","path":"00-Dash.lproj"},
+ {"kind":"file","path":"99_Zed.lproj"}],"sources":[]}}}

@@ -1,0 +1,56 @@
+
+
+##
+## App Files
+##
+
+set( SOURCES
+)
+
+set( 0_RESOURCES
+0.lproj/b.txt
+)
+
+set( 12_AB_RESOURCES
+12_ab.lproj/e.txt
+)
+
+set( 3__RESOURCES
+3_.lproj/i.txt
+)
+
+set( 7_SEVEN_UP_RESOURCES
+7_Seven_Up.lproj/a.txt
+)
+
+set( 9-Z_RESOURCES
+9-z.lproj/c.txt
+)
+
+set( GLOBAL_RESOURCES
+Global.lproj/g.txt
+)
+
+set( _X_RESOURCES
+_x.lproj/f.txt
+)
+
+set( GLOBAL_RESOURCES
+global.lproj/h.txt
+)
+
+set( X_1_RESOURCES
+x_1.lproj/d.txt
+)
+
+set( RESOURCES
+   ${0_RESOURCES}
+   ${12_AB_RESOURCES}
+   ${3__RESOURCES}
+   ${7_SEVEN_UP_RESOURCES}
+   ${9-Z_RESOURCES}
+   ${GLOBAL_RESOURCES}
+   ${_X_RESOURCES}
+   ${GLOBAL_RESOURCES}
+   ${X_1_RESOURCES}
+)

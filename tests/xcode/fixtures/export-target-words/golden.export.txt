@@ -1,0 +1,176 @@
+
+
+##
+## aBc Files
+##
+
+set( ABC_SOURCES
+)
+
+
+##
+## abC Files
+##
+
+set( AB_C_SOURCES
+)
+
+
+##
+## a1B Files
+##
+
+set( A1_B_SOURCES
+)
+
+
+##
+## FooBSDBar Files
+##
+
+set( FOO_BSDBAR_SOURCES
+)
+
+
+##
+## MulleFooBar Files
+##
+
+set( MULLE_FOO_BAR_SOURCES
+)
+
+
+##
+## MulleXMLParser Files
+##
+
+set( MULLE_XMLPARSER_SOURCES
+)
+
+
+##
+## MulleObjC Files
+##
+
+set( MULLE_OBJC_SOURCES
+)
+
+
+##
+## ObjCRuntime Files
+##
+
+set( OBJ_CRUNTIME_SOURCES
+)
+
+
+##
+## FooOSBar Files
+##
+
+set( FOO_OSBAR_SOURCES
+)
+
+
+##
+## MulleOS Files
+##
+
+set( MULLE_OS_SOURCES
+)
+
+
+##
+## XMulleObjCRuntime Files
+##
+
+set( XMULLE_OBJC_RUNTIME_SOURCES
+)
+
+
+##
+## mulleObjCRuntime Files
+##
+
+set( MULLE_OBJ_CRUNTIME_SOURCES
+)
+
+
+##
+## MulleABCFoundation Files
+##
+
+set( MULLE_ABCFOUNDATION_SOURCES
+)
+
+
+##
+## Mulle Files
+##
+
+set( MULLE_SOURCES
+)
+
+
+##
+## MulleObjCOSFoundation Files
+##
+
+set( MULLE_OBJC_OS_FOUNDATION_SOURCES
+)
+
+
+##
+## FooMulleBar Files
+##
+
+set( FOO_MULLE_BAR_SOURCES
+)
+
+
+##
+## MulleBSD Files
+##
+
+set( MULLE_BSD_SOURCES
+)
+
+
+##
+## MulleObjCFoo Files
+##
+
+set( MULLE_OBJC_FOO_SOURCES
+)
+
+
+##
+## BSDFoundation Files
+##
+
+set( BSD_FOUNDATION_SOURCES
+)
+
+
+##
+## OSFoundation Files
+##
+
+set( OS_FOUNDATION_SOURCES
+)
+
+
+##
+## MulleCFoundation Files
+##
+
+set( MULLE_CFOUNDATION_SOURCES
+)
+
+
+##
+## MulleXFoundation Files
+##
+
+set( MULLE_XFOUNDATION_SOURCES
+)

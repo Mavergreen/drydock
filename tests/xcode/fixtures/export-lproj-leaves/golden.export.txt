@@ -1,0 +1,76 @@
+
+
+##
+## App Files
+##
+
+set( SOURCES
+)
+
+set( 0_RESOURCES
+0.lproj
+)
+
+set( 00-DASH_RESOURCES
+00-Dash.lproj
+)
+
+set( _RESOURCES
+00_.lproj
+)
+
+set( DEEP_RESOURCES
+dir/00_Deep.lproj
+)
+
+set( EXTRA_RESOURCES
+00_extra.lproj
+)
+
+set( 01_X_Y_RESOURCES
+01_x_y.lproj
+)
+
+set( 12_AB_RESOURCES
+12_ab.lproj
+)
+
+set( 5_FIVE_RESOURCES
+5_Five.lproj
+)
+
+set( 7_SEVEN_UP_RESOURCES
+7_Seven_Up.lproj
+)
+
+set( 99_ZED_RESOURCES
+99_Zed.lproj
+)
+
+set( _X_RESOURCES
+_x.lproj
+)
+
+set( A_B_RESOURCES
+a_b.lproj
+)
+
+set( X_1_RESOURCES
+x_1.lproj
+)
+
+set( RESOURCES
+   ${0_RESOURCES}
+   ${00-DASH_RESOURCES}
+   ${_RESOURCES}
+   ${DEEP_RESOURCES}
+   ${EXTRA_RESOURCES}
+   ${01_X_Y_RESOURCES}
+   ${12_AB_RESOURCES}
+   ${5_FIVE_RESOURCES}
+   ${7_SEVEN_UP_RESOURCES}
+   ${99_ZED_RESOURCES}
+   ${_X_RESOURCES}
+   ${A_B_RESOURCES}
+   ${X_1_RESOURCES}
+)

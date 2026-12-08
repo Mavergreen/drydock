@@ -1,0 +1,636 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+		A1B2C3D4E005000000000001 = {
+			isa = PBXGroup;
+			children = (
+			);
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E005000000000002 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000003 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000002,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CoreFoundation;
+			productName = CoreFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000004 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000005 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000004,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MulleFoundation;
+			productName = MulleFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000006 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000007 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000006,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OSXFoundation;
+			productName = OSXFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000008 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000009 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000008,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = xOSFoundation;
+			productName = xOSFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E00500000000000A = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E00500000000000B = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E00500000000000A,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FooBSDFoundation;
+			productName = FooBSDFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E00500000000000C = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E00500000000000D = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E00500000000000C,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Foundation;
+			productName = Foundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E00500000000000E = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E00500000000000F = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E00500000000000E,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FooFoundation;
+			productName = FooFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000010 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000011 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000010,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MulleCoreFoundation;
+			productName = MulleCoreFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000012 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000013 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000012,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OS;
+			productName = OS;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000014 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000015 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000014,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BSD;
+			productName = BSD;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000016 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000017 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000016,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OSFoo;
+			productName = OSFoo;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000018 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000019 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000018,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BSDFoo;
+			productName = BSDFoo;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E00500000000001A = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E00500000000001B = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E00500000000001A,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MulleOSFoo;
+			productName = MulleOSFoo;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E00500000000001C = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E00500000000001D = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E00500000000001C,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MulleBSDFoo;
+			productName = MulleBSDFoo;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E00500000000001E = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E00500000000001F = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E00500000000001E,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MulleObjCOSFoo;
+			productName = MulleObjCOSFoo;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000020 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000021 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000020,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MulleZOSFoundation;
+			productName = MulleZOSFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000022 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000023 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000022,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = XMulleOSFoundation;
+			productName = XMulleOSFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000024 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000025 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000024,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MulleObjCFoundation;
+			productName = MulleObjCFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000026 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000027 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000026,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MulleObjCXFoundation;
+			productName = MulleObjCXFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000028 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000029 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000028,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ObjCFoundation;
+			productName = ObjCFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E00500000000002A = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E00500000000002B = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E00500000000002A,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OSFoundationKit;
+			productName = OSFoundationKit;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E00500000000002C = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E00500000000002D = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E00500000000002C,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OSFoundationX;
+			productName = OSFoundationX;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E00500000000002E = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E00500000000002F = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E00500000000002E,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OSFoundationx;
+			productName = OSFoundationx;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000030 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000031 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000030,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FooOSFoundation;
+			productName = FooOSFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000032 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000033 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000032,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "A OSFoundation";
+			productName = "A OSFoundation";
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000034 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000035 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000034,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = 1OSFoundation;
+			productName = 1OSFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000036 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000037 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000036,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MulleObjCMulleObjC;
+			productName = MulleObjCMulleObjC;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E005000000000038 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E005000000000039 = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				A1B2C3D4E005000000000038,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OSFoundationOSFoundation;
+			productName = OSFoundationOSFoundation;
+			productType = "com.apple.product-type.library.static";
+		};
+		A1B2C3D4E00500000000003A = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D4E00500000000003B,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1B2C3D4E00500000000003B = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		A1B2C3D4E00500000000003C = {
+			isa = PBXProject;
+			attributes = {
+			};
+			buildConfigurationList = A1B2C3D4E00500000000003A;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = English;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = A1B2C3D4E005000000000001;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A1B2C3D4E005000000000003,
+				A1B2C3D4E005000000000005,
+				A1B2C3D4E005000000000007,
+				A1B2C3D4E005000000000009,
+				A1B2C3D4E00500000000000B,
+				A1B2C3D4E00500000000000D,
+				A1B2C3D4E00500000000000F,
+				A1B2C3D4E005000000000011,
+				A1B2C3D4E005000000000013,
+				A1B2C3D4E005000000000015,
+				A1B2C3D4E005000000000017,
+				A1B2C3D4E005000000000019,
+				A1B2C3D4E00500000000001B,
+				A1B2C3D4E00500000000001D,
+				A1B2C3D4E00500000000001F,
+				A1B2C3D4E005000000000021,
+				A1B2C3D4E005000000000023,
+				A1B2C3D4E005000000000025,
+				A1B2C3D4E005000000000027,
+				A1B2C3D4E005000000000029,
+				A1B2C3D4E00500000000002B,
+				A1B2C3D4E00500000000002D,
+				A1B2C3D4E00500000000002F,
+				A1B2C3D4E005000000000031,
+				A1B2C3D4E005000000000033,
+				A1B2C3D4E005000000000035,
+				A1B2C3D4E005000000000037,
+				A1B2C3D4E005000000000039,
+			);
+		};
+	};
+	rootObject = A1B2C3D4E00500000000003C;
+}

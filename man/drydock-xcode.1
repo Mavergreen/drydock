@@ -13,6 +13,15 @@ drydock\-xcode \- read Xcode projects without Xcode
 .IR NAME ...]
 .B \-\-output
 .I FILE.json
+.br
+.B drydock\-xcode export
+.RB [ \-r ]
+.B \-t
+.I NAME
+.RB [ \-t
+.IR NAME ...]
+.RB [ sexport ]
+.I PROJECT.xcodeproj
 .SH DESCRIPTION
 \fBdrydock\-xcode\fR reads the \fBproject.pbxproj\fR of an Xcode project on any host, without Foundation.
 It runs on macOS and Linux.
@@ -111,13 +120,33 @@ two or more target names, one holding a character past Latin Extended\-A, or two
 Several of these \fBmavericks\-xcode\-inputs\fR accepts where \fBmulle\-xcode\-to\-cmake\fR fails: drydock refuses what either refuses.
 An XML project is refused, as \fBplist\-dump\fR refuses it.
 On any refusal, \fBFILE.json\fR is left as it was: the file is written as \fBFILE.json.tmp\fR and renamed.
+.SS export
+\fBdrydock\-xcode export\fR prints the named targets' Sources, Headers and Resources build phases as CMake \fBset(\fR blocks, byte for byte as \fBmulle\-xcode\-to\-cmake \-r \-t NAME... sexport PROJECT\fR prints them, so shipyard can call either.
+\fB\-r\fR and \fBsexport\fR are accepted and ignored.
+A relative \fBPROJECT.xcodeproj\fR is taken from the current directory; the paths printed are the project's own, relative to its directory, whatever the current directory.
+.PP
+Each target is a \fB## NAME Files\fR comment, then a block per phase, in the target's order, an empty phase too:
+.IP \[bu] 2
+Sources: \fBSOURCES\fR;
+.IP \[bu] 2
+Headers: \fBINCLUDE_DIRS\fR (the directory of every header so far, of this target and those before it), \fBPUBLIC_HEADERS\fR, \fBPROJECT_HEADERS\fR and \fBPRIVATE_HEADERS\fR;
+.IP \[bu] 2
+Resources: a \fBLANG_RESOURCES\fR block for each \fBLANG.lproj\fR, \fBGLOBAL_RESOURCES\fR for the rest, then \fBRESOURCES\fR naming them.
+.PP
+With one \fB\-t\fR the variables have no prefix; with more, each has its target's name, uppercased, with \fB_\fR between its words and in place of punctuation (\fBLib Thing\fR is \fBLIB__THING_SOURCES\fR).
+Paths are sorted as Foundation's \fBcompare:\fR sorts them, duplicates kept, and a path holding a space or shell punctuation is quoted.
+A path is spelled as mulle spells it, which is not always as \fBinputs\fR resolves it: a \fBSOURCE_ROOT\fR file's path as written, and a \fBSOURCE_ROOT\fR group's path joined to its parent group's.
+.PP
+\fBexport\fR refuses everything \fBinputs\fR refuses, and also, naming it, whatever no output of mulle's pins: a group path holding \fB./\fR, \fB..\fR or \fB//\fR, a non\-empty \fBprojectDirPath\fR, a data model in a Resources phase, and a target name, path or \fB.lproj\fR name holding a character whose spelling is not known.
+On a refusal it prints nothing.
 .SH EXIT STATUS
 .IP \[bu] 2
-0: the plist was printed, or the file written.
+0: the plist or export was printed, or the file written.
 .IP \[bu] 2
-1: a file that cannot be read or is refused, or output that cannot be written; the reason is on stderr, and \fBinputs\fR writes no file.
+1: a file that cannot be read or is refused, or output that cannot be written; the reason is on stderr, \fBinputs\fR writes no file, and \fBexport\fR prints nothing.
 .IP \[bu] 2
 2: a usage error.
 .SH SEE ALSO
 .BR drydock\-resources (1),
+.BR mulle\-xcode\-to\-cmake (1),
 .BR plutil (1)

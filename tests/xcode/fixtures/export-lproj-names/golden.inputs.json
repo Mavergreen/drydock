@@ -1,0 +1,11 @@
+{"schema":1,"targets":{
+"App":{"headers":[],"resources":[
+ {"kind":"file","path":"7_Seven_Up.lproj/a.txt"},
+ {"kind":"file","path":"0.lproj/b.txt"},
+ {"kind":"file","path":"9-z.lproj/c.txt"},
+ {"kind":"file","path":"x_1.lproj/d.txt"},
+ {"kind":"file","path":"12_ab.lproj/e.txt"},
+ {"kind":"file","path":"_x.lproj/f.txt"},
+ {"kind":"file","path":"Global.lproj/g.txt"},
+ {"kind":"file","path":"global.lproj/h.txt"},
+ {"kind":"file","path":"3_.lproj/i.txt"}],"sources":[]}}}

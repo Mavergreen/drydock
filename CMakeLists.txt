@@ -367,6 +367,7 @@ endif()
 
 # drydock-xcode: Xcode projects. Its plist reader lives in src/resources, which drydock-resources will reuse.
 add_executable(drydock-xcode cli/drydock-xcode.c src/xcode/plist_dump.c src/xcode/pbxproj.c src/xcode/write_inputs.c
+  src/xcode/write_export.c src/xcode/nsorder.c
   src/resources/asciiplist.c src/resources/bplist.c)
 target_include_directories(drydock-xcode PRIVATE src/resources src/xcode)
 set_target_properties(drydock-xcode PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -983,6 +984,7 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS)
   set_tests_properties(resources_keyed_asan PROPERTIES ENVIRONMENT
     "DRYDOCK_RESOURCES=${DRYDOCK_RESOURCES_EXE};DRYDOCK_RESOURCES_KEYED_DRIVER=$<TARGET_FILE:resources-keyed-asan-driver>;DRYDOCK_RESOURCES_BPLIST_DRIVER=$<TARGET_FILE:resources-bplist-driver>")
   add_executable(drydock-xcode-asan cli/drydock-xcode.c src/xcode/plist_dump.c src/xcode/pbxproj.c src/xcode/write_inputs.c
+  src/xcode/write_export.c src/xcode/nsorder.c
   src/resources/asciiplist.c src/resources/bplist.c)
   target_include_directories(drydock-xcode-asan PRIVATE src/resources src/xcode)
   set_target_properties(drydock-xcode-asan PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -1322,6 +1324,10 @@ set_tests_properties(xcode_plist PROPERTIES TIMEOUT 60 ENVIRONMENT "DRYDOCK_XCOD
 drydock_add_test(NAME xcode_inputs COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/inputs_test.sh")
 set_tests_properties(xcode_inputs PROPERTIES TIMEOUT 120 ENVIRONMENT "DRYDOCK_XCODE=${DRYDOCK_XCODE_EXE}")
+# platform: host-agnostic -- drydock-xcode export on the committed Xcode fixtures, laid out as their skeletons.
+drydock_add_test(NAME xcode_export COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+  sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/export_test.sh")
+set_tests_properties(xcode_export PROPERTIES TIMEOUT 120 ENVIRONMENT "DRYDOCK_XCODE=${DRYDOCK_XCODE_EXE}")
 if(APPLE)
   # platform: Apple only -- guard malloc, where ASan is absent (10.9), under truncated and malformed plists.
   drydock_add_test(NAME xcode_plist_gmalloc COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"

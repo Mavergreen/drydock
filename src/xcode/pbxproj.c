@@ -31,6 +31,7 @@ struct XProject {
     size_t cap;
     char *root, *root_real;
     const char *main_group;
+    int dirpath_set;   /* projectDirPath is not empty */
     XTarget *targets;
     size_t ntargets;
     char **strs;
@@ -265,6 +266,58 @@ static const char *lproj_of(XProject *p, const char *rel) {
     return keep(p, dup_n(start, n - 6));
 }
 
+/* 1 for a relative path of one or more components, none empty, . or .. */
+static int plain_rel(const char *s) {
+    const char *c, *e;
+    if (!s || !*s || *s == '/') return 0;
+    for (c = s;; c = e + 1) {
+        size_t n;
+        e = strchr(c, '/');
+        n = e ? (size_t)(e - c) : strlen(c);
+        if (n == 0 || (n == 1 && c[0] == '.') || (n == 2 && c[0] == '.' && c[1] == '.')) return 0;
+        if (!e) return 1;
+    }
+}
+
+/* The path of S as mulle-xcode-to-cmake spells it, which its goldens show is not resolve()'s: a SOURCE_ROOT file's
+ * path verbatim (./, .. and // kept: mulle-source-root-files); else the paths of its groups up to and including the
+ * main group joined with /, a group without a path adding nothing, a group path's trailing / dropped
+ * (iterm2-3.2.9's sources/), and a SOURCE_ROOT group counting as <group>
+ * (mulle-source-root-group-inside-group, where inputs and mulle disagree). NULL with *why for a spelling no golden
+ * pins: a ./, .. or // inside a group's path or a <group> file's, a group above S of another sourceTree, a chain that
+ * does not reach the main group, a non-empty projectDirPath. */
+static const char *spelling(XProject *p, const Slot *s, const char **why) {
+    const char *tree, *path, *gtree, *gpath;
+    char *r, *m;
+    long g;
+    *why = NULL;
+    if (p->dirpath_set) { *why = "the project's projectDirPath is not empty"; return NULL; }
+    as_str(bp_get(s->obj, "sourceTree"), &tree);
+    as_str(bp_get(s->obj, "path"), &path);
+    if (eq(tree, "SOURCE_ROOT") && path && *path && *path != '/') return path;
+    if (eq(s->id, p->main_group) || !eq(tree, "<group>")) { *why = "its sourceTree"; return NULL; }
+    if (!plain_rel(path)) { *why = "its path holds ./, .. or // (or none), inside a group"; return NULL; }
+    if (!(r = keep(p, dup_n(path, strlen(path))))) return NULL;
+    for (g = s->parent; g >= 0; g = p->slots[g].parent) {
+        const Slot *gs = &p->slots[g];
+        as_str(bp_get(gs->obj, "sourceTree"), &gtree);
+        as_str(bp_get(gs->obj, "path"), &gpath);
+        if (!eq(gtree, "<group>") && !eq(gtree, "SOURCE_ROOT")) { *why = "a group above it has another sourceTree"; return NULL; }
+        if (gpath && *gpath) {   /* a trailing / adds nothing: iTerm2's sources/ */
+            size_t gl = strlen(gpath);
+            char *gp;
+            while (gl > 1 && gpath[gl - 1] == '/') gl--;
+            if (!(gp = keep(p, dup_n(gpath, gl)))) return NULL;
+            if (!plain_rel(gp)) { *why = "a group above it has a path holding ./, .. or //"; return NULL; }
+            if (!(m = keep(p, path_append(gp, r)))) return NULL;
+            r = m;
+        }
+        if (eq(gs->id, p->main_group)) return r;
+    }
+    *why = "its groups do not reach the main group";
+    return NULL;
+}
+
 static int add(XProject *p, XTarget *t, size_t *cap, XPhase ph, XKind k, const char *path, const char *type,
                const char *vis, const char *variant, const char *ref) {
     XEntry *e;
@@ -283,6 +336,9 @@ static int add(XProject *p, XTarget *t, size_t *cap, XPhase ph, XKind k, const c
     e->visibility = vis;
     e->variant = variant;
     e->ref_id = ref;
+    e->phase_no = t->nphases - 1;
+    e->spelled = k == XK_PRODUCT ? path : NULL;
+    e->spelled_why = NULL;
     return 0;
 }
 
@@ -291,7 +347,9 @@ static int add_existing(XProject *p, XTarget *t, size_t *cap, XPhase ph, XKind k
     const char *rel = existing(p, s), *variant = NULL;
     if (!rel) return -1;
     if (k == XK_VARIANT && !(variant = lproj_of(p, rel)) && p->failed) return -1;
-    return add(p, t, cap, ph, k, rel, type, vis, variant, s->id);
+    if (add(p, t, cap, ph, k, rel, type, vis, variant, s->id)) return -1;
+    t->entries[t->n - 1].spelled = spelling(p, s, &t->entries[t->n - 1].spelled_why);
+    return p->failed ? -1 : 0;
 }
 
 /* "public", "private" or "project", from build file BF's ATTRIBUTES (checked to be a list of strings at open).
@@ -370,6 +428,12 @@ static int walk_target(XProject *p, const Slot *ts, XTarget *t) {
         else if (eq(ph->isa, "PBXResourcesBuildPhase")) kind = XP_RESOURCES, name = "resources";
         else if (IN(ph->isa, kIgnoredPhases)) continue;
         else return fail(p, "target %s has a %s (%s), which this does not read", t->name, ph->isa, ph->id);
+        if (!(t->nphases & (t->nphases - 1))) {   /* 0 or a power of two: full */
+            XPhase *m = realloc(t->phases, (t->nphases ? 2 * t->nphases : 1) * sizeof *m);
+            if (!m) return oom(p);
+            t->phases = m;
+        }
+        t->phases[t->nphases++] = kind;
         files = bp_get(ph->obj, "files");
         if (str_list(p, files, ph->id, "files")) return -1;
         for (j = 0; j < count(files); j++) {
@@ -471,7 +535,7 @@ static int index_parents(XProject *p, const BpNode *objects) {
     return 0;
 }
 
-static int open_project(XProject *p, const char *xcodeproj, const char *const *names, size_t nnames) {
+static int open_project(XProject *p, const char *xcodeproj, const char *const *names, size_t nnames, int flags) {
     char *file, real[PATH_MAX];
     uint8_t *buf;
     size_t n, i, j;
@@ -497,6 +561,7 @@ static int open_project(XProject *p, const char *xcodeproj, const char *const *n
     if (!eq(proj->isa, "PBXProject")) return fail(p, "the root object is a %s, not a PBXProject", proj->isa);
     if (str_of(p, proj, "projectDirPath", &dirpath)) return -1;
     if (!(dir = join(p, "", dirpath, "projectDirPath"))) return -1;
+    p->dirpath_set = dirpath && *dirpath;
     if (!(p->root = parent_dir(xcodeproj))) return oom(p);
     if (*dir) {
         char *r = path_append(p->root, dir);
@@ -533,7 +598,7 @@ static int open_project(XProject *p, const char *xcodeproj, const char *const *n
             if (eq(tn, names[i])) {
                 if (!eq(t->isa, "PBXNativeTarget"))
                     return fail(p, "target %s is a %s, not a PBXNativeTarget", names[i], t->isa);
-                found = t;
+                if (!found || !(flags & XP_FIRST_TARGET)) found = t;
             }
         }
         if (!found) return fail(p, "the project has no target %s", names[i]);
@@ -546,12 +611,17 @@ static int open_project(XProject *p, const char *xcodeproj, const char *const *n
 
 int xp_open(const char *xcodeproj, const char *const *targets, size_t ntargets, XProject **out, char *why,
             size_t whysz) {
+    return xp_open_flags(xcodeproj, targets, ntargets, 0, out, why, whysz);
+}
+
+int xp_open_flags(const char *xcodeproj, const char *const *targets, size_t ntargets, int flags, XProject **out,
+                  char *why, size_t whysz) {
     XProject *p = calloc(1, sizeof *p);
     *out = NULL;
     if (!p) { snprintf(why, whysz, "out of memory"); return 1; }
     p->why = why;
     p->whysz = whysz;
-    if (open_project(p, xcodeproj, targets, ntargets) || p->failed) {
+    if (open_project(p, xcodeproj, targets, ntargets, flags) || p->failed) {
         p->failed = 1;
         xp_close(p);
         return 1;
@@ -568,7 +638,7 @@ const XTarget *xp_target(const XProject *p, size_t i) { return i < p->ntargets ?
 void xp_close(XProject *p) {
     size_t i;
     if (!p) return;
-    for (i = 0; i < p->ntargets; i++) free(p->targets[i].entries);
+    for (i = 0; i < p->ntargets; i++) free(p->targets[i].entries), free(p->targets[i].phases);
     free(p->targets);
     for (i = 0; i < p->nstrs; i++) free(p->strs[i]);
     free(p->strs);

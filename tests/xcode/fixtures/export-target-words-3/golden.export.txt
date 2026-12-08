@@ -1,0 +1,224 @@
+
+
+##
+## CoreFoundation Files
+##
+
+set( CORE_FOUNDATION_SOURCES
+)
+
+
+##
+## MulleFoundation Files
+##
+
+set( MULLE_FOUNDATION_SOURCES
+)
+
+
+##
+## OSXFoundation Files
+##
+
+set( OSXFOUNDATION_SOURCES
+)
+
+
+##
+## xOSFoundation Files
+##
+
+set( XOS_FOUNDATION_SOURCES
+)
+
+
+##
+## FooBSDFoundation Files
+##
+
+set( FOO_BSD_FOUNDATION_SOURCES
+)
+
+
+##
+## Foundation Files
+##
+
+set( FOUNDATION_SOURCES
+)
+
+
+##
+## FooFoundation Files
+##
+
+set( FOO_FOUNDATION_SOURCES
+)
+
+
+##
+## MulleCoreFoundation Files
+##
+
+set( MULLE_CORE_FOUNDATION_SOURCES
+)
+
+
+##
+## OS Files
+##
+
+set( OS_SOURCES
+)
+
+
+##
+## BSD Files
+##
+
+set( BSD_SOURCES
+)
+
+
+##
+## OSFoo Files
+##
+
+set( OSFOO_SOURCES
+)
+
+
+##
+## BSDFoo Files
+##
+
+set( BSDFOO_SOURCES
+)
+
+
+##
+## MulleOSFoo Files
+##
+
+set( MULLE_OSFOO_SOURCES
+)
+
+
+##
+## MulleBSDFoo Files
+##
+
+set( MULLE_BSDFOO_SOURCES
+)
+
+
+##
+## MulleObjCOSFoo Files
+##
+
+set( MULLE_OBJC_OSFOO_SOURCES
+)
+
+
+##
+## MulleZOSFoundation Files
+##
+
+set( MULLE_ZOS_FOUNDATION_SOURCES
+)
+
+
+##
+## XMulleOSFoundation Files
+##
+
+set( XMULLE_OS_FOUNDATION_SOURCES
+)
+
+
+##
+## MulleObjCFoundation Files
+##
+
+set( MULLE_OBJC_FOUNDATION_SOURCES
+)
+
+
+##
+## MulleObjCXFoundation Files
+##
+
+set( MULLE_OBJC_XFOUNDATION_SOURCES
+)
+
+
+##
+## ObjCFoundation Files
+##
+
+set( OBJ_CFOUNDATION_SOURCES
+)
+
+
+##
+## OSFoundationKit Files
+##
+
+set( OS_FOUNDATION_KIT_SOURCES
+)
+
+
+##
+## OSFoundationX Files
+##
+
+set( OS_FOUNDATION_X_SOURCES
+)
+
+
+##
+## OSFoundationx Files
+##
+
+set( OS_FOUNDATIONX_SOURCES
+)
+
+
+##
+## FooOSFoundation Files
+##
+
+set( FOO_OS_FOUNDATION_SOURCES
+)
+
+
+##
+## A OSFoundation Files
+##
+
+set( A__OS_FOUNDATION_SOURCES
+)
+
+
+##
+## 1OSFoundation Files
+##
+
+set( 1OS_FOUNDATION_SOURCES
+)
+
+
+##
+## MulleObjCMulleObjC Files
+##
+
+set( MULLE_OBJC_MULLE_OBJC_SOURCES
+)
+
+
+##
+## OSFoundationOSFoundation Files
+##
+
+set( OS_FOUNDATION_OS_FOUNDATION_SOURCES
+)

@@ -9,6 +9,11 @@
  *     writes the targets' Sources, Headers and Resources phases as shipyard's mavericks-xcode-inputs does, byte for
  *     byte (see src/xcode/write_inputs.h), through FILE.json.tmp, so FILE.json is whole or as it was.
  *
+ *   drydock-xcode export [-r] -t NAME [-t NAME...] [sexport] PROJECT.xcodeproj
+ *     prints the targets' Sources, Headers and Resources phases as mulle-xcode-to-cmake -r -t NAME... sexport
+ *     prints them, byte for byte (see src/xcode/write_export.h); -r and sexport are taken and ignored, so shipyard's
+ *     invocation of mulle works unchanged. It refuses whatever inputs refuses, and what no golden pins.
+ *
  * Exit status: 0 printed or written; 1 refused or failed, the reason on stderr, nothing written; 2 usage.
  */
 #include <errno.h>
@@ -21,14 +26,16 @@
 #include "asciiplist.h"
 #include "pbxproj.h"
 #include "plist_dump.h"
+#include "write_export.h"
 #include "write_inputs.h"
 
 #define PLIST_MAX ((size_t)1 << 28)
 
 #define INPUTS_USAGE "drydock-xcode inputs --project ABS.xcodeproj --target NAME [--target NAME...] --output FILE.json"
+#define EXPORT_USAGE "drydock-xcode export [-r] -t NAME [-t NAME...] [sexport] PROJECT.xcodeproj"
 
 static int usage(void) {
-    fprintf(stderr, "usage: drydock-xcode plist-dump FILE\n       " INPUTS_USAGE "\n");
+    fprintf(stderr, "usage: drydock-xcode plist-dump FILE\n       " INPUTS_USAGE "\n       " EXPORT_USAGE "\n");
     return 2;
 }
 
@@ -133,8 +140,51 @@ static int inputs(int argc, char **argv) {
     return ok ? 0 : 1;
 }
 
+static int export_usage(void) {
+    fprintf(stderr, "usage: " EXPORT_USAGE "\n");
+    return 2;
+}
+
+/* mulle-xcode-to-cmake's -r -t NAME... sexport PROJECT; a relative PROJECT is taken from the current directory. */
+static int export_(int argc, char **argv) {
+    const char **names;
+    char *project = NULL, why[1024], cwd[4096];
+    size_t n = 0, *order;
+    int i, rc;
+    XProject *p;
+    if (!(names = malloc((size_t)argc * sizeof *names))) { fprintf(stderr, "drydock-xcode: out of memory\n"); return 1; }
+    for (i = 2; i < argc && argv[i][0] == '-'; i++) {
+        if (!strcmp(argv[i], "-r")) continue;
+        if (strcmp(argv[i], "-t") || i + 1 >= argc) { free(names); return export_usage(); }
+        names[n++] = argv[++i];
+    }
+    if (i + 2 == argc && !strcmp(argv[i], "sexport")) i++;
+    if (i + 1 != argc || !strcmp(argv[i], "sexport") || !n) { free(names); return export_usage(); }
+    if (argv[i][0] == '/') project = argv[i];
+    else if (!getcwd(cwd, sizeof cwd) || !(project = malloc(strlen(cwd) + strlen(argv[i]) + 2))) {
+        free(names);
+        fprintf(stderr, "drydock-xcode: cannot name the current directory\n");
+        return 1;
+    } else sprintf(project, "%s/%s", cwd, argv[i]);
+    /* Refusal is the union: what inputs refuses (it reads the last of two same-named targets), then mulle's reading. */
+    if (!(rc = xp_open(project, names, n, &p, why, sizeof why))) {
+        xp_close(p);
+        rc = xp_open_flags(project, names, n, XP_FIRST_TARGET, &p, why, sizeof why);
+    }
+    free(names);
+    if (project != argv[i]) free(project);
+    if (rc) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
+    if (!(order = malloc(xp_count(p) * sizeof *order))) rc = 1, snprintf(why, sizeof why, "out of memory");
+    else rc = inputs_order(p, order, why, sizeof why) || write_export(p, stdout, why, sizeof why);
+    free(order);
+    xp_close(p);
+    if (rc) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], "inputs")) return inputs(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "export")) return export_(argc, argv);
     if (argc != 3 || strcmp(argv[1], "plist-dump") || (argv[2][0] == '-' && argv[2][1])) return usage();
     return plist_dump_file(argv[2]);
 }

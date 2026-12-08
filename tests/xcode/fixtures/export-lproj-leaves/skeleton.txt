@@ -1,0 +1,14 @@
+12_ab.lproj
+7_Seven_Up.lproj
+0.lproj
+x_1.lproj
+01_x_y.lproj
+00_.lproj
+_x.lproj
+a_b.lproj
+dir/
+dir/00_Deep.lproj
+5_Five.lproj
+00_extra.lproj
+00-Dash.lproj
+99_Zed.lproj
