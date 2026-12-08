@@ -1,0 +1,72 @@
+
+
+##
+## ǅ Files
+##
+
+set( Ǆ_SOURCES
+main.c
+)
+
+
+##
+## Coreǅ Files
+##
+
+set( CORE_Ǆ_SOURCES
+main.c
+)
+
+
+##
+## ǅKit Files
+##
+
+set( ǄKIT_SOURCES
+main.c
+)
+
+
+##
+## CoreǅKit Files
+##
+
+set( CORE_ǄKIT_SOURCES
+main.c
+)
+
+
+##
+## ᾈ Files
+##
+
+set( ἈΙ_SOURCES
+main.c
+)
+
+
+##
+## Coreᾈ Files
+##
+
+set( CORE_ἈΙ_SOURCES
+main.c
+)
+
+
+##
+## ᾈKit Files
+##
+
+set( ἈΙKIT_SOURCES
+main.c
+)
+
+
+##
+## CoreᾈKit Files
+##
+
+set( CORE_ἈΙKIT_SOURCES
+main.c
+)

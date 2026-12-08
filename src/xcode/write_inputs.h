@@ -8,10 +8,10 @@
 #include "pbxproj.h"
 
 /* The targets in the order Foundation's -[NSString compare:] sorts their names: by code point once each name is
- * canonically decomposed (É is E and U+0301, so it sorts before Ea; ß and Ø stay whole and sort past ~). drydock
- * decomposes only what it knows, Latin-1 and Latin Extended-A: 0 with order[0..xp_count) filled, or 1 with why when
- * two or more targets are to be sorted and a name holds any other non-ASCII character or two combining marks in a
- * row (where Unicode reorders them), or two names are canonically equivalent (compare: calls them equal). */
+ * canonically decomposed (É is E and U+0301, so it sorts before Ea; ß and Ø stay whole and sort past ~), as
+ * nsorder.h does it: 0 with order[0..xp_count) filled, or 1 with why when two or more targets are to be sorted and a
+ * name holds a character nsorder does not know or two combining marks in a row (where Unicode reorders them), or
+ * two names are canonically equivalent (compare: calls them equal). */
 int inputs_order(const XProject *, size_t *order, char *why, size_t whysz);
 
 /* Writes {"schema":1,"targets":{NAME:{"headers":[...],"resources":[...],"sources":[...]}}}, one target and one entry

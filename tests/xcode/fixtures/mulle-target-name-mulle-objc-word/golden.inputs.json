@@ -1,0 +1,17 @@
+{"schema":1,"targets":{
+"CoreMulleObjC":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreMulleObjCKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreMulleObjCMulleObjC":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreMulleObjCMulleObjCKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"MulleObjC":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"MulleObjCKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"MulleObjCMulleObjC":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"MulleObjCMulleObjCKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]}}}

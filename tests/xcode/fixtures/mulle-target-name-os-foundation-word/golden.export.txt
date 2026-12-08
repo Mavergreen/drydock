@@ -1,0 +1,72 @@
+
+
+##
+## OSFoundation Files
+##
+
+set( OS_FOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## CoreOSFoundation Files
+##
+
+set( CORE_OS_FOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## OSFoundationKit Files
+##
+
+set( OS_FOUNDATION_KIT_SOURCES
+main.c
+)
+
+
+##
+## CoreOSFoundationKit Files
+##
+
+set( CORE_OS_FOUNDATION_KIT_SOURCES
+main.c
+)
+
+
+##
+## OSFoundationOSFoundation Files
+##
+
+set( OS_FOUNDATION_OS_FOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## CoreOSFoundationOSFoundation Files
+##
+
+set( CORE_OS_FOUNDATION_OS_FOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## OSFoundationOSFoundationKit Files
+##
+
+set( OS_FOUNDATION_OS_FOUNDATION_KIT_SOURCES
+main.c
+)
+
+
+##
+## CoreOSFoundationOSFoundationKit Files
+##
+
+set( CORE_OS_FOUNDATION_OS_FOUNDATION_KIT_SOURCES
+main.c
+)

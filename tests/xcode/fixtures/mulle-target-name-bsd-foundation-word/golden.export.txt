@@ -1,0 +1,72 @@
+
+
+##
+## BSDFoundation Files
+##
+
+set( BSD_FOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## CoreBSDFoundation Files
+##
+
+set( CORE_BSD_FOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## BSDFoundationKit Files
+##
+
+set( BSD_FOUNDATION_KIT_SOURCES
+main.c
+)
+
+
+##
+## CoreBSDFoundationKit Files
+##
+
+set( CORE_BSD_FOUNDATION_KIT_SOURCES
+main.c
+)
+
+
+##
+## BSDFoundationBSDFoundation Files
+##
+
+set( BSD_FOUNDATION_BSD_FOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## CoreBSDFoundationBSDFoundation Files
+##
+
+set( CORE_BSD_FOUNDATION_BSD_FOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## BSDFoundationBSDFoundationKit Files
+##
+
+set( BSD_FOUNDATION_BSD_FOUNDATION_KIT_SOURCES
+main.c
+)
+
+
+##
+## CoreBSDFoundationBSDFoundationKit Files
+##
+
+set( CORE_BSD_FOUNDATION_BSD_FOUNDATION_KIT_SOURCES
+main.c
+)

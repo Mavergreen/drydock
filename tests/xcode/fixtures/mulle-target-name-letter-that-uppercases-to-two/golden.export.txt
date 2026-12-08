@@ -1,0 +1,72 @@
+
+
+##
+## ß Files
+##
+
+set( SS_SOURCES
+main.c
+)
+
+
+##
+## Coreß Files
+##
+
+set( CORESS_SOURCES
+main.c
+)
+
+
+##
+## ßKit Files
+##
+
+set( SSKIT_SOURCES
+main.c
+)
+
+
+##
+## CoreßKit Files
+##
+
+set( CORESS_KIT_SOURCES
+main.c
+)
+
+
+##
+## ﬁ Files
+##
+
+set( FI_SOURCES
+main.c
+)
+
+
+##
+## Coreﬁ Files
+##
+
+set( COREFI_SOURCES
+main.c
+)
+
+
+##
+## ﬁKit Files
+##
+
+set( FIKIT_SOURCES
+main.c
+)
+
+
+##
+## CoreﬁKit Files
+##
+
+set( COREFI_KIT_SOURCES
+main.c
+)

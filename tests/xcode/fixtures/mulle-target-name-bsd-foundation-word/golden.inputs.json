@@ -1,0 +1,17 @@
+{"schema":1,"targets":{
+"BSDFoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"BSDFoundationBSDFoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"BSDFoundationBSDFoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"BSDFoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreBSDFoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreBSDFoundationBSDFoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreBSDFoundationBSDFoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreBSDFoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]}}}

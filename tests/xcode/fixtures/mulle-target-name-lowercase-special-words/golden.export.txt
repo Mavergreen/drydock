@@ -1,0 +1,216 @@
+
+
+##
+## mulleobjc Files
+##
+
+set( MULLEOBJC_SOURCES
+main.c
+)
+
+
+##
+## Coremulleobjc Files
+##
+
+set( COREMULLEOBJC_SOURCES
+main.c
+)
+
+
+##
+## mulleobjcKit Files
+##
+
+set( MULLEOBJC_KIT_SOURCES
+main.c
+)
+
+
+##
+## CoremulleobjcKit Files
+##
+
+set( COREMULLEOBJC_KIT_SOURCES
+main.c
+)
+
+
+##
+## bsdfoundation Files
+##
+
+set( BSDFOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## Corebsdfoundation Files
+##
+
+set( COREBSDFOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## bsdfoundationKit Files
+##
+
+set( BSDFOUNDATION_KIT_SOURCES
+main.c
+)
+
+
+##
+## CorebsdfoundationKit Files
+##
+
+set( COREBSDFOUNDATION_KIT_SOURCES
+main.c
+)
+
+
+##
+## osfoundation Files
+##
+
+set( OSFOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## Coreosfoundation Files
+##
+
+set( COREOSFOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## osfoundationKit Files
+##
+
+set( OSFOUNDATION_KIT_SOURCES
+main.c
+)
+
+
+##
+## CoreosfoundationKit Files
+##
+
+set( COREOSFOUNDATION_KIT_SOURCES
+main.c
+)
+
+
+##
+## MulleObjc Files
+##
+
+set( MULLE_OBJC_SOURCES
+main.c
+)
+
+
+##
+## CoreMulleObjc Files
+##
+
+set( CORE_MULLE_OBJC_SOURCES
+main.c
+)
+
+
+##
+## MulleObjcKit Files
+##
+
+set( MULLE_OBJC_KIT_SOURCES
+main.c
+)
+
+
+##
+## CoreMulleObjcKit Files
+##
+
+set( CORE_MULLE_OBJC_KIT_SOURCES
+main.c
+)
+
+
+##
+## BsdFoundation Files
+##
+
+set( BSD_FOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## CoreBsdFoundation Files
+##
+
+set( CORE_BSD_FOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## BsdFoundationKit Files
+##
+
+set( BSD_FOUNDATION_KIT_SOURCES
+main.c
+)
+
+
+##
+## CoreBsdFoundationKit Files
+##
+
+set( CORE_BSD_FOUNDATION_KIT_SOURCES
+main.c
+)
+
+
+##
+## OsFoundation Files
+##
+
+set( OS_FOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## CoreOsFoundation Files
+##
+
+set( CORE_OS_FOUNDATION_SOURCES
+main.c
+)
+
+
+##
+## OsFoundationKit Files
+##
+
+set( OS_FOUNDATION_KIT_SOURCES
+main.c
+)
+
+
+##
+## CoreOsFoundationKit Files
+##
+
+set( CORE_OS_FOUNDATION_KIT_SOURCES
+main.c
+)

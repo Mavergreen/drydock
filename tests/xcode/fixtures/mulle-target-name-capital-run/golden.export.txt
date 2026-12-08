@@ -1,0 +1,72 @@
+
+
+##
+## XML Files
+##
+
+set( XML_SOURCES
+main.c
+)
+
+
+##
+## CoreXML Files
+##
+
+set( CORE_XML_SOURCES
+main.c
+)
+
+
+##
+## XMLKit Files
+##
+
+set( XMLKIT_SOURCES
+main.c
+)
+
+
+##
+## CoreXMLKit Files
+##
+
+set( CORE_XMLKIT_SOURCES
+main.c
+)
+
+
+##
+## HTTPS Files
+##
+
+set( HTTPS_SOURCES
+main.c
+)
+
+
+##
+## CoreHTTPS Files
+##
+
+set( CORE_HTTPS_SOURCES
+main.c
+)
+
+
+##
+## HTTPSKit Files
+##
+
+set( HTTPSKIT_SOURCES
+main.c
+)
+
+
+##
+## CoreHTTPSKit Files
+##
+
+set( CORE_HTTPSKIT_SOURCES
+main.c
+)

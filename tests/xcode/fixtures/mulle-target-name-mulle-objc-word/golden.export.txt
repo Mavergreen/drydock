@@ -1,0 +1,72 @@
+
+
+##
+## MulleObjC Files
+##
+
+set( MULLE_OBJC_SOURCES
+main.c
+)
+
+
+##
+## CoreMulleObjC Files
+##
+
+set( CORE_MULLE_OBJC_SOURCES
+main.c
+)
+
+
+##
+## MulleObjCKit Files
+##
+
+set( MULLE_OBJC_KIT_SOURCES
+main.c
+)
+
+
+##
+## CoreMulleObjCKit Files
+##
+
+set( CORE_MULLE_OBJC_KIT_SOURCES
+main.c
+)
+
+
+##
+## MulleObjCMulleObjC Files
+##
+
+set( MULLE_OBJC_MULLE_OBJC_SOURCES
+main.c
+)
+
+
+##
+## CoreMulleObjCMulleObjC Files
+##
+
+set( CORE_MULLE_OBJC_MULLE_OBJC_SOURCES
+main.c
+)
+
+
+##
+## MulleObjCMulleObjCKit Files
+##
+
+set( MULLE_OBJC_MULLE_OBJC_KIT_SOURCES
+main.c
+)
+
+
+##
+## CoreMulleObjCMulleObjCKit Files
+##
+
+set( CORE_MULLE_OBJC_MULLE_OBJC_KIT_SOURCES
+main.c
+)

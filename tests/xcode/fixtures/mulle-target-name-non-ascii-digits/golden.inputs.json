@@ -1,0 +1,17 @@
+{"schema":1,"targets":{
+"Core١٢":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"Core١٢Kit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"Core٣":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"Core٣Kit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"١٢":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"١٢Kit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"٣":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"٣Kit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]}}}

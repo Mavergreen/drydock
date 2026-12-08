@@ -30,7 +30,7 @@ int inputs_order(const XProject *p, size_t *order, char *why, size_t whysz) {
         if (!(keys[i].cp = malloc((strlen(name) * 2 + 1) * sizeof *keys[i].cp))) {
             snprintf(why, whysz, "out of memory");
             rc = 1;
-        } else if ((keys[i].n = ns_decompose(name, keys[i].cp, 0)) < 0) {
+        } else if ((keys[i].n = ns_decompose(name, keys[i].cp)) < 0) {
             snprintf(why, whysz, "cannot order target %s as Foundation's compare: does: it holds a character "
                      "drydock does not decompose", name);
             rc = 1;

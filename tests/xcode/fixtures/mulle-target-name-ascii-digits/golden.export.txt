@@ -1,0 +1,72 @@
+
+
+##
+## 2 Files
+##
+
+set( 2_SOURCES
+main.c
+)
+
+
+##
+## Core2 Files
+##
+
+set( CORE2_SOURCES
+main.c
+)
+
+
+##
+## 2Kit Files
+##
+
+set( 2KIT_SOURCES
+main.c
+)
+
+
+##
+## Core2Kit Files
+##
+
+set( CORE2_KIT_SOURCES
+main.c
+)
+
+
+##
+## 42 Files
+##
+
+set( 42_SOURCES
+main.c
+)
+
+
+##
+## Core42 Files
+##
+
+set( CORE42_SOURCES
+main.c
+)
+
+
+##
+## 42Kit Files
+##
+
+set( 42_KIT_SOURCES
+main.c
+)
+
+
+##
+## Core42Kit Files
+##
+
+set( CORE42_KIT_SOURCES
+main.c
+)

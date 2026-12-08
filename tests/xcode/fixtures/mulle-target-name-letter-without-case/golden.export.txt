@@ -1,0 +1,72 @@
+
+
+##
+## 日本 Files
+##
+
+set( 日本_SOURCES
+main.c
+)
+
+
+##
+## Core日本 Files
+##
+
+set( CORE日本_SOURCES
+main.c
+)
+
+
+##
+## 日本Kit Files
+##
+
+set( 日本_KIT_SOURCES
+main.c
+)
+
+
+##
+## Core日本Kit Files
+##
+
+set( CORE日本_KIT_SOURCES
+main.c
+)
+
+
+##
+## א Files
+##
+
+set( א_SOURCES
+main.c
+)
+
+
+##
+## Coreא Files
+##
+
+set( COREא_SOURCES
+main.c
+)
+
+
+##
+## אKit Files
+##
+
+set( אKIT_SOURCES
+main.c
+)
+
+
+##
+## CoreאKit Files
+##
+
+set( COREא_KIT_SOURCES
+main.c
+)

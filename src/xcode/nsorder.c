@@ -38,31 +38,50 @@ static const uint16_t kDecomp[][3] = {
 
 static int is_mark(uint32_t c) { return c >= 0x300 && c < 0x370; }
 
-long ns_decompose(const char *s8, uint32_t *out, int wide) {
-    const uint8_t *s = (const uint8_t *)s8;
+/* 1 for a character above Latin Extended-A that has no canonical decomposition and that drydock knows to be one:
+ * the DŽ digraphs, Hebrew letters, Arabic-Indic digits, general punctuation, CJK Unified Ideographs, the Latin
+ * ligatures, pictographs and emoji (the classes mulle-target-name-* and mulle-non-ascii-path hold). */
+static int whole(uint32_t c) {
+    return (c >= 0x1C4 && c <= 0x1CC) || (c >= 0x1F1 && c <= 0x1F3) || (c >= 0x5D0 && c <= 0x5EA) ||
+           (c >= 0x660 && c <= 0x669) || (c >= 0x2010 && c <= 0x2027) || (c >= 0x4E00 && c <= 0x9FFF) ||
+           (c >= 0xFB00 && c <= 0xFB06) || (c >= 0x1F300 && c <= 0x1FAFF);
+}
+
+/* The Greek titlecase letters with ypogegrammeni (U+1F88-1F8F, 1F98-1F9F, 1FA8-1FAF, 1FBC, 1FCC, 1FFC), decomposed
+ * into out: Alpha, Eta or Omega, a breathing and an accent where they have one, then U+0345; their count or 0. */
+static long greek_title(uint32_t c, uint32_t *out) {
+    static const uint32_t kBase[] = {0x391, 0x397, 0x3A9}, kAccent[] = {0, 0x300, 0x301, 0x342};
     long n = 0;
-    size_t i, k;
+    uint32_t k;
+    if (c == 0x1FBC || c == 0x1FCC || c == 0x1FFC) {
+        out[n++] = c == 0x1FBC ? 0x391 : c == 0x1FCC ? 0x397 : 0x3A9;
+    } else if ((c >= 0x1F88 && c <= 0x1F8F) || (c >= 0x1F98 && c <= 0x1F9F) || (c >= 0x1FA8 && c <= 0x1FAF)) {
+        k = c & 7;
+        out[n++] = kBase[(c - 0x1F88) >> 4];
+        out[n++] = k & 1 ? 0x314 : 0x313;
+        if (k >> 1) out[n++] = kAccent[k >> 1];
+    } else return 0;
+    out[n++] = 0x345;
+    return n;
+}
+
+long ns_decompose(const char *s8, uint32_t *out) {
+    const uint8_t *s = (const uint8_t *)s8;
+    long n = 0, g;
+    size_t k;
     while (*s) {
         uint32_t c;
         if (*s < 0x80) c = *s++;
         else if ((*s & 0xE0) == 0xC0 && (s[1] & 0xC0) == 0x80) {
             c = (uint32_t)(s[0] & 0x1F) << 6 | (s[1] & 0x3F);
             s += 2;
-        } else if (wide && (*s & 0xF0) == 0xE0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) {
+        } else if ((*s & 0xF0) == 0xE0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) {
             c = (uint32_t)(s[0] & 0x0F) << 12 | (uint32_t)(s[1] & 0x3F) << 6 | (s[2] & 0x3F);
             s += 3;
-            if (c < 0x4E00 || c > 0x9FFF) return -1;   /* CJK Unified Ideographs: none decomposes */
-            out[n++] = c;
-            continue;
-        } else if (wide && (*s & 0xF8) == 0xF0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 &&
-                   (s[3] & 0xC0) == 0x80) {
+        } else if ((*s & 0xF8) == 0xF0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 && (s[3] & 0xC0) == 0x80) {
             c = (uint32_t)(s[0] & 0x07) << 18 | (uint32_t)(s[1] & 0x3F) << 12 | (uint32_t)(s[2] & 0x3F) << 6 |
                 (s[3] & 0x3F);
             s += 4;
-            if (c < 0x1F300 || c > 0x1FAFF) return -1;   /* pictographs and emoji: none decomposes */
-            out[n++] = 0xD800 + ((c - 0x10000) >> 10);   /* compare: compares UTF-16 units */
-            out[n++] = 0xDC00 + ((c - 0x10000) & 0x3FF);
-            continue;
         } else return -1;
         if (c >= 0x80 && c < 0x180) {
             for (k = 0; k < sizeof kDecomp / sizeof kDecomp[0] && kDecomp[k][0] != c; k++) {}
@@ -70,13 +89,21 @@ long ns_decompose(const char *s8, uint32_t *out, int wide) {
                 out[n++] = kDecomp[k][1];
                 c = kDecomp[k][2];
             }
-        } else if (c >= 0x180 && !(is_mark(c) && c != 0x340 && c != 0x341 && c != 0x343 && c != 0x344)) {
+        } else if (is_mark(c)) {
+            /* two marks in a row are reordered by Unicode; U+0340-0344 decompose */
+            if ((n && is_mark(out[n - 1])) || c == 0x340 || c == 0x341 || c == 0x343 || c == 0x344) return -1;
+        } else if ((g = greek_title(c, out + n)) > 0) {
+            n += g;
+            continue;
+        } else if (c >= 0x180 && !whole(c)) {
             return -1;
+        }
+        if (c >= 0x10000) {   /* compare: compares UTF-16 units */
+            out[n++] = 0xD800 + ((c - 0x10000) >> 10);
+            c = 0xDC00 + ((c - 0x10000) & 0x3FF);
         }
         out[n++] = c;
     }
-    for (i = 1; i < (size_t)n; i++)
-        if (is_mark(out[i]) && is_mark(out[i - 1])) return -1;
     return n;
 }
 

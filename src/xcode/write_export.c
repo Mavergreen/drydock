@@ -72,30 +72,84 @@ static char *dup_n(const char *s, size_t n) {
 static size_t utf8(const unsigned char *s, uint32_t *c) {
     if (*s < 0x80) { *c = *s; return 1; }
     if ((*s & 0xE0) == 0xC0 && (s[1] & 0xC0) == 0x80) { *c = (uint32_t)(s[0] & 0x1F) << 6 | (s[1] & 0x3F); return 2; }
+    if ((*s & 0xF0) == 0xE0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) {
+        *c = (uint32_t)(s[0] & 0x0F) << 12 | (uint32_t)(s[1] & 0x3F) << 6 | (s[2] & 0x3F);
+        return 3;
+    }
+    if ((*s & 0xF8) == 0xF0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 && (s[3] & 0xC0) == 0x80) {
+        *c = (uint32_t)(s[0] & 0x07) << 18 | (uint32_t)(s[1] & 0x3F) << 12 | (uint32_t)(s[2] & 0x3F) << 6 |
+             (s[3] & 0x3F);
+        return 4;
+    }
     return 0;
 }
 
-static int is_mark(uint32_t c) { return c >= 0x300 && c < 0x370; }
-static int is_upper(uint32_t c) { return (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7); }
-static int is_lower(uint32_t c) { return (c >= 'a' && c <= 'z') || (c >= 0xDF && c <= 0xFF && c != 0xF7); }
+static int put_cp(Ex *e, Buf *b, uint32_t c) {
+    char u[4];
+    size_t n;
+    if (c < 0x80) u[0] = (char)c, n = 1;
+    else if (c < 0x800) u[0] = (char)(0xC0 | c >> 6), u[1] = (char)(0x80 | (c & 0x3F)), n = 2;
+    else if (c < 0x10000)
+        u[0] = (char)(0xE0 | c >> 12), u[1] = (char)(0x80 | (c >> 6 & 0x3F)), u[2] = (char)(0x80 | (c & 0x3F)), n = 3;
+    else
+        u[0] = (char)(0xF0 | c >> 18), u[1] = (char)(0x80 | (c >> 12 & 0x3F)), u[2] = (char)(0x80 | (c >> 6 & 0x3F)),
+        u[3] = (char)(0x80 | (c & 0x3F)), n = 4;
+    return put(e, b, u, n);
+}
+
+/* The character classes of a target name, as mulle-target-name-* and mulle-target-names-* show them. */
+enum { C_NONE, C_UPPER, C_LOWER, C_CASELESS, C_DIGIT, C_MARK, C_OTHER };
+
+static int greek_title(uint32_t c) {   /* titlecase with ypogegrammeni: ᾈ */
+    return (c >= 0x1F88 && c <= 0x1F8F) || (c >= 0x1F98 && c <= 0x1F9F) || (c >= 0x1FA8 && c <= 0x1FAF) ||
+           c == 0x1FBC || c == 0x1FCC || c == 0x1FFC;
+}
+
+static int class_of(uint32_t c) {
+    if ((c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7)) return C_UPPER;
+    if ((c >= 'a' && c <= 'z') || (c >= 0xDF && c <= 0xFF && c != 0xF7)) return C_LOWER;
+    if (c >= '0' && c <= '9') return C_DIGIT;
+    if (c == '\t' || (c >= 0x20 && c < 0x7F)) return C_OTHER;
+    /* Latin-1's symbols and punctuation (not ª º µ ¹ ² ³ ¼ ½ ¾ or the soft hyphen), × and ÷: mulle-target-name-non-ascii-symbol */
+    if ((c >= 0xA0 && c <= 0xBF && c != 0xAA && c != 0xAD && c != 0xB2 && c != 0xB3 && c != 0xB5 && c != 0xB9 &&
+         c != 0xBA && c != 0xBC && c != 0xBD && c != 0xBE) || c == 0xD7 || c == 0xF7)
+        return C_OTHER;
+    if (c >= 0x300 && c < 0x370 && c != 0x340 && c != 0x341 && c != 0x343 && c != 0x344) return C_MARK;
+    /* the DŽ digraphs, whose titlecase Dž counts as uppercase, and the Greek titlecase: mulle-target-name-titlecase-letter */
+    if (c == 0x1C4 || c == 0x1C5 || c == 0x1C7 || c == 0x1C8 || c == 0x1CA || c == 0x1CB || c == 0x1F1 || c == 0x1F2 ||
+        greek_title(c))
+        return C_UPPER;
+    if (c == 0x1C6 || c == 0x1C9 || c == 0x1CC || c == 0x1F3) return C_LOWER;
+    if (c >= 0xFB00 && c <= 0xFB06) return C_LOWER;   /* ligatures: mulle-target-name-letter-that-uppercases-to-two */
+    if ((c >= 0x5D0 && c <= 0x5EA) || (c >= 0x4E00 && c <= 0x9FFF)) return C_CASELESS;   /* -letter-without-case */
+    if (c >= 0x660 && c <= 0x669) return C_DIGIT;                                          /* -non-ascii-digits */
+    if ((c >= 0x2010 && c <= 0x2027) || (c >= 0x1F300 && c <= 0x1FAFF)) return C_OTHER;    /* -non-ascii-symbol */
+    return C_NONE;
+}
 
 /* C uppercased as Foundation's uppercaseString does, onto B. */
 static int put_upper(Ex *e, Buf *b, uint32_t c) {
-    char u[3];
-    if (c < 0x80) { u[0] = (char)(c >= 'a' && c <= 'z' ? c - 32 : c); return put(e, b, u, 1); }
+    static const char *const kLig[] = {"FF", "FI", "FL", "FFI", "FFL", "ST", "ST"};
+    if (c < 0x80) return put_cp(e, b, c >= 'a' && c <= 'z' ? c - 32 : c);
     if (c == 0xDF) return puts_(e, b, "SS");                     /* Straße: STRASSE */
-    if (c == 0xFF) return puts_(e, b, "\xC5\xB8");               /* U+0178 */
-    if (c >= 0xE0 && c != 0xF7 && c < 0x100) c -= 0x20;
-    u[0] = (char)(0xC0 | c >> 6);
-    u[1] = (char)(0x80 | (c & 0x3F));
-    return put(e, b, u, 2);
+    if (c == 0xFF) return put_cp(e, b, 0x178);
+    if (c >= 0xE0 && c != 0xF7 && c < 0x100) return put_cp(e, b, c - 0x20);
+    if (c >= 0x1C4 && c <= 0x1CC) return put_cp(e, b, 0x1C4 + (c - 0x1C4) / 3 * 3);
+    if (c >= 0x1F1 && c <= 0x1F3) return put_cp(e, b, 0x1F1);
+    if (c >= 0xFB00 && c <= 0xFB06) return puts_(e, b, kLig[c - 0xFB00]);
+    if (greek_title(c)) {                                         /* ᾈ: ἈΙ */
+        uint32_t base = c == 0x1FBC ? 0x391 : c == 0x1FCC ? 0x397 : c == 0x1FFC ? 0x3A9 : c - 0x80;
+        return put_cp(e, b, base) || put_cp(e, b, 0x399);
+    }
+    return put_cp(e, b, c);
 }
 
-/* The variable prefix of target NAME, without its trailing _. Observed rule (mulle-target-names-*,
- * export-target-words*): after replacing MulleObjC by MulleObjc, OSFoundation by OsFoundation and BSDFoundation by
- * BsdFoundation, an uppercase letter at index 2 or later that follows a letter that is not uppercase gets a _ before
- * it; letters and digits are uppercased, and everything else becomes _. Refused: a character outside ASCII, Latin-1's
- * letters and the combining marks, a control character but tab, and a combining mark before an uppercase letter. */
+/* The variable prefix of target NAME, without its trailing _. Observed rule (mulle-target-name-*,
+ * mulle-target-names-*, export-target-words*): after replacing MulleObjC by MulleObjc, OSFoundation by OsFoundation
+ * and BSDFoundation by BsdFoundation, an uppercase or titlecase letter at character index 2 or later that follows a
+ * character that is not one gets a _ before it; letters and digits are uppercased (ß as SS, ﬁ as FI, ᾈ as ἈΙ),
+ * caseless letters and digits kept, and every other character becomes one _. Refused: a character class_of does
+ * not know, and a combining mark before an uppercase letter. */
 static int target_var(Ex *e, const char *name, Buf *v) {
     static const char *const kWords[][2] = {{"MulleObjC", "MulleObjc"}, {"OSFoundation", "OsFoundation"},
                                             {"BSDFoundation", "BsdFoundation"}};
@@ -103,23 +157,23 @@ static int target_var(Ex *e, const char *name, Buf *v) {
     const unsigned char *c;
     uint32_t cp, prev = 0;
     size_t k, i = 0, len;
+    int cl;
     if (!own(e, s)) return -1;
     for (k = 0; k < sizeof kWords / sizeof kWords[0]; k++)
         for (at = s; (at = strstr(at, kWords[k][0])) != NULL; at += strlen(kWords[k][0]))
             memcpy(at, kWords[k][1], strlen(kWords[k][1]));
     for (c = (const unsigned char *)s; *c; c += len, i++, prev = cp) {
-        if (!(len = utf8(c, &cp)) || (cp >= 0x80 && cp < 0xC0) || cp == 0x7F || (cp < 0x20 && cp != '\t') ||
-            (cp >= 0x100 && !is_mark(cp)))
+        if (!(len = utf8(c, &cp)) || (cl = class_of(cp)) == C_NONE)
             return fail(e, "target %s: a character in its name whose variable no golden pins", name);
-        if (i >= 2 && is_upper(cp) && !is_upper(prev)) {
-            if (is_mark(prev))
+        if (i >= 2 && cl == C_UPPER && class_of(prev) != C_UPPER) {
+            if (class_of(prev) == C_MARK)
                 return fail(e, "target %s: a combining mark before an uppercase letter, whose variable no golden "
                             "pins", name);
             if (puts_(e, v, "_")) return -1;
         }
-        if (is_upper(cp) || is_lower(cp) || (cp >= '0' && cp <= '9')) {
+        if (cl == C_UPPER || cl == C_LOWER || cl == C_DIGIT) {
             if (put_upper(e, v, cp)) return -1;
-        } else if (is_mark(cp)) {
+        } else if (cl == C_MARK || cl == C_CASELESS) {
             if (put(e, v, (const char *)c, len)) return -1;
         } else if (puts_(e, v, "_")) return -1;
     }
@@ -140,7 +194,7 @@ static int check_path(Ex *e, const char *s, const char *what, const char *id) {
         if ((*c < 0x20 && *c != '\t') || *c == 0x7F)
             return fail(e, "%s (%s): the path %s holds a control character, whose spelling no golden pins", what, id, s);
     if (!(u = malloc((2 * strlen(s) + 1) * sizeof *u))) return fail(e, "out of memory");
-    n = ns_decompose(s, u, 1);
+    n = ns_decompose(s, u);
     free(u);
     if (n < 0)
         return fail(e, "%s (%s): the path %s holds a character whose spelling and order no golden pins", what, id, s);
@@ -178,7 +232,7 @@ static int sort_strings(Ex *e, const char **v, size_t n, const char *what) {
     for (i = 0; i < n && !rc; i++) {
         k[i].s = v[i];
         if (!(k[i].u = malloc((2 * strlen(v[i]) + 1) * sizeof *k[i].u))) rc = fail(e, "out of memory");
-        else if ((k[i].n = ns_decompose(v[i], k[i].u, 1)) < 0)
+        else if ((k[i].n = ns_decompose(v[i], k[i].u)) < 0)
             rc = fail(e, "%s: cannot order %s as compare: does: it holds a character drydock does not decompose",
                       what, v[i]);
     }

@@ -1,0 +1,72 @@
+
+
+##
+## _ Files
+##
+
+set( __SOURCES
+main.c
+)
+
+
+##
+## Core_ Files
+##
+
+set( CORE__SOURCES
+main.c
+)
+
+
+##
+## _Kit Files
+##
+
+set( _KIT_SOURCES
+main.c
+)
+
+
+##
+## Core_Kit Files
+##
+
+set( CORE__KIT_SOURCES
+main.c
+)
+
+
+##
+## __ Files
+##
+
+set( ___SOURCES
+main.c
+)
+
+
+##
+## Core__ Files
+##
+
+set( CORE___SOURCES
+main.c
+)
+
+
+##
+## __Kit Files
+##
+
+set( ___KIT_SOURCES
+main.c
+)
+
+
+##
+## Core__Kit Files
+##
+
+set( CORE___KIT_SOURCES
+main.c
+)

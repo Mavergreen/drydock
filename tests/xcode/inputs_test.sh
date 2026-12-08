@@ -90,7 +90,8 @@ elif cmp -s "$T/w/case-order.json" "$d/golden.inputs.json"; then pass "case-orde
 else flunk "case-order does not match its golden"; fi
 
 # Where drydock cannot show the order compare: gives, it refuses: sort-order with one target renamed, to a name
-# canonically equal to another's (A and U+030A, as Å), or to one holding a character it does not decompose (U+65E5).
+# canonically equal to another's (A and U+030A, as Å), or to one holding a character whose decomposition it does
+# not know (U+0400, Cyrillic, which decomposes).
 renamed() {  # WHAT NAME: sort-order with target Ab renamed NAME refuses, saying why
   _what=$1 _name=$2
   rm -rf "$T/w/renamed" "$T/w/renamed.json"
@@ -111,7 +112,7 @@ renamed() {  # WHAT NAME: sort-order with target Ab renamed NAME refuses, saying
     || flunk "sort refusal, $_what: exit $rc, $(cat "$T/err")"
 }
 renamed "canonically equal names" "$(printf 'A\314\212')"
-renamed "a character drydock does not decompose" "$(printf '\346\227\245')"
+renamed "a character drydock does not decompose" "$(printf '\320\200')"
 # The control: the rename itself, to a name it can order, is accepted.
 renamed_ok=$(printf 'Ab2')
 rm -rf "$T/w/renamed"

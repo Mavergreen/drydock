@@ -1,0 +1,383 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+		EA4AEF620000000000000001 /* main.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = main.c;
+			sourceTree = "<group>";
+		};
+		EA4AEF620000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				EA4AEF620000000000000001 /* main.c */,
+			);
+			sourceTree = "<group>";
+		};
+		EA4AEF620000000000000005 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		EA4AEF620000000000000004 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA4AEF620000000000000005 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EA4AEF620000000000000006 /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = EA4AEF620000000000000001 /* main.c */;
+		};
+		EA4AEF620000000000000007 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EA4AEF620000000000000006 /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EA4AEF620000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		EA4AEF620000000000000009 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA4AEF620000000000000008 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EA4AEF62000000000000000A = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EA4AEF620000000000000009;
+			buildPhases = (
+				EA4AEF620000000000000007 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "BSDFoundation";
+			productName = "BSDFoundation";
+			productType = "com.apple.product-type.library.static";
+		};
+		EA4AEF62000000000000000B /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = EA4AEF620000000000000001 /* main.c */;
+		};
+		EA4AEF62000000000000000C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EA4AEF62000000000000000B /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EA4AEF62000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		EA4AEF62000000000000000E = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA4AEF62000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EA4AEF62000000000000000F = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EA4AEF62000000000000000E;
+			buildPhases = (
+				EA4AEF62000000000000000C /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "CoreBSDFoundation";
+			productName = "CoreBSDFoundation";
+			productType = "com.apple.product-type.library.static";
+		};
+		EA4AEF620000000000000010 /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = EA4AEF620000000000000001 /* main.c */;
+		};
+		EA4AEF620000000000000011 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EA4AEF620000000000000010 /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EA4AEF620000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		EA4AEF620000000000000013 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA4AEF620000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EA4AEF620000000000000014 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EA4AEF620000000000000013;
+			buildPhases = (
+				EA4AEF620000000000000011 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "BSDFoundationKit";
+			productName = "BSDFoundationKit";
+			productType = "com.apple.product-type.library.static";
+		};
+		EA4AEF620000000000000015 /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = EA4AEF620000000000000001 /* main.c */;
+		};
+		EA4AEF620000000000000016 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EA4AEF620000000000000015 /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EA4AEF620000000000000017 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		EA4AEF620000000000000018 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA4AEF620000000000000017 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EA4AEF620000000000000019 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EA4AEF620000000000000018;
+			buildPhases = (
+				EA4AEF620000000000000016 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "CoreBSDFoundationKit";
+			productName = "CoreBSDFoundationKit";
+			productType = "com.apple.product-type.library.static";
+		};
+		EA4AEF62000000000000001A /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = EA4AEF620000000000000001 /* main.c */;
+		};
+		EA4AEF62000000000000001B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EA4AEF62000000000000001A /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EA4AEF62000000000000001C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		EA4AEF62000000000000001D = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA4AEF62000000000000001C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EA4AEF62000000000000001E = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EA4AEF62000000000000001D;
+			buildPhases = (
+				EA4AEF62000000000000001B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "BSDFoundationBSDFoundation";
+			productName = "BSDFoundationBSDFoundation";
+			productType = "com.apple.product-type.library.static";
+		};
+		EA4AEF62000000000000001F /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = EA4AEF620000000000000001 /* main.c */;
+		};
+		EA4AEF620000000000000020 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EA4AEF62000000000000001F /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EA4AEF620000000000000021 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		EA4AEF620000000000000022 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA4AEF620000000000000021 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EA4AEF620000000000000023 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EA4AEF620000000000000022;
+			buildPhases = (
+				EA4AEF620000000000000020 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "CoreBSDFoundationBSDFoundation";
+			productName = "CoreBSDFoundationBSDFoundation";
+			productType = "com.apple.product-type.library.static";
+		};
+		EA4AEF620000000000000024 /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = EA4AEF620000000000000001 /* main.c */;
+		};
+		EA4AEF620000000000000025 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EA4AEF620000000000000024 /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EA4AEF620000000000000026 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		EA4AEF620000000000000027 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA4AEF620000000000000026 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EA4AEF620000000000000028 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EA4AEF620000000000000027;
+			buildPhases = (
+				EA4AEF620000000000000025 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "BSDFoundationBSDFoundationKit";
+			productName = "BSDFoundationBSDFoundationKit";
+			productType = "com.apple.product-type.library.static";
+		};
+		EA4AEF620000000000000029 /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = EA4AEF620000000000000001 /* main.c */;
+		};
+		EA4AEF62000000000000002A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EA4AEF620000000000000029 /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EA4AEF62000000000000002B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		EA4AEF62000000000000002C = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA4AEF62000000000000002B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EA4AEF62000000000000002D = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EA4AEF62000000000000002C;
+			buildPhases = (
+				EA4AEF62000000000000002A /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "CoreBSDFoundationBSDFoundationKit";
+			productName = "CoreBSDFoundationBSDFoundationKit";
+			productType = "com.apple.product-type.library.static";
+		};
+		EA4AEF620000000000000003 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+			};
+			buildConfigurationList = EA4AEF620000000000000004 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = English;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = EA4AEF620000000000000002;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				EA4AEF62000000000000000A,
+				EA4AEF62000000000000000F,
+				EA4AEF620000000000000014,
+				EA4AEF620000000000000019,
+				EA4AEF62000000000000001E,
+				EA4AEF620000000000000023,
+				EA4AEF620000000000000028,
+				EA4AEF62000000000000002D,
+			);
+		};
+	};
+	rootObject = EA4AEF620000000000000003 /* Project object */;
+}

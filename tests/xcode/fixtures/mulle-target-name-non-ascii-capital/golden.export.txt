@@ -1,0 +1,72 @@
+
+
+##
+## É Files
+##
+
+set( É_SOURCES
+main.c
+)
+
+
+##
+## CoreÉ Files
+##
+
+set( CORE_É_SOURCES
+main.c
+)
+
+
+##
+## ÉKit Files
+##
+
+set( ÉKIT_SOURCES
+main.c
+)
+
+
+##
+## CoreÉKit Files
+##
+
+set( CORE_ÉKIT_SOURCES
+main.c
+)
+
+
+##
+## ÜÑ Files
+##
+
+set( ÜÑ_SOURCES
+main.c
+)
+
+
+##
+## CoreÜÑ Files
+##
+
+set( CORE_ÜÑ_SOURCES
+main.c
+)
+
+
+##
+## ÜÑKit Files
+##
+
+set( ÜÑKIT_SOURCES
+main.c
+)
+
+
+##
+## CoreÜÑKit Files
+##
+
+set( CORE_ÜÑKIT_SOURCES
+main.c
+)

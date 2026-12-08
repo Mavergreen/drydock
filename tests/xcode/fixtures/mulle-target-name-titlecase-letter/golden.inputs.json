@@ -1,0 +1,17 @@
+{"schema":1,"targets":{
+"Coreǅ":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreǅKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"Coreᾈ":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreᾈKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"ǅ":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"ǅKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"ᾈ":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"ᾈKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]}}}

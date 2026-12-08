@@ -1,0 +1,72 @@
+
+
+##
+## ٣ Files
+##
+
+set( ٣_SOURCES
+main.c
+)
+
+
+##
+## Core٣ Files
+##
+
+set( CORE٣_SOURCES
+main.c
+)
+
+
+##
+## ٣Kit Files
+##
+
+set( ٣KIT_SOURCES
+main.c
+)
+
+
+##
+## Core٣Kit Files
+##
+
+set( CORE٣_KIT_SOURCES
+main.c
+)
+
+
+##
+## ١٢ Files
+##
+
+set( ١٢_SOURCES
+main.c
+)
+
+
+##
+## Core١٢ Files
+##
+
+set( CORE١٢_SOURCES
+main.c
+)
+
+
+##
+## ١٢Kit Files
+##
+
+set( ١٢_KIT_SOURCES
+main.c
+)
+
+
+##
+## Core١٢Kit Files
+##
+
+set( CORE١٢_KIT_SOURCES
+main.c
+)

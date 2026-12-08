@@ -1,0 +1,72 @@
+
+
+##
+## X Files
+##
+
+set( X_SOURCES
+main.c
+)
+
+
+##
+## CoreX Files
+##
+
+set( CORE_X_SOURCES
+main.c
+)
+
+
+##
+## XKit Files
+##
+
+set( XKIT_SOURCES
+main.c
+)
+
+
+##
+## CoreXKit Files
+##
+
+set( CORE_XKIT_SOURCES
+main.c
+)
+
+
+##
+## Q Files
+##
+
+set( Q_SOURCES
+main.c
+)
+
+
+##
+## CoreQ Files
+##
+
+set( CORE_Q_SOURCES
+main.c
+)
+
+
+##
+## QKit Files
+##
+
+set( QKIT_SOURCES
+main.c
+)
+
+
+##
+## CoreQKit Files
+##
+
+set( CORE_QKIT_SOURCES
+main.c
+)

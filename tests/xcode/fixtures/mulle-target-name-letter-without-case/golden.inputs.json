@@ -1,0 +1,17 @@
+{"schema":1,"targets":{
+"Coreא":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreאKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"Core日本":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"Core日本Kit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"א":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"אKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"日本":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"日本Kit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]}}}

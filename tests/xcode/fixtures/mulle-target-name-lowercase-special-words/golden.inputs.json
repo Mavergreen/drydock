@@ -1,0 +1,49 @@
+{"schema":1,"targets":{
+"BsdFoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"BsdFoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreBsdFoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreBsdFoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreMulleObjc":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreMulleObjcKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreOsFoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreOsFoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"Corebsdfoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CorebsdfoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"Coremulleobjc":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoremulleobjcKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"Coreosfoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreosfoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"MulleObjc":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"MulleObjcKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"OsFoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"OsFoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"bsdfoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"bsdfoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"mulleobjc":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"mulleobjcKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"osfoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"osfoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]}}}

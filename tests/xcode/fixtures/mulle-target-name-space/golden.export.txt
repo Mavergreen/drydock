@@ -1,0 +1,108 @@
+
+
+##
+##   Files
+##
+
+set( __SOURCES
+main.c
+)
+
+
+##
+## Core  Files
+##
+
+set( CORE__SOURCES
+main.c
+)
+
+
+##
+##  Kit Files
+##
+
+set( _KIT_SOURCES
+main.c
+)
+
+
+##
+## Core Kit Files
+##
+
+set( CORE__KIT_SOURCES
+main.c
+)
+
+
+##
+##    Files
+##
+
+set( ___SOURCES
+main.c
+)
+
+
+##
+## Core   Files
+##
+
+set( CORE___SOURCES
+main.c
+)
+
+
+##
+##   Kit Files
+##
+
+set( ___KIT_SOURCES
+main.c
+)
+
+
+##
+## Core  Kit Files
+##
+
+set( CORE___KIT_SOURCES
+main.c
+)
+
+
+##
+## 	 Files
+##
+
+set( __SOURCES
+main.c
+)
+
+
+##
+## Core	 Files
+##
+
+set( CORE__SOURCES
+main.c
+)
+
+
+##
+## 	Kit Files
+##
+
+set( _KIT_SOURCES
+main.c
+)
+
+
+##
+## Core	Kit Files
+##
+
+set( CORE__KIT_SOURCES
+main.c
+)

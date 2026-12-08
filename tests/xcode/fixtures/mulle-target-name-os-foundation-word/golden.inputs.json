@@ -1,0 +1,17 @@
+{"schema":1,"targets":{
+"CoreOSFoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreOSFoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreOSFoundationOSFoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreOSFoundationOSFoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"OSFoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"OSFoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"OSFoundationOSFoundation":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"OSFoundationOSFoundationKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]}}}

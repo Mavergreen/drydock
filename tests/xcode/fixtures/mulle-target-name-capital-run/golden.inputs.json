@@ -1,0 +1,17 @@
+{"schema":1,"targets":{
+"CoreHTTPS":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreHTTPSKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreXML":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"CoreXMLKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"HTTPS":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"HTTPSKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"XML":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]},
+"XMLKit":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.c"}]}}}
