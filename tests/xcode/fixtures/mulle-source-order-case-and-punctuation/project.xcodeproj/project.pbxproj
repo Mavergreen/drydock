@@ -1,0 +1,319 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A1B2C3D40020000000000014 /* b.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40020000000000002 /* b.c */;
+		};
+		A1B2C3D40020000000000015 /* B.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40020000000000003 /* B.c */;
+		};
+		A1B2C3D40020000000000016 /* a.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40020000000000004 /* a.c */;
+		};
+		A1B2C3D40020000000000017 /* A.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40020000000000005 /* A.c */;
+		};
+		A1B2C3D40020000000000018 /* _u.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40020000000000006 /* _u.c */;
+		};
+		A1B2C3D40020000000000019 /* -d.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40020000000000007 /* -d.c */;
+		};
+		A1B2C3D4002000000000001A /* a-b.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40020000000000008 /* a-b.c */;
+		};
+		A1B2C3D4002000000000001B /* a.b.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40020000000000009 /* a.b.c */;
+		};
+		A1B2C3D4002000000000001C /* a_b.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4002000000000000A /* a_b.c */;
+		};
+		A1B2C3D4002000000000001D /* file10.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4002000000000000B /* file10.c */;
+		};
+		A1B2C3D4002000000000001E /* file2.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4002000000000000C /* file2.c */;
+		};
+		A1B2C3D4002000000000001F /* Z.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4002000000000000D /* Z.c */;
+		};
+		A1B2C3D40020000000000020 /* z.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4002000000000000E /* z.c */;
+		};
+		A1B2C3D40020000000000021 /* 0.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4002000000000000F /* 0.c */;
+		};
+		A1B2C3D40020000000000022 /* ~t.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40020000000000010 /* ~t.c */;
+		};
+		A1B2C3D40020000000000023 /* a b.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40020000000000011 /* a b.c */;
+		};
+		A1B2C3D40020000000000024 /* a.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40020000000000012 /* a.c */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A1B2C3D40020000000000002 /* b.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = b.c;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40020000000000003 /* B.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = B.c;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40020000000000004 /* a.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = a.c;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40020000000000005 /* A.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = A.c;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40020000000000006 /* _u.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = _u.c;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40020000000000007 /* -d.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = "-d.c";
+			sourceTree = "<group>";
+		};
+		A1B2C3D40020000000000008 /* a-b.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = "a-b.c";
+			sourceTree = "<group>";
+		};
+		A1B2C3D40020000000000009 /* a.b.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = a.b.c;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4002000000000000A /* a_b.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = a_b.c;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4002000000000000B /* file10.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = file10.c;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4002000000000000C /* file2.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = file2.c;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4002000000000000D /* Z.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Z.c;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4002000000000000E /* z.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = z.c;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4002000000000000F /* 0.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = 0.c;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40020000000000010 /* ~t.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = "~t.c";
+			sourceTree = "<group>";
+		};
+		A1B2C3D40020000000000011 /* a b.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = "a b.c";
+			sourceTree = "<group>";
+		};
+		A1B2C3D40020000000000012 /* a.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = a.c;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		A1B2C3D40020000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D40020000000000002 /* b.c */,
+				A1B2C3D40020000000000003 /* B.c */,
+				A1B2C3D40020000000000004 /* a.c */,
+				A1B2C3D40020000000000005 /* A.c */,
+				A1B2C3D40020000000000006 /* _u.c */,
+				A1B2C3D40020000000000007 /* -d.c */,
+				A1B2C3D40020000000000008 /* a-b.c */,
+				A1B2C3D40020000000000009 /* a.b.c */,
+				A1B2C3D4002000000000000A /* a_b.c */,
+				A1B2C3D4002000000000000B /* file10.c */,
+				A1B2C3D4002000000000000C /* file2.c */,
+				A1B2C3D4002000000000000D /* Z.c */,
+				A1B2C3D4002000000000000E /* z.c */,
+				A1B2C3D4002000000000000F /* 0.c */,
+				A1B2C3D40020000000000010 /* ~t.c */,
+				A1B2C3D40020000000000011 /* a b.c */,
+				A1B2C3D40020000000000013 /* a */,
+			);
+			sourceTree = "<group>";
+		};
+		A1B2C3D40020000000000013 /* a */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D40020000000000012 /* a.c */,
+			);
+			path = a;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A1B2C3D40020000000000028 /* Lib */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1B2C3D40020000000000027 /* Build configuration list for PBXNativeTarget "Lib" */;
+			buildPhases = (
+				A1B2C3D40020000000000025 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Lib;
+			productName = Lib;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A1B2C3D4002000000000002B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+			};
+			buildConfigurationList = A1B2C3D4002000000000002A /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = English;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = A1B2C3D40020000000000001;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A1B2C3D40020000000000028 /* Lib */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A1B2C3D40020000000000025 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B2C3D40020000000000014 /* b.c in Sources */,
+				A1B2C3D40020000000000015 /* B.c in Sources */,
+				A1B2C3D40020000000000016 /* a.c in Sources */,
+				A1B2C3D40020000000000017 /* A.c in Sources */,
+				A1B2C3D40020000000000018 /* _u.c in Sources */,
+				A1B2C3D40020000000000019 /* -d.c in Sources */,
+				A1B2C3D4002000000000001A /* a-b.c in Sources */,
+				A1B2C3D4002000000000001B /* a.b.c in Sources */,
+				A1B2C3D4002000000000001C /* a_b.c in Sources */,
+				A1B2C3D4002000000000001D /* file10.c in Sources */,
+				A1B2C3D4002000000000001E /* file2.c in Sources */,
+				A1B2C3D4002000000000001F /* Z.c in Sources */,
+				A1B2C3D40020000000000020 /* z.c in Sources */,
+				A1B2C3D40020000000000021 /* 0.c in Sources */,
+				A1B2C3D40020000000000022 /* ~t.c in Sources */,
+				A1B2C3D40020000000000023 /* a b.c in Sources */,
+				A1B2C3D40020000000000024 /* a.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A1B2C3D40020000000000026 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		A1B2C3D40020000000000029 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A1B2C3D40020000000000027 /* Build configuration list for PBXNativeTarget "Lib" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D40020000000000026 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1B2C3D4002000000000002A /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D40020000000000029 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A1B2C3D4002000000000002B /* Project object */;
+}

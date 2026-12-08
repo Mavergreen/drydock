@@ -1,0 +1,8 @@
+loc/
+loc/en.lproj/
+loc/en.lproj/Strings.h
+loc/de.lproj/
+loc/de.lproj/Strings.h
+loc/en.lproj/Loc.c
+loc/fr.lproj/
+loc/fr.lproj/Loc.c

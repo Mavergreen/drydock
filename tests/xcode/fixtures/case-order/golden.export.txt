@@ -1,0 +1,27 @@
+
+
+##
+## App Files
+##
+
+set( APP_SOURCES
+one.c
+)
+
+
+##
+## app Files
+##
+
+set( APP_SOURCES
+two.c
+)
+
+
+##
+## B Files
+##
+
+set( B_SOURCES
+three.c
+)

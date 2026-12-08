@@ -1,0 +1,21 @@
+{"schema":1,"targets":{
+"3D Engine":{"headers":[
+ {"kind":"header","path":"f1.h"}],"resources":[
+ {"kind":"file","path":"f1.txt"}],"sources":[
+ {"kind":"source","path":"f1.c"}]},
+"Base64":{"headers":[
+ {"kind":"header","path":"f3.h"}],"resources":[
+ {"kind":"file","path":"f3.txt"}],"sources":[
+ {"kind":"source","path":"f3.c"}]},
+"Lib2Go":{"headers":[
+ {"kind":"header","path":"f0.h"}],"resources":[
+ {"kind":"file","path":"f0.txt"}],"sources":[
+ {"kind":"source","path":"f0.c"}]},
+"X11Bridge":{"headers":[
+ {"kind":"header","path":"f4.h"}],"resources":[
+ {"kind":"file","path":"f4.txt"}],"sources":[
+ {"kind":"source","path":"f4.c"}]},
+"v8":{"headers":[
+ {"kind":"header","path":"f2.h"}],"resources":[
+ {"kind":"file","path":"f2.txt"}],"sources":[
+ {"kind":"source","path":"f2.c"}]}}}

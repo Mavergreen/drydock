@@ -1,0 +1,8 @@
+en.lproj/
+Shout.LPROJ/
+00_Extra.lproj/
+00_Global.lproj/
+My Lang.lproj/
+.lproj/
+it.lproj/
+it.lproj/inside.strings

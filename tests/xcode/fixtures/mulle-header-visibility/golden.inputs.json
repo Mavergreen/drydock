@@ -1,0 +1,11 @@
+{"schema":1,"targets":{
+"Lib":{"headers":[
+ {"kind":"header","path":"include/pub.h"},
+ {"kind":"header","path":"include/priv.h"},
+ {"kind":"header","path":"include/proj.h"},
+ {"kind":"header","path":"include/plain.h"},
+ {"kind":"header","path":"include/both.h"},
+ {"kind":"header","path":"include/flags.h"},
+ {"kind":"header","path":"include/weak.h"},
+ {"kind":"header","path":"include/empty.h"},
+ {"kind":"header","path":"include/other.h"}],"resources":[],"sources":[]}}}

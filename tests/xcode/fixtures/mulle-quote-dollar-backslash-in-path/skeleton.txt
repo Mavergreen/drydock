@@ -1,0 +1,8 @@
+say "hi".c
+cost$5.c
+${VAR}.c
+back\slash.c
+it's.png
+q"d$b\/
+q"d$b\/in.h
+q"d$b\/in.png

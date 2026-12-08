@@ -1,0 +1,58 @@
+archiveVersion	string	1
+classes	empty-dict	
+objectVersion	string	46
+objects/D0C0A0B00000000000000001/isa	string	PBXFileReference
+objects/D0C0A0B00000000000000001/lastKnownFileType	string	sourcecode.c.objc
+objects/D0C0A0B00000000000000001/path	string	main.m
+objects/D0C0A0B00000000000000001/sourceTree	string	<group>
+objects/D0C0A0B00000000000000002/isa	string	PBXFileReference
+objects/D0C0A0B00000000000000002/lastKnownFileType	string	sourcecode.metal
+objects/D0C0A0B00000000000000002/path	string	shader.metal
+objects/D0C0A0B00000000000000002/sourceTree	string	<group>
+objects/D0C0A0B00000000000000003/children/0	string	D0C0A0B00000000000000001
+objects/D0C0A0B00000000000000003/children/1	string	D0C0A0B00000000000000002
+objects/D0C0A0B00000000000000003/isa	string	PBXGroup
+objects/D0C0A0B00000000000000003/sourceTree	string	<group>
+objects/D0C0A0B00000000000000004/fileRef	string	D0C0A0B00000000000000001
+objects/D0C0A0B00000000000000004/isa	string	PBXBuildFile
+objects/D0C0A0B00000000000000005/fileRef	string	D0C0A0B00000000000000002
+objects/D0C0A0B00000000000000005/isa	string	PBXBuildFile
+objects/D0C0A0B00000000000000006/buildActionMask	string	2147483647
+objects/D0C0A0B00000000000000006/files/0	string	D0C0A0B00000000000000004
+objects/D0C0A0B00000000000000006/files/1	string	D0C0A0B00000000000000005
+objects/D0C0A0B00000000000000006/isa	string	PBXSourcesBuildPhase
+objects/D0C0A0B00000000000000006/runOnlyForDeploymentPostprocessing	string	0
+objects/D0C0A0B00000000000000007/buildSettings	empty-dict	
+objects/D0C0A0B00000000000000007/isa	string	XCBuildConfiguration
+objects/D0C0A0B00000000000000007/name	string	Release
+objects/D0C0A0B00000000000000008/buildConfigurations/0	string	D0C0A0B00000000000000007
+objects/D0C0A0B00000000000000008/defaultConfigurationIsVisible	string	0
+objects/D0C0A0B00000000000000008/defaultConfigurationName	string	Release
+objects/D0C0A0B00000000000000008/isa	string	XCConfigurationList
+objects/D0C0A0B00000000000000009/buildConfigurationList	string	D0C0A0B00000000000000008
+objects/D0C0A0B00000000000000009/buildPhases/0	string	D0C0A0B00000000000000006
+objects/D0C0A0B00000000000000009/buildRules	empty-array	
+objects/D0C0A0B00000000000000009/dependencies	empty-array	
+objects/D0C0A0B00000000000000009/isa	string	PBXNativeTarget
+objects/D0C0A0B00000000000000009/name	string	App
+objects/D0C0A0B00000000000000009/productName	string	App
+objects/D0C0A0B00000000000000009/productType	string	com.apple.product-type.application
+objects/D0C0A0B0000000000000000A/buildSettings	empty-dict	
+objects/D0C0A0B0000000000000000A/isa	string	XCBuildConfiguration
+objects/D0C0A0B0000000000000000A/name	string	Release
+objects/D0C0A0B0000000000000000B/buildConfigurations/0	string	D0C0A0B0000000000000000A
+objects/D0C0A0B0000000000000000B/defaultConfigurationIsVisible	string	0
+objects/D0C0A0B0000000000000000B/defaultConfigurationName	string	Release
+objects/D0C0A0B0000000000000000B/isa	string	XCConfigurationList
+objects/D0C0A0B0000000000000000C/attributes	empty-dict	
+objects/D0C0A0B0000000000000000C/buildConfigurationList	string	D0C0A0B0000000000000000B
+objects/D0C0A0B0000000000000000C/compatibilityVersion	string	Xcode 3.2
+objects/D0C0A0B0000000000000000C/developmentRegion	string	English
+objects/D0C0A0B0000000000000000C/hasScannedForEncodings	string	0
+objects/D0C0A0B0000000000000000C/isa	string	PBXProject
+objects/D0C0A0B0000000000000000C/knownRegions/0	string	en
+objects/D0C0A0B0000000000000000C/mainGroup	string	D0C0A0B00000000000000003
+objects/D0C0A0B0000000000000000C/projectDirPath	string	
+objects/D0C0A0B0000000000000000C/projectRoot	string	
+objects/D0C0A0B0000000000000000C/targets/0	string	D0C0A0B00000000000000009
+rootObject	string	D0C0A0B0000000000000000C

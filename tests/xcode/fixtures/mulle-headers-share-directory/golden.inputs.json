@@ -1,0 +1,8 @@
+{"schema":1,"targets":{
+"Lib":{"headers":[
+ {"kind":"header","path":"include/a.h"},
+ {"kind":"header","path":"include/b.h"},
+ {"kind":"header","path":"include/sub/c.h"},
+ {"kind":"header","path":"other/d.h"},
+ {"kind":"header","path":"top.h"},
+ {"kind":"header","path":"include/a.h"}],"resources":[],"sources":[]}}}

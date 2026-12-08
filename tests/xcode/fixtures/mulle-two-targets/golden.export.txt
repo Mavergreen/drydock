@@ -1,0 +1,55 @@
+
+
+##
+## Alpha Files
+##
+
+set( ALPHA_INCLUDE_DIRS
+alpha
+)
+
+set( ALPHA_PUBLIC_HEADERS
+alpha/alpha.h
+)
+
+set( ALPHA_PROJECT_HEADERS
+)
+
+set( ALPHA_PRIVATE_HEADERS
+)
+
+set( ALPHA_SOURCES
+alpha/alpha.c
+)
+
+
+##
+## Beta Files
+##
+
+set( BETA_INCLUDE_DIRS
+alpha
+beta
+)
+
+set( BETA_PUBLIC_HEADERS
+beta/beta.h
+)
+
+set( BETA_PROJECT_HEADERS
+)
+
+set( BETA_PRIVATE_HEADERS
+)
+
+set( BETA_SOURCES
+beta/beta.c
+)
+
+set( BETA_GLOBAL_RESOURCES
+beta/beta.png
+)
+
+set( BETA_RESOURCES
+   ${BETA_GLOBAL_RESOURCES}
+)

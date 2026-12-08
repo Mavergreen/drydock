@@ -1,0 +1,32 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+.
+Library/Frameworks/X.framework/Headers
+gen
+usr/include
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+Library/Frameworks/X.framework/Headers/X.h
+gen/generated.h
+usr/include/zlib.h
+v.h
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+derived.c
+gen/generated.c
+thing.c
+v.c
+)

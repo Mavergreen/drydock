@@ -1283,6 +1283,8 @@ drydock_add_test(NAME equivalence_produce_test COMMAND sh "${CMAKE_CURRENT_SOURC
 drydock_add_test(NAME slow_label_hint_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/slow_label_hint_test.sh")
 # platform: host-agnostic -- a hand-made staged tree; the reference tests' inputs hash and stamps.
 drydock_add_test(NAME reference_inputs_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_inputs_test.sh")
+# platform: host-agnostic -- reads the committed Xcode project fixtures and lays their skeletons out in a temp dir.
+drydock_add_test(NAME xcode_goldens_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode_goldens_test.sh")
 # platform: host-agnostic -- stub commands under tests/lib/leaves-no-tmp.sh.
 drydock_add_test(NAME leaves_no_tmp_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/leaves_no_tmp_test.sh")
 drydock_add_test(NAME installed_bin_test

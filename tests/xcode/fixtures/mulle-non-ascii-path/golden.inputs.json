@@ -1,0 +1,9 @@
+{"schema":1,"targets":{
+"Lib":{"headers":[
+ {"kind":"header","path":"répertoire/in.h"}],"resources":[
+ {"kind":"file","path":"naïve.png"},
+ {"kind":"file","path":"répertoire/in.png"}],"sources":[
+ {"kind":"source","path":"café.c"},
+ {"kind":"source","path":"日本語.c"},
+ {"kind":"source","path":"Ünïcödé.c"},
+ {"kind":"source","path":"emoji😀.c"}]}}}

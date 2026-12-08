@@ -1,0 +1,32 @@
+
+
+##
+## Zeta Files
+##
+
+set( ZETA_INCLUDE_DIRS
+.
+)
+
+set( ZETA_PUBLIC_HEADERS
+)
+
+set( ZETA_PROJECT_HEADERS
+zeta.h
+)
+
+set( ZETA_PRIVATE_HEADERS
+)
+
+set( ZETA_SOURCES
+zeta.c
+)
+
+
+##
+## Alpha Files
+##
+
+set( ALPHA_SOURCES
+alpha.c
+)

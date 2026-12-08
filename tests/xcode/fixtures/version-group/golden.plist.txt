@@ -1,0 +1,64 @@
+archiveVersion	string	1
+classes	empty-dict	
+objectVersion	string	46
+objects/D0C0A0B00000000000000001/isa	string	PBXFileReference
+objects/D0C0A0B00000000000000001/lastKnownFileType	string	sourcecode.c.objc
+objects/D0C0A0B00000000000000001/path	string	main.m
+objects/D0C0A0B00000000000000001/sourceTree	string	<group>
+objects/D0C0A0B00000000000000002/isa	string	PBXFileReference
+objects/D0C0A0B00000000000000002/lastKnownFileType	string	wrapper.xcdatamodel
+objects/D0C0A0B00000000000000002/path	string	Model.xcdatamodel
+objects/D0C0A0B00000000000000002/sourceTree	string	<group>
+objects/D0C0A0B00000000000000003/children/0	string	D0C0A0B00000000000000002
+objects/D0C0A0B00000000000000003/currentVersion	string	D0C0A0B00000000000000002
+objects/D0C0A0B00000000000000003/isa	string	XCVersionGroup
+objects/D0C0A0B00000000000000003/path	string	Model.xcdatamodeld
+objects/D0C0A0B00000000000000003/sourceTree	string	<group>
+objects/D0C0A0B00000000000000003/versionGroupType	string	wrapper.xcdatamodel
+objects/D0C0A0B00000000000000004/children/0	string	D0C0A0B00000000000000001
+objects/D0C0A0B00000000000000004/children/1	string	D0C0A0B00000000000000003
+objects/D0C0A0B00000000000000004/isa	string	PBXGroup
+objects/D0C0A0B00000000000000004/sourceTree	string	<group>
+objects/D0C0A0B00000000000000005/fileRef	string	D0C0A0B00000000000000001
+objects/D0C0A0B00000000000000005/isa	string	PBXBuildFile
+objects/D0C0A0B00000000000000006/fileRef	string	D0C0A0B00000000000000003
+objects/D0C0A0B00000000000000006/isa	string	PBXBuildFile
+objects/D0C0A0B00000000000000007/buildActionMask	string	2147483647
+objects/D0C0A0B00000000000000007/files/0	string	D0C0A0B00000000000000005
+objects/D0C0A0B00000000000000007/files/1	string	D0C0A0B00000000000000006
+objects/D0C0A0B00000000000000007/isa	string	PBXSourcesBuildPhase
+objects/D0C0A0B00000000000000007/runOnlyForDeploymentPostprocessing	string	0
+objects/D0C0A0B00000000000000008/buildSettings	empty-dict	
+objects/D0C0A0B00000000000000008/isa	string	XCBuildConfiguration
+objects/D0C0A0B00000000000000008/name	string	Release
+objects/D0C0A0B00000000000000009/buildConfigurations/0	string	D0C0A0B00000000000000008
+objects/D0C0A0B00000000000000009/defaultConfigurationIsVisible	string	0
+objects/D0C0A0B00000000000000009/defaultConfigurationName	string	Release
+objects/D0C0A0B00000000000000009/isa	string	XCConfigurationList
+objects/D0C0A0B0000000000000000A/buildConfigurationList	string	D0C0A0B00000000000000009
+objects/D0C0A0B0000000000000000A/buildPhases/0	string	D0C0A0B00000000000000007
+objects/D0C0A0B0000000000000000A/buildRules	empty-array	
+objects/D0C0A0B0000000000000000A/dependencies	empty-array	
+objects/D0C0A0B0000000000000000A/isa	string	PBXNativeTarget
+objects/D0C0A0B0000000000000000A/name	string	App
+objects/D0C0A0B0000000000000000A/productName	string	App
+objects/D0C0A0B0000000000000000A/productType	string	com.apple.product-type.application
+objects/D0C0A0B0000000000000000B/buildSettings	empty-dict	
+objects/D0C0A0B0000000000000000B/isa	string	XCBuildConfiguration
+objects/D0C0A0B0000000000000000B/name	string	Release
+objects/D0C0A0B0000000000000000C/buildConfigurations/0	string	D0C0A0B0000000000000000B
+objects/D0C0A0B0000000000000000C/defaultConfigurationIsVisible	string	0
+objects/D0C0A0B0000000000000000C/defaultConfigurationName	string	Release
+objects/D0C0A0B0000000000000000C/isa	string	XCConfigurationList
+objects/D0C0A0B0000000000000000D/attributes	empty-dict	
+objects/D0C0A0B0000000000000000D/buildConfigurationList	string	D0C0A0B0000000000000000C
+objects/D0C0A0B0000000000000000D/compatibilityVersion	string	Xcode 3.2
+objects/D0C0A0B0000000000000000D/developmentRegion	string	English
+objects/D0C0A0B0000000000000000D/hasScannedForEncodings	string	0
+objects/D0C0A0B0000000000000000D/isa	string	PBXProject
+objects/D0C0A0B0000000000000000D/knownRegions/0	string	en
+objects/D0C0A0B0000000000000000D/mainGroup	string	D0C0A0B00000000000000004
+objects/D0C0A0B0000000000000000D/projectDirPath	string	
+objects/D0C0A0B0000000000000000D/projectRoot	string	
+objects/D0C0A0B0000000000000000D/targets/0	string	D0C0A0B0000000000000000A
+rootObject	string	D0C0A0B0000000000000000D

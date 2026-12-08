@@ -1,0 +1,6 @@
+{"schema":1,"targets":{
+"Lib":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"dup.c"},
+ {"kind":"source","path":"dup.c"},
+ {"kind":"source","path":"dup.c"},
+ {"kind":"source","path":"other.c"}]}}}

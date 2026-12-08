@@ -1,0 +1,10 @@
+{"schema":1,"targets":{
+"App":{"headers":[],"resources":[
+ {"kind":"file","path":"en.lproj"},
+ {"kind":"file","path":"Shout.LPROJ"},
+ {"kind":"file","path":"00_Extra.lproj"},
+ {"kind":"file","path":"00_Global.lproj"},
+ {"kind":"file","path":"My Lang.lproj"},
+ {"kind":"file","path":".lproj"},
+ {"kind":"file","path":"it.lproj"},
+ {"kind":"file","path":"it.lproj/inside.strings"}],"sources":[]}}}

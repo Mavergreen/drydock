@@ -1,0 +1,42 @@
+archiveVersion	string	1
+classes	empty-dict	
+objectVersion	string	46
+objects/A1B2C3D40013000000000001/children/0	string	A1B2C3D40013000000000002
+objects/A1B2C3D40013000000000001/isa	string	PBXGroup
+objects/A1B2C3D40013000000000001/sourceTree	string	<group>
+objects/A1B2C3D40013000000000002/isa	string	PBXFileReference
+objects/A1B2C3D40013000000000002/lastKnownFileType	string	sourcecode.c.c
+objects/A1B2C3D40013000000000002/path	string	a.c
+objects/A1B2C3D40013000000000002/sourceTree	string	<group>
+objects/A1B2C3D40013000000000003/buildSettings	empty-dict	
+objects/A1B2C3D40013000000000003/isa	string	XCBuildConfiguration
+objects/A1B2C3D40013000000000003/name	string	Release
+objects/A1B2C3D40013000000000004/buildConfigurations/0	string	A1B2C3D40013000000000003
+objects/A1B2C3D40013000000000004/defaultConfigurationIsVisible	string	0
+objects/A1B2C3D40013000000000004/defaultConfigurationName	string	Release
+objects/A1B2C3D40013000000000004/isa	string	XCConfigurationList
+objects/A1B2C3D40013000000000005/buildConfigurationList	string	A1B2C3D40013000000000004
+objects/A1B2C3D40013000000000005/buildPhases	empty-array	
+objects/A1B2C3D40013000000000005/dependencies	empty-array	
+objects/A1B2C3D40013000000000005/isa	string	PBXAggregateTarget
+objects/A1B2C3D40013000000000005/name	string	Everything
+objects/A1B2C3D40013000000000005/productName	string	Everything
+objects/A1B2C3D40013000000000006/buildSettings	empty-dict	
+objects/A1B2C3D40013000000000006/isa	string	XCBuildConfiguration
+objects/A1B2C3D40013000000000006/name	string	Release
+objects/A1B2C3D40013000000000007/buildConfigurations/0	string	A1B2C3D40013000000000006
+objects/A1B2C3D40013000000000007/defaultConfigurationIsVisible	string	0
+objects/A1B2C3D40013000000000007/defaultConfigurationName	string	Release
+objects/A1B2C3D40013000000000007/isa	string	XCConfigurationList
+objects/A1B2C3D40013000000000008/attributes	empty-dict	
+objects/A1B2C3D40013000000000008/buildConfigurationList	string	A1B2C3D40013000000000007
+objects/A1B2C3D40013000000000008/compatibilityVersion	string	Xcode 3.2
+objects/A1B2C3D40013000000000008/developmentRegion	string	English
+objects/A1B2C3D40013000000000008/hasScannedForEncodings	string	0
+objects/A1B2C3D40013000000000008/isa	string	PBXProject
+objects/A1B2C3D40013000000000008/knownRegions/0	string	en
+objects/A1B2C3D40013000000000008/mainGroup	string	A1B2C3D40013000000000001
+objects/A1B2C3D40013000000000008/projectDirPath	string	
+objects/A1B2C3D40013000000000008/projectRoot	string	
+objects/A1B2C3D40013000000000008/targets/0	string	A1B2C3D40013000000000005
+rootObject	string	A1B2C3D40013000000000008

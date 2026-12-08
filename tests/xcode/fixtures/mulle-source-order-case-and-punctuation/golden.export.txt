@@ -1,0 +1,25 @@
+
+
+##
+## Lib Files
+##
+
+set( SOURCES
+-d.c
+0.c
+A.c
+B.c
+Z.c
+_u.c
+"a b.c"
+a-b.c
+a.b.c
+a.c
+a/a.c
+a_b.c
+b.c
+file10.c
+file2.c
+z.c
+"~t.c"
+)

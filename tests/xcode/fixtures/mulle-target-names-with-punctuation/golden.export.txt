@@ -1,0 +1,186 @@
+
+
+##
+## foo-bar Files
+##
+
+set( FOO_BAR_INCLUDE_DIRS
+.
+)
+
+set( FOO_BAR_PUBLIC_HEADERS
+f0.h
+)
+
+set( FOO_BAR_PROJECT_HEADERS
+)
+
+set( FOO_BAR_PRIVATE_HEADERS
+)
+
+set( FOO_BAR_SOURCES
+f0.c
+)
+
+set( FOO_BAR_GLOBAL_RESOURCES
+f0.txt
+)
+
+set( FOO_BAR_RESOURCES
+   ${FOO_BAR_GLOBAL_RESOURCES}
+)
+
+
+##
+## foo.bar_baz Files
+##
+
+set( FOO_BAR_BAZ_INCLUDE_DIRS
+.
+)
+
+set( FOO_BAR_BAZ_PUBLIC_HEADERS
+f1.h
+)
+
+set( FOO_BAR_BAZ_PROJECT_HEADERS
+)
+
+set( FOO_BAR_BAZ_PRIVATE_HEADERS
+)
+
+set( FOO_BAR_BAZ_SOURCES
+f1.c
+)
+
+set( FOO_BAR_BAZ_GLOBAL_RESOURCES
+f1.txt
+)
+
+set( FOO_BAR_BAZ_RESOURCES
+   ${FOO_BAR_BAZ_GLOBAL_RESOURCES}
+)
+
+
+##
+## C++ Lib Files
+##
+
+set( C____LIB_INCLUDE_DIRS
+.
+)
+
+set( C____LIB_PUBLIC_HEADERS
+f2.h
+)
+
+set( C____LIB_PROJECT_HEADERS
+)
+
+set( C____LIB_PRIVATE_HEADERS
+)
+
+set( C____LIB_SOURCES
+f2.c
+)
+
+set( C____LIB_GLOBAL_RESOURCES
+f2.txt
+)
+
+set( C____LIB_RESOURCES
+   ${C____LIB_GLOBAL_RESOURCES}
+)
+
+
+##
+## a+b Files
+##
+
+set( A_B_INCLUDE_DIRS
+.
+)
+
+set( A_B_PUBLIC_HEADERS
+f3.h
+)
+
+set( A_B_PROJECT_HEADERS
+)
+
+set( A_B_PRIVATE_HEADERS
+)
+
+set( A_B_SOURCES
+f3.c
+)
+
+set( A_B_GLOBAL_RESOURCES
+f3.txt
+)
+
+set( A_B_RESOURCES
+   ${A_B_GLOBAL_RESOURCES}
+)
+
+
+##
+## Under_Score Files
+##
+
+set( UNDER__SCORE_INCLUDE_DIRS
+.
+)
+
+set( UNDER__SCORE_PUBLIC_HEADERS
+f4.h
+)
+
+set( UNDER__SCORE_PROJECT_HEADERS
+)
+
+set( UNDER__SCORE_PRIVATE_HEADERS
+)
+
+set( UNDER__SCORE_SOURCES
+f4.c
+)
+
+set( UNDER__SCORE_GLOBAL_RESOURCES
+f4.txt
+)
+
+set( UNDER__SCORE_RESOURCES
+   ${UNDER__SCORE_GLOBAL_RESOURCES}
+)
+
+
+##
+## (paren) Files
+##
+
+set( _PAREN__INCLUDE_DIRS
+.
+)
+
+set( _PAREN__PUBLIC_HEADERS
+f5.h
+)
+
+set( _PAREN__PROJECT_HEADERS
+)
+
+set( _PAREN__PRIVATE_HEADERS
+)
+
+set( _PAREN__SOURCES
+f5.c
+)
+
+set( _PAREN__GLOBAL_RESOURCES
+f5.txt
+)
+
+set( _PAREN__RESOURCES
+   ${_PAREN__GLOBAL_RESOURCES}
+)

@@ -1,0 +1,23 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+"My Headers"
+"My Headers/more (v2)"
+"dollar\$dir"
+)
+
+set( PUBLIC_HEADERS
+"My Headers/a.h"
+)
+
+set( PROJECT_HEADERS
+"My Headers/more (v2)/b.h"
+"dollar\$dir/c.h"
+)
+
+set( PRIVATE_HEADERS
+)

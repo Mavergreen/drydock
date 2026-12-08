@@ -1,0 +1,58 @@
+
+
+##
+## Lib Files
+##
+
+set( GLOBAL_RESOURCES
+one/a.png
+)
+
+set( RESOURCES
+   ${GLOBAL_RESOURCES}
+)
+
+set( SOURCES
+one/a.c
+)
+
+set( INCLUDE_DIRS
+one
+)
+
+set( PUBLIC_HEADERS
+one/a.h
+)
+
+set( PROJECT_HEADERS
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+two/b.c
+)
+
+set( INCLUDE_DIRS
+one
+two
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+two/b.h
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( GLOBAL_RESOURCES
+two/b.png
+)
+
+set( RESOURCES
+   ${GLOBAL_RESOURCES}
+)

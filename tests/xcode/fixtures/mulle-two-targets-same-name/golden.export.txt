@@ -1,0 +1,9 @@
+
+
+##
+## Foo Files
+##
+
+set( SOURCES
+first.c
+)

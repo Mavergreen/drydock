@@ -1,0 +1,26 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+loc/de.lproj
+loc/en.lproj
+)
+
+set( PUBLIC_HEADERS
+loc/de.lproj/Strings.h
+loc/en.lproj/Strings.h
+)
+
+set( PROJECT_HEADERS
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+loc/en.lproj/Loc.c
+loc/fr.lproj/Loc.c
+)

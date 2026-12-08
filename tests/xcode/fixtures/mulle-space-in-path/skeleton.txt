@@ -1,0 +1,6 @@
+with space.c
+trailing .c
+two  spaces.png
+dir with space/
+dir with space/in.h
+dir with space/in.png

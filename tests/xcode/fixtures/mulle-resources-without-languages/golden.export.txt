@@ -1,0 +1,16 @@
+
+
+##
+## App Files
+##
+
+set( GLOBAL_RESOURCES
+M.txt
+a.png
+data/b.json
+z.png
+)
+
+set( RESOURCES
+   ${GLOBAL_RESOURCES}
+)

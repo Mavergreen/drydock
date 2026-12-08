@@ -1,0 +1,8 @@
+{"schema":1,"targets":{
+"Lib":{"headers":[
+ {"kind":"header","path":"one/a.h"},
+ {"kind":"header","path":"two/b.h"}],"resources":[
+ {"kind":"file","path":"one/a.png"},
+ {"kind":"file","path":"two/b.png"}],"sources":[
+ {"kind":"source","path":"one/a.c"},
+ {"kind":"source","path":"two/b.c"}]}}}

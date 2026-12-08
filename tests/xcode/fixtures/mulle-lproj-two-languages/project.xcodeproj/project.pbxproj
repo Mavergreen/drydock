@@ -1,0 +1,192 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A1B2C3D4003100000000000A /* Localizable.strings in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40031000000000004 /* Localizable.strings */;
+		};
+		A1B2C3D4003100000000000B /* README.txt in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40031000000000008 /* README.txt */;
+		};
+		A1B2C3D4003100000000000C /* icon.png in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40031000000000007 /* icon.png */;
+		};
+		A1B2C3D4003100000000000D /* MainMenu.xib in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40031000000000006 /* MainMenu.xib */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A1B2C3D40031000000000002 /* en */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.strings;
+			name = en;
+			path = en.lproj/Localizable.strings;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40031000000000003 /* de */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.strings;
+			name = de;
+			path = de.lproj/Localizable.strings;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40031000000000005 /* en */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file.xib;
+			name = en;
+			path = en.lproj/MainMenu.xib;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40031000000000007 /* icon.png */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = image.png;
+			path = icon.png;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40031000000000008 /* README.txt */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text;
+			path = README.txt;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		A1B2C3D40031000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D40031000000000009 /* Resources */,
+				A1B2C3D40031000000000008 /* README.txt */,
+			);
+			sourceTree = "<group>";
+		};
+		A1B2C3D40031000000000009 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D40031000000000004 /* Localizable.strings */,
+				A1B2C3D40031000000000006 /* MainMenu.xib */,
+				A1B2C3D40031000000000007 /* icon.png */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A1B2C3D40031000000000011 /* App */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1B2C3D40031000000000010 /* Build configuration list for PBXNativeTarget "App" */;
+			buildPhases = (
+				A1B2C3D4003100000000000E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = App;
+			productName = App;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A1B2C3D40031000000000014 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+			};
+			buildConfigurationList = A1B2C3D40031000000000013 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = English;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = A1B2C3D40031000000000001;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A1B2C3D40031000000000011 /* App */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A1B2C3D4003100000000000E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B2C3D4003100000000000A /* Localizable.strings in Resources */,
+				A1B2C3D4003100000000000B /* README.txt in Resources */,
+				A1B2C3D4003100000000000C /* icon.png in Resources */,
+				A1B2C3D4003100000000000D /* MainMenu.xib in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		A1B2C3D40031000000000004 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				A1B2C3D40031000000000002 /* en */,
+				A1B2C3D40031000000000003 /* de */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40031000000000006 /* MainMenu.xib */ = {
+			isa = PBXVariantGroup;
+			children = (
+				A1B2C3D40031000000000005 /* en */,
+			);
+			name = MainMenu.xib;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
+/* Begin XCBuildConfiguration section */
+		A1B2C3D4003100000000000F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		A1B2C3D40031000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A1B2C3D40031000000000010 /* Build configuration list for PBXNativeTarget "App" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D4003100000000000F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1B2C3D40031000000000013 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D40031000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A1B2C3D40031000000000014 /* Project object */;
+}

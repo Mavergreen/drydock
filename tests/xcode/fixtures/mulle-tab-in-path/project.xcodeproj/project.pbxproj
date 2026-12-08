@@ -1,0 +1,185 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A1B2C3D4003D000000000007 /* in.h in Headers */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4003D000000000004 /* in.h */;
+		};
+		A1B2C3D4003D000000000009 /* tab	here.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4003D000000000002 /* tab	here.c */;
+		};
+		A1B2C3D4003D00000000000B /* tab	pic.png in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4003D000000000003 /* tab	pic.png */;
+		};
+		A1B2C3D4003D00000000000C /* in.png in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D4003D000000000005 /* in.png */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A1B2C3D4003D000000000002 /* tab	here.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = "tab\there.c";
+			sourceTree = "<group>";
+		};
+		A1B2C3D4003D000000000003 /* tab	pic.png */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = image.png;
+			path = "tab\tpic.png";
+			sourceTree = "<group>";
+		};
+		A1B2C3D4003D000000000004 /* in.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = in.h;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4003D000000000005 /* in.png */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = image.png;
+			path = in.png;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		A1B2C3D4003D000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4003D000000000006 /* tab	dir */,
+				A1B2C3D4003D000000000002 /* tab	here.c */,
+				A1B2C3D4003D000000000003 /* tab	pic.png */,
+			);
+			sourceTree = "<group>";
+		};
+		A1B2C3D4003D000000000006 /* tab	dir */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4003D000000000004 /* in.h */,
+				A1B2C3D4003D000000000005 /* in.png */,
+			);
+			path = "tab\tdir";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXHeadersBuildPhase section */
+		A1B2C3D4003D000000000008 /* Headers */ = {
+			isa = PBXHeadersBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B2C3D4003D000000000007 /* in.h in Headers */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXHeadersBuildPhase section */
+
+/* Begin PBXNativeTarget section */
+		A1B2C3D4003D000000000010 /* Lib */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1B2C3D4003D00000000000F /* Build configuration list for PBXNativeTarget "Lib" */;
+			buildPhases = (
+				A1B2C3D4003D000000000008 /* Headers */,
+				A1B2C3D4003D00000000000A /* Sources */,
+				A1B2C3D4003D00000000000D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Lib;
+			productName = Lib;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A1B2C3D4003D000000000013 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+			};
+			buildConfigurationList = A1B2C3D4003D000000000012 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = English;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = A1B2C3D4003D000000000001;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A1B2C3D4003D000000000010 /* Lib */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A1B2C3D4003D00000000000D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B2C3D4003D00000000000B /* tab	pic.png in Resources */,
+				A1B2C3D4003D00000000000C /* in.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A1B2C3D4003D00000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B2C3D4003D000000000009 /* tab	here.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A1B2C3D4003D00000000000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		A1B2C3D4003D000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A1B2C3D4003D00000000000F /* Build configuration list for PBXNativeTarget "Lib" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D4003D00000000000E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1B2C3D4003D000000000012 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D4003D000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A1B2C3D4003D000000000013 /* Project object */;
+}

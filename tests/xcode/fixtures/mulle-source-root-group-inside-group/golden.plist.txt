@@ -1,0 +1,74 @@
+archiveVersion	string	1
+classes	empty-dict	
+objectVersion	string	46
+objects/A1B2C3D40027000000000001/children/0	string	A1B2C3D40027000000000006
+objects/A1B2C3D40027000000000001/isa	string	PBXGroup
+objects/A1B2C3D40027000000000001/sourceTree	string	<group>
+objects/A1B2C3D40027000000000002/isa	string	PBXFileReference
+objects/A1B2C3D40027000000000002/lastKnownFileType	string	sourcecode.c.c
+objects/A1B2C3D40027000000000002/path	string	x.c
+objects/A1B2C3D40027000000000002/sourceTree	string	<group>
+objects/A1B2C3D40027000000000003/isa	string	PBXFileReference
+objects/A1B2C3D40027000000000003/lastKnownFileType	string	sourcecode.c.h
+objects/A1B2C3D40027000000000003/path	string	x.h
+objects/A1B2C3D40027000000000003/sourceTree	string	<group>
+objects/A1B2C3D40027000000000004/children/0	string	A1B2C3D40027000000000002
+objects/A1B2C3D40027000000000004/children/1	string	A1B2C3D40027000000000003
+objects/A1B2C3D40027000000000004/isa	string	PBXGroup
+objects/A1B2C3D40027000000000004/path	string	inner
+objects/A1B2C3D40027000000000004/sourceTree	string	<group>
+objects/A1B2C3D40027000000000005/children/0	string	A1B2C3D40027000000000004
+objects/A1B2C3D40027000000000005/isa	string	PBXGroup
+objects/A1B2C3D40027000000000005/path	string	rooted
+objects/A1B2C3D40027000000000005/sourceTree	string	SOURCE_ROOT
+objects/A1B2C3D40027000000000006/children/0	string	A1B2C3D40027000000000005
+objects/A1B2C3D40027000000000006/isa	string	PBXGroup
+objects/A1B2C3D40027000000000006/path	string	outer
+objects/A1B2C3D40027000000000006/sourceTree	string	<group>
+objects/A1B2C3D40027000000000007/fileRef	string	A1B2C3D40027000000000003
+objects/A1B2C3D40027000000000007/isa	string	PBXBuildFile
+objects/A1B2C3D40027000000000008/buildActionMask	string	2147483647
+objects/A1B2C3D40027000000000008/files/0	string	A1B2C3D40027000000000007
+objects/A1B2C3D40027000000000008/isa	string	PBXHeadersBuildPhase
+objects/A1B2C3D40027000000000008/runOnlyForDeploymentPostprocessing	string	0
+objects/A1B2C3D40027000000000009/fileRef	string	A1B2C3D40027000000000002
+objects/A1B2C3D40027000000000009/isa	string	PBXBuildFile
+objects/A1B2C3D4002700000000000A/buildActionMask	string	2147483647
+objects/A1B2C3D4002700000000000A/files/0	string	A1B2C3D40027000000000009
+objects/A1B2C3D4002700000000000A/isa	string	PBXSourcesBuildPhase
+objects/A1B2C3D4002700000000000A/runOnlyForDeploymentPostprocessing	string	0
+objects/A1B2C3D4002700000000000B/buildSettings	empty-dict	
+objects/A1B2C3D4002700000000000B/isa	string	XCBuildConfiguration
+objects/A1B2C3D4002700000000000B/name	string	Release
+objects/A1B2C3D4002700000000000C/buildConfigurations/0	string	A1B2C3D4002700000000000B
+objects/A1B2C3D4002700000000000C/defaultConfigurationIsVisible	string	0
+objects/A1B2C3D4002700000000000C/defaultConfigurationName	string	Release
+objects/A1B2C3D4002700000000000C/isa	string	XCConfigurationList
+objects/A1B2C3D4002700000000000D/buildConfigurationList	string	A1B2C3D4002700000000000C
+objects/A1B2C3D4002700000000000D/buildPhases/0	string	A1B2C3D40027000000000008
+objects/A1B2C3D4002700000000000D/buildPhases/1	string	A1B2C3D4002700000000000A
+objects/A1B2C3D4002700000000000D/buildRules	empty-array	
+objects/A1B2C3D4002700000000000D/dependencies	empty-array	
+objects/A1B2C3D4002700000000000D/isa	string	PBXNativeTarget
+objects/A1B2C3D4002700000000000D/name	string	Lib
+objects/A1B2C3D4002700000000000D/productName	string	Lib
+objects/A1B2C3D4002700000000000D/productType	string	com.apple.product-type.library.static
+objects/A1B2C3D4002700000000000E/buildSettings	empty-dict	
+objects/A1B2C3D4002700000000000E/isa	string	XCBuildConfiguration
+objects/A1B2C3D4002700000000000E/name	string	Release
+objects/A1B2C3D4002700000000000F/buildConfigurations/0	string	A1B2C3D4002700000000000E
+objects/A1B2C3D4002700000000000F/defaultConfigurationIsVisible	string	0
+objects/A1B2C3D4002700000000000F/defaultConfigurationName	string	Release
+objects/A1B2C3D4002700000000000F/isa	string	XCConfigurationList
+objects/A1B2C3D40027000000000010/attributes	empty-dict	
+objects/A1B2C3D40027000000000010/buildConfigurationList	string	A1B2C3D4002700000000000F
+objects/A1B2C3D40027000000000010/compatibilityVersion	string	Xcode 3.2
+objects/A1B2C3D40027000000000010/developmentRegion	string	English
+objects/A1B2C3D40027000000000010/hasScannedForEncodings	string	0
+objects/A1B2C3D40027000000000010/isa	string	PBXProject
+objects/A1B2C3D40027000000000010/knownRegions/0	string	en
+objects/A1B2C3D40027000000000010/mainGroup	string	A1B2C3D40027000000000001
+objects/A1B2C3D40027000000000010/projectDirPath	string	
+objects/A1B2C3D40027000000000010/projectRoot	string	
+objects/A1B2C3D40027000000000010/targets/0	string	A1B2C3D4002700000000000D
+rootObject	string	A1B2C3D40027000000000010

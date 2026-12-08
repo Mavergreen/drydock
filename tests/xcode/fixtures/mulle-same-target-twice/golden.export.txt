@@ -1,0 +1,46 @@
+
+
+##
+## Foo Files
+##
+
+set( FOO_INCLUDE_DIRS
+.
+)
+
+set( FOO_PUBLIC_HEADERS
+a.h
+)
+
+set( FOO_PROJECT_HEADERS
+)
+
+set( FOO_PRIVATE_HEADERS
+)
+
+set( FOO_SOURCES
+a.c
+)
+
+
+##
+## Foo Files
+##
+
+set( FOO_INCLUDE_DIRS
+.
+)
+
+set( FOO_PUBLIC_HEADERS
+a.h
+)
+
+set( FOO_PROJECT_HEADERS
+)
+
+set( FOO_PRIVATE_HEADERS
+)
+
+set( FOO_SOURCES
+a.c
+)

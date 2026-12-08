@@ -1,0 +1,6 @@
+a.c
+inc/
+inc/a.h
+sub/
+sub/b.c
+r.txt

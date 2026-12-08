@@ -1,0 +1,17 @@
+{"schema":1,"targets":{
+"App":{"headers":[
+ {"kind":"header","path":"Shared/util.h"}],"resources":[
+ {"kind":"variant","path":"Resources/en.lproj/Main.xib"},
+ {"kind":"variant","path":"Resources/fr.lproj/Main.xib"},
+ {"kind":"file","path":"README.txt"},
+ {"kind":"product","path":"libLibThing.a"}],"sources":[
+ {"kind":"source","path":"Sources/main.m"},
+ {"kind":"source","path":"Sources/a/Thing.m"},
+ {"kind":"source","path":"Sources/b/Thing.m"},
+ {"kind":"source","path":"Sources/With Space/Spaced.m"},
+ {"kind":"source","path":"Shared/util.c"},
+ {"kind":"source","path":"Shared/util.c"},
+ {"kind":"model","path":"Model.xcdatamodeld"}]},
+"Lib Thing":{"headers":[
+ {"kind":"header","path":"Lib/lib.h"}],"resources":[],"sources":[
+ {"kind":"source","path":"Lib/lib.m"}]}}}

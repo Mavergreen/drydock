@@ -1,0 +1,7 @@
+{"schema":1,"targets":{
+"App":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"one.c"}]},
+"B":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"three.c"}]},
+"app":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"two.c"}]}}}

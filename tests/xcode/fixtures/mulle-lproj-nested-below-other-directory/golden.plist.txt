@@ -1,0 +1,90 @@
+archiveVersion	string	1
+classes	empty-dict	
+objectVersion	string	46
+objects/A1B2C3D40033000000000001/children/0	string	A1B2C3D40033000000000002
+objects/A1B2C3D40033000000000001/children/1	string	A1B2C3D40033000000000003
+objects/A1B2C3D40033000000000001/children/2	string	A1B2C3D40033000000000006
+objects/A1B2C3D40033000000000001/children/3	string	A1B2C3D40033000000000007
+objects/A1B2C3D40033000000000001/children/4	string	A1B2C3D40033000000000008
+objects/A1B2C3D40033000000000001/isa	string	PBXGroup
+objects/A1B2C3D40033000000000001/sourceTree	string	<group>
+objects/A1B2C3D40033000000000002/isa	string	PBXFileReference
+objects/A1B2C3D40033000000000002/lastKnownFileType	string	image.png
+objects/A1B2C3D40033000000000002/path	string	Resources%2Ffr.lproj%2Fsub%2Fx.png
+objects/A1B2C3D40033000000000002/sourceTree	string	<group>
+objects/A1B2C3D40033000000000003/isa	string	PBXFileReference
+objects/A1B2C3D40033000000000003/lastKnownFileType	string	text
+objects/A1B2C3D40033000000000003/path	string	a%2Fb.lproj%2Fc.lproj%2Fy.txt
+objects/A1B2C3D40033000000000003/sourceTree	string	<group>
+objects/A1B2C3D40033000000000004/isa	string	PBXFileReference
+objects/A1B2C3D40033000000000004/lastKnownFileType	string	text
+objects/A1B2C3D40033000000000004/path	string	z.txt
+objects/A1B2C3D40033000000000004/sourceTree	string	<group>
+objects/A1B2C3D40033000000000005/children/0	string	A1B2C3D40033000000000004
+objects/A1B2C3D40033000000000005/isa	string	PBXGroup
+objects/A1B2C3D40033000000000005/path	string	deeper
+objects/A1B2C3D40033000000000005/sourceTree	string	<group>
+objects/A1B2C3D40033000000000006/children/0	string	A1B2C3D40033000000000005
+objects/A1B2C3D40033000000000006/isa	string	PBXGroup
+objects/A1B2C3D40033000000000006/path	string	es.lproj
+objects/A1B2C3D40033000000000006/sourceTree	string	<group>
+objects/A1B2C3D40033000000000007/isa	string	PBXFileReference
+objects/A1B2C3D40033000000000007/lastKnownFileType	string	text
+objects/A1B2C3D40033000000000007/path	string	notlproj%2Fq.lprojx%2Fw.txt
+objects/A1B2C3D40033000000000007/sourceTree	string	<group>
+objects/A1B2C3D40033000000000008/isa	string	PBXFileReference
+objects/A1B2C3D40033000000000008/lastKnownFileType	string	image.png
+objects/A1B2C3D40033000000000008/path	string	Resources%2Fx.png
+objects/A1B2C3D40033000000000008/sourceTree	string	<group>
+objects/A1B2C3D40033000000000009/fileRef	string	A1B2C3D40033000000000002
+objects/A1B2C3D40033000000000009/isa	string	PBXBuildFile
+objects/A1B2C3D4003300000000000A/fileRef	string	A1B2C3D40033000000000003
+objects/A1B2C3D4003300000000000A/isa	string	PBXBuildFile
+objects/A1B2C3D4003300000000000B/fileRef	string	A1B2C3D40033000000000004
+objects/A1B2C3D4003300000000000B/isa	string	PBXBuildFile
+objects/A1B2C3D4003300000000000C/fileRef	string	A1B2C3D40033000000000007
+objects/A1B2C3D4003300000000000C/isa	string	PBXBuildFile
+objects/A1B2C3D4003300000000000D/fileRef	string	A1B2C3D40033000000000008
+objects/A1B2C3D4003300000000000D/isa	string	PBXBuildFile
+objects/A1B2C3D4003300000000000E/buildActionMask	string	2147483647
+objects/A1B2C3D4003300000000000E/files/0	string	A1B2C3D40033000000000009
+objects/A1B2C3D4003300000000000E/files/1	string	A1B2C3D4003300000000000A
+objects/A1B2C3D4003300000000000E/files/2	string	A1B2C3D4003300000000000B
+objects/A1B2C3D4003300000000000E/files/3	string	A1B2C3D4003300000000000C
+objects/A1B2C3D4003300000000000E/files/4	string	A1B2C3D4003300000000000D
+objects/A1B2C3D4003300000000000E/isa	string	PBXResourcesBuildPhase
+objects/A1B2C3D4003300000000000E/runOnlyForDeploymentPostprocessing	string	0
+objects/A1B2C3D4003300000000000F/buildSettings	empty-dict	
+objects/A1B2C3D4003300000000000F/isa	string	XCBuildConfiguration
+objects/A1B2C3D4003300000000000F/name	string	Release
+objects/A1B2C3D40033000000000010/buildConfigurations/0	string	A1B2C3D4003300000000000F
+objects/A1B2C3D40033000000000010/defaultConfigurationIsVisible	string	0
+objects/A1B2C3D40033000000000010/defaultConfigurationName	string	Release
+objects/A1B2C3D40033000000000010/isa	string	XCConfigurationList
+objects/A1B2C3D40033000000000011/buildConfigurationList	string	A1B2C3D40033000000000010
+objects/A1B2C3D40033000000000011/buildPhases/0	string	A1B2C3D4003300000000000E
+objects/A1B2C3D40033000000000011/buildRules	empty-array	
+objects/A1B2C3D40033000000000011/dependencies	empty-array	
+objects/A1B2C3D40033000000000011/isa	string	PBXNativeTarget
+objects/A1B2C3D40033000000000011/name	string	App
+objects/A1B2C3D40033000000000011/productName	string	App
+objects/A1B2C3D40033000000000011/productType	string	com.apple.product-type.application
+objects/A1B2C3D40033000000000012/buildSettings	empty-dict	
+objects/A1B2C3D40033000000000012/isa	string	XCBuildConfiguration
+objects/A1B2C3D40033000000000012/name	string	Release
+objects/A1B2C3D40033000000000013/buildConfigurations/0	string	A1B2C3D40033000000000012
+objects/A1B2C3D40033000000000013/defaultConfigurationIsVisible	string	0
+objects/A1B2C3D40033000000000013/defaultConfigurationName	string	Release
+objects/A1B2C3D40033000000000013/isa	string	XCConfigurationList
+objects/A1B2C3D40033000000000014/attributes	empty-dict	
+objects/A1B2C3D40033000000000014/buildConfigurationList	string	A1B2C3D40033000000000013
+objects/A1B2C3D40033000000000014/compatibilityVersion	string	Xcode 3.2
+objects/A1B2C3D40033000000000014/developmentRegion	string	English
+objects/A1B2C3D40033000000000014/hasScannedForEncodings	string	0
+objects/A1B2C3D40033000000000014/isa	string	PBXProject
+objects/A1B2C3D40033000000000014/knownRegions/0	string	en
+objects/A1B2C3D40033000000000014/mainGroup	string	A1B2C3D40033000000000001
+objects/A1B2C3D40033000000000014/projectDirPath	string	
+objects/A1B2C3D40033000000000014/projectRoot	string	
+objects/A1B2C3D40033000000000014/targets/0	string	A1B2C3D40033000000000011
+rootObject	string	A1B2C3D40033000000000014

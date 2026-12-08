@@ -1,0 +1,19 @@
+{"schema":1,"targets":{
+"Lib":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"b.c"},
+ {"kind":"source","path":"B.c"},
+ {"kind":"source","path":"a.c"},
+ {"kind":"source","path":"A.c"},
+ {"kind":"source","path":"_u.c"},
+ {"kind":"source","path":"-d.c"},
+ {"kind":"source","path":"a-b.c"},
+ {"kind":"source","path":"a.b.c"},
+ {"kind":"source","path":"a_b.c"},
+ {"kind":"source","path":"file10.c"},
+ {"kind":"source","path":"file2.c"},
+ {"kind":"source","path":"Z.c"},
+ {"kind":"source","path":"z.c"},
+ {"kind":"source","path":"0.c"},
+ {"kind":"source","path":"~t.c"},
+ {"kind":"source","path":"a b.c"},
+ {"kind":"source","path":"a/a.c"}]}}}

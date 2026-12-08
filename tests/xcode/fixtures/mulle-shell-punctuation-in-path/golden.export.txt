@@ -1,0 +1,47 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+"sh#dir"
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+"sh#dir/in.h"
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+"amp&.c"
+"angle<>.c"
+"bang!.c"
+"brace{}.c"
+"caret^.c"
+"colon:.c"
+"comma,.c"
+"eq=.c"
+"hash#1.c"
+"paren().c"
+"pipe|.c"
+"semi;.c"
+"square[].c"
+"star*.c"
+"tick`.c"
+"tilde~.c"
+"what?.c"
+)
+
+set( GLOBAL_RESOURCES
+"sh#dir/in.png"
+)
+
+set( RESOURCES
+   ${GLOBAL_RESOURCES}
+)

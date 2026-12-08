@@ -1,0 +1,6 @@
+My Headers/
+My Headers/a.h
+My Headers/more (v2)/
+My Headers/more (v2)/b.h
+dollar$dir/
+dollar$dir/c.h

@@ -1,0 +1,6 @@
+FooBar
+XMLParser
+fooBAR
+ABC
+aB
+getHTTPResponseCode

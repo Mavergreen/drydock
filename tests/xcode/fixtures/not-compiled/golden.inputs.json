@@ -1,0 +1,4 @@
+{"schema":1,"targets":{
+"App":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"main.m"},
+ {"kind":"not-compiled","path":"shader.metal","type":"sourcecode.metal"}]}}}

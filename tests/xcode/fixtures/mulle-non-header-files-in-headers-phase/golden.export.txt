@@ -1,0 +1,26 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+lib
+)
+
+set( PUBLIC_HEADERS
+lib/impl.m
+)
+
+set( PROJECT_HEADERS
+lib/notes.txt
+)
+
+set( PRIVATE_HEADERS
+lib/Info.plist
+)
+
+set( SOURCES
+lib/impl.m
+lib/real.h
+)

@@ -1,0 +1,26 @@
+
+
+##
+## App Files
+##
+
+set( APP_SOURCES
+main.m
+)
+
+set( APP_GLOBAL_RESOURCES
+libLib.a
+)
+
+set( APP_RESOURCES
+   ${APP_GLOBAL_RESOURCES}
+)
+
+
+##
+## Lib Files
+##
+
+set( LIB_SOURCES
+lib.c
+)

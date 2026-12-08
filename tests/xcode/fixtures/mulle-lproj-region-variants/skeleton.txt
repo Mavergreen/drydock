@@ -1,0 +1,16 @@
+Base.lproj/
+Base.lproj/Main.strings
+zh-Hans.lproj/
+zh-Hans.lproj/Main.strings
+en_GB.lproj/
+en_GB.lproj/Main.strings
+pt-BR.lproj/
+pt-BR.lproj/Main.strings
+sr-Latn.lproj/
+sr-Latn.lproj/Main.strings
+English.lproj/
+English.lproj/Main.strings
+fr.lproj/
+fr.lproj/Main.strings
+Japanese.lproj/
+Japanese.lproj/Main.strings

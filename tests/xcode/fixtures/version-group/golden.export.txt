@@ -1,0 +1,10 @@
+
+
+##
+## App Files
+##
+
+set( SOURCES
+Model.xcdatamodeld
+main.m
+)

@@ -1,0 +1,5 @@
+tab	here.c
+tab	pic.png
+tab	dir/
+tab	dir/in.h
+tab	dir/in.png

@@ -1,0 +1,25 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+.
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+"h#sh.h"
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+"a b.m"
+é.m
+"q\"uote.m"
+)

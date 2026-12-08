@@ -1,0 +1,6 @@
+{"schema":1,"targets":{
+"App":{"headers":[],"resources":[
+ {"kind":"file","path":"z.png"},
+ {"kind":"file","path":"a.png"},
+ {"kind":"file","path":"M.txt"},
+ {"kind":"file","path":"data/b.json"}],"sources":[]}}}

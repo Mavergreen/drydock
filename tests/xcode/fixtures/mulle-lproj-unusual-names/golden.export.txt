@@ -1,0 +1,36 @@
+
+
+##
+## App Files
+##
+
+set( EXTRA_RESOURCES
+00_Extra.lproj
+)
+
+set( GLOBAL_RESOURCES
+.lproj
+00_Global.lproj
+Shout.LPROJ
+)
+
+set( MY LANG_RESOURCES
+"My Lang.lproj"
+)
+
+set( EN_RESOURCES
+en.lproj
+)
+
+set( IT_RESOURCES
+it.lproj
+it.lproj/inside.strings
+)
+
+set( RESOURCES
+   ${EXTRA_RESOURCES}
+   ${GLOBAL_RESOURCES}
+   ${MY LANG_RESOURCES}
+   ${EN_RESOURCES}
+   ${IT_RESOURCES}
+)

@@ -1,0 +1,4 @@
+{"schema":1,"targets":{
+"Lib":{"headers":[
+ {"kind":"header","path":"a/real-b/c/deep.h"}],"resources":[],"sources":[
+ {"kind":"source","path":"a/real-b/c/deep.c"}]}}}

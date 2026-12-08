@@ -1,0 +1,29 @@
+
+
+##
+## App Files
+##
+
+set( GLOBAL_RESOURCES
+Resources/x.png
+notlproj/q.lprojx/w.txt
+)
+
+set( B_RESOURCES
+a/b.lproj/c.lproj/y.txt
+)
+
+set( ES_RESOURCES
+es.lproj/deeper/z.txt
+)
+
+set( FR_RESOURCES
+Resources/fr.lproj/sub/x.png
+)
+
+set( RESOURCES
+   ${GLOBAL_RESOURCES}
+   ${B_RESOURCES}
+   ${ES_RESOURCES}
+   ${FR_RESOURCES}
+)

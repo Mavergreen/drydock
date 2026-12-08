@@ -1,0 +1,23 @@
+Lib/
+Lib/lib.h
+Lib/lib.m
+Model.xcdatamodeld/
+Model.xcdatamodeld/Model.xcdatamodel/
+Model.xcdatamodeld/Model.xcdatamodel/contents
+README.txt
+Resources/
+Resources/en.lproj/
+Resources/en.lproj/Main.xib
+Resources/fr.lproj/
+Resources/fr.lproj/Main.xib
+Shared/
+Shared/util.c
+Shared/util.h
+Sources/
+Sources/With Space/
+Sources/With Space/Spaced.m
+Sources/a/
+Sources/a/Thing.m
+Sources/b/
+Sources/b/Thing.m
+Sources/main.m

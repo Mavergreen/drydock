@@ -1,0 +1,5 @@
+{"schema":1,"targets":{
+"Lib":{"headers":[
+ {"kind":"header","path":"impl/real.h"}],"resources":[],"sources":[
+ {"kind":"source","path":"impl/real_name.c"},
+ {"kind":"source","path":"root/real2.c"}]}}}

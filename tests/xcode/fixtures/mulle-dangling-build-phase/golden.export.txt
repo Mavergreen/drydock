@@ -1,0 +1,23 @@
+
+
+##
+## Lib Files
+##
+
+set( SOURCES
+a.c
+)
+
+set( INCLUDE_DIRS
+.
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+a.h
+)
+
+set( PRIVATE_HEADERS
+)

@@ -1,0 +1,6 @@
+first/
+first/shared.c
+first/shared.h
+second/
+second/shared.c
+second/shared.h

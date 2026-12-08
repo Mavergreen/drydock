@@ -1,0 +1,6 @@
+{"schema":1,"targets":{
+"Lib":{"headers":[
+ {"kind":"header","path":"tab\u0009dir/in.h"}],"resources":[
+ {"kind":"file","path":"tab\u0009pic.png"},
+ {"kind":"file","path":"tab\u0009dir/in.png"}],"sources":[
+ {"kind":"source","path":"tab\u0009here.c"}]}}}

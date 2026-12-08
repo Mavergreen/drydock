@@ -1,0 +1,4 @@
+main.m
+Model.xcdatamodeld/
+Model.xcdatamodeld/Model.xcdatamodel/
+Model.xcdatamodeld/Model.xcdatamodel/contents

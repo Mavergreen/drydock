@@ -1,0 +1,25 @@
+{"schema":1,"targets":{
+"(paren)":{"headers":[
+ {"kind":"header","path":"f5.h"}],"resources":[
+ {"kind":"file","path":"f5.txt"}],"sources":[
+ {"kind":"source","path":"f5.c"}]},
+"C++ Lib":{"headers":[
+ {"kind":"header","path":"f2.h"}],"resources":[
+ {"kind":"file","path":"f2.txt"}],"sources":[
+ {"kind":"source","path":"f2.c"}]},
+"Under_Score":{"headers":[
+ {"kind":"header","path":"f4.h"}],"resources":[
+ {"kind":"file","path":"f4.txt"}],"sources":[
+ {"kind":"source","path":"f4.c"}]},
+"a+b":{"headers":[
+ {"kind":"header","path":"f3.h"}],"resources":[
+ {"kind":"file","path":"f3.txt"}],"sources":[
+ {"kind":"source","path":"f3.c"}]},
+"foo-bar":{"headers":[
+ {"kind":"header","path":"f0.h"}],"resources":[
+ {"kind":"file","path":"f0.txt"}],"sources":[
+ {"kind":"source","path":"f0.c"}]},
+"foo.bar_baz":{"headers":[
+ {"kind":"header","path":"f1.h"}],"resources":[
+ {"kind":"file","path":"f1.txt"}],"sources":[
+ {"kind":"source","path":"f1.c"}]}}}

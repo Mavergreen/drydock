@@ -1,0 +1,4 @@
+a.c
+libfoo.a
+res.r
+extra.txt

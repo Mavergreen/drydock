@@ -1,0 +1,23 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+first
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+first/shared.h
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+first/shared.c
+)

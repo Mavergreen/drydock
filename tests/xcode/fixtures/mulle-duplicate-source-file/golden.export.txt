@@ -1,0 +1,12 @@
+
+
+##
+## Lib Files
+##
+
+set( SOURCES
+dup.c
+dup.c
+dup.c
+other.c
+)

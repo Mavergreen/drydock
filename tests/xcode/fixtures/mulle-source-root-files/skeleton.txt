@@ -1,0 +1,9 @@
+src/
+src/a.c
+b.c
+include/
+include/x.h
+top.h
+src/c.c
+d/
+d/d.h

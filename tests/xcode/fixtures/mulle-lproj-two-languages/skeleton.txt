@@ -1,0 +1,8 @@
+Resources/
+Resources/en.lproj/
+Resources/en.lproj/Localizable.strings
+Resources/de.lproj/
+Resources/de.lproj/Localizable.strings
+Resources/en.lproj/MainMenu.xib
+Resources/icon.png
+README.txt

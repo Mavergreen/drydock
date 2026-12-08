@@ -1,0 +1,6 @@
+{"schema":1,"targets":{
+"Lib":{"headers":[
+ {"kind":"header","path":"h#sh.h"}],"resources":[],"sources":[
+ {"kind":"source","path":"a b.m"},
+ {"kind":"source","path":"q\"uote.m"},
+ {"kind":"source","path":"é.m"}]}}}

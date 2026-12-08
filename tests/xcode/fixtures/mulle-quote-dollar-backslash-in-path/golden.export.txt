@@ -1,0 +1,35 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+"q\"d\$b\\"
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+"q\"d\$b\\/in.h"
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+"\${VAR}.c"
+"back\\slash.c"
+"cost\$5.c"
+"say \"hi\".c"
+)
+
+set( GLOBAL_RESOURCES
+"it's.png"
+"q\"d\$b\\/in.png"
+)
+
+set( RESOURCES
+   ${GLOBAL_RESOURCES}
+)

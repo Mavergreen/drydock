@@ -1,0 +1,96 @@
+
+
+##
+## ColorPicker Files
+##
+
+set( SOURCES
+ColorPicker/CPKAlphaSliderView.m
+ColorPicker/CPKColorComponentSliderView.m
+ColorPicker/CPKColorNamer.m
+ColorPicker/CPKColorWell.m
+ColorPicker/CPKControlsView.m
+ColorPicker/CPKEyedropperView.m
+ColorPicker/CPKEyedropperWindow.m
+ColorPicker/CPKFavorite.m
+ColorPicker/CPKFavoritesView.m
+ColorPicker/CPKFlippedView.m
+ColorPicker/CPKGradientView.m
+ColorPicker/CPKKDTree.m
+ColorPicker/CPKKDTreeNode.m
+ColorPicker/CPKMainViewController.m
+ColorPicker/CPKPopover.m
+ColorPicker/CPKScreenshot.m
+ColorPicker/CPKSelectionView.m
+ColorPicker/CPKSliderView.m
+ColorPicker/CPKSwatchView.m
+ColorPicker/NSColor+CPK.m
+ColorPicker/NSObject+CPK.m
+)
+
+set( INCLUDE_DIRS
+ColorPicker
+)
+
+set( PUBLIC_HEADERS
+ColorPicker/CPKColorWell.h
+ColorPicker/CPKMainViewController.h
+ColorPicker/CPKPopover.h
+ColorPicker/CPKSwatchView.h
+ColorPicker/ColorPicker.h
+)
+
+set( PROJECT_HEADERS
+ColorPicker/CPKAlphaSliderView.h
+ColorPicker/CPKColorComponentSliderView.h
+ColorPicker/CPKColorNamer.h
+ColorPicker/CPKControlsView.h
+ColorPicker/CPKEyedropperView.h
+ColorPicker/CPKEyedropperWindow.h
+ColorPicker/CPKFavorite.h
+ColorPicker/CPKFavoritesView.h
+ColorPicker/CPKFlippedView.h
+ColorPicker/CPKGradientView.h
+ColorPicker/CPKKDTree.h
+ColorPicker/CPKKDTreeNode.h
+ColorPicker/CPKScreenshot.h
+ColorPicker/CPKSelectionView.h
+ColorPicker/CPKSliderView.h
+ColorPicker/NSColor+CPK.h
+ColorPicker/NSObject+CPK.h
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( GLOBAL_RESOURCES
+ColorPicker/Images.xcassets/ActiveEscapeHatch/ActiveEscapeHatch.png
+ColorPicker/Images.xcassets/ActiveEscapeHatch/ActiveEscapeHatch@2x.png
+ColorPicker/Images.xcassets/ActiveEyedropper/ActiveEyedropper.png
+ColorPicker/Images.xcassets/ActiveEyedropper/ActiveEyedropper@2x.png
+ColorPicker/Images.xcassets/Add/Add.png
+ColorPicker/Images.xcassets/Add/Add@2x.png
+ColorPicker/Images.xcassets/EscapeHatch/EscapeHatch.png
+ColorPicker/Images.xcassets/EscapeHatch/EscapeHatch@2x.png
+ColorPicker/Images.xcassets/Eyedropper/Eyedropper.png
+ColorPicker/Images.xcassets/Eyedropper/Eyedropper@2x.png
+ColorPicker/Images.xcassets/HSB/HSB.png
+ColorPicker/Images.xcassets/HSB/HSB@2x.png
+ColorPicker/Images.xcassets/NoColor/NoColor.png
+ColorPicker/Images.xcassets/NoColor/NoColor@2x.png
+ColorPicker/Images.xcassets/RGB/RGB.png
+ColorPicker/Images.xcassets/RGB/RGB@2x.png
+ColorPicker/Images.xcassets/Remove/Remove.png
+ColorPicker/Images.xcassets/Remove/Remove@2x.png
+ColorPicker/Images.xcassets/SelectedAlphaIndicator/SelectionIndicator.png
+ColorPicker/Images.xcassets/SelectedAlphaIndicator/SelectionIndicator@2x.png
+ColorPicker/Images.xcassets/SelectedColorIndicator/SelectedColorIndicator.png
+ColorPicker/Images.xcassets/SelectedColorIndicator/SelectedColorIndicator@2x.png
+ColorPicker/Images.xcassets/SwatchCheckerboard/SwatchCheckerboard.png
+ColorPicker/Images.xcassets/SwatchCheckerboard/SwatchCheckerboard@2x.png
+ColorPicker/colors.txt
+)
+
+set( RESOURCES
+   ${GLOBAL_RESOURCES}
+)

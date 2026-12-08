@@ -1,0 +1,21 @@
+{"schema":1,"targets":{
+"Lib":{"headers":[
+ {"kind":"header","path":"sh#dir/in.h"}],"resources":[
+ {"kind":"file","path":"sh#dir/in.png"}],"sources":[
+ {"kind":"source","path":"hash#1.c"},
+ {"kind":"source","path":"amp&.c"},
+ {"kind":"source","path":"tick`.c"},
+ {"kind":"source","path":"what?.c"},
+ {"kind":"source","path":"angle<>.c"},
+ {"kind":"source","path":"paren().c"},
+ {"kind":"source","path":"square[].c"},
+ {"kind":"source","path":"brace{}.c"},
+ {"kind":"source","path":"pipe|.c"},
+ {"kind":"source","path":"star*.c"},
+ {"kind":"source","path":"tilde~.c"},
+ {"kind":"source","path":"colon:.c"},
+ {"kind":"source","path":"comma,.c"},
+ {"kind":"source","path":"semi;.c"},
+ {"kind":"source","path":"caret^.c"},
+ {"kind":"source","path":"eq=.c"},
+ {"kind":"source","path":"bang!.c"}]}}}

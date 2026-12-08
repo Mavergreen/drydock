@@ -1,0 +1,6 @@
+{"schema":1,"targets":{
+"App":{"headers":[],"resources":[
+ {"kind":"product","path":"libLib.a"}],"sources":[
+ {"kind":"source","path":"main.m"}]},
+"Lib":{"headers":[],"resources":[],"sources":[
+ {"kind":"source","path":"lib.c"}]}}}

@@ -1,0 +1,23 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+a/real-b/c
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+a/real-b/c/deep.h
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+a/real-b/c/deep.c
+)

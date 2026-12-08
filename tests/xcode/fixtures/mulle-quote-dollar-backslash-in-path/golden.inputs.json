@@ -1,0 +1,9 @@
+{"schema":1,"targets":{
+"Lib":{"headers":[
+ {"kind":"header","path":"q\"d$b\\/in.h"}],"resources":[
+ {"kind":"file","path":"it's.png"},
+ {"kind":"file","path":"q\"d$b\\/in.png"}],"sources":[
+ {"kind":"source","path":"say \"hi\".c"},
+ {"kind":"source","path":"cost$5.c"},
+ {"kind":"source","path":"${VAR}.c"},
+ {"kind":"source","path":"back\\slash.c"}]}}}

@@ -1,0 +1,23 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+outer/rooted/inner
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+outer/rooted/inner/x.h
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+outer/rooted/inner/x.c
+)

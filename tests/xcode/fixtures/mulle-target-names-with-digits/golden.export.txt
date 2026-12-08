@@ -1,0 +1,155 @@
+
+
+##
+## Lib2Go Files
+##
+
+set( LIB2_GO_INCLUDE_DIRS
+.
+)
+
+set( LIB2_GO_PUBLIC_HEADERS
+f0.h
+)
+
+set( LIB2_GO_PROJECT_HEADERS
+)
+
+set( LIB2_GO_PRIVATE_HEADERS
+)
+
+set( LIB2_GO_SOURCES
+f0.c
+)
+
+set( LIB2_GO_GLOBAL_RESOURCES
+f0.txt
+)
+
+set( LIB2_GO_RESOURCES
+   ${LIB2_GO_GLOBAL_RESOURCES}
+)
+
+
+##
+## 3D Engine Files
+##
+
+set( 3D__ENGINE_INCLUDE_DIRS
+.
+)
+
+set( 3D__ENGINE_PUBLIC_HEADERS
+f1.h
+)
+
+set( 3D__ENGINE_PROJECT_HEADERS
+)
+
+set( 3D__ENGINE_PRIVATE_HEADERS
+)
+
+set( 3D__ENGINE_SOURCES
+f1.c
+)
+
+set( 3D__ENGINE_GLOBAL_RESOURCES
+f1.txt
+)
+
+set( 3D__ENGINE_RESOURCES
+   ${3D__ENGINE_GLOBAL_RESOURCES}
+)
+
+
+##
+## v8 Files
+##
+
+set( V8_INCLUDE_DIRS
+.
+)
+
+set( V8_PUBLIC_HEADERS
+f2.h
+)
+
+set( V8_PROJECT_HEADERS
+)
+
+set( V8_PRIVATE_HEADERS
+)
+
+set( V8_SOURCES
+f2.c
+)
+
+set( V8_GLOBAL_RESOURCES
+f2.txt
+)
+
+set( V8_RESOURCES
+   ${V8_GLOBAL_RESOURCES}
+)
+
+
+##
+## Base64 Files
+##
+
+set( BASE64_INCLUDE_DIRS
+.
+)
+
+set( BASE64_PUBLIC_HEADERS
+f3.h
+)
+
+set( BASE64_PROJECT_HEADERS
+)
+
+set( BASE64_PRIVATE_HEADERS
+)
+
+set( BASE64_SOURCES
+f3.c
+)
+
+set( BASE64_GLOBAL_RESOURCES
+f3.txt
+)
+
+set( BASE64_RESOURCES
+   ${BASE64_GLOBAL_RESOURCES}
+)
+
+
+##
+## X11Bridge Files
+##
+
+set( X11_BRIDGE_INCLUDE_DIRS
+.
+)
+
+set( X11_BRIDGE_PUBLIC_HEADERS
+f4.h
+)
+
+set( X11_BRIDGE_PROJECT_HEADERS
+)
+
+set( X11_BRIDGE_PRIVATE_HEADERS
+)
+
+set( X11_BRIDGE_SOURCES
+f4.c
+)
+
+set( X11_BRIDGE_GLOBAL_RESOURCES
+f4.txt
+)
+
+set( X11_BRIDGE_RESOURCES
+   ${X11_BRIDGE_GLOBAL_RESOURCES}
+)

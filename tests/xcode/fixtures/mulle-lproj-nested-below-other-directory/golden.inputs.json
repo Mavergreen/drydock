@@ -1,0 +1,7 @@
+{"schema":1,"targets":{
+"App":{"headers":[],"resources":[
+ {"kind":"file","path":"Resources/fr.lproj/sub/x.png"},
+ {"kind":"file","path":"a/b.lproj/c.lproj/y.txt"},
+ {"kind":"file","path":"es.lproj/deeper/z.txt"},
+ {"kind":"file","path":"notlproj/q.lprojx/w.txt"},
+ {"kind":"file","path":"Resources/x.png"}],"sources":[]}}}

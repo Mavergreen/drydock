@@ -1,0 +1,34 @@
+
+
+##
+## Lone Files
+##
+
+set( INCLUDE_DIRS
+src
+)
+
+set( PUBLIC_HEADERS
+src/Api.h
+)
+
+set( PROJECT_HEADERS
+src/util.h
+)
+
+set( PRIVATE_HEADERS
+src/Secret.h
+)
+
+set( SOURCES
+main.m
+src/util.c
+)
+
+set( GLOBAL_RESOURCES
+icon.png
+)
+
+set( RESOURCES
+   ${GLOBAL_RESOURCES}
+)

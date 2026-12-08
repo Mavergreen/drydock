@@ -1,0 +1,10 @@
+{"schema":1,"targets":{
+"App":{"headers":[],"resources":[
+ {"kind":"variant","path":"Base.lproj/Main.strings"},
+ {"kind":"variant","path":"zh-Hans.lproj/Main.strings"},
+ {"kind":"variant","path":"en_GB.lproj/Main.strings"},
+ {"kind":"variant","path":"pt-BR.lproj/Main.strings"},
+ {"kind":"variant","path":"sr-Latn.lproj/Main.strings"},
+ {"kind":"variant","path":"English.lproj/Main.strings"},
+ {"kind":"variant","path":"fr.lproj/Main.strings"},
+ {"kind":"variant","path":"Japanese.lproj/Main.strings"}],"sources":[]}}}

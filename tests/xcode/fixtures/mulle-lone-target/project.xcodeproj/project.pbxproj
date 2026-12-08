@@ -1,0 +1,219 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A1B2C3D40001000000000009 /* Api.h in Headers */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40001000000000005 /* Api.h */;
+			settings = {
+				ATTRIBUTES = (
+					Public,
+				);
+			};
+		};
+		A1B2C3D4000100000000000A /* util.h in Headers */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40001000000000004 /* util.h */;
+		};
+		A1B2C3D4000100000000000B /* Secret.h in Headers */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40001000000000006 /* Secret.h */;
+			settings = {
+				ATTRIBUTES = (
+					Private,
+				);
+			};
+		};
+		A1B2C3D4000100000000000D /* main.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40001000000000002 /* main.m */;
+		};
+		A1B2C3D4000100000000000E /* util.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40001000000000003 /* util.c */;
+		};
+		A1B2C3D40001000000000010 /* icon.png in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1B2C3D40001000000000008 /* icon.png */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A1B2C3D40001000000000002 /* main.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = main.m;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40001000000000003 /* util.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = util.c;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40001000000000004 /* util.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = util.h;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40001000000000005 /* Api.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = Api.h;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40001000000000006 /* Secret.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = Secret.h;
+			sourceTree = "<group>";
+		};
+		A1B2C3D40001000000000008 /* icon.png */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = image.png;
+			path = icon.png;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		A1B2C3D40001000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D40001000000000002 /* main.m */,
+				A1B2C3D40001000000000007 /* src */,
+				A1B2C3D40001000000000008 /* icon.png */,
+			);
+			sourceTree = "<group>";
+		};
+		A1B2C3D40001000000000007 /* src */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D40001000000000003 /* util.c */,
+				A1B2C3D40001000000000004 /* util.h */,
+				A1B2C3D40001000000000005 /* Api.h */,
+				A1B2C3D40001000000000006 /* Secret.h */,
+			);
+			path = src;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXHeadersBuildPhase section */
+		A1B2C3D4000100000000000C /* Headers */ = {
+			isa = PBXHeadersBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B2C3D40001000000000009 /* Api.h in Headers */,
+				A1B2C3D4000100000000000A /* util.h in Headers */,
+				A1B2C3D4000100000000000B /* Secret.h in Headers */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXHeadersBuildPhase section */
+
+/* Begin PBXNativeTarget section */
+		A1B2C3D40001000000000014 /* Lone */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1B2C3D40001000000000013 /* Build configuration list for PBXNativeTarget "Lone" */;
+			buildPhases = (
+				A1B2C3D4000100000000000C /* Headers */,
+				A1B2C3D4000100000000000F /* Sources */,
+				A1B2C3D40001000000000011 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Lone;
+			productName = Lone;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A1B2C3D40001000000000017 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+			};
+			buildConfigurationList = A1B2C3D40001000000000016 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = English;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = A1B2C3D40001000000000001;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A1B2C3D40001000000000014 /* Lone */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A1B2C3D40001000000000011 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B2C3D40001000000000010 /* icon.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A1B2C3D4000100000000000F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B2C3D4000100000000000D /* main.m in Sources */,
+				A1B2C3D4000100000000000E /* util.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A1B2C3D40001000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		A1B2C3D40001000000000015 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A1B2C3D40001000000000013 /* Build configuration list for PBXNativeTarget "Lone" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D40001000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1B2C3D40001000000000016 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D40001000000000015 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A1B2C3D40001000000000017 /* Project object */;
+}

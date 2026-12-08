@@ -1,0 +1,33 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+NamedOnly
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+Model.xcdatamodeld
+libother.a
+plaingroup
+)
+
+set( GLOBAL_RESOURCES
+NamedOnly
+Products
+)
+
+set( RESOURCES
+   ${GLOBAL_RESOURCES}
+)

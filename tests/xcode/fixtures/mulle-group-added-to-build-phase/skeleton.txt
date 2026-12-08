@@ -1,0 +1,6 @@
+plaingroup/
+plaingroup/p.c
+q.c
+Model.xcdatamodeld/
+Model.xcdatamodeld/Model.xcdatamodel/
+Other.xcodeproj/

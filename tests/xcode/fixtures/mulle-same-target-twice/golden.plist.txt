@@ -1,0 +1,63 @@
+archiveVersion	string	1
+classes	empty-dict	
+objectVersion	string	46
+objects/A1B2C3D4000C000000000001/children/0	string	A1B2C3D4000C000000000002
+objects/A1B2C3D4000C000000000001/children/1	string	A1B2C3D4000C000000000003
+objects/A1B2C3D4000C000000000001/isa	string	PBXGroup
+objects/A1B2C3D4000C000000000001/sourceTree	string	<group>
+objects/A1B2C3D4000C000000000002/isa	string	PBXFileReference
+objects/A1B2C3D4000C000000000002/lastKnownFileType	string	sourcecode.c.c
+objects/A1B2C3D4000C000000000002/path	string	a.c
+objects/A1B2C3D4000C000000000002/sourceTree	string	<group>
+objects/A1B2C3D4000C000000000003/isa	string	PBXFileReference
+objects/A1B2C3D4000C000000000003/lastKnownFileType	string	sourcecode.c.h
+objects/A1B2C3D4000C000000000003/path	string	a.h
+objects/A1B2C3D4000C000000000003/sourceTree	string	<group>
+objects/A1B2C3D4000C000000000004/fileRef	string	A1B2C3D4000C000000000003
+objects/A1B2C3D4000C000000000004/isa	string	PBXBuildFile
+objects/A1B2C3D4000C000000000004/settings/ATTRIBUTES/0	string	Public
+objects/A1B2C3D4000C000000000005/buildActionMask	string	2147483647
+objects/A1B2C3D4000C000000000005/files/0	string	A1B2C3D4000C000000000004
+objects/A1B2C3D4000C000000000005/isa	string	PBXHeadersBuildPhase
+objects/A1B2C3D4000C000000000005/runOnlyForDeploymentPostprocessing	string	0
+objects/A1B2C3D4000C000000000006/fileRef	string	A1B2C3D4000C000000000002
+objects/A1B2C3D4000C000000000006/isa	string	PBXBuildFile
+objects/A1B2C3D4000C000000000007/buildActionMask	string	2147483647
+objects/A1B2C3D4000C000000000007/files/0	string	A1B2C3D4000C000000000006
+objects/A1B2C3D4000C000000000007/isa	string	PBXSourcesBuildPhase
+objects/A1B2C3D4000C000000000007/runOnlyForDeploymentPostprocessing	string	0
+objects/A1B2C3D4000C000000000008/buildSettings	empty-dict	
+objects/A1B2C3D4000C000000000008/isa	string	XCBuildConfiguration
+objects/A1B2C3D4000C000000000008/name	string	Release
+objects/A1B2C3D4000C000000000009/buildConfigurations/0	string	A1B2C3D4000C000000000008
+objects/A1B2C3D4000C000000000009/defaultConfigurationIsVisible	string	0
+objects/A1B2C3D4000C000000000009/defaultConfigurationName	string	Release
+objects/A1B2C3D4000C000000000009/isa	string	XCConfigurationList
+objects/A1B2C3D4000C00000000000A/buildConfigurationList	string	A1B2C3D4000C000000000009
+objects/A1B2C3D4000C00000000000A/buildPhases/0	string	A1B2C3D4000C000000000005
+objects/A1B2C3D4000C00000000000A/buildPhases/1	string	A1B2C3D4000C000000000007
+objects/A1B2C3D4000C00000000000A/buildRules	empty-array	
+objects/A1B2C3D4000C00000000000A/dependencies	empty-array	
+objects/A1B2C3D4000C00000000000A/isa	string	PBXNativeTarget
+objects/A1B2C3D4000C00000000000A/name	string	Foo
+objects/A1B2C3D4000C00000000000A/productName	string	Foo
+objects/A1B2C3D4000C00000000000A/productType	string	com.apple.product-type.library.static
+objects/A1B2C3D4000C00000000000B/buildSettings	empty-dict	
+objects/A1B2C3D4000C00000000000B/isa	string	XCBuildConfiguration
+objects/A1B2C3D4000C00000000000B/name	string	Release
+objects/A1B2C3D4000C00000000000C/buildConfigurations/0	string	A1B2C3D4000C00000000000B
+objects/A1B2C3D4000C00000000000C/defaultConfigurationIsVisible	string	0
+objects/A1B2C3D4000C00000000000C/defaultConfigurationName	string	Release
+objects/A1B2C3D4000C00000000000C/isa	string	XCConfigurationList
+objects/A1B2C3D4000C00000000000D/attributes	empty-dict	
+objects/A1B2C3D4000C00000000000D/buildConfigurationList	string	A1B2C3D4000C00000000000C
+objects/A1B2C3D4000C00000000000D/compatibilityVersion	string	Xcode 3.2
+objects/A1B2C3D4000C00000000000D/developmentRegion	string	English
+objects/A1B2C3D4000C00000000000D/hasScannedForEncodings	string	0
+objects/A1B2C3D4000C00000000000D/isa	string	PBXProject
+objects/A1B2C3D4000C00000000000D/knownRegions/0	string	en
+objects/A1B2C3D4000C00000000000D/mainGroup	string	A1B2C3D4000C000000000001
+objects/A1B2C3D4000C00000000000D/projectDirPath	string	
+objects/A1B2C3D4000C00000000000D/projectRoot	string	
+objects/A1B2C3D4000C00000000000D/targets/0	string	A1B2C3D4000C00000000000A
+rootObject	string	A1B2C3D4000C00000000000D

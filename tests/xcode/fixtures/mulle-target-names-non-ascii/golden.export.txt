@@ -1,0 +1,124 @@
+
+
+##
+## Café Files
+##
+
+set( CAFÉ_INCLUDE_DIRS
+.
+)
+
+set( CAFÉ_PUBLIC_HEADERS
+f0.h
+)
+
+set( CAFÉ_PROJECT_HEADERS
+)
+
+set( CAFÉ_PRIVATE_HEADERS
+)
+
+set( CAFÉ_SOURCES
+f0.c
+)
+
+set( CAFÉ_GLOBAL_RESOURCES
+f0.txt
+)
+
+set( CAFÉ_RESOURCES
+   ${CAFÉ_GLOBAL_RESOURCES}
+)
+
+
+##
+## Straße Files
+##
+
+set( STRASSE_INCLUDE_DIRS
+.
+)
+
+set( STRASSE_PUBLIC_HEADERS
+f1.h
+)
+
+set( STRASSE_PROJECT_HEADERS
+)
+
+set( STRASSE_PRIVATE_HEADERS
+)
+
+set( STRASSE_SOURCES
+f1.c
+)
+
+set( STRASSE_GLOBAL_RESOURCES
+f1.txt
+)
+
+set( STRASSE_RESOURCES
+   ${STRASSE_GLOBAL_RESOURCES}
+)
+
+
+##
+## Élan Files
+##
+
+set( ÉLAN_INCLUDE_DIRS
+.
+)
+
+set( ÉLAN_PUBLIC_HEADERS
+f2.h
+)
+
+set( ÉLAN_PROJECT_HEADERS
+)
+
+set( ÉLAN_PRIVATE_HEADERS
+)
+
+set( ÉLAN_SOURCES
+f2.c
+)
+
+set( ÉLAN_GLOBAL_RESOURCES
+f2.txt
+)
+
+set( ÉLAN_RESOURCES
+   ${ÉLAN_GLOBAL_RESOURCES}
+)
+
+
+##
+## naïveÜber Files
+##
+
+set( NAÏVE_ÜBER_INCLUDE_DIRS
+.
+)
+
+set( NAÏVE_ÜBER_PUBLIC_HEADERS
+f3.h
+)
+
+set( NAÏVE_ÜBER_PROJECT_HEADERS
+)
+
+set( NAÏVE_ÜBER_PRIVATE_HEADERS
+)
+
+set( NAÏVE_ÜBER_SOURCES
+f3.c
+)
+
+set( NAÏVE_ÜBER_GLOBAL_RESOURCES
+f3.txt
+)
+
+set( NAÏVE_ÜBER_RESOURCES
+   ${NAÏVE_ÜBER_GLOBAL_RESOURCES}
+)

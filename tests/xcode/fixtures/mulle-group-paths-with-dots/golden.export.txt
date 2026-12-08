@@ -1,0 +1,31 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+../../far
+y/w
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+../../far/far.h
+y/w/v.h
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+../up.c
+back.c
+dbl/sub/d.c
+dot.c
+trail/t.c
+y/here.c
+y/mid.c
+)

@@ -1,0 +1,15 @@
+Resources/
+Resources/fr.lproj/
+Resources/fr.lproj/sub/
+Resources/fr.lproj/sub/x.png
+a/
+a/b.lproj/
+a/b.lproj/c.lproj/
+a/b.lproj/c.lproj/y.txt
+es.lproj/
+es.lproj/deeper/
+es.lproj/deeper/z.txt
+notlproj/
+notlproj/q.lprojx/
+notlproj/q.lprojx/w.txt
+Resources/x.png

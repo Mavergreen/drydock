@@ -1,0 +1,35 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+répertoire
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+répertoire/in.h
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+Ünïcödé.c
+café.c
+emoji😀.c
+日本語.c
+)
+
+set( GLOBAL_RESOURCES
+naïve.png
+répertoire/in.png
+)
+
+set( RESOURCES
+   ${GLOBAL_RESOURCES}
+)

@@ -1,0 +1,98 @@
+archiveVersion	string	1
+classes	empty-dict	
+objectVersion	string	46
+objects/A1B2C3D40028000000000001/children/0	string	A1B2C3D40028000000000002
+objects/A1B2C3D40028000000000001/children/1	string	A1B2C3D40028000000000003
+objects/A1B2C3D40028000000000001/children/2	string	A1B2C3D40028000000000004
+objects/A1B2C3D40028000000000001/children/3	string	A1B2C3D40028000000000009
+objects/A1B2C3D40028000000000001/isa	string	PBXGroup
+objects/A1B2C3D40028000000000001/sourceTree	string	<group>
+objects/A1B2C3D40028000000000002/isa	string	PBXFileReference
+objects/A1B2C3D40028000000000002/lastKnownFileType	string	sourcecode.c.c
+objects/A1B2C3D40028000000000002/path	string	%2Fusr%2Flocal%2Fsrc%2Fabs.c
+objects/A1B2C3D40028000000000002/sourceTree	string	<absolute>
+objects/A1B2C3D40028000000000003/isa	string	PBXFileReference
+objects/A1B2C3D40028000000000003/lastKnownFileType	string	sourcecode.c.h
+objects/A1B2C3D40028000000000003/path	string	%2Fusr%2Flocal%2Finclude%2Fabs.h
+objects/A1B2C3D40028000000000003/sourceTree	string	<absolute>
+objects/A1B2C3D40028000000000004/isa	string	PBXFileReference
+objects/A1B2C3D40028000000000004/lastKnownFileType	string	sourcecode.c.h
+objects/A1B2C3D40028000000000004/path	string	%2Froot.h
+objects/A1B2C3D40028000000000004/sourceTree	string	<absolute>
+objects/A1B2C3D40028000000000005/isa	string	PBXFileReference
+objects/A1B2C3D40028000000000005/lastKnownFileType	string	sourcecode.c.c
+objects/A1B2C3D40028000000000005/path	string	v.c
+objects/A1B2C3D40028000000000005/sourceTree	string	<group>
+objects/A1B2C3D40028000000000006/isa	string	PBXFileReference
+objects/A1B2C3D40028000000000006/lastKnownFileType	string	sourcecode.c.h
+objects/A1B2C3D40028000000000006/path	string	v.h
+objects/A1B2C3D40028000000000006/sourceTree	string	<group>
+objects/A1B2C3D40028000000000007/children/0	string	A1B2C3D40028000000000006
+objects/A1B2C3D40028000000000007/isa	string	PBXGroup
+objects/A1B2C3D40028000000000007/path	string	inc
+objects/A1B2C3D40028000000000007/sourceTree	string	<group>
+objects/A1B2C3D40028000000000008/children/0	string	A1B2C3D40028000000000005
+objects/A1B2C3D40028000000000008/children/1	string	A1B2C3D40028000000000007
+objects/A1B2C3D40028000000000008/isa	string	PBXGroup
+objects/A1B2C3D40028000000000008/path	string	%2Fopt%2Fvendor
+objects/A1B2C3D40028000000000008/sourceTree	string	<absolute>
+objects/A1B2C3D40028000000000009/children/0	string	A1B2C3D40028000000000008
+objects/A1B2C3D40028000000000009/isa	string	PBXGroup
+objects/A1B2C3D40028000000000009/path	string	outer
+objects/A1B2C3D40028000000000009/sourceTree	string	<group>
+objects/A1B2C3D4002800000000000A/fileRef	string	A1B2C3D40028000000000003
+objects/A1B2C3D4002800000000000A/isa	string	PBXBuildFile
+objects/A1B2C3D4002800000000000B/fileRef	string	A1B2C3D40028000000000004
+objects/A1B2C3D4002800000000000B/isa	string	PBXBuildFile
+objects/A1B2C3D4002800000000000C/fileRef	string	A1B2C3D40028000000000006
+objects/A1B2C3D4002800000000000C/isa	string	PBXBuildFile
+objects/A1B2C3D4002800000000000D/buildActionMask	string	2147483647
+objects/A1B2C3D4002800000000000D/files/0	string	A1B2C3D4002800000000000A
+objects/A1B2C3D4002800000000000D/files/1	string	A1B2C3D4002800000000000B
+objects/A1B2C3D4002800000000000D/files/2	string	A1B2C3D4002800000000000C
+objects/A1B2C3D4002800000000000D/isa	string	PBXHeadersBuildPhase
+objects/A1B2C3D4002800000000000D/runOnlyForDeploymentPostprocessing	string	0
+objects/A1B2C3D4002800000000000E/fileRef	string	A1B2C3D40028000000000002
+objects/A1B2C3D4002800000000000E/isa	string	PBXBuildFile
+objects/A1B2C3D4002800000000000F/fileRef	string	A1B2C3D40028000000000005
+objects/A1B2C3D4002800000000000F/isa	string	PBXBuildFile
+objects/A1B2C3D40028000000000010/buildActionMask	string	2147483647
+objects/A1B2C3D40028000000000010/files/0	string	A1B2C3D4002800000000000E
+objects/A1B2C3D40028000000000010/files/1	string	A1B2C3D4002800000000000F
+objects/A1B2C3D40028000000000010/isa	string	PBXSourcesBuildPhase
+objects/A1B2C3D40028000000000010/runOnlyForDeploymentPostprocessing	string	0
+objects/A1B2C3D40028000000000011/buildSettings	empty-dict	
+objects/A1B2C3D40028000000000011/isa	string	XCBuildConfiguration
+objects/A1B2C3D40028000000000011/name	string	Release
+objects/A1B2C3D40028000000000012/buildConfigurations/0	string	A1B2C3D40028000000000011
+objects/A1B2C3D40028000000000012/defaultConfigurationIsVisible	string	0
+objects/A1B2C3D40028000000000012/defaultConfigurationName	string	Release
+objects/A1B2C3D40028000000000012/isa	string	XCConfigurationList
+objects/A1B2C3D40028000000000013/buildConfigurationList	string	A1B2C3D40028000000000012
+objects/A1B2C3D40028000000000013/buildPhases/0	string	A1B2C3D4002800000000000D
+objects/A1B2C3D40028000000000013/buildPhases/1	string	A1B2C3D40028000000000010
+objects/A1B2C3D40028000000000013/buildRules	empty-array	
+objects/A1B2C3D40028000000000013/dependencies	empty-array	
+objects/A1B2C3D40028000000000013/isa	string	PBXNativeTarget
+objects/A1B2C3D40028000000000013/name	string	Lib
+objects/A1B2C3D40028000000000013/productName	string	Lib
+objects/A1B2C3D40028000000000013/productType	string	com.apple.product-type.library.static
+objects/A1B2C3D40028000000000014/buildSettings	empty-dict	
+objects/A1B2C3D40028000000000014/isa	string	XCBuildConfiguration
+objects/A1B2C3D40028000000000014/name	string	Release
+objects/A1B2C3D40028000000000015/buildConfigurations/0	string	A1B2C3D40028000000000014
+objects/A1B2C3D40028000000000015/defaultConfigurationIsVisible	string	0
+objects/A1B2C3D40028000000000015/defaultConfigurationName	string	Release
+objects/A1B2C3D40028000000000015/isa	string	XCConfigurationList
+objects/A1B2C3D40028000000000016/attributes	empty-dict	
+objects/A1B2C3D40028000000000016/buildConfigurationList	string	A1B2C3D40028000000000015
+objects/A1B2C3D40028000000000016/compatibilityVersion	string	Xcode 3.2
+objects/A1B2C3D40028000000000016/developmentRegion	string	English
+objects/A1B2C3D40028000000000016/hasScannedForEncodings	string	0
+objects/A1B2C3D40028000000000016/isa	string	PBXProject
+objects/A1B2C3D40028000000000016/knownRegions/0	string	en
+objects/A1B2C3D40028000000000016/mainGroup	string	A1B2C3D40028000000000001
+objects/A1B2C3D40028000000000016/projectDirPath	string	
+objects/A1B2C3D40028000000000016/projectRoot	string	
+objects/A1B2C3D40028000000000016/targets/0	string	A1B2C3D40028000000000013
+rootObject	string	A1B2C3D40028000000000016

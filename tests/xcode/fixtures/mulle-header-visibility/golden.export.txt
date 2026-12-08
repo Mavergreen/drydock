@@ -1,0 +1,27 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+include
+)
+
+set( PUBLIC_HEADERS
+include/pub.h
+include/weak.h
+)
+
+set( PROJECT_HEADERS
+include/empty.h
+include/flags.h
+include/other.h
+include/plain.h
+include/proj.h
+)
+
+set( PRIVATE_HEADERS
+include/both.h
+include/priv.h
+)

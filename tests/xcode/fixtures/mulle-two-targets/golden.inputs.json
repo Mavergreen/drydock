@@ -1,0 +1,8 @@
+{"schema":1,"targets":{
+"Alpha":{"headers":[
+ {"kind":"header","path":"alpha/alpha.h"}],"resources":[],"sources":[
+ {"kind":"source","path":"alpha/alpha.c"}]},
+"Beta":{"headers":[
+ {"kind":"header","path":"beta/beta.h"}],"resources":[
+ {"kind":"file","path":"beta/beta.png"}],"sources":[
+ {"kind":"source","path":"beta/beta.c"}]}}}

@@ -1,0 +1,4 @@
+iTerm2
+iTerm2Shared
+SSKeychain
+image_decoder

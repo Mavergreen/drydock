@@ -1,0 +1,10 @@
+at@.c
+plus+.c
+pct%.c
+dash-.c
+under_.c
+dots...c
+tilde-in-middle.c
+a+b@c%d/
+a+b@c%d/in.h
+a+b@c%d/in.png

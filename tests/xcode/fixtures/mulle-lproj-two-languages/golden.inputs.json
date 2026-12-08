@@ -1,0 +1,7 @@
+{"schema":1,"targets":{
+"App":{"headers":[],"resources":[
+ {"kind":"variant","path":"Resources/en.lproj/Localizable.strings"},
+ {"kind":"variant","path":"Resources/de.lproj/Localizable.strings"},
+ {"kind":"file","path":"README.txt"},
+ {"kind":"file","path":"Resources/icon.png"},
+ {"kind":"variant","path":"Resources/en.lproj/MainMenu.xib"}],"sources":[]}}}

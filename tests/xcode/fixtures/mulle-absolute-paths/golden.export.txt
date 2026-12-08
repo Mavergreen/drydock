@@ -1,0 +1,28 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+/
+/usr/local/include
+inc
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+/root.h
+/usr/local/include/abs.h
+inc/v.h
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+/usr/local/src/abs.c
+v.c
+)

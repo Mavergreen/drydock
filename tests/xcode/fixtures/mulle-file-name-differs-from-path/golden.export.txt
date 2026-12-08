@@ -1,0 +1,24 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+impl
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+impl/real.h
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+impl/real_name.c
+root/real2.c
+)

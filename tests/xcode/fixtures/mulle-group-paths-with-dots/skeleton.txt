@@ -1,0 +1,12 @@
+dot.c
+y/
+y/mid.c
+y/here.c
+back.c
+y/w/
+y/w/v.h
+trail/
+trail/t.c
+dbl/
+dbl/sub/
+dbl/sub/d.c

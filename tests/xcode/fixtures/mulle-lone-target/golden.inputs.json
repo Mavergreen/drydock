@@ -1,0 +1,8 @@
+{"schema":1,"targets":{
+"Lone":{"headers":[
+ {"kind":"header","path":"src/Api.h"},
+ {"kind":"header","path":"src/util.h"},
+ {"kind":"header","path":"src/Secret.h"}],"resources":[
+ {"kind":"file","path":"icon.png"}],"sources":[
+ {"kind":"source","path":"main.m"},
+ {"kind":"source","path":"src/util.c"}]}}}

@@ -1,0 +1,216 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		D0C0A0B00000000000000005 = {
+			isa = PBXBuildFile;
+			fileRef = D0C0A0B00000000000000001;
+		};
+		D0C0A0B0000000000000000A = {
+			isa = PBXBuildFile;
+			fileRef = D0C0A0B00000000000000002;
+		};
+		D0C0A0B0000000000000000F = {
+			isa = PBXBuildFile;
+			fileRef = D0C0A0B00000000000000003;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		D0C0A0B00000000000000001 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = one.c;
+			sourceTree = "<group>";
+		};
+		D0C0A0B00000000000000002 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = two.c;
+			sourceTree = "<group>";
+		};
+		D0C0A0B00000000000000003 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = three.c;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		D0C0A0B00000000000000004 = {
+			isa = PBXGroup;
+			children = (
+				D0C0A0B00000000000000001,
+				D0C0A0B00000000000000002,
+				D0C0A0B00000000000000003,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		D0C0A0B00000000000000009 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D0C0A0B00000000000000008;
+			buildPhases = (
+				D0C0A0B00000000000000006,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = App;
+			productName = App;
+			productType = com.apple.product-type.library.static;
+		};
+		D0C0A0B0000000000000000E = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D0C0A0B0000000000000000D;
+			buildPhases = (
+				D0C0A0B0000000000000000B,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = app;
+			productName = app;
+			productType = com.apple.product-type.library.static;
+		};
+		D0C0A0B00000000000000013 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D0C0A0B00000000000000012;
+			buildPhases = (
+				D0C0A0B00000000000000010,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = B;
+			productName = B;
+			productType = com.apple.product-type.library.static;
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		D0C0A0B00000000000000016 = {
+			isa = PBXProject;
+			attributes = {
+			};
+			buildConfigurationList = D0C0A0B00000000000000015;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = English;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = D0C0A0B00000000000000004;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D0C0A0B00000000000000009,
+				D0C0A0B0000000000000000E,
+				D0C0A0B00000000000000013,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		D0C0A0B00000000000000006 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D0C0A0B00000000000000005,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D0C0A0B0000000000000000B = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D0C0A0B0000000000000000A,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D0C0A0B00000000000000010 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D0C0A0B0000000000000000F,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		D0C0A0B00000000000000007 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		D0C0A0B0000000000000000C = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		D0C0A0B00000000000000011 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		D0C0A0B00000000000000014 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		D0C0A0B00000000000000008 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0C0A0B00000000000000007,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D0C0A0B0000000000000000D = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0C0A0B0000000000000000C,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D0C0A0B00000000000000012 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0C0A0B00000000000000011,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D0C0A0B00000000000000015 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0C0A0B00000000000000014,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+	};
+	rootObject = D0C0A0B00000000000000016;
+}

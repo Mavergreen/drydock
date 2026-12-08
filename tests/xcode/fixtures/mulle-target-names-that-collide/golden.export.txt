@@ -1,0 +1,62 @@
+
+
+##
+## foo bar Files
+##
+
+set( FOO_BAR_INCLUDE_DIRS
+.
+)
+
+set( FOO_BAR_PUBLIC_HEADERS
+f0.h
+)
+
+set( FOO_BAR_PROJECT_HEADERS
+)
+
+set( FOO_BAR_PRIVATE_HEADERS
+)
+
+set( FOO_BAR_SOURCES
+f0.c
+)
+
+set( FOO_BAR_GLOBAL_RESOURCES
+f0.txt
+)
+
+set( FOO_BAR_RESOURCES
+   ${FOO_BAR_GLOBAL_RESOURCES}
+)
+
+
+##
+## foo-bar Files
+##
+
+set( FOO_BAR_INCLUDE_DIRS
+.
+)
+
+set( FOO_BAR_PUBLIC_HEADERS
+f1.h
+)
+
+set( FOO_BAR_PROJECT_HEADERS
+)
+
+set( FOO_BAR_PRIVATE_HEADERS
+)
+
+set( FOO_BAR_SOURCES
+f1.c
+)
+
+set( FOO_BAR_GLOBAL_RESOURCES
+f1.txt
+)
+
+set( FOO_BAR_RESOURCES
+   ${FOO_BAR_GLOBAL_RESOURCES}
+)

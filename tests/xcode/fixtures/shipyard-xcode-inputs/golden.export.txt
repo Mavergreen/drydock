@@ -1,0 +1,72 @@
+
+
+##
+## App Files
+##
+
+set( APP_SOURCES
+Model.xcdatamodeld
+Shared/util.c
+Shared/util.c
+"Sources/With Space/Spaced.m"
+Sources/a/Thing.m
+Sources/b/Thing.m
+Sources/main.m
+)
+
+set( APP_GLOBAL_RESOURCES
+README.txt
+libLibThing.a
+)
+
+set( APP_EN_RESOURCES
+Resources/en.lproj/Main.xib
+)
+
+set( APP_FR_RESOURCES
+Resources/fr.lproj/Main.xib
+)
+
+set( APP_RESOURCES
+   ${APP_GLOBAL_RESOURCES}
+   ${APP_EN_RESOURCES}
+   ${APP_FR_RESOURCES}
+)
+
+set( APP_INCLUDE_DIRS
+Shared
+)
+
+set( APP_PUBLIC_HEADERS
+)
+
+set( APP_PROJECT_HEADERS
+Shared/util.h
+)
+
+set( APP_PRIVATE_HEADERS
+)
+
+
+##
+## Lib Thing Files
+##
+
+set( LIB__THING_SOURCES
+Lib/lib.m
+)
+
+set( LIB__THING_INCLUDE_DIRS
+Lib
+Shared
+)
+
+set( LIB__THING_PUBLIC_HEADERS
+)
+
+set( LIB__THING_PROJECT_HEADERS
+Lib/lib.h
+)
+
+set( LIB__THING_PRIVATE_HEADERS
+)

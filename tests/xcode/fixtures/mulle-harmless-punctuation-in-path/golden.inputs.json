@@ -1,0 +1,11 @@
+{"schema":1,"targets":{
+"Lib":{"headers":[
+ {"kind":"header","path":"a+b@c%d/in.h"}],"resources":[
+ {"kind":"file","path":"a+b@c%d/in.png"}],"sources":[
+ {"kind":"source","path":"at@.c"},
+ {"kind":"source","path":"plus+.c"},
+ {"kind":"source","path":"pct%.c"},
+ {"kind":"source","path":"dash-.c"},
+ {"kind":"source","path":"under_.c"},
+ {"kind":"source","path":"dots...c"},
+ {"kind":"source","path":"tilde-in-middle.c"}]}}}

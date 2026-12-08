@@ -1,0 +1,4 @@
+rooted/
+rooted/inner/
+rooted/inner/x.c
+rooted/inner/x.h

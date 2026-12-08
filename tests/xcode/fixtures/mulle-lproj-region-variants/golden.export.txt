@@ -1,0 +1,48 @@
+
+
+##
+## App Files
+##
+
+set( BASE_RESOURCES
+Base.lproj/Main.strings
+)
+
+set( ENGLISH_RESOURCES
+English.lproj/Main.strings
+)
+
+set( JAPANESE_RESOURCES
+Japanese.lproj/Main.strings
+)
+
+set( EN_GB_RESOURCES
+en_GB.lproj/Main.strings
+)
+
+set( FR_RESOURCES
+fr.lproj/Main.strings
+)
+
+set( PT-BR_RESOURCES
+pt-BR.lproj/Main.strings
+)
+
+set( SR-LATN_RESOURCES
+sr-Latn.lproj/Main.strings
+)
+
+set( ZH-HANS_RESOURCES
+zh-Hans.lproj/Main.strings
+)
+
+set( RESOURCES
+   ${BASE_RESOURCES}
+   ${ENGLISH_RESOURCES}
+   ${JAPANESE_RESOURCES}
+   ${EN_GB_RESOURCES}
+   ${FR_RESOURCES}
+   ${PT-BR_RESOURCES}
+   ${SR-LATN_RESOURCES}
+   ${ZH-HANS_RESOURCES}
+)

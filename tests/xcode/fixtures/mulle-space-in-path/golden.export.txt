@@ -1,0 +1,33 @@
+
+
+##
+## Lib Files
+##
+
+set( INCLUDE_DIRS
+"dir with space"
+)
+
+set( PUBLIC_HEADERS
+)
+
+set( PROJECT_HEADERS
+"dir with space/in.h"
+)
+
+set( PRIVATE_HEADERS
+)
+
+set( SOURCES
+"trailing .c"
+"with space.c"
+)
+
+set( GLOBAL_RESOURCES
+"dir with space/in.png"
+"two  spaces.png"
+)
+
+set( RESOURCES
+   ${GLOBAL_RESOURCES}
+)

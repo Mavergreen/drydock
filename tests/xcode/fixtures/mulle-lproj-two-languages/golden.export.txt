@@ -1,0 +1,25 @@
+
+
+##
+## App Files
+##
+
+set( GLOBAL_RESOURCES
+README.txt
+Resources/icon.png
+)
+
+set( DE_RESOURCES
+Resources/de.lproj/Localizable.strings
+)
+
+set( EN_RESOURCES
+Resources/en.lproj/Localizable.strings
+Resources/en.lproj/MainMenu.xib
+)
+
+set( RESOURCES
+   ${GLOBAL_RESOURCES}
+   ${DE_RESOURCES}
+   ${EN_RESOURCES}
+)

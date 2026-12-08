@@ -1,0 +1,93 @@
+
+
+##
+## foo Files
+##
+
+set( FOO_INCLUDE_DIRS
+.
+)
+
+set( FOO_PUBLIC_HEADERS
+f0.h
+)
+
+set( FOO_PROJECT_HEADERS
+)
+
+set( FOO_PRIVATE_HEADERS
+)
+
+set( FOO_SOURCES
+f0.c
+)
+
+set( FOO_GLOBAL_RESOURCES
+f0.txt
+)
+
+set( FOO_RESOURCES
+   ${FOO_GLOBAL_RESOURCES}
+)
+
+
+##
+## x Files
+##
+
+set( X_INCLUDE_DIRS
+.
+)
+
+set( X_PUBLIC_HEADERS
+f1.h
+)
+
+set( X_PROJECT_HEADERS
+)
+
+set( X_PRIVATE_HEADERS
+)
+
+set( X_SOURCES
+f1.c
+)
+
+set( X_GLOBAL_RESOURCES
+f1.txt
+)
+
+set( X_RESOURCES
+   ${X_GLOBAL_RESOURCES}
+)
+
+
+##
+## libbar Files
+##
+
+set( LIBBAR_INCLUDE_DIRS
+.
+)
+
+set( LIBBAR_PUBLIC_HEADERS
+f2.h
+)
+
+set( LIBBAR_PROJECT_HEADERS
+)
+
+set( LIBBAR_PRIVATE_HEADERS
+)
+
+set( LIBBAR_SOURCES
+f2.c
+)
+
+set( LIBBAR_GLOBAL_RESOURCES
+f2.txt
+)
+
+set( LIBBAR_RESOURCES
+   ${LIBBAR_GLOBAL_RESOURCES}
+)
