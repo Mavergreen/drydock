@@ -15,15 +15,35 @@
 
 #define PBXPROJ_MAX ((size_t)1 << 28)
 
+/* A resolved path: up's, then a / where up's is not empty, then SLEN bytes of SEG, one or more components; LEN
+ * bytes in all. The project directory, the root, has no up. A group whose path adds nothing shares its parent's node,
+ * and a path's own components are SEG where they lie in it unbroken, so a group's node costs its own path's bytes,
+ * not its whole path's. STR: the path as a string, made once when an entry asks for it. */
+typedef struct Node {
+    struct Node *up;
+    const char *seg;
+    size_t slen, len;
+    const char *str;
+} Node;
+#define NODES 256
+typedef struct Nodes { struct Nodes *next; size_t n; Node at[NODES]; } Nodes;
+
+enum { SK_WALKING = 1, SK_OK, SK_WHY, SK_CYCLE };
 typedef struct {
     const char *id;   /* NULL: an empty slot */
     const BpNode *obj;
     const char *isa;
     long parent;      /* the group listing it, a slot, or -1 */
-    const char *resolved;
-    int state;        /* 0, 1 resolving, 2 resolved */
-    size_t walk;      /* the last spelling() walk to pass it */
-    int product;
+    Node *node;       /* resolved */
+    /* A group's spelling, made once for the files under it (spell_group()): SACC, the bytes the paths of it and the
+     * groups above it add, up to where the walk stops; SSTR, for SK_OK its spelling (NULL past PATH_MAX), for SK_WHY
+     * why there is none, for SK_CYCLE the group its walk meets again; SLONG, the why naming the first group, from the
+     * top down, whose spelling outgrows PATH_MAX, or NULL. */
+    size_t sacc;
+    const char *sstr, *slong;
+    unsigned char state;   /* 0, 1 resolving, 2 resolved */
+    unsigned char sk;      /* 0, or an SK_ */
+    unsigned char product;
 } Slot;
 
 struct XProject {
@@ -40,8 +60,10 @@ struct XProject {
     char *why;
     size_t whysz;
     int failed;
-    Slot **chain;     /* resolve()'s groups, p->cap of them */
-    size_t walks;
+    Slot **chain;     /* resolve()'s and spell_group()'s groups, p->cap of them */
+    Node top;         /* the project directory */
+    Nodes *nodes;
+    size_t kept, steps;   /* bytes kept, groups walked: DRYDOCK_XCODE_STATS=1 prints them at xp_close */
 };
 
 static int fail(XProject *p, const char *fmt, ...) {
@@ -57,8 +79,8 @@ static int fail(XProject *p, const char *fmt, ...) {
 
 static int oom(XProject *p) { return fail(p, "out of memory"); }
 
-/* Keeps s for xp_close to free; s, or NULL (out of memory, s freed). */
-static char *keep(XProject *p, char *s) {
+/* Keeps s, of N bytes, for xp_close to free; s, or NULL (out of memory, s freed). */
+static char *keep_n(XProject *p, char *s, size_t n) {
     if (!s) { oom(p); return NULL; }
     if (p->nstrs == p->capstrs) {
         size_t c = p->capstrs ? p->capstrs * 2 : 64;
@@ -67,8 +89,10 @@ static char *keep(XProject *p, char *s) {
         p->strs = m;
         p->capstrs = c;
     }
+    p->kept += n;
     return p->strs[p->nstrs++] = s;
 }
+static char *keep(XProject *p, char *s) { return keep_n(p, s, s ? strlen(s) + 1 : 0); }
 
 static char *dup_n(const char *s, size_t n) {
     char *d = malloc(n + 1);
@@ -160,63 +184,123 @@ static const char *at(const BpNode *v, size_t i) {
     return s;
 }
 
-/* BASE joined with PATH, normalized; NULL refusing a PATH absolute, leaving the project directory, or making a
- * path no file system call takes. */
-static const char *join(XProject *p, const char *base, const char *path, const char *id) {
-    size_t bl = strlen(base), len;
-    char *r;
-    const char *c, *e;
+/* PATH's components from the right, a .. cancelling the nearest one before it: the bytes the survivors take,
+ * joined with /, with *NK of them, *POPS the ..s left over, and the span [*FIRST, *LAST) they lie in; written, when
+ * OUT is not NULL, to OUT, ending there. */
+static size_t scan(const char *path, char *out, size_t *pops, size_t *nk, size_t *first, size_t *last) {
+    size_t pos = strlen(path), start, n, kb = 0;
+    *pops = *nk = *first = *last = 0;
+    for (;; pos = start - 1) {
+        for (start = pos; start > 0 && path[start - 1] != '/'; start--) {}
+        n = pos - start;
+        if (n == 2 && path[start] == '.' && path[start + 1] == '.') ++*pops;
+        else if (n == 0 || (n == 1 && path[start] == '.')) {}
+        else if (*pops) --*pops;
+        else {
+            if (out) {
+                if (*nk) out[-(long)(kb + *nk)] = '/';
+                memcpy(out - (long)(kb + *nk + n), path + start, n);
+            }
+            if (!(*nk)++) *last = pos;
+            *first = start;
+            kb += n;
+        }
+        if (start == 0) return *nk ? kb + *nk - 1 : 0;
+    }
+}
+
+static Node *new_node(XProject *p, Node *up, const char *seg, size_t slen, size_t len) {
+    Node *n;
+    if (!p->nodes || p->nodes->n == NODES) {
+        Nodes *m = malloc(sizeof *m);
+        if (!m) { oom(p); return NULL; }
+        m->next = p->nodes;
+        m->n = 0;
+        p->nodes = m;
+    }
+    n = &p->nodes->at[p->nodes->n++];
+    p->kept += sizeof *n;
+    n->up = up;
+    n->seg = seg;
+    n->slen = slen;
+    n->len = len;
+    n->str = NULL;
+    return n;
+}
+
+/* BASE joined with PATH, normalized: BASE itself where PATH adds nothing, else at most two new nodes and a copy of
+ * PATH's surviving components where they are not unbroken in it. NULL refusing a PATH absolute, leaving the project
+ * directory, or making a path no file system call takes. */
+static Node *join(XProject *p, Node *base, const char *path, const char *id) {
+    Node *n = base, *v;
+    size_t pops, nk, first, last, sl, r, vlen, len;
+    const char *seg;
+    char *buf;
     if (!path || !*path) return base;
     if (*path == '/') {
         fail(p, "%s has the absolute path %s; only paths inside the project are read", id, path);
         return NULL;
     }
-    if (!(r = keep(p, malloc(bl + strlen(path) + 2)))) return NULL;
-    memcpy(r, base, bl + 1);
-    len = bl;
-    for (c = path; *c; c = *e ? e + 1 : e) {
-        size_t n;
-        e = strchr(c, '/');
-        if (!e) e = c + strlen(c);
-        n = (size_t)(e - c);
-        if (n == 0 || (n == 1 && c[0] == '.')) continue;
-        if (n == 2 && c[0] == '.' && c[1] == '.') {
-            char *slash;
-            if (len == 0) {
-                fail(p, "%s's path %s leaves the project directory", id, path);
-                return NULL;
-            }
-            slash = strrchr(r, '/');
-            len = slash ? (size_t)(slash - r) : 0;
-            r[len] = 0;
-            continue;
+    sl = scan(path, NULL, &pops, &nk, &first, &last);
+    for (r = n->slen; pops; pops--) {
+        if (n->len - (n->slen - r) == 0) {
+            fail(p, "%s's path %s leaves the project directory", id, path);
+            return NULL;
         }
-        if (len) r[len++] = '/';
-        memcpy(r + len, c, n);
-        len += n;
-        r[len] = 0;
+        while (r > 0 && n->seg[r - 1] != '/') r--;
+        if (r > 0) r--;
+        else n = n->up, r = n->slen;
     }
+    vlen = n->len - (n->slen - r);
+    len = nk ? vlen + (vlen ? 1 : 0) + sl : vlen;
     if (len >= PATH_MAX) {
         fail(p, "%s's path, joined to its groups', is longer than %d bytes", id, PATH_MAX);
         return NULL;
     }
-    return r;
+    v = r == n->slen ? n : new_node(p, n->up, n->seg, r, vlen);
+    if (!v || !nk) return v;
+    if (last - first == sl) seg = path + first;
+    else {
+        if (!(buf = keep_n(p, malloc(sl + 1), sl + 1))) return NULL;
+        buf[sl] = 0;
+        scan(path, buf + sl, &pops, &nk, &first, &last);
+        seg = buf;
+    }
+    return new_node(p, v, seg, sl, len);
+}
+
+/* Node N's path as a string, made once; NULL out of memory. */
+static const char *str_of_node(XProject *p, Node *n) {
+    char *s;
+    size_t pos = n->len;
+    Node *m;
+    if (n->str) return n->str;
+    if (!(s = keep_n(p, malloc(pos + 1), pos + 1))) return NULL;
+    s[pos] = 0;
+    for (m = n; m->up; m = m->up) {
+        pos -= m->slen;
+        memcpy(s + pos, m->seg, m->slen);
+        if (pos) s[--pos] = '/';
+    }
+    return n->str = s;
 }
 
 /* The path of object S relative to the project directory, or NULL refused. S and the groups above it up to one
- * resolved, the main group or a SOURCE_ROOT group are collected, then joined from the top down, each kept. */
-static const char *resolve(XProject *p, Slot *s) {
-    const char *tree, *path, *base = NULL;
+ * resolved, the main group or a SOURCE_ROOT group are collected, then joined from the top down. */
+static Node *resolve(XProject *p, Slot *s) {
+    const char *tree, *path;
+    Node *base = NULL;
     size_t n = 0;
     Slot *c;
     if (!p->chain && !(p->chain = malloc(p->cap * sizeof *p->chain))) { oom(p); return NULL; }
     for (c = s;; c = &p->slots[c->parent]) {
-        if (c->state == 2) { base = c->resolved; break; }
+        p->steps++;
+        if (c->state == 2) { base = c->node; break; }
         if (c->state == 1) { fail(p, "group %s is its own ancestor: a group cycle", c->id); return NULL; }
         c->state = 1;
         p->chain[n++] = c;
         if (str_of(p, c, "sourceTree", &tree)) return NULL;
-        if (eq(c->id, p->main_group) || eq(tree, "SOURCE_ROOT")) { base = ""; break; }
+        if (eq(c->id, p->main_group) || eq(tree, "SOURCE_ROOT")) { base = &p->top; break; }
         if (!eq(tree, "<group>")) {
             fail(p, "%s has sourceTree %s; only <group> and SOURCE_ROOT are read", c->id, tree ? tree : "(none)");
             return NULL;
@@ -225,7 +309,7 @@ static const char *resolve(XProject *p, Slot *s) {
     }
     while (n--) {
         c = p->chain[n];
-        if (str_of(p, c, "path", &path) || !(base = c->resolved = join(p, base, path, c->id))) return NULL;
+        if (str_of(p, c, "path", &path) || !(base = c->node = join(p, base, path, c->id))) return NULL;
         c->state = 2;
     }
     return base;
@@ -244,7 +328,8 @@ static char *path_append(const char *a, const char *b) {
 
 /* The resolved path of S, checked to exist and to stay inside the project directory physically; NULL refused. */
 static const char *existing(XProject *p, Slot *s) {
-    const char *rel = resolve(p, s);
+    Node *n = resolve(p, s);
+    const char *rel = n ? str_of_node(p, n) : NULL;
     char *full, real[PATH_MAX];
     struct stat st;
     size_t rl;
@@ -281,17 +366,116 @@ static const char *lproj_of(XProject *p, const char *rel) {
     return keep(p, dup_n(start, n - 6));
 }
 
-/* 1 for a relative path of one or more components, none empty, . or .. */
-static int plain_rel(const char *s) {
-    const char *c, *e;
-    if (!s || !*s || *s == '/') return 0;
+/* 1 for a relative path of N bytes of one or more components, none empty, . or .. */
+static int plain_rel_n(const char *s, size_t n) {
+    const char *c, *e, *end = s + n;
+    if (!n || *s == '/') return 0;
     for (c = s;; c = e + 1) {
-        size_t n;
-        e = strchr(c, '/');
-        n = e ? (size_t)(e - c) : strlen(c);
-        if (n == 0 || (n == 1 && c[0] == '.') || (n == 2 && c[0] == '.' && c[1] == '.')) return 0;
-        if (!e) return 1;
+        size_t k;
+        for (e = c; e < end && *e != '/'; e++) {}
+        k = (size_t)(e - c);
+        if (k == 0 || (k == 1 && c[0] == '.') || (k == 2 && c[0] == '.' && c[1] == '.')) return 0;
+        if (e == end) return 1;
     }
+}
+static int plain_rel(const char *s) { return s && plain_rel_n(s, strlen(s)); }
+
+/* Group G's own part of a spelling: NULL with *GP and *GL, its path less any trailing / (iTerm2's sources/), *GL 0
+ * for none; or why no golden pins it. */
+static const char *spell_own(const Slot *g, const char **gp, size_t *gl) {
+    const char *tree;
+    as_str(bp_get(g->obj, "sourceTree"), &tree);
+    as_str(bp_get(g->obj, "path"), gp);
+    *gl = 0;
+    if (!eq(tree, "<group>") && !eq(tree, "SOURCE_ROOT")) return "a group above it has another sourceTree";
+    if (*gp && **gp) {
+        for (*gl = strlen(*gp); *gl > 1 && (*gp)[*gl - 1] == '/'; --*gl) {}
+        if (!plain_rel_n(*gp, *gl)) return "a group above it has a path holding ./, .. or //";
+    }
+    return NULL;
+}
+
+static const char *long_why(XProject *p, const Slot *g) {
+    size_t n = strlen(g->id) + 64;
+    char *s = malloc(n);
+    if (s) snprintf(s, n, "group %s's path, joined to its groups', is longer than PATH_MAX", g->id);
+    return keep(p, s);
+}
+
+/* A, then a / where A is not empty, then the N bytes of B, kept; NULL out of memory. */
+static const char *spell_join(XProject *p, const char *a, const char *b, size_t n) {
+    size_t al = strlen(a), sl = al ? 1 : 0;
+    char *r = malloc(al + sl + n + 1);
+    if (r) {
+        memcpy(r, a, al);
+        if (sl) r[al] = '/';
+        memcpy(r + al + sl, b, n);
+        r[al + sl + n] = 0;
+    }
+    return keep(p, r);
+}
+
+/* The spelling of group G0, and of each group above it up to one spelled, the main group, the top or a group its walk
+ * meets again: walked up once, then made from the top down, each from its parent's, a group without a path sharing
+ * its parent's spelling. 0, or -1 out of memory. */
+static int spell_group(XProject *p, Slot *g0) {
+    size_t n = 0, j, k, own, gl, total = 0;
+    const char *gp, *why;
+    Slot *g, *u;
+    if (!p->chain && !(p->chain = malloc(p->cap * sizeof *p->chain))) return oom(p);
+    for (g = g0;; g = &p->slots[g->parent]) {
+        p->steps++;
+        if (g->sk > SK_WALKING) break;
+        if (g->sk == SK_WALKING) {   /* a cycle: G and the groups walked after it each meet themselves again */
+            for (j = n - 1; p->chain[j] != g; j--) {}
+            for (k = j; k < n; k++) {
+                spell_own(p->chain[k], &gp, &gl);
+                total += gl ? gl + 1 : 0;
+            }
+            why = NULL;
+            if (total && total - 1 >= PATH_MAX && !(why = long_why(p, p->chain[n - 1]))) return -1;
+            for (k = j; k < n; k++) {
+                u = p->chain[k];
+                u->sk = SK_CYCLE, u->sacc = total, u->sstr = u->id, u->slong = why;
+            }
+            n = j;
+            break;
+        }
+        if ((why = spell_own(g, &gp, &gl))) {
+            g->sk = SK_WHY, g->sacc = 0, g->sstr = why, g->slong = NULL;
+            break;
+        }
+        own = gl ? gl + 1 : 0;
+        if (eq(g->id, p->main_group) || g->parent < 0) {
+            g->sacc = own;
+            g->slong = NULL;
+            if (own && own - 1 >= PATH_MAX && !(g->slong = long_why(p, g))) return -1;
+            if (!eq(g->id, p->main_group)) {
+                g->sk = SK_WHY, g->sstr = "its groups do not reach the main group";
+                break;
+            }
+            g->sk = SK_OK;
+            g->sstr = !gl ? "" : own - 1 >= PATH_MAX ? NULL : spell_join(p, "", gp, gl);
+            if (gl && own - 1 < PATH_MAX && !g->sstr) return -1;
+            break;
+        }
+        g->sk = SK_WALKING;
+        p->chain[n++] = g;
+    }
+    while (n--) {
+        g = p->chain[n];
+        u = &p->slots[g->parent];
+        spell_own(g, &gp, &gl);
+        g->sacc = (gl ? gl + 1 : 0) + u->sacc;
+        g->sk = u->sk;
+        g->sstr = u->sstr;
+        g->slong = u->slong;
+        if (g->sk == SK_OK && gl)
+            g->sstr = g->sacc - 1 >= PATH_MAX ? NULL : spell_join(p, u->sstr, gp, gl);
+        if (g->sk == SK_OK && gl && g->sacc - 1 < PATH_MAX && !g->sstr) return -1;
+        if (!g->slong && gl && g->sacc - 1 >= PATH_MAX && !(g->slong = long_why(p, g))) return -1;
+    }
+    return 0;
 }
 
 /* The path of S as mulle-xcode-to-cmake spells it, which its goldens show is not resolve()'s: a SOURCE_ROOT file's
@@ -300,12 +484,13 @@ static int plain_rel(const char *s) {
  * (iterm2-3.2.9's sources/), and a SOURCE_ROOT group counting as <group>
  * (mulle-source-root-group-inside-group, where inputs and mulle disagree). NULL with *why for a spelling no golden
  * pins: a ./, .. or // inside a group's path or a <group> file's, a group above S of another sourceTree, a chain that
- * does not reach the main group, a non-empty projectDirPath, a spelling longer than PATH_MAX. NULL refused for a
- * group above S that is its own ancestor. */
+ * does not reach the main group, a non-empty projectDirPath, a spelling longer than PATH_MAX (naming the first group,
+ * from the top down, whose own is, as join() does). NULL refused for a group above S that is its own ancestor. Which
+ * why, from S up: the first group that has one, or where the spelling first outgrows PATH_MAX. */
 static const char *spelling(XProject *p, const Slot *s, const char **why) {
-    const char *tree, *path, *gtree, *gpath;
-    char *r, *m, *gp;
-    long g;
+    const char *tree, *path;
+    Slot *g0;
+    size_t l;
     *why = NULL;
     if (p->dirpath_set) { *why = "the project's projectDirPath is not empty"; return NULL; }
     as_str(bp_get(s->obj, "sourceTree"), &tree);
@@ -313,33 +498,17 @@ static const char *spelling(XProject *p, const Slot *s, const char **why) {
     if (eq(tree, "SOURCE_ROOT") && path && *path && *path != '/') return path;
     if (eq(s->id, p->main_group) || !eq(tree, "<group>")) { *why = "its sourceTree"; return NULL; }
     if (!plain_rel(path)) { *why = "its path holds ./, .. or // (or none), inside a group"; return NULL; }
-    if (!(r = dup_n(path, strlen(path)))) { oom(p); return NULL; }
-    p->walks++;
-    for (g = s->parent; g >= 0; g = p->slots[g].parent) {
-        Slot *gs = &p->slots[g];
-        if (gs->walk == p->walks) { fail(p, "group %s is its own ancestor: a group cycle", gs->id); goto out; }
-        gs->walk = p->walks;
-        as_str(bp_get(gs->obj, "sourceTree"), &gtree);
-        as_str(bp_get(gs->obj, "path"), &gpath);
-        if (!eq(gtree, "<group>") && !eq(gtree, "SOURCE_ROOT")) { *why = "a group above it has another sourceTree"; goto out; }
-        if (gpath && *gpath) {   /* a trailing / adds nothing: iTerm2's sources/ */
-            size_t gl = strlen(gpath);
-            while (gl > 1 && gpath[gl - 1] == '/') gl--;
-            if (!(gp = dup_n(gpath, gl))) { oom(p); goto out; }
-            if (!plain_rel(gp)) { free(gp); *why = "a group above it has a path holding ./, .. or //"; goto out; }
-            m = path_append(gp, r);
-            free(gp);
-            if (!m) { oom(p); goto out; }
-            free(r);
-            r = m;
-            if (strlen(r) >= PATH_MAX) { *why = "its groups' paths, joined, are longer than PATH_MAX"; goto out; }
-        }
-        if (eq(gs->id, p->main_group)) return keep(p, r);
+    if (s->parent < 0) { *why = "its groups do not reach the main group"; return NULL; }
+    g0 = &p->slots[s->parent];
+    if (g0->sk <= SK_WALKING && spell_group(p, g0)) return NULL;
+    l = strlen(path);
+    if (g0->sacc && l + g0->sacc >= PATH_MAX) {
+        *why = g0->slong ? g0->slong : "its path, joined to its groups', is longer than PATH_MAX";
+        return NULL;
     }
-    *why = "its groups do not reach the main group";
-out:
-    free(r);
-    return NULL;
+    if (g0->sk == SK_WHY) { *why = g0->sstr; return NULL; }
+    if (g0->sk == SK_CYCLE) { fail(p, "group %s is its own ancestor: a group cycle", g0->sstr); return NULL; }
+    return *g0->sstr ? spell_join(p, g0->sstr, path, l) : path;
 }
 
 static int add(XProject *p, XTarget *t, size_t *cap, XPhase ph, XKind k, const char *path, const char *type,
@@ -565,6 +734,7 @@ static int open_project(XProject *p, const char *xcodeproj, const char *const *n
     size_t n, i, j;
     const BpNode *objects, *targets;
     const char *root_id, *dirpath, *dir;
+    Node *dn;
     Slot *proj;
     int rc;
     if (!(file = keep(p, path_append(xcodeproj, "project.pbxproj")))) return -1;
@@ -584,7 +754,8 @@ static int open_project(XProject *p, const char *xcodeproj, const char *const *n
     if (!(proj = object(p, root_id))) return -1;
     if (!eq(proj->isa, "PBXProject")) return fail(p, "the root object is a %s, not a PBXProject", proj->isa);
     if (str_of(p, proj, "projectDirPath", &dirpath)) return -1;
-    if (!(dir = join(p, "", dirpath, "projectDirPath"))) return -1;
+    p->top.seg = p->top.str = "";
+    if (!(dn = join(p, &p->top, dirpath, "projectDirPath")) || !(dir = str_of_node(p, dn))) return -1;
     p->dirpath_set = dirpath && *dirpath;
     if (!(p->root = parent_dir(xcodeproj))) return oom(p);
     if (*dir) {
@@ -662,12 +833,20 @@ const XTarget *xp_target(const XProject *p, size_t i) { return i < p->ntargets ?
 void xp_close(XProject *p) {
     size_t i;
     if (!p) return;
+    if (getenv("DRYDOCK_XCODE_STATS") && strcmp(getenv("DRYDOCK_XCODE_STATS"), "1") == 0)
+        fprintf(stderr, "drydock-xcode: stats: kept %lu bytes, walked %lu group steps\n", (unsigned long)p->kept,
+                (unsigned long)p->steps);
     for (i = 0; i < p->ntargets; i++) free(p->targets[i].entries), free(p->targets[i].phases);
     free(p->targets);
     for (i = 0; i < p->nstrs; i++) free(p->strs[i]);
     free(p->strs);
     free(p->slots);
     free(p->chain);
+    while (p->nodes) {
+        Nodes *m = p->nodes->next;
+        free(p->nodes);
+        p->nodes = m;
+    }
     free(p->root);
     free(p->root_real);
     bp_free(p->plist);

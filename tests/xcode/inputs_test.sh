@@ -194,6 +194,48 @@ case $rc:$(cat "$T/w/long.err") in
   (*) flunk "a chain of 3000 groups with long paths: exit $rc, $(cut -c1-200 "$T/w/long.err")" ;;
 esac
 [ ! -e "$T/w/deep-paths.json" ] && [ ! -e "$T/w/long.json" ] || flunk "a refused chain left a file"
+case $(cat "$T/w/long.err") in
+  (*stats:*) flunk "without DRYDOCK_XCODE_STATS, stats are printed: $(cat "$T/w/long.err")" ;;
+  (*) pass "without DRYDOCK_XCODE_STATS, no stats are printed" ;;
+esac
+
+# What a walk costs, counted (DRYDOCK_XCODE_STATS=1 prints the bytes kept for paths and the group steps walked):
+# 2000 groups under a 250-character path, each . or a/.., share their parent's path, keeping nothing of their own;
+# x and .. in turn keep bytes in proportion to the groups, not to the groups times the path; 200 files under 1000
+# groups walk steps in proportion to files plus groups, not to their product.
+P250=$P50$P50$P50$P50$P50
+counted() {  # NAME DEPTH PATHS FIRST FILES DIR: rc, kept, steps; the files made in $T/w/NAME/DIR
+  rm -rf "$T/w/$1" "$T/w/$1.json"
+  kept= steps=
+  chain_project "$TPL" "$2" "$3" "$T/w/$1" "$4" "$5" && mkdir -p "$T/w/$1/$6" && : >"$T/w/$1/$6/a.c" \
+    || { flunk "$1: could not write its project"; rc=99; return; }
+  _j=1
+  while [ "$_j" -lt "$5" ]; do : >"$T/w/$1/$6/f$_j.c" || { flunk "$1: could not write f$_j.c"; rc=99; return; }
+    _j=$((_j + 1)); done
+  rc=0
+  DRYDOCK_XCODE_STATS=1 limit 60 "$X" inputs --project "$T/w/$1/project.xcodeproj" --target Lib \
+    --output "$T/w/$1.json" >/dev/null 2>"$T/w/$1.err" || rc=$?
+  kept=$(sed -n 's/^drydock-xcode: stats: kept \([0-9][0-9]*\) bytes, walked [0-9][0-9]* group steps$/\1/p' "$T/w/$1.err")
+  steps=$(sed -n 's/^drydock-xcode: stats: kept [0-9][0-9]* bytes, walked \([0-9][0-9]*\) group steps$/\1/p' "$T/w/$1.err")
+  case $kept:$steps in
+    ([0-9]*:[0-9]*) ;;
+    (*) flunk "$1: no stats: $(cat "$T/w/$1.err")"; rc=98 ;;
+  esac
+}
+for c in 'dots . 1024' 'up-a a/.. 1024' 'x-then-up ..:x 128000'; do
+  set -- $c
+  dir=$P250; [ "$2" = '..:x' ] && dir=$P250/x
+  counted "$1" 2000 "$2" "$P250" 1 "$dir"
+  if [ "$rc" = 0 ] && grep -q "\"path\":\"$dir/a.c\"" "$T/w/$1.json" && [ "$kept" -le "$3" ]; then
+    pass "2000 groups each $2 under a 250-character path keep $kept bytes (at most $3)"
+  else flunk "2000 groups each $2 under a 250-character path: exit $rc, $kept bytes kept (want at most $3), $(cut -c1-200 "$T/w/$1.err")"
+  fi
+done
+counted wide 1000 '' '' 200 .
+if [ "$rc" = 0 ] && grep -q '"path":"f199.c"' "$T/w/wide.json" && [ "$steps" -le $((4 * (1000 + 200))) ]; then
+  pass "200 files under 1000 groups walk $steps group steps (at most 4 x (200 + 1000))"
+else flunk "200 files under 1000 groups: exit $rc, $steps group steps (want at most $((4 * 1200))), $(cut -c1-200 "$T/w/wide.err")"
+fi
 
 # A refusal leaves an existing FILE as it was.
 rm -rf "$T/w/keep"
