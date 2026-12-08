@@ -3,7 +3,9 @@
 The suites are the `add_test` entries in `../CMakeLists.txt`, all run by `ctest`
 (and so by shipyard's `run-repo-tests.sh`). While iterating, `shipyard-ctest --preset x86_64-quick` (or `arm64-quick`)
 leaves out the tests labelled `slow` (`scripts/slow-label-hint.sh BUILD_DIR` names any other that has grown past two minutes);
-the full `x86_64` preset runs before a push. Not every one has a row here yet:
+the full `x86_64` preset runs before a push. `objc_reference_set` and `objc_reference_rebuild` SKIP with "inputs
+unchanged since the pass at ..." when nothing they read (`tests/objc/lib/reference_inputs.sh` lists it) changed
+since they passed in that build tree; `DRYDOCK_OBJC_FORCE=1` runs them anyway. Not every one has a row here yet:
 
 | test | what it proves |
 |---|---|
