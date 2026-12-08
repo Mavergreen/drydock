@@ -14,6 +14,9 @@ passed=
 trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 . "$HERE/lib/objc_staged_scripts.sh"
 REFSET="$(stage_objc_scripts "$T/staged")/objc-reference-set.sh"
+. "$HERE/lib/reference_inputs.sh"
+INPUTS=$(reference_inputs_hash "$T/staged" "$HERE/objc-reference-set-test.sh")
+reference_stamp_check objc_reference_set "$INPUTS"
 PREFIX=${MAVERGREEN_OBJC_CLANG_PREFIX:-}
 if [ -z "$PREFIX" ]; then
   case "$(uname -m)" in x86_64) short=clang22; flavor=native ;; arm64) short=clang22-cross; flavor=cross ;; *) exit 4 ;; esac
@@ -1610,5 +1613,6 @@ if [ -n "$UNEXERCISED" ]; then
   echo "objc-reference-set: everything else passed, but NOT EXERCISED on this host: $UNEXERCISED" >&2
   exit 77
 fi
+reference_stamp_write objc_reference_set "$INPUTS"
 passed=1
 echo 'PASS: objc-reference-set-test.sh'

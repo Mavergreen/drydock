@@ -767,7 +767,7 @@ foreach(t reference-set reference-rebuild iterm2-acceptance)
       set(limit 7200)
     endif()
     set_tests_properties(objc_${n} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT ${limit} ENVIRONMENT
-      "DRYDOCK_OBJC=${DRYDOCK_OBJC_EXE};DRYDOCK_OBJC_ARCH=${CMAKE_OSX_ARCHITECTURES};DRYDOCK_OBJC_ANALYZER_ID=${DRYDOCK_OBJC_ANALYZER_ID};DRYDOCK_MACHO_REWRITE=${DRYDOCK_DMR};SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS}")
+      "DRYDOCK_REFERENCE_STAMPS=${CMAKE_BINARY_DIR}/reference-stamps;DRYDOCK_OBJC=${DRYDOCK_OBJC_EXE};DRYDOCK_OBJC_ARCH=${CMAKE_OSX_ARCHITECTURES};DRYDOCK_OBJC_ANALYZER_ID=${DRYDOCK_OBJC_ANALYZER_ID};DRYDOCK_MACHO_REWRITE=${DRYDOCK_DMR};SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS}")
   else()
     if(t STREQUAL "reference-rebuild")
       drydock_macos_test(objc_${n} "a maintainer test: it rebuilds the committed map from its recipe, which needs the floor host's pinned SDKs and clang")
@@ -1281,6 +1281,8 @@ drydock_add_test(NAME macos_only_list_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DI
 drydock_add_test(NAME equivalence_produce_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/equivalence_produce_test.sh")
 # platform: host-agnostic -- a hand-made CTestCostData.txt and a stub ctest.
 drydock_add_test(NAME slow_label_hint_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/slow_label_hint_test.sh")
+# platform: host-agnostic -- a hand-made staged tree; the reference tests' inputs hash and stamps.
+drydock_add_test(NAME reference_inputs_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_inputs_test.sh")
 drydock_add_test(NAME installed_bin_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/installed_bin_test.sh" "${DRYDOCK_BIN}")
 

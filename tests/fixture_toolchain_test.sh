@@ -30,7 +30,9 @@ scan() {
 #   x86len_oracle_test.sh: its oracle is cctools' otool, whose linear sweep its allow-list follows (llvm-otool sweeps
 #     differently: prefixes, jump-table data). It runs the developer tools' own otool and lipo, never /usr/bin's stub,
 #     and skips, saying why, where they are absent (the 10.9 guest) or the otool is not cctools'.
-EXEMPT="tests/x86len_oracle_test.sh"
+#   objc/lib/reference_inputs.sh: it builds and runs nothing; it hashes the version of the native /usr/bin/clang
+#     that scripts/objc-reference-set.sh builds its capture tool with, so a new one reruns the reference tests.
+EXEMPT="tests/x86len_oracle_test.sh tests/objc/lib/reference_inputs.sh"
 
 hits() { # DIR: scans every tests/**.sh under DIR, except the helper, this test and EXEMPT
   (cd "$1" && find tests -name '*.sh' ! -path tests/lib/toolchain.sh ! -path "$SELF" | sort | while read -r f; do

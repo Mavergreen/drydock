@@ -17,6 +17,9 @@ trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc'
 [ -n "${DRYDOCK_OBJC:-}" ] && [ -x "$DRYDOCK_OBJC" ] || fail 'DRYDOCK_OBJC (CTest passes it) names no built drydock-objc'
 . "$HERE/lib/objc_staged_scripts.sh"
 REFSET="$(stage_objc_scripts "$T/staged")/objc-reference-set.sh"
+. "$HERE/lib/reference_inputs.sh"
+INPUTS=$(reference_inputs_hash "$T/staged" "$HERE/objc-reference-rebuild-test.sh")
+reference_stamp_check objc_reference_rebuild "$INPUTS"
 REF="$ROOT/reference/objc"
 RECIPE="$ROOT/reference/objc-recipes/mavericks-10.9.recipe"
 PREFIX=${MAVERGREEN_OBJC_CLANG_PREFIX:-}
@@ -39,5 +42,6 @@ echo "objc-reference-rebuild: reference/objc rebuilds byte-identical from $RECIP
 exclusion_check "$(dirname "$REFSET")" "$RECIPE" "$PREFIX" "$T/ec" >"$T/flagged" 2>"$T/err" ||
   fail "exclusion reasons that do not state their header's first error in its unit: $(head -20 "$T/flagged")"
 echo "objc-reference-rebuild: $(wc -l <"$T/ec/all" | tr -d ' ') parse-failure exclusion reasons end with their first error in their unit"
+reference_stamp_write objc_reference_rebuild "$INPUTS"
 passed=1
 echo 'PASS: objc-reference-rebuild-test.sh'
