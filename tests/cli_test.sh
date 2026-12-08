@@ -151,7 +151,7 @@ mts() {
 # firing while it is still 0 means the script did NOT reach its own
 # summary, and says so loudly, with the exit code that killed it.
 reached_end=0
-trap 'rc=$?; if [ "$reached_end" -eq 0 ]; then
+trap 'rc=$?; rm -rf "$T"; if [ "$reached_end" -eq 0 ]; then
     echo "cli_test: FATAL -- aborted early (a command exited $rc under set -e); the suite did NOT run to completion, and everything after the last PASS/FAIL/SKIP line above never ran" >&2
 fi; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 

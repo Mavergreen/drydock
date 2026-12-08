@@ -1169,7 +1169,7 @@ set_tests_properties(jansson_pin_test PROPERTIES ENVIRONMENT "SHIPYARD_SCRIPTS=$
 # WORKING_DIRECTORY is needed -- everything it needs is the bindir, passed the
 # same way chained_fixups passes patch_macho's.
 drydock_macos_test(cli_test "Mach-O fixtures built with clang22 and ld64.lld, read with llvm-otool, llvm-nm and llvm-lipo, and codesign_allocate, then run"
-  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_test.sh" "${DRYDOCK_BIN}")
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh" sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_test.sh" "${DRYDOCK_BIN}")
 
 # compat/translate.sh: one assertion per translation from an old tool's grammar
 # to drydock-macho-rewrite's, pinning the EXACT emitted command line. Text only -- it never
@@ -1283,6 +1283,8 @@ drydock_add_test(NAME equivalence_produce_test COMMAND sh "${CMAKE_CURRENT_SOURC
 drydock_add_test(NAME slow_label_hint_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/slow_label_hint_test.sh")
 # platform: host-agnostic -- a hand-made staged tree; the reference tests' inputs hash and stamps.
 drydock_add_test(NAME reference_inputs_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_inputs_test.sh")
+# platform: host-agnostic -- stub commands under tests/lib/leaves-no-tmp.sh.
+drydock_add_test(NAME leaves_no_tmp_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/leaves_no_tmp_test.sh")
 drydock_add_test(NAME installed_bin_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/installed_bin_test.sh" "${DRYDOCK_BIN}")
 
