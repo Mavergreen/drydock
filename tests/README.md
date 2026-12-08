@@ -1,8 +1,8 @@
 # tests
 
 The suites are the `add_test` entries in `../CMakeLists.txt`, all run by `ctest`
-(and so by shipyard's `run-repo-tests.sh`). While iterating, `shipyard-ctest --preset x86_64-quick` leaves out the
-tests labelled `slow` (`scripts/slow-label-hint.sh BUILD_DIR` names any other that has grown past two minutes);
+(and so by shipyard's `run-repo-tests.sh`). While iterating, `shipyard-ctest --preset x86_64-quick` (or `arm64-quick`)
+leaves out the tests labelled `slow` (`scripts/slow-label-hint.sh BUILD_DIR` names any other that has grown past two minutes);
 the full `x86_64` preset runs before a push. Not every one has a row here yet:
 
 | test | what it proves |

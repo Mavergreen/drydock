@@ -1354,11 +1354,10 @@ foreach(t IN LISTS drydock_all_tests)
 endforeach()
 
 # Over two minutes on a quiet 10.9 host (CTestCostData, 2026-12-08); the x86_64-quick preset leaves them out, and
-# scripts/slow-label-hint.sh names any other test that grows past that.
+# scripts/slow-label-hint.sh names any other test that grows past that. Every host registers all of them, so a
+# misspelled or renamed one stops the configure.
 foreach(t objc_reference_rebuild objc_compare objc_provider objc_classification objc_reference_set raise_corpus_test
           hdrref_table_rule_test objc_inline objc_closure objc_guard_evidence objc_attest objc_reader objc_regexec
           objc_source_hash)
-  if(TEST ${t})
-    set_property(TEST ${t} APPEND PROPERTY LABELS slow)
-  endif()
+  set_property(TEST ${t} APPEND PROPERTY LABELS slow)
 endforeach()

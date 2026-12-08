@@ -21,7 +21,9 @@
   "testPresets": [
     { "name": "x86_64", "configurePreset": "x86_64", "output": { "outputOnFailure": true } },
     { "name": "arm64", "configurePreset": "arm64", "output": { "outputOnFailure": true } },
-    { "name": "x86_64-quick", "inherits": "x86_64", "displayName": "every test but the slow ones, for iteration; x86_64 before a push",
+    { "name": "x86_64-quick", "inherits": "x86_64", "displayName": "x86_64 without the tests labelled slow, for iteration; run x86_64 before a push",
+      "filter": { "exclude": { "label": "slow" } } },
+    { "name": "arm64-quick", "inherits": "arm64", "displayName": "arm64 without the tests labelled slow, for iteration; run arm64 before a push",
       "filter": { "exclude": { "label": "slow" } } }
   ]
 }

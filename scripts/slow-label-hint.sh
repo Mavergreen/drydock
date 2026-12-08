@@ -10,7 +10,9 @@ cost="$d/Testing/Temporary/CTestCostData.txt"
 if [ -n "${CTEST:-}" ]; then ct=$CTEST
 elif command -v shipyard-ctest > /dev/null 2>&1; then ct=shipyard-ctest
 else ct=ctest; fi
-slow=$("$ct" --test-dir "$d" -N -L slow 2>/dev/null | sed -n 's/^ *Test *#[0-9]*: //p')
+listed=$("$ct" --test-dir "$d" -N -L slow 2>&1) ||
+  { echo "slow-label-hint: could not list the slow tests in $d with $ct:"; printf '%s\n' "$listed" | sed 's/^/  /'; exit 0; }
+slow=$(printf '%s\n' "$listed" | sed -n 's/^ *Test *#[0-9]*: //p')
 awk '$0 == "---" { exit } NF == 3 && $3 > 120 { printf "%s %d\n", $1, $3 }' "$cost" | while read -r t s; do
   printf '%s\n' "$slow" | grep -qxF "$t" || echo "label slow? $t averages $s s"
 done

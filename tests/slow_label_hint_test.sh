@@ -24,6 +24,11 @@ for t in labelled_slow quick_one borderline failed_one; do
   grep -qw "$t" "$T/out" && flunk "it named $t: $(cat "$T/out")" || pass "it leaves $t alone"
 done
 
+printf '#!/bin/sh\necho "ctest: cannot read build dir" >&2\nexit 1\n' > "$T/badctest"; chmod +x "$T/badctest"
+rc=0; CTEST="$T/badctest" sh "$HERE/../scripts/slow-label-hint.sh" "$T/b" > "$T/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && grep -q '^slow-label-hint: could not list the slow tests' "$T/out" && ! grep -q 'label slow?' "$T/out" \
+  && pass "when ctest cannot list the slow tests it says so, and names nothing" || flunk "failing ctest: exit $rc, $(cat "$T/out")"
+
 rc=0; sh "$HERE/../scripts/slow-label-hint.sh" "$T/nowhere" > "$T/out" 2>&1 || rc=$?
 [ "$rc" = 0 ] && grep -q 'no CTestCostData.txt' "$T/out" && pass "with no timings yet it says so and exits 0" \
   || flunk "no timings: exit $rc, $(cat "$T/out")"
