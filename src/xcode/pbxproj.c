@@ -14,6 +14,7 @@
 #include "pbxproj.h"
 
 #define PBXPROJ_MAX ((size_t)1 << 28)
+#define OUTPUT_MAX PBXPROJ_MAX
 
 /* A path, resolved or spelled: up's, then a / where up's is not empty, then SLEN bytes of SEG, one or more
  * components; LEN bytes in all. The project directory, the root, has no up. A group whose path adds nothing shares its
@@ -34,7 +35,7 @@ typedef struct Slot {
     const char *isa;
     long parent;      /* the group listing it, a slot, or -1 */
     Node *node;       /* resolved */
-    const char *rel;  /* an entry's resolved path, its output */
+    const char *rel;  /* an entry's resolved path, its output, once checked on disk */
     /* A group's spelling, made once for the files under it (spell_group()): SACC, the bytes the paths of it and the
      * groups above it add, up to where the walk stops; SNODE, for SK_OK, its spelling; SSTR, for SK_WHY why there is
      * none, for SK_CYCLE the id of the group its walk meets again; SLONG, the first group, from the top down, whose
@@ -66,6 +67,7 @@ struct XProject {
     Node top;         /* the project directory */
     Nodes *nodes;
     size_t kept, steps;   /* bytes kept, groups walked: DRYDOCK_XCODE_STATS=1 prints them at xp_close */
+    size_t out;           /* bytes the entries hold: XEntry, spelling, why and variant strings */
 };
 
 static int fail(XProject *p, const char *fmt, ...) {
@@ -333,13 +335,13 @@ static char *path_append(const char *a, const char *b) {
 
 /* The resolved path of S, checked to exist and to stay inside the project directory physically; NULL refused. */
 static const char *existing(XProject *p, Slot *s) {
-    Node *n = s->rel ? NULL : resolve(p, s);
-    const char *rel = s->rel;
+    Node *n;
+    const char *rel;
     char *full, real[PATH_MAX];
     struct stat st;
     size_t rl;
-    if (!rel && n) rel = s->rel = keep(p, node_str(n, NULL, 0));
-    if (!rel) return NULL;
+    if (s->rel) return s->rel;   /* checked once: a repeat costs nothing more */
+    if (!(n = resolve(p, s)) || !(rel = keep(p, node_str(n, NULL, 0)))) return NULL;
     if (!*rel) { fail(p, "%s resolves to the project directory itself", s->id); return NULL; }
     if (!(full = path_append(p->root, rel))) { oom(p); return NULL; }
     if (lstat(full, &st) != 0) {
@@ -358,7 +360,7 @@ static const char *existing(XProject *p, Slot *s) {
         fail(p, "%s resolves to %s, which leads outside the project directory to %s", s->id, rel, real);
         return NULL;
     }
-    return rel;
+    return s->rel = rel;
 }
 
 /* NAME for a file directly in NAME.lproj, else NULL. */
@@ -369,6 +371,7 @@ static const char *lproj_of(XProject *p, const char *rel) {
     for (start = end; start > rel && start[-1] != '/'; start--) {}
     n = (size_t)(end - start);
     if (n <= 6 || memcmp(end - 6, ".lproj", 6) != 0) return NULL;
+    p->out += n - 5;
     return keep(p, dup_n(start, n - 6));
 }
 
@@ -492,18 +495,39 @@ static const char *spelling(XProject *p, const Slot *s, const char **why) {
             size_t n = strlen(g0->slong->id) + 64;
             char *w = malloc(n);
             if (w) snprintf(w, n, "group %s's path, joined to its groups', is longer than PATH_MAX", g0->slong->id);
+            p->out += n;
             *why = keep(p, w);
         }
         return NULL;
     }
     if (g0->sk == SK_WHY) { *why = g0->sstr; return NULL; }
     if (g0->sk == SK_CYCLE) { fail(p, "group %s is its own ancestor: a group cycle", g0->sstr); return NULL; }
-    return g0->snode->len ? keep(p, node_str(g0->snode, path, l)) : path;
+    if (!g0->snode->len) return path;
+    p->out += g0->snode->len + 1 + l + 1;
+    return keep(p, node_str(g0->snode, path, l));
+}
+
+size_t xp_output_cap(void) {
+    const char *v = getenv("DRYDOCK_XCODE_OUTPUT_CAP");
+    char *end;
+    unsigned long n;
+    if (!v || !*v) return OUTPUT_MAX;
+    n = strtoul(v, &end, 10);
+    return *end || n == 0 || n > OUTPUT_MAX ? OUTPUT_MAX : (size_t)n;
+}
+
+/* Refuses, naming T, once the entries hold more than the output cap: the work stops at the crossing. */
+static int capped(XProject *p, const XTarget *t) {
+    if (p->out <= xp_output_cap()) return 0;
+    return fail(p, "target %s: its entries would make more than %lu bytes of output", t->name,
+                (unsigned long)xp_output_cap());
 }
 
 static int add(XProject *p, XTarget *t, size_t *cap, XPhase ph, XKind k, const char *path, const char *type,
                const char *vis, const char *variant, const char *ref) {
     XEntry *e;
+    p->out += sizeof *e;
+    if (capped(p, t)) return -1;
     if (t->n == *cap) {
         size_t c = *cap ? *cap * 2 : 16;
         XEntry *m = realloc(t->entries, c * sizeof *m);
@@ -532,7 +556,7 @@ static int add_existing(XProject *p, XTarget *t, size_t *cap, XPhase ph, XKind k
     if (k == XK_VARIANT && !(variant = lproj_of(p, rel)) && p->failed) return -1;
     if (add(p, t, cap, ph, k, rel, type, vis, variant, s->id)) return -1;
     t->entries[t->n - 1].spelled = spelling(p, s, &t->entries[t->n - 1].spelled_why);
-    return p->failed ? -1 : 0;
+    return p->failed || capped(p, t) ? -1 : 0;
 }
 
 /* "public", "private" or "project", from build file BF's ATTRIBUTES (checked to be a list of strings at open).
@@ -826,8 +850,9 @@ void xp_close(XProject *p) {
     size_t i;
     if (!p) return;
     if (getenv("DRYDOCK_XCODE_STATS") && strcmp(getenv("DRYDOCK_XCODE_STATS"), "1") == 0)
-        fprintf(stderr, "drydock-xcode: stats: kept %lu bytes, walked %lu group steps\n", (unsigned long)p->kept,
-                (unsigned long)p->steps);
+        fprintf(stderr, "drydock-xcode: stats: kept %lu bytes, walked %lu group steps\n"
+                "drydock-xcode: stats: entries hold %lu bytes\n", (unsigned long)p->kept, (unsigned long)p->steps,
+                (unsigned long)p->out);
     for (i = 0; i < p->ntargets; i++) free(p->targets[i].entries), free(p->targets[i].phases);
     free(p->targets);
     for (i = 0; i < p->nstrs; i++) free(p->strs[i]);

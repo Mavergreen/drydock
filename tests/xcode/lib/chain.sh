@@ -79,3 +79,38 @@ comb_project() {
     /a\.c in Sources \*\/,$/ { for (b = 1; b <= nb; b++) printf "\t\t\t\t%s,\n", bid(b) }' "$1" \
     >"$5/project.xcodeproj/project.pbxproj"
 }
+# repeat_project DEST M K DIR [headers]: writes DEST/project.xcodeproj/project.pbxproj, target Lib whose one Sources
+# phase, listed M times, holds K files f1.c ... fK.c, in a group with path DIR under the main group, and makes the
+# files; with headers, a Headers phase of dJ/fJ.h, each header in a directory of its own.
+repeat_project() {
+  mkdir -p "$1/project.xcodeproj" "$1/$4" || return 1
+  _j=1
+  while [ "$_j" -le "$3" ]; do
+    if [ "${5:-}" = headers ]; then mkdir -p "$1/$4/d$_j" && : >"$1/$4/d$_j/f$_j.h" || return 1
+    else : >"$1/$4/f$_j.c" || return 1; fi
+    _j=$((_j + 1))
+  done
+  awk -v m="$2" -v k="$3" -v dir="$4" -v h="${5:-}" 'BEGIN {
+    isa = h == "" ? "PBXSourcesBuildPhase" : "PBXHeadersBuildPhase"
+    type = h == "" ? "sourcecode.c.c" : "sourcecode.c.h"
+    printf "// !$*UTF8*$!\n{ archiveVersion = 1; classes = {}; objectVersion = 46; objects = {\n"
+    for (j = 1; j <= k; j++) {
+      printf "B1B1B1B1%016X = {isa = PBXBuildFile; fileRef = F1F1F1F1%016X;};\n", j, j
+      printf "F1F1F1F1%016X = {isa = PBXFileReference; lastKnownFileType = %s; path = %s; %s};\n", j, type,
+        (h == "" ? "f" j ".c" : "d" j "/f" j ".h"), "sourceTree = \"<group>\";"
+    }
+    printf "E1E1E1E10000000000000061 = {isa = PBXGroup; children = (E1E1E1E10000000000000062); %s};\n",
+      "sourceTree = \"<group>\";"
+    printf "E1E1E1E10000000000000062 = {isa = PBXGroup; children = ("
+    for (j = 1; j <= k; j++) printf "F1F1F1F1%016X, ", j
+    printf "); path = \"%s\"; sourceTree = \"<group>\";};\n", dir
+    printf "E1E1E1E10000000000000021 = {isa = %s; files = (", isa
+    for (j = 1; j <= k; j++) printf "B1B1B1B1%016X, ", j
+    printf ");};\nE1E1E1E10000000000000031 = {isa = PBXNativeTarget; buildPhases = ("
+    for (i = 1; i <= m; i++) printf "E1E1E1E10000000000000021, "
+    printf "); name = Lib;};\n"
+    printf "E1E1E1E10000000000000051 = {isa = PBXProject; mainGroup = E1E1E1E10000000000000061; %s%s};\n",
+      "projectDirPath = \"\"; ", "targets = (E1E1E1E10000000000000031);"
+    printf "}; rootObject = E1E1E1E10000000000000051; }\n"
+  }' >"$1/project.xcodeproj/project.pbxproj"
+}

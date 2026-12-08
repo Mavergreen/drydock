@@ -126,12 +126,14 @@ static int inputs(int argc, char **argv) {
         free(tmp);
         return 1;
     }
-    rc = write_inputs(p, f);
+    rc = write_inputs(p, f, why, sizeof why);
     xp_close(p);
     ok = fclose(f) == 0 && rc == 0;
     if (ok && rename(tmp, output) != 0) {
         fprintf(stderr, "drydock-xcode: cannot write %s: %s\n", output, strerror(errno));
         ok = 0;
+    } else if (!ok && (rc == -3 || rc == -4)) {
+        fprintf(stderr, "drydock-xcode: %s\n", why);
     } else if (!ok) {
         fprintf(stderr, "drydock-xcode: cannot write %s%s\n", tmp, rc == -2 ? ": out of memory" : "");
     }

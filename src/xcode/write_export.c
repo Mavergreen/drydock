@@ -16,6 +16,8 @@ typedef struct {
     char *why;
     size_t whysz;
     int failed;
+    size_t cap;          /* xp_output_cap() */
+    const char *target;  /* the target being written */
     Buf out;
     const char **dirs;   /* INCLUDE_DIRS: every header's directory so far, across targets */
     size_t ndirs, capdirs;
@@ -35,10 +37,14 @@ static int fail(Ex *e, const char *fmt, ...) {
 }
 
 static int put(Ex *e, Buf *b, const char *s, size_t n) {
+    if (n > e->cap - b->n)
+        return fail(e, "target %s: the export would be longer than %lu bytes", e->target ? e->target : "(none)",
+                    (unsigned long)e->cap);
     if (b->n + n + 1 > b->cap) {
         size_t c = b->cap ? b->cap : 4096;
         char *m;
         while (c < b->n + n + 1) c *= 2;
+        if (c > e->cap + 1) c = e->cap + 1;
         if (!(m = realloc(b->b, c))) return fail(e, "out of memory");
         b->b = m;
         b->cap = c;
@@ -442,9 +448,11 @@ int write_export(const XProject *p, FILE *out, char *why, size_t whysz) {
     memset(&e, 0, sizeof e);
     e.why = why;
     e.whysz = whysz;
+    e.cap = xp_output_cap();
     for (i = 0; i < n; i++) {
         const XTarget *t = xp_target(p, i);
         const char *c;
+        e.target = t->name;
         for (c = t->name; *c; c++)
             if (((unsigned char)*c < 0x20 && *c != '\t') || *c == 0x7F) {
                 fail(&e, "target %s: a control character in its name, which no golden pins", t->name);

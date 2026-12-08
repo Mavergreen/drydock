@@ -253,6 +253,44 @@ else
   flunk "spelled-long: could not write its project"
 fi
 
+# Output is capped at 256 MB, as the project is; DRYDOCK_XCODE_OUTPUT_CAP (test-only) lowers it. At the larger of
+# the bytes the entries hold (DRYDOCK_XCODE_STATS) and the output's size the run is as uncapped; one byte under it
+# is refused naming the target, printing nothing. A Headers phase repeated, each header in its own directory, prints
+# every directory again with each, so its output passes the cap only in the writing.
+capped_export() {  # NAME CAP: rc, $T/w/NAME.c.out, .c.err
+  rc=0
+  (cd "$T/w/$1" && DRYDOCK_XCODE_OUTPUT_CAP=$2 limit 60 "$X" export -r -t Lib sexport project.xcodeproj) \
+    >"$T/w/$1.c.out" 2>"$T/w/$1.c.err" || rc=$?
+}
+capped_case() {  # NAME M K DIR KIND WORDS
+  rm -rf "$T/w/$1"
+  repeat_project "$T/w/$1" "$2" "$3" "$4" "$5" || { flunk "$1: could not write its project"; return; }
+  rc=0
+  (cd "$T/w/$1" && DRYDOCK_XCODE_STATS=1 limit 60 "$X" export -r -t Lib sexport project.xcodeproj) \
+    >"$T/w/$1.out" 2>"$T/w/$1.err" || rc=$?
+  hold=$(sed -n 's/^drydock-xcode: stats: entries hold \([0-9][0-9]*\) bytes$/\1/p' "$T/w/$1.err" | sed -n '$p')
+  case $rc:$hold in
+    (0:[0-9]*) ;;
+    (*) flunk "$1: uncapped, exit $rc, entries hold '$hold': $(cut -c1-200 "$T/w/$1.err")"; return ;;
+  esac
+  size=$(($(wc -c <"$T/w/$1.out"))) edge=$hold
+  [ "$size" -gt "$edge" ] && edge=$size
+  capped_export "$1" "$edge"
+  if [ "$rc" = 0 ] && cmp -s "$T/w/$1.out" "$T/w/$1.c.out"; then
+    pass "$1: capped at $edge bytes (entries $hold, output $size), the output is as uncapped"
+  else flunk "$1: capped at $edge bytes: exit $rc, $(cut -c1-200 "$T/w/$1.c.err")"
+  fi
+  capped_export "$1" $((edge - 1))
+  case $rc:$(cat "$T/w/$1.c.err") in
+    (1:*"target Lib"*"$6"*) [ ! -s "$T/w/$1.c.out" ] \
+      && pass "$1: capped at $((edge - 1)) bytes, refused: $(cat "$T/w/$1.c.err")" \
+      || flunk "$1: capped at $((edge - 1)) bytes, refused but printed $(wc -c <"$T/w/$1.c.out") bytes" ;;
+    (*) flunk "$1: capped at $((edge - 1)) bytes: exit $rc, $(cut -c1-200 "$T/w/$1.c.err")" ;;
+  esac
+}
+capped_case repeats 3 4 "$P50$P50$P50$P50$P50" '' 'entries would make more than'
+capped_case header-dirs 3 6 "$P50$P50$P50$P50" headers 'export would be longer than'
+
 # A fixture whose golden pins it, edited into what no golden pins: the edit is refused, the original printed.
 edited() {  # FIXTURE SED-EXPR [TARGETS-SED-EXPR [MOVE-FROM MOVE-TO]]: laid out, the project edited, export run
   _f=$1 _e=$2 _te=${3:-}

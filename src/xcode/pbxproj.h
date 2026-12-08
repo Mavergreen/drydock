@@ -39,5 +39,8 @@ int xp_open_flags(const char *xcodeproj, const char *const *targets, size_t ntar
 size_t xp_count(const XProject *);
 const XTarget *xp_target(const XProject *, size_t i);   /* in the order given */
 void xp_close(XProject *);
+/* The most bytes of output drydock-xcode makes, 256 MB, as the most project it reads: xp_open refuses a target whose
+ * entries would hold more, and the writers refuse output that would pass it, each naming the target. */
+size_t xp_output_cap(void);
 
 #endif

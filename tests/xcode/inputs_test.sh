@@ -268,6 +268,70 @@ if [ "$rc" = 0 ] && grep -q '"path":"x/y/y/y/y/y/y/y/y/y/y/y/y/f1000.c"' "$T/w/c
 else flunk "1000 branches under 500 SOURCE_ROOT groups: exit $rc, $kept bytes kept of a $size-byte project, $(cut -c1-200 "$T/w/comb.err")"
 fi
 
+# Output is capped at 256 MB, as the project is: a refusal past it names the target, with no file. Repeats are kept
+# (mulle-phase-order-and-repeats), so a phase listed M times gives M copies of its K entries. DRYDOCK_XCODE_OUTPUT_CAP
+# (test-only) lowers the cap: at the larger of the bytes the entries hold (DRYDOCK_XCODE_STATS) and the file's size the
+# run is as uncapped, one byte under it is refused; a path of tabs, six bytes each in the JSON, passes the cap only
+# in the writing. The 256 MB cap itself refuses 800 x 400 entries under a 900-byte directory before holding more.
+capped_run() {  # NAME CAP: rc, $T/w/NAME.c.json, .c.err
+  rm -f "$T/w/$1.c.json"
+  rc=0
+  DRYDOCK_XCODE_OUTPUT_CAP=$2 limit 60 "$X" inputs --project "$T/w/$1/project.xcodeproj" --target Lib \
+    --output "$T/w/$1.c.json" >/dev/null 2>"$T/w/$1.c.err" || rc=$?
+}
+capped_case() {  # NAME M K DIR WORDS: the boundary, then a refusal one byte under it saying WORDS
+  rm -rf "$T/w/$1"
+  repeat_project "$T/w/$1" "$2" "$3" "$4" || { flunk "$1: could not write its project"; return; }
+  stats_of "$1"
+  hold=$(sed -n 's/^drydock-xcode: stats: entries hold \([0-9][0-9]*\) bytes$/\1/p' "$T/w/$1.err")
+  case $rc:$hold in
+    (0:[0-9]*) ;;
+    (*) flunk "$1: uncapped, exit $rc, entries hold '$hold': $(cut -c1-200 "$T/w/$1.err")"; return ;;
+  esac
+  size=$(($(wc -c <"$T/w/$1.json"))) edge=$hold
+  [ "$size" -gt "$edge" ] && edge=$size
+  capped_run "$1" "$edge"
+  if [ "$rc" = 0 ] && cmp -s "$T/w/$1.json" "$T/w/$1.c.json"; then
+    pass "$1: capped at $edge bytes (entries $hold, file $size), the file is as uncapped"
+  else flunk "$1: capped at $edge bytes: exit $rc, $(cut -c1-200 "$T/w/$1.c.err")"
+  fi
+  capped_run "$1" $((edge - 1))
+  case $rc:$(cat "$T/w/$1.c.err") in
+    (1:*"target Lib"*"$5"*) [ ! -e "$T/w/$1.c.json" ] && [ ! -e "$T/w/$1.c.json.tmp" ] \
+      && pass "$1: capped at $((edge - 1)) bytes, refused: $(cat "$T/w/$1.c.err")" \
+      || flunk "$1: capped at $((edge - 1)) bytes, refused but left a file" ;;
+    (*) flunk "$1: capped at $((edge - 1)) bytes: exit $rc, $(cut -c1-200 "$T/w/$1.c.err")" ;;
+  esac
+  [ "$size" -gt "$hold" ] || return
+  capped_run "$1" "$hold"
+  case $rc:$(cat "$T/w/$1.c.err") in
+    (1:*"target Lib"*"$5"*) [ ! -e "$T/w/$1.c.json" ] && pass "$1: capped at $hold bytes, refused in the writing" \
+      || flunk "$1: capped at $hold bytes, refused but left a file" ;;
+    (*) flunk "$1: capped at $hold bytes: exit $rc, $(cut -c1-200 "$T/w/$1.c.err")" ;;
+  esac
+}
+capped_case repeats 3 4 "$P250" 'entries would make more than'
+TABS=$(printf 'a\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\tb')
+capped_case tabs 3 4 "$TABS" 'output would be longer than'
+if [ "${DRYDOCK_XCODE_GMALLOC:-}" = 1 ]; then
+  echo "NOTE the 256 MB cap is left out under guard malloc, a page an allocation"
+else
+  rm -rf "$T/w/cap"
+  Q200=$P50$P50$P50$P50
+  if repeat_project "$T/w/cap" 800 400 "$Q200/$Q200/$Q200/$Q200"; then
+    rc=0
+    limit 60 "$X" inputs --project "$T/w/cap/project.xcodeproj" --target Lib --output "$T/w/cap.json" \
+      >/dev/null 2>"$T/w/cap.err" || rc=$?
+    case $rc:$(cat "$T/w/cap.err") in
+      (1:*"target Lib"*268435456*) [ ! -e "$T/w/cap.json" ] && pass "800 x 400 entries pass the 256 MB cap: $(cat "$T/w/cap.err")" \
+        || flunk "800 x 400 entries: refused but left a file" ;;
+      (*) flunk "800 x 400 entries: exit $rc, $(cut -c1-200 "$T/w/cap.err")" ;;
+    esac
+  else flunk "cap: could not write its project"
+  fi
+  rm -rf "$T/w/cap"
+fi
+
 # A refusal leaves an existing FILE as it was.
 rm -rf "$T/w/keep"
 lay_skeleton "$FX/refuse-missing-file" "$T/w/keep" || flunk "could not lay out refuse-missing-file"

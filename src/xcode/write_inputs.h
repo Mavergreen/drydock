@@ -16,7 +16,7 @@ int inputs_order(const XProject *, size_t *order, char *why, size_t whysz);
 
 /* Writes {"schema":1,"targets":{NAME:{"headers":[...],"resources":[...],"sources":[...]}}}, one target and one entry
  * {"kind","path"[,"type"]} per line, strings quoted as the .m quotes them. 0; -1 on a write error; -2 out of memory;
- * -3 when inputs_order refuses. */
-int write_inputs(const XProject *, FILE *out);
+ * -3 when inputs_order refuses, and -4 when the output would pass xp_output_cap(), each with why. */
+int write_inputs(const XProject *, FILE *out, char *why, size_t whysz);
 
 #endif

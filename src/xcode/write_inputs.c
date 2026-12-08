@@ -53,16 +53,31 @@ int inputs_order(const XProject *p, size_t *order, char *why, size_t whysz) {
     return rc;
 }
 
+/* OUT, counted: once N would pass CAP nothing more is written and FULL is set. */
+typedef struct { FILE *f; size_t n, cap; int full; } W;
+
+static void put(W *w, const char *s, size_t n) {
+    if (w->full || n > w->cap - w->n) { w->full = 1; return; }
+    fwrite(s, 1, n, w->f);
+    w->n += n;
+}
+static void puts_(W *w, const char *s) { put(w, s, strlen(s)); }
+
 /* S as the .m's quote() writes it: " and \ escaped, a control character as \u00XX, everything else as it is. */
-static void quote(const char *s, FILE *out) {
-    putc('"', out);
-    for (; *s; s++) {
-        unsigned char c = (unsigned char)*s;
-        if (c == '"' || c == '\\') { putc('\\', out); putc(c, out); }
-        else if (c < 0x20) fprintf(out, "\\u%04x", c);
-        else putc(c, out);
+static void quote(W *w, const char *s) {
+    char u[8];
+    const char *run;
+    put(w, "\"", 1);
+    while (*s) {
+        unsigned char c;
+        for (run = s; *s && *s != '"' && *s != '\\' && (unsigned char)*s >= 0x20; s++) {}
+        put(w, run, (size_t)(s - run));
+        if (!*s) break;
+        c = (unsigned char)*s++;
+        if (c == '"' || c == '\\') u[0] = '\\', u[1] = (char)c, put(w, u, 2);
+        else snprintf(u, sizeof u, "\\u%04x", c), put(w, u, 6);
     }
-    putc('"', out);
+    put(w, "\"", 1);
 }
 
 static const char *kind_name(XKind k) {
@@ -78,40 +93,48 @@ static const char *kind_name(XKind k) {
     return "?";
 }
 
-int write_inputs(const XProject *p, FILE *out) {
+int write_inputs(const XProject *p, FILE *out, char *why, size_t whysz) {
     static const char *const phase_names[] = {"headers", "resources", "sources"};
     static const XPhase phases[] = {XP_HEADERS, XP_RESOURCES, XP_SOURCES};
     size_t n = xp_count(p), i, k, e, *order;
-    char why[256];
+    int named = 0;
+    W w;
+    w.f = out, w.n = 0, w.cap = xp_output_cap(), w.full = 0;
     if (!(order = malloc((n ? n : 1) * sizeof *order))) return -2;
-    if (inputs_order(p, order, why, sizeof why)) { free(order); return -3; }
-    fputs("{\"schema\":1,\"targets\":{", out);
-    for (i = 0; i < n; i++) {
+    if (inputs_order(p, order, why, whysz)) { free(order); return -3; }
+    puts_(&w, "{\"schema\":1,\"targets\":{");
+    for (i = 0; i < n && !w.full; i++) {
         const XTarget *t = xp_target(p, order[i]);
-        fputs(i ? ",\n" : "\n", out);
-        quote(t->name, out);
-        fputs(":{", out);
+        puts_(&w, i ? ",\n" : "\n");
+        quote(&w, t->name);
+        puts_(&w, ":{");
         for (k = 0; k < 3; k++) {
             int first = 1;
-            if (k) putc(',', out);
-            quote(phase_names[k], out);
-            fputs(":[", out);
-            for (e = 0; e < t->n; e++) {
+            if (k) puts_(&w, ",");
+            quote(&w, phase_names[k]);
+            puts_(&w, ":[");
+            for (e = 0; e < t->n && !w.full; e++) {
                 const XEntry *x = &t->entries[e];
                 if (x->phase != phases[k]) continue;
-                fputs(first ? "\n {\"kind\":" : ",\n {\"kind\":", out);
+                puts_(&w, first ? "\n {\"kind\":" : ",\n {\"kind\":");
                 first = 0;
-                quote(kind_name(x->kind), out);
-                fputs(",\"path\":", out);
-                quote(x->path, out);
-                if (x->type) { fputs(",\"type\":", out); quote(x->type, out); }
-                putc('}', out);
+                quote(&w, kind_name(x->kind));
+                puts_(&w, ",\"path\":");
+                quote(&w, x->path);
+                if (x->type) { puts_(&w, ",\"type\":"); quote(&w, x->type); }
+                puts_(&w, "}");
             }
-            putc(']', out);
+            puts_(&w, "]");
         }
-        putc('}', out);
+        puts_(&w, "}");
+        if (w.full && !named++)
+            snprintf(why, whysz, "target %s: the output would be longer than %lu bytes", t->name, (unsigned long)w.cap);
     }
-    fputs("}}\n", out);
+    puts_(&w, "}}\n");
+    if (w.full && !named)   /* passed in the closing braces: the last target written */
+        snprintf(why, whysz, "target %s: the output would be longer than %lu bytes",
+                 n ? xp_target(p, order[n - 1])->name : "(none)", (unsigned long)w.cap);
     free(order);
+    if (w.full) return -4;
     return fflush(out) || ferror(out) ? -1 : 0;
 }
