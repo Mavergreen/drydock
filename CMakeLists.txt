@@ -543,6 +543,7 @@ endfunction()
 function(drydock_macos_test name reason)
   if(APPLE)
     drydock_add_test(NAME ${name} ${ARGN})
+    set_property(TEST ${name} APPEND PROPERTY LABELS macos-only)
   else()
     drydock_add_test(NAME ${name} COMMAND sh -c "echo \"SKIP $0: needs macOS: $1\"; exit 77" ${name} "${reason}")
     set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 LABELS macos-only)
@@ -566,6 +567,7 @@ set_tests_properties(resources_nibarchive PROPERTIES ENVIRONMENT "DRYDOCK_RESOUR
 if(APPLE)
   # platform: Apple only -- guard malloc, where ASan is absent (10.9), catches a read past the nib's last byte.
   drydock_add_test(NAME resources_nibarchive_gmalloc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/resources/nibarchive-test.sh)
+  set_property(TEST resources_nibarchive_gmalloc APPEND PROPERTY LABELS macos-only)
   set_tests_properties(resources_nibarchive_gmalloc PROPERTIES ENVIRONMENT
     "DRYDOCK_RESOURCES_GRAPH_DRIVER=$<TARGET_FILE:resources-graph-driver>;DRYDOCK_RESOURCES_GMALLOC=1")
 endif()
@@ -576,6 +578,7 @@ set_tests_properties(resources_chains PROPERTIES ENVIRONMENT "${DRYDOCK_RESOURCE
 if(APPLE)
   # platform: Apple only -- guard malloc, where ASan is absent (10.9), under hostile reference rows and swapper names.
   drydock_add_test(NAME resources_chains_gmalloc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/resources/chains-test.sh)
+  set_property(TEST resources_chains_gmalloc APPEND PROPERTY LABELS macos-only)
   set_tests_properties(resources_chains_gmalloc PROPERTIES ENVIRONMENT "${DRYDOCK_RESOURCES_CHAINS_ENV};DRYDOCK_RESOURCES_GMALLOC=1")
 endif()
 # platform: host-agnostic -- dumps committed nibs and parses hand-written dumps as bytes on every host.
@@ -585,6 +588,7 @@ set_tests_properties(resources_rez PROPERTIES ENVIRONMENT "${DRYDOCK_RESOURCES_R
 if(APPLE)
   # platform: Apple only -- guard malloc, where ASan is absent (10.9), under hand-written and malformed dumps.
   drydock_add_test(NAME resources_rez_gmalloc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/resources/rez-test.sh)
+  set_property(TEST resources_rez_gmalloc APPEND PROPERTY LABELS macos-only)
   set_tests_properties(resources_rez_gmalloc PROPERTIES ENVIRONMENT "${DRYDOCK_RESOURCES_REZ_ENV};DRYDOCK_RESOURCES_GMALLOC=1")
 endif()
 # platform: host-agnostic -- binary plists are written, read and rewritten as bytes on every host.
@@ -593,6 +597,7 @@ set_tests_properties(resources_bplist PROPERTIES ENVIRONMENT "DRYDOCK_RESOURCES_
 if(APPLE)
   # platform: Apple only -- guard malloc, where ASan is absent (10.9), under truncated and hostile plists.
   drydock_add_test(NAME resources_bplist_gmalloc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/resources/bplist-test.sh)
+  set_property(TEST resources_bplist_gmalloc APPEND PROPERTY LABELS macos-only)
   set_tests_properties(resources_bplist_gmalloc PROPERTIES ENVIRONMENT
     "DRYDOCK_RESOURCES_BPLIST_DRIVER=$<TARGET_FILE:resources-bplist-driver>;DRYDOCK_RESOURCES_GMALLOC=1")
 endif()
@@ -610,6 +615,7 @@ set_tests_properties(resources_keyed PROPERTIES ENVIRONMENT "${DRYDOCK_RESOURCES
 if(APPLE)
   # platform: Apple only -- guard malloc, where ASan is absent (10.9), under hostile and hand-edited archives.
   drydock_add_test(NAME resources_keyed_gmalloc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/resources/keyed-test.sh)
+  set_property(TEST resources_keyed_gmalloc APPEND PROPERTY LABELS macos-only)
   set_tests_properties(resources_keyed_gmalloc PROPERTIES ENVIRONMENT "${DRYDOCK_RESOURCES_KEYED_ENV};DRYDOCK_RESOURCES_GMALLOC=1")
 endif()
 # platform: host-agnostic -- the command line, on committed nibs.
@@ -632,6 +638,7 @@ set_tests_properties(resources_check PROPERTIES ENVIRONMENT "DRYDOCK_RESOURCES=$
 if(APPLE)
   drydock_add_test(NAME resources_instantiate COMMAND sh -c "if [ \"$(uname -r | cut -d. -f1)\" = 13 ]; then exec sh \"$0\"; fi; echo \"SKIP $1: AppKit on 10.9\"; exit 77"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/resources/instantiate-test.sh" resources_instantiate)
+  set_property(TEST resources_instantiate APPEND PROPERTY LABELS macos-only)
   set_tests_properties(resources_instantiate PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT
     "DRYDOCK_RESOURCES=${DRYDOCK_RESOURCES_EXE};SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS}")
 else()
@@ -647,6 +654,7 @@ if(APPLE)
     string(APPEND drydock_macfuse_env ";DRYDOCK_RESOURCES_MACFUSE_NIB=${DRYDOCK_RESOURCES_MACFUSE_NIB}")
   endif()
   drydock_add_test(NAME resources_macfuse_pane COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/resources/macfuse-pane-test.sh)
+  set_property(TEST resources_macfuse_pane APPEND PROPERTY LABELS macos-only)
   set_tests_properties(resources_macfuse_pane PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${drydock_macfuse_env}")
 else()
   drydock_macos_test(resources_macfuse_pane "a maintainer test: macFUSE's pane nib on a maintainer's Mac")
@@ -731,6 +739,7 @@ endforeach()
 # skips (77) wherever the repro is absent; on Linux it is macos-only.
 if(APPLE)
   drydock_add_test(NAME objc_attest_codex COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/objc/objc-attest-codex-test.sh")
+  set_property(TEST objc_attest_codex APPEND PROPERTY LABELS macos-only)
   set_tests_properties(objc_attest_codex PROPERTIES TIMEOUT 3600 ENVIRONMENT
     "DRYDOCK_OBJC=${DRYDOCK_OBJC_EXE};DRYDOCK_OBJC_ARCH=${CMAKE_OSX_ARCHITECTURES};DRYDOCK_OBJC_ANALYZER_ID=${DRYDOCK_OBJC_ANALYZER_ID};DRYDOCK_MACHO_REWRITE=${DRYDOCK_DMR};SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS}")
 else()
@@ -749,6 +758,7 @@ foreach(t reference-set reference-rebuild iterm2-acceptance)
     # Registered by hand, not through drydock_macos_test: its ARGN would split the script at each semicolon.
     drydock_add_test(NAME objc_${n} COMMAND sh -c "if [ \"$(uname -r | cut -d. -f1)\" = 13 ] || [ \"\${DRYDOCK_OBJC_MAINTAINER:-}\" = 1 ]; then exec sh \"$0\"; fi; echo \"SKIP $1: a maintainer test -- it runs on 10.9, or here with DRYDOCK_OBJC_MAINTAINER=1\"; exit 77"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/objc/${f}" objc_${n})
+    set_property(TEST objc_${n} APPEND PROPERTY LABELS macos-only)
     # reference-set and reference-rebuild are serial, ~25 and ~47 minutes on a quiet 10.9 host, and twice that
     # beside a VM and other builds; an hour's limit timed both out (2026-12-07).
     if(t STREQUAL "iterm2-acceptance")
