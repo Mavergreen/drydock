@@ -114,6 +114,7 @@
 			buildSettings = {
 				CYCLE_A = "$(CYCLE_B)";
 				CYCLE_B = "$(CYCLE_A)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Release;
 		};

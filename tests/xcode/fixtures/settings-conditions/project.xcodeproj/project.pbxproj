@@ -137,6 +137,7 @@
 				OTHER_CFLAGS = "-DBASE";
 				"OTHER_CFLAGS[arch=arm64]" = "-DBASE -DARM";
 				"OTHER_CFLAGS[arch=x86_64]" = "-DBASE -DX86";
+				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Release;
 		};
@@ -154,6 +155,7 @@
 				OTHER_CFLAGS = "-DBASE";
 				"OTHER_CFLAGS[arch=arm64]" = "-DBASE -DARM";
 				"OTHER_CFLAGS[arch=x86_64]" = "-DBASE -DX86";
+				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Debug;
 		};

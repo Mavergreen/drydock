@@ -114,6 +114,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				OTHER_CFLAGS = "-DREF_PAREN=$(REF_PAREN) -DREF_BRACE=${REF_BRACE} -DREF_NESTED=$(REF_NESTED)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
 				REF_A_X = nested;
 				REF_B = X;
 				REF_BRACE = "${REF_X}";

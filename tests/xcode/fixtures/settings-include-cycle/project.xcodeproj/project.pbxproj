@@ -127,6 +127,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 5E77388F0000000000000002 /* a.xcconfig */;
 			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Release;
 		};

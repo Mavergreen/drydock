@@ -133,6 +133,7 @@
 				LEVEL_NONE_SEEN = "[$(LEVEL_NONE)]";
 				LEVEL_SHADOWED = target;
 				LEVEL_TARGET = target;
+				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Release;
 		};

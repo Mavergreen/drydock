@@ -131,6 +131,7 @@
 					"$(SRCROOT)/My Dir",
 					other,
 				);
+				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Release;
 		};

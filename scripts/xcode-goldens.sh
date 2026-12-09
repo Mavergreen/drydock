@@ -65,12 +65,14 @@
 #        from the CPP_HEADERMAP_FILE* setting (of T's built configuration) that names the file: its name past
 #        CPP_HEADERMAP_FILE_FOR_, lower-cased with hyphens (CPP_HEADERMAP_FILE_FOR_OWN_TARGET_HEADERS:
 #        own-target-headers), or `traditional` for CPP_HEADERMAP_FILE itself. A map no setting names is
-#        PRODUCT_NAME-ROLE.hmap, or PRODUCT_NAME.hmap (`traditional`); any other fails the run. Kind refuse records only exit.settings, the -showBuildSettings status for its one
+#        PRODUCT_NAME-ROLE.hmap, or PRODUCT_NAME.hmap (`traditional`), PRODUCT_NAME possibly empty (Xcode's
+#        default: Xcode 27.2 names that target's maps -own-target-headers.hmap and so on); any other fails. Kind refuse records only exit.settings, the -showBuildSettings status for its one
 #        target and configuration; what Xcode printed is in the logs. Kinds build and show record exit.settings
 #        0, and any xcodebuild failure there fails the run. A fixture's settings goldens are replaced only when
 #        all of them were captured. In every golden the paths become tokens, longest first, each also in its
 #        symlink-resolved form: @PROJECT@ (the copy), @BUILD@, @SDK@ (each SDKROOT Xcode printed, and xcrun's
-#        macosx SDK path), @DEVELOPER@ (DEVELOPER_DIR), @USERCACHE@ and @USERTEMP@ (getconf's
+#        macosx SDK path), @DEVELOPER@ (DEVELOPER_DIR; the Xcode's Contents above it, as in PATH and
+#        LEGACY_DEVELOPER_DIR, is @DEVELOPER@/..), @USERCACHE@ and @USERTEMP@ (getconf's
 #        DARWIN_USER_CACHE_DIR and DARWIN_USER_TEMP_DIR), and last @USERHOME@ (the account's home from the user
 #        database, which CoreFoundation falls back on; xcodebuild also gets CFFIXED_USER_HOME=@BUILD@/home, so
 #        it should not). Nothing else is rewritten (USER, UID and the like
@@ -283,6 +285,8 @@ for token, paths in (("@PROJECT@", [proj]), ("@BUILD@", [bld]), ("@SDK@", sdk), 
         if not p.startswith("/"): sys.exit("xcode-goldens: %s for %s is not an absolute path" % (p, token))
         for q in {p.rstrip("/"), os.path.realpath(p)}:
             if q != "": pairs.append((q, token))
+for q in {os.path.dirname(dev.rstrip("/")), os.path.dirname(os.path.realpath(dev))}:
+    if q not in ("", "/"): pairs.append((q, "@DEVELOPER@/.."))
 pairs.sort(key=lambda pt: -len(pt[0]))
 home = [(q, "@USERHOME@") for q in sorted({uhome.rstrip("/"), os.path.realpath(uhome)}, key=len, reverse=True)
         if q.startswith("/") and q != "/"]
@@ -495,7 +499,6 @@ PY
       ttd=$(setting_of "$O/settings.$t.$first.raw" TARGET_TEMP_DIR)
       pn=$(setting_of "$O/settings.$t.$first.raw" PRODUCT_NAME)
       [ -n "$ttd" ] && [ -d "$ttd" ] || die "$n: $t's TARGET_TEMP_DIR '$ttd' is not a directory after the build"
-      [ -n "$pn" ] || die "$n: $t has no PRODUCT_NAME, which names its header maps"
       nh=0
       for h in "$ttd"/*.hmap; do
         [ -f "$h" ] || continue

@@ -121,6 +121,7 @@
 					"EMPTY=",
 					"QUOTED=\\\"a b\\\"",
 				);
+				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Release;
 		};

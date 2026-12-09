@@ -112,6 +112,7 @@
 		5E7720310000000000000009 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
 				UNKNOWN_OP = "$(TARGET_NAME:frobnicate)";
 			};
 			name = Release;

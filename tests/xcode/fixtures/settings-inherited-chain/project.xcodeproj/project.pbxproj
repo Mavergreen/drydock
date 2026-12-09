@@ -140,6 +140,7 @@
 					"TARGET=1",
 				);
 				OTHER_CFLAGS = "$(inherited) -DTARGET";
+				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Release;
 		};
