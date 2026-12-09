@@ -1,0 +1,317 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		5E778EDA000000000000000D /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E778EDA0000000000000001 /* main.c */;
+		};
+		5E778EDA000000000000000E /* cc.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E778EDA0000000000000002 /* cc.cpp */;
+		};
+		5E778EDA0000000000000014 /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E778EDA0000000000000001 /* main.c */;
+		};
+		5E778EDA0000000000000015 /* cc.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E778EDA0000000000000002 /* cc.cpp */;
+		};
+		5E778EDA000000000000001B /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E778EDA0000000000000001 /* main.c */;
+		};
+		5E778EDA000000000000001C /* cc.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E778EDA0000000000000002 /* cc.cpp */;
+		};
+		5E778EDA0000000000000022 /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E778EDA0000000000000001 /* main.c */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		5E778EDA0000000000000001 /* main.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = main.c;
+			sourceTree = "<group>";
+		};
+		5E778EDA0000000000000002 /* cc.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = cc.cpp;
+			sourceTree = "<group>";
+		};
+		5E778EDA000000000000000B /* libDefault.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libDefault.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		5E778EDA0000000000000012 /* libGnu99.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libGnu99.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		5E778EDA0000000000000019 /* libC11.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libC11.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		5E778EDA0000000000000020 /* libGnu11.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libGnu11.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		5E778EDA0000000000000003 = {
+			isa = PBXGroup;
+			children = (
+				5E778EDA0000000000000001 /* main.c */,
+				5E778EDA0000000000000002 /* cc.cpp */,
+				5E778EDA0000000000000004 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5E778EDA0000000000000004 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				5E778EDA000000000000000B /* libDefault.a */,
+				5E778EDA0000000000000012 /* libGnu99.a */,
+				5E778EDA0000000000000019 /* libC11.a */,
+				5E778EDA0000000000000020 /* libGnu11.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		5E778EDA0000000000000008 /* Default */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E778EDA0000000000000009 /* Build configuration list for PBXNativeTarget "Default" */;
+			buildPhases = (
+				5E778EDA000000000000000C /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Default;
+			productName = Default;
+			productReference = 5E778EDA000000000000000B /* libDefault.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		5E778EDA000000000000000F /* Gnu99 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E778EDA0000000000000010 /* Build configuration list for PBXNativeTarget "Gnu99" */;
+			buildPhases = (
+				5E778EDA0000000000000013 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Gnu99;
+			productName = Gnu99;
+			productReference = 5E778EDA0000000000000012 /* libGnu99.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		5E778EDA0000000000000016 /* C11 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E778EDA0000000000000017 /* Build configuration list for PBXNativeTarget "C11" */;
+			buildPhases = (
+				5E778EDA000000000000001A /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = C11;
+			productName = C11;
+			productReference = 5E778EDA0000000000000019 /* libC11.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		5E778EDA000000000000001D /* Gnu11 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E778EDA000000000000001E /* Build configuration list for PBXNativeTarget "Gnu11" */;
+			buildPhases = (
+				5E778EDA0000000000000021 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Gnu11;
+			productName = Gnu11;
+			productReference = 5E778EDA0000000000000020 /* libGnu11.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		5E778EDA0000000000000005 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = 5E778EDA0000000000000006 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 5E778EDA0000000000000003;
+			productRefGroup = 5E778EDA0000000000000004 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				5E778EDA0000000000000008 /* Default */,
+				5E778EDA000000000000000F /* Gnu99 */,
+				5E778EDA0000000000000016 /* C11 */,
+				5E778EDA000000000000001D /* Gnu11 */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5E778EDA000000000000000C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5E778EDA000000000000000D /* main.c in Sources */,
+				5E778EDA000000000000000E /* cc.cpp in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5E778EDA0000000000000013 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5E778EDA0000000000000014 /* main.c in Sources */,
+				5E778EDA0000000000000015 /* cc.cpp in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5E778EDA000000000000001A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5E778EDA000000000000001B /* main.c in Sources */,
+				5E778EDA000000000000001C /* cc.cpp in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5E778EDA0000000000000021 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5E778EDA0000000000000022 /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		5E778EDA0000000000000007 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		5E778EDA000000000000000A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		5E778EDA0000000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++11";
+				GCC_C_LANGUAGE_STANDARD = gnu99;
+			};
+			name = Release;
+		};
+		5E778EDA0000000000000018 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "c++14";
+				GCC_C_LANGUAGE_STANDARD = c11;
+			};
+			name = Release;
+		};
+		5E778EDA000000000000001F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		5E778EDA0000000000000006 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E778EDA0000000000000007 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5E778EDA0000000000000009 /* Build configuration list for PBXNativeTarget "Default" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E778EDA000000000000000A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5E778EDA0000000000000010 /* Build configuration list for PBXNativeTarget "Gnu99" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E778EDA0000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5E778EDA0000000000000017 /* Build configuration list for PBXNativeTarget "C11" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E778EDA0000000000000018 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5E778EDA000000000000001E /* Build configuration list for PBXNativeTarget "Gnu11" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E778EDA000000000000001F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 5E778EDA0000000000000005 /* Project object */;
+}

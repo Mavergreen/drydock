@@ -1,0 +1,1 @@
+#define FIXTURE_GROUPA_LOOSE 1

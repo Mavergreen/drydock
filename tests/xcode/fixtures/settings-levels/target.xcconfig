@@ -1,0 +1,3 @@
+// the target configuration's file
+LEVEL_TARGET_XCCONFIG = target-xcconfig
+LEVEL_SHADOWED = target-xcconfig

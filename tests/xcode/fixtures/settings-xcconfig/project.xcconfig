@@ -1,0 +1,9 @@
+// the project's file
+#include "common.xcconfig"
+#include? "missing.xcconfig"
+XC_PROJECT = p // a trailing comment
+XC_SEMI = s;
+XC_COND = any
+XC_COND[arch=x86_64] = x86_64
+XC_OVERRIDDEN = project
+OTHER_CFLAGS = $(inherited) -DFROM_PROJECT_XCCONFIG

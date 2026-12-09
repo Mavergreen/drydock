@@ -1,0 +1,3 @@
+// the project configuration's file: the lowest level a project sets
+LEVEL_PROJECT_XCCONFIG = project-xcconfig
+LEVEL_SHADOWED = project-xcconfig

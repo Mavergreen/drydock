@@ -32,6 +32,7 @@ flunk() { echo "FAIL $1"; fails=$((fails + 1)); }
 n=0 golden=0 refused=0
 for d in "$FX"/*/; do
   name=$(basename "$d")
+  case $name in settings-*) continue ;; esac
   p=$d/project.xcodeproj/project.pbxproj
   n=$((n + 1))
   rc=0; run plist-dump "$p" >"$T/out" 2>"$T/err" || rc=$?

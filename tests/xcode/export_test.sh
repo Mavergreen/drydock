@@ -114,6 +114,7 @@ run() {
 n=0 same=0 refused=0 named=0 shapes=0
 for d in "$FX"/*/; do
   name=$(basename "$d")
+  case $name in settings-*) continue ;; esac
   n=$((n + 1))
   run "$name"
   w=$T/w/$name

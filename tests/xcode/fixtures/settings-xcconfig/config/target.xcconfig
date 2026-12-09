@@ -1,0 +1,3 @@
+#include "../shared.xcconfig"
+XC_TARGET = t
+OTHER_CFLAGS = $(inherited) -DFROM_TARGET_XCCONFIG

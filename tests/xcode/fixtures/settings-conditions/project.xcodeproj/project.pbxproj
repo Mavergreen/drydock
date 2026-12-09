@@ -1,0 +1,184 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		5E77CF10000000000000000F /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E77CF100000000000000001 /* main.c */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		5E77CF100000000000000001 /* main.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = main.c;
+			sourceTree = "<group>";
+		};
+		5E77CF100000000000000002 /* conditions.xcconfig */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.xcconfig;
+			path = conditions.xcconfig;
+			sourceTree = "<group>";
+		};
+		5E77CF10000000000000000D /* libLib.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libLib.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		5E77CF100000000000000003 = {
+			isa = PBXGroup;
+			children = (
+				5E77CF100000000000000001 /* main.c */,
+				5E77CF100000000000000002 /* conditions.xcconfig */,
+				5E77CF100000000000000004 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5E77CF100000000000000004 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				5E77CF10000000000000000D /* libLib.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		5E77CF100000000000000009 /* Lib */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E77CF10000000000000000A /* Build configuration list for PBXNativeTarget "Lib" */;
+			buildPhases = (
+				5E77CF10000000000000000E /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Lib;
+			productName = Lib;
+			productReference = 5E77CF10000000000000000D /* libLib.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		5E77CF100000000000000005 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = 5E77CF100000000000000006 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 5E77CF100000000000000003;
+			productRefGroup = 5E77CF100000000000000004 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				5E77CF100000000000000009 /* Lib */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5E77CF10000000000000000E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5E77CF10000000000000000F /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		5E77CF100000000000000007 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		5E77CF100000000000000008 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		5E77CF10000000000000000B /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5E77CF100000000000000002 /* conditions.xcconfig */;
+			buildSettings = {
+				COND_ARCH = none;
+				"COND_ARCH[arch=arm64]" = arm64;
+				"COND_ARCH[arch=x86_64]" = x86_64;
+				COND_SDK = none;
+				"COND_SDK[sdk=iphoneos*]" = iphoneos;
+				"COND_SDK[sdk=macosx*]" = macosx;
+				"GCC_PREPROCESSOR_DEFINITIONS[sdk=macosx*]" = "SDK_MACOSX=1";
+				OTHER_CFLAGS = "-DBASE";
+				"OTHER_CFLAGS[arch=arm64]" = "-DBASE -DARM";
+				"OTHER_CFLAGS[arch=x86_64]" = "-DBASE -DX86";
+			};
+			name = Release;
+		};
+		5E77CF10000000000000000C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5E77CF100000000000000002 /* conditions.xcconfig */;
+			buildSettings = {
+				COND_ARCH = none;
+				"COND_ARCH[arch=arm64]" = arm64;
+				"COND_ARCH[arch=x86_64]" = x86_64;
+				COND_SDK = none;
+				"COND_SDK[sdk=iphoneos*]" = iphoneos;
+				"COND_SDK[sdk=macosx*]" = macosx;
+				"GCC_PREPROCESSOR_DEFINITIONS[sdk=macosx*]" = "SDK_MACOSX=1";
+				OTHER_CFLAGS = "-DBASE";
+				"OTHER_CFLAGS[arch=arm64]" = "-DBASE -DARM";
+				"OTHER_CFLAGS[arch=x86_64]" = "-DBASE -DX86";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		5E77CF100000000000000006 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E77CF100000000000000007 /* Release */,
+				5E77CF100000000000000008 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5E77CF10000000000000000A /* Build configuration list for PBXNativeTarget "Lib" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E77CF10000000000000000B /* Release */,
+				5E77CF10000000000000000C /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 5E77CF100000000000000005 /* Project object */;
+}

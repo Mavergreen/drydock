@@ -1,0 +1,1 @@
+#define FIXTURE_PREFIXED 1

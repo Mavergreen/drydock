@@ -1,0 +1,1 @@
+#define FIXTURE_GROUPB_OTHER 1

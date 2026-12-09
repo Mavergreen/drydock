@@ -8,6 +8,15 @@
 #   when it wrote none, as on each of its refusals); and either golden.plist.txt (Foundation's reading, as
 #   scripts/plist-canon.py writes it) or, where plutil cannot parse the project, exit.plist with plutil's status.
 #   TOOLS names the two tools' sources the goldens came from. No golden holds a host path.
+#   The settings fixtures (every settings-* fixture, which has none of the files above but its project, targets.txt
+#   and real sources, and the three real projects in CAPTURED) hold what scripts/xcode-goldens.sh --settings
+#   recorded of them with Xcode, on a macOS runner (xcode-settings-goldens.yml): capture.txt (`kind build|show|refuse`,
+#   `configurations C...`, for kind build a `languages T LANG...` line per target); exit.settings (0, or for kind
+#   refuse Xcode's -showBuildSettings status); for kinds build and show, golden.settings.T.C.txt for each target and
+#   configuration (`NAME = value` lines, sorted bytewise, the runner's paths as @PROJECT@, @BUILD@, @SDK@ and
+#   @DEVELOPER@); for kind build, golden.flags.T.LANG.txt for each language capture.txt names, and at least one
+#   golden.hmap.T.NAME.txt (`key<TAB>prefix<TAB>suffix` lines, sorted); and no other settings golden. CATALOG.txt
+#   holds the setting names that Xcode knows, sorted bytewise, once each; TOOLS also names that Xcode.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 FX=$HERE/xcode/fixtures
@@ -19,6 +28,8 @@ pass() { echo "PASS $1"; }
 flunk() { echo "FAIL $1"; fails=$((fails + 1)); }
 . "$HERE/xcode/lib/skeleton.sh"
 NO_TARGETS='mulle-no-target-named'
+CAPTURED='colorpicker-3.2.9 iterm2-3.0.15 iterm2-3.2.9'
+LANGS='c objective-c c++ objective-c++'
 
 is_status() {  # FILE: one integer and a newline
   [ -f "$1" ] && [ "$(wc -l <"$1" | tr -d ' ')" = 1 ] && grep -qxE '[0-9]+' "$1"
@@ -26,12 +37,14 @@ is_status() {  # FILE: one integer and a newline
 problems() {  # ROOT: what each fixture under ROOT lacks, one line each, naming the fixture and the file
   [ -f "$1/TOOLS" ] || echo "TOOLS: missing"
   if [ -f "$1/TOOLS" ]; then
-    [ "$(wc -l <"$1/TOOLS" | tr -d ' ')" = 2 ] &&
+    [ "$(wc -l <"$1/TOOLS" | tr -d ' ')" = 3 ] &&
       grep -qxE 'mulle-xcode-to-cmake DIGEST=[0-9a-f]{40}' "$1/TOOLS" &&
-      grep -qxE 'xcode-project-inputs\.m SHA256=[0-9a-f]{64}' "$1/TOOLS" || echo "TOOLS: not the two tool lines"
+      grep -qxE 'xcode-project-inputs\.m SHA256=[0-9a-f]{64}' "$1/TOOLS" &&
+      grep -qxE 'Xcode VERSION=[0-9][0-9.]* BUILD=[0-9A-Za-z]+' "$1/TOOLS" || echo "TOOLS: not the two tool lines and the Xcode line"
   fi
   for d in "$1"/*/; do
     n=$(basename "$d")
+    case $n in settings-*) continue ;; esac
     for f in project.xcodeproj/project.pbxproj skeleton.txt targets.txt golden.export.txt exit.export exit.inputs; do
       [ -f "$d/$f" ] || echo "$n: missing $f"
     done
@@ -59,30 +72,101 @@ problems() {  # ROOT: what each fixture under ROOT lacks, one line each, naming 
   done
 }
 
-problems "$FX" >"$T/said"
+settings_problems() {  # ROOT: what each settings fixture under ROOT lacks or holds amiss, and CATALOG.txt's faults
+  if [ ! -f "$1/CATALOG.txt" ]; then echo "CATALOG.txt: missing"
+  else
+    [ -s "$1/CATALOG.txt" ] || echo "CATALOG.txt: empty"
+    LC_ALL=C sort -cu "$1/CATALOG.txt" 2>/dev/null || echo "CATALOG.txt: not sorted bytewise, or a name twice"
+    ! grep -qvE '^[A-Za-z_][A-Za-z0-9_]*$' "$1/CATALOG.txt" || echo "CATALOG.txt: a line is not a setting name"
+  fi
+  for d in "$1"/*/; do
+    d=${d%/} n=$(basename "$d")
+    case $n in settings-*) ;; *) case " $CAPTURED " in *" $n "*) ;; *) continue ;; esac ;; esac
+    c=$d/capture.txt
+    [ -f "$d/project.xcodeproj/project.pbxproj" ] || echo "$n: missing project.xcodeproj/project.pbxproj"
+    [ -s "$d/targets.txt" ] || { echo "$n: missing targets.txt, or it is empty"; continue; }
+    [ -f "$c" ] || { echo "$n: missing capture.txt"; continue; }
+    kind=$(sed -n 's/^kind //p' "$c") configs=$(sed -n 's/^configurations //p' "$c")
+    case $kind in build | show | refuse) ;; *) echo "$n: capture.txt's kind is not build, show or refuse"; continue ;; esac
+    [ -n "$configs" ] || { echo "$n: capture.txt names no configurations"; continue; }
+    if ! is_status "$d/exit.settings"; then echo "$n: missing exit.settings, or it is not one exit status"
+    elif [ "$kind" != refuse ] && [ "$(cat "$d/exit.settings")" != 0 ]; then echo "$n: exit.settings is not 0 for kind $kind"
+    fi
+    : >"$T/want"
+    if [ "$kind" = refuse ]; then
+      [ "$(wc -l <"$d/targets.txt" | tr -d ' ')" = 1 ] && [ "$configs" = "${configs%% *}" ] ||
+        echo "$n: a refusal fixture has more than one target or configuration"
+    else
+      while IFS= read -r t || [ -n "$t" ]; do
+        for cf in $configs; do
+          g=golden.settings.$t.$cf.txt
+          echo "$g" >>"$T/want"
+          if [ ! -s "$d/$g" ]; then echo "$n: missing $g"; continue; fi
+          LC_ALL=C sort -c "$d/$g" 2>/dev/null || echo "$n: $g is not sorted bytewise"
+          ! grep -qvE '^[A-Za-z_][A-Za-z0-9_]* = ' "$d/$g" || echo "$n: $g has a line that is not NAME = value"
+          [ -z "$(sed 's/ = .*//' "$d/$g" | uniq -d)" ] || echo "$n: $g names a setting twice"
+          for want in 'PROJECT_DIR = @PROJECT@' 'SYMROOT = @BUILD@' 'SDKROOT = @SDK@'; do
+            grep -qxF "$want" "$d/$g" || echo "$n: $g lacks '$want'"
+          done
+        done
+        [ "$kind" = build ] || continue
+        langs=$(sed -n "s/^languages $t //p" "$c")
+        [ -n "$langs" ] || echo "$n: capture.txt names no languages for $t"
+        for l in $langs; do
+          case " $LANGS " in *" $l "*) ;; *) echo "$n: capture.txt names language '$l' for $t"; continue ;; esac
+          echo "golden.flags.$t.$l.txt" >>"$T/want"
+          [ -s "$d/golden.flags.$t.$l.txt" ] || echo "$n: missing golden.flags.$t.$l.txt"
+        done
+        nh=0
+        for h in "$d"/golden.hmap."$t".*.txt; do
+          [ -f "$h" ] || continue
+          nh=$((nh + 1))
+          basename "$h" >>"$T/want"
+          LC_ALL=C sort -c "$h" 2>/dev/null || echo "$n: $(basename "$h") is not sorted bytewise"
+          awk -F '\t' 'NF != 3 { bad = 1 } END { exit bad }' "$h" || echo "$n: $(basename "$h") has a line that is not key, prefix, suffix"
+        done
+        [ "$nh" -gt 0 ] || echo "$n: missing golden.hmap.$t.*.txt"
+      done <"$d/targets.txt"
+    fi
+    for g in "$d"/golden.settings.* "$d"/golden.flags.* "$d"/golden.hmap.*; do
+      [ -e "$g" ] || continue
+      grep -qxF "$(basename "$g")" "$T/want" || echo "$n: holds $(basename "$g"), which its kind $kind, targets and capture.txt do not imply"
+    done
+  done
+}
+
+{ problems "$FX"; settings_problems "$FX"; } >"$T/said"
 count=$(ls -d "$FX"/*/ 2>/dev/null | wc -l | tr -d ' ')
 [ "$count" -gt 0 ] && pass "there are $count fixtures" || flunk "no fixtures under $FX"
-[ ! -s "$T/said" ] && pass "every fixture holds its files and goldens" || flunk "fixtures lack: $(cat "$T/said")"
+[ ! -s "$T/said" ] && pass "every fixture holds its files and goldens, and CATALOG.txt its names" || flunk "fixtures lack: $(cat "$T/said")"
 
 # Positive controls: the check names what a scratch copy lacks.
 cp -R "$FX" "$T/copy"
 rm "$T/copy/mulle-lone-target/golden.export.txt"
 printf '1\n2\n' >"$T/copy/mulle-two-targets/exit.inputs"
 echo /abs/path >>"$T/copy/mulle-nested-groups/skeleton.txt"
-problems "$T/copy" >"$T/said"
+rm -f "$T/copy/settings-levels/golden.settings.Lib.Release.txt" "$T/copy/settings-headermap/capture.txt"
+echo 'AAA = out of order' >>"$T/copy/settings-empty/golden.settings.Lib.Release.txt"
+: >"$T/copy/settings-reference-cycle/golden.settings.Lib.Release.txt"
+printf 'ZZZ\nAAA\n' >>"$T/copy/CATALOG.txt"
+{ problems "$T/copy"; settings_problems "$T/copy"; } >"$T/said"
 for want in 'mulle-lone-target: missing golden.export.txt' 'mulle-two-targets: exit.inputs is not one exit status' \
-  'mulle-nested-groups: skeleton.txt line'; do
+  'mulle-nested-groups: skeleton.txt line' 'settings-levels: missing golden.settings.Lib.Release.txt' \
+  'settings-headermap: missing capture.txt' 'settings-empty: golden.settings.Lib.Release.txt is not sorted' \
+  'settings-reference-cycle: holds golden.settings.Lib.Release.txt, which its kind refuse' 'CATALOG.txt: not sorted'; do
   grep -qF "$want" "$T/said" && pass "the check names '$want'" || flunk "the check misses '$want'; it said: $(cat "$T/said")"
 done
-[ "$(wc -l <"$T/said" | tr -d ' ')" = 3 ] && pass "and names nothing else" || flunk "it said more: $(cat "$T/said")"
+[ "$(wc -l <"$T/said" | tr -d ' ')" = 8 ] && pass "and names nothing else" || flunk "it said more: $(cat "$T/said")"
 
 # Every skeleton lays out, and lay_skeleton refuses a path that leaves its destination.
-laid=0
+laid=0 skeletons=0
 for d in "$FX"/*/; do
   n=$(basename "$d")
+  case $n in settings-*) continue ;; esac
+  skeletons=$((skeletons + 1))
   if lay_skeleton "$d" "$T/laid/$n" 2>"$T/lay.err"; then laid=$((laid + 1)); else flunk "$n: lay_skeleton failed: $(cat "$T/lay.err")"; fi
 done
-[ "$laid" = "$count" ] && pass "all $laid skeletons lay out" || flunk "$laid of $count skeletons laid out"
+[ "$laid" = "$skeletons" ] && [ "$laid" -gt 0 ] && pass "all $laid skeletons lay out" || flunk "$laid of $skeletons skeletons laid out"
 [ -f "$T/laid/mulle-lone-target/project.xcodeproj/project.pbxproj" ] && [ -d "$T/laid/mulle-lone-target/src" ] &&
   [ -f "$T/laid/mulle-lone-target/src/util.c" ] && pass "a laid skeleton holds the project, its directories and files" ||
   flunk "mulle-lone-target's skeleton is not where it should be"

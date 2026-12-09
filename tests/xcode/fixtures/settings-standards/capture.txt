@@ -1,0 +1,6 @@
+kind build
+configurations Release
+languages Default c c++
+languages Gnu99 c c++
+languages C11 c c++
+languages Gnu11 c

@@ -1,0 +1,5 @@
+kind build
+configurations Release
+languages Arc c objective-c objective-c++
+languages NoArc objective-c
+languages ArcWeakUnset objective-c

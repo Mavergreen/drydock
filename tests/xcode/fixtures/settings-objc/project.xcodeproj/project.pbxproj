@@ -1,0 +1,280 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		5E7795AB000000000000000F /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E7795AB0000000000000001 /* main.c */;
+		};
+		5E7795AB0000000000000010 /* m.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E7795AB0000000000000002 /* m.m */;
+		};
+		5E7795AB0000000000000011 /* mm.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E7795AB0000000000000003 /* mm.mm */;
+		};
+		5E7795AB0000000000000017 /* m.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E7795AB0000000000000002 /* m.m */;
+		};
+		5E7795AB000000000000001D /* m.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E7795AB0000000000000002 /* m.m */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		5E7795AB0000000000000001 /* main.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = main.c;
+			sourceTree = "<group>";
+		};
+		5E7795AB0000000000000002 /* m.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = m.m;
+			sourceTree = "<group>";
+		};
+		5E7795AB0000000000000003 /* mm.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = mm.mm;
+			sourceTree = "<group>";
+		};
+		5E7795AB0000000000000004 /* prefix.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = prefix.h;
+			sourceTree = "<group>";
+		};
+		5E7795AB000000000000000D /* libArc.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libArc.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		5E7795AB0000000000000015 /* libNoArc.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libNoArc.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		5E7795AB000000000000001B /* libArcWeakUnset.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libArcWeakUnset.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		5E7795AB0000000000000005 = {
+			isa = PBXGroup;
+			children = (
+				5E7795AB0000000000000001 /* main.c */,
+				5E7795AB0000000000000002 /* m.m */,
+				5E7795AB0000000000000003 /* mm.mm */,
+				5E7795AB0000000000000004 /* prefix.h */,
+				5E7795AB0000000000000006 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5E7795AB0000000000000006 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				5E7795AB000000000000000D /* libArc.a */,
+				5E7795AB0000000000000015 /* libNoArc.a */,
+				5E7795AB000000000000001B /* libArcWeakUnset.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		5E7795AB000000000000000A /* Arc */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E7795AB000000000000000B /* Build configuration list for PBXNativeTarget "Arc" */;
+			buildPhases = (
+				5E7795AB000000000000000E /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Arc;
+			productName = Arc;
+			productReference = 5E7795AB000000000000000D /* libArc.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		5E7795AB0000000000000012 /* NoArc */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E7795AB0000000000000013 /* Build configuration list for PBXNativeTarget "NoArc" */;
+			buildPhases = (
+				5E7795AB0000000000000016 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NoArc;
+			productName = NoArc;
+			productReference = 5E7795AB0000000000000015 /* libNoArc.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		5E7795AB0000000000000018 /* ArcWeakUnset */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E7795AB0000000000000019 /* Build configuration list for PBXNativeTarget "ArcWeakUnset" */;
+			buildPhases = (
+				5E7795AB000000000000001C /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ArcWeakUnset;
+			productName = ArcWeakUnset;
+			productReference = 5E7795AB000000000000001B /* libArcWeakUnset.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		5E7795AB0000000000000007 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = 5E7795AB0000000000000008 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 5E7795AB0000000000000005;
+			productRefGroup = 5E7795AB0000000000000006 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				5E7795AB000000000000000A /* Arc */,
+				5E7795AB0000000000000012 /* NoArc */,
+				5E7795AB0000000000000018 /* ArcWeakUnset */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5E7795AB000000000000000E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5E7795AB000000000000000F /* main.c in Sources */,
+				5E7795AB0000000000000010 /* m.m in Sources */,
+				5E7795AB0000000000000011 /* mm.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5E7795AB0000000000000016 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5E7795AB0000000000000017 /* m.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5E7795AB000000000000001C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5E7795AB000000000000001D /* m.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		5E7795AB0000000000000009 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		5E7795AB000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				GCC_PRECOMPILE_PREFIX_HEADER = YES;
+				GCC_PREFIX_HEADER = prefix.h;
+			};
+			name = Release;
+		};
+		5E7795AB0000000000000014 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_ARC = NO;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				GCC_PRECOMPILE_PREFIX_HEADER = NO;
+				GCC_PREFIX_HEADER = prefix.h;
+			};
+			name = Release;
+		};
+		5E7795AB000000000000001A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_ARC = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		5E7795AB0000000000000008 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E7795AB0000000000000009 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5E7795AB000000000000000B /* Build configuration list for PBXNativeTarget "Arc" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E7795AB000000000000000C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5E7795AB0000000000000013 /* Build configuration list for PBXNativeTarget "NoArc" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E7795AB0000000000000014 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5E7795AB0000000000000019 /* Build configuration list for PBXNativeTarget "ArcWeakUnset" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E7795AB000000000000001A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 5E7795AB0000000000000007 /* Project object */;
+}

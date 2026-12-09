@@ -1,0 +1,2 @@
+kind show
+configurations Deployment

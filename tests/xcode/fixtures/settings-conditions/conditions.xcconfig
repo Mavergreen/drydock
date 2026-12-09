@@ -1,0 +1,2 @@
+COND_CONFIG = other
+COND_CONFIG[config=Debug] = debug

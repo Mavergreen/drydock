@@ -1,0 +1,85 @@
+name: xcode-settings-goldens
+
+on:
+  workflow_dispatch:
+    inputs:
+      retool:
+        description: "Regenerate every settings golden with another Xcode than TOOLS names (--retool)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xcode-settings-goldens
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Select the newest non-beta Xcode in /Applications
+        run: |
+          set -eu
+          for app in /Applications/Xcode*.app; do
+            case "$app" in *[Bb]eta*|*_RC*|*Release_Candidate*) echo "skipped, a prerelease by name: $app" >&2; continue ;; esac
+            v="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null)" || continue
+            b="$(/usr/libexec/PlistBuddy -c 'Print :ProductBuildVersion' "$app/Contents/version.plist" 2>/dev/null)" || continue
+            case "$b" in *[a-z]) echo "skipped, a prerelease build $b: $app" >&2; continue ;; esac
+            key="$(printf '%s\n' "$v" | awk -F. '{ printf "%05d%05d%05d", $1, $2, $3 }')"
+            printf '%s\t%s\t%s\t%s\n' "$key" "$v" "$b" "$app"
+          done | LC_ALL=C sort > "$RUNNER_TEMP/xcodes.tsv"
+          cat "$RUNNER_TEMP/xcodes.tsv"
+          best="$(tail -1 "$RUNNER_TEMP/xcodes.tsv")"
+          [ -n "$best" ] || { echo "::error::no released Xcode under /Applications"; exit 1; }
+          app="$(printf '%s\n' "$best" | cut -f4)"
+          echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+          echo "XCODE_VERSION=$(printf '%s\n' "$best" | cut -f2) ($(printf '%s\n' "$best" | cut -f3))" >> "$GITHUB_ENV"
+          echo "selected: $app"
+
+      - name: Show the Xcode that records the goldens
+        run: |
+          set -eu
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR"
+          echo "XCODE_VERSION=$XCODE_VERSION"
+          echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          command -v python3 perl plutil
+          python3 --version
+
+      - name: Record Xcode's settings, compile lines and header maps for every fixture holding a capture.txt
+        env:
+          RETOOL: ${{ inputs.retool }}
+        run: |
+          set -eu
+          set --
+          for d in tests/xcode/fixtures/*/; do
+            [ -f "$d/capture.txt" ] && set -- "$@" "${d%/}"
+          done
+          [ $# -gt 0 ] || { echo "::error::no fixture holds a capture.txt"; exit 1; }
+          if [ "$RETOOL" = true ]; then set -- --retool "$@"; fi
+          XCODE_GOLDENS_ROOT="$RUNNER_TEMP/xcode-goldens" XCODE_GOLDENS_LOGS="$RUNNER_TEMP/xcode-settings-logs" \
+            sh scripts/xcode-goldens.sh --settings "$@"
+          cat tests/xcode/fixtures/TOOLS
+          git status --short -- tests/xcode/fixtures
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: xcode-settings-logs
+          path: ${{ runner.temp }}/xcode-settings-logs/
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: xcode-settings-goldens
+          path: tests/xcode/fixtures/
+          if-no-files-found: error

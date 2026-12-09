@@ -1,0 +1,150 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		5E77AFD4000000000000000C /* main.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5E77AFD40000000000000001 /* main.c */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		5E77AFD40000000000000001 /* main.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = main.c;
+			sourceTree = "<group>";
+		};
+		5E77AFD4000000000000000A /* libLib.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libLib.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		5E77AFD40000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				5E77AFD40000000000000001 /* main.c */,
+				5E77AFD40000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5E77AFD40000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				5E77AFD4000000000000000A /* libLib.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		5E77AFD40000000000000007 /* Lib */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E77AFD40000000000000008 /* Build configuration list for PBXNativeTarget "Lib" */;
+			buildPhases = (
+				5E77AFD4000000000000000B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Lib;
+			productName = Lib;
+			productReference = 5E77AFD4000000000000000A /* libLib.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		5E77AFD40000000000000004 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = 5E77AFD40000000000000005 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 5E77AFD40000000000000002;
+			productRefGroup = 5E77AFD40000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				5E77AFD40000000000000007 /* Lib */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5E77AFD4000000000000000B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5E77AFD4000000000000000C /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		5E77AFD40000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		5E77AFD40000000000000009 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				OP_C99EXT = "$(PRODUCT_NAME:c99extidentifier)";
+				OP_IDENTIFIER = "$(PRODUCT_NAME:identifier)";
+				OP_LOWER = "$(PRODUCT_NAME:lower)";
+				OP_PATH = /a/./b/../c//d/;
+				OP_PATH_STANDARDIZED = "$(OP_PATH:standardizepath)";
+				OP_RFC1034 = "$(PRODUCT_NAME:rfc1034identifier)";
+				OP_STANDARDIZEPATH = "$(PRODUCT_NAME:standardizepath)";
+				OP_UPPER = "$(PRODUCT_NAME:upper)";
+				OTHER_CFLAGS = "-DOP=$(PRODUCT_NAME:c99extidentifier)";
+				PRODUCT_NAME = "Hello, World! 2.0 (beta)-x_y";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		5E77AFD40000000000000005 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E77AFD40000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5E77AFD40000000000000008 /* Build configuration list for PBXNativeTarget "Lib" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E77AFD40000000000000009 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 5E77AFD40000000000000004 /* Project object */;
+}

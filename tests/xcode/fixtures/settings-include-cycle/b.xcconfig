@@ -1,0 +1,2 @@
+#include "a.xcconfig"
+CYCLE_B = b

@@ -1,0 +1,3 @@
+#include "nested/deeper.xcconfig"
+XC_COMMON = common
+XC_OVERRIDDEN = common

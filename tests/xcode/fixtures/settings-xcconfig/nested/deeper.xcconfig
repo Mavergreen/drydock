@@ -1,0 +1,3 @@
+// two includes down
+XC_DEEPER = deeper
+XC_OVERRIDDEN = deeper
