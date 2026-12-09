@@ -26,16 +26,19 @@
 #        `languages T LANG...` line per target of targets.txt naming the languages its x86_64 compiles are in.
 #        The Xcode is DEVELOPER_DIR's, else xcode-select's. Each fixture is copied (or, holding a skeleton.txt,
 #        laid out) to XCODE_GOLDENS_ROOT/settings/project/NAME, and every xcodebuild runs under `env -i` with
-#        only HOME, PATH=/usr/bin:/bin:/usr/sbin:/sbin, TMPDIR and DEVELOPER_DIR, so no runner variable becomes
-#        a setting. Its command-line overrides, the highest settings level and so part of every golden, are
-#        exactly these, @BUILD@ being XCODE_GOLDENS_ROOT/settings/build/NAME:
-#          SYMROOT=@BUILD@ OBJROOT=@BUILD@ CODE_SIGNING_ALLOWED=NO
+#        only DEVELOPER_DIR, PATH=/usr/bin:/bin:/usr/sbin:/sbin, and HOME and TMPDIR set to @BUILD@/home and
+#        @BUILD@/tmp, so no runner variable or home directory becomes a setting. Its command-line overrides, the
+#        highest settings level and so part of every golden, are exactly these, @BUILD@ being
+#        XCODE_GOLDENS_ROOT/settings/build/NAME:
+#          SYMROOT=@BUILD@ OBJROOT=@BUILD@
 #        For each target T and configuration C, `xcodebuild -project P -target T -configuration C
 #        -showBuildSettings OVERRIDES`: its body (the lines under "Build settings for action build and target
 #        T:") becomes golden.settings.T.C.txt, `NAME = value` lines (the value possibly empty), sorted bytewise.
 #        Kind build then runs `xcodebuild -project P -target T -configuration C build -verbose OVERRIDES` for
-#        the first configuration. Xcode's default ARCHS stand, so every arch compiles; for each language the
-#        x86_64 CompileC command of T's one source in it becomes golden.flags.T.LANG.txt, one argument per line,
+#        the first configuration. Xcode's default ARCHS stand, so every arch compiles; only if no x86_64 compile
+#        appears is the build run again with ARCHS=x86_64 added to the build's overrides alone (never to
+#        -showBuildSettings), which fallback.log in the logs and ` BUILD_ARCHS=x86_64` on TOOLS' Xcode line
+#        record. For each language the x86_64 CompileC command of T's one source in it becomes golden.flags.T.LANG.txt, one argument per line,
 #        `@file` response files inlined, and these plumbing arguments removed (an output, dependency,
 #        diagnostics-format, index-store or serialization argument; VALUE: the argument after it goes too;
 #        a trailing *: any argument with that prefix):
@@ -55,17 +58,27 @@
 #   drop: -index-store-path VALUE
 #   drop: -index-unit-output-path VALUE
 #   drop: --serialize-diagnostics VALUE
-#        Every .hmap in T's TARGET_TEMP_DIR becomes golden.hmap.T.NAME.txt (NAME: the file's name less .hmap), as
-#        --hmap-dump prints it. Kind refuse records only exit.settings, the -showBuildSettings status for its one
+#   drop: -ivfsstatcache VALUE
+#   drop: -fmodules-cache-path=*
+#   drop: -fbuild-session-file=*
+#        Every .hmap in T's TARGET_TEMP_DIR, which Xcode names PRODUCT_NAME-ROLE.hmap, becomes
+#        golden.hmap.T.ROLE.txt, as --hmap-dump prints it. Kind refuse records only exit.settings, the -showBuildSettings status for its one
 #        target and configuration; what Xcode printed is in the logs. Kinds build and show record exit.settings
 #        0, and any xcodebuild failure there fails the run. A fixture's settings goldens are replaced only when
 #        all of them were captured. In every golden the paths become tokens, longest first, each also in its
 #        symlink-resolved form: @PROJECT@ (the copy), @BUILD@, @SDK@ (each SDKROOT Xcode printed, and xcrun's
-#        macosx SDK path), @DEVELOPER@ (DEVELOPER_DIR). Nothing else is rewritten: HOME, USER and the like stay.
-#        CATALOG.txt beside the fixtures is then rewritten from every settings golden there: each name
-#        settings-empty's goldens print; each option name in the Xcode's .xcspec files under a specification
-#        whose Identifier begins com.apple.compilers.llvm.clang; and each name any golden prints that some
-#        .xcspec option names (so the fixtures' own variables stay out). Sorted bytewise, one name per line.
+#        macosx SDK path), @DEVELOPER@ (DEVELOPER_DIR), @USERCACHE@ and @USERTEMP@ (getconf's
+#        DARWIN_USER_CACHE_DIR and DARWIN_USER_TEMP_DIR). Nothing else is rewritten (USER, UID and the like
+#        stay). Before it reports success the run fails if any settings golden there still holds a host
+#        path (HOST_PATH below) that its own project.pbxproj or .xcconfig files do not hold verbatim, as
+#        iTerm2's hard-coded /Users/gnachman/iTerm2 is held. /tmp is not one: it is Xcode's constant DSTROOT.
+#        CATALOG.txt beside the fixtures is then rewritten: every name any settings golden there prints, and
+#        every option name of a .xcspec specification whose Identifier begins com.apple.compilers.llvm.clang,
+#        less the names the fixtures assign themselves (their project.pbxproj build settings and .xcconfig
+#        files) that neither settings-empty's goldens print nor any .xcspec option names. Sorted bytewise, one
+#        name per line. The .xcspec files are read before any capture, so a problem there fails in seconds:
+#        one naming the clang compiler that plutil cannot read, or whose clang option name is not a setting
+#        name, fails the run; any other is skipped, and said so in catalog.log.
 #        TOOLS' `Xcode VERSION=V BUILD=B` line names the Xcode the settings goldens came from; a capture with
 #        another is refused unless --retool, which then requires every fixture holding a capture.txt to be
 #        named. Each xcodebuild's output is kept in XCODE_GOLDENS_LOGS (default XCODE_GOLDENS_ROOT/settings/logs).
@@ -180,7 +193,7 @@ if [ "$MODE" = settings ]; then
   [ -n "$xv" ] && [ -n "$xb" ] || { cat "$ROOT/xcode-version" >&2; die "cannot read the Xcode version and build"; }
   XCODE_NOW="Xcode VERSION=$xv BUILD=$xb"
   echo "xcode-goldens: $XCODE_NOW in $DEV"
-  if [ -f "$FXROOT/TOOLS" ] && grep -q '^Xcode ' "$FXROOT/TOOLS" && ! grep -qxF "$XCODE_NOW" "$FXROOT/TOOLS"; then
+  if [ -f "$FXROOT/TOOLS" ] && grep -q '^Xcode ' "$FXROOT/TOOLS" && ! grep -qxE "$XCODE_NOW( BUILD_ARCHS=x86_64)?" "$FXROOT/TOOLS"; then
     [ "$RETOOL" = 1 ] || die "$FXROOT/TOOLS names another Xcode than $XCODE_NOW; regenerate every settings golden with --retool"
   fi
   has_capture() { [ -f "$1/capture.txt" ]; }
@@ -190,15 +203,75 @@ if [ "$MODE" = settings ]; then
   mkdir -p "$LOGS" "$ROOT/settings/project" "$ROOT/settings/build" "$ROOT/settings/out"
   sed -n 's/^#   drop: //p' "$0" >"$ROOT/settings/drop.txt"
   [ -s "$ROOT/settings/drop.txt" ] || die "no drop: lines in $0's header"
-  OVERRIDES='SYMROOT OBJROOT CODE_SIGNING_ALLOWED=NO'
+  OVERRIDES='SYMROOT OBJROOT'
+  HOST_PATH='/(Users|private|var/folders|Volumes)/[^/ ]*|/Applications/Xcode[^/ ]*'
+  UCACHE=$(getconf DARWIN_USER_CACHE_DIR) && UTEMP=$(getconf DARWIN_USER_TEMP_DIR) ||
+    die "getconf names no DARWIN_USER_CACHE_DIR or DARWIN_USER_TEMP_DIR"
+  FALLBACK=0 BUILT=0
+
+  # The .xcspec option names, first: every option name, and the clang compiler's.
+  find "$(dirname "$DEV")" -name '*.xcspec' -type f >"$ROOT/settings/xcspecs" 2>/dev/null || :
+  [ -s "$ROOT/settings/xcspecs" ] || die "no .xcspec files under $(dirname "$DEV")"
+  : >"$ROOT/settings/specs.jsonl"
+  : >"$LOGS/catalog.log"
+  while IFS= read -r f; do
+    if xenv plutil -convert json -o "$ROOT/settings/spec.json" "$f" >"$ROOT/settings/plutil.log" 2>&1; then
+      printf '%s\t' "$f" >>"$ROOT/settings/specs.jsonl"
+      tr -d '\n' <"$ROOT/settings/spec.json" >>"$ROOT/settings/specs.jsonl"
+      echo >>"$ROOT/settings/specs.jsonl"
+    elif grep -q 'com\.apple\.compilers\.llvm\.clang' "$f"; then
+      cat "$ROOT/settings/plutil.log" >&2; die "plutil cannot read $f, which names the clang compiler"
+    else
+      echo "skipped $f: plutil cannot read it" >>"$LOGS/catalog.log"
+    fi
+  done <"$ROOT/settings/xcspecs"
+  python3 -I - "$ROOT/settings/specs.jsonl" "$ROOT/settings/spec-every" "$ROOT/settings/spec-clang" \
+    >>"$LOGS/catalog.log" <<'PY' || die "the .xcspec files"
+import json, re, sys
+specs, every_out, clang_out = sys.argv[1:4]
+NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+every, clang = set(), set()
+def walk(node, path, inclang):
+    if isinstance(node, list):
+        for e in node: walk(e, path, inclang)
+    elif isinstance(node, dict):
+        ident = node.get("Identifier")
+        here = inclang or (isinstance(ident, str) and ident.startswith("com.apple.compilers.llvm.clang"))
+        for key in ("Options", "Properties"):
+            opts = node.get(key)
+            if not isinstance(opts, list): continue
+            for o in opts:
+                n = o.get("Name") if isinstance(o, dict) else None
+                if not isinstance(n, str): continue
+                if not NAME.match(n):
+                    if here:
+                        sys.stderr.write("xcode-goldens: %s: clang option name %r is not a setting name\n" % (path, n))
+                        sys.exit(1)
+                    print("skipped %s: option name %r is not a setting name" % (path, n))
+                    continue
+                every.add(n)
+                if here: clang.add(n)
+        for k, v in node.items():
+            if k not in ("Options", "Properties"): walk(v, path, here)
+for line in open(specs, encoding="utf-8"):
+    path, _, text = line.rstrip("\n").partition("\t")
+    walk(json.loads(text), path, False)
+if not clang:
+    sys.stderr.write("xcode-goldens: no .xcspec names an option of com.apple.compilers.llvm.clang*\n"); sys.exit(1)
+for out, names in ((every_out, every), (clang_out, clang)):
+    open(out, "w").write("".join(n + "\n" for n in sorted(names)))
+print("%d option names, %d of them the clang compiler's" % (len(every), len(clang)))
+PY
+  echo "xcode-goldens: $(tail -1 "$LOGS/catalog.log")"
 
   tokenise() {  # IN OUT: IN's paths as tokens, into OUT; PROJ, BLD, DEV and the lines of the file SDKS name them
-    python3 -I - "$1" "$2" "$PROJ" "$BLD" "$DEV" "$SDKS" <<'PY'
+    python3 -I - "$1" "$2" "$PROJ" "$BLD" "$DEV" "$SDKS" "$UCACHE" "$UTEMP" <<'PY'
 import os, sys
-src, dst, proj, bld, dev, sdks = sys.argv[1:7]
+src, dst, proj, bld, dev, sdks, ucache, utemp = sys.argv[1:9]
 sdk = [l for l in open(sdks, encoding="utf-8").read().split("\n") if l]
 pairs = []
-for token, paths in (("@PROJECT@", [proj]), ("@BUILD@", [bld]), ("@SDK@", sdk), ("@DEVELOPER@", [dev])):
+for token, paths in (("@PROJECT@", [proj]), ("@BUILD@", [bld]), ("@SDK@", sdk), ("@DEVELOPER@", [dev]),
+                     ("@USERCACHE@", [ucache]), ("@USERTEMP@", [utemp])):
     for p in paths:
         if not p.startswith("/"): sys.exit("xcode-goldens: %s for %s is not an absolute path" % (p, token))
         for q in {p.rstrip("/"), os.path.realpath(p)}:
@@ -273,7 +346,7 @@ for i, l in enumerate(lines):
     if len(cmds) != 1: fail("%d clang commands under %r, not one" % (len(cmds), l))
     found[lang] = (src, cmds[0])
 if not found:
-    fail("no x86_64 compile at all: does this Xcode's default ARCHS still hold x86_64? (see the build's settings)")
+    sys.stderr.write("xcode-goldens: %s: no x86_64 compile\n" % log); sys.exit(3)
 if sorted(found) != sorted(want):
     fail("x86_64 compiles in %s, but capture.txt names %s" % (" ".join(sorted(found)) or "no language", " ".join(sorted(want))))
 for lang, (src, argv) in found.items():
@@ -305,6 +378,32 @@ for lang, (src, argv) in found.items():
 PY
   }
 
+  xrun() {  # SECONDS CMD...: CMD under limit, in the capture's environment (XHOME, XTMP)
+    _s=$1; shift
+    limit "$_s" env -i HOME="$XHOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$XTMP" DEVELOPER_DIR="$DEV" "$@"
+  }
+  build_target() {  # TARGET CONFIG LOG OVERRIDE...: a verbose build into LOG; a failure fails the run
+    _t=$1 _c=$2 _log=$3; shift 3
+    _rc=0
+    (cd "$PROJ" && xrun 900 xcodebuild -project "$PROJ/project.xcodeproj" -target "$_t" -configuration "$_c" \
+      build -verbose "$@" </dev/null) >"$_log" 2>&1 || _rc=$?
+    [ "$_rc" = 0 ] || { tail -40 "$_log" >&2; die "$n: the build of $_t $_c exited $_rc (log: $_log)"; }
+  }
+  host_paths() {  # FIXTURE_DIR: each golden line holding a host path its own project files do not hold
+    python3 -I - "$1" "$HOST_PATH" <<'PY'
+import glob, os, re, sys
+d, pat = sys.argv[1:3]
+own = ""
+for f in [os.path.join(d, "project.xcodeproj", "project.pbxproj")] + glob.glob(os.path.join(d, "**", "*.xcconfig"), recursive=True):
+    own += open(f, encoding="utf-8", errors="replace").read()
+for g in sorted(glob.glob(os.path.join(d, "golden.*.txt"))):
+    for i, l in enumerate(open(g, encoding="utf-8", errors="replace").read().split("\n"), 1):
+        for m in re.finditer(pat, l):
+            if m.group(0) not in own:
+                print("%s/%s:%d: %s" % (os.path.basename(d), os.path.basename(g), i, m.group(0)))
+PY
+  }
+
   for fx in "$@"; do
     fx=$(cd "$fx" && pwd) n=$(basename "$fx")
     kind=$(sed -n 's/^kind //p' "$fx/capture.txt")
@@ -321,6 +420,8 @@ PY
       rm -f "$PROJ"/golden.* "$PROJ"/exit.* "$PROJ/capture.txt" "$PROJ/targets.txt"
     fi
     PROJ=$(cd "$PROJ" && pwd -P) BLD=$(cd "$BLD" && pwd -P)
+    XHOME=$BLD/home XTMP=$BLD/tmp
+    mkdir -p "$XHOME" "$XTMP"
     set --  # the overrides; the loop over the fixtures has its list already
     for o in $OVERRIDES; do
       case $o in *=*) set -- "$@" "$o" ;; *) set -- "$@" "$o=$BLD" ;; esac
@@ -331,8 +432,7 @@ PY
       case $t in '' | *[!A-Za-z0-9_-]*) die "$n: target name '$t' does not make a golden's file name" ;; esac
       for c in $configs; do
         rc=0
-        (cd "$PROJ" && limit 300 env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="${TMPDIR:-/tmp}" \
-          DEVELOPER_DIR="$DEV" xcodebuild -project "$PROJ/project.xcodeproj" -target "$t" -configuration "$c" \
+        (cd "$PROJ" && xrun 300 xcodebuild -project "$PROJ/project.xcodeproj" -target "$t" -configuration "$c" \
           -showBuildSettings "$@" </dev/null) >"$L/settings.$t.$c.out" 2>"$L/settings.$t.$c.err" || rc=$?
         [ "$rc" != 142 ] || die "$n: -showBuildSettings for $t $c ran past 300 seconds"
         if [ "$kind" = refuse ]; then
@@ -347,21 +447,33 @@ PY
       [ "$kind" = build ] || continue
       langs=$(sed -n "s/^languages $t //p" "$fx/capture.txt")
       [ -n "$langs" ] || die "$n: capture.txt names no languages for $t"
-      rc=0
-      (cd "$PROJ" && limit 900 env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="${TMPDIR:-/tmp}" \
-        DEVELOPER_DIR="$DEV" xcodebuild -project "$PROJ/project.xcodeproj" -target "$t" -configuration "$first" \
-        build -verbose "$@" </dev/null) >"$L/build.$t.log" 2>&1 || rc=$?
-      [ "$rc" = 0 ] || { tail -40 "$L/build.$t.log" >&2; die "$n: the build of $t $first exited $rc (log: $L/build.$t.log)"; }
+      log=$L/build.$t.log BUILT=1
+      build_target "$t" "$first" "$log" "$@"
       mkdir -p "$O/flags.$t"
+      crc=0
       # shellcheck disable=SC2086 # langs is a list of words
-      compile_lines "$L/build.$t.log" "$t" "$ROOT/settings/drop.txt" "$O/flags.$t" $langs || die "$n: $t's compile lines"
+      compile_lines "$log" "$t" "$ROOT/settings/drop.txt" "$O/flags.$t" $langs || crc=$?
+      if [ "$crc" = 3 ]; then
+        echo "xcode-goldens: $n: no x86_64 compile under Xcode's default ARCHS; building $t again with ARCHS=x86_64 (build only)" |
+          tee -a "$LOGS/fallback.log" >&2
+        FALLBACK=1 log=$L/build.$t.x86_64.log
+        build_target "$t" "$first" "$log" "$@" ARCHS=x86_64
+        # shellcheck disable=SC2086 # langs is a list of words
+        compile_lines "$log" "$t" "$ROOT/settings/drop.txt" "$O/flags.$t" $langs ||
+          die "$n: $t's compile lines, even with ARCHS=x86_64"
+      elif [ "$crc" != 0 ]; then
+        die "$n: $t's compile lines"
+      fi
       ttd=$(setting_of "$O/settings.$t.$first.raw" TARGET_TEMP_DIR)
+      pn=$(setting_of "$O/settings.$t.$first.raw" PRODUCT_NAME)
       [ -n "$ttd" ] && [ -d "$ttd" ] || die "$n: $t's TARGET_TEMP_DIR '$ttd' is not a directory after the build"
+      [ -n "$pn" ] || die "$n: $t has no PRODUCT_NAME, which names its header maps"
       nh=0
       for h in "$ttd"/*.hmap; do
         [ -f "$h" ] || continue
         hn=$(basename "$h" .hmap)
-        case $hn in *[!A-Za-z0-9_+-]*) die "$n: header map name '$hn' does not make a golden's file name" ;; esac
+        case $hn in "$pn"-?*) hn=${hn#"$pn"-} ;; *) die "$n: header map $h is not named PRODUCT_NAME-ROLE ('$pn')" ;; esac
+        case $hn in *[!A-Za-z0-9_+-]*) die "$n: header map role '$hn' does not make a golden's file name" ;; esac
         hmap_dump "$h" >"$O/hmap.$t.$hn.raw" || die "$n: $h is not a header map"
         nh=$((nh + 1))
       done
@@ -385,53 +497,36 @@ PY
       tokenise "$r" "$fx/golden.$(basename "$r" .raw).txt"
     done
     if [ "$kind" = refuse ]; then [ -n "$status" ] || die "$n: no target"; echo "$status" >"$fx/exit.settings"; else echo 0 >"$fx/exit.settings"; fi
-    echo "$n: $kind, exit.settings $(cat "$fx/exit.settings"), $(ls "$fx" | grep -c '^golden\.\(settings\|flags\|hmap\)\.') goldens"
+    echo "$n: $kind, exit.settings $(cat "$fx/exit.settings"), $(ls "$fx" | grep -cE '^golden\.(settings|flags|hmap)\.') goldens"
   done
 
-  # The catalog: every settings golden beside the fixtures, and the Xcode's .xcspec option names.
-  ls "$FXROOT"/settings-empty/golden.settings.*.txt >/dev/null 2>&1 || die "no settings-empty goldens to seed CATALOG.txt"
-  find "$(dirname "$DEV")" -name '*.xcspec' -type f >"$ROOT/settings/xcspecs" 2>/dev/null || :
-  [ -s "$ROOT/settings/xcspecs" ] || die "no .xcspec files under $(dirname "$DEV")"
-  : >"$ROOT/settings/specs.jsonl"
-  while IFS= read -r f; do
-    if xenv plutil -convert json -o "$ROOT/settings/spec.json" "$f" >"$ROOT/settings/plutil.log" 2>&1; then
-      printf '%s\t' "$f" >>"$ROOT/settings/specs.jsonl"
-      tr -d '\n' <"$ROOT/settings/spec.json" >>"$ROOT/settings/specs.jsonl"
-      echo >>"$ROOT/settings/specs.jsonl"
-    elif grep -q 'com\.apple\.compilers\.llvm\.clang' "$f"; then
-      cat "$ROOT/settings/plutil.log" >&2; die "plutil cannot read $f, which names the clang compiler"
-    else
-      echo "xcode-goldens: skipped $f: plutil cannot read it" | tee -a "$LOGS/catalog.log" >&2
-    fi
-  done <"$ROOT/settings/xcspecs"
-  python3 -I - "$ROOT/settings/specs.jsonl" "$FXROOT" >"$FXROOT/CATALOG.txt.new" <<'PY' || die "the catalog"
+  : >"$ROOT/settings/host-paths"
+  for d in "$FXROOT"/*/; do
+    [ -f "$d/capture.txt" ] || continue
+    host_paths "${d%/}" >>"$ROOT/settings/host-paths" || die "the host-path check"
+  done
+  if [ -s "$ROOT/settings/host-paths" ]; then
+    cp "$ROOT/settings/host-paths" "$LOGS/host-paths"
+    cat "$ROOT/settings/host-paths" >&2
+    die "these goldens hold a host path their project does not (listed above, and in host-paths in the logs)"
+  fi
+
+  # The catalog: every settings golden beside the fixtures, the clang specs' names, less the fixtures' own names.
+  ls "$FXROOT"/settings-empty/golden.settings.*.txt >/dev/null 2>&1 || die "no settings-empty goldens for CATALOG.txt"
+  : >"$ROOT/settings/projects.jsonl"
+  for d in "$FXROOT"/*/; do
+    [ -f "$d/capture.txt" ] || continue
+    xenv plutil -convert json -o "$ROOT/settings/project.json" "$d/project.xcodeproj/project.pbxproj" ||
+      die "plutil cannot read $d/project.xcodeproj/project.pbxproj"
+    tr -d '\n' <"$ROOT/settings/project.json" >>"$ROOT/settings/projects.jsonl"
+    echo >>"$ROOT/settings/projects.jsonl"
+  done
+  python3 -I - "$FXROOT" "$ROOT/settings/projects.jsonl" "$ROOT/settings/spec-every" "$ROOT/settings/spec-clang" \
+    >"$FXROOT/CATALOG.txt.new" <<'PY' || die "the catalog"
 import glob, json, os, re, sys
-specs, fxroot = sys.argv[1:3]
-def fail(why):
-    sys.stderr.write("xcode-goldens: catalog: %s\n" % why); sys.exit(1)
-NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-every, clang = set(), set()
-def walk(node, path, inclang):
-    if isinstance(node, list):
-        for e in node: walk(e, path, inclang)
-    elif isinstance(node, dict):
-        ident = node.get("Identifier")
-        here = inclang or (isinstance(ident, str) and ident.startswith("com.apple.compilers.llvm.clang"))
-        for key in ("Options", "Properties"):
-            opts = node.get(key)
-            if not isinstance(opts, list): continue
-            for o in opts:
-                n = o.get("Name") if isinstance(o, dict) else None
-                if not isinstance(n, str): continue
-                if not NAME.match(n): fail("%s: option name %r is not a setting name" % (path, n))
-                every.add(n)
-                if here: clang.add(n)
-        for k, v in node.items():
-            if k not in ("Options", "Properties"): walk(v, path, here)
-for line in open(specs, encoding="utf-8"):
-    path, _, text = line.rstrip("\n").partition("\t")
-    walk(json.loads(text), path, False)
-if not clang: fail("no .xcspec names an option of com.apple.compilers.llvm.clang*")
+fxroot, projects, every_f, clang_f = sys.argv[1:5]
+every = set(open(every_f).read().split())
+clang = set(open(clang_f).read().split())
 def names(f):
     return {l.split(" = ", 1)[0] for l in open(f, encoding="utf-8").read().splitlines()}
 empty, printed = set(), set()
@@ -439,11 +534,28 @@ for f in glob.glob(os.path.join(fxroot, "*", "golden.settings.*.txt")):
     ns = names(f)
     printed |= ns
     if os.path.basename(os.path.dirname(f)) == "settings-empty": empty |= ns
-catalog = empty | clang | (printed & every)
+assigned = set()
+for line in open(projects, encoding="utf-8"):
+    for o in json.loads(line)["objects"].values():
+        if o.get("isa") == "XCBuildConfiguration":
+            assigned |= {k.split("[", 1)[0] for k in o.get("buildSettings", {})}
+ASSIGN = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(\[[^]=]*\]\s*)*=")
+for d in glob.glob(os.path.join(fxroot, "*", "")):
+    if not os.path.isfile(os.path.join(d, "capture.txt")): continue
+    for f in glob.glob(os.path.join(d, "**", "*.xcconfig"), recursive=True):
+        for l in open(f, encoding="utf-8", errors="replace"):
+            m = ASSIGN.match(l)
+            if m: assigned.add(m.group(1))
+catalog = (printed | clang) - (assigned - empty - every)
 sys.stdout.buffer.write(b"".join(sorted(n.encode() + b"\n" for n in catalog)))
 PY
   mv "$FXROOT/CATALOG.txt.new" "$FXROOT/CATALOG.txt"
-  tools_write 'Xcode ' "$XCODE_NOW"
+  # A run that built nothing cannot tell whether the builds need the fallback, so it keeps what TOOLS said.
+  if [ "$FALLBACK" = 1 ] || { [ "$BUILT" = 0 ] && grep -qx "Xcode .* BUILD_ARCHS=x86_64" "$FXROOT/TOOLS" 2>/dev/null; }; then
+    tools_write 'Xcode ' "$XCODE_NOW BUILD_ARCHS=x86_64"
+  else
+    tools_write 'Xcode ' "$XCODE_NOW"
+  fi
   echo "xcode-goldens: CATALOG.txt holds $(wc -l <"$FXROOT/CATALOG.txt" | tr -d ' ') names; TOOLS names $XCODE_NOW"
   exit 0
 fi

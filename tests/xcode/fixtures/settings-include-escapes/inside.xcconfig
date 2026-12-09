@@ -1,2 +1,4 @@
+// ../outside.xcconfig leaves the project. Xcode finds it missing, and exit.settings holds Xcode's answer to that;
+// the rule under test is drydock's: an include that leaves the project's directory is refused, there or not.
 #include "../outside.xcconfig"
 ESCAPES = inside

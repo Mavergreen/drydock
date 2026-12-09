@@ -15,8 +15,10 @@
 #   refuse Xcode's -showBuildSettings status); for kinds build and show, golden.settings.T.C.txt for each target and
 #   configuration (`NAME = value` lines, sorted bytewise, the runner's paths as @PROJECT@, @BUILD@, @SDK@ and
 #   @DEVELOPER@); for kind build, golden.flags.T.LANG.txt for each language capture.txt names, and at least one
-#   golden.hmap.T.NAME.txt (`key<TAB>prefix<TAB>suffix` lines, sorted); and no other settings golden. CATALOG.txt
-#   holds the setting names that Xcode knows, sorted bytewise, once each; TOOLS also names that Xcode.
+#   golden.hmap.T.ROLE.txt (`key<TAB>prefix<TAB>suffix` lines, sorted); and no other settings golden. No settings
+#   golden holds a host path (HOST_PATH) that its own project.pbxproj or .xcconfig files do not hold verbatim, as
+#   iTerm2's /Users/gnachman/iTerm2 is held. CATALOG.txt holds the setting names that Xcode knows, sorted bytewise,
+#   once each; TOOLS also names that Xcode, and ` BUILD_ARCHS=x86_64` where its builds needed that.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 FX=$HERE/xcode/fixtures
@@ -30,6 +32,7 @@ flunk() { echo "FAIL $1"; fails=$((fails + 1)); }
 NO_TARGETS='mulle-no-target-named'
 CAPTURED='colorpicker-3.2.9 iterm2-3.0.15 iterm2-3.2.9'
 LANGS='c objective-c c++ objective-c++'
+HOST_PATH='/(Users|private|var/folders|Volumes)/[^/ ]*|/Applications/Xcode[^/ ]*'
 
 is_status() {  # FILE: one integer and a newline
   [ -f "$1" ] && [ "$(wc -l <"$1" | tr -d ' ')" = 1 ] && grep -qxE '[0-9]+' "$1"
@@ -40,7 +43,7 @@ problems() {  # ROOT: what each fixture under ROOT lacks, one line each, naming 
     [ "$(wc -l <"$1/TOOLS" | tr -d ' ')" = 3 ] &&
       grep -qxE 'mulle-xcode-to-cmake DIGEST=[0-9a-f]{40}' "$1/TOOLS" &&
       grep -qxE 'xcode-project-inputs\.m SHA256=[0-9a-f]{64}' "$1/TOOLS" &&
-      grep -qxE 'Xcode VERSION=[0-9][0-9.]* BUILD=[0-9A-Za-z]+' "$1/TOOLS" || echo "TOOLS: not the two tool lines and the Xcode line"
+      grep -qxE 'Xcode VERSION=[0-9][0-9.]* BUILD=[0-9A-Za-z]+( BUILD_ARCHS=x86_64)?' "$1/TOOLS" || echo "TOOLS: not the two tool lines and the Xcode line"
   fi
   for d in "$1"/*/; do
     n=$(basename "$d")
@@ -131,6 +134,12 @@ settings_problems() {  # ROOT: what each settings fixture under ROOT lacks or ho
     for g in "$d"/golden.settings.* "$d"/golden.flags.* "$d"/golden.hmap.*; do
       [ -e "$g" ] || continue
       grep -qxF "$(basename "$g")" "$T/want" || echo "$n: holds $(basename "$g"), which its kind $kind, targets and capture.txt do not imply"
+      grep -ohE "$HOST_PATH" "$g" | sort -u >"$T/hosts"
+      while IFS= read -r h; do
+        grep -qF -- "$h" "$d/project.xcodeproj/project.pbxproj" && continue
+        find "$d" -name '*.xcconfig' -type f -exec grep -qF -- "$h" {} \; -print | grep -q . && continue
+        echo "$n: $(basename "$g") holds the host path $h"
+      done <"$T/hosts"
     done
   done
 }
@@ -148,15 +157,23 @@ echo /abs/path >>"$T/copy/mulle-nested-groups/skeleton.txt"
 rm -f "$T/copy/settings-levels/golden.settings.Lib.Release.txt" "$T/copy/settings-headermap/capture.txt"
 echo 'AAA = out of order' >>"$T/copy/settings-empty/golden.settings.Lib.Release.txt"
 : >"$T/copy/settings-reference-cycle/golden.settings.Lib.Release.txt"
+rm -f "$T/copy/settings-objc/golden.flags.NoArc.objective-c.txt"
+printf 'zzzz\tfields\n' >>"$T/copy/settings-objc/golden.hmap.Arc.own-target-headers.txt"
+echo 1 >"$T/copy/settings-defines/exit.settings"
+echo 'zzzz_host = /Users/runner/work' >>"$T/copy/settings-per-file/golden.settings.Lib.Release.txt"
 printf 'ZZZ\nAAA\n' >>"$T/copy/CATALOG.txt"
 { problems "$T/copy"; settings_problems "$T/copy"; } >"$T/said"
 for want in 'mulle-lone-target: missing golden.export.txt' 'mulle-two-targets: exit.inputs is not one exit status' \
   'mulle-nested-groups: skeleton.txt line' 'settings-levels: missing golden.settings.Lib.Release.txt' \
   'settings-headermap: missing capture.txt' 'settings-empty: golden.settings.Lib.Release.txt is not sorted' \
-  'settings-reference-cycle: holds golden.settings.Lib.Release.txt, which its kind refuse' 'CATALOG.txt: not sorted'; do
+  'settings-reference-cycle: holds golden.settings.Lib.Release.txt, which its kind refuse' 'CATALOG.txt: not sorted' \
+  'settings-objc: missing golden.flags.NoArc.objective-c.txt' \
+  'settings-objc: golden.hmap.Arc.own-target-headers.txt has a line that is not key, prefix, suffix' \
+  'settings-defines: exit.settings is not 0 for kind build' \
+  'settings-per-file: golden.settings.Lib.Release.txt holds the host path /Users/runner'; do
   grep -qF "$want" "$T/said" && pass "the check names '$want'" || flunk "the check misses '$want'; it said: $(cat "$T/said")"
 done
-[ "$(wc -l <"$T/said" | tr -d ' ')" = 8 ] && pass "and names nothing else" || flunk "it said more: $(cat "$T/said")"
+[ "$(wc -l <"$T/said" | tr -d ' ')" = 12 ] && pass "and names nothing else" || flunk "it said more: $(cat "$T/said")"
 
 # Every skeleton lays out, and lay_skeleton refuses a path that leaves its destination.
 laid=0 skeletons=0
