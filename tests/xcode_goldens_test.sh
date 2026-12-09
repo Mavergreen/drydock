@@ -13,8 +13,8 @@
 #   recorded of them with Xcode, on a macOS runner (xcode-settings-goldens.yml): capture.txt (`kind build|show|refuse`,
 #   `configurations C...`, for kind build a `languages T LANG...` line per target); exit.settings (0, or for kind
 #   refuse Xcode's -showBuildSettings status); for kinds build and show, golden.settings.T.C.txt for each target and
-#   configuration (`NAME = value` lines, sorted bytewise, the runner's paths as @PROJECT@, @BUILD@, @SDK@ and
-#   @DEVELOPER@); for kind build, golden.flags.T.LANG.txt for each language capture.txt names, and at least one
+#   configuration (`NAME = value` lines, sorted bytewise, the runner's paths as @PROJECT@, @BUILD@, @SDK@,
+#   @DEVELOPER@, @USERCACHE@, @USERTEMP@ and @USERHOME@); for kind build, golden.flags.T.LANG.txt for each language capture.txt names, and at least one
 #   golden.hmap.T.ROLE.txt (`key<TAB>prefix<TAB>suffix` lines, sorted); and no other settings golden. No settings
 #   golden holds a host path (HOST_PATH) that its own project.pbxproj or .xcconfig files do not hold verbatim, as
 #   iTerm2's /Users/gnachman/iTerm2 is held. CATALOG.txt holds the setting names that Xcode knows, sorted bytewise,

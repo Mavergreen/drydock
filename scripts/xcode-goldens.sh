@@ -26,8 +26,8 @@
 #        `languages T LANG...` line per target of targets.txt naming the languages its x86_64 compiles are in.
 #        The Xcode is DEVELOPER_DIR's, else xcode-select's. Each fixture is copied (or, holding a skeleton.txt,
 #        laid out) to XCODE_GOLDENS_ROOT/settings/project/NAME, and every xcodebuild runs under `env -i` with
-#        only DEVELOPER_DIR, PATH=/usr/bin:/bin:/usr/sbin:/sbin, and HOME and TMPDIR set to @BUILD@/home and
-#        @BUILD@/tmp, so no runner variable or home directory becomes a setting. Its command-line overrides, the
+#        only DEVELOPER_DIR, PATH=/usr/bin:/bin:/usr/sbin:/sbin, and HOME (and CFFIXED_USER_HOME, which Xcode's
+#        CoreFoundation reads in its place) and TMPDIR set to @BUILD@/home and @BUILD@/tmp, so no runner variable or home directory becomes a setting. Its command-line overrides, the
 #        highest settings level and so part of every golden, are exactly these, @BUILD@ being
 #        XCODE_GOLDENS_ROOT/settings/build/NAME:
 #          SYMROOT=@BUILD@ OBJROOT=@BUILD@
@@ -61,14 +61,19 @@
 #   drop: -ivfsstatcache VALUE
 #   drop: -fmodules-cache-path=*
 #   drop: -fbuild-session-file=*
-#        Every .hmap in T's TARGET_TEMP_DIR, which Xcode names PRODUCT_NAME-ROLE.hmap, becomes
-#        golden.hmap.T.ROLE.txt, as --hmap-dump prints it. Kind refuse records only exit.settings, the -showBuildSettings status for its one
+#        Every .hmap in T's TARGET_TEMP_DIR becomes golden.hmap.T.ROLE.txt, as --hmap-dump prints it. ROLE comes
+#        from the CPP_HEADERMAP_FILE* setting (of T's built configuration) that names the file: its name past
+#        CPP_HEADERMAP_FILE_FOR_, lower-cased with hyphens (CPP_HEADERMAP_FILE_FOR_OWN_TARGET_HEADERS:
+#        own-target-headers), or `traditional` for CPP_HEADERMAP_FILE itself. A map no setting names is
+#        PRODUCT_NAME-ROLE.hmap, or PRODUCT_NAME.hmap (`traditional`); any other fails the run. Kind refuse records only exit.settings, the -showBuildSettings status for its one
 #        target and configuration; what Xcode printed is in the logs. Kinds build and show record exit.settings
 #        0, and any xcodebuild failure there fails the run. A fixture's settings goldens are replaced only when
 #        all of them were captured. In every golden the paths become tokens, longest first, each also in its
 #        symlink-resolved form: @PROJECT@ (the copy), @BUILD@, @SDK@ (each SDKROOT Xcode printed, and xcrun's
 #        macosx SDK path), @DEVELOPER@ (DEVELOPER_DIR), @USERCACHE@ and @USERTEMP@ (getconf's
-#        DARWIN_USER_CACHE_DIR and DARWIN_USER_TEMP_DIR). Nothing else is rewritten (USER, UID and the like
+#        DARWIN_USER_CACHE_DIR and DARWIN_USER_TEMP_DIR), and last @USERHOME@ (the account's home from the user
+#        database, which CoreFoundation falls back on; xcodebuild also gets CFFIXED_USER_HOME=@BUILD@/home, so
+#        it should not). Nothing else is rewritten (USER, UID and the like
 #        stay). Before it reports success the run fails if any settings golden there still holds a host
 #        path (HOST_PATH below) that its own project.pbxproj or .xcconfig files do not hold verbatim, as
 #        iTerm2's hard-coded /Users/gnachman/iTerm2 is held. /tmp is not one: it is Xcode's constant DSTROOT.
@@ -207,6 +212,8 @@ if [ "$MODE" = settings ]; then
   HOST_PATH='/(Users|private|var/folders|Volumes)/[^/ ]*|/Applications/Xcode[^/ ]*'
   UCACHE=$(getconf DARWIN_USER_CACHE_DIR) && UTEMP=$(getconf DARWIN_USER_TEMP_DIR) ||
     die "getconf names no DARWIN_USER_CACHE_DIR or DARWIN_USER_TEMP_DIR"
+  UHOME=$(python3 -I -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)') && [ -n "$UHOME" ] ||
+    die "the user database names no home directory"
   FALLBACK=0 BUILT=0
 
   # The .xcspec option names, first: every option name, and the clang compiler's.
@@ -265,9 +272,9 @@ PY
   echo "xcode-goldens: $(tail -1 "$LOGS/catalog.log")"
 
   tokenise() {  # IN OUT: IN's paths as tokens, into OUT; PROJ, BLD, DEV and the lines of the file SDKS name them
-    python3 -I - "$1" "$2" "$PROJ" "$BLD" "$DEV" "$SDKS" "$UCACHE" "$UTEMP" <<'PY'
+    python3 -I - "$1" "$2" "$PROJ" "$BLD" "$DEV" "$SDKS" "$UCACHE" "$UTEMP" "$UHOME" <<'PY'
 import os, sys
-src, dst, proj, bld, dev, sdks, ucache, utemp = sys.argv[1:9]
+src, dst, proj, bld, dev, sdks, ucache, utemp, uhome = sys.argv[1:10]
 sdk = [l for l in open(sdks, encoding="utf-8").read().split("\n") if l]
 pairs = []
 for token, paths in (("@PROJECT@", [proj]), ("@BUILD@", [bld]), ("@SDK@", sdk), ("@DEVELOPER@", [dev]),
@@ -277,6 +284,10 @@ for token, paths in (("@PROJECT@", [proj]), ("@BUILD@", [bld]), ("@SDK@", sdk), 
         for q in {p.rstrip("/"), os.path.realpath(p)}:
             if q != "": pairs.append((q, token))
 pairs.sort(key=lambda pt: -len(pt[0]))
+home = [(q, "@USERHOME@") for q in sorted({uhome.rstrip("/"), os.path.realpath(uhome)}, key=len, reverse=True)
+        if q.startswith("/") and q != "/"]
+if not home: sys.exit("xcode-goldens: the home directory %r is not an absolute path" % uhome)
+pairs += home  # last: a deeper token always wins
 text = open(src, encoding="utf-8").read()
 for path, token in pairs:
     text = text.replace(path, token)
@@ -380,7 +391,7 @@ PY
 
   xrun() {  # SECONDS CMD...: CMD under limit, in the capture's environment (XHOME, XTMP)
     _s=$1; shift
-    limit "$_s" env -i HOME="$XHOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$XTMP" DEVELOPER_DIR="$DEV" "$@"
+    limit "$_s" env -i HOME="$XHOME" CFFIXED_USER_HOME="$XHOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$XTMP" DEVELOPER_DIR="$DEV" "$@"
   }
   build_target() {  # TARGET CONFIG LOG OVERRIDE...: a verbose build into LOG; a failure fails the run
     _t=$1 _c=$2 _log=$3; shift 3
@@ -388,6 +399,23 @@ PY
     (cd "$PROJ" && xrun 900 xcodebuild -project "$PROJ/project.xcodeproj" -target "$_t" -configuration "$_c" \
       build -verbose "$@" </dev/null) >"$_log" 2>&1 || _rc=$?
     [ "$_rc" = 0 ] || { tail -40 "$_log" >&2; die "$n: the build of $_t $_c exited $_rc (log: $_log)"; }
+  }
+  hmap_role() {  # SETTINGS_BODY HMAP PRODUCT_NAME: the map's role, from the CPP_HEADERMAP_FILE* setting naming it
+    python3 -I - "$@" <<'PY'
+import os, re, sys
+body, h, pn = sys.argv[1:4]
+real = os.path.realpath(h)
+for l in open(body, encoding="utf-8").read().splitlines():
+    m = re.match(r"^CPP_HEADERMAP_FILE(_FOR_([A-Z0-9_]+))? = (.+)$", l)
+    if m and m.group(3).startswith("/") and os.path.realpath(m.group(3)) == real:
+        print(m.group(2).lower().replace("_", "-") if m.group(2) else "traditional"); sys.exit(0)
+base = os.path.basename(h)[:-len(".hmap")]
+if base == pn: print("traditional")
+elif base.startswith(pn + "-") and len(base) > len(pn) + 1: print(base[len(pn) + 1:])
+else:
+    sys.stderr.write("xcode-goldens: %s: no CPP_HEADERMAP_FILE* setting names it, nor is it %s.hmap or %s-ROLE.hmap\n" % (h, pn, pn))
+    sys.exit(1)
+PY
   }
   host_paths() {  # FIXTURE_DIR: each golden line holding a host path its own project files do not hold
     python3 -I - "$1" "$HOST_PATH" <<'PY'
@@ -471,9 +499,9 @@ PY
       nh=0
       for h in "$ttd"/*.hmap; do
         [ -f "$h" ] || continue
-        hn=$(basename "$h" .hmap)
-        case $hn in "$pn"-?*) hn=${hn#"$pn"-} ;; *) die "$n: header map $h is not named PRODUCT_NAME-ROLE ('$pn')" ;; esac
+        hn=$(hmap_role "$O/settings.$t.$first.raw" "$h" "$pn") || die "$n: header map $h has no role"
         case $hn in *[!A-Za-z0-9_+-]*) die "$n: header map role '$hn' does not make a golden's file name" ;; esac
+        [ ! -e "$O/hmap.$t.$hn.raw" ] || die "$n: two of $t's header maps have the role $hn"
         hmap_dump "$h" >"$O/hmap.$t.$hn.raw" || die "$n: $h is not a header map"
         nh=$((nh + 1))
       done
