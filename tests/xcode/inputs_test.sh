@@ -243,8 +243,8 @@ fi
 
 # The spelling keeps nodes, not strings, for its groups: SOURCE_ROOT groups x, which resolving stops at but spelling
 # climbs, keep bytes in proportion to their number (500 of them keep at most 2.5 times what 250 keep), and 1000
-# branches of 12 groups y under 500 of them, each ending in a file whose spelling is too long, keep fewer bytes than
-# the project has.
+# branches of 12 groups y under a spine sized from the host's PATH_MAX (506 where it is 1024, 2042 where 4096), so
+# x/.../a.c fits and every branch's file is too long on either host, keep fewer bytes than the project has.
 spine() {  # NAME SPINE BRANCHES: comb_project laid out, its files made, stats_of run
   rm -rf "$T/w/$1"; kept=
   if comb_project "$TPL" "$2" "$3" 12 "$T/w/$1" && mkdir -p "$T/w/$1/x/y/y/y/y/y/y/y/y/y/y/y/y" \
@@ -261,11 +261,12 @@ if [ "$r250:$rc" = 0:0 ] && [ $((2 * kept)) -le $((5 * k250)) ]; then
   pass "500 SOURCE_ROOT groups keep $kept bytes, 250 keep $k250"
 else flunk "SOURCE_ROOT groups: exits $r250 and $rc, 500 keep $kept bytes, 250 keep $k250 (want at most 2.5 times)"
 fi
-spine comb 500 1000
+PM=$(getconf PATH_MAX /) && [ "$PM" -ge 256 ] 2>/dev/null || PM=1024
+spine comb $(((PM - 12) / 2)) 1000
 size=$(wc -c <"$T/w/comb/project.xcodeproj/project.pbxproj")
 if [ "$rc" = 0 ] && grep -q '"path":"x/y/y/y/y/y/y/y/y/y/y/y/y/f1000.c"' "$T/w/comb.json" && [ "$kept" -le "$size" ]; then
-  pass "1000 branches of too-long spellings under 500 SOURCE_ROOT groups keep $kept bytes of a $size-byte project"
-else flunk "1000 branches under 500 SOURCE_ROOT groups: exit $rc, $kept bytes kept of a $size-byte project, $(cut -c1-200 "$T/w/comb.err")"
+  pass "1000 branches of too-long spellings under $(((PM - 12) / 2)) SOURCE_ROOT groups keep $kept bytes of a $size-byte project"
+else flunk "1000 branches under $(((PM - 12) / 2)) SOURCE_ROOT groups: exit $rc, $kept bytes kept of a $size-byte project, $(cut -c1-200 "$T/w/comb.err")"
 fi
 
 # Output is capped at 256 MB, as the project is: a refusal past it names the target, with no file. Repeats are kept

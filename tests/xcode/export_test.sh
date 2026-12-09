@@ -230,12 +230,14 @@ case $rc:$(cat "$T/w/long.err") in
   (*) flunk "a chain of 3000 groups with long paths: exit $rc, $(cut -c1-200 "$T/w/long.err")" ;;
 esac
 
-# A spelling longer than PATH_MAX where the resolved path is not: 29 groups with 50-character paths above a
-# SOURCE_ROOT group x, which resolving stops at. The refusal names the first group, from the main group down, whose
-# spelling outgrows PATH_MAX, as resolving's does: group 20 (0x14), 51 x 20 + 50 = 1070 bytes.
+# A spelling longer than PATH_MAX where the resolved path is not: groups with 50-character paths above a SOURCE_ROOT
+# group x, which resolving stops at. The refusal names the first group, from the main group down, whose spelling
+# outgrows the host's PATH_MAX, as resolving's does: group 20 (0x14, 1070 bytes) where it is 1024, 80 (0x50) where 4096.
+PM=$(getconf PATH_MAX /) && [ "$PM" -ge 256 ] 2>/dev/null || PM=1024
+LONG=$(((PM - 50) / 51 + 1)); LONGID=$(printf 'C0C0C0C0%016X' "$LONG"); SRID=$(printf 'C0C0C0C0%016X' $((LONG + 9)))
 rm -rf "$T/w/spelled-long"
-if chain_project "$TPL" 30 "$P50" "$T/w/spelled-long" \
-  && sed '/C0C0C0C0000000000000001D = /s/path = "[^"]*"; sourceTree = "<group>"/path = x; sourceTree = SOURCE_ROOT/' \
+if chain_project "$TPL" $((LONG + 10)) "$P50" "$T/w/spelled-long" \
+  && sed "/$SRID = /"'s/path = "[^"]*"; sourceTree = "<group>"/path = x; sourceTree = SOURCE_ROOT/' \
     "$T/w/spelled-long/project.xcodeproj/project.pbxproj" >"$T/w/spelled-long.pbxproj" \
   && grep -q 'path = x; sourceTree = SOURCE_ROOT' "$T/w/spelled-long.pbxproj" \
   && mv "$T/w/spelled-long.pbxproj" "$T/w/spelled-long/project.xcodeproj/project.pbxproj" \
@@ -244,7 +246,7 @@ if chain_project "$TPL" 30 "$P50" "$T/w/spelled-long" \
   (cd "$T/w/spelled-long" && limit 20 "$X" export -r -t Lib sexport project.xcodeproj) \
     >"$T/w/spelled-long.out" 2>"$T/w/spelled-long.err" || rc=$?
   case $rc:$(cat "$T/w/spelled-long.err") in
-    (1:*C0C0C0C00000000000000014*PATH_MAX*) [ ! -s "$T/w/spelled-long.out" ] \
+    (1:*"$LONGID"*PATH_MAX*) [ ! -s "$T/w/spelled-long.out" ] \
       && pass "a spelling longer than PATH_MAX is refused naming its group: $(cat "$T/w/spelled-long.err")" \
       || flunk "a spelling longer than PATH_MAX printed $(wc -c <"$T/w/spelled-long.out") bytes" ;;
     (*) flunk "a spelling longer than PATH_MAX: exit $rc, $(cut -c1-300 "$T/w/spelled-long.err")" ;;

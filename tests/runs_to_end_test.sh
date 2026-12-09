@@ -97,7 +97,7 @@ SRC=$(sed -n 's/^# Source directory: //p' "$CTESTFILE")
 grep '^add_test(' "$CTESTFILE" | grep -oE '"[^"]*\.sh"' | tr -d '"' | while IFS= read -r p; do
   case $p in "$SRC"/tests/lib/exec-arch.sh|"$SRC"/tests/lib/leaves-no-tmp.sh) ;; "$SRC"/tests/*) echo "${p#"$SRC"/}" ;; esac
 done | LC_ALL=C sort -u >"$T/registered"
-for want in tests/objc/objc-classification-test.sh tests/characterize.sh tests/runs_to_end_test.sh tests/cli_test.sh; do
+for want in tests/objc/objc-classification-test.sh tests/characterize.sh tests/runs_to_end_test.sh tests/xcode/plist_test.sh; do
   grep -qx "$want" "$T/registered" && ok "the parse finds $want" || bad "the parse of $CTESTFILE misses $want"
 done
 grep -qx tests/lib/toolchain.sh "$T/registered" && bad "the parse takes a script ctest only sources, tests/lib/toolchain.sh" ||
