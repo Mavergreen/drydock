@@ -69,9 +69,11 @@
 #        default: Xcode 27.2 names that target's maps -own-target-headers.hmap and so on); any other fails. Kind refuse records only exit.settings, the -showBuildSettings status for its one
 #        target and configuration; what Xcode printed is in the logs. Kinds build and show record exit.settings
 #        0, and any xcodebuild failure there fails the run. A fixture's settings goldens are replaced only when
-#        all of them were captured. In every golden the paths become tokens, longest first, each also in its
-#        symlink-resolved form: @PROJECT@ (the copy), @BUILD@, @SDK@ (each SDKROOT Xcode printed, and xcrun's
-#        macosx SDK path), @DEVELOPER@ (DEVELOPER_DIR; the Xcode's Contents above it, as in PATH and
+#        all of them were captured. A fixture that fails is listed, with the reason and its logs, in
+#        XCODE_GOLDENS_LOGS/failures, keeps the settings goldens it had, and the run goes on with the rest and
+#        the catalog, then prints every failure and exits 1. Only a bad clang .xcspec stops it at once.
+#        In every golden the paths become tokens, longest first, each also in its symlink-resolved form:
+#        @PROJECT@ (the copy), @BUILD@, @SDK@ (each SDKROOT Xcode printed, and xcrun's macosx SDK path), @DEVELOPER@ (DEVELOPER_DIR; the Xcode's Contents above it, as in PATH and
 #        LEGACY_DEVELOPER_DIR, is @DEVELOPER@/..), @USERCACHE@ and @USERTEMP@ (getconf's
 #        DARWIN_USER_CACHE_DIR and DARWIN_USER_TEMP_DIR), and last @USERHOME@ (the account's home from the user
 #        database, which CoreFoundation falls back on; xcodebuild also gets CFFIXED_USER_HOME=@BUILD@/home, so
@@ -97,7 +99,7 @@
 set -eu
 SELF=$(cd "$(dirname "$0")" && pwd)
 . "$SELF/../tests/xcode/lib/skeleton.sh"
-die() { echo "xcode-goldens: $*" >&2; exit 1; }
+die() { echo "xcode-goldens: $*" >&2; [ -z "${FAILNOTE:-}" ] || echo "$*" >>"$FAILNOTE"; exit 1; }
 usage() {
   echo "usage: xcode-goldens.sh [--retool] FIXTURE_DIR... | --from-source SRC.xcodeproj FIXTURE_DIR" >&2
   echo "       xcode-goldens.sh --settings [--retool] FIXTURE_DIR... | --hmap-dump FILE.hmap" >&2
@@ -216,7 +218,9 @@ if [ "$MODE" = settings ]; then
     die "getconf names no DARWIN_USER_CACHE_DIR or DARWIN_USER_TEMP_DIR"
   UHOME=$(python3 -I -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)') && [ -n "$UHOME" ] ||
     die "the user database names no home directory"
-  FALLBACK=0 BUILT=0
+  FAILURES=$LOGS/failures
+  : >"$FAILURES"
+  rm -f "$ROOT/settings/fallback-used" "$ROOT/settings/built"
 
   # The .xcspec option names, first: every option name, and the clang compiler's.
   find "$(dirname "$DEV")" -name '*.xcspec' -type f >"$ROOT/settings/xcspecs" 2>/dev/null || :
@@ -421,14 +425,14 @@ else:
     sys.exit(1)
 PY
   }
-  host_paths() {  # FIXTURE_DIR: each golden line holding a host path its own project files do not hold
-    python3 -I - "$1" "$HOST_PATH" <<'PY'
+  host_paths() {  # GOLDENS_DIR FIXTURE_DIR: each golden line with a host path the fixture's own project files lack
+    python3 -I - "$1" "$2" "$HOST_PATH" <<'PY'
 import glob, os, re, sys
-d, pat = sys.argv[1:3]
+gd, d, pat = sys.argv[1:4]
 own = ""
 for f in [os.path.join(d, "project.xcodeproj", "project.pbxproj")] + glob.glob(os.path.join(d, "**", "*.xcconfig"), recursive=True):
     own += open(f, encoding="utf-8", errors="replace").read()
-for g in sorted(glob.glob(os.path.join(d, "golden.*.txt"))):
+for g in sorted(glob.glob(os.path.join(gd, "golden.*.txt"))):
     for i, l in enumerate(open(g, encoding="utf-8", errors="replace").read().split("\n"), 1):
         for m in re.finditer(pat, l):
             if m.group(0) not in own:
@@ -436,8 +440,14 @@ for g in sorted(glob.glob(os.path.join(d, "golden.*.txt"))):
 PY
   }
 
+  # Each fixture is captured in a subshell: a failure there is recorded in FAILURES, and the run goes on.
   for fx in "$@"; do
     fx=$(cd "$fx" && pwd) n=$(basename "$fx")
+    rm -f "$ROOT/settings/note"
+    set +e
+    (
+    set -e
+    FAILNOTE=$ROOT/settings/note
     kind=$(sed -n 's/^kind //p' "$fx/capture.txt")
     configs=$(sed -n 's/^configurations //p' "$fx/capture.txt")
     case $kind in build | show | refuse) ;; *) die "$n: capture.txt's kind is '$kind', not build, show or refuse" ;; esac
@@ -479,7 +489,8 @@ PY
       [ "$kind" = build ] || continue
       langs=$(sed -n "s/^languages $t //p" "$fx/capture.txt")
       [ -n "$langs" ] || die "$n: capture.txt names no languages for $t"
-      log=$L/build.$t.log BUILT=1
+      log=$L/build.$t.log
+      : >"$ROOT/settings/built"
       build_target "$t" "$first" "$log" "$@"
       mkdir -p "$O/flags.$t"
       crc=0
@@ -488,7 +499,8 @@ PY
       if [ "$crc" = 3 ]; then
         echo "xcode-goldens: $n: no x86_64 compile under Xcode's default ARCHS; building $t again with ARCHS=x86_64 (build only)" |
           tee -a "$LOGS/fallback.log" >&2
-        FALLBACK=1 log=$L/build.$t.x86_64.log
+        : >"$ROOT/settings/fallback-used"
+        log=$L/build.$t.x86_64.log
         build_target "$t" "$first" "$log" "$@" ARCHS=x86_64
         # shellcheck disable=SC2086 # langs is a list of words
         compile_lines "$log" "$t" "$ROOT/settings/drop.txt" "$O/flags.$t" $langs ||
@@ -511,38 +523,65 @@ PY
       [ "$nh" -gt 0 ] || die "$n: the build of $t wrote no .hmap in $ttd"
     done <"$fx/targets.txt"
 
-    # Tokenise into the fixture: everything was captured, so its old settings goldens go.
-    rm -f "$fx"/golden.settings.* "$fx"/golden.flags.* "$fx"/golden.hmap.* "$fx/exit.settings"
+    # Tokenise into a staging directory, check it, and only then replace the fixture's settings goldens.
+    F=$O/final
+    mkdir -p "$F"
     for r in "$O"/settings.*.raw; do
       [ -f "$r" ] || continue
       b=$(basename "$r" .raw)
-      tokenise "$r" "$fx/golden.$b.txt"
+      tokenise "$r" "$F/golden.$b.txt" || die "$n: tokenising $r"
     done
     for d in "$O"/flags.*; do
       [ -d "$d" ] || continue
       t=${d##*/flags.}
-      for a in "$d"/*.args; do tokenise "$a" "$fx/golden.flags.$t.$(basename "$a" .args).txt"; done
+      for a in "$d"/*.args; do
+        tokenise "$a" "$F/golden.flags.$t.$(basename "$a" .args).txt" || die "$n: tokenising $a"
+      done
     done
     for r in "$O"/hmap.*.raw; do
       [ -f "$r" ] || continue
-      tokenise "$r" "$fx/golden.$(basename "$r" .raw).txt"
+      tokenise "$r" "$F/golden.$(basename "$r" .raw).txt" || die "$n: tokenising $r"
     done
-    if [ "$kind" = refuse ]; then [ -n "$status" ] || die "$n: no target"; echo "$status" >"$fx/exit.settings"; else echo 0 >"$fx/exit.settings"; fi
+    if [ "$kind" = refuse ]; then [ -n "$status" ] || die "$n: no target"; echo "$status" >"$F/exit.settings"
+    else echo 0 >"$F/exit.settings"; fi
+    host_paths "$F" "$fx" >"$L/host-paths" || die "$n: the host-path check"
+    if [ -s "$L/host-paths" ]; then
+      cat "$L/host-paths" >&2
+      die "$n: goldens hold a host path its project does not: $(tr '\n' ';' <"$L/host-paths")"
+    fi
+    rm -f "$fx"/golden.settings.* "$fx"/golden.flags.* "$fx"/golden.hmap.* "$fx/exit.settings"
+    for g in "$F"/*; do cat "$g" >"$fx/$(basename "$g")"; done
     echo "$n: $kind, exit.settings $(cat "$fx/exit.settings"), $(ls "$fx" | grep -cE '^golden\.(settings|flags|hmap)\.') goldens"
+    ) 2>"$ROOT/settings/stderr"
+    frc=$?
+    set -e
+    cat "$ROOT/settings/stderr" >&2
+    if [ "$frc" != 0 ]; then
+      why=$(cat "$ROOT/settings/note" 2>/dev/null) || why=
+      [ -n "$why" ] || why="exit $frc at a command the script does not check; see its output"
+      why=${why#"$n: "}
+      detail=$(grep '^xcode-goldens: ' "$ROOT/settings/stderr" | grep -vF -- "$why" | head -1 | sed 's/^xcode-goldens: //') || :
+      [ -z "$detail" ] || why="$why, because $detail"
+      printf '%s: %s (logs: %s)\n' "$n" "$(printf '%s' "$why" | tr '\n' ' ')" "$LOGS/$n" >>"$FAILURES"
+      echo "xcode-goldens: $n FAILED; going on with the rest" >&2
+    fi
   done
 
-  : >"$ROOT/settings/host-paths"
+  # Every capture fixture's goldens, including those not named this run.
   for d in "$FXROOT"/*/; do
     [ -f "$d/capture.txt" ] || continue
-    host_paths "${d%/}" >>"$ROOT/settings/host-paths" || die "the host-path check"
+    host_paths "${d%/}" "${d%/}" >"$ROOT/settings/host-paths" ||
+      { echo "$(basename "$d"): the host-path check failed" >>"$FAILURES"; continue; }
+    while IFS= read -r h; do echo "$(basename "$d"): a host path its project does not hold: $h" >>"$FAILURES"; done \
+      <"$ROOT/settings/host-paths"
   done
-  if [ -s "$ROOT/settings/host-paths" ]; then
-    cp "$ROOT/settings/host-paths" "$LOGS/host-paths"
-    cat "$ROOT/settings/host-paths" >&2
-    die "these goldens hold a host path their project does not (listed above, and in host-paths in the logs)"
-  fi
 
   # The catalog: every settings golden beside the fixtures, the clang specs' names, less the fixtures' own names.
+  rm -f "$ROOT/settings/note"
+  set +e
+  (
+  set -e
+  FAILNOTE=$ROOT/settings/note
   ls "$FXROOT"/settings-empty/golden.settings.*.txt >/dev/null 2>&1 || die "no settings-empty goldens for CATALOG.txt"
   : >"$ROOT/settings/projects.jsonl"
   for d in "$FXROOT"/*/; do
@@ -581,13 +620,27 @@ catalog = (printed | clang) - (assigned - empty - every)
 sys.stdout.buffer.write(b"".join(sorted(n.encode() + b"\n" for n in catalog)))
 PY
   mv "$FXROOT/CATALOG.txt.new" "$FXROOT/CATALOG.txt"
+  echo "xcode-goldens: CATALOG.txt holds $(wc -l <"$FXROOT/CATALOG.txt" | tr -d ' ') names"
+  )
+  crc=$?
+  set -e
+  if [ "$crc" != 0 ]; then
+    rm -f "$FXROOT/CATALOG.txt.new"
+    echo "CATALOG.txt: $(cat "$ROOT/settings/note" 2>/dev/null | tr '\n' ' ')(not rewritten)" >>"$FAILURES"
+  fi
   # A run that built nothing cannot tell whether the builds need the fallback, so it keeps what TOOLS said.
-  if [ "$FALLBACK" = 1 ] || { [ "$BUILT" = 0 ] && grep -qx "Xcode .* BUILD_ARCHS=x86_64" "$FXROOT/TOOLS" 2>/dev/null; }; then
+  if [ -e "$ROOT/settings/fallback-used" ] ||
+    { [ ! -e "$ROOT/settings/built" ] && grep -qx "Xcode .* BUILD_ARCHS=x86_64" "$FXROOT/TOOLS" 2>/dev/null; }; then
     tools_write 'Xcode ' "$XCODE_NOW BUILD_ARCHS=x86_64"
   else
     tools_write 'Xcode ' "$XCODE_NOW"
   fi
-  echo "xcode-goldens: CATALOG.txt holds $(wc -l <"$FXROOT/CATALOG.txt" | tr -d ' ') names; TOOLS names $XCODE_NOW"
+  echo "xcode-goldens: TOOLS names $(grep '^Xcode ' "$FXROOT/TOOLS")"
+  if [ -s "$FAILURES" ]; then
+    echo "xcode-goldens: $(wc -l <"$FAILURES" | tr -d ' ') failures (also in $FAILURES):" >&2
+    cat "$FAILURES" >&2
+    exit 1
+  fi
   exit 0
 fi
 
