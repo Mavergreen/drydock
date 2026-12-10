@@ -16,7 +16,53 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # What can break a capture without Xcode is checked here, before the paid macOS runner starts.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: The capture script parses
+        run: sh -n scripts/xcode-goldens.sh
+
+      - name: Every capture.txt says what the capture needs, of a project that has it
+        run: |
+          set -eu
+          bad=0 n=0
+          flunk() { echo "::error::$1"; bad=1; }
+          for d in tests/xcode/fixtures/*/; do
+            d=${d%/}
+            [ -f "$d/capture.txt" ] || continue
+            n=$((n + 1))
+            p=$d/project.xcodeproj/project.pbxproj
+            [ -f "$p" ] || flunk "$d: no project.xcodeproj/project.pbxproj"
+            [ -s "$d/targets.txt" ] || flunk "$d: no targets.txt, or an empty one"
+            kind=$(sed -n 's/^kind //p' "$d/capture.txt")
+            case $kind in build | show | refuse) ;; *) flunk "$d: kind is '$kind', not build, show or refuse" ;; esac
+            configs=$(sed -n 's/^configurations //p' "$d/capture.txt")
+            [ -n "$configs" ] || flunk "$d: capture.txt names no configurations"
+            for c in $configs; do
+              grep -qF "name = $c;" "$p" 2>/dev/null || grep -qF "name = \"$c\";" "$p" 2>/dev/null ||
+                flunk "$d: its project has no configuration $c"
+            done
+            if [ "$kind" = build ] && [ -s "$d/targets.txt" ]; then
+              while IFS= read -r t; do
+                grep -q "^languages $t [^ ]" "$d/capture.txt" || flunk "$d: kind build, but no languages line for $t"
+              done <"$d/targets.txt"
+            fi
+          done
+          [ "$n" -gt 0 ] || flunk "no fixture holds a capture.txt"
+          echo "$n fixtures hold a capture.txt"
+          exit "$bad"
+
+      - name: The committed fixtures and goldens are whole
+        run: sh tests/xcode_goldens_test.sh
+
   capture:
+    needs: gate
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
