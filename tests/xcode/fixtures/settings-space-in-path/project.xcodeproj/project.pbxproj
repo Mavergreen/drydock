@@ -128,7 +128,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				HEADER_SEARCH_PATHS = (
-					"$(SRCROOT)/My Dir",
+					"\"$(SRCROOT)/My Dir\"",
+					"$(SRCROOT)/Split Dir",
 					other,
 				);
 				PRODUCT_NAME = "$(TARGET_NAME)";

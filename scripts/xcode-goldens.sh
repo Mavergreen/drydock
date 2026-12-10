@@ -71,7 +71,8 @@
 #        0, and any xcodebuild failure there fails the run. A fixture's settings goldens are replaced only when
 #        all of them were captured. A fixture that fails is listed, with the reason and its logs, in
 #        XCODE_GOLDENS_LOGS/failures, keeps the settings goldens it had, and the run goes on with the rest and
-#        the catalog, then prints every failure and exits 1. Only a bad clang .xcspec stops it at once.
+#        the catalog (computed, as a check), then prints every failure and exits 1, leaving CATALOG.txt and
+#        TOOLS as they were. Only a bad clang .xcspec stops it at once.
 #        In every golden the paths become tokens, longest first, each also in its symlink-resolved form:
 #        @PROJECT@ (the copy), @BUILD@, @SDK@ (each SDKROOT Xcode printed, and xcrun's macosx SDK path), @DEVELOPER@ (DEVELOPER_DIR; the Xcode's Contents above it, as in PATH and
 #        LEGACY_DEVELOPER_DIR, is @DEVELOPER@/..), @USERCACHE@ and @USERTEMP@ (getconf's
@@ -490,7 +491,6 @@ PY
       langs=$(sed -n "s/^languages $t //p" "$fx/capture.txt")
       [ -n "$langs" ] || die "$n: capture.txt names no languages for $t"
       log=$L/build.$t.log
-      : >"$ROOT/settings/built"
       build_target "$t" "$first" "$log" "$@"
       mkdir -p "$O/flags.$t"
       crc=0
@@ -499,15 +499,16 @@ PY
       if [ "$crc" = 3 ]; then
         echo "xcode-goldens: $n: no x86_64 compile under Xcode's default ARCHS; building $t again with ARCHS=x86_64 (build only)" |
           tee -a "$LOGS/fallback.log" >&2
-        : >"$ROOT/settings/fallback-used"
         log=$L/build.$t.x86_64.log
         build_target "$t" "$first" "$log" "$@" ARCHS=x86_64
         # shellcheck disable=SC2086 # langs is a list of words
         compile_lines "$log" "$t" "$ROOT/settings/drop.txt" "$O/flags.$t" $langs ||
           die "$n: $t's compile lines, even with ARCHS=x86_64"
+        : >"$ROOT/settings/fallback-used"
       elif [ "$crc" != 0 ]; then
         die "$n: $t's compile lines"
       fi
+      : >"$ROOT/settings/built"
       ttd=$(setting_of "$O/settings.$t.$first.raw" TARGET_TEMP_DIR)
       pn=$(setting_of "$O/settings.$t.$first.raw" PRODUCT_NAME)
       [ -n "$ttd" ] && [ -d "$ttd" ] || die "$n: $t's TARGET_TEMP_DIR '$ttd' is not a directory after the build"
@@ -619,8 +620,7 @@ for d in glob.glob(os.path.join(fxroot, "*", "")):
 catalog = (printed | clang) - (assigned - empty - every)
 sys.stdout.buffer.write(b"".join(sorted(n.encode() + b"\n" for n in catalog)))
 PY
-  mv "$FXROOT/CATALOG.txt.new" "$FXROOT/CATALOG.txt"
-  echo "xcode-goldens: CATALOG.txt holds $(wc -l <"$FXROOT/CATALOG.txt" | tr -d ' ') names"
+  echo "xcode-goldens: the catalog holds $(wc -l <"$FXROOT/CATALOG.txt.new" | tr -d ' ') names"
   )
   crc=$?
   set -e
@@ -628,6 +628,18 @@ PY
     rm -f "$FXROOT/CATALOG.txt.new"
     echo "CATALOG.txt: $(cat "$ROOT/settings/note" 2>/dev/null | tr '\n' ' ')(not rewritten)" >>"$FAILURES"
   fi
+  # A run with a failure leaves CATALOG.txt and TOOLS as they were, so its output cannot pass for a whole capture.
+  if [ -s "$FAILURES" ]; then
+    nf=$(wc -l <"$FAILURES" | tr -d ' ')
+    [ ! -e "$FXROOT/CATALOG.txt.new" ] ||
+      echo "CATALOG.txt: computed, but not rewritten, because of the $nf failures above" >>"$FAILURES"
+    rm -f "$FXROOT/CATALOG.txt.new"
+    echo "TOOLS: not rewritten, because of the failures above" >>"$FAILURES"
+    echo "xcode-goldens: $nf failures, and CATALOG.txt and TOOLS left as they were (all in $FAILURES):" >&2
+    cat "$FAILURES" >&2
+    exit 1
+  fi
+  mv "$FXROOT/CATALOG.txt.new" "$FXROOT/CATALOG.txt"
   # A run that built nothing cannot tell whether the builds need the fallback, so it keeps what TOOLS said.
   if [ -e "$ROOT/settings/fallback-used" ] ||
     { [ ! -e "$ROOT/settings/built" ] && grep -qx "Xcode .* BUILD_ARCHS=x86_64" "$FXROOT/TOOLS" 2>/dev/null; }; then
@@ -635,12 +647,7 @@ PY
   else
     tools_write 'Xcode ' "$XCODE_NOW"
   fi
-  echo "xcode-goldens: TOOLS names $(grep '^Xcode ' "$FXROOT/TOOLS")"
-  if [ -s "$FAILURES" ]; then
-    echo "xcode-goldens: $(wc -l <"$FAILURES" | tr -d ' ') failures (also in $FAILURES):" >&2
-    cat "$FAILURES" >&2
-    exit 1
-  fi
+  echo "xcode-goldens: CATALOG.txt holds $(wc -l <"$FXROOT/CATALOG.txt" | tr -d ' ') names; TOOLS names $(grep '^Xcode ' "$FXROOT/TOOLS")"
   exit 0
 fi
 

@@ -1,3 +1,2 @@
-kind build
+kind show
 configurations Release
-languages Lib c
