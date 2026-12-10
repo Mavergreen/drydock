@@ -1,0 +1,5 @@
+a.h	Lib/	a.h
+b.h	Lib/	b.h
+c.h	@PROJECT@/GroupB/sub/	c.h
+loose.h	@PROJECT@/GroupA/	loose.h
+other.h	@PROJECT@/GroupB/	other.h

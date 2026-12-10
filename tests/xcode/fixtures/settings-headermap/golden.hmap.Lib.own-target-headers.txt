@@ -1,0 +1,4 @@
+Lib/c.h	@PROJECT@/GroupB/sub/	c.h
+a.h	Lib/	a.h
+b.h	Lib/	b.h
+c.h	@PROJECT@/GroupB/sub/	c.h

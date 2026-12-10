@@ -1,0 +1,2 @@
+Lib/a.h	@PROJECT@/GroupA/	a.h
+Lib/b.h	@PROJECT@/GroupB/	b.h

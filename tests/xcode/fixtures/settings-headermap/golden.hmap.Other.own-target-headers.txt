@@ -1,0 +1,2 @@
+Other/other.h	@PROJECT@/GroupB/	other.h
+other.h	@PROJECT@/GroupB/	other.h
