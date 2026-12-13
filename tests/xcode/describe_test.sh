@@ -335,6 +335,10 @@ pin_arg() {  # FIXTURE TARGET LANGUAGE ARG SETTING: some ARG of LANGUAGE pairs w
 grep -qx 'XC_TARGET = t' "$FX/settings-xcconfig/config/target.xcconfig" && [ "$(sed -n 2p "$FX/settings-xcconfig/config/target.xcconfig")" = 'XC_TARGET = t' ] ||
   flunk "settings-xcconfig/config/target.xcconfig line 2 is not XC_TARGET = t"
 pin settings-xcconfig Lib targets/0/settings/XC_TARGET/origin '"target-xcconfig:config/target.xcconfig:2"'
+grep -qx 'LEVEL_PROJECT_XCCONFIG = project-xcconfig' "$FX/settings-levels/project.xcconfig" &&
+  [ "$(sed -n 2p "$FX/settings-levels/project.xcconfig")" = 'LEVEL_PROJECT_XCCONFIG = project-xcconfig' ] ||
+  flunk "settings-levels/project.xcconfig line 2 is not LEVEL_PROJECT_XCCONFIG = project-xcconfig"
+pin settings-levels Lib targets/0/settings/LEVEL_PROJECT_XCCONFIG/origin '"project-xcconfig:project.xcconfig:2"'
 pin settings-levels Lib targets/0/settings/LEVEL_PROJECT/origin '"project:Release"'
 pin settings-levels Lib targets/0/settings/LEVEL_SHADOWED/origin '"target:Release"'
 pin settings-levels Lib targets/0/settings/ACTION/origin '"default:27"'

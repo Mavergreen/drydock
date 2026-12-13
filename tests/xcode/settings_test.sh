@@ -456,6 +456,22 @@ refused "two operators" "$W" D3 target:Release -- --target Lib "$W/project.xcode
 gen 'D4 = { A = b; };'
 refused "a dictionary value" "$W" D4 target:Release -- --target Lib "$W/project.xcodeproj"
 
+# Origins, as --origins prints them: a project .xcconfig's FILE:LINE.
+lay settings-levels
+[ "$(sed -n 2p "$W/project.xcconfig")" = 'LEVEL_PROJECT_XCCONFIG = project-xcconfig' ] ||
+  flunk "settings-levels/project.xcconfig line 2 is not LEVEL_PROJECT_XCCONFIG"
+run "$W" --origins --target Lib "$W/project.xcodeproj"
+has "a project .xcconfig's origin is project-xcconfig:FILE:LINE" \
+  "$(printf 'LEVEL_PROJECT_XCCONFIG\tproject-xcconfig:project.xcconfig:2\tproject-xcconfig')"
+# A level's SYMROOT: --build-dir stands above it, an option, so builtin; without --build-dir it is not printed.
+gen 'SYMROOT = /elsewhere;'
+run "$W" --origins --build-dir "$B" --target Lib "$W/project.xcodeproj"
+has "--build-dir overrides a level's SYMROOT, its origin builtin" "$(printf 'SYMROOT\tbuiltin\t@BUILD@')"
+grep -q elsewhere "$T/out" && flunk "a level's SYMROOT shows through --build-dir"
+run "$W" --target Lib "$W/project.xcodeproj"
+[ "$rc" = 0 ] && ! grep -q -e '^SYMROOT' -e elsewhere "$T/out" &&
+  pass "without --build-dir, a level's SYMROOT is left out" || flunk "a level's SYMROOT without --build-dir: exit $rc, $(grep SYMROOT "$T/out")"
+
 # Options a value needs: without --build-dir the directories are not printed, and a setting that refers to one is
 # refused naming it; likewise --sdk-path and --developer-dir.
 lay settings-levels
