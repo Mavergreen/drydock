@@ -14,11 +14,11 @@
  *     prints them, byte for byte (see src/xcode/write_export.h); -r and sexport are taken and ignored, so shipyard's
  *     invocation of mulle works unchanged. It refuses whatever inputs refuses, and what no golden pins.
  *
- *   drydock-xcode settings [--origins] [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D] [--sdk-path P]
+ *   drydock-xcode settings [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D] [--sdk-path P]
  *                          [--developer-dir D] --target T PROJECT.xcodeproj
  *     prints target T's build settings, NAME = value, sorted, as Xcode's -showBuildSettings (see src/xcode/settings.h).
  *
- *   drydock-xcode flags [--origins] [settings' options] --target T --language c|objective-c|c++|objective-c++ PROJECT.xcodeproj
+ *   drydock-xcode flags [settings' options] --target T --language c|objective-c|c++|objective-c++ PROJECT.xcodeproj
  *     prints the clang arguments T's settings give a compile in that language, one per line, in the order of Xcode
  *     27.2's compile line (see src/xcode/flags.h); --arch is x86_64 by default.
  *
@@ -69,9 +69,9 @@
 
 #define INPUTS_USAGE "drydock-xcode inputs --project ABS.xcodeproj --target NAME [--target NAME...] --output FILE.json"
 #define EXPORT_USAGE "drydock-xcode export [-r] -t NAME [-t NAME...] [sexport] PROJECT.xcodeproj"
-#define SETTINGS_USAGE "drydock-xcode settings [--origins] [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
+#define SETTINGS_USAGE "drydock-xcode settings [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
     " [--sdk-path P] [--developer-dir D] --target T PROJECT.xcodeproj"
-#define FLAGS_USAGE "drydock-xcode flags [--origins] [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
+#define FLAGS_USAGE "drydock-xcode flags [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
     " [--sdk-path P] [--developer-dir D] --target T --language c|objective-c|c++|objective-c++ PROJECT.xcodeproj"
 #define DESCRIBE_USAGE "drydock-xcode describe [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
     " [--sdk-path P] [--developer-dir D] --target T [--target T...] PROJECT.xcodeproj"

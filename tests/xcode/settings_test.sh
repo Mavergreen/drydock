@@ -501,6 +501,17 @@ usage "an option without its value" --target Lib "$W/project.xcodeproj" --arch
 usage "two projects" --target Lib "$W/project.xcodeproj" "$W/project.xcodeproj"
 usage "a relative --build-dir" --build-dir rel --target Lib "$W/project.xcodeproj"
 usage "two targets" --target Lib --target Lib "$W/project.xcodeproj"
+# --origins is for testing: no usage line offers it, while each names its verb.
+: >"$T/usages"
+for _v in '' settings flags describe hmap; do
+  # shellcheck disable=SC2086
+  "$X" $_v >/dev/null 2>>"$T/usages"
+done
+[ "$(grep -c -e '^usage: drydock-xcode settings ' -e '^usage: drydock-xcode flags ' -e '^usage: drydock-xcode describe ' \
+  -e '^usage: drydock-xcode hmap ' -e '^       drydock-xcode settings ' "$T/usages")" = 5 ] ||
+  flunk "the usage lines are not where the test looks: $(cut -c1-60 "$T/usages" | tr '\n' '|')"
+grep -q -e '--origins' "$T/usages" && flunk "a usage line offers --origins: $(grep -e '--origins' "$T/usages" | cut -c1-80)" ||
+  pass "no usage line offers --origins"
 rc=0; "$X" settings --target Lib "$W/project.xcodeproj" >&- 2>"$T/err" || rc=$?
 [ "$rc" = 1 ] && pass "a closed stdout exits 1" || flunk "a closed stdout: exit $rc, $(cat "$T/err")"
 
