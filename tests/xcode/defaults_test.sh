@@ -1,0 +1,525 @@
+#!/bin/sh
+# platform: host-agnostic -- runs drydock-xcode settings on the committed settings fixtures and the three real
+#   projects (laid out as their skeletons), and on projects generated here, and scripts/xcode-defaults.sh on the
+#   committed goldens (sh and awk); with DRYDOCK_XCODE_GMALLOC=1 under macOS guard malloc, SKIP (77) without it
+# spec: settings resolves Xcode's defaults from the table for the project's era (its LastUpgradeCheck over 100, or
+#   --xcode N), src/xcode/defaults_27.h, which is exactly what scripts/xcode-defaults.sh prints from the committed
+#   goldens. For every fixture, target and configuration with a golden.settings.T.C.txt, every line settings prints
+#   equals the golden's line, with nothing skipped, and every name of the table, of Xcode's rules and of the
+#   built-ins that the golden prints with a value is printed. Xcode 27.2's rules, each pinned by name below:
+#   ARCHS_STANDARD by MACOSX_DEPLOYMENT_TARGET, ARCHS filtered by VALID_ARCHS, an empty GCC_VERSION the default
+#   compiler, and the default search paths before the levels' own. What no golden pins is refused, exit 1 and
+#   nothing printed, naming the setting: another deployment target, an architecture a level names that
+#   VALID_ARCHS lacks, another compiler, default search paths turned off. An era with no table is refused naming
+#   it and the tables drydock has, unless --xcode names one; --xcode naming none is refused.
+set -u
+: "${DRYDOCK_XCODE:?names the built drydock-xcode (CTest sets it)}"
+X=$DRYDOCK_XCODE
+LC_ALL=C; export LC_ALL
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+FX=$HERE/fixtures
+. "$HERE/lib/skeleton.sh"
+. "$HERE/lib/chain.sh"
+T=$(mktemp -d "${TMPDIR:-/tmp}/xcode-defaults.XXXXXX") || exit 1
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
+T=$(cd -P "$T" && pwd) || exit 1
+. "$HERE/lib/gmalloc.sh"
+fails=0
+pass() { echo "PASS $1"; }
+flunk() { echo "FAIL $1"; fails=$((fails + 1)); }
+
+# The committed table is the generator's output on the committed goldens, so neither drifts from the other.
+TABLE=$ROOT/src/xcode/defaults_27.h
+rc=0; sh "$ROOT/scripts/xcode-defaults.sh" "$FX" >"$T/gen.h" 2>"$T/gen.err" || rc=$?
+if [ "$rc" != 0 ]; then flunk "the generator: exit $rc, $(cat "$T/gen.err")"
+elif cmp -s "$T/gen.h" "$TABLE"; then pass "src/xcode/defaults_27.h is what scripts/xcode-defaults.sh prints"
+else flunk "src/xcode/defaults_27.h differs from what scripts/xcode-defaults.sh prints"; fi
+# Its control: a golden one value off makes another table.
+cp -R "$FX" "$T/fx"
+sed 's/^ALWAYS_SEARCH_USER_PATHS = YES$/ALWAYS_SEARCH_USER_PATHS = NO/' "$FX/settings-empty/golden.settings.Lib.Release.txt" \
+  >"$T/fx/settings-empty/golden.settings.Lib.Release.txt"
+rc=0; sh "$ROOT/scripts/xcode-defaults.sh" "$T/fx" >"$T/gen2.h" 2>"$T/gen.err" || rc=$?
+if [ "$rc" != 0 ]; then flunk "the generator on a golden one value off: exit $rc, $(cat "$T/gen.err")"
+elif cmp -s "$T/gen2.h" "$TABLE"; then flunk "a golden one value off makes the same table"
+else pass "a golden one value off makes another table"; fi
+# The generator refuses a golden out of bytewise order.
+awk 'NR == 2 { held = $0; next } NR == 3 { print; print held; next } { print }' \
+  "$FX/settings-empty/golden.settings.Lib.Release.txt" >"$T/fx/settings-empty/golden.settings.Lib.Release.txt"
+rc=0; sh "$ROOT/scripts/xcode-defaults.sh" "$T/fx" >/dev/null 2>"$T/gen.err" || rc=$?
+case $rc:$(cat "$T/gen.err") in
+  (1:*"out of bytewise order"*) pass "the generator refuses a golden out of order: $(cat "$T/gen.err")" ;;
+  (*) flunk "a golden out of order: exit $rc, $(cat "$T/gen.err")" ;;
+esac
+# Does FILE refuse NAME for product type TYPE (the suffix of kRefused27_TYPE), as WHY (set or unseen) if given?
+refuses() {  # FILE TYPE NAME [WHY]
+  _l=$(sed -n "/kRefused27_$2\[\]/,/^};/p" "$1" | grep "^    {\"$3\", \"")
+  [ -n "$_l" ] || return 1
+  case ${4-}:$_l in
+    (:*|set:*'"set"'*|unseen:*'"unseen"'*) return 0 ;;
+    (*) return 1 ;;
+  esac
+}
+# A golden printing a name with a value its target and configuration never assign shows Xcode gives it one for the
+# golden's type; its control, OTHER_LDFLAGS, empty for a static library, becomes refused when settings-deployment's
+# golden prints it.
+! refuses "$TABLE" library_static OTHER_LDFLAGS || flunk "OTHER_LDFLAGS is refused for a static library"
+cp "$FX/settings-empty/golden.settings.Lib.Release.txt" "$T/fx/settings-empty/golden.settings.Lib.Release.txt"
+! grep -q OTHER_LDFLAGS "$FX/settings-deployment/project.xcodeproj/project.pbxproj" || flunk "settings-deployment assigns OTHER_LDFLAGS"
+cp "$FX/settings-deployment/golden.settings.Lib.Release.txt" "$T/dep"
+{ cat "$T/dep"; echo 'OTHER_LDFLAGS = -lz'; } | sort >"$T/fx/settings-deployment/golden.settings.Lib.Release.txt"
+rc=0; sh "$ROOT/scripts/xcode-defaults.sh" "$T/fx" >"$T/gen2.h" 2>"$T/gen.err" || rc=$?
+if [ "$rc" = 0 ] && refuses "$T/gen2.h" library_static OTHER_LDFLAGS set; then
+  pass "a golden printing OTHER_LDFLAGS unassigned makes it refused for a static library"
+else flunk "a golden printing OTHER_LDFLAGS unassigned: exit $rc, $(cat "$T/gen.err")"; fi
+cp "$T/dep" "$T/fx/settings-deployment/golden.settings.Lib.Release.txt"
+# The assignments are read: without settings-inherited-bottom's OTHER_CFLAGS = "$(inherited) -DX", its golden's
+# OTHER_CFLAGS =  -DX is a value no level gives, so OTHER_CFLAGS is refused for a static library.
+grep -q 'OTHER_CFLAGS = "$(inherited) -DX";' "$FX/settings-inherited-bottom/project.xcodeproj/project.pbxproj" \
+  || flunk "settings-inherited-bottom does not assign OTHER_CFLAGS"
+grep -v 'OTHER_CFLAGS = ' "$FX/settings-inherited-bottom/project.xcodeproj/project.pbxproj" \
+  >"$T/fx/settings-inherited-bottom/project.xcodeproj/project.pbxproj"
+rc=0; sh "$ROOT/scripts/xcode-defaults.sh" "$T/fx" >"$T/gen2.h" 2>"$T/gen.err" || rc=$?
+if [ "$rc" != 0 ]; then flunk "the generator without settings-inherited-bottom's OTHER_CFLAGS: exit $rc, $(cat "$T/gen.err")"
+elif cmp -s "$T/gen2.h" "$TABLE"; then flunk "dropping settings-inherited-bottom's OTHER_CFLAGS makes the same table"
+elif refuses "$T/gen2.h" library_static OTHER_CFLAGS set; then pass "dropping an assignment the evidence reads changes the table"
+else flunk "dropping settings-inherited-bottom's OTHER_CFLAGS does not refuse it"; fi
+cp "$FX/settings-inherited-bottom/project.xcodeproj/project.pbxproj" "$T/fx/settings-inherited-bottom/project.xcodeproj/"
+# A golden whose target its project does not hold fails the run.
+mv "$T/fx/settings-empty/golden.settings.Lib.Release.txt" "$T/fx/settings-deployment/golden.settings.NoSuch.Release.txt"
+cp "$FX/settings-empty/golden.settings.Lib.Release.txt" "$T/fx/settings-empty/"
+rc=0; sh "$ROOT/scripts/xcode-defaults.sh" "$T/fx" >/dev/null 2>"$T/gen.err" || rc=$?
+case $rc:$(cat "$T/gen.err") in
+  (1:*"no target NoSuch"*) pass "the generator refuses a golden of no target: $(cat "$T/gen.err")" ;;
+  (*) flunk "a golden of no target: exit $rc, $(cat "$T/gen.err")" ;;
+esac
+rm -rf "$T/fx"
+# Every built-in formula of settings.c is read, or the run fails: the chain cannot silently shrink.
+mkdir -p "$T/root/scripts" "$T/root/src/xcode"
+cp "$ROOT/scripts/xcode-defaults.sh" "$T/root/scripts/"
+grep -v 'builtin(r, L_BUILTIN, "DERIVED_FILE_DIR"' "$ROOT/src/xcode/settings.c" >"$T/root/src/xcode/settings.c"
+rc=0; sh "$T/root/scripts/xcode-defaults.sh" "$FX" >/dev/null 2>"$T/gen.err" || rc=$?
+case $rc:$(cat "$T/gen.err") in
+  (1:*"no built-in formula read for DERIVED_FILE_DIR"*) pass "the generator refuses a built-in formula it cannot read: $(cat "$T/gen.err")" ;;
+  (*) flunk "a built-in formula missing: exit $rc, $(cat "$T/gen.err")" ;;
+esac
+rm -rf "$T/root"
+
+# The names settings may print with no level setting them: the table's, the rules', the built-ins'.
+sed -n '/^static const XdEntry kDefaults27\[\]/,/^};/s/^    {"\([A-Za-z0-9_]*\)", .*/\1/p' "$TABLE" >"$T/names"
+[ "$(wc -l <"$T/names")" -ge 300 ] && pass "the table holds $(wc -l <"$T/names" | tr -d ' ') names" \
+  || flunk "the table holds $(wc -l <"$T/names" | tr -d ' ') names (want 300 or more)"
+printf '%s\n' ARCHS_STANDARD ARCHS GCC_VERSION HEADER_SEARCH_PATHS FRAMEWORK_SEARCH_PATHS LIBRARY_SEARCH_PATHS \
+  PROJECT_DIR SRCROOT SOURCE_ROOT PROJECT_NAME PROJECT_FILE_PATH TARGET_NAME TARGETNAME CONFIGURATION PLATFORM_NAME \
+  CURRENT_ARCH SDKROOT SDK_DIR SYMROOT OBJROOT BUILT_PRODUCTS_DIR CONFIGURATION_BUILD_DIR TARGET_BUILD_DIR \
+  PROJECT_TEMP_DIR TARGET_TEMP_DIR DERIVED_FILE_DIR DERIVED_FILES_DIR DEVELOPER_DIR >>"$T/names"
+sort -u "$T/names" -o "$T/names"
+
+# A line with the four host paths made tokens again, longest first.
+B=$T/b S=$T/s D=$T/d
+tokens() {  # W
+  awk -v w="$1" -v b="$B" -v s="$S" -v d="$D" '
+    function rep(str, from, to,   out, i) {
+      out = ""
+      while ((i = index(str, from)) > 0) { out = out substr(str, 1, i - 1) to; str = substr(str, i + length(from)) }
+      return out str
+    }
+    { print rep(rep(rep(rep($0, w, "@PROJECT@"), b, "@BUILD@"), s, "@SDK@"), d, "@DEVELOPER@") }'
+}
+lay() {
+  rm -rf "$T/w/$1"
+  mkdir -p "$T/w" || return 1
+  if [ -f "$FX/$1/skeleton.txt" ]; then lay_skeleton "$FX/$1" "$T/w/$1" || return 1
+  else cp -R "$FX/$1" "$T/w/$1" || return 1; fi
+  W=$(cd -P "$T/w/$1" && pwd)
+}
+run() {  # W ARGS...: rc, $T/out (tokens), $T/err
+  _w=$1; shift
+  rc=0
+  limit 20 "$X" settings "$@" >"$T/raw" 2>"$T/err" || rc=$?
+  tokens "$_w" <"$T/raw" >"$T/out"
+}
+
+# compare OUT GOLDEN: every OUT line is GOLDEN's line for its key, and every name of $T/names GOLDEN prints with a
+# value is in OUT. Sets cmp_bad (empty when it holds) and cmp_n (lines equal).
+compare() {
+  cmp_n=$(awk 'NR == FNR { g[$0] = 1; next } $0 in g { n++ } END { print n + 0 }' "$2" "$1")
+  cmp_bad=$(awk -v names="$T/names" '
+    BEGIN { while ((getline l < names) > 0) want[l] = 1 }
+    NR == FNR { g[$0] = 1; k = $0; sub(/ = .*/, "", k); if ((k in want) && $0 != k " = ") need[k] = 1; next }
+    { k = $0; sub(/ = .*/, "", k); seen[k] = 1; if (!($0 in g)) printf "; %s is not the golden'"'"'s line", $0 }
+    END { for (k in need) if (!(k in seen)) printf "; %s is not printed", k }' "$2" "$1" | cut -c1-600)
+}
+
+n=0 lines=0
+for d in "$FX"/*/; do
+  name=$(basename "$d")
+  [ -f "$d/capture.txt" ] || continue
+  [ "$(sed -n 's/^kind //p' "$d/capture.txt")" = refuse ] && continue
+  lay "$name" || { flunk "$name: could not lay it out"; continue; }
+  xc=
+  case $name in (settings-*) ;; (*) xc='--xcode 27' ;; esac
+  for c in $(sed -n 's/^configurations //p' "$d/capture.txt"); do
+    while IFS= read -r t || [ -n "$t" ]; do
+      g=$d/golden.settings.$t.$c.txt
+      [ -f "$g" ] || { flunk "$name: no golden for $t $c"; continue; }
+      n=$((n + 1))
+      # shellcheck disable=SC2086
+      run "$W" --configuration "$c" $xc --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" \
+        "$W/project.xcodeproj"
+      if [ "$rc" != 0 ]; then flunk "$name $t $c: exit $rc, $(cat "$T/err")"; continue; fi
+      compare "$T/out" "$g"
+      if [ -n "$cmp_bad" ]; then flunk "$name $t $c:$cmp_bad"; else lines=$((lines + cmp_n)); fi
+    done <"$d/targets.txt"
+  done
+done
+[ "$n" -ge 30 ] && [ "$lines" -ge 12000 ] \
+  && pass "$n targets and configurations: all $lines lines printed equal the golden's, none skipped" \
+  || flunk "only $n targets and configurations, $lines lines, compared (want 30 and 12000 or more)"
+
+# Its controls: a golden one value off, and one printing a table name drydock left out, are each seen.
+lay settings-empty
+run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib "$W/project.xcodeproj"
+sed 's/^GCC_VERSION_IDENTIFIER = .*/GCC_VERSION_IDENTIFIER = other/' "$FX/settings-empty/golden.settings.Lib.Release.txt" >"$T/off"
+compare "$T/out" "$T/off"
+case $cmp_bad in (*GCC_VERSION_IDENTIFIER*) pass "a golden one value off is seen" ;; (*) flunk "a golden one value off still matches" ;; esac
+grep -v '^JAVA_JAR_FLAGS = ' "$T/out" >"$T/out2"
+compare "$T/out2" "$FX/settings-empty/golden.settings.Lib.Release.txt"
+case $cmp_bad in (*"JAVA_JAR_FLAGS is not printed"*) pass "a table name left out is seen" ;; (*) flunk "a table name left out is not seen" ;; esac
+
+has() {  # WHAT LINE...: each LINE is in $T/out, exit 0
+  _what=$1; shift
+  [ "$rc" = 0 ] || { flunk "$_what: exit $rc, $(cat "$T/err")"; return; }
+  for _l in "$@"; do
+    grep -qxF -e "$_l" "$T/out" || { flunk "$_what: no line '$_l'"; return; }
+  done
+  pass "$_what"
+}
+lacks() {  # WHAT NAME...: no line for each NAME in $T/out, exit 0
+  _what=$1; shift
+  [ "$rc" = 0 ] || { flunk "$_what: exit $rc, $(cat "$T/err")"; return; }
+  for _l in "$@"; do
+    ! grep -q "^$_l = " "$T/out" || { flunk "$_what: prints $(grep "^$_l = " "$T/out")"; return; }
+  done
+  pass "$_what"
+}
+arow() {  # FIXTURE TARGET CONFIG XCODE LINE...: settings' lines for it
+  _f=$1 _t=$2 _c=$3 _x=$4; shift 4
+  lay "$_f"
+  # shellcheck disable=SC2086
+  run "$W" --configuration "$_c" $_x --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$_t" "$W/project.xcodeproj"
+  has "$_f $_t: $*" "$@"
+}
+
+# ARCHS: Xcode 27.2's ARCHS_STANDARD is arm64 x86_64 for a deployment target of 10.7 to 10.12 and arm64 for 27.2,
+# and ARCHS, $(ARCHS_STANDARD) by default, keeps what VALID_ARCHS names. One row per fixture that pins it.
+arow settings-empty Lib Release '' 'MACOSX_DEPLOYMENT_TARGET = 27.2' 'ARCHS_STANDARD = arm64' 'ARCHS = arm64'
+arow settings-deployment Lib Release '' 'MACOSX_DEPLOYMENT_TARGET = 10.9' 'ARCHS_STANDARD = arm64 x86_64' \
+  'VALID_ARCHS = arm64 arm64e arm64e.x1 i386 x86_64' 'ARCHS = arm64 x86_64'
+arow colorpicker-3.2.9 ColorPicker Release '--xcode 27' 'MACOSX_DEPLOYMENT_TARGET = 10.8' \
+  'ARCHS_STANDARD = arm64 x86_64' 'ARCHS = arm64 x86_64'
+arow iterm2-3.0.15 SSKeychain Deployment '--xcode 27' 'MACOSX_DEPLOYMENT_TARGET = 10.7' \
+  'ARCHS_STANDARD = arm64 x86_64' 'VALID_ARCHS = x86_64 i386' 'ARCHS = x86_64'
+arow iterm2-3.0.15 iTerm2 Deployment '--xcode 27' 'MACOSX_DEPLOYMENT_TARGET = 10.8' 'VALID_ARCHS = x86_64' 'ARCHS = x86_64'
+arow iterm2-3.2.9 iTerm2 Deployment '--xcode 27' 'MACOSX_DEPLOYMENT_TARGET = 10.12' \
+  'ARCHS_STANDARD = arm64 x86_64' 'VALID_ARCHS = x86_64' 'ARCHS = x86_64'
+arow iterm2-3.2.9 iTerm2SharedARC Deployment '--xcode 27' 'VALID_ARCHS = x86_64 i386' 'ARCHS = x86_64'
+# GCC_VERSION: every iTerm2 target sets GCC_VERSION = "" at the target level, which outranks the defaults, yet
+# prints the default compiler (iterm2-3.2.9/golden.settings.iTerm2.Deployment.txt), where any other key set to ""
+# prints empty: an empty GCC_VERSION is DEFAULT_COMPILER.
+arow iterm2-3.2.9 iTerm2 Deployment '--xcode 27' 'GCC_VERSION = com.apple.compilers.llvm.clang.1_0' \
+  'GCC_VERSION_IDENTIFIER = com_apple_compilers_llvm_clang_1_0'
+grep -q 'GCC_VERSION = "";' "$FX/iterm2-3.2.9/project.xcodeproj/project.pbxproj" \
+  && pass "iTerm2 3.2.9 sets GCC_VERSION = \"\"" || flunk "iTerm2 3.2.9 no longer sets GCC_VERSION = \"\""
+# INSTALL_PATH: ColorPicker's $(LOCAL_LIBRARY_DIR)/Frameworks, LOCAL_LIBRARY_DIR = /Library a default.
+arow colorpicker-3.2.9 ColorPicker Release '--xcode 27' 'LOCAL_LIBRARY_DIR = /Library' 'INSTALL_PATH = /Library/Frameworks'
+# The default search paths stand before the levels' own (iTerm2 sets HEADER_SEARCH_PATHS without $(inherited)).
+arow iterm2-3.2.9 iTerm2 Deployment '--xcode 27' 'HEADER_SEARCH_PATHS = @BUILD@/Deployment/include . ThirdParty'
+arow iterm2-3.0.15 iTerm2 Deployment '--xcode 27' \
+  'LIBRARY_SEARCH_PATHS = @BUILD@/Deployment  "@PROJECT@/ThirdParty/Growl.framework"'
+arow settings-empty Lib Release '' 'HEADER_SEARCH_PATHS = @BUILD@/Release/include ' \
+  'FRAMEWORK_SEARCH_PATHS = @BUILD@/Release ' 'LIBRARY_SEARCH_PATHS = @BUILD@/Release '
+arow settings-space-in-path Lib Release '' \
+  'HEADER_SEARCH_PATHS = @BUILD@/Release/include "@PROJECT@/My Dir" @PROJECT@/Split Dir other'
+
+# Left out of the table: names whose default the product type or the project changes, each with the golden that
+# shows it where no level sets it (the default being settings-empty's, a static library's).
+for row in 'CODE_SIGNING_ALLOWED colorpicker-3.2.9 ColorPicker.Release YES' \
+  'EXECUTABLE_NAME colorpicker-3.2.9 ColorPicker.Release ColorPicker' \
+  'MACH_O_TYPE iterm2-3.2.9 iTerm2.Deployment mh_execute' \
+  'INSTALL_PATH iterm2-3.2.9 iTerm2.Deployment /Applications' \
+  'STRIP_STYLE iterm2-3.0.15 iTerm2.Deployment all' \
+  'HEADERMAP_USES_VFS colorpicker-3.2.9 ColorPicker.Release YES' \
+  'DEVELOPMENT_LANGUAGE colorpicker-3.2.9 ColorPicker.Release English'; do
+  set -- $row
+  _v=${4:-}
+  if grep -qxF "$1" "$T/names"; then flunk "$1 is in the table, yet $2 $3 prints another value"
+  elif grep -qxF "$1 = $_v" "$FX/$2/golden.settings.$3.txt" && ! grep -qxF "$1 = $_v" "$FX/settings-empty/golden.settings.Lib.Release.txt" \
+    && ! grep -q "[[:space:]\"]$1[[:space:]\"]*=" "$FX/$2/project.xcodeproj/project.pbxproj"; then
+    pass "$1 is left out: $2 $3 prints '$1 = $_v' with no level setting it"
+  else flunk "$1: $2 $3 does not show its default differs"; fi
+done
+lay settings-empty
+run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib "$W/project.xcodeproj"
+lacks "names Xcode takes from the host are not printed" USER HOME UID PATH CACHE_ROOT NATIVE_ARCH MACH_O_TYPE
+# What the table leaves out is refused, per product type, and the directory chain it flattens is listed whole.
+grep -q '^static const XdType kTypes27\[\]' "$TABLE" || flunk "the table has no product types"
+[ "$(grep -c '^    {"com\.apple\.product-type\.[a-z.]*", kRefused27_' "$TABLE")" = 4 ] || flunk "the table has not 4 product types"
+for t in application framework library_static tool; do
+  for k in USER HOME PATH MACH_O_TYPE EXECUTABLE_NAME FULL_PRODUCT_NAME EXECUTABLE_PATH PRODUCT_TYPE; do
+    refuses "$TABLE" $t $k set || flunk "$k is not refused for $t, set"
+  done
+done
+for k in CONTENTS_FOLDER_PATH WRAPPER_NAME WRAPPER_EXTENSION INFOPLIST_PATH EXECUTABLE_FOLDER_PATH \
+  FRAMEWORKS_FOLDER_PATH UNLOCALIZED_RESOURCES_FOLDER_PATH PRODUCT_SETTINGS_PATH; do
+  refuses "$TABLE" application $k || flunk "$k is not refused for an application"
+  refuses "$TABLE" framework $k set || flunk "$k is not refused for a framework, set"
+done
+# iTerm2 assigns WRAPPER_EXTENSION = app, so no golden shows an application's default for it.
+refuses "$TABLE" application WRAPPER_EXTENSION unseen || flunk "WRAPPER_EXTENSION is not unseen for an application"
+# The reviewer's: GCC_SYMBOLS_PRIVATE_EXTERN and GCC_DYNAMIC_NO_PIC, unassigned in iTerm2's application and printed.
+for k in GCC_SYMBOLS_PRIVATE_EXTERN GCC_DYNAMIC_NO_PIC; do
+  grep -q "^$k = " "$FX/iterm2-3.2.9/golden.settings.iTerm2.Deployment.txt" || flunk "iTerm2's application does not print $k"
+  refuses "$TABLE" application $k set || flunk "$k is not refused for an application"
+done
+refuses "$TABLE" tool GCC_SYMBOLS_PRIVATE_EXTERN set || flunk "GCC_SYMBOLS_PRIVATE_EXTERN is not refused for a tool"
+# iTerm2's application assigns LD_RUNPATH_SEARCH_PATHS outright, so no golden shows an application's default;
+# ColorPicker's $(inherited) of it shows a framework's empty.
+refuses "$TABLE" application LD_RUNPATH_SEARCH_PATHS unseen || flunk "LD_RUNPATH_SEARCH_PATHS is not unseen for an application"
+! refuses "$TABLE" framework LD_RUNPATH_SEARCH_PATHS || flunk "LD_RUNPATH_SEARCH_PATHS is refused for a framework"
+refuses "$TABLE" library_static OTHER_CPLUSPLUSFLAGS set || flunk "OTHER_CPLUSPLUSFLAGS is not refused for a static library"
+# A static library's CONTENTS_FOLDER_PATH is empty: no static library golden prints it.
+! refuses "$TABLE" library_static CONTENTS_FOLDER_PATH || flunk "CONTENTS_FOLDER_PATH is refused for a static library"
+for k in OTHER_CFLAGS OTHER_LDFLAGS LD_RUNPATH_SEARCH_PATHS CURRENT_PROJECT_VERSION; do
+  grep -qxF "$k" "$FX/CATALOG.txt" || flunk "$k is not in CATALOG.txt"
+  ! refuses "$TABLE" library_static $k || flunk "$k is refused for a static library"
+done
+grep -qxF '    {"BUILD_STYLE", ""},' "$TABLE" || flunk "BUILD_STYLE is no empty row"
+for k in EFFECTIVE_PLATFORM_NAME TARGET_BUILD_SUBPATH; do
+  sed -n '/kChain27/,/^};/p' "$TABLE" | grep -q "^    \"$k\",.*empty on macOS" || flunk "$k is not in the chain, with its reason"
+done
+for k in BUILD_DIR BUILD_ROOT CONFIGURATION_TEMP_DIR OBJECT_FILE_DIR OBJECT_FILE_DIR_normal PER_VARIANT_OBJECT_FILE_DIR \
+  PER_ARCH_OBJECT_FILE_DIR TEMP_ROOT PROJECT_TEMP_ROOT TEMP_DIR BUILD_VARIANTS CURRENT_VARIANT DSTROOT BUILT_PRODUCTS_DIR \
+  TARGET_BUILD_DIR SRCROOT; do
+  sed -n '/kChain27/,/^};/p' "$TABLE" | grep -q "^    \"$k\"," || flunk "$k is not in the directory chain"
+done
+for k in CONFIGURATION_BUILD_DIR PROJECT_TEMP_DIR TARGET_TEMP_DIR DERIVED_FILE_DIR SYMROOT; do
+  ! sed -n '/kChain27/,/^};/p' "$TABLE" | grep -q "^    \"$k\"," || flunk "$k, which everything derived from it refers to, is in the chain"
+done
+pass "the unmodelled names and the directory chain are listed"
+
+# Refusals: exit 1, nothing printed, stderr naming each WORD.
+refused() {  # WHAT W WORDS... -- ARGS...
+  _what=$1 _w=$2; shift 2
+  _words=
+  while [ "$1" != -- ]; do _words="$_words
+$1"; shift; done
+  shift
+  run "$_w" "$@"
+  if [ "$rc" != 1 ] || [ -s "$T/raw" ]; then flunk "$_what: exit $rc, $(wc -c <"$T/raw") bytes printed, $(cut -c1-300 "$T/err")"; return; fi
+  _ok=1
+  while IFS= read -r _x; do
+    [ -n "$_x" ] || continue
+    case $(cat "$T/err") in (*"$_x"*) ;; (*) _ok=0 ;; esac
+  done <<EOF
+$_words
+EOF
+  [ "$_ok" = 1 ] && pass "refuses $_what: $(cut -c1-200 "$T/err")" || flunk "$_what: stderr does not name all of$_words: $(cat "$T/err")"
+}
+# Projects generated from settings-empty: LINES added to its target's build settings.
+gen() {  # LINES (pbxproj text, \n-separated): W
+  lay settings-empty
+  awk -v lines="$1" '/PRODUCT_NAME = "\$\(TARGET_NAME\)";/ && !done { print; n = split(lines, l, "\\\\n"); for (i = 1; i <= n; i++) print "\t\t\t\t" l[i]; done = 1; next } { print }' \
+    "$FX/settings-empty/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
+}
+DIRS="--build-dir $B --sdk-path $S --developer-dir $D"
+gen 'MACOSX_DEPLOYMENT_TARGET = 10.9;'
+# shellcheck disable=SC2086
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "the generated project takes its lines (10.9: arm64 x86_64)" 'ARCHS = arm64 x86_64'
+gen 'MACOSX_DEPLOYMENT_TARGET = 11.0;'
+# shellcheck disable=SC2086
+refused "a deployment target no golden pins ARCHS_STANDARD for" "$W" ARCHS_STANDARD default:27 11.0 'target:Release' -- \
+  $DIRS --target Lib "$W/project.xcodeproj"
+gen 'ARCHS = "arm64 i386";\nVALID_ARCHS = arm64;'
+# shellcheck disable=SC2086
+refused "a level's ARCHS naming what VALID_ARCHS lacks" "$W" ARCHS target:Release VALID_ARCHS -- $DIRS --target Lib "$W/project.xcodeproj"
+gen 'ARCHS = "x86_64 arm64";'
+# shellcheck disable=SC2086
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "a level's ARCHS VALID_ARCHS holds is kept as written" 'ARCHS = x86_64 arm64'
+gen 'VALID_ARCHS = ppc;'
+# shellcheck disable=SC2086
+refused "VALID_ARCHS leaving ARCHS nothing" "$W" ARCHS VALID_ARCHS target:Release -- $DIRS --target Lib "$W/project.xcodeproj"
+gen 'GCC_VERSION = com.apple.compilers.llvmgcc42;'
+# shellcheck disable=SC2086
+refused "another compiler" "$W" GCC_VERSION llvmgcc42 -- $DIRS --target Lib "$W/project.xcodeproj"
+gen 'GCC_VERSION = com.apple.compilers.llvm.clang.1_0;'
+# shellcheck disable=SC2086
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "GCC_VERSION set to the default compiler is kept" 'GCC_VERSION = com.apple.compilers.llvm.clang.1_0'
+gen 'ENABLE_DEFAULT_HEADER_SEARCH_PATHS = NO;'
+# shellcheck disable=SC2086
+refused "default header search paths turned off" "$W" HEADER_SEARCH_PATHS ENABLE_DEFAULT_HEADER_SEARCH_PATHS target:Release -- \
+  $DIRS --target Lib "$W/project.xcodeproj"
+gen 'ENABLE_DEFAULT_SEARCH_PATHS = NO;'
+# shellcheck disable=SC2086
+refused "default search paths turned off" "$W" ENABLE_DEFAULT_SEARCH_PATHS target:Release -- $DIRS --target Lib "$W/project.xcodeproj"
+# Without --build-dir, a default needing it is not printed, but a level's search path, which the rule puts the
+# build directory before, is refused.
+lay settings-empty
+run "$W" --target Lib "$W/project.xcodeproj"
+lacks "without --build-dir the defaults under it are not printed" BUILD_DIR HEADER_SEARCH_PATHS TARGET_TEMP_DIR
+has "without --build-dir the others are" 'ALWAYS_SEARCH_USER_PATHS = YES' 'ARCHS = arm64'
+gen 'HEADER_SEARCH_PATHS = inc;'
+refused "a level's search path without --build-dir" "$W" HEADER_SEARCH_PATHS --build-dir -- --target Lib "$W/project.xcodeproj"
+
+# Product types: the table is checked for a static library, an application, a tool and a framework; any other
+# target is refused, naming its type (all three real projects hold unit-test bundles).
+# (Their skeletons leave out the test sources, so the projects themselves stop before settings at a missing file.)
+for f in iterm2-3.0.15 iterm2-3.2.9 colorpicker-3.2.9; do
+  grep -q 'productType = "com.apple.product-type.bundle.unit-test";' "$FX/$f/project.xcodeproj/project.pbxproj" \
+    || flunk "$f holds no unit-test bundle"
+done
+for kind in bundle.unit-test library.dynamic; do
+  lay settings-empty
+  sed "s/com\\.apple\\.product-type\\.library\\.static/com.apple.product-type.$kind/" \
+    "$FX/settings-empty/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
+  refused "a $kind target" "$W" "com.apple.product-type.$kind" Lib -- --target Lib "$W/project.xcodeproj"
+done
+# A level referring to a name Xcode sets and drydock does not model is refused, naming both.
+gen 'NAME_DEF = "-DNAME=$(FULL_PRODUCT_NAME)";'
+# shellcheck disable=SC2086
+refused "a reference to an unmodelled name" "$W" NAME_DEF target:Release FULL_PRODUCT_NAME 'does not model' -- \
+  $DIRS --target Lib "$W/project.xcodeproj"
+gen 'INSTALL_PATH = "$(inherited)/x";'
+# shellcheck disable=SC2086
+refused "\$(inherited) of an unmodelled name" "$W" INSTALL_PATH target:Release 'does not model' -- $DIRS --target Lib "$W/project.xcodeproj"
+gen 'INSTALL_PATH = /opt/x;'
+# shellcheck disable=SC2086
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "an unmodelled name a level sets is printed" 'INSTALL_PATH = /opt/x'
+# An application target referring to a name its product type gives, which settings-empty's static library does not
+# print, is refused (iTerm2's application prints CONTENTS_FOLDER_PATH = iTerm2.app/Contents).
+grep -qxF 'CONTENTS_FOLDER_PATH = iTerm2.app/Contents' "$FX/iterm2-3.2.9/golden.settings.iTerm2.Deployment.txt" \
+  || flunk "iTerm2's golden does not print its CONTENTS_FOLDER_PATH"
+gen 'PLIST_DIR = "$(CONTENTS_FOLDER_PATH)/Resources";'
+sed 's/com\.apple\.product-type\.library\.static/com.apple.product-type.application/' "$W/project.xcodeproj/project.pbxproj" >"$T/app.pbxproj"
+mv "$T/app.pbxproj" "$W/project.xcodeproj/project.pbxproj"
+# shellcheck disable=SC2086
+refused "an application's \$(CONTENTS_FOLDER_PATH)" "$W" PLIST_DIR CONTENTS_FOLDER_PATH 'does not model' \
+  'for a com.apple.product-type.application' -- $DIRS --target Lib "$W/project.xcodeproj"
+gen_as() {  # TYPE LINES: a generated target of product type TYPE
+  gen "$2"
+  sed "s/com\.apple\.product-type\.library\.static/com.apple.product-type.$1/" "$W/project.xcodeproj/project.pbxproj" >"$T/as.pbxproj"
+  mv "$T/as.pbxproj" "$W/project.xcodeproj/project.pbxproj"
+}
+gen_as application 'VIS = "-DV=$(GCC_SYMBOLS_PRIVATE_EXTERN)";'
+# shellcheck disable=SC2086
+refused "an application's \$(GCC_SYMBOLS_PRIVATE_EXTERN)" "$W" VIS GCC_SYMBOLS_PRIVATE_EXTERN 'does not model' -- \
+  $DIRS --target Lib "$W/project.xcodeproj"
+gen_as application 'LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/x";'
+# shellcheck disable=SC2086
+refused "an application's \$(inherited) of LD_RUNPATH_SEARCH_PATHS" "$W" LD_RUNPATH_SEARCH_PATHS 'no golden of one shows its default' \
+  'for a com.apple.product-type.application' -- $DIRS --target Lib "$W/project.xcodeproj"
+gen_as framework 'LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/x";'
+# shellcheck disable=SC2086
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "a framework's \$(inherited) of LD_RUNPATH_SEARCH_PATHS is empty, as ColorPicker's golden" 'LD_RUNPATH_SEARCH_PATHS =  @executable_path/x'
+gen 'SEEN_CFP = "[$(CONTENTS_FOLDER_PATH)]";'
+# shellcheck disable=SC2086
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "a static library's \$(CONTENTS_FOLDER_PATH) is empty, as no static library golden prints it" 'SEEN_CFP = []'
+gen 'CXX_FLAGS_SEEN = "[$(OTHER_CPLUSPLUSFLAGS)]";'
+# shellcheck disable=SC2086
+refused "\$(OTHER_CPLUSPLUSFLAGS), which Xcode derives from OTHER_CFLAGS" "$W" OTHER_CPLUSPLUSFLAGS 'does not model' -- \
+  $DIRS --target Lib "$W/project.xcodeproj"
+# A known name no golden prints unassigned is empty (settings-inherited-bottom: OTHER_CFLAGS = $(inherited) -DX is
+# " -DX"), and so is one printed empty, BUILD_STYLE, and a user-defined name, as in Xcode (settings-levels:
+# LEVEL_NONE_SEEN = [$(LEVEL_NONE)] is []).
+grep -qxF 'LEVEL_NONE_SEEN = []' "$FX/settings-levels/golden.settings.Lib.Release.txt" || flunk "settings-levels does not pin an unknown name empty"
+grep -qxF 'BUILD_STYLE = ' "$FX/settings-empty/golden.settings.Lib.Release.txt" || flunk "settings-empty does not print BUILD_STYLE empty"
+! grep -qxF 'NOT_A_SETTING_X' "$FX/CATALOG.txt" || flunk "NOT_A_SETTING_X is in CATALOG.txt"
+gen 'OTHER_LDFLAGS = "$(inherited) -lz";\nSEEN_STYLE = "[$(BUILD_STYLE)]";\nSEEN_USER = "[$(NOT_A_SETTING_X)]";'
+# shellcheck disable=SC2086
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "known-empty, printed-empty and user-defined names expand empty" 'OTHER_LDFLAGS =  -lz' 'SEEN_STYLE = []' \
+  'SEEN_USER = []'
+# A level setting a name of the flattened directory chain is refused, naming it and where it is set.
+gen 'EFFECTIVE_PLATFORM_NAME = "-macosx";'
+# shellcheck disable=SC2086
+refused "EFFECTIVE_PLATFORM_NAME set" "$W" EFFECTIVE_PLATFORM_NAME target:Release 'would not follow' -- \
+  $DIRS --target Lib "$W/project.xcodeproj"
+gen 'BUILD_DIR = "$(SRCROOT)/build";'
+# shellcheck disable=SC2086
+refused "BUILD_DIR set" "$W" BUILD_DIR target:Release 'would not follow' -- $DIRS --target Lib "$W/project.xcodeproj"
+gen 'CURRENT_VARIANT = profile;'
+# shellcheck disable=SC2086
+refused "CURRENT_VARIANT set" "$W" CURRENT_VARIANT target:Release -- $DIRS --target Lib "$W/project.xcodeproj"
+# CONFIGURATION_BUILD_DIR is not in it: BUILT_PRODUCTS_DIR, and all derived from it, refer to it.
+gen 'CONFIGURATION_BUILD_DIR = "$(SRCROOT)/out";'
+# shellcheck disable=SC2086
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "CONFIGURATION_BUILD_DIR set moves what refers to it" 'BUILT_PRODUCTS_DIR = @PROJECT@/out' \
+  'HEADER_SEARCH_PATHS = @PROJECT@/out/include ' 'SHARED_DERIVED_FILE_DIR = @PROJECT@/out/DerivedSources'
+# ARCHS's gates: ONLY_ACTIVE_ARCH NO, ENFORCE_VALID_ARCHS YES and EXCLUDED_ARCHS empty, as in every golden; another
+# value is refused, naming the gate and where it is set. iTerm2's Development configuration sets ONLY_ACTIVE_ARCH.
+lay iterm2-3.2.9
+refused "iTerm2's Development configuration" "$W" ARCHS ONLY_ACTIVE_ARCH 'is YES' -- --xcode 27 \
+  --configuration Development $DIRS --target iTerm2 "$W/project.xcodeproj"
+gen 'ENFORCE_VALID_ARCHS = NO;'
+# shellcheck disable=SC2086
+refused "ENFORCE_VALID_ARCHS NO" "$W" ARCHS ENFORCE_VALID_ARCHS target:Release -- $DIRS --target Lib "$W/project.xcodeproj"
+gen 'EXCLUDED_ARCHS = x86_64;'
+# shellcheck disable=SC2086
+refused "EXCLUDED_ARCHS set" "$W" ARCHS EXCLUDED_ARCHS target:Release -- $DIRS --target Lib "$W/project.xcodeproj"
+
+# Eras: the fixtures' LastUpgradeCheck 2700 is Xcode 27's; ColorPicker's 0900 (Xcode 9) and iTerm2's 0700 and 1000
+# have no table, so are refused naming the era and the tables drydock has, unless --xcode 27; --xcode 26 is refused.
+lay settings-empty
+grep -q 'LastUpgradeCheck = 2700;' "$W/project.xcodeproj/project.pbxproj" && run "$W" --target Lib "$W/project.xcodeproj"
+has "LastUpgradeCheck 2700 is Xcode 27, without --xcode" 'ALWAYS_SEARCH_USER_PATHS = YES'
+refused "--xcode 26" "$W" 'Xcode 26' 'tables for Xcode 27' -- --xcode 26 --target Lib "$W/project.xcodeproj"
+refused "--xcode 2700, not a major version" "$W" 'Xcode 2700' -- --xcode 2700 --target Lib "$W/project.xcodeproj"
+lay colorpicker-3.2.9
+refused "LastUpgradeCheck 0900 without --xcode" "$W" 'LastUpgradeCheck 0900' 'Xcode 9' 'tables for Xcode 27' --xcode -- \
+  --target ColorPicker "$W/project.xcodeproj"
+run "$W" --xcode 27 --target ColorPicker "$W/project.xcodeproj"
+has "LastUpgradeCheck 0900 with --xcode 27" 'DEFAULT_COMPILER = com.apple.compilers.llvm.clang.1_0'
+lay iterm2-3.0.15
+refused "iTerm2 3.0.15's LastUpgradeCheck 0700 without --xcode" "$W" 'LastUpgradeCheck 0700' 'Xcode 7' -- \
+  --configuration Deployment --target iTerm2 "$W/project.xcodeproj"
+lay iterm2-3.2.9
+refused "iTerm2 3.2.9's LastUpgradeCheck 1000 without --xcode" "$W" 'LastUpgradeCheck 1000' 'Xcode 10' -- \
+  --configuration Deployment --target iTerm2 "$W/project.xcodeproj"
+
+# compiler-default: -showBuildSettings prints no GCC_C_LANGUAGE_STANDARD or CLANG_CXX_LANGUAGE_STANDARD when none is
+# set, so the table has none, and Xcode 27.2 passes no -std= for them (settings-standards' Default target), where an
+# explicit standard is passed as -std=. Which standard Apple clang then uses no golden shows.
+lay settings-standards
+run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Default "$W/project.xcodeproj"
+lacks "the standards' compiler-default has no table value" GCC_C_LANGUAGE_STANDARD CLANG_CXX_LANGUAGE_STANDARD
+for l in c c++; do
+  if grep -q -e '^-std=' "$FX/settings-standards/golden.flags.Default.$l.txt"; then flunk "Default's $l compile line holds a -std="
+  elif grep -q -e '^-std=' "$FX/settings-standards/golden.flags.C11.$l.txt"; then pass "Default's $l compile line holds no -std=, C11's does"
+  else flunk "C11's $l compile line holds no -std= either"; fi
+done
+
+# The man page states the rules.
+sed 's/\\-/-/g; s/\\fB//g; s/\\fR//g' "$ROOT/man/drydock-xcode.1" | tr '\n' ' ' >"$T/man"
+for want in 'scripts/xcode-defaults.sh' 'an empty GCC_VERSION is DEFAULT_COMPILER' 'keeps only the architectures VALID_ARCHS names' \
+  'ARCHS_STANDARD is arm64 x86_64' 'compiler-default' 'kept as written, a rule no golden pins' '10.10 and 10.11 interpolated' \
+  'directory chain' 'ONLY_ACTIVE_ARCH' 'unit-test' 'does not model' 'EFFECTIVE_PLATFORM_NAME' 'CONTENTS_FOLDER_PATH' \
+  'A name Xcode does not know is the project' 'Only a static library' 'no golden of that type shows its default' \
+  'composed over an empty default'; do
+  case $(cat "$T/man") in
+    (*"$want"*) pass "the man page says $want" ;;
+    (*) flunk "the man page does not say $want" ;;
+  esac
+done
+
+echo "defaults_test: $fails failed"
+[ "$fails" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: defaults_test.sh'

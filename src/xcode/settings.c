@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "bplist.h"
+#include "defaults.h"
 #include "xcconfig.h"
 
 #define XS_MAX_DEPTH 256
@@ -13,10 +14,11 @@
  * most a few hundred bytes a frame (no frame holds a message buffer), so the stack stays well under 1 MB. */
 #define XS_MAX_FRAMES 1024
 
-enum { L_OPT, L_TARGET, L_TARGET_XC, L_PROJECT, L_PROJECT_XC, L_DEFAULT, L_BUILTIN, NLEVELS };
+/* L_RULE: Xcode's rules that stand above every level, each reading the levels' value as $(inherited). */
+enum { L_RULE, L_OPT, L_TARGET, L_TARGET_XC, L_PROJECT, L_PROJECT_XC, L_DEFAULT, L_BUILTIN, NLEVELS };
 
-/* The eras drydock has a defaults table for; Task 4 fills the table. */
-static const char *const kEras[] = {"27"};
+/* A rule applied to an assignment's expanded value (see rules()). */
+enum { RULE_NONE, RULE_SEARCH_PATHS, RULE_COMPILER, RULE_VALID_ARCHS, RULE_ARCHS_STANDARD };
 
 typedef struct {
     const char *value;   /* NULL: needs the option `need` */
@@ -24,7 +26,7 @@ typedef struct {
     const char *origin;
     const char *spelled; /* NAME[cond]... as written */
     const char *ckey;    /* the conditions, canonical */
-    int ncond, literal, ordered;
+    int ncond, literal, ordered, rule, unmodelled;
 } Asg;
 
 typedef struct {
@@ -51,7 +53,7 @@ struct XSettings {
 typedef struct {
     XSettings *s;
     const XSettingsOpts *o;
-    const char *config, *sdk;
+    const char *config, *sdk, *kind;
     char *why;
     size_t whysz;
     int failed, need_failed;
@@ -227,7 +229,7 @@ static int parse_key(R *r, const char *spelled, const char *origin, const char *
     return *ckey ? 0 : -1;
 }
 
-static const char *const kLevelName[NLEVELS] = {"the options", "the target's configuration", "the target's .xcconfig",
+static const char *const kLevelName[NLEVELS] = {"Xcode's rules", "the options", "the target's configuration", "the target's .xcconfig",
                                                  "the project's configuration", "the project's .xcconfig",
                                                  "the defaults", "the built-ins"};
 
@@ -263,7 +265,8 @@ static int assign(R *r, int lv, const char *spelled, const char *value, const ch
     return 0;
 }
 
-static int builtin(R *r, int lv, const char *name, const char *value, int literal, const char *need) {
+static int put(R *r, int lv, const char *name, const char *value, int literal, const char *need, const char *origin,
+               int rule) {
     Ent *e = ent(r, name);
     Asg *a;
     if (!e) return -1;
@@ -271,12 +274,17 @@ static int builtin(R *r, int lv, const char *name, const char *value, int litera
     if (!keep(r, (char *)a)) return -1;
     a->value = value;
     a->need = need;
-    a->origin = "builtin";
+    a->origin = origin;
     a->spelled = e->name;
     a->ckey = ";;";
     a->literal = literal;
+    a->rule = rule;
     e->lv[lv] = a;
     return 0;
+}
+
+static int builtin(R *r, int lv, const char *name, const char *value, int literal, const char *need) {
+    return put(r, lv, name, value, literal, need, "builtin", RULE_NONE);
 }
 
 /* ---- expansion ---- */
@@ -500,6 +508,120 @@ static int expand_body(R *r, Ent *e, int lv, const char *s, size_t n, Buf *b, un
 
 static int value_body(R *r, Ent *e, int lv, const char **out, size_t *outn, unsigned *depth);
 
+/* NAME's value, "" when nothing sets it; *origin where it is set, "" when nothing sets it. */
+static int setting(R *r, const char *name, const char **v, size_t *vn, const char **origin) {
+    Ent *t = find(r->s, name);
+    int tl = t ? top_level(t, 0) : -1;
+    unsigned d = 0;
+    *v = "";
+    *vn = 0;
+    *origin = "";
+    if (tl < 0) return 0;
+    *origin = t->lv[tl]->origin;
+    return value_at(r, t, tl, v, vn, &d);
+}
+
+/* The words of S (N bytes), split at spaces: is W (WN bytes) one of them? */
+static int has_word(const char *s, size_t n, const char *w, size_t wn) {
+    size_t i = 0;
+    while (i < n) {
+        size_t j;
+        while (i < n && s[i] == ' ') i++;
+        for (j = i; j < n && s[j] != ' '; j++) {}
+        if (j > i && j - i == wn && memcmp(s + i, w, wn) == 0) return 1;
+        i = j;
+    }
+    return 0;
+}
+
+/* A rule of Xcode 27.2's, read off the goldens, applied to E's expanded value at LV, in *B:
+ * RULE_SEARCH_PATHS: Xcode puts $(BUILT_PRODUCTS_DIR)/include before HEADER_SEARCH_PATHS, and $(BUILT_PRODUCTS_DIR)
+ *   before FRAMEWORK_SEARCH_PATHS and LIBRARY_SEARCH_PATHS, whatever level sets them, the levels' value after one
+ *   space (iterm2-3.2.9's iTerm2 sets `. ThirdParty`, and prints `@BUILD@/Deployment/include . ThirdParty`; with
+ *   nothing set it is `@BUILD@/Release/include `), while ENABLE_DEFAULT_HEADER_SEARCH_PATHS or
+ *   ENABLE_DEFAULT_SEARCH_PATHS is YES, its default: any other value no golden pins, so it is refused.
+ * RULE_COMPILER: an empty GCC_VERSION is DEFAULT_COMPILER (every iTerm2 target sets GCC_VERSION = "" at the target
+ *   level, and prints com.apple.compilers.llvm.clang.1_0); any other value than DEFAULT_COMPILER is refused.
+ * RULE_VALID_ARCHS: ARCHS keeps only the architectures VALID_ARCHS names (iTerm2's VALID_ARCHS = x86_64 makes
+ *   ARCHS_STANDARD's arm64 x86_64 into x86_64); a level's ARCHS that would lose one is refused, as no golden sets one.
+ * RULE_ARCHS_STANDARD: ARCHS_STANDARD is arm64 x86_64 for a MACOSX_DEPLOYMENT_TARGET of 10.7 to 10.12 (iTerm2's,
+ *   ColorPicker's, settings-deployment's) and arm64 for 27.2 (Xcode's default); another is refused. */
+static int rules(R *r, Ent *e, int lv, Buf *b) {
+    Asg *a = e->lv[lv];
+    const char *v, *origin, *s = b->s ? b->s : "";
+    size_t vn, i;
+    Buf nb = {NULL, 0, 0};
+    if (a->rule == RULE_SEARCH_PATHS) {
+        const char *gate = strcmp(e->name, "HEADER_SEARCH_PATHS") == 0 ? "ENABLE_DEFAULT_HEADER_SEARCH_PATHS"
+                                                                       : "ENABLE_DEFAULT_SEARCH_PATHS";
+        if (setting(r, gate, &v, &vn, &origin)) return -1;
+        if (vn != 3 || memcmp(v, "YES", 3) != 0)
+            return failc(r, "%s is %s (%s); no golden pins Xcode's search paths then", gate, v, origin);
+        return 0;
+    }
+    if (a->rule == RULE_COMPILER) {
+        if (setting(r, "DEFAULT_COMPILER", &v, &vn, &origin)) return -1;
+        if (b->n == 0) return buf_add(r, b, v, vn);
+        if (b->n == vn && memcmp(s, v, vn) == 0) return 0;
+        return failc(r, "GCC_VERSION %s is not DEFAULT_COMPILER %s; no golden pins another compiler", s, v);
+    }
+    if (a->rule == RULE_VALID_ARCHS) {
+        int below = top_level(e, lv + 1), lost = 0;
+        /* The gates on it, each at the value every golden has. */
+        static const struct { const char *name, *want; } gates[] = {
+            {"ONLY_ACTIVE_ARCH", "NO"}, {"ENFORCE_VALID_ARCHS", "YES"}, {"EXCLUDED_ARCHS", ""}};
+        for (i = 0; i < sizeof gates / sizeof *gates; i++) {
+            if (setting(r, gates[i].name, &v, &vn, &origin)) return -1;
+            if (vn != strlen(gates[i].want) || memcmp(v, gates[i].want, vn) != 0)
+                return failc(r, "%s is %s (%s); no golden pins ARCHS unless it is %s", gates[i].name, v,
+                             *origin ? origin : "unset", *gates[i].want ? gates[i].want : "empty");
+        }
+        if (setting(r, "VALID_ARCHS", &v, &vn, &origin)) return -1;
+        for (i = 0; i < b->n;) {
+            size_t j;
+            while (i < b->n && s[i] == ' ') i++;
+            for (j = i; j < b->n && s[j] != ' '; j++) {}
+            if (j == i) break;
+            if (!has_word(v, vn, s + i, j - i)) lost = 1;
+            else if ((nb.n && buf_add(r, &nb, " ", 1)) || buf_add(r, &nb, s + i, j - i)) {
+                buf_drop(r, &nb);
+                return -1;
+            }
+            i = j;
+        }
+        if (lost && below >= 0 && below < L_DEFAULT) {
+            buf_drop(r, &nb);
+            return failc(r, "ARCHS (%s) names an architecture VALID_ARCHS (%s) lacks; no golden pins it",
+                         e->lv[below]->origin, origin);
+        }
+        if (!nb.n) {
+            buf_drop(r, &nb);
+            return failc(r, "VALID_ARCHS (%s) leaves ARCHS no architecture; no golden pins it", origin);
+        }
+        buf_drop(r, b);
+        *b = nb;
+        return 0;
+    }
+    if (a->rule == RULE_ARCHS_STANDARD) {
+        const char *archs = NULL;
+        char *end;
+        long major, minor;
+        if (setting(r, "MACOSX_DEPLOYMENT_TARGET", &v, &vn, &origin)) return -1;
+        major = strtol(s, &end, 10);
+        if (end != s && *end == '.' && end[1] >= '0' && end[1] <= '9') {
+            minor = strtol(end + 1, &end, 10);
+            if (end == s + b->n && major == 10 && minor >= 7 && minor <= 12) archs = "arm64 x86_64";
+            else if (end == s + b->n && major == 27 && minor == 2) archs = "arm64";
+        }
+        if (!archs)
+            return failc(r, "MACOSX_DEPLOYMENT_TARGET is %s (%s); no golden pins Xcode 27.2's ARCHS_STANDARD for it, "
+                         "only for 10.7 to 10.12 and 27.2", s, origin);
+        buf_drop(r, b);
+        return buf_add(r, b, archs, strlen(archs));
+    }
+    return 0;
+}
+
 static int value_at(R *r, Ent *e, int lv, const char **out, size_t *outn, unsigned *depth) {
     int rc;
     if (frame_in(r)) return -1;
@@ -537,12 +659,19 @@ static int value_body(R *r, Ent *e, int lv, const char **out, size_t *outn, unsi
     e->state[lv] = 1;
     if (!a->value) {
         r->need_failed = 1;
-        failc(r, "needs %s, which was not given", a->need);
+        if (a->unmodelled == 1)
+            failc(r, "drydock does not model Xcode %s's %s for a %s, which the product type, the host or the project "
+                  "gives", r->s->xcode, e->name, r->kind);
+        else if (a->unmodelled)
+            failc(r, "drydock does not model Xcode %s's %s for a %s: no golden of one shows its default", r->s->xcode,
+                  e->name, r->kind);
+        else failc(r, "needs %s, which was not given", a->need);
         goto fail;
     }
     if (a->literal) {
         if (buf_add(r, &b, a->value, strlen(a->value))) goto fail;
     } else if (expand(r, e, lv, a->value, strlen(a->value), &b, &d)) goto fail;
+    if (a->rule && rules(r, e, lv, &b)) goto fail;
     if (d + 1 > XS_MAX_DEPTH) {
         failc(r, "references nest deeper than %d", XS_MAX_DEPTH);
         goto fail;
@@ -666,20 +795,56 @@ static int xcconfig_level(R *r, const XProject *p, int lv, const BpNode *cfg, co
 static int era(R *r, const XProject *p) {
     const BpNode *root = xp_object(p, xp_root_id(p)), *attrs = root ? bp_get(root, "attributes") : NULL;
     const char *luc = attrs && bp_type(attrs) == BP_DICT ? str_at(attrs, "LastUpgradeCheck") : NULL;
-    size_t i;
-    char e[32];
+    const char *const *eras;
+    size_t i, n = xd_tables(&eras), used = 0;
+    char have[256];
+    have[0] = 0;
+    for (i = 0; i < n && used < sizeof have; i++) {
+        int k = snprintf(have + used, sizeof have - used, "%sXcode %s", i ? ", " : "", eras[i]);
+        if (k < 0) break;
+        used += (size_t)k;
+    }
     if (r->o->xcode) {
-        for (i = 0; i < sizeof kEras / sizeof *kEras; i++)
-            if (strcmp(kEras[i], r->o->xcode) == 0) return r->s->xcode = kEras[i], 0;
-        return fail(r, "drydock has no defaults table for Xcode %s; it has Xcode 27's", r->o->xcode);
+        for (i = 0; i < n; i++)
+            if (strcmp(eras[i], r->o->xcode) == 0) return r->s->xcode = eras[i], 0;
+        return fail(r, "--xcode %s: drydock has no defaults table for Xcode %s; it has tables for %s", r->o->xcode,
+                    r->o->xcode, have);
     }
     if (!luc || !*luc || strspn(luc, "0123456789") != strlen(luc) || strlen(luc) > 6)
-        return fail(r, "the project has no LastUpgradeCheck of digits, so no Xcode era; give --xcode");
-    snprintf(e, sizeof e, "%ld", strtol(luc, NULL, 10) / 100);
-    for (i = 0; i < sizeof kEras / sizeof *kEras; i++)
-        if (strcmp(kEras[i], e) == 0) return r->s->xcode = kEras[i], 0;
-    return fail(r, "the project's LastUpgradeCheck %s is Xcode %s's, for which drydock has no defaults table; give --xcode",
-                luc, e);
+        return fail(r, "the project has no LastUpgradeCheck of digits, so no Xcode era; drydock has tables for %s; "
+                    "give --xcode", have);
+    if ((r->s->xcode = xd_era(luc))) return 0;
+    return fail(r, "the project's LastUpgradeCheck %s is Xcode %ld's, for which drydock has no defaults table; it has "
+                "tables for %s; give --xcode", luc, strtol(luc, NULL, 10) / 100, have);
+}
+
+/* The defaults of the era's table, and Xcode's rules (see rules()), each set at "default:ERA". */
+static int defaults(R *r) {
+    const char *origin = kfmt(r, "default:%s", r->s->xcode), *name, *value;
+    size_t i;
+    int unseen;
+    if (!origin) return -1;
+    for (i = 0; (name = xd_name(r->s->xcode, i)); i++) {
+        if (!(value = xd_default(r->s->xcode, name)))
+            return fail(r, "drydock's Xcode %s defaults table is not sorted at %s", r->s->xcode, name);
+        if (put(r, L_DEFAULT, name, value, 0, NULL, origin, RULE_NONE)) return -1;
+    }
+    for (i = 0; (name = xd_refused(r->s->xcode, r->kind, i, &unseen)); i++) {
+        Ent *e;
+        if (put(r, L_DEFAULT, name, NULL, 0, NULL, origin, RULE_NONE) || !(e = find(r->s, name))) return -1;
+        e->lv[L_DEFAULT]->unmodelled = unseen ? 2 : 1;
+    }
+    if (put(r, L_DEFAULT, "ARCHS_STANDARD", "$(MACOSX_DEPLOYMENT_TARGET)", 0, NULL, origin, RULE_ARCHS_STANDARD) ||
+        put(r, L_RULE, "ARCHS", "$(inherited)", 0, NULL, origin, RULE_VALID_ARCHS) ||
+        put(r, L_RULE, "GCC_VERSION", "$(inherited)", 0, NULL, origin, RULE_COMPILER) ||
+        put(r, L_RULE, "HEADER_SEARCH_PATHS", "$(BUILT_PRODUCTS_DIR)/include $(inherited)", 0, NULL, origin,
+            RULE_SEARCH_PATHS) ||
+        put(r, L_RULE, "FRAMEWORK_SEARCH_PATHS", "$(BUILT_PRODUCTS_DIR) $(inherited)", 0, NULL, origin,
+            RULE_SEARCH_PATHS) ||
+        put(r, L_RULE, "LIBRARY_SEARCH_PATHS", "$(BUILT_PRODUCTS_DIR) $(inherited)", 0, NULL, origin,
+            RULE_SEARCH_PATHS))
+        return -1;
+    return 0;
 }
 
 /* The built-ins, as Xcode 27.2 derives them (read off the goldens); the options' directories stand above every level,
@@ -741,6 +906,25 @@ static int resolve(R *r, const XProject *p, size_t target) {
     if (strncmp(r->sdk, "macosx", 6) != 0)
         return fail(r, "--sdk %s: no golden pins the built-ins of a platform other than macosx", r->sdk);
     if (era(r, p)) return -1;
+    {
+        /* The table's defaults are a static library's; what each product type a golden has refuses is the table's. */
+        const char *type = NULL;
+        char have[512];
+        size_t used = 0;
+        r->kind = str_at(tobj, "productType");
+        for (i = 0; r->kind && (type = xd_product_type(r->s->xcode, i)); i++)
+            if (strcmp(r->kind, type) == 0) break;
+        if (!r->kind || !type) {
+            have[0] = 0;
+            for (i = 0; (type = xd_product_type(r->s->xcode, i)); i++) {
+                int k = snprintf(have + used, sizeof have - used, "%s%s", i ? ", " : "", type);
+                if (k < 0 || (size_t)k >= sizeof have - used) break;
+                used += (size_t)k;
+            }
+            return fail(r, "target %s is a %s; drydock checked Xcode %s's defaults only for %s", t->name,
+                        r->kind ? r->kind : "target with no productType", r->s->xcode, have);
+        }
+    }
     if (!r->config) {
         const BpNode *list = xp_object(p, str_at(root, "buildConfigurationList"));
         if (!(r->config = str_at(list, "defaultConfigurationName")))
@@ -749,10 +933,22 @@ static int resolve(R *r, const XProject *p, size_t target) {
     if (!(who = kfmt(r, "target %s", t->name))) return -1;
     if (!(tcfg = config_of(r, p, who, str_at(tobj, "buildConfigurationList"), &tcid))) return -1;
     if (!(pcfg = config_of(r, p, "the project", str_at(root, "buildConfigurationList"), &pcid))) return -1;
-    if (builtins(r, p, t->name) || dict_level(r, L_TARGET, tcfg, tcid, "target") ||
+    if (builtins(r, p, t->name) || defaults(r) || dict_level(r, L_TARGET, tcfg, tcid, "target") ||
         xcconfig_level(r, p, L_TARGET_XC, tcfg, "target-xcconfig") || dict_level(r, L_PROJECT, pcfg, pcid, "project") ||
         xcconfig_level(r, p, L_PROJECT_XC, pcfg, "project-xcconfig"))
         return -1;
+    {
+        /* A level setting a name of the directory chain the table flattens: what drydock derives from it would not
+         * follow it, as Xcode's would. */
+        const char *name;
+        for (i = 0; (name = xd_chain(r->s->xcode, i)); i++) {
+            Ent *e = find(r->s, name);
+            int lv = e ? top_level(e, L_OPT + 1) : -1;
+            if (lv >= L_TARGET && lv <= L_PROJECT_XC)
+                return fail(r, "%s (%s): drydock derives Xcode %s's directories without it, so they would not follow "
+                            "it; no golden pins %s set", name, e->lv[lv]->origin, r->s->xcode, name);
+        }
+    }
     /* Every setting, expanded; a built-in that needs an option not given is left out, and anything else refused. */
     if (!(r->s->shown = malloc((r->s->n ? r->s->n : 1) * sizeof *r->s->shown))) return fail(r, "out of memory");
     for (i = 0; i < r->s->cap; i++) {
@@ -763,7 +959,9 @@ static int resolve(R *r, const XProject *p, size_t target) {
         int tl;
         if (!e || (tl = top_level(e, 0)) < 0) continue;
         if (value_at(r, e, tl, &v, &vn, &d)) {
-            if (!r->need_failed || (tl != L_OPT && tl < L_DEFAULT)) return -1;
+            /* A rule stands for the level below it that sets the setting, if any. */
+            int set = tl == L_RULE ? top_level(e, L_RULE + 1) : tl;
+            if (!r->need_failed || (set >= 0 && set != L_OPT && set < L_DEFAULT)) return -1;
             r->failed = r->need_failed = 0;
             continue;
         }
@@ -805,6 +1003,12 @@ static int shown_level(const Ent *e) {
     return 0;
 }
 
+/* Where the value is set: a rule's, the level below it that sets the setting, if one does above the defaults. */
+static int origin_level(const Ent *e) {
+    int lv = shown_level(e), below = lv == L_RULE ? top_level(e, L_RULE + 1) : -1;
+    return below >= 0 && below < L_DEFAULT ? below : lv;
+}
+
 const char *xs_value(const XSettings *s, size_t i) {
     const Ent *e;
     if (i >= s->nshown) return NULL;
@@ -813,7 +1017,7 @@ const char *xs_value(const XSettings *s, size_t i) {
 }
 
 const char *xs_origin(const XSettings *s, size_t i) {
-    return i < s->nshown ? s->shown[i]->lv[shown_level(s->shown[i])]->origin : NULL;
+    return i < s->nshown ? s->shown[i]->lv[origin_level(s->shown[i])]->origin : NULL;
 }
 
 const char *xs_get(const XSettings *s, const char *name) {

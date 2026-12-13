@@ -6,9 +6,9 @@
 #   [--developer-dir D] --target T PROJECT.xcodeproj prints NAME = value per setting, sorted bytewise, as the body of
 #   Xcode 27.2's -showBuildSettings: for every fixture, target and configuration with a golden.settings.T.C.txt,
 #   every key some level sets (the target's and the project's configuration, and each one's .xcconfig) is printed,
-#   nothing else but the built-ins, and each printed line equals the golden's line for that key, the host paths
-#   given for @PROJECT@, @BUILD@, @SDK@ and @DEVELOPER@, but for the keys named in skip_reason below, whose golden
-#   values come from Xcode's defaults, which drydock does not have yet. Without --arch no [arch=...] condition
+#   nothing else but the built-ins and Xcode's defaults and rules (src/xcode/defaults_27.h; defaults_test.sh), and
+#   each printed line equals the golden's line for that key, the host paths given for @PROJECT@, @BUILD@, @SDK@ and
+#   @DEVELOPER@, with no key skipped. Without --arch no [arch=...] condition
 #   applies, as -showBuildSettings does. Refused, exit 1 and nothing printed, naming the setting and where it was
 #   set: a reference cycle, an unknown operator, an .xcconfig include cycle or escape, a condition no golden pins,
 #   and a value that needs --build-dir, --sdk-path or --developer-dir when it was not given. Usage errors exit 2.
@@ -35,49 +35,10 @@ CONFIGURATION PLATFORM_NAME CURRENT_ARCH ARCHS SDKROOT SDK_DIR SYMROOT OBJROOT B
 CONFIGURATION_BUILD_DIR TARGET_BUILD_DIR PROJECT_TEMP_DIR TARGET_TEMP_DIR DERIVED_FILE_DIR DERIVED_FILES_DIR
 DEVELOPER_DIR'
 
-# Keys whose golden value inherits into or references one of Xcode's defaults, which Task 4 brings; until then
-# drydock's value differs (or is empty, so not printed) and is not compared. Each names its golden.
-skip_reason() {  # KEY: why it is skipped, or nothing
-  case $1 in
-    # settings-*/golden.settings.*.txt `ARCHS = arm64`: the built-in is $(ARCHS_STANDARD), a default
-    # (`ARCHS_STANDARD = arm64` beside it), so it is empty, and not printed, until Task 4.
-    (ARCHS) echo 'ARCHS is $(ARCHS_STANDARD), a default' ;;
-    # iterm2-*/golden.settings.*.Deployment.txt `GCC_VERSION = com.apple.compilers.llvm.clang.1_0`: every iTerm2
-    # target sets GCC_VERSION = "" at the target level, which outranks the defaults, and every other key set to ""
-    # there prints empty (so not at all), yet GCC_VERSION prints the clang identifier. So an empty GCC_VERSION is
-    # not inherited from a table: Task 4 needs a rule of its own for it, not just a defaults entry.
-    (GCC_VERSION) echo 'an empty GCC_VERSION is the default compiler' ;;
-    # colorpicker-3.2.9/golden.settings.ColorPicker.Release.txt `INSTALL_PATH = /Library/Frameworks`: the project's
-    # $(LOCAL_LIBRARY_DIR)/Frameworks, LOCAL_LIBRARY_DIR = /Library a default.
-    (INSTALL_PATH) echo 'INSTALL_PATH refers to $(LOCAL_LIBRARY_DIR), a default' ;;
-  esac
-}
-
-# The default a search path's golden value begins with, which Task 4 brings and drydock does not print yet: Xcode
-# puts $(BUILT_PRODUCTS_DIR)/include before HEADER_SEARCH_PATHS (ENABLE_DEFAULT_HEADER_SEARCH_PATHS = YES, a default;
-# settings-space-in-path's `HEADER_SEARCH_PATHS = @BUILD@/Release/include "@PROJECT@/My Dir" ...`), and
-# $(BUILT_PRODUCTS_DIR) before FRAMEWORK_SEARCH_PATHS and LIBRARY_SEARCH_PATHS (ENABLE_DEFAULT_SEARCH_PATHS = YES;
-# iterm2-*'s `FRAMEWORK_SEARCH_PATHS = @BUILD@/Deployment @PROJECT@ ...`). What follows it is compared.
-default_prefix() {  # KEY CONFIG
-  case $1 in
-    (HEADER_SEARCH_PATHS) echo "@BUILD@/$2/include" ;;
-    (FRAMEWORK_SEARCH_PATHS | LIBRARY_SEARCH_PATHS) echo "@BUILD@/$2" ;;
-  esac
-}
-
-# The golden's line for KEY in GOLDEN, its default prefix (and the space after it) taken off; nothing where the
-# golden has no line, or nothing is left of it. Sets want_bad when the golden lacks the prefix it should have.
-golden_line() {  # KEY GOLDEN CONFIG
-  _gl=$(grep "^$1 = " "$2")
-  _pre=$(default_prefix "$1" "$3")
-  [ -n "$_gl" ] && [ -n "$_pre" ] || { printf '%s' "$_gl"; return; }
-  _v=${_gl#"$1 = "}
-  case $_v in
-    ("$_pre") ;;
-    ("$_pre "*) _v=${_v#"$_pre "}; [ -z "$_v" ] || printf '%s = %s' "$1" "$_v" ;;
-    (*) want_bad="$want_bad; the golden's $1 does not begin with $_pre" ;;
-  esac
-}
+# The names Xcode's defaults table and rules give, which settings prints with no level setting them.
+sed -n '/^static const XdEntry kDefaults27\[\]/,/^};/s/^    {"\([A-Za-z0-9_]*\)", .*/\1/p' "$HERE/../../src/xcode/defaults_27.h" >"$T/defaults"
+printf '%s\n' ARCHS_STANDARD GCC_VERSION HEADER_SEARCH_PATHS FRAMEWORK_SEARCH_PATHS LIBRARY_SEARCH_PATHS >>"$T/defaults"
+[ "$(wc -l <"$T/defaults")" -ge 300 ] || { echo "FAIL src/xcode/defaults_27.h names too few defaults"; exit 1; }
 
 # A line with the four host paths made tokens again, longest first.
 tokens() {  # W
@@ -137,34 +98,30 @@ level_keys() {  # W T C
   sort -u "$T/keys" -o "$T/keys"
 }
 
-# compare OUT GOLDEN: every key of $T/keys that GOLDEN prints is in OUT (Xcode prints no empty value, nor one
-# whose only assignments' conditions do not apply), OUT holds those and the built-ins only, and each OUT line not
-# skipped equals GOLDEN's line for its key, a search path's after its default prefix (CONFIG's, Release when not
-# given). Sets cmp_bad (a description, empty when it holds) and cmp_n (lines compared).
+# compare OUT GOLDEN: every key of $T/keys that GOLDEN prints with a value is in OUT (Xcode prints no empty value,
+# nor one whose only assignments' conditions do not apply), OUT holds those, the built-ins and Xcode's defaults
+# only, and each OUT line equals GOLDEN's line for its key. Sets cmp_bad (a description, empty when it holds) and
+# cmp_n (lines compared).
 compare() {
-  cmp_bad= cmp_n=0 want_bad= _cc=${3:-Release}
+  cmp_bad= cmp_n=0
   while IFS= read -r k; do
-    [ -n "$(golden_line "$k" "$2" "$_cc")" ] && [ -z "$(skip_reason "$k")" ] || continue
+    grep -q "^$k = ." "$2" || continue
     grep -q "^$k = " "$1" || { cmp_bad="$cmp_bad; $k is set but not printed"; }
   done <"$T/keys"
   for k in $BUILTINS; do
-    [ -z "$(skip_reason "$k")" ] || continue
     grep -q "^$k = " "$1" || cmp_bad="$cmp_bad; the built-in $k is not printed"
   done
+  _known=" $(cat "$T/keys" "$T/defaults" | tr '\n' ' ') $(echo $BUILTINS) "
   while IFS= read -r line; do
     k=${line%% = *}
-    case " $(tr '\n' ' ' <"$T/keys") $(echo $BUILTINS) " in
+    case $_known in
       (*" $k "*) ;;
-      (*) cmp_bad="$cmp_bad; prints $k, which no level sets and is no built-in"; continue ;;
+      (*) cmp_bad="$cmp_bad; prints $k, which no level sets and is no built-in or default"; continue ;;
     esac
-    [ -z "$(skip_reason "$k")" ] || continue
-    want=$(golden_line "$k" "$2" "$_cc")
+    want=$(grep "^$k = " "$2")
     if [ "$want" = "$line" ]; then cmp_n=$((cmp_n + 1))
     else cmp_bad="$cmp_bad; '$line' is not the golden's '$want'"; fi
   done <"$1"
-  # golden_line ran in command substitutions above; once more here, for want_bad.
-  for k in HEADER_SEARCH_PATHS FRAMEWORK_SEARCH_PATHS LIBRARY_SEARCH_PATHS; do golden_line "$k" "$2" "$_cc" >/dev/null; done
-  cmp_bad="$cmp_bad$want_bad"
 }
 
 # lay NAME: the fixture copied (or laid out as its skeleton) to $T/w/NAME; W its real path.
@@ -202,7 +159,7 @@ for d in "$FX"/*/; do
         "$W/project.xcodeproj"
       if [ "$rc" != 0 ]; then flunk "$name $t $c: exit $rc, $(cat "$T/err")"; continue; fi
       if ! level_keys "$W" "$t" "$c"; then flunk "$name $t $c: could not read its levels' keys"; continue; fi
-      compare "$T/out" "$g" "$c"
+      compare "$T/out" "$g"
       if [ -n "$cmp_bad" ]; then flunk "$name $t $c:$(printf '%s' "$cmp_bad" | cut -c1-600)"
       else lines=$((lines + cmp_n)); fi
       sort -c "$T/out" 2>/dev/null || flunk "$name $t $c: not sorted bytewise"
@@ -239,14 +196,11 @@ has "levels: the target's configuration wins, then its .xcconfig, then the proje
 lay settings-space-in-path
 run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib "$W/project.xcodeproj"
 has "a list joins its elements verbatim, a quoted one quoted and a spaced one not" \
-  'HEADER_SEARCH_PATHS = "@PROJECT@/My Dir" @PROJECT@/Split Dir other'
+  'HEADER_SEARCH_PATHS = @BUILD@/Release/include "@PROJECT@/My Dir" @PROJECT@/Split Dir other'
 level_keys "$W" Lib Release
 sed 's|"@PROJECT@/My Dir"|@PROJECT@/My Dir|' "$FX/settings-space-in-path/golden.settings.Lib.Release.txt" >"$T/off"
-compare "$T/out" "$T/off" Release
+compare "$T/out" "$T/off"
 case $cmp_bad in (*HEADER_SEARCH_PATHS*) pass "a search path's join one quote off is seen" ;; (*) flunk "a search path one quote off still matches" ;; esac
-sed 's|= @BUILD@/Release/include |= |' "$FX/settings-space-in-path/golden.settings.Lib.Release.txt" >"$T/off"
-compare "$T/out" "$T/off" Release
-case $cmp_bad in (*"does not begin with @BUILD@/Release/include"*) pass "a golden without the default prefix is seen" ;; (*) flunk "a golden without the default prefix is not seen" ;; esac
 lay settings-inherited-bottom
 run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib "$W/project.xcodeproj"
 has "\$(inherited) with nothing below is empty, its space kept" 'OTHER_CFLAGS =  -DX'

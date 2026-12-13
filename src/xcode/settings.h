@@ -16,18 +16,20 @@ typedef struct {
 } XSettingsOpts;
 typedef struct XSettings XSettings;
 
-/* Resolves target xp_target(p, target)'s settings. Levels, highest first: the options' directories; the target's
- * configuration; its .xcconfig; the project's configuration; its .xcconfig; the defaults table; the built-ins. Each
- * level's assignment of a NAME is the one whose [sdk=][arch=][config=] conditions apply with the most conditions;
- * $(inherited) is the next level's value. References expand with a visited set, at most 256 deep, and all the
+/* Resolves target xp_target(p, target)'s settings. Levels, highest first: Xcode's rules, each reading the levels
+ * below as $(inherited) (the default search paths before the levels' own, an empty GCC_VERSION the default compiler,
+ * ARCHS filtered by VALID_ARCHS); the options' directories; the target's configuration; its .xcconfig; the project's
+ * configuration; its .xcconfig; the era's defaults table (defaults.h) and ARCHS_STANDARD by the deployment target;
+ * the built-ins. Each level's assignment of a NAME is the one whose [sdk=][arch=][config=] conditions apply with the
+ * most conditions; $(inherited) is the next level's value. References expand with a visited set, at most 256 deep, and all the
  * values together are at most xp_output_cap() bytes. 0 with *out, or 1 with why naming the setting and where it
  * was set: a cycle, an unknown operator or condition, an .xcconfig refused, a construct no golden pins. */
 int xs_resolve(const XProject *, size_t target, const XSettingsOpts *, XSettings **out, char *why, size_t whysz);
 size_t xs_count(const XSettings *);                   /* sorted bytewise by name */
 const char *xs_name(const XSettings *, size_t i);
 const char *xs_value(const XSettings *, size_t i);    /* fully expanded */
-/* "target:CONFIG", "target-xcconfig:FILE:LINE", "project:CONFIG", "project-xcconfig:FILE:LINE", "default:N",
- * "builtin": where the value's assignment is. */
+/* "target:CONFIG", "target-xcconfig:FILE:LINE", "project:CONFIG", "project-xcconfig:FILE:LINE", "default:N" (Xcode N's
+ * table or rules), "builtin": where the value's assignment is; for a rule's value, the level below that sets it. */
 const char *xs_origin(const XSettings *, size_t i);
 const char *xs_get(const XSettings *, const char *name);   /* NULL if unset */
 const char *xs_xcode(const XSettings *);                   /* the defaults table used */
