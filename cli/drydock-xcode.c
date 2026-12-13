@@ -18,6 +18,13 @@
  *                          [--developer-dir D] --target T PROJECT.xcodeproj
  *     prints target T's build settings, NAME = value, sorted, as Xcode's -showBuildSettings (see src/xcode/settings.h).
  *
+ *   drydock-xcode flags [settings' options] --target T --language c|objective-c|c++|objective-c++ PROJECT.xcodeproj
+ *     prints the clang arguments T's settings give a compile in that language, one per line, in the order of Xcode
+ *     27.2's compile line (see src/xcode/flags.h); --arch is x86_64 by default.
+ *
+ *   drydock-xcode classify NAME...
+ *     for testing: prints NAME<TAB>translated, no-effect or unknown, how flags classifies each setting.
+ *
  *   drydock-xcode xcconfig-dump FILE --root DIR
  *     for testing: prints the .xcconfig FILE's assignments, includes spliced in, one per line,
  *     FILE:LINE<TAB>NAME<TAB>CONDITIONS<TAB>VALUE (see src/xcode/xcconfig.h); an include outside DIR is refused.
@@ -33,6 +40,7 @@
 #include <unistd.h>
 
 #include "asciiplist.h"
+#include "flags.h"
 #include "pbxproj.h"
 #include "plist_dump.h"
 #include "settings.h"
@@ -46,10 +54,14 @@
 #define EXPORT_USAGE "drydock-xcode export [-r] -t NAME [-t NAME...] [sexport] PROJECT.xcodeproj"
 #define SETTINGS_USAGE "drydock-xcode settings [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
     " [--sdk-path P] [--developer-dir D] --target T PROJECT.xcodeproj"
+#define FLAGS_USAGE "drydock-xcode flags [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
+    " [--sdk-path P] [--developer-dir D] --target T --language c|objective-c|c++|objective-c++ PROJECT.xcodeproj"
+#define CLASSIFY_USAGE "drydock-xcode classify NAME..."
 #define XCCONFIG_USAGE "drydock-xcode xcconfig-dump FILE --root DIR"
 
 static int usage(void) {
-    fprintf(stderr, "usage: drydock-xcode plist-dump FILE\n       " INPUTS_USAGE "\n       " EXPORT_USAGE "\n       " SETTINGS_USAGE "\n       " XCCONFIG_USAGE "\n");
+    fprintf(stderr, "usage: drydock-xcode plist-dump FILE\n       " INPUTS_USAGE "\n       " EXPORT_USAGE "\n       " SETTINGS_USAGE
+            "\n       " FLAGS_USAGE "\n       " CLASSIFY_USAGE "\n       " XCCONFIG_USAGE "\n");
     return 2;
 }
 
@@ -203,35 +215,49 @@ static int settings_usage(void) {
     return 2;
 }
 
+static int flags_usage(void) {
+    fprintf(stderr, "usage: " FLAGS_USAGE "\n");
+    return 2;
+}
+
+/* The settings options, --target and the project, and --language where LANGUAGE is given: 0, or 2 on a usage error. */
+static int settings_args(int argc, char **argv, XSettingsOpts *o, const char **target, const char **project,
+                         const char **language) {
+    int a;
+    memset(o, 0, sizeof *o);
+    *target = *project = NULL;
+    for (a = 2; a < argc; a++) {
+        const char **slot = NULL;
+        if (!strcmp(argv[a], "--configuration")) slot = &o->configuration;
+        else if (!strcmp(argv[a], "--sdk")) slot = &o->sdk;
+        else if (!strcmp(argv[a], "--arch")) slot = &o->arch;
+        else if (!strcmp(argv[a], "--xcode")) slot = &o->xcode;
+        else if (!strcmp(argv[a], "--build-dir")) slot = &o->build_dir;
+        else if (!strcmp(argv[a], "--sdk-path")) slot = &o->sdk_path;
+        else if (!strcmp(argv[a], "--developer-dir")) slot = &o->developer_dir;
+        else if (!strcmp(argv[a], "--target")) slot = target;
+        else if (language && !strcmp(argv[a], "--language")) slot = language;
+        else if (argv[a][0] == '-' || *project) return 2;
+        else { *project = argv[a]; continue; }
+        if (a + 1 >= argc || *slot || !argv[a + 1][0]) return 2;
+        *slot = argv[++a];
+    }
+    if (!*target || !*project) return 2;
+    if ((o->build_dir && o->build_dir[0] != '/') || (o->sdk_path && o->sdk_path[0] != '/') ||
+        (o->developer_dir && o->developer_dir[0] != '/'))
+        return 2;
+    return 0;
+}
+
 /* Target T's settings, NAME = value per line; nothing printed on a refusal. */
 static int settings(int argc, char **argv) {
     XSettingsOpts o;
-    const char *target = NULL, *project = NULL;
+    const char *target, *project;
     XProject *p;
     XSettings *s;
     char why[2048];
     size_t i, total = 0;
-    int a;
-    memset(&o, 0, sizeof o);
-    for (a = 2; a < argc; a++) {
-        const char **slot = NULL;
-        if (!strcmp(argv[a], "--configuration")) slot = &o.configuration;
-        else if (!strcmp(argv[a], "--sdk")) slot = &o.sdk;
-        else if (!strcmp(argv[a], "--arch")) slot = &o.arch;
-        else if (!strcmp(argv[a], "--xcode")) slot = &o.xcode;
-        else if (!strcmp(argv[a], "--build-dir")) slot = &o.build_dir;
-        else if (!strcmp(argv[a], "--sdk-path")) slot = &o.sdk_path;
-        else if (!strcmp(argv[a], "--developer-dir")) slot = &o.developer_dir;
-        else if (!strcmp(argv[a], "--target")) slot = &target;
-        else if (argv[a][0] == '-' || project) return settings_usage();
-        else { project = argv[a]; continue; }
-        if (a + 1 >= argc || *slot || !argv[a + 1][0]) return settings_usage();
-        *slot = argv[++a];
-    }
-    if (!target || !project) return settings_usage();
-    if ((o.build_dir && o.build_dir[0] != '/') || (o.sdk_path && o.sdk_path[0] != '/') ||
-        (o.developer_dir && o.developer_dir[0] != '/'))
-        return settings_usage();
+    if (settings_args(argc, argv, &o, &target, &project, NULL)) return settings_usage();
     if (xp_open(project, &target, 1, &p, why, sizeof why)) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
     if (xs_resolve(p, 0, &o, &s, why, sizeof why)) {
         xp_close(p);
@@ -253,6 +279,54 @@ static int settings(int argc, char **argv) {
     xs_free(s);
     xp_close(p);
     if (fflush(stdout) || ferror(stdout)) { fprintf(stderr, "drydock-xcode: cannot write the settings\n"); return 1; }
+    return 0;
+}
+
+/* Target T's clang arguments for one language, one per line; nothing printed on a refusal. */
+static int flags(int argc, char **argv) {
+    XSettingsOpts o;
+    const char *target, *project, *language = NULL;
+    XProject *p;
+    XSettings *s;
+    XArg *a;
+    char why[2048];
+    size_t i, n, total = 0;
+    int rc;
+    if (settings_args(argc, argv, &o, &target, &project, &language) || !language ||
+        (strcmp(language, "c") && strcmp(language, "objective-c") && strcmp(language, "c++") &&
+         strcmp(language, "objective-c++")))
+        return flags_usage();
+    if (!o.arch) o.arch = "x86_64";
+    if (xp_open(project, &target, 1, &p, why, sizeof why)) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
+    if (xs_resolve(p, 0, &o, &s, why, sizeof why)) {
+        xp_close(p);
+        fprintf(stderr, "drydock-xcode: target %s: %s\n", target, why);
+        return 1;
+    }
+    rc = xf_flags(s, language, &a, &n, why, sizeof why);
+    xs_free(s);
+    xp_close(p);
+    if (rc) { fprintf(stderr, "drydock-xcode: target %s, %s: %s\n", target, language, why); return 1; }
+    for (i = 0; i < n; i++) total += strlen(a[i].arg) + 1;
+    if (total > xp_output_cap()) {
+        fprintf(stderr, "drydock-xcode: target %s, %s: its arguments would make more than %lu bytes of output\n",
+                target, language, (unsigned long)xp_output_cap());
+        xf_free(a, n);
+        return 1;
+    }
+    for (i = 0; i < n; i++) printf("%s\n", a[i].arg);
+    xf_free(a, n);
+    if (fflush(stdout) || ferror(stdout)) { fprintf(stderr, "drydock-xcode: cannot write the arguments\n"); return 1; }
+    return 0;
+}
+
+/* The test-only classifier: NAME<TAB>class per name. */
+static int classify(int argc, char **argv) {
+    static const char *const names[] = {"unknown", "translated", "no-effect"};
+    int a;
+    if (argc < 3) { fprintf(stderr, "usage: " CLASSIFY_USAGE "\n"); return 2; }
+    for (a = 2; a < argc; a++) printf("%s\t%s\n", argv[a], names[xf_classify(argv[a])]);
+    if (fflush(stdout) || ferror(stdout)) { fprintf(stderr, "drydock-xcode: cannot write the classes\n"); return 1; }
     return 0;
 }
 
@@ -281,6 +355,8 @@ int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], "inputs")) return inputs(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "export")) return export_(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "settings")) return settings(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "flags")) return flags(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "classify")) return classify(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "xcconfig-dump")) return xcconfig_dump(argc, argv);
     if (argc != 3 || strcmp(argv[1], "plist-dump") || (argv[2][0] == '-' && argv[2][1])) return usage();
     return plist_dump_file(argv[2]);

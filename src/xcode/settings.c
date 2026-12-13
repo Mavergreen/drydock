@@ -37,7 +37,9 @@ typedef struct {
     size_t mlen[NLEVELS];
     unsigned depth[NLEVELS];
     unsigned char state[NLEVELS];    /* 0, 1 expanding, 2 done */
+    const char *spliced[NLEVELS];    /* the setting a reference to which put a space or tab in the value, if one did */
     int shown;
+    const char *refused;             /* not shown: why, when an option or the product type left it out */
 } Ent;
 
 struct XSettings {
@@ -47,7 +49,7 @@ struct XSettings {
     size_t nshown;
     char **strs;
     size_t nstrs, capstrs;
-    const char *xcode;
+    const char *xcode, *kind;
 };
 
 typedef struct {
@@ -60,6 +62,7 @@ typedef struct {
     size_t bytes, live, cap;
     struct { Ent *e; int lv; } stk[XS_MAX_DEPTH + 1];
     int sp, frames;
+    const char **spliced;   /* the value being expanded's Ent.spliced */
 } R;
 
 typedef struct { char *s; size_t n, cap; } Buf;
@@ -429,7 +432,7 @@ static int expand(R *r, Ent *e, int lv, const char *s, size_t n, Buf *b, unsigne
 /* The reference REF (N bytes, already expanded), NAME or NAME:OP, made in E's assignment at LV, into B. */
 static int reference(R *r, Ent *e, int lv, const char *ref, size_t n, Buf *b, unsigned *depth) {
     const char *colon = memchr(ref, ':', n), *v = "";
-    size_t nl = colon ? (size_t)(colon - ref) : n, vn = 0, i;
+    size_t nl = colon ? (size_t)(colon - ref) : n, vn = 0, i, at = b->n;
     unsigned d = 0;
     int shown = (int)(n > 200 ? 200 : n);
     Ent *t = NULL;
@@ -452,8 +455,13 @@ static int reference(R *r, Ent *e, int lv, const char *ref, size_t n, Buf *b, un
     }
     if (tl >= 0 && value_at(r, t, tl, &v, &vn, &d)) return -1;
     if (d > *depth) *depth = d;
-    if (colon) return apply_op(r, ref, shown, colon + 1, n - nl - 1, v, vn, b);
-    return buf_add(r, b, v, vn);
+    if (colon ? apply_op(r, ref, shown, colon + 1, n - nl - 1, v, vn, b) : buf_add(r, b, v, vn)) return -1;
+    /* What the reference put in the value: its spaces and tabs, $(inherited)'s aside, are the referred-to setting's. */
+    if (r->spliced && !*r->spliced && tl >= 0) {
+        if (t == e) *r->spliced = t->spliced[tl];
+        else if (memchr(b->s + at, ' ', b->n - at) || memchr(b->s + at, '\t', b->n - at)) *r->spliced = t->name;
+    }
+    return 0;
 }
 
 static int expand_body(R *r, Ent *e, int lv, const char *s, size_t n, Buf *b, unsigned *depth);
@@ -635,6 +643,7 @@ static int value_body(R *r, Ent *e, int lv, const char **out, size_t *outn, unsi
     Buf b = {NULL, 0, 0};
     unsigned d = 0;
     int i;
+    const char **outer = r->spliced;
     if (e->state[lv] == 2) {
         *out = e->memo[lv] ? e->memo[lv] : "";
         *outn = e->mlen[lv];
@@ -657,6 +666,8 @@ static int value_body(R *r, Ent *e, int lv, const char **out, size_t *outn, unsi
     r->stk[r->sp].lv = lv;
     r->sp++;
     e->state[lv] = 1;
+    e->spliced[lv] = NULL;
+    r->spliced = &e->spliced[lv];
     if (!a->value) {
         r->need_failed = 1;
         if (a->unmodelled == 1)
@@ -676,6 +687,7 @@ static int value_body(R *r, Ent *e, int lv, const char **out, size_t *outn, unsi
         failc(r, "references nest deeper than %d", XS_MAX_DEPTH);
         goto fail;
     }
+    r->spliced = outer;
     r->sp--;
     r->live -= b.n;
     r->bytes += b.n;
@@ -688,6 +700,7 @@ static int value_body(R *r, Ent *e, int lv, const char **out, size_t *outn, unsi
     *depth = d + 1;
     return 0;
 fail:
+    r->spliced = outer;
     buf_drop(r, &b);
     r->sp--;
     e->state[lv] = 0;
@@ -930,7 +943,7 @@ static int resolve(R *r, const XProject *p, size_t target) {
         if (!(r->config = str_at(list, "defaultConfigurationName")))
             return fail(r, "the project names no defaultConfigurationName; give --configuration");
     }
-    if (!(who = kfmt(r, "target %s", t->name))) return -1;
+    if (!(who = kfmt(r, "target %s", t->name)) || !(r->s->kind = kdup(r, r->kind))) return -1;
     if (!(tcfg = config_of(r, p, who, str_at(tobj, "buildConfigurationList"), &tcid))) return -1;
     if (!(pcfg = config_of(r, p, "the project", str_at(root, "buildConfigurationList"), &pcid))) return -1;
     if (builtins(r, p, t->name) || defaults(r) || dict_level(r, L_TARGET, tcfg, tcid, "target") ||
@@ -963,6 +976,7 @@ static int resolve(R *r, const XProject *p, size_t target) {
             int set = tl == L_RULE ? top_level(e, L_RULE + 1) : tl;
             if (!r->need_failed || (set >= 0 && set != L_OPT && set < L_DEFAULT)) return -1;
             r->failed = r->need_failed = 0;
+            if (!(e->refused = kdup(r, r->why))) return -1;
             continue;
         }
         e->shown = 1;
@@ -1026,7 +1040,20 @@ const char *xs_get(const XSettings *s, const char *name) {
     return e->memo[shown_level(e)] ? e->memo[shown_level(e)] : "";
 }
 
+const char *xs_spliced(const XSettings *s, const char *name) {
+    const Ent *e = find(s, name);
+    return e && e->shown ? e->spliced[shown_level(e)] : NULL;
+}
+
 const char *xs_xcode(const XSettings *s) { return s->xcode; }
+const char *xs_product_type(const XSettings *s) { return s->kind; }
+
+int xs_refused(const XSettings *s, const char *name, const char **reason) {
+    const Ent *e = find(s, name);
+    if (!e || e->shown || !e->refused) return 0;
+    if (reason) *reason = e->refused;
+    return 1;
+}
 
 void xs_free(XSettings *s) {
     size_t i;

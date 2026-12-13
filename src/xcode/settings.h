@@ -31,8 +31,16 @@ const char *xs_value(const XSettings *, size_t i);    /* fully expanded */
 /* "target:CONFIG", "target-xcconfig:FILE:LINE", "project:CONFIG", "project-xcconfig:FILE:LINE", "default:N" (Xcode N's
  * table or rules), "builtin": where the value's assignment is; for a rule's value, the level below that sets it. */
 const char *xs_origin(const XSettings *, size_t i);
-const char *xs_get(const XSettings *, const char *name);   /* NULL if unset */
+const char *xs_get(const XSettings *, const char *name);   /* NULL if unset, or refused as xs_refused says */
+/* 1 when NAME has no value because resolving it was refused, but not the whole target: it needs an option not given
+ * (--build-dir and the like), or drydock does not model Xcode's value for the target's product type; *reason (if
+ * REASON) is why, naming the setting, the product type or the option. 0 when xs_get's NULL means unset. */
+int xs_refused(const XSettings *, const char *name, const char **reason);
+/* The setting whose value, put in NAME's by a reference ($(inherited) aside, which passes on its own), brought a
+ * space or tab into it; NULL when every space and tab in NAME's value is written in it or the levels it inherits. */
+const char *xs_spliced(const XSettings *, const char *name);
 const char *xs_xcode(const XSettings *);                   /* the defaults table used */
+const char *xs_product_type(const XSettings *);            /* the target's productType */
 void xs_free(XSettings *);
 
 #endif
