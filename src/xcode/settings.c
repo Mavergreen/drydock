@@ -472,7 +472,8 @@ static int reference(R *r, Ent *e, int lv, const char *ref, size_t n, Buf *b, un
     /* What the reference put in the value: its spaces and tabs, $(inherited)'s aside, are the referred-to setting's. */
     if (r->spliced && !*r->spliced && tl >= 0) {
         if (t == e) *r->spliced = t->spliced[tl];
-        else if (memchr(b->s + at, ' ', b->n - at) || memchr(b->s + at, '\t', b->n - at)) *r->spliced = t->name;
+        else if (b->n > at && (memchr(b->s + at, ' ', b->n - at) || memchr(b->s + at, '\t', b->n - at)))
+            *r->spliced = t->name;
     }
     return 0;
 }

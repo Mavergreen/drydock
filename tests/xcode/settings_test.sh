@@ -292,6 +292,12 @@ run "$W" --target Lib "$W/project.xcodeproj"
 has "references 256 deep resolve" 'R255 = end'
 chainrefs 256
 refused "references 257 deep" "$W" R256 'deeper than 256' -- --target Lib "$W/project.xcodeproj"
+# A reference to an empty value at the start of a value, through an operator, so nothing is added: empty, not printed.
+gen 'EMPTY_B = "";\nUSES_EMPTY = "$(EMPTY_B:lower)";\nUSES_EMPTY2 = "$(EMPTY_B:lower) x";'
+run "$W" --target Lib "$W/project.xcodeproj"
+[ "$rc" = 0 ] && ! grep -q -e '^USES_EMPTY = ' -e '^EMPTY_B = ' "$T/out" && grep -qxF 'USES_EMPTY2 =  x' "$T/out" &&
+  pass "a reference to an empty value, first in a value, adds nothing" ||
+  flunk "a reference to an empty value: exit $rc, $(grep -e EMPTY "$T/out") $(cat "$T/err")"
 # Within one value, references nest in references, $(Z$(Z...$(R)...)); each nesting is a frame of expansion, as is
 # each setting referred to, and the frames together are limited, so 250 settings each nesting 62 deep (250 x 64
 # frames, a crash on an 8 MB stack before the limit) are refused naming a setting, not a SIGSEGV (139).
