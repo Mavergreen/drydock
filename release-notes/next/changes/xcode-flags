@@ -1,0 +1,1 @@
+drydock-xcode flags turns a target's settings into clang arguments, header maps and implicit search paths, refusing what it cannot translate.

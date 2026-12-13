@@ -13,7 +13,7 @@ every run, so the build fails first if it ever could not.
 ## How a release is numbered
 
 This repo declares `semver` (INGREDIENTS.md, `## Versioning`). Shipyard's `release-version.sh`
-derives the next tag from the newest `vX.Y.Z` tag and the one word in `<tag>/kind`: `major`,
-`minor` or `patch`. Write `next/kind`, run `sh "$SHIPYARD_SCRIPTS/release-version.sh" --product
-drydock`, rename `next/` to the tag it prints, then add `changes/`. A publishing run refuses a
-release with no `kind` or no `changes/`.
+derives the next tag from the newest `vX.Y.Z` tag and the one word in `next/kind`: `major`,
+`minor` or `patch`. Commit `next/kind` and one `next/changes/<slug>` per change, one sentence each;
+they stay in `next/`, and `sh "$SHIPYARD_SCRIPTS/release-version.sh" --product drydock` prints the
+tag they give. A publishing run refuses a release with no `kind` or no `changes/`.
