@@ -1,0 +1,5 @@
+# iterm2's own row for ColorPicker, from mavergreen-iterm2's cmake/ITermColorPicker.cmake: target, key, value, class, why
+ColorPicker	ARC	ON	xcode	dc31416: ITermColorPicker.cmake, settings from ColorPicker.xcodeproj, target ColorPicker, Release configuration: ARC on, gnu99
+ColorPicker	C_STANDARD	99	xcode	dc31416: ITermColorPicker.cmake, settings from ColorPicker.xcodeproj, target ColorPicker, Release configuration: ARC on, gnu99
+ColorPicker	C_EXTENSIONS	ON	xcode	dc31416: ITermColorPicker.cmake, settings from ColorPicker.xcodeproj, target ColorPicker, Release configuration: ARC on, gnu99
+ColorPicker	OPTIMIZATION	s	xcode	70c191e: ITermColorPicker.cmake, Release sets no GCC_OPTIMIZATION_LEVEL: Xcode's default, s

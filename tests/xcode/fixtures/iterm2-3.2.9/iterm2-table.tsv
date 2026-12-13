@@ -1,0 +1,49 @@
+# iterm2's own table for iTerm2 3.2.9, from mavergreen-iterm2's cmake/targets/3.2.9.cmake: target, key, value, class, why
+iTerm2	ARC	OFF	xcode	dc31416: ITermTargets.cmake, ARC is CLANG_ENABLE_OBJC_ARC, unset in the project means OFF
+iTerm2	PREFIX_HEADER		xcode	dc31416: ITermTargets.cmake, PREFIX_HEADER is GCC_PREFIX_HEADER, or empty
+iTerm2	C_STANDARD	99	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+iTerm2	C_EXTENSIONS	OFF	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+iTerm2	OPTIMIZATION	3	xcode	70c191e: the optimization level upstream shipped, the app at -O3, kept in 8af0814: the 3.2.9 table, one row per target from its Deployment configuration (target level, else project level)
+iTerm2	INCLUDES	sources/proto	iterm2	CMake stand-in for Xcode's header map: sources/proto first so Api.pbobjc.h resolves to iTerm2's (iterm2 tests/target-settings-test.sh:155 pins it first; the pbxproj has no such path)
+iTerm2	INCLUDES	.	xcode	dc31416: ITermTargets.cmake, INCLUDES is HEADER_SEARCH_PATHS, relative to SOURCE_DIR
+iTerm2	INCLUDES	ThirdParty	xcode	dc31416: ITermTargets.cmake, INCLUDES is HEADER_SEARCH_PATHS, relative to SOURCE_DIR
+iTerm2	OBJC_WEAK	ON	xcode	8af0814: rows gain OBJC_WEAK (CLANG_ENABLE_OBJC_WEAK), which 3.2.9's Deployment settings use
+iTerm2	DEFINES	ITERM_NO_METAL	iterm2	455e2a5: patch 0013, ITERM_NO_METAL; ITermTargets.cmake: DEFINES are preprocessor definitions this build adds
+iTerm2	DEFINES	ITERM_NO_TOUCH_BAR	iterm2	123ec0a: patch 0016, ITERM_NO_TOUCH_BAR; ITermTargets.cmake: DEFINES are preprocessor definitions this build adds
+iTerm2	DEFINES	ITERM_NO_LOCAL_AUTHENTICATION	iterm2	2f84769: patch 0020, ITERM_NO_LOCAL_AUTHENTICATION; ITermTargets.cmake: DEFINES are preprocessor definitions this build adds
+iTerm2Shared	ARC	OFF	xcode	8af0814: the 3.2.9 table, one row per target from its Deployment configuration (target level, else project level)
+iTerm2Shared	PREFIX_HEADER	sources/iTerm2.pch	xcode	dc31416: ITermTargets.cmake, PREFIX_HEADER is GCC_PREFIX_HEADER, or empty
+iTerm2Shared	C_STANDARD	99	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+iTerm2Shared	C_EXTENSIONS	ON	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+iTerm2Shared	OPTIMIZATION	s	xcode	8af0814: "one row per target from its Deployment configuration in the v3.2.9 iTerm2.xcodeproj (target level, else project level)" (golden: GCC_OPTIMIZATION_LEVEL = s)
+iTerm2Shared	INCLUDES	sources/proto	iterm2	CMake stand-in for Xcode's header map: sources/proto first so Api.pbobjc.h resolves to iTerm2's (iterm2 tests/target-settings-test.sh:155 pins it first; the pbxproj has no such path)
+iTerm2Shared	INCLUDES	ThirdParty	xcode	dc31416: ITermTargets.cmake, INCLUDES is HEADER_SEARCH_PATHS, relative to SOURCE_DIR
+iTerm2Shared	INCLUDES	sources/Metal/Support	iterm2	455e2a5 (no Metal on Mavericks, patch 0013): a CMake-only change adds it; the Deployment configuration has none
+iTerm2Shared	OBJC_WEAK	ON	xcode	8af0814: rows gain OBJC_WEAK (CLANG_ENABLE_OBJC_WEAK), which 3.2.9's Deployment settings use
+iTerm2Shared	CXX_STANDARD	gnu++11	xcode	8af0814: rows gain CXX_STANDARD, which 3.2.9's Deployment settings use; ITermTargets.cmake: gnu++0x is gnu++11
+iTerm2Shared	DEFINES	ITERM_NO_METAL	iterm2	455e2a5: patch 0013, ITERM_NO_METAL; ITermTargets.cmake: DEFINES are preprocessor definitions this build adds
+iTerm2Shared	DEFINES	ITERM_NO_TOUCH_BAR	iterm2	123ec0a: patch 0016, ITERM_NO_TOUCH_BAR; ITermTargets.cmake: DEFINES are preprocessor definitions this build adds
+iTerm2Shared	DEFINES	ITERM_NO_LOCAL_AUTHENTICATION	iterm2	2f84769: patch 0020, ITERM_NO_LOCAL_AUTHENTICATION; ITermTargets.cmake: DEFINES are preprocessor definitions this build adds
+iTerm2SharedARC	ARC	ON	xcode	8af0814: the 3.2.9 table, one row per target from its Deployment configuration (target level, else project level)
+iTerm2SharedARC	PREFIX_HEADER	sources/iTerm2.pch	xcode	dc31416: ITermTargets.cmake, PREFIX_HEADER is GCC_PREFIX_HEADER, or empty
+iTerm2SharedARC	C_STANDARD	99	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+iTerm2SharedARC	C_EXTENSIONS	ON	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+iTerm2SharedARC	OPTIMIZATION	s	xcode	8af0814: "one row per target from its Deployment configuration in the v3.2.9 iTerm2.xcodeproj (target level, else project level)" (golden: GCC_OPTIMIZATION_LEVEL = s)
+iTerm2SharedARC	INCLUDES	sources/proto	iterm2	CMake stand-in for Xcode's header map: sources/proto first so Api.pbobjc.h resolves to iTerm2's (iterm2 tests/target-settings-test.sh:155 pins it first; the pbxproj has no such path)
+iTerm2SharedARC	INCLUDES	ThirdParty	xcode	dc31416: ITermTargets.cmake, INCLUDES is HEADER_SEARCH_PATHS, relative to SOURCE_DIR
+iTerm2SharedARC	CXX_STANDARD	gnu++11	xcode	8af0814: rows gain CXX_STANDARD, which 3.2.9's Deployment settings use; ITermTargets.cmake: gnu++0x is gnu++11
+iTerm2SharedARC	DEFINES	ITERM_NO_METAL	iterm2	455e2a5: patch 0013, ITERM_NO_METAL; ITermTargets.cmake: DEFINES are preprocessor definitions this build adds
+iTerm2SharedARC	DEFINES	ITERM_NO_TOUCH_BAR	iterm2	123ec0a: patch 0016, ITERM_NO_TOUCH_BAR; ITermTargets.cmake: DEFINES are preprocessor definitions this build adds
+iTerm2SharedARC	DEFINES	ITERM_NO_LOCAL_AUTHENTICATION	iterm2	2f84769: patch 0020, ITERM_NO_LOCAL_AUTHENTICATION; ITermTargets.cmake: DEFINES are preprocessor definitions this build adds
+SSKeychain	ARC	ON	xcode	8af0814: the 3.2.9 table, one row per target from its Deployment configuration (target level, else project level)
+SSKeychain	PREFIX_HEADER	ThirdParty/SSKeychain/SSKeychain-Prefix.pch	xcode	dc31416: ITermTargets.cmake, PREFIX_HEADER is GCC_PREFIX_HEADER, or empty
+SSKeychain	C_STANDARD	99	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+SSKeychain	C_EXTENSIONS	ON	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+SSKeychain	OPTIMIZATION	s	xcode	70c191e, 8af0814: Xcode's default -Os, since Deployment sets no GCC_OPTIMIZATION_LEVEL
+SSKeychain	CXX_STANDARD	gnu++11	xcode	8af0814: rows gain CXX_STANDARD, which 3.2.9's Deployment settings use; ITermTargets.cmake: gnu++0x is gnu++11
+image_decoder	ARC	ON	xcode	8af0814: the 3.2.9 table, one row per target from its Deployment configuration (target level, else project level)
+image_decoder	PREFIX_HEADER		xcode	dc31416: ITermTargets.cmake, PREFIX_HEADER is GCC_PREFIX_HEADER, or empty
+image_decoder	C_STANDARD	99	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+image_decoder	C_EXTENSIONS	ON	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+image_decoder	OPTIMIZATION	s	xcode	70c191e, 8af0814: Xcode's default -Os, since Deployment sets no GCC_OPTIMIZATION_LEVEL
+image_decoder	CXX_STANDARD	gnu++11	xcode	8af0814: rows gain CXX_STANDARD, which 3.2.9's Deployment settings use; ITermTargets.cmake: gnu++0x is gnu++11

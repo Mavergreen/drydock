@@ -1,0 +1,23 @@
+# iterm2's own table for iTerm2 3.0.15, from git -C mavergreen-iterm2 show 201c648^:cmake/targets/3.0.15.cmake: target, key, value, class, why
+iTerm2	ARC	OFF	xcode	dc31416: ITermTargets.cmake, ARC is CLANG_ENABLE_OBJC_ARC, unset in the project means OFF
+iTerm2	PREFIX_HEADER		xcode	dc31416: ITermTargets.cmake, PREFIX_HEADER is GCC_PREFIX_HEADER, or empty
+iTerm2	C_STANDARD	99	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+iTerm2	C_EXTENSIONS	OFF	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+iTerm2	OPTIMIZATION	3	xcode	70c191e: the optimization level upstream shipped, the app at -O3
+iTerm2	INCLUDES	.	xcode	dc31416: ITermTargets.cmake, INCLUDES is HEADER_SEARCH_PATHS, relative to SOURCE_DIR
+iTerm2	INCLUDES	ThirdParty	xcode	dc31416: ITermTargets.cmake, INCLUDES is HEADER_SEARCH_PATHS, relative to SOURCE_DIR
+iTerm2Shared	ARC	OFF	xcode	dc31416: rows copied by hand from the Deployment configuration (ITermTargets.cmake)
+iTerm2Shared	PREFIX_HEADER	sources/iTerm2.pch	xcode	dc31416: ITermTargets.cmake, PREFIX_HEADER is GCC_PREFIX_HEADER, or empty
+iTerm2Shared	C_STANDARD	99	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+iTerm2Shared	C_EXTENSIONS	ON	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+iTerm2Shared	OPTIMIZATION	s	xcode	70c191e: Xcode's default -Os, since Deployment sets no GCC_OPTIMIZATION_LEVEL
+SSKeychain	ARC	ON	xcode	dc31416: rows copied by hand from the Deployment configuration (ITermTargets.cmake)
+SSKeychain	PREFIX_HEADER	ThirdParty/SSKeychain/SSKeychain-Prefix.pch	xcode	dc31416: ITermTargets.cmake, PREFIX_HEADER is GCC_PREFIX_HEADER, or empty
+SSKeychain	C_STANDARD	99	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+SSKeychain	C_EXTENSIONS	ON	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+SSKeychain	OPTIMIZATION	s	xcode	70c191e: Xcode's default -Os, since Deployment sets no GCC_OPTIMIZATION_LEVEL
+image_decoder	ARC	ON	xcode	dc31416: rows copied by hand from the Deployment configuration (ITermTargets.cmake)
+image_decoder	PREFIX_HEADER		xcode	dc31416: ITermTargets.cmake, PREFIX_HEADER is GCC_PREFIX_HEADER, or empty
+image_decoder	C_STANDARD	99	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+image_decoder	C_EXTENSIONS	ON	xcode	dc31416: ITermTargets.cmake, C_STANDARD is GCC_C_LANGUAGE_STANDARD, 99 with C_EXTENSIONS ON for gnu99, OFF for c99
+image_decoder	OPTIMIZATION	s	xcode	70c191e: Xcode's default -Os, since Deployment sets no GCC_OPTIMIZATION_LEVEL

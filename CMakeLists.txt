@@ -998,7 +998,7 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS)
   drydock_add_test(NAME xcode_plist_asan COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
     sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/plist_test.sh")
   set_tests_properties(xcode_plist_asan PROPERTIES TIMEOUT 300 ENVIRONMENT "DRYDOCK_XCODE=$<TARGET_FILE:drydock-xcode-asan>")
-  foreach(cmd inputs export xcconfig settings defaults flags hmap describe)
+  foreach(cmd inputs export xcconfig settings defaults flags hmap describe iterm2_tables)
     drydock_add_test(NAME xcode_${cmd}_asan COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
       sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/${cmd}_test.sh")
     set_tests_properties(xcode_${cmd}_asan PROPERTIES TIMEOUT 600 ENVIRONMENT
@@ -1364,6 +1364,11 @@ set_tests_properties(xcode_hmap PROPERTIES TIMEOUT 300 ENVIRONMENT "DRYDOCK_XCOD
 drydock_add_test(NAME xcode_describe COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/describe_test.sh")
 set_tests_properties(xcode_describe PROPERTIES TIMEOUT 600 ENVIRONMENT "DRYDOCK_XCODE=${DRYDOCK_XCODE_EXE}")
+# platform: host-agnostic -- drydock-xcode settings and describe on the three real projects laid out as their skeletons,
+# against iterm2's hand-copied tables, and flags and describe on settings fixtures copied here.
+drydock_add_test(NAME xcode_iterm2_tables COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+  sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/iterm2_tables_test.sh")
+set_tests_properties(xcode_iterm2_tables PROPERTIES TIMEOUT 300 ENVIRONMENT "DRYDOCK_XCODE=${DRYDOCK_XCODE_EXE}")
 if(APPLE)
   # platform: Apple only -- guard malloc, where ASan is absent (10.9), under truncated and malformed plists.
   drydock_add_test(NAME xcode_plist_gmalloc COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
@@ -1371,7 +1376,7 @@ if(APPLE)
   set_property(TEST xcode_plist_gmalloc APPEND PROPERTY LABELS macos-only)
   set_tests_properties(xcode_plist_gmalloc PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 ENVIRONMENT
     "DRYDOCK_XCODE=${DRYDOCK_XCODE_EXE};DRYDOCK_XCODE_GMALLOC=1")
-  foreach(cmd inputs export xcconfig settings defaults flags hmap describe)
+  foreach(cmd inputs export xcconfig settings defaults flags hmap describe iterm2_tables)
     drydock_add_test(NAME xcode_${cmd}_gmalloc COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
       sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/${cmd}_test.sh")
     set_property(TEST xcode_${cmd}_gmalloc APPEND PROPERTY LABELS macos-only)
