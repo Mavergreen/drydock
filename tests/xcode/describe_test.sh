@@ -437,9 +437,11 @@ $_words
 EOF
   [ "$_ok" = 1 ] && pass "refuses $_what: $(cut -c1-240 "$T/err")" || flunk "$_what: stderr does not name all of$_words: $(cat "$T/err")"
 }
+# explicitFileType before lastKnownFileType, as inputs reads the phase: one no reader knows is refused there.
 gen 'explicitFileType = sourcecode.asm;' ''
 # shellcheck disable=SC2086
-refused "a source whose file type is no language" "$W" main.c sourcecode.asm -- $ALL --target Lib "$W/project.xcodeproj"
+refused "a source whose explicitFileType is no language, as inputs refuses it" "$W" 5E771F070000000000000001 \
+  'sources phase' sourcecode.asm -- $ALL --target Lib "$W/project.xcodeproj"
 for cf in "'-DA\\\\\"x'" "\\\\\"-DA'x\\\\\"" "'-DA" '-DA\\\\x' '-DA=\\"x\\"' "-DA='x'" '$(SRCROOT)/x' '-DA\\tB' '\\"\\"'; do
   gen '' "COMPILER_FLAGS = \"$cf\";"
   # shellcheck disable=SC2086
@@ -448,7 +450,8 @@ for cf in "'-DA\\\\\"x'" "\\\\\"-DA'x\\\\\"" "'-DA" '-DA\\\\x' '-DA=\\"x\\"' "-D
 done
 gen 'explicitFileType = (a);' ''
 # shellcheck disable=SC2086
-refused "an explicitFileType not a string" "$W" main.c explicitFileType 'not a string' -- $ALL --target Lib "$W/project.xcodeproj"
+refused "an explicitFileType not a string, as inputs refuses it" "$W" 5E771F070000000000000001 explicitFileType \
+  'not a string' -- $ALL --target Lib "$W/project.xcodeproj"
 gen '' 'COMPILER_FLAGS = (a, b);'
 # shellcheck disable=SC2086
 refused "COMPILER_FLAGS not a string" "$W" main.c COMPILER_FLAGS 'not a string' -- $ALL --target Lib "$W/project.xcodeproj"

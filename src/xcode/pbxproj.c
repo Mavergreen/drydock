@@ -583,8 +583,8 @@ static int phase_file(XProject *p, XTarget *t, size_t *cap, XPhase ph, const cha
     Slot *o = object(p, ref);
     const char *type, *tree, *path;
     if (!o) return -1;
-    if (str_of(p, o, "lastKnownFileType", &type)) return -1;
-    if (!type && str_of(p, o, "explicitFileType", &type)) return -1;
+    if (str_of(p, o, "explicitFileType", &type)) return -1;
+    if (!type && str_of(p, o, "lastKnownFileType", &type)) return -1;
     if (ph == XP_SOURCES) {
         if (eq(o->isa, "XCVersionGroup")) return add_existing(p, t, cap, ph, XK_MODEL, o, NULL, NULL);
         if (eq(o->isa, "PBXFileReference") && IN(type, kCodeTypes))

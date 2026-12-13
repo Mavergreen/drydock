@@ -290,8 +290,8 @@ static const char *base_of(const char *path) {
 }
 
 static const char *ftype(const BpNode *ref) {
-    const char *t = str_at(ref, "lastKnownFileType");
-    return t ? t : str_at(ref, "explicitFileType");
+    const char *t = str_at(ref, "explicitFileType");
+    return t ? t : str_at(ref, "lastKnownFileType");
 }
 
 /* A file reference that is a header: 1 for sourcecode.c.h, 0 for what is not one; -1 refused, for what may be one

@@ -482,6 +482,23 @@ sed '/loose\.h \*\/ = {/,/};/ { /lastKnownFileType/d; }' "$FX/settings-headermap
   >"$W/project.xcodeproj/project.pbxproj"
 refused "a header's extension without a file type" 5E7783C80000000000000007 loose.h 'no file type' -- --build-dir "$B" \
   --target Lib "$W/project.xcodeproj"
+# explicitFileType before lastKnownFileType, as Xcode reads them and as describe does: a Headers-phase file whose
+# explicit type is Objective-C is no header, so refused as the phase's other files are; a group's is not mapped.
+lay settings-headermap
+sed '/c\.h \*\/ = {/,/};/ s/lastKnownFileType = sourcecode\.c\.h;/explicitFileType = sourcecode.c.objc; &/' \
+  "$FX/settings-headermap/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
+grep -q 'explicitFileType = sourcecode.c.objc; lastKnownFileType = sourcecode.c.h;' "$W/project.xcodeproj/project.pbxproj" ||
+  flunk "c.h was not given an explicitFileType"
+refused "a Headers-phase file whose explicitFileType is sourcecode.c.objc" 5E7783C80000000000000004 sourcecode.c.objc \
+  'headers phase' -- --build-dir "$B" --target Lib "$W/project.xcodeproj"
+lay settings-headermap
+sed '/loose\.h \*\/ = {/,/};/ s/lastKnownFileType = sourcecode\.c\.h;/explicitFileType = sourcecode.c.objc; &/' \
+  "$FX/settings-headermap/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
+run --build-dir "$B" --target Lib "$W/project.xcodeproj"
+dump "$B/project.build/Release/Lib.build/Lib-project-headers.hmap"
+[ "$rc" = 0 ] && grep -q '^c\.h	' "$T/raw" && ! grep -q '^loose\.h	' "$T/raw" &&
+  pass "a group's file whose explicitFileType is sourcecode.c.objc is not mapped as a header" ||
+  flunk "loose.h with explicitFileType sourcecode.c.objc: exit $rc, $(cat "$T/err") $(cut -f1 "$T/raw" | tr '\n' ' ')"
 
 # flags passes the maps, so where hmap refuses a target, flags does too, with hmap's reason: every target of the three
 # real projects (Xcode 27's defaults), and copies taking them past their first refusal to the header maps' own.
