@@ -159,7 +159,8 @@ An \fBsdk:\fR cite is checked per file; \fBanalyze\fR still checks the floor SDK
 .PP
 The output is written as \fBresolve\fR writes it, and only when there is no finding.
 Each finding is named on standard error, \fBlock\fR and \fBunbound\fR ones with a reason, the others with the old and new cite and hash (\fBmissing\fR for a file that is gone).
-\fB\-\-report FILE\fR, a new file written the same way on exit 0 and 1 only, is for CI: \fB{"schema": 1, "kind": "objc\-refresh\-report", "result": "carried" or "needs\-review", "repinned": [{"name", "from", "to"}], "findings": [{"kind", "row", "cite_old", "cite_new", "sha256_old", "sha256_new"}]}\fR, an absent value being \fBnull\fR.
+\fB\-\-report FILE\fR, a new file written the same way on exit 0 and 1 only, is for CI: \fB{"schema": 1, "kind": "objc\-refresh\-report", "result": "carried" or "needs\-review", "repinned": [{"name", "from", "to"}], "findings": [{"kind", "row", "cite_old", "cite_new", "sha256_old", "sha256_new", "why"}]}\fR, an absent value being \fBnull\fR.
+A \fBlock\fR finding carries its reason in \fBwhy\fR, and for a checksum mismatch the pin\(aqs checksum as \fBsha256_old\fR and the lock\(aqs as \fBsha256_new\fR; an \fBunbound\fR finding carries the row\(aqs path in \fBwhy\fR.
 Neither \fB\-\-output\fR nor \fB\-\-report\fR may name an existing file.
 .PP
 Exit status of \fBrefresh\fR:

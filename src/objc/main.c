@@ -2505,6 +2505,7 @@ static json_t *refresh_report(const ObjcRefreshFindings *f, const ObjcRefreshRep
         json_object_set_new(e, "cite_new", nullable(x->cite_new));
         json_object_set_new(e, "sha256_old", nullable(x->sha_old));
         json_object_set_new(e, "sha256_new", nullable(x->sha_new));
+        json_object_set_new(e, "why", nullable(x->why));
         json_array_append_new(fs, e);
     }
     if (json_array_size(pins) != rp->n || json_array_size(fs) != f->n) { json_decref(d); json_decref(pins); json_decref(fs); return NULL; }

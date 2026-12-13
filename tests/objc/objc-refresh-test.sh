@@ -226,7 +226,8 @@ cat >"$T/want.changed" <<EOF
       "kind": "changed",
       "row": "t-demo",
       "sha256_new": "$S102",
-      "sha256_old": "$S100"
+      "sha256_old": "$S100",
+      "why": null
     }
   ],
   "kind": "objc-refresh-report",
@@ -247,6 +248,13 @@ refresh report_missing "$T/ev" "$T/lock-103" --report "$T/rep.missing"
 refresh report_lock "$T/ev" "$T/lock-none" --report "$T/rep.lock"
 [ "$rc" = 1 ] && grep -F '"kind": "lock"' "$T/rep.lock" >/dev/null && grep -F '"row": "crate demo"' "$T/rep.lock" >/dev/null &&
   grep -F '"cite_old": null' "$T/rep.lock" >/dev/null || fail 'report-lock'
+refresh report_sum "$T/ev" "$T/lock-sum" --report "$T/rep.sum"
+[ "$rc" = 1 ] && grep -F '"sha256_old": "c-old"' "$T/rep.sum" >/dev/null && grep -F '"sha256_new": "c-other"' "$T/rep.sum" >/dev/null &&
+  grep -F '"why": "the lock' "$T/rep.sum" >/dev/null || fail 'report-lock-checksum: both checksums and a why'
+grep -F '"why": "not in the lock"' "$T/rep.lock" >/dev/null || fail 'report-lock: why'
+refresh report_unbound "$T/ev-gone" "$T/lock-101" --report "$T/rep.unbound"
+[ "$rc" = 1 ] && grep -F '"kind": "unbound"' "$T/rep.unbound" >/dev/null && grep -F '"row": "t-gone"' "$T/rep.unbound" >/dev/null &&
+  grep -F '"why": "demo::nosuch"' "$T/rep.unbound" >/dev/null || fail 'report-unbound: row and why'
 refresh report_error "$T/ev-tree" "$T/lock-101" --report "$T/rep.error"
 [ "$rc" = 4 ] && [ ! -e "$T/rep.error" ] || fail "report-error: exit $rc, report written"
 refresh report_exists "$T/ev" "$T/lock-101" --report "$T/rep.carried"

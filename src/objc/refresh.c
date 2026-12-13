@@ -193,6 +193,7 @@ static int repin(ObjcAnalysis *a, json_t *crates, const ObjcLock *lock, ObjcRefr
     json_array_foreach(crates, ci, c) {
         const char *name = objc_jstr(c, "name"), *version = objc_jstr(c, "version"), *checksum = objc_jstr(c, "checksum");
         const ObjcLockEntry *at = NULL, *only = NULL;
+        const char *sum_old = NULL, *sum_new = NULL;
         size_t ncand = 0;
         char why[512], row[300];
         if (!json_is_object(c) || !name || !*name || !version || !*version || (json_object_get(c, "checksum") && !checksum))
@@ -206,9 +207,11 @@ static int repin(ObjcAnalysis *a, json_t *crates, const ObjcLock *lock, ObjcRefr
         snprintf(row, sizeof row, "crate %.250s", name);
         why[0] = 0;
         if (at) {
-            if (!at->checksum || strcmp(at->checksum, checksum))
+            if (!at->checksum || strcmp(at->checksum, checksum)) {
+                sum_old = checksum; sum_new = at->checksum;
                 snprintf(why, sizeof why, "the lock's %.100s has checksum %.100s, the pin %.100s", version,
                          at->checksum ? at->checksum : "(none)", checksum);
+            }
         } else if (ncand == 0) {
             snprintf(why, sizeof why, "not in the lock");
         } else if (ncand > 1) {
@@ -224,7 +227,7 @@ static int repin(ObjcAnalysis *a, json_t *crates, const ObjcLock *lock, ObjcRefr
                 json_object_set_new(c, "checksum", json_string(only->checksum)))
                 return objc_fail(a, "out-of-memory", NULL, 0, "refresh");
         }
-        if (*why && objc_refresh_add(f, "lock", row, NULL, NULL, NULL, NULL, why)) return objc_fail(a, "out-of-memory", NULL, 0, "refresh");
+        if (*why && objc_refresh_add(f, "lock", row, NULL, NULL, sum_old, sum_new, why)) return objc_fail(a, "out-of-memory", NULL, 0, "refresh");
     }
     return OBJC_OK;
 }
