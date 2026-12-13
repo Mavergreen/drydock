@@ -2486,32 +2486,65 @@ static void print_finding(const ObjcRefreshFinding *x) {
                 x->sha_new ? x->sha_new : "missing");
 }
 
+static json_t *nullable(const char *s) { return s ? json_string(s) : json_null(); }
+
+/* The refresh report for CI: what moved and what needs review, as JSON; NULL when out of memory. */
+static json_t *refresh_report(const ObjcRefreshFindings *f, const ObjcRefreshRepins *rp) {
+    json_t *d = json_object(), *pins = json_array(), *fs = json_array();
+    size_t k;
+    if (!d || !pins || !fs) { json_decref(d); json_decref(pins); json_decref(fs); return NULL; }
+    for (k = 0; k < rp->n; k++)
+        json_array_append_new(pins, json_pack("{s:s, s:s, s:s}", "name", rp->v[k].name, "from", rp->v[k].from, "to", rp->v[k].to));
+    for (k = 0; k < f->n; k++) {
+        const ObjcRefreshFinding *x = &f->v[k];
+        json_t *e = json_object();
+        if (!e) continue;
+        json_object_set_new(e, "kind", json_string(x->kind));
+        json_object_set_new(e, "row", json_string(x->row));
+        json_object_set_new(e, "cite_old", nullable(x->cite_old));
+        json_object_set_new(e, "cite_new", nullable(x->cite_new));
+        json_object_set_new(e, "sha256_old", nullable(x->sha_old));
+        json_object_set_new(e, "sha256_new", nullable(x->sha_new));
+        json_array_append_new(fs, e);
+    }
+    if (json_array_size(pins) != rp->n || json_array_size(fs) != f->n) { json_decref(d); json_decref(pins); json_decref(fs); return NULL; }
+    json_object_set_new(d, "schema", json_integer(1));
+    json_object_set_new(d, "kind", json_string("objc-refresh-report"));
+    json_object_set_new(d, "result", json_string(f->n ? "needs-review" : "carried"));
+    json_object_set_new(d, "repinned", pins);
+    json_object_set_new(d, "findings", fs);
+    return d;
+}
+
 /* refresh: reviewed evidence re-pinned from a Cargo.lock (refresh.c), then bound as resolve binds it. NEW is written
  * only when every cited file is byte-identical and every bound row stays bound; otherwise each change is named. */
 static int refresh_main(int argc, char **argv) {
-    static const char *NAMES[] = { "--reviewed", "--lock", "--crate-sources", "--source-root", "--sdk-root", "--artifact", "--dsym", "--output" };
+    static const char *NAMES[] = { "--reviewed", "--lock", "--crate-sources", "--source-root", "--sdk-root", "--artifact", "--dsym", "--output", "--report" };
     static const char *const LISTS[] = { "guards", "position_evidence", "type_evidence" };
-    const char *v[8];
+    const char *v[9];
     ObjcAnalysis *a;
     ObjcLock lock = { NULL, 0 };
     ObjcRefreshFindings f = { NULL, 0 };
-    json_t *b, *r;
+    ObjcRefreshRepins rp = { NULL, 0 };
+    json_t *b, *r, *rep;
     unsigned char *bound = NULL;
     size_t li, ri, k, nrows = 0;
     int rc;
-    if (pairs(argc, argv, NAMES, 8, v, "refresh") || !v[0] || !v[1] || !v[2] || !v[5] || !v[7]) {
+    if (pairs(argc, argv, NAMES, 9, v, "refresh") || !v[0] || !v[1] || !v[2] || !v[5] || !v[7]) {
         fprintf(stderr, "usage: drydock-objc refresh --reviewed OLD --lock Cargo.lock --crate-sources DIR [--source-root DIR] [--sdk-root DIR] "
                         "--artifact FILE [--dsym DSYM] --output NEW [--report FILE]\n");
         return 2;
     }
     if ((rc = fresh_output("refresh", v[7]))) return rc;
+    if (v[8] && !strcmp(v[7], v[8])) { fprintf(stderr, "drydock-objc refresh: --report and --output name the same file\n"); return 2; }
+    if (v[8] && (rc = fresh_output("refresh", v[8]))) return rc;
     if (!(a = objc_analysis_create())) return 4;
     if (objc_set_string(&a->crate_sources, v[2]) || objc_set_string(&a->source_root, v[3]) || objc_set_string(&a->sdk_root, v[4])) {
         objc_analysis_destroy(a);
         return 4;
     }
     b = read_json(a, v[0], JSON_MAX, "reviewed evidence");
-    rc = b && !schema2(a, b, v[0]) && !objc_lock_read(a, v[1], &lock) ? objc_refresh_repin(a, b, &lock, &f) : OBJC_CANNOT_MEASURE;
+    rc = b && !schema2(a, b, v[0]) && !objc_lock_read(a, v[1], &lock) ? objc_refresh_repin(a, b, &lock, &f, &rp) : OBJC_CANNOT_MEASURE;
     for (li = 0; !rc && li < sizeof LISTS / sizeof *LISTS; li++) nrows += json_array_size(arr(b, LISTS[li]));
     if (!rc && !(bound = calloc(nrows + 1, 1))) rc = objc_fail(a, "out-of-memory", NULL, 0, "refresh");
     for (li = k = 0; !rc && li < sizeof LISTS / sizeof *LISTS; li++) json_array_foreach(arr(b, LISTS[li]), ri, r) bound[k++] = (unsigned char)rv_bound(r);
@@ -2523,7 +2556,12 @@ static int refresh_main(int argc, char **argv) {
     for (k = 0; k < f.n; k++) print_finding(&f.v[k]);
     if (rc || a->n_errors) print_verb_errors("refresh", a);
     rc = rc || a->n_errors ? 4 : f.n ? 1 : write_document("refresh", b, v[7]);
+    if (v[8] && (rc == 0 || rc == 1)) {
+        if (!(rep = refresh_report(&f, &rp))) { fprintf(stderr, "drydock-objc refresh: out of memory\n"); rc = 4; }
+        else { rc = write_document("refresh", rep, v[8]) ? 4 : rc; json_decref(rep); }
+    }
     free(bound);
+    objc_refresh_repins_free(&rp);
     objc_refresh_findings_free(&f);
     objc_lock_free(&lock);
     objc_analysis_destroy(a);

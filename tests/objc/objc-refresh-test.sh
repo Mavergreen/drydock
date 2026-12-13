@@ -28,6 +28,14 @@ for v in 1.0.0 1.0.1 1.0.2 1.0.3 1.0.10; do
 done
 echo '/* 1.0.2 */' >>"$T/reg/demo-1.0.2/src/lib.c"
 mv "$T/reg/demo-1.0.3/src/lib.c" "$T/reg/demo-1.0.3/src/other.c"
+# 1.0.4: src/lib.c is a symlink out of the crate directory to a byte-identical copy.
+mkdir -p "$T/reg/demo-1.0.4/src"
+cp "$FX/resolve/demo.c" "$T/reg/outside.c"
+ln -s ../../outside.c "$T/reg/demo-1.0.4/src/lib.c"
+# arb: arboard-shaped; osx.rs is edited at 3.7.0 by a 7-line shift, lib.rs is not.
+for v in 3.6.1 3.7.0; do mkdir -p "$T/reg/arb-$v/src/platform"; printf 'pub fn arb() {}\n' >"$T/reg/arb-$v/src/lib.rs"; done
+seq 1 40 | sed 's/^/\/\/ line /' >"$T/reg/arb-3.6.1/src/platform/osx.rs"
+{ seq 1 7 | sed 's/^/\/\/ new /'; cat "$T/reg/arb-3.6.1/src/platform/osx.rs"; } >"$T/reg/arb-3.7.0/src/platform/osx.rs"
 (cd "$T/reg/demo-1.0.1" && fxcc -g -c src/lib.c -DDIS=1V1 -o lib.o)
 (cd "$T/reg/demo-x-1.0.1" && fxcc -g -c src/lib.c -o lib.o)
 mkdir -p "$T/root/bin"
@@ -151,17 +159,108 @@ ev "$T/ev-tree" "$APP, $DEMO" "$(row t-demo demo::helper crate:demo-1.0.0/src/li
   "$(guard g-tree app::unique tree:lib.rs "$LIB")"
 refresh no_source_root "$T/ev-tree" "$T/lock-101"
 [ "$rc" = 4 ] && [ ! -e "$T/out.no_source_root" ] || fail "no-source-root: exit $rc, want 4"
+grep -F 'g-tree: tree:lib.rs cannot be hashed without --source-root' "$T/err" >/dev/null || fail 'no-source-root: reason'
 refresh source_root "$T/ev-tree" "$T/lock-101" --source-root "$T/src"
 [ "$rc" = 0 ] || fail "source-root: exit $rc"
 printf 'pub fn unique() { edited() }\n' >"$T/src/lib.rs"
 refresh tree_changed "$T/ev-tree" "$T/lock-101" --source-root "$T/src"
 needs_review tree_changed "changed: g-tree tree:lib.rs -> tree:lib.rs ($LIB -> $(sha "$T/src/lib.rs"))"
 
+# An sdk: cite is re-hashed under --sdk-root; without one it cannot be, exit 4.
+ev "$T/ev-sdk" "$APP, $DEMO" "$(row t-demo demo::helper crate:demo-1.0.0/src/lib.c "$S100" "$NOTE")" \
+  "$(guard g-sdk app::unique sdk:usr/include/stdio.h "$LIB")"
+refresh no_sdk_root "$T/ev-sdk" "$T/lock-101"
+[ "$rc" = 4 ] && [ ! -e "$T/out.no_sdk_root" ] || fail "no-sdk-root: exit $rc, want 4"
+grep -F 'g-sdk: sdk:usr/include/stdio.h cannot be hashed without --sdk-root' "$T/err" >/dev/null || fail 'no-sdk-root: reason'
+
 # unbound: a row bound before that the artifact no longer has; its selector is not sent, so resolve unbinds it.
 ev "$T/ev-gone" "$APP, $DEMO" "$(row t-demo demo::helper crate:demo-1.0.0/src/lib.c "$S100" "$NOTE"),
   $(row t-gone demo::nosuch crate:demo-1.0.0/src/lib.c "$S100" n '"symbol": "__RNvCs1V1_4demo6nosuch", ')"
 refresh unbound "$T/ev-gone" "$T/lock-101"
 needs_review unbound 'unbound: t-gone demo::nosuch'
+
+# escape: at 1.0.4 src/lib.c is a symlink to a byte-identical file outside the crate: never read, so missing.
+lock "$T/lock-104" demo 1.0.4 c-104
+refresh escape "$T/ev" "$T/lock-104"
+needs_review escape "missing: t-demo crate:demo-1.0.0/src/lib.c -> crate:demo-1.0.4/src/lib.c ($S100 -> missing)"
+
+# calibration (arboard-shaped): only the edited file is named; the unchanged one is carried.
+ARBOSX=$(sha "$T/reg/arb-3.6.1/src/platform/osx.rs")
+ARBOSX2=$(sha "$T/reg/arb-3.7.0/src/platform/osx.rs")
+ARBLIB=$(sha "$T/reg/arb-3.6.1/src/lib.rs")
+ev "$T/ev-arb" "$APP, {\"name\": \"arb\", \"version\": \"3.6.1\", \"checksum\": \"ca-old\"}" \
+  "$(row t-osx arb::osx crate:arb-3.6.1/src/platform/osx.rs "$ARBOSX" 'arb-3.6.1 osx'),
+  $(row t-lib arb::lib crate:arb-3.6.1/src/lib.rs "$ARBLIB" 'arb-3.6.1 lib')"
+lock "$T/lock-arb" arb 3.7.0 ca-370
+refresh calibration "$T/ev-arb" "$T/lock-arb"
+needs_review calibration "changed: t-osx crate:arb-3.6.1/src/platform/osx.rs -> crate:arb-3.7.0/src/platform/osx.rs ($ARBOSX -> $ARBOSX2)"
+[ "$(grep -c '^drydock-objc refresh: ' "$T/err")" = 1 ] || fail 'calibration: not exactly one finding'
+
+# report: written on exit 0 and 1 with the writer's sorted keys, never on 2 or 4; an existing file is refused first.
+refresh report_carried "$T/ev" "$T/lock-101" --report "$T/rep.carried"
+[ "$rc" = 0 ] || fail "report-carried: exit $rc"
+cat >"$T/want.carried" <<EOF
+{
+  "findings": [],
+  "kind": "objc-refresh-report",
+  "repinned": [
+    {
+      "from": "1.0.0",
+      "name": "demo",
+      "to": "1.0.1"
+    }
+  ],
+  "result": "carried",
+  "schema": 1
+}
+EOF
+cmp "$T/want.carried" "$T/rep.carried" || fail 'report-carried: document'
+refresh report_changed "$T/ev" "$T/lock-102" --report "$T/rep.changed"
+[ "$rc" = 1 ] || fail "report-changed: exit $rc"
+cat >"$T/want.changed" <<EOF
+{
+  "findings": [
+    {
+      "cite_new": "crate:demo-1.0.2/src/lib.c",
+      "cite_old": "crate:demo-1.0.0/src/lib.c",
+      "kind": "changed",
+      "row": "t-demo",
+      "sha256_new": "$S102",
+      "sha256_old": "$S100"
+    }
+  ],
+  "kind": "objc-refresh-report",
+  "repinned": [
+    {
+      "from": "1.0.0",
+      "name": "demo",
+      "to": "1.0.2"
+    }
+  ],
+  "result": "needs-review",
+  "schema": 1
+}
+EOF
+cmp "$T/want.changed" "$T/rep.changed" || fail 'report-changed: document'
+refresh report_missing "$T/ev" "$T/lock-103" --report "$T/rep.missing"
+[ "$rc" = 1 ] && grep -F '"sha256_new": null' "$T/rep.missing" >/dev/null || fail 'report-missing: sha256_new not null'
+refresh report_lock "$T/ev" "$T/lock-none" --report "$T/rep.lock"
+[ "$rc" = 1 ] && grep -F '"kind": "lock"' "$T/rep.lock" >/dev/null && grep -F '"row": "crate demo"' "$T/rep.lock" >/dev/null &&
+  grep -F '"cite_old": null' "$T/rep.lock" >/dev/null || fail 'report-lock'
+refresh report_error "$T/ev-tree" "$T/lock-101" --report "$T/rep.error"
+[ "$rc" = 4 ] && [ ! -e "$T/rep.error" ] || fail "report-error: exit $rc, report written"
+refresh report_exists "$T/ev" "$T/lock-101" --report "$T/rep.carried"
+[ "$rc" = 2 ] && [ ! -e "$T/out.report_exists" ] && grep -F 'exists; it is never replaced' "$T/err" >/dev/null || fail "report-exists: exit $rc"
+refresh report_same "$T/ev" "$T/lock-101" --report "$T/out.report_same"
+[ "$rc" = 2 ] && [ ! -e "$T/out.report_same" ] || fail "report-same: exit $rc"
+
+# man: drydock-objc(1) lists refresh in its synopsis and gives every exit status in its section.
+sed 's/\\-/-/g' "$ROOT/man/drydock-objc.1" >"$T/manpage"
+sed -n '/^\.SH SYNOPSIS/,/^\.SH DESCRIPTION/p' "$T/manpage" | grep -F 'drydock-objc refresh' >/dev/null || fail 'man: refresh not in SYNOPSIS'
+sed -n '/^\.SS Refreshing reviewed evidence/,/^\.S[SH] [^R]/p' "$T/manpage" >"$T/mansec"
+[ -s "$T/mansec" ] || fail 'man: no refresh section'
+for c in 0 1 2 4; do grep -E "^$c: " "$T/mansec" >/dev/null || fail "man: exit code $c"; done
+grep -F -- '--report FILE' "$T/mansec" >/dev/null || fail 'man: --report'
 
 # Usage: an existing output is never replaced; a missing --lock.
 echo keep >"$T/out.exists"

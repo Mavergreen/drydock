@@ -123,6 +123,13 @@ void objc_refresh_findings_free(ObjcRefreshFindings *f) {
     f->v = NULL; f->n = 0;
 }
 
+void objc_refresh_repins_free(ObjcRefreshRepins *r) {
+    size_t i;
+    for (i = 0; i < r->n; i++) { free(r->v[i].name); free(r->v[i].from); free(r->v[i].to); }
+    free(r->v);
+    r->v = NULL; r->n = 0;
+}
+
 typedef struct { const char *name; char *from, *to; } Move;
 
 /* NOTE with each token NAME-FROM (NAME in either spelling, as written) not preceded by [A-Za-z0-9_-] nor
@@ -254,13 +261,19 @@ static int rehash_row(ObjcAnalysis *a, json_t *r, const char *where, const Move 
     return OBJC_OK;
 }
 
-int objc_refresh_repin(ObjcAnalysis *a, json_t *doc, const ObjcLock *lock, ObjcRefreshFindings *f) {
+int objc_refresh_repin(ObjcAnalysis *a, json_t *doc, const ObjcLock *lock, ObjcRefreshFindings *f, ObjcRefreshRepins *rp) {
     static const char *const LISTS[] = { "guards", "position_evidence", "type_evidence" };
     json_t *crates = objc_jarr(doc, "crates"), *r;
     Move *moves = NULL;
     size_t nmoves = 0, li, ri, i;
     int rc = repin(a, crates, lock, f, &moves, &nmoves);
     if (!rc) rc = reload_crates(a, crates);
+    if (!rc && nmoves && !(rp->v = calloc(nmoves, sizeof *rp->v))) rc = objc_fail(a, "out-of-memory", NULL, 0, "refresh");
+    for (i = 0; !rc && i < nmoves; i++) {
+        ObjcRefreshRepin *p = &rp->v[rp->n++];
+        p->name = strdup(moves[i].name); p->from = strdup(moves[i].from); p->to = strdup(moves[i].to);
+        if (!p->name || !p->from || !p->to) rc = objc_fail(a, "out-of-memory", NULL, 0, "refresh");
+    }
     for (li = 0; !rc && li < sizeof LISTS / sizeof *LISTS; li++)
         json_array_foreach(objc_jarr(doc, LISTS[li]), ri, r) {
             char where[300];

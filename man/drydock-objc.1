@@ -20,11 +20,14 @@ drydock\-objc \- report which Objective\-C message sends the Mavericks runtime a
 .B drydock\-objc resolve
 .RI "\-\-artifact FILE \-\-reviewed FILE \-\-output NEW_FILE [\-\-dsym DSYM]"
 .br
+.B drydock\-objc refresh
+.RI "\-\-reviewed OLD \-\-lock Cargo.lock \-\-crate\-sources DIR [\-\-source\-root DIR] [\-\-sdk\-root DIR] \-\-artifact FILE [\-\-dsym DSYM] \-\-output NEW_FILE [\-\-report FILE]"
+.br
 .B drydock\-objc receipt
 .RI "\-\-clang\-prefix PREFIX \-\-sdk FLOOR_SDK \-\-inputs FILE \-\-root DIR [\-\-root DIR]... \-\-unit LABEL [\-\-unit LABEL]... [\-\-include LABELDIR]... [\-\-unit\-flags LABEL] \-\-output NEW_FILE"
 .SH DESCRIPTION
 Given an Objective-C binary built for Mavericks, report which of its message sends the Mavericks runtime and SDK can answer.
-It has five subcommands:
+It has six subcommands:
 .IP \[bu] 2
 \fBdrydock\-objc analyze\fR: analyze an artifact against the reference set and write a report.
 Non-system images the artifact loads are found inside \fB\-\-root\fR.
@@ -38,6 +41,8 @@ With \fB\-\-root\-kind volume\fR, \fB\-\-root\fR is a staged volume as installed
 .IP \[bu] 2
 \fBdrydock\-objc resolve\fR: fill reviewed schema-2 build evidence\(aqs symbols and crate disambiguators from an artifact, so a product\(aqs CI regenerates them on every build.
 A reviewed path names one function or the copies of one generic instance; anything else is refused as \fBresolve\-ambiguous\fR.
+.IP \[bu] 2
+\fBdrydock\-objc refresh\fR: carry reviewed schema-2 build evidence across a version-only crate bump, or name what needs review; see "Refreshing reviewed evidence".
 .PP
 \fBreceipt\fR compiles every unit alike unless \fB\-\-unit\-flags LABEL\fR names a file the build writes, an input to the receipt.
 It has one line per \fB\-\-unit\fR: the unit, then its flags, tab-separated (or the unit alone for none), each line ending in a newline, at most 1 MiB.
@@ -48,7 +53,7 @@ A receipt written this way is schema 2 (\fB# objc\-source\-receipt 2\fR) and rec
 When the linker kept one archive member\(aqs copy of a coalesced weak definition and dropped the others, the evidence for that copy attests it.
 The rule needs exactly one member\(aqs copy placed; the app\(aqs copy, or two members\(aq copies, is refused as \fBprovider\-mapping\-mismatch\fR.
 .PP
-\fBanalyze\fR, \fBevidence\fR, \fBlink\-args\fR and \fBreceipt\fR take the arguments and exit statuses of the shipyard scripts they replace; \fBresolve\fR is described under "Build evidence, schema 2".
+\fBanalyze\fR, \fBevidence\fR, \fBlink\-args\fR and \fBreceipt\fR take the arguments and exit statuses of the shipyard scripts they replace; \fBresolve\fR is described under "Build evidence, schema 2", and \fBrefresh\fR under "Refreshing reviewed evidence".
 Run \fBdrydock\-objc\fR with no arguments for the usage.
 It reads its reference set from \fBshare/drydock/objc/reference\fR, found from where the real \fBdrydock\-objc\fR binary is, so a symlink to it works; \fB\-\-references DIR\fR names another.
 .PP
@@ -137,6 +142,33 @@ The product\(aqs build stamps \fBartifact\fR and \fBsource\fR when it merges the
 The output is the whole document with its keys sorted by Unicode code point (byte order of their UTF-8, so a non-ASCII key sorts after every ASCII one) and a 2-space indent.
 It exits 0 when it wrote the output, 2 for a usage error or an existing destination, and 4 for a measurement or evidence error.
 An unbound row that could match a measured send is \fBstale\-build\-evidence\fR.
+.SS Refreshing reviewed evidence
+\fBdrydock\-objc refresh \-\-reviewed OLD \-\-lock Cargo.lock \-\-crate\-sources DIR [\-\-source\-root DIR] [\-\-sdk\-root DIR] \-\-artifact FILE [\-\-dsym DSYM] \-\-output NEW_FILE [\-\-report FILE]\fR moves schema-2 reviewed evidence to the crate versions in \fBCargo.lock\fR, so that a bump which changes no cited byte needs no re-review.
+Only \fB[[package]]\fR entries sourced from crates.io count, a name\(aqs \fB_\fR and \fB\-\fR alike.
+A \fBcrates[]\fR pin with a \fBchecksum\fR whose name has exactly one version in the lock moves to that version and checksum; a pin the lock keeps unchanged is only verified.
+A pin the lock lacks, has under another checksum, or has at several versions none of which is pinned is a \fBlock\fR finding, never a guess.
+Each moved crate\(aqs \fBcrate:NAME\-OLD/\fR cites become \fBcrate:NAME\-NEW/\fR, and a \fBNAME\-OLD\fR token in a carried row\(aqs \fBnote\fR becomes \fBNAME\-NEW\fR unless a name character precedes it or a version character (\fB[A\-Za\-z0\-9.+\-]\fR) follows; the top-level \fBnotes\fR and the rest of each note stay as they are.
+.PP
+Every cited file of every guard, position and type row, whether \fBcrate:\fR, \fBtree:\fR (under \fB\-\-source\-root\fR) or \fBsdk:\fR (under \fB\-\-sdk\-root\fR), is hashed again, and byte-identity is the only bar: the row is carried when the hash equals its \fBsha256\fR.
+A cite whose root option is absent is exit 4.
+A cite that is gone (or escapes its root, by \fB..\fR or a symlink) is a \fBmissing\fR finding, a cite whose bytes differ a \fBchanged\fR one.
+Then the paths and crate disambiguators are bound as \fBresolve\fR binds them, and a row that was bound and is no longer is an \fBunbound\fR finding.
+\fBrefresh\fR vouches only for cited files: \fBsource\fR, its \fBtree_sha256\fR included, is carried untouched, so evidence that records a tree digest must be regenerated with \fBdrydock\-objc evidence\fR afterwards.
+An \fBsdk:\fR cite is checked per file; \fBanalyze\fR still checks the floor SDK digest in the usual gates.
+\fBrefresh\fR does not look for unreviewed sends: run \fBanalyze \-\-mode strict\fR on its output.
+.PP
+The output is written as \fBresolve\fR writes it, and only when there is no finding.
+Each finding is named on standard error, \fBlock\fR and \fBunbound\fR ones with a reason, the others with the old and new cite and hash (\fBmissing\fR for a file that is gone).
+\fB\-\-report FILE\fR, a new file written the same way on exit 0 and 1 only, is for CI: \fB{"schema": 1, "kind": "objc\-refresh\-report", "result": "carried" or "needs\-review", "repinned": [{"name", "from", "to"}], "findings": [{"kind", "row", "cite_old", "cite_new", "sha256_old", "sha256_new"}]}\fR, an absent value being \fBnull\fR.
+Neither \fB\-\-output\fR nor \fB\-\-report\fR may name an existing file.
+.PP
+Exit status of \fBrefresh\fR:
+.nf
+0: wrote the output, and the report if asked.
+1: needs review: the output was not written; the findings are on standard error.
+2: usage error, or an output or report that exists.
+4: cannot measure: unreadable or malformed evidence, lock, crate sources or artifact, or a cite without its root option.
+.fi
 .SS Functions the build inlined
 A build that inlines a reviewed function into others (ThinLTO, for one) leaves sends in the callers that no symbol of the function names.
 \fB\-\-dsym DSYM\fR, accepted by \fBanalyze\fR and \fBresolve\fR, names the link-time \fB\&.dSYM\fR, as the bundle or the DWARF file inside it (\fBContents/Resources/DWARF/NAME\fR), thin or fat.

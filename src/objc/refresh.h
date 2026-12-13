@@ -16,10 +16,14 @@ void objc_lock_free(ObjcLock *l);
  * sha_new NULL: the cited file is missing. why: a lock finding's reason, an unbound row's path. Absent fields are NULL. */
 typedef struct { char *row, *cite_old, *cite_new, *sha_old, *sha_new, *kind, *why; } ObjcRefreshFinding;
 typedef struct { ObjcRefreshFinding *v; size_t n; } ObjcRefreshFindings;
+/* A crate pin moved by refresh: NAME as crates[] spells it, from version FROM to TO. */
+typedef struct { char *name, *from, *to; } ObjcRefreshRepin;
+typedef struct { ObjcRefreshRepin *v; size_t n; } ObjcRefreshRepins;
+void objc_refresh_repins_free(ObjcRefreshRepins *r);
 /* Re-pins DOC's checksum-carrying crates[] from LOCK, moves their crate: cites and note tokens to the new
  * versions, then hashes every cited file of every guard, position_evidence and type_evidence row, appending
- * a finding to F for each change. Nonzero only after objc_fail (exit 4). */
-int objc_refresh_repin(ObjcAnalysis *a, json_t *doc, const ObjcLock *lock, ObjcRefreshFindings *f);
+ * a finding to F for each change and the pins it moved to R. Nonzero only after objc_fail (exit 4). */
+int objc_refresh_repin(ObjcAnalysis *a, json_t *doc, const ObjcLock *lock, ObjcRefreshFindings *f, ObjcRefreshRepins *r);
 /* Appends a finding, copying the strings; nonzero when out of memory. */
 int objc_refresh_add(ObjcRefreshFindings *f, const char *kind, const char *row, const char *cite_old, const char *cite_new,
                      const char *sha_old, const char *sha_new, const char *why);
