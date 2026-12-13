@@ -4,8 +4,9 @@
 #   from them here, reading the JSON with lib/json-check.sh (sh and awk); with DRYDOCK_XCODE_GMALLOC=1 under macOS
 #   guard malloc, SKIP (77) without it
 # spec: drydock-xcode describe [settings options] --target T [--target T...] PROJECT.xcodeproj prints one JSON
-#   document: {"schema":1,"xcode","configuration","sdk","arch","targets":[...]}, each target {"name","settings",
-#   "flags","sources","headers","resources"}, in that order. For every settings fixture and target, run with the
+#   document: {"schema":1,"xcode","configuration","sdk","arch","targets":[...]}, each target {"name","directory",
+#   "settings","flags","sources","headers","resources"}, in that order, "directory" being PROJECT_DIR, which relative
+#   arguments are relative to. For every settings fixture and target, run with the
 #   same options: its settings are settings' output, each with its origin; its flags are flags' arguments, each with
 #   the setting it came from, for exactly the languages its compiled sources use, keyed c, objective-c, c++,
 #   objective-c++ in that order; its sources, headers and resources are inputs' entries for the target, in order,
@@ -232,7 +233,11 @@ check_target() {
     "$_cfg" "$_sdk" "$_t" >"$T/hwant"
   cmp -s "$T/head" "$T/hwant" || { flunk "$_fx $_t: the head is not $(tr '\n\t' '  ' <"$T/hwant"): $(tr '\n\t' '  ' <"$T/head")"; return; }
   [ "$(awk -F'\t' '{ split($1, p, "/") } p[1] == "targets" { k = p[3]; if (k != last) printf "%s ", k; last = k }' "$T/flat")" = \
-    "name settings flags sources headers resources " ] || { flunk "$_fx $_t: the target's keys are not in order"; return; }
+    "name directory settings flags sources headers resources " ] || { flunk "$_fx $_t: the target's keys are not in order"; return; }
+  # The directory relative arguments are relative to: the project's, PROJECT_DIR, where Xcode runs each compile.
+  grep -qxF 'targets/0/directory	"@PROJECT@"' "$T/flat" &&
+    grep -qxF 'targets/0/settings/PROJECT_DIR/value	"@PROJECT@"' "$T/flat" ||
+    { flunk "$_fx $_t: the directory is not PROJECT_DIR, @PROJECT@: $(grep -e '^targets/0/directory' -e '/PROJECT_DIR/value' "$T/flat" | tr '\n\t' '  ')"; return; }
   # settings: settings' lines, each with an origin.
   awk "$ESC_AWK"'{ i = index($0, " = "); print "targets/0/settings/" substr($0, 1, i - 1) "/value\t" esc(substr($0, i + 3)) }' \
     "$T/settings" >"$T/swant"
@@ -575,7 +580,8 @@ rc=0; "$X" describe $ALL --target Lib "$W/project.xcodeproj" >&- 2>"$T/err" || r
 # The man page states the rules.
 MAN=$(cd "$HERE/../.." && pwd)/man/drydock-xcode.1
 sed 's/\\-/-/g; s/\\(dq/"/g; s/\\e/\\/g' "$MAN" | tr '\n' ' ' >"$T/man"
-for want in 'drydock-xcode describe' '"language"' 'objective-c++' 'COMPILER_FLAGS' 'absent' 'explicitFileType' 'UTF-8'; do
+for want in 'drydock-xcode describe' '"language"' 'objective-c++' 'COMPILER_FLAGS' 'absent' 'explicitFileType' 'UTF-8' \
+  '"directory"' 'relative to PROJECT_DIR, the directory Xcode compiles in'; do
   case $(cat "$T/man") in
     (*"$want"*) pass "the man page says $want" ;;
     (*) flunk "the man page does not say $want" ;;

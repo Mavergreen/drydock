@@ -290,6 +290,7 @@ The first two arguments are \fB\-x L\fR; there is no compiler and no source.
 Each argument comes from one setting, by a table read off Xcode 27.2's compile lines for the \fBsettings\-*\fR fixtures, static libraries all: \fB\-target x86_64\-apple\-macosV\fR from \fBMACOSX_DEPLOYMENT_TARGET\fR (with \fBLLVM_TARGET_TRIPLE_VENDOR\fR \fBapple\fR and \fBLLVM_TARGET_TRIPLE_OS_VERSION\fR \fBmacosV\fR), \fB\-isysroot\fR from \fBSDKROOT\fR, the warnings Xcode passes for settings left unset (\fB\-Wno\-trigraphs\fR, \fB\-Wshorten\-64\-to\-32\fR and the rest, each in the languages its golden shows it), \fB\-std=\fR from \fBGCC_C_LANGUAGE_STANDARD\fR (\fBgnu99\fR, \fBc11\fR, \fBgnu11\fR) in C and Objective\-C and from \fBCLANG_CXX_LANGUAGE_STANDARD\fR (\fBgnu++11\fR, with \fB\-fno\-cxx\-modules\fR, and \fBc++14\fR) in C++ and Objective\-C++, \fB\-fobjc\-arc\fR and \fB\-fobjc\-weak\fR in Objective\-C and Objective\-C++, \fB\-Os\fR, \fB\-D\fR of each word of \fBGCC_PREPROCESSOR_DEFINITIONS\fR, \fB\-I\fR of each of \fBHEADER_SEARCH_PATHS\fR, \fB\-F\fR of each of \fBFRAMEWORK_SEARCH_PATHS\fR, the words of \fBOTHER_CFLAGS\fR in C and Objective\-C, and \fB\-include\fR of \fBGCC_PREFIX_HEADER\fR, relative to the project's directory, precompiled or not: drydock does not precompile, so the header itself is included where Xcode includes its precompiled copy.
 A list setting splits into words at spaces, a \fB"..."\fR one word without its quotes and \fB\e"\fR a quote, as Xcode splits \fBQUOTED=\e"a b\e"\fR into \fBQUOTED="a\fR and \fBb"\fR, and \fB"$(SRCROOT)/My Dir"\fR into one \fB\-I\fR.
 Where no golden holds two arguments together, their order is drydock's, after Xcode's specification.
+Relative arguments (a relative search path, a word of \fBOTHER_CFLAGS\fR, a per\-file \fBCOMPILER_FLAGS\fR word) are printed as Xcode passes them, relative to PROJECT_DIR, the directory Xcode compiles in: a compile using them runs there.
 Before \fBHEADER_SEARCH_PATHS\fR come the header maps \fBhmap\fR writes, each from Xcode, not a setting: \fB\-iquote\fR of the generated\-files map, \fB\-I\fR of the own\-target\-headers and all\-target\-headers maps, and \fB\-iquote\fR of the project\-headers map; after it, Xcode's implicit search paths, \fB\-I\fR of \fB$(DERIVED_FILE_DIR)\-$(CURRENT_VARIANT)/$(CURRENT_ARCH)\fR, \fB$(DERIVED_FILE_DIR)/$(CURRENT_ARCH)\fR and \fB$(DERIVED_FILE_DIR)\fR (the target's \fBDerivedSources\fR); their settings are checked as \fBhmap\fR checks them, and wherever \fBhmap\fR would refuse the target, \fBflags\fR is refused with its reason, as it needs the header maps \fBhmap\fR cannot write (clang would ignore a missing map and compile without it).
 .PP
 A setting the table translates must have a value a golden pins, else the compile is refused.
@@ -306,6 +307,7 @@ The layout, keys in this order:
 .nf
 {"schema":1,"xcode":"27","configuration":"Release","sdk":"macosx","arch":"x86_64","targets":[
 {"name":"Lib",
+ "directory":"/path/to/project",
  "settings":{
   "ARCHS":{"value":"x86_64","origin":"project:Release"},
   ...},
@@ -326,6 +328,7 @@ The layout, keys in this order:
 .fi
 .PP
 \fBxcode\fR is the defaults table used and \fBconfiguration\fR the configuration resolved (the project's \fBdefaultConfigurationName\fR unless given).
+\fBdirectory\fR is the target's \fBPROJECT_DIR\fR; relative arguments in \fBflags\fR and a source's \fB"flags"\fR are relative to PROJECT_DIR, the directory Xcode compiles in, so a compile using them runs there.
 \fBsettings\fR are those \fBsettings\fR prints, sorted bytewise and none empty, each with its origin as \fBsettings\fR finds it: \fBtarget:CONFIG\fR, \fBtarget\-xcconfig:FILE:LINE\fR, \fBproject:CONFIG\fR, \fBproject\-xcconfig:FILE:LINE\fR, \fBdefault:N\fR or \fBbuiltin\fR.
 \fBflags\fR holds the arguments \fBflags\fR prints, in its order, for each language the target's compiled sources use and only those, keyed \fBc\fR, \fBobjective\-c\fR, \fBc++\fR, \fBobjective\-c++\fR in that order; a language no source uses is absent, not refused, so a C\-only target is described though its C++ standard is left to the compiler; with no compiled source, \fBflags\fR is \fB{}\fR.
 \fBsources\fR, \fBheaders\fR and \fBresources\fR are the target's entries as \fBinputs\fR reads them, in phase order, duplicates kept, each path as \fBinputs\fR writes it.

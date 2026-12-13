@@ -524,7 +524,8 @@ rc=0; "$X" flags $ALL --language c "$W/project.xcodeproj" >&- 2>"$T/err" || rc=$
 # The man page states the rules.
 MAN=$(cd "$HERE/../.." && pwd)/man/drydock-xcode.1
 sed 's/\\-/-/g' "$MAN" | tr '\n' ' ' >"$T/man"
-for want in 'drydock-xcode flags' 'compiler-default' 'refused for the target' 'x86_64' 'header maps'; do
+for want in 'drydock-xcode flags' 'compiler-default' 'refused for the target' 'x86_64' 'header maps' \
+  'relative to PROJECT_DIR, the directory Xcode compiles in'; do
   case $(cat "$T/man") in
     (*"$want"*) pass "the man page says $want" ;;
     (*) flunk "the man page does not say $want" ;;

@@ -271,6 +271,8 @@ static void target(D *d, const XProject *p, size_t i, const XSettingsOpts *o) {
     } else puts_(d, ",\n");
     puts_(d, "{\"name\":");
     str(d, t->name, "its name", "");
+    puts_(d, ",\n \"directory\":");
+    str(d, xs_get(s, "PROJECT_DIR"), "PROJECT_DIR", "");
     settings(d, s);
     flags(d, p, i, s, used);
     xs_free(s);
