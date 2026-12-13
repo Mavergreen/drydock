@@ -5,8 +5,10 @@
 #   each assignment of an .xcconfig file, each include spliced where it stands, FILE relative to DIR. Values are
 #   trimmed, a // comment outside double quotes and a trailing ; are dropped, and `#include?` of a missing file is
 #   skipped. Refused, exit 1 and nothing printed, stderr naming FILE:LINE: an include whose real path is outside DIR
-#   (a symlink out included; a .. that stays inside is read), an include cycle, includes nested deeper than 32, and a
-#   line that is not blank, a comment, an include or NAME[cond]* = value. Usage errors exit 2.
+#   (a symlink out included; a .. that stays inside is read; an optional one into an existing directory outside),
+#   an include cycle, includes nested deeper than 32, a byte that is not UTF-8, past 64 MiB read in all, a file past
+#   16 MiB, past 4194304 lines or 1048576 assignments, and a line that is not blank, a comment, an include or
+#   NAME[cond]* = value. Usage errors exit 2.
 set -u
 : "${DRYDOCK_XCODE:?names the built drydock-xcode (CTest sets it)}"
 X=$DRYDOCK_XCODE
@@ -72,6 +74,21 @@ printf '#include "../outside.xcconfig"\n' >"$P/leaves.xcconfig"
 refused "a .. include that leaves the project" "$P/leaves.xcconfig" "$P" "leaves.xcconfig:1: include \"../outside.xcconfig\" leaves the project"
 printf '#include? "../outside.xcconfig"\n' >"$P/leaves-opt.xcconfig"
 refused "an optional .. include that leaves the project" "$P/leaves-opt.xcconfig" "$P" "leaves-opt.xcconfig:1: include \"../outside.xcconfig\" leaves"
+# An optional include into a directory outside that exists is refused, though the file is not there, as is one of
+# the directory itself; its control, an optional include into a directory outside that is not there, is skipped.
+mkdir -p "$T/outdir"
+printf '#include? "../outdir/none.xcconfig"\n' >"$P/opt-outdir.xcconfig"
+refused "an optional include of a missing file in an existing directory outside" "$P/opt-outdir.xcconfig" "$P" \
+  "opt-outdir.xcconfig:1: include \"../outdir/none.xcconfig\" leaves the project"
+printf '#include? "../outdir"\n' >"$P/opt-dir.xcconfig"
+refused "an optional include of an existing directory outside" "$P/opt-dir.xcconfig" "$P" \
+  "opt-dir.xcconfig:1: include \"../outdir\" leaves the project"
+printf '#include? "%s/outdir"\n' "$T" >"$P/opt-absdir.xcconfig"
+refused "an optional absolute include of an existing directory outside" "$P/opt-absdir.xcconfig" "$P" \
+  "opt-absdir.xcconfig:1: include \"$T/outdir\" leaves the project"
+printf '#include? "../nodir/none.xcconfig"\nA = 1\n' >"$P/opt-nodir.xcconfig"
+printf 'opt-nodir.xcconfig:2\tA\t\t1\n' >"$T/want.nodir"
+dumps "an optional include into a missing directory outside, skipped" "$P/opt-nodir.xcconfig" "$P" "$T/want.nodir"
 printf '#include "%s/outside.xcconfig"\n' "$T" >"$P/abs.xcconfig"
 refused "an absolute include that leaves the project" "$P/abs.xcconfig" "$P" "abs.xcconfig:1: include "
 
@@ -124,13 +141,39 @@ mkdir "$D"
 i=1
 while [ "$i" -lt 24 ]; do printf '#include "d%d.xcconfig"\n#include "d%d.xcconfig"\n' $((i + 1)) $((i + 1)) >"$D/d$i.xcconfig"; i=$((i + 1)); done
 { printf 'BIG = '; yes x | head -c 1000000 | tr -d '\n'; printf '\n'; } >"$D/d24.xcconfig"
-rc=0; limit 20 "$X" xcconfig-dump "$D/d1.xcconfig" --root "$D" >"$T/out" 2>"$T/err" || rc=$?
-case $(cat "$T/err") in
-  ("drydock-xcode: d24.xcconfig:1: more than 64 MiB read in all"|"drydock-xcode: d24.xcconfig:"*": more than 64 MiB of settings kept") ok=1 ;;
-  (*) ok=0 ;;
-esac
-[ "$rc" = 1 ] && [ ! -s "$T/out" ] && [ "$ok" = 1 ] && pass "a diamond of includes is refused for its total size, fast" \
-  || flunk "a diamond of includes: exit $rc (142 is the time limit), $(cat "$T/err" | cut -c1-120)"
+# capped NAME FILE ROOT WANT: refused under the time limit, nothing printed, stderr exactly "drydock-xcode: WANT".
+capped() {
+  rc=0; limit 20 "$X" xcconfig-dump "$2" --root "$3" >"$T/out" 2>"$T/err" || rc=$?
+  [ "$rc" = 1 ] && [ ! -s "$T/out" ] && [ "$(cat "$T/err")" = "drydock-xcode: $4" ] && pass "refuses $1, fast: $4" \
+    || flunk "$1: exit $rc (142 is the time limit), $(cut -c1-160 "$T/err"), not '$4'"
+}
+capped "a diamond of includes, for the bytes it reads in all" "$D/d1.xcconfig" "$D" "d24.xcconfig:1: more than 64 MiB read in all"
+# Each other cap, alone, by its own message: a file past 16 MiB, past 4194304 lines in all, past 1048576
+# assignments (left out under guard malloc, whose page per allocation 1048576 assignments' four exhaust).
+C=$T/caps
+mkdir "$C"
+# full.xcconfig: A = 1, then // comment lines of 1024 bytes, 16 MiB in all; big.xcconfig: a byte more.
+awk 'BEGIN { printf "A = 1\n"; l = "//"; while (length(l) < 1023) l = l "x"
+  for (i = 0; i < 16383; i++) print l; print substr(l, 1, 1017) }' >"$C/full.xcconfig"
+{ cat "$C/full.xcconfig"; echo; } >"$C/big.xcconfig"
+[ "$(wc -c <"$C/full.xcconfig" | tr -d ' ')" = 16777216 ] || flunk "full.xcconfig is not 16 MiB"
+printf '#include "big.xcconfig"\n' >"$C/top.xcconfig"
+capped "an included file past 16 MiB" "$C/top.xcconfig" "$C" "big.xcconfig:1: larger than 16 MiB"
+rc=0; limit 20 "$X" xcconfig-dump "$C/full.xcconfig" --root "$C" >"$T/out" 2>"$T/err" || rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$T/out")" = "$(printf 'full.xcconfig:1\tA\t\t1')" ] && pass "control: a file of 16 MiB is read" ||
+  flunk "a file of 16 MiB: exit $rc, $(cut -c1-160 "$T/err")"
+yes '' | head -c 2097153 >"$C/lines.xcconfig"
+printf '#include "lines.xcconfig"\n#include "lines.xcconfig"\n' >"$C/twice-lines.xcconfig"
+# 2097153 lines twice, after the first include's line and the second's: 4194305 - 2097155, the second read's 2097150th.
+capped "past 4194304 lines in all" "$C/twice-lines.xcconfig" "$C" "lines.xcconfig:2097150: more than 4194304 lines read in all"
+if [ "${DRYDOCK_XCODE_GMALLOC:-}" != 1 ]; then
+  yes 'A=1' | head -n 1048577 >"$C/assigns.xcconfig"
+  capped "past 1048576 assignments" "$C/assigns.xcconfig" "$C" "assigns.xcconfig:1048577: more than 1048576 assignments"
+  head -n 1048576 "$C/assigns.xcconfig" >"$C/assigns-ok.xcconfig"
+  rc=0; limit 20 "$X" xcconfig-dump "$C/assigns-ok.xcconfig" --root "$C" >"$T/out" 2>"$T/err" || rc=$?
+  [ "$rc" = 0 ] && [ "$(wc -l <"$T/out" | tr -d ' ')" = 1048576 ] && pass "control: 1048576 assignments are read" ||
+    flunk "1048576 assignments: exit $rc, $(cut -c1-160 "$T/err")"
+fi
 
 # Lines: what is accepted, written out by hand.
 {
@@ -194,6 +237,15 @@ bad "a line continuation" 'B = x \\\n' "a value ending in a backslash"
 bad "a dollar name" '$(X) = 1\n' "not an include, an assignment or a comment"
 printf 'A = 1\nB = \000\n' >"$P/nul.xcconfig"
 refused "a NUL byte" "$P/nul.xcconfig" "$P" "nul.xcconfig:1: a NUL byte"
+printf 'A = 1\nB = a\377\376b\n' >"$P/latin.xcconfig"
+refused "a value not UTF-8" "$P/latin.xcconfig" "$P" "latin.xcconfig:2: not UTF-8"
+printf 'A = 1\n// \355\240\200\n' >"$P/surrogate.xcconfig"
+refused "a comment not UTF-8 (a surrogate)" "$P/surrogate.xcconfig" "$P" "surrogate.xcconfig:2: not UTF-8"
+printf '#include "latin.xcconfig"\n' >"$P/inc-latin.xcconfig"
+refused "an included file not UTF-8, named" "$P/inc-latin.xcconfig" "$P" "latin.xcconfig:2: not UTF-8"
+printf 'A = \303\251t\303\251 \342\202\254\n' >"$P/utf8.xcconfig"
+printf 'utf8.xcconfig:1\tA\t\t\303\251t\303\251 \342\202\254\n' >"$T/want.utf8"
+dumps "a value in UTF-8" "$P/utf8.xcconfig" "$P" "$T/want.utf8"
 printf 'B = 1\n' >"$P/ok.xcconfig"
 printf 'A = 1\n#include "ok.xcconfig"\nB = "\n' >"$P/third.xcconfig"
 refused "a bad line after an include is named in its own file" "$P/third.xcconfig" "$P" "third.xcconfig:3: unterminated double quote"

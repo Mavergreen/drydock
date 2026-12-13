@@ -18,4 +18,8 @@
  * nesting deeper than BP_MAX_DEPTH. */
 int ap_read(const uint8_t *buf, size_t n, BpNode **root, char *why, size_t whysz);
 
+/* The offset of the first byte of B that does not start a valid UTF-8 sequence (shortest form, no surrogate, at most
+ * U+10FFFF), or N. */
+size_t ap_utf8_bad(const uint8_t *b, size_t n);
+
 #endif

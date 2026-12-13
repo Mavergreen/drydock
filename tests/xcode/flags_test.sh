@@ -388,6 +388,83 @@ refused "no --build-dir, which the header maps' directory needs" "$W" TARGET_TEM
   "$W/project.xcodeproj"
 refused "no --sdk-path" "$W" SDKROOT --sdk-path -- --build-dir "$B" --target Lib --language c "$W/project.xcodeproj"
 
+# Hostile values, generated: each exits 0 or 1 under the time limit, never crashes, and prints at most the cap
+# (CAP; empty, the real one), nothing when it refuses. WANT is the exit and stderr, as a case pattern.
+hostile() {  # WHAT CAP WANT ARGS...
+  _what=$1 _cap=$2 _want=$3; shift 3
+  rc=0
+  limit 20 env DRYDOCK_XCODE_OUTPUT_CAP=$_cap "$X" flags "$@" >"$T/raw" 2>"$T/err" || rc=$?
+  _n=$(wc -c <"$T/raw" | tr -d ' ')
+  case $rc in
+    (0) [ "$_n" -le "${_cap:-268435456}" ] || { flunk "$_what: $_n bytes printed, past the cap ${_cap:-268435456}"; return; } ;;
+    (1) [ "$_n" = 0 ] || { flunk "$_what: refused, but printed $_n bytes"; return; } ;;
+    (*) flunk "$_what: exit $rc (142 is the time limit, past 128 a signal), $(cut -c1-200 "$T/err")"; return ;;
+  esac
+  # shellcheck disable=SC2254
+  case $rc:$(cat "$T/err") in
+    ($_want) pass "$_what: exit $rc, $_n bytes${_cap:+ (cap $_cap)}$(cut -c1-140 "$T/err" | sed 's/^./, &/')" ;;
+    (*) flunk "$_what: exit $rc, not $_want: $(cut -c1-300 "$T/err")" ;;
+  esac
+}
+# xc FILE...: settings-xcconfig laid out, its target's .xcconfig setting the arch and the C standard, then the lines
+# of each FILE (not in a pipeline, whose subshell would lose W).
+xc() {
+  lay_plain settings-xcconfig
+  { cat "$FX/settings-xcconfig/config/target.xcconfig"; printf 'ARCHS = x86_64\nGCC_C_LANGUAGE_STANDARD = gnu11\n'; cat "$@"; } \
+    >"$W/config/target.xcconfig"
+}
+XO="$ALL --language c"
+xc /dev/null
+# shellcheck disable=SC2086
+hostile "control: settings-xcconfig with its standard set" '' '0:' $XO "$W/project.xcodeproj"
+n0=$(wc -l <"$T/raw" | tr -d ' ')
+awk 'BEGIN { for (i = 1; i <= 10000; i++) printf "K%d = v%d\n", i, i }' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "an .xcconfig of 10,000 more keys, none a compile setting's name" '' '0:' $XO "$W/project.xcodeproj"
+[ "$(wc -l <"$T/raw" | tr -d ' ')" = "$n0" ] && pass "they give no argument" || flunk "10,000 keys gave $(wc -l <"$T/raw") arguments, not $n0"
+awk 'BEGIN { for (i = 1; i <= 10000; i++) printf "OTHER_CFLAGS = $(inherited) -D%d\n", i }' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "OTHER_CFLAGS assigned 10,000 times in one .xcconfig" '' '1:*OTHER_CFLAGS*inherited*' $XO "$W/project.xcodeproj"
+awk 'BEGIN { s = "x"; while (length(s) < 1048576) s = s s; printf "OTHER_CFLAGS = -D%s\n", s }' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "an argument of a megabyte" '' '0:' $XO "$W/project.xcodeproj"
+[ "$(grep -c '^-Dxxxxxxxx' "$T/raw")" = 1 ] && [ "$(grep '^-Dx' "$T/raw" | wc -c | tr -d ' ')" = $((2 + 1048576 + 1)) ] &&
+  pass "printed whole, one argument" || flunk "an argument of a megabyte: not printed whole"
+# shellcheck disable=SC2086
+hostile "an argument of a megabyte, a cap of 1000000" 1000000 '1:*OTHER_CFLAGS*more than 1000000 bytes*' $XO "$W/project.xcodeproj"
+awk 'BEGIN { printf "GCC_PREPROCESSOR_DEFINITIONS ="; for (i = 0; i < 100000; i++) printf " e%d", i; printf "\n" }' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "100,000 definitions" '' '0:' $XO "$W/project.xcodeproj"
+[ "$(grep -c '^-De[0-9]*$' "$T/raw")" = 100000 ] && pass "each its -D argument" || flunk "100,000 definitions: $(grep -c '^-De' "$T/raw") printed"
+# shellcheck disable=SC2086
+hostile "100,000 definitions, a cap of 500000" 500000 '1:*GCC_PREPROCESSOR_DEFINITIONS*more than 500000 bytes*' $XO \
+  "$W/project.xcodeproj"
+xc /dev/null
+{ printf '#include "d1.xcconfig"\n'; cat "$W/config/target.xcconfig"; } >"$T/top" && cp "$T/top" "$W/config/target.xcconfig"
+i=1
+while [ "$i" -le 31 ]; do
+  { [ "$i" = 31 ] || printf '#include "d%d.xcconfig"\n' $((i + 1)); printf 'OTHER_CFLAGS = $(inherited) -D%d\n' "$i"; } >"$W/config/d$i.xcconfig"
+  i=$((i + 1))
+done
+# shellcheck disable=SC2086
+hostile "\$(inherited) through 32 files of includes" '' '1:*OTHER_CFLAGS*inherited*' $XO "$W/project.xcodeproj"
+printf 'OTHER_CFLAGS = -D$(X\n' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "a \$( unterminated" '' '1:*OTHER_CFLAGS*unterminated*' $XO "$W/project.xcodeproj"
+awk 'BEGIN { printf "OTHER_CFLAGS = "; for (i = 0; i < 100000; i++) printf "$("; printf "\n" }' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "100,000 \$( unterminated, each in the last" '' '1:*OTHER_CFLAGS*' $XO "$W/project.xcodeproj"
+printf 'OTHER_CFLAGS = -Da\377\376b\n' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "an argument not UTF-8" '' '1:*config/target.xcconfig:6: not UTF-8*' $XO "$W/project.xcodeproj"
+
 # The output cap: definitions as many as the settings' cap allows give more output than flags may print.
 defs=$(awk 'BEGIN { for (i = 0; i < 30000; i++) printf "a "; }')
 gen "GCC_PREPROCESSOR_DEFINITIONS = \"$defs\";"

@@ -1324,6 +1324,11 @@ drydock_add_test(NAME slow_label_hint_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DI
 drydock_add_test(NAME reference_inputs_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_inputs_test.sh")
 # platform: host-agnostic -- reads the committed Xcode project fixtures and lays their skeletons out in a temp dir.
 drydock_add_test(NAME xcode_goldens_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode_goldens_test.sh")
+# platform: host-agnostic -- scripts/xcode-goldens.sh --settings with its tool hooks naming a fake Xcode made in the
+# test; python3 and perl are the host's. Kept out of the 10.9 guest, which has no python3.
+drydock_add_test(NAME xcode_goldens_capture_test
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh" sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode_goldens_capture_test.sh")
+set_property(TEST xcode_goldens_capture_test APPEND PROPERTY LABELS not-in-guest)
 # platform: host-agnostic -- drydock-xcode plist-dump on the committed Xcode fixtures and hand-written plists.
 drydock_add_test(NAME xcode_plist COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/plist_test.sh")

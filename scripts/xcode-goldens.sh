@@ -24,7 +24,9 @@
 #        --settings records what Xcode itself says of each named fixture, which must hold a capture.txt:
 #        `kind build|show|refuse`, `configurations C...` (the first is the one built) and, for kind build, one
 #        `languages T LANG...` line per target of targets.txt naming the languages its x86_64 compiles are in.
-#        The Xcode is DEVELOPER_DIR's, else xcode-select's. Each fixture is copied (or, holding a skeleton.txt,
+#        The Xcode is DEVELOPER_DIR's, else xcode-select's. Test hooks: XCODEBUILD, XCRUN, PLUTIL and GETCONF
+#        (default xcodebuild, xcrun, plutil and getconf, found on the PATH below) name the tools run in their place,
+#        so tests/xcode_goldens_capture_test.sh runs fakes on any host. Each fixture is copied (or, holding a skeleton.txt,
 #        laid out) to XCODE_GOLDENS_ROOT/settings/project/NAME, and every xcodebuild runs under `env -i` with
 #        only DEVELOPER_DIR, PATH=/usr/bin:/bin:/usr/sbin:/sbin, and HOME (and CFFIXED_USER_HOME, which Xcode's
 #        CoreFoundation reads in its place) and TMPDIR set to @BUILD@/home and @BUILD@/tmp, so no runner variable or home directory becomes a setting. Its command-line overrides, the
@@ -192,12 +194,13 @@ require_all_named() {  # TEST FIXTURE_DIR...: with --retool, each fixture TEST h
 }
 
 if [ "$MODE" = settings ]; then
-  command -v xcodebuild >/dev/null 2>&1 || die "no xcodebuild: --settings needs Xcode"
+  XCODEBUILD=${XCODEBUILD:-xcodebuild} XCRUN=${XCRUN:-xcrun} PLUTIL=${PLUTIL:-plutil} GETCONF=${GETCONF:-getconf}
+  command -v "$XCODEBUILD" >/dev/null 2>&1 || die "no xcodebuild: --settings needs Xcode"
   DEV=${DEVELOPER_DIR:-$(xcode-select -p)} || die "no DEVELOPER_DIR and xcode-select names none"
   DEV=${DEV%/}
   [ -d "$DEV/Platforms/MacOSX.platform" ] || die "$DEV is not an Xcode's Developer directory (no MacOSX.platform)"
   xenv() { env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="${TMPDIR:-/tmp}" DEVELOPER_DIR="$DEV" "$@"; }
-  xenv xcodebuild -version >"$ROOT/xcode-version" 2>&1 || { cat "$ROOT/xcode-version" >&2; die "xcodebuild -version failed"; }
+  xenv "$XCODEBUILD" -version >"$ROOT/xcode-version" 2>&1 || { cat "$ROOT/xcode-version" >&2; die "xcodebuild -version failed"; }
   xv=$(sed -n 's/^Xcode \([0-9][0-9.]*\)$/\1/p' "$ROOT/xcode-version")
   xb=$(sed -n 's/^Build version \([0-9A-Za-z]*\)$/\1/p' "$ROOT/xcode-version")
   [ -n "$xv" ] && [ -n "$xb" ] || { cat "$ROOT/xcode-version" >&2; die "cannot read the Xcode version and build"; }
@@ -208,14 +211,14 @@ if [ "$MODE" = settings ]; then
   fi
   has_capture() { [ -f "$1/capture.txt" ]; }
   [ "$RETOOL" = 0 ] || require_all_named has_capture "$@"
-  SDKX=$(xenv xcrun --sdk macosx --show-sdk-path) || die "xcrun finds no macosx SDK"
+  SDKX=$(xenv "$XCRUN" --sdk macosx --show-sdk-path) || die "xcrun finds no macosx SDK"
   LOGS=${XCODE_GOLDENS_LOGS:-$ROOT/settings/logs}
   mkdir -p "$LOGS" "$ROOT/settings/project" "$ROOT/settings/build" "$ROOT/settings/out"
   sed -n 's/^#   drop: //p' "$0" >"$ROOT/settings/drop.txt"
   [ -s "$ROOT/settings/drop.txt" ] || die "no drop: lines in $0's header"
   OVERRIDES='SYMROOT OBJROOT'
   HOST_PATH='/(Users|private|var/folders|Volumes)/[^/ ]*|/Applications/Xcode[^/ ]*'
-  UCACHE=$(getconf DARWIN_USER_CACHE_DIR) && UTEMP=$(getconf DARWIN_USER_TEMP_DIR) ||
+  UCACHE=$("$GETCONF" DARWIN_USER_CACHE_DIR) && UTEMP=$("$GETCONF" DARWIN_USER_TEMP_DIR) ||
     die "getconf names no DARWIN_USER_CACHE_DIR or DARWIN_USER_TEMP_DIR"
   UHOME=$(python3 -I -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)') && [ -n "$UHOME" ] ||
     die "the user database names no home directory"
@@ -229,7 +232,7 @@ if [ "$MODE" = settings ]; then
   : >"$ROOT/settings/specs.jsonl"
   : >"$LOGS/catalog.log"
   while IFS= read -r f; do
-    if xenv plutil -convert json -o "$ROOT/settings/spec.json" "$f" >"$ROOT/settings/plutil.log" 2>&1; then
+    if xenv "$PLUTIL" -convert json -o "$ROOT/settings/spec.json" "$f" >"$ROOT/settings/plutil.log" 2>&1; then
       printf '%s\t' "$f" >>"$ROOT/settings/specs.jsonl"
       tr -d '\n' <"$ROOT/settings/spec.json" >>"$ROOT/settings/specs.jsonl"
       echo >>"$ROOT/settings/specs.jsonl"
@@ -405,7 +408,7 @@ PY
   build_target() {  # TARGET CONFIG LOG OVERRIDE...: a verbose build into LOG; a failure fails the run
     _t=$1 _c=$2 _log=$3; shift 3
     _rc=0
-    (cd "$PROJ" && xrun 900 xcodebuild -project "$PROJ/project.xcodeproj" -target "$_t" -configuration "$_c" \
+    (cd "$PROJ" && xrun 900 "$XCODEBUILD" -project "$PROJ/project.xcodeproj" -target "$_t" -configuration "$_c" \
       build -verbose "$@" </dev/null) >"$_log" 2>&1 || _rc=$?
     [ "$_rc" = 0 ] || { tail -40 "$_log" >&2; die "$n: the build of $_t $_c exited $_rc (log: $_log)"; }
   }
@@ -475,7 +478,7 @@ PY
       case $t in '' | *[!A-Za-z0-9_-]*) die "$n: target name '$t' does not make a golden's file name" ;; esac
       for c in $configs; do
         rc=0
-        (cd "$PROJ" && xrun 300 xcodebuild -project "$PROJ/project.xcodeproj" -target "$t" -configuration "$c" \
+        (cd "$PROJ" && xrun 300 "$XCODEBUILD" -project "$PROJ/project.xcodeproj" -target "$t" -configuration "$c" \
           -showBuildSettings "$@" </dev/null) >"$L/settings.$t.$c.out" 2>"$L/settings.$t.$c.err" || rc=$?
         [ "$rc" != 142 ] || die "$n: -showBuildSettings for $t $c ran past 300 seconds"
         if [ "$kind" = refuse ]; then
@@ -587,7 +590,7 @@ PY
   : >"$ROOT/settings/projects.jsonl"
   for d in "$FXROOT"/*/; do
     [ -f "$d/capture.txt" ] || continue
-    xenv plutil -convert json -o "$ROOT/settings/project.json" "$d/project.xcodeproj/project.pbxproj" ||
+    xenv "$PLUTIL" -convert json -o "$ROOT/settings/project.json" "$d/project.xcodeproj/project.pbxproj" ||
       die "plutil cannot read $d/project.xcodeproj/project.pbxproj"
     tr -d '\n' <"$ROOT/settings/project.json" >>"$ROOT/settings/projects.jsonl"
     echo >>"$ROOT/settings/projects.jsonl"

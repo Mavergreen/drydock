@@ -7,6 +7,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "asciiplist.h"
+
 #define XC_MAX_DEPTH 32
 #define XC_MAX_FILE ((size_t)1 << 24)
 #define XC_MAX_ASSIGNS ((size_t)1 << 20)
@@ -228,6 +230,15 @@ static int read_file(Ctx *c, const char *real, int depth) {
     default: return fail(c, real, 1, "out of memory%s", "");
     }
     if (memchr(buf, 0, len)) { free(buf); return fail(c, real, 1, "a NUL byte%s", ""); }
+    {
+        size_t bad = ap_utf8_bad((const uint8_t *)buf, len), k;
+        if (bad < len) {
+            for (k = 0; k < bad; k++)
+                if (buf[k] == '\n') line++;
+            free(buf);
+            return fail(c, real, line + 1, "not UTF-8%s", "");
+        }
+    }
     for (p = buf; *p && !rc; p = nl ? nl + 1 : p + strlen(p)) {
         char *s;
         line++;

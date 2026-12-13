@@ -32,7 +32,9 @@ scan() {
 #     and skips, saying why, where they are absent (the 10.9 guest) or the otool is not cctools'.
 #   objc/lib/reference_inputs.sh: it builds and runs nothing; it hashes the version of the native /usr/bin/clang
 #     that scripts/objc-reference-set.sh builds its capture tool with, so a new one reruns the reference tests.
-EXEMPT="tests/x86len_oracle_test.sh tests/objc/lib/reference_inputs.sh"
+#   xcode_goldens_capture_test.sh: it runs no compiler or binutil, and no host xcrun; it writes a fake xcrun and
+#     xcodebuild for scripts/xcode-goldens.sh to run in their place.
+EXEMPT="tests/x86len_oracle_test.sh tests/objc/lib/reference_inputs.sh tests/xcode_goldens_capture_test.sh"
 
 hits() { # DIR: scans every tests/**.sh under DIR, except the helper, this test and EXEMPT
   (cd "$1" && find tests -name '*.sh' ! -path tests/lib/toolchain.sh ! -path "$SELF" | sort | while read -r f; do

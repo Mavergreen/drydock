@@ -10,7 +10,7 @@
 #   each printed line equals the golden's line for that key, the host paths given for @PROJECT@, @BUILD@, @SDK@ and
 #   @DEVELOPER@, with no key skipped. Without --arch no [arch=...] condition
 #   applies, as -showBuildSettings does. Refused, exit 1 and nothing printed, naming the setting and where it was
-#   set: a reference cycle, an unknown operator, an .xcconfig include cycle or escape, a condition no golden pins,
+#   set: a reference cycle, an unknown operator, an .xcconfig include cycle or escape or byte not UTF-8, a condition no golden pins,
 #   and a value that needs --build-dir, --sdk-path or --developer-dir when it was not given. Usage errors exit 2.
 set -u
 : "${DRYDOCK_XCODE:?names the built drydock-xcode (CTest sets it)}"
@@ -323,6 +323,97 @@ awk 'BEGIN {
 gen "$(cat "$T/nested")"
 run "$W" --target Lib "$W/project.xcodeproj"
 [ "$rc" = 0 ] && pass "references nested in values 12 x 64 deep resolve, each to nothing" || flunk "12 x 64 deep: exit $rc, $(cut -c1-300 "$T/err")"
+
+# Hostile values, generated: each exits 0 or 1 under the time limit, never crashes, and prints at most the cap
+# (CAP; empty, the real one), nothing when it refuses. WANT is the exit and stderr, as a case pattern.
+hostile() {  # WHAT CAP WANT ARGS...
+  _what=$1 _cap=$2 _want=$3; shift 3
+  rc=0
+  limit 20 env DRYDOCK_XCODE_OUTPUT_CAP=$_cap "$X" settings "$@" >"$T/raw" 2>"$T/err" || rc=$?
+  _n=$(wc -c <"$T/raw" | tr -d ' ')
+  case $rc in
+    (0) [ "$_n" -le "${_cap:-268435456}" ] || { flunk "$_what: $_n bytes printed, past the cap ${_cap:-268435456}"; return; } ;;
+    (1) [ "$_n" = 0 ] || { flunk "$_what: refused, but printed $_n bytes"; return; } ;;
+    (*) flunk "$_what: exit $rc (142 is the time limit, past 128 a signal), $(cut -c1-200 "$T/err")"; return ;;
+  esac
+  # shellcheck disable=SC2254
+  case $rc:$(cat "$T/err") in
+    ($_want) pass "$_what: exit $rc, $_n bytes${_cap:+ (cap $_cap)}$(cut -c1-140 "$T/err" | sed 's/^./, &/')" ;;
+    (*) flunk "$_what: exit $rc, not $_want: $(cut -c1-300 "$T/err")" ;;
+  esac
+}
+# xc FILE...: settings-xcconfig laid out, its target's .xcconfig with the lines of each FILE added (not in a pipeline,
+# whose subshell would lose W).
+xc() {
+  lay settings-xcconfig
+  cat "$FX/settings-xcconfig/config/target.xcconfig" "$@" >"$W/config/target.xcconfig"
+}
+XO="--build-dir $B --sdk-path $S --developer-dir $D --target Lib"
+awk 'BEGIN { for (i = 1; i <= 10000; i++) printf "K%d = v%d\n", i, i }' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "an .xcconfig of 10,000 more keys" '' '0:' $XO "$W/project.xcodeproj"
+[ "$(grep -c '^K[0-9]* = v[0-9]*$' "$T/raw")" = 10000 ] && pass "all 10,000 printed" || flunk "10,000 keys: $(grep -c '^K' "$T/raw") printed"
+# shellcheck disable=SC2086
+hostile "an .xcconfig of 10,000 more keys, a cap of 100000" 100000 '1:*more than 100000 bytes*' $XO "$W/project.xcodeproj"
+awk 'BEGIN { s = "x"; while (length(s) < 1048576) s = s s; printf "BIG = %s\n", s }' >"$T/big"
+xc "$T/big"
+# shellcheck disable=SC2086
+hostile "a value of a megabyte in an .xcconfig" '' '0:' $XO "$W/project.xcodeproj"
+[ "$(grep '^BIG = ' "$T/raw" | wc -c | tr -d ' ')" = $((6 + 1048576 + 1)) ] && pass "the megabyte printed whole" ||
+  flunk "a megabyte: $(grep '^BIG = ' "$T/raw" | wc -c) bytes of BIG printed"
+# shellcheck disable=SC2086
+hostile "a value of a megabyte, a cap of 1000000" 1000000 '1:*BIG*more than 1000000 bytes*' $XO "$W/project.xcodeproj"
+sed 's/^BIG = \(.*\)$/BIG = "\1";/' "$T/big" >"$T/bigp"
+genf() {  # FILE: gen, with FILE's lines (written out in place of gen's argument, which may pass ARG_MAX)
+  lay settings-inherited-bottom
+  awk 'NR == FNR { l[++n] = $0; next }
+    /OTHER_CFLAGS = "\$\(inherited\) -DX";/ { for (i = 1; i <= n; i++) print "\t\t\t\t" l[i]; next } { print }' \
+    "$1" "$FX/settings-inherited-bottom/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
+}
+genf "$T/bigp"
+# shellcheck disable=SC2086
+hostile "a value of a megabyte in the project" '' '0:' $XO "$W/project.xcodeproj"
+awk 'BEGIN { printf "LIST = ("; for (i = 0; i < 100000; i++) printf "e%d, ", i; printf ");\n" }' >"$T/list"
+genf "$T/list"
+# shellcheck disable=SC2086
+hostile "a list of 100,000 elements" '' '0:' $XO "$W/project.xcodeproj"
+grep -q '^LIST = e0 e1 .* e99999$' "$T/raw" && pass "its elements joined" || flunk "100,000 elements: not joined"
+# shellcheck disable=SC2086
+hostile "a list of 100,000 elements, a cap of 100000" 100000 '1:*LIST*more than 100000 bytes*' $XO "$W/project.xcodeproj"
+awk 'BEGIN { printf "LIST ="; for (i = 0; i < 100000; i++) printf " e%d", i; printf "\n" }' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "a list of 100,000 words in an .xcconfig" '' '0:' $XO "$W/project.xcodeproj"
+# $(inherited) through 32 files of includes: the target's .xcconfig includes d1, d1 d2 ... d31, each assigning
+# OTHER_CFLAGS = $(inherited) -DN. Refused: no golden pins what an assignment inherits from another in its level.
+xc /dev/null
+{ printf '#include "d1.xcconfig"\n'; cat "$FX/settings-xcconfig/config/target.xcconfig"; } >"$W/config/target.xcconfig"
+i=1
+while [ "$i" -le 31 ]; do
+  { [ "$i" = 31 ] || printf '#include "d%d.xcconfig"\n' $((i + 1)); printf 'OTHER_CFLAGS = $(inherited) -D%d\n' "$i"; } >"$W/config/d$i.xcconfig"
+  i=$((i + 1))
+done
+# shellcheck disable=SC2086
+hostile "\$(inherited) through 32 files of includes" '' '1:*OTHER_CFLAGS*inherited*' $XO "$W/project.xcodeproj"
+printf 'D2 = $(X\n' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "a \$( unterminated in an .xcconfig" '' '1:*D2*unterminated*' $XO "$W/project.xcodeproj"
+awk 'BEGIN { printf "D3 = "; for (i = 0; i < 100000; i++) printf "$("; printf "\n" }' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "100,000 \$( unterminated, each in the last" '' '1:*D3*' $XO "$W/project.xcodeproj"
+# A value that is not UTF-8, with no NUL: no golden pins how Xcode reads one, so refused, from an .xcconfig (naming
+# its line) as from the project.
+printf 'NONUTF = a\377\376b\n' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "a value not UTF-8 in an .xcconfig" '' '1:*config/target.xcconfig:4: not UTF-8*' $XO "$W/project.xcodeproj"
+printf 'NONUTF = "a\377\376b";\n' >"$T/lines"
+genf "$T/lines"
+# shellcheck disable=SC2086
+hostile "a value not UTF-8 in the project" '' '1:*project.pbxproj*invalid UTF-8*' $XO "$W/project.xcodeproj"
 
 # Conditions no golden pins, refused naming the setting and where it is set.
 gen '"C1[foo=bar]" = x;'

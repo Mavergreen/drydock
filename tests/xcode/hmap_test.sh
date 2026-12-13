@@ -8,8 +8,8 @@
 #   traditional map, P being PRODUCT_NAME), and hmap-dump of each, the host paths given for @PROJECT@ and @BUILD@, equals its golden. The
 #   paths flags passes are the files hmap writes. hmap-dump refuses a file clang would not read (truncated, bad
 #   magic, version or reserved field, a bucket count not a power of two, a string offset past the file, an
-#   unterminated string, a key clang's lookup does not reach) and one with a string not UTF-8, exit 1, nothing
-#   printed; it reads both byte orders. Refused, exit 1, nothing written, naming the setting, its value and where it
+#   unterminated string, a key clang's lookup does not reach), one with a string not UTF-8 and one whose rows pass the
+#   output cap, exit 1, nothing printed, in time linear in its size and rows; it reads both byte orders. Refused, exit 1, nothing written, naming the setting, its value and where it
 #   is set: a header-map setting at a value no golden pins (hmap and flags alike); and, naming the headers, two
 #   headers one key names (case-insensitively, as clang looks keys up), a header in two Headers phases, a script
 #   phase's outputs (which Xcode may map), a target whose temporary directory leaves --build-dir. Usage errors exit 2.
@@ -182,6 +182,144 @@ bad "a key that is not UTF-8" "$H/u.hmap" "UTF-8"
 printf 'pamh\001\000\000\000\044\000\000\000\001\000\000\000\001\000\000\000\003\000\000\000\001\000\000\000\003\000\000\000\006\000\000\000\000a\000b\t\000a\000' >"$H/t.hmap"
 bad "a prefix with a tab" "$H/t.hmap" "tab"
 bad "a file that does not exist" "$H/none.hmap" "cannot read"
+
+# Hostile maps, made here: each exits 0 or 1 under the time limit, never crashes, and prints at most the cap.
+patch 16 '\000\000\000\200'; bad "2^31 buckets" "$H/p.hmap" "2147483648 buckets run past"
+patch 16 '\377\377\377\377'; bad "4294967295 buckets" "$H/p.hmap" "not a power of two"
+patch 8 '\377\377\377\377'; bad "a string table at 2^32 - 1" "$H/p.hmap" "string table"
+# hand NB STRINGS_AT BUCKETS... -- TAIL: a little-endian map of NB buckets (each KEY,PREFIX,SUFFIX offsets, unlisted
+# ones empty), its string table at STRINGS_AT (24 + 12 NB when empty), then TAIL's bytes (printf escapes).
+hand() {
+  _nb=$1 _st=$2; shift 2
+  _b=
+  while [ "$1" != -- ]; do _b="$_b $1"; shift; done
+  shift
+  perl -e 'my ($nb, $st, $b, $tail) = @ARGV; my @o = split /[ ,]+/, $b; shift @o if @o && $o[0] eq "";
+    push @o, 0 while @o < 3 * $nb; $st = 24 + 12 * $nb if $st eq "";
+    binmode STDOUT; print pack("a4 v v V V V V V*", "pamh", 1, 0, $st, $nb, $nb, 0, @o)' "$_nb" "$_st" "$_b" &&
+    printf "$1"
+}
+hand 1 '' 1,3,3 -- '\000a\000b\000' >"$H/e.hmap"
+dump "$H/e.hmap"
+[ "$rc" = 0 ] && [ "$(cat "$T/raw")" = "$(printf 'a\tb\tb')" ] && pass "control: a hand-made map at the very end dumps" ||
+  flunk "a hand-made map at the very end: exit $rc, $(cat "$T/raw") $(cat "$T/err")"
+hand 1 '' 1,4,4 -- '\000a\000b\000' >"$H/e.hmap"
+dump "$H/e.hmap"
+[ "$rc" = 0 ] && [ "$(cat "$T/raw")" = "$(printf 'a\t\t')" ] && pass "a prefix and suffix at the file's last byte, its NUL, are empty" ||
+  flunk "strings at the last byte: exit $rc, $(cat "$T/raw") $(cat "$T/err")"
+hand 1 '' 1,5,1 -- '\000a\000b\000' >"$H/e.hmap"
+bad "a prefix at the offset one past the file's end" "$H/e.hmap" "prefix at string offset 5 is past the file"
+hand 1 41 1,1,1 -- '\000a\000b\000' >"$H/e.hmap"
+bad "a string table at the file's end" "$H/e.hmap" "key at string offset 1 is past the file"
+hand 1 '' 1,1,1 -- '\000abc' >"$H/e.hmap"
+bad "a key with no NUL before the file ends" "$H/e.hmap" "key at string offset 1 is not NUL-terminated"
+hand 1 '' 3,1,1 -- '\000a\000bcd' >"$H/e.hmap"
+bad "a key at the end with no NUL" "$H/e.hmap" "key at string offset 3 is not NUL-terminated"
+# N distinct keys of one hash in 2N buckets (each 8 bytes, pairs of letters summing to the same), each in the
+# bucket clang's lookup reaches it at, so the last lies N buckets from its hash's: a lookup per key walked
+# N^2/2 buckets, minutes for 131072 keys.
+same_hash() {  # NB N
+  perl -e 'my ($nb, $n) = @ARGV; my @b = (0) x (3 * $nb); my $tab = "\0x\0"; my $at = -1;
+    for my $k (0 .. $n - 1) {
+      my ($key, $v) = ("", $k);
+      for (1 .. 4) { my $c = $v % 26; $v = int($v / 26); $key .= chr(97 + $c) . chr(122 - $c); }
+      my $h = 0; $h += 13 * ord($_) for split //, $key;
+      $at = $at < 0 ? $h & ($nb - 1) : ($at + 1) & ($nb - 1);
+      @b[3 * $at .. 3 * $at + 2] = (length $tab, 1, 1); $tab .= "$key\0";
+    }
+    binmode STDOUT; print pack("a4 v v V V V V V*", "pamh", 1, 0, 24 + 12 * $nb, $n, $nb, 0, @b), $tab' "$1" "$2"
+}
+same_hash 262144 131072 >"$H/same.hmap"
+dump "$H/same.hmap"
+[ "$rc" = 0 ] && [ "$(wc -l <"$T/raw" | tr -d ' ')" = 131072 ] && sort -c "$T/raw" &&
+  pass "131072 keys of one hash dump, under the time limit" ||
+  flunk "131072 keys of one hash: exit $rc (142 is the time limit), $(wc -l <"$T/raw") lines, $(cut -c1-200 "$T/err")"
+# Its controls: one key moved a bucket further, past an empty one, and a key twice (case aside), are not reached.
+same_hash 16 3 >"$H/s3.hmap"
+dump "$H/s3.hmap"
+[ "$rc" = 0 ] && [ "$(wc -l <"$T/raw" | tr -d ' ')" = 3 ] && pass "control: 3 keys of one hash dump" || flunk "3 keys of one hash: exit $rc, $(cat "$T/err")"
+at=$(od -An -tu4 -j 16 -N 4 "$H/s3.hmap" | tr -d ' ')
+i=0 last=
+while [ "$i" -lt "$at" ]; do [ "$(u32 "$H/s3.hmap" $((24 + 12 * i)))" = 0 ] || last=$i; i=$((i + 1)); done
+cp "$H/s3.hmap" "$H/q.hmap"
+dd if="$H/s3.hmap" of="$H/q.hmap" bs=1 skip=$((24 + 12 * last)) seek=$((24 + 12 * ((last + 2) % 16))) count=12 conv=notrunc 2>/dev/null
+printf '\000\000\000\000\000\000\000\000\000\000\000\000' | dd of="$H/q.hmap" bs=1 seek=$((24 + 12 * last)) conv=notrunc 2>/dev/null
+bad "a key past an empty bucket from its hash's" "$H/q.hmap" "bucket $(((last + 2) % 16))'s key"
+cp "$H/s3.hmap" "$H/q.hmap"
+k0=$(u32 "$H/s3.hmap" $((24 + 12 * ((last + 14) % 16))))
+printf "$(printf '\\%03o\\%03o' $((k0 % 256)) $((k0 / 256)))\000\000" | dd of="$H/q.hmap" bs=1 seek=$((24 + 12 * last)) conv=notrunc 2>/dev/null
+bad "a key twice, the second not reached" "$H/q.hmap" "bucket $last's key"
+k2=$(u32 "$H/s3.hmap" $((24 + 12 * last)))
+cp "$H/s3.hmap" "$H/q.hmap"
+printf 'BY' | dd of="$H/q.hmap" bs=1 seek=$((24 + 12 * 16 + k2)) conv=notrunc 2>/dev/null
+bad "a key twice, in another case" "$H/q.hmap" "bucket $last's key"
+# Keys sharing one string of a million bytes, as do every prefix and suffix: 2048 rows of 3 MB each, past the cap.
+long_strings() {  # NB L
+  perl -e 'my ($nb, $l) = @ARGV; my @b = (0) x (3 * $nb);
+    for my $k (0 .. $nb / 2 - 1) {
+      my $h = (($l - $k) * 97 * 13) & ($nb - 1);
+      $h = ($h + 1) & ($nb - 1) while $b[3 * $h];
+      @b[3 * $h .. 3 * $h + 2] = (1 + $k, 1, 1);
+    }
+    binmode STDOUT; print pack("a4 v v V V V V V*", "pamh", 1, 0, 24 + 12 * $nb, $nb / 2, $nb, 0, @b), "\0", "a" x $l, "\0"' "$1" "$2"
+}
+long_strings 4096 1000000 >"$H/long.hmap"
+for cap in 10000000 ''; do
+  rc=0
+  limit 20 env DRYDOCK_XCODE_OUTPUT_CAP=$cap "$X" hmap-dump "$H/long.hmap" >"$T/raw" 2>"$T/err" || rc=$?
+  case $rc:$(cat "$T/err") in
+    (1:*"more than ${cap:-268435456} bytes"*) [ -s "$T/raw" ] && flunk "long strings, cap ${cap:-real}: printed" ||
+      pass "keys sharing a million-byte string are refused at the ${cap:+lowered }cap: $(cut -c1-160 "$T/err")" ;;
+    (*) flunk "long strings, cap ${cap:-real}: exit $rc (142 is the time limit), $(wc -c <"$T/raw") bytes, $(cut -c1-200 "$T/err")" ;;
+  esac
+done
+long_strings 16 1000 >"$H/long.hmap"
+rc=0
+limit 20 env DRYDOCK_XCODE_OUTPUT_CAP=23996 "$X" hmap-dump "$H/long.hmap" >"$T/raw" 2>"$T/err" || rc=$?
+[ "$rc" = 0 ] && [ "$(wc -c <"$T/raw" | tr -d ' ')" -le 23996 ] && [ "$(wc -l <"$T/raw" | tr -d ' ')" = 8 ] &&
+  pass "control: 8 rows of 3000 bytes dump under a cap of 23996, their size" || flunk "8 long rows: exit $rc, $(cut -c1-200 "$T/err")"
+rc=0
+limit 20 env DRYDOCK_XCODE_OUTPUT_CAP=23995 "$X" hmap-dump "$H/long.hmap" >"$T/raw" 2>"$T/err" || rc=$?
+[ "$rc" = 1 ] && [ ! -s "$T/raw" ] && pass "control: and are refused one byte under" || flunk "8 long rows, one byte under: exit $rc"
+
+# A target with 10,000 more headers, h1.h ... h10000.h in GroupA, in Lib's Headers phase: its maps are written under
+# the time limit, all at most the cap; a cap a byte under their bytes refuses them all, writing none.
+lay settings-headermap
+awk -v k=10000 '
+  function fid(j) { return sprintf("F1F1F1F1%016X", j) }
+  function bid(j) { return sprintf("B1B1B1B1%016X", j) }
+  /End PBXBuildFile section/ { for (j = 1; j <= k; j++) printf "\t\t%s = {isa = PBXBuildFile; fileRef = %s;};\n", bid(j), fid(j) }
+  /End PBXFileReference section/ {
+    for (j = 1; j <= k; j++)
+      printf "\t\t%s = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = h%d.h; sourceTree = \"<group>\";};\n", fid(j), j
+  }
+  { print }
+  /^\t*5E7783C80000000000000002 \/\* a\.h \*\/,$/ { for (j = 1; j <= k; j++) printf "\t\t\t\t%s,\n", fid(j) }
+  /^\t*5E7783C80000000000000017 \/\* a\.h in Headers \*\/,$/ { for (j = 1; j <= k; j++) printf "\t\t\t\t%s,\n", bid(j) }' \
+  "$FX/settings-headermap/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
+j=1
+while [ "$j" -le 10000 ]; do : >"$W/GroupA/h$j.h"; j=$((j + 1)); done
+run --build-dir "$B" --target Lib "$W/project.xcodeproj"
+P=$B/project.build/Release/Lib.build/Lib-project-headers.hmap
+if [ "$rc" = 0 ] && [ -f "$P" ]; then
+  dump "$P"
+  all=$(find "$B" -name '*.hmap' -exec cat {} + | wc -c | tr -d ' ')
+  [ "$rc" = 0 ] && grep -q "^h10000\.h	$W/GroupA/	h10000\.h\$" "$T/raw" && [ "$(grep -c '^h[0-9]*\.h	' "$T/raw")" = 10000 ] &&
+    [ "$all" -le 268435456 ] && pass "10,000 headers: their maps are written, $all bytes in all" ||
+    flunk "10,000 headers: dump exit $rc, $(grep -c '^h[0-9]*\.h	' "$T/raw") rows, $all bytes of maps"
+  for cap in "$all" $((all - 1)); do
+    rm -rf "$B" && mkdir -p "$B"
+    rc=0
+    DRYDOCK_XCODE_OUTPUT_CAP=$cap limit 20 "$X" hmap --build-dir "$B" --target Lib "$W/project.xcodeproj" >"$T/raw" 2>"$T/err" || rc=$?
+    case $cap:$rc:$(cat "$T/err") in
+      ("$all":0:) pass "10,000 headers, a cap of the maps' bytes: written" ;;
+      ("$((all - 1))":1:*"header maps would make more than $((all - 1)) bytes"*)
+        [ -z "$(find "$B" -name '*.hmap')" ] && pass "10,000 headers, a cap a byte under the maps': refused, none written" ||
+          flunk "10,000 headers under the cap: refused, but maps were written" ;;
+      (*) flunk "10,000 headers, a cap of $cap: exit $rc, $(cut -c1-200 "$T/err")" ;;
+    esac
+  done
+else flunk "10,000 headers: exit $rc (142 is the time limit), $(cut -c1-300 "$T/err")"; fi
 
 # Refusals: exit 1, nothing written, stderr naming each word.
 maps_outside() { find "$T" -path "$H" -prune -o -name '*.hmap' -print; }

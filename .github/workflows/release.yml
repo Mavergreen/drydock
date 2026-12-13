@@ -417,7 +417,8 @@ jobs:
   # whose input is codex's kept repro in that maintainer's ~/Library/Caches; and resources_instantiate, which
   # instantiates converted nibs with AppKit and may need a window server session the guest's ctest lacks (unverified;
   # run on 10.9 by hand); and resources_macfuse_pane, whose input is macFUSE's pane nib, which a maintainer names in
-  # DRYDOCK_RESOURCES_MACFUSE_NIB.
+  # DRYDOCK_RESOURCES_MACFUSE_NIB; and xcode_goldens_capture_test, which runs the capture script, and so python3, which
+  # 10.9 lacks, against a fake Xcode (every other host runs it).
   on-target:
     needs: [build]
     runs-on: ubuntu-latest

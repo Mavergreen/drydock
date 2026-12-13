@@ -109,3 +109,11 @@ drydock-xcode export -t MyApp sexport MyApp.xcodeproj
 ```
 
 Both refuse a project they can't read exactly, and say what they stopped at.
+
+### Resolve an Xcode project's build settings
+
+Drydock also works out a target's build settings as Xcode 27.2 does, without Xcode: `settings` prints them as `xcodebuild -showBuildSettings` would, `flags` prints the clang arguments they give one language, `hmap` writes the header maps those arguments name, `hmap-dump` prints one, and `describe` gives a target's files, settings and arguments, each with where it came from, as one JSON document. Each refuses what Xcode's own output doesn't show it how to handle, naming the setting and where it was set; `man drydock-xcode` has the rules.
+
+```sh
+drydock-xcode describe --build-dir "$PWD/build" --sdk-path "$(xcrun --show-sdk-path)" --target MyApp MyApp.xcodeproj
+```

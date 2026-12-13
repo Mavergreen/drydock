@@ -349,7 +349,7 @@ Refused also, naming the headers: a Headers phase's \fBATTRIBUTES\fR other than 
 .SS hmap\-dump
 \fBdrydock\-xcode hmap\-dump FILE\fR prints the header map \fBFILE\fR as \fBkey<TAB>prefix<TAB>suffix\fR lines, sorted bytewise, as \fBscripts/xcode\-goldens.sh \-\-hmap\-dump\fR prints Xcode's.
 It reads clang's layout in either byte order: a 24\-byte header (magic, version 1, reserved 0, string\-table offset, entry count, bucket count, longest value) and 12\-byte buckets of string offsets.
-Refused, naming what, with nothing printed: a file shorter than its header or its buckets, a bad magic, version or reserved field, a bucket count not a power of two, a string offset past the file or a string not NUL\-terminated, a string not UTF\-8 or holding a tab or newline, and a key that clang's lookup (its hash, each byte lower\-cased times 13, summed, then the next bucket until an empty one) does not reach.
+Refused, naming what, with nothing printed: a file shorter than its header or its buckets, a bad magic, version or reserved field, a bucket count not a power of two, a string offset past the file or a string not NUL\-terminated, a string not UTF\-8 or holding a tab or newline, a key that clang's lookup (its hash, each byte lower\-cased times 13, summed, then the next bucket until an empty one) does not reach, as a second key equal to one nearer its hash's bucket but for case is not; and a file, or rows, longer than the output cap (256 MB), as when many buckets share one long string.
 .SS classify
 \fBdrydock\-xcode classify NAME...\fR is for testing: it prints \fBNAME<TAB>translated\fR, \fBno\-effect\fR or \fBunknown\fR for each name, as \fBflags\fR classifies the settings Xcode 27.2 knows: translated when it bears on a compile (\fBflags\fR translates it, refuses a value no golden pins, or checks for the header maps), no\-effect when it bears on none (signing, linking, Info.plist, the analyzer, paths that matter only through settings referring to them).
 .SS xcconfig\-dump
@@ -364,9 +364,9 @@ FILE:LINE<TAB>NAME<TAB>CONDITIONS<TAB>VALUE
 \fBFILE\fR is relative to \fBDIR\fR.
 \fBCONDITIONS\fR is as written, \fB[sdk=macosx*][arch=x86_64]\fR, or empty.
 \fBVALUE\fR is trimmed of surrounding white space, and loses a \fB//\fR comment (anywhere outside a double\-quoted string, so a URL in a value ends at its \fB//\fR, as in Xcode) and a trailing \fB;\fR.
-\fB#include "F"\fR is read relative to the including file; \fB#include? "F"\fR of a file that is not there is skipped.
+\fB#include "F"\fR is read relative to the including file; \fB#include? "F"\fR of a file that is not there is skipped, unless its directory is there and outside \fBDIR\fR.
 .PP
-Refused, naming \fBFILE:LINE\fR: a file, including \fBFILE\fR, whose real path (symbolic links followed) is not under \fBDIR\fR, which is the project's directory; an include cycle; includes nested deeper than 32; and any line that is not blank, a \fB//\fR comment, an include, or \fBNAME[CONDITION]... = VALUE\fR.
+Refused, naming \fBFILE:LINE\fR: a file, including \fBFILE\fR, whose real path (symbolic links followed) is not under \fBDIR\fR, which is the project's directory, an optional include into a directory outside it included; an include cycle; includes nested deeper than 32; a byte that is not UTF\-8, as no golden pins how Xcode reads one; a file larger than 16 MiB; more than 64 MiB read in all, a file counted each time it is included; more than 4194304 lines read in all; more than 1048576 assignments; and any line that is not blank, a \fB//\fR comment, an include, or \fBNAME[CONDITION]... = VALUE\fR.
 A \fB..\fR in an include that stays under \fBDIR\fR is read.
 .SH EXIT STATUS
 .IP \[bu] 2

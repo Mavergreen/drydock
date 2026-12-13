@@ -869,13 +869,45 @@ static int utf8(const unsigned char *s) {
     return 1;
 }
 
-static int by_row(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+/* A row, key<TAB>prefix<TAB>suffix<NL>, read in place: its bucket and its three strings. */
+typedef struct {
+    const char *s[3];
+    uint32_t bucket, dist;
+} Row;
+
+static int row_char(int seg, const char *p) {
+    if (seg == 3) return -1;
+    return *p ? (unsigned char)*p : seg < 2 ? '\t' : '\n';
+}
+
+/* Bytewise, as the rows would compare written out. */
+static int by_row(const void *a, const void *b) {
+    const Row *x = a, *y = b;
+    const char *p = x->s[0], *q = y->s[0];
+    int sp = 0, sq = 0;
+    for (;;) {
+        int c = row_char(sp, p), d = row_char(sq, q);
+        if (c != d) return c - d;
+        if (c < 0) return 0;
+        if (*p) p++;
+        else if (++sp < 3) p = x->s[sp];
+        if (*q) q++;
+        else if (++sq < 3) q = y->s[sq];
+    }
+}
+
+/* Keys equal but for ASCII case together, nearest their hash's bucket first. */
+static int by_folded_key(const void *a, const void *b) {
+    const Row *x = a, *y = b;
+    int c = casecmp(x->s[0], y->s[0]);
+    return c ? c : x->dist < y->dist ? -1 : x->dist > y->dist;
+}
 
 int xh_dump(const char *path, FILE *out, char *why, size_t whysz) {
     FILE *f = fopen(path, "rb");
     uint8_t *d = NULL, *more;
-    size_t n = 0, cap = 1 << 16, i, nrows = 0;
-    char **rows = NULL;
+    size_t n = 0, cap = 1 << 16, i, nrows = 0, total = 0, run = 0;
+    Row *rows = NULL;
     uint32_t strings, nb;
     int big, rc = 1;
     if (!f) return failf(why, whysz, "%s: cannot read: %s", path, strerror(errno));
@@ -914,61 +946,71 @@ int xh_dump(const char *path, FILE *out, char *why, size_t whysz) {
         failf(why, whysz, "%s: string table at %lu, past the file's %lu bytes", path, (unsigned long)strings, (unsigned long)n);
         goto out;
     }
-    if (!(rows = calloc(nb, sizeof *rows))) { failf(why, whysz, "out of memory"); goto out; }
-    for (i = 0; i < nb; i++) {
-        const char *str[3];
+    if (!(rows = malloc((size_t)nb * sizeof *rows))) { failf(why, whysz, "out of memory"); goto out; }
+    /* clang's lookup: from the key's hash, bucket by bucket, the first whose key matches, case aside, before an empty
+     * one. So a key is reached when the buckets from its hash's to its own are full, run counting those just before
+     * bucket i (the table's last ones before bucket 0), and no key equal to it, case aside, lies nearer its hash's. */
+    while (run < nb && get32(d + HMAP_HEADER + HMAP_BUCKET * (nb - 1 - run), big) != 0) run++;
+    /* Each string is read once, and the rows, as printed, are at most the cap, so the reading is too. */
+    for (i = 0; i < nb; i++, run++) {
+        Row *r = &rows[nrows];
         static const char *const what[3] = {"key", "prefix", "suffix"};
         int k;
-        size_t len = 0;
-        if (get32(d + HMAP_HEADER + HMAP_BUCKET * i, big) == 0) continue;
+        if (get32(d + HMAP_HEADER + HMAP_BUCKET * i, big) == 0) { run = (size_t)-1; continue; }
         for (k = 0; k < 3; k++) {
-            uint64_t start = (uint64_t)strings + get32(d + HMAP_HEADER + HMAP_BUCKET * i + 4 * k, big);
+            uint32_t off = get32(d + HMAP_HEADER + HMAP_BUCKET * i + 4 * k, big);
+            uint64_t start = (uint64_t)strings + off;
             const uint8_t *nul;
             if (start >= n) {
                 failf(why, whysz, "%s: bucket %lu's %s at string offset %lu is past the file", path, (unsigned long)i,
-                      what[k], (unsigned long)get32(d + HMAP_HEADER + HMAP_BUCKET * i + 4 * k, big));
+                      what[k], (unsigned long)off);
                 goto out;
             }
             if (!(nul = memchr(d + start, 0, n - (size_t)start))) {
                 failf(why, whysz, "%s: bucket %lu's %s at string offset %lu is not NUL-terminated", path,
-                      (unsigned long)i, what[k], (unsigned long)(start - strings));
+                      (unsigned long)i, what[k], (unsigned long)off);
                 goto out;
             }
-            str[k] = (const char *)d + start;
-            if (!utf8((const unsigned char *)str[k])) {
+            total += (size_t)(nul - (d + start)) + 1;
+            if (total > xp_output_cap()) {
+                failf(why, whysz, "%s: its rows would make more than %lu bytes", path, (unsigned long)xp_output_cap());
+                goto out;
+            }
+            r->s[k] = (const char *)d + start;
+            if (!utf8((const unsigned char *)r->s[k])) {
                 failf(why, whysz, "%s: bucket %lu's %s is not UTF-8", path, (unsigned long)i, what[k]);
                 goto out;
             }
-            if (strpbrk(str[k], "\t\n")) {
+            if (strpbrk(r->s[k], "\t\n")) {
                 failf(why, whysz, "%s: bucket %lu's %s holds a tab or newline", path, (unsigned long)i, what[k]);
                 goto out;
             }
-            len += strlen(str[k]) + 1;
         }
-        {
-            /* clang's lookup: from the key's hash, the first bucket whose key matches, case-insensitively. */
-            size_t j = hmap_hash(str[0]) & (nb - 1), steps;
-            for (steps = 0; steps < nb; steps++, j = (j + 1) & (nb - 1)) {
-                uint32_t ko = get32(d + HMAP_HEADER + HMAP_BUCKET * j, big);
-                if (j == i) break;
-                if (ko == 0 || ((uint64_t)strings + ko < n && memchr(d + strings + ko, 0, n - strings - ko) &&
-                                casecmp((const char *)d + strings + ko, str[0]) == 0))
-                    steps = nb;
-            }
-            if (steps >= nb) {
-                failf(why, whysz, "%s: bucket %lu's key %s: clang's lookup, from the bucket its hash names, does not "
-                      "reach it", path, (unsigned long)i, str[0]);
-                goto out;
-            }
+        r->bucket = (uint32_t)i;
+        r->dist = ((uint32_t)i - hmap_hash(r->s[0])) & (nb - 1);
+        if (run < nb && r->dist > run) {
+            failf(why, whysz, "%s: bucket %lu's key %s: clang's lookup, from the bucket its hash names, does not reach "
+                  "it", path, (unsigned long)i, r->s[0]);
+            goto out;
         }
-        if (!(rows[nrows] = malloc(len + 1))) { failf(why, whysz, "out of memory"); goto out; }
-        sprintf(rows[nrows++], "%s\t%s\t%s\n", str[0], str[1], str[2]);
+        nrows++;
+    }
+    qsort(rows, nrows, sizeof *rows, by_folded_key);
+    {
+        const Row *first = NULL;
+        for (i = 1; i < nrows; i++)
+            if (casecmp(rows[i - 1].s[0], rows[i].s[0]) == 0 && (!first || rows[i].bucket < first->bucket))
+                first = &rows[i];
+        if (first) {
+            failf(why, whysz, "%s: bucket %lu's key %s: clang's lookup, from the bucket its hash names, does not reach "
+                  "it", path, (unsigned long)first->bucket, first->s[0]);
+            goto out;
+        }
     }
     qsort(rows, nrows, sizeof *rows, by_row);
-    for (i = 0; i < nrows; i++) fputs(rows[i], out);
+    for (i = 0; i < nrows; i++) fprintf(out, "%s\t%s\t%s\n", rows[i].s[0], rows[i].s[1], rows[i].s[2]);
     rc = 0;
 out:
-    for (i = 0; i < nrows; i++) free(rows[i]);
     free(rows);
     free(d);
     return rc;

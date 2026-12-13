@@ -85,9 +85,7 @@ static int hexval(uint8_t c) {
     return -1;
 }
 
-/* The offset of the first byte that does not start a valid UTF-8 sequence (shortest form, no surrogate, at most
- * U+10FFFF), or n. */
-static size_t utf8_bad(const uint8_t *b, size_t n) {
+size_t ap_utf8_bad(const uint8_t *b, size_t n) {
     size_t i = 0, len, k;
     uint32_t c, min;
     while (i < n) {
@@ -404,7 +402,7 @@ int ap_read(const uint8_t *buf, size_t n, BpNode **root, char *why, size_t whysz
         if (whysz) snprintf(why, whysz, "not an ASCII plist: XML");
         return 4;
     }
-    if ((bad = utf8_bad(buf, n)) < n) {
+    if ((bad = ap_utf8_bad(buf, n)) < n) {
         fail_at(&p, bad, "invalid UTF-8");
         return 4;
     }

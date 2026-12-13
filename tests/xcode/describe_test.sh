@@ -479,10 +479,16 @@ project_set "$W" 'MY_OWN_SETTING = "a\\tb\\"c\\\\d é";'
 run describe "$W" $ALL --target Lib "$W/project.xcodeproj"
 flat && grep -qxF 'targets/0/settings/MY_OWN_SETTING/value	"a\u0009b\"c\\d é"' "$T/flat" &&
   pass "a tab, a quote and a backslash escaped, é as it is" || flunk "escaping: exit $rc, $(cat "$T/err") $(grep MY_OWN "$T/flat")"
+# settings refuses a value an .xcconfig gives not in UTF-8; one a path gives (--build-dir) describe refuses itself.
 lay settings-xcconfig
-printf 'MY_OWN_SETTING = a\377b\n' >>"$(find "$W" -name '*.xcconfig' | head -1)"
+printf 'MY_OWN_SETTING = a\377b\n' >>"$W/config/target.xcconfig"
 # shellcheck disable=SC2086
-refused "a value not UTF-8" "$W" MY_OWN_SETTING UTF-8 -- $ALL --target Lib "$W/project.xcodeproj"
+refused "an .xcconfig not in UTF-8, as settings refuses it" "$W" config/target.xcconfig:4 'not UTF-8' -- $ALL --target Lib \
+  "$W/project.xcodeproj"
+lay settings-xcconfig
+mkdir -p "$B$(printf '\377')" 2>/dev/null || :  # HFS+ may refuse the name; the value alone is refused
+refused "a value not UTF-8, from --build-dir" "$W" "setting BUILD_DIR" UTF-8 -- --build-dir "$B$(printf '\377')" \
+  --sdk-path "$S" --developer-dir "$D" --target Lib "$W/project.xcodeproj"
 
 # The output cap.
 lay settings-inherited-bottom
@@ -498,6 +504,54 @@ rc=0
 limit 60 env DRYDOCK_XCODE_OUTPUT_CAP=200000 "$X" describe $ALL --target Lib "$W/project.xcodeproj" >"$T/raw" 2>"$T/err" || rc=$?
 [ "$rc" = 0 ] && [ "$(wc -c <"$T/raw")" -gt 20000 ] && pass "control: under the cap it is printed" ||
   flunk "the cap's control: exit $rc, $(wc -c <"$T/raw") bytes, $(cut -c1-300 "$T/err")"
+
+# Hostile values, generated: each exits 0 or 1 under the time limit, never crashes, and prints at most the cap
+# (CAP; empty, the real one), nothing when it refuses. WANT is the exit and stderr, as a case pattern.
+hostile() {  # WHAT CAP WANT ARGS...
+  _what=$1 _cap=$2 _want=$3; shift 3
+  rc=0
+  limit 20 env DRYDOCK_XCODE_OUTPUT_CAP=$_cap "$X" describe "$@" >"$T/raw" 2>"$T/err" || rc=$?
+  _n=$(wc -c <"$T/raw" | tr -d ' ')
+  case $rc in
+    (0) [ "$_n" -le "${_cap:-268435456}" ] || { flunk "$_what: $_n bytes printed, past the cap ${_cap:-268435456}"; return; } ;;
+    (1) [ "$_n" = 0 ] || { flunk "$_what: refused, but printed $_n bytes"; return; } ;;
+    (*) flunk "$_what: exit $rc (142 is the time limit, past 128 a signal), $(cut -c1-200 "$T/err")"; return ;;
+  esac
+  # shellcheck disable=SC2254
+  case $rc:$(cat "$T/err") in
+    ($_want) pass "$_what: exit $rc, $_n bytes${_cap:+ (cap $_cap)}$(cut -c1-140 "$T/err" | sed 's/^./, &/')" ;;
+    (*) flunk "$_what: exit $rc, not $_want: $(cut -c1-300 "$T/err")" ;;
+  esac
+}
+# xc FILE: settings-xcconfig laid out, its target's .xcconfig setting the arch and the C standard, then FILE's lines.
+xc() {
+  lay_plain settings-xcconfig
+  { cat "$FX/settings-xcconfig/config/target.xcconfig"; printf 'ARCHS = x86_64\nGCC_C_LANGUAGE_STANDARD = gnu11\n'; cat "$1"; } \
+    >"$W/config/target.xcconfig"
+}
+XO="$ALL --target Lib"
+awk 'BEGIN { s = "x"; while (length(s) < 1048576) s = s s; printf "OTHER_CFLAGS = -D%s\n", s }' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "a value of a megabyte, in settings and flags" '' '0:' $XO "$W/project.xcodeproj"
+[ "$(grep -c 'Dxxxxxxxx' "$T/raw")" -ge 1 ] && pass "it is described" || flunk "a value of a megabyte is not described"
+# shellcheck disable=SC2086
+hostile "a value of a megabyte, a cap of 1500000 that settings and flags pass" 1500000 '1:*more than 1500000 bytes*' $XO \
+  "$W/project.xcodeproj"
+# shellcheck disable=SC2086
+hostile "a value of a megabyte, a cap of 1000000" 1000000 '1:*OTHER_CFLAGS*more than 1000000 bytes*' $XO "$W/project.xcodeproj"
+awk 'BEGIN { printf "GCC_PREPROCESSOR_DEFINITIONS ="; for (i = 0; i < 100000; i++) printf " e%d", i; printf "\n" }' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "a list of 100,000 definitions" '' '0:' $XO "$W/project.xcodeproj"
+[ "$(grep -c '"-De[0-9]*"' "$T/raw")" -ge 1 ] && pass "they are described" || flunk "100,000 definitions are not described"
+# shellcheck disable=SC2086
+hostile "a list of 100,000 definitions, a cap of 5000000 that settings and flags pass" 5000000 \
+  '1:*more than 5000000 bytes*' $XO "$W/project.xcodeproj"
+printf 'MY_OWN_SETTING = a\377\376b\n' >"$T/lines"
+xc "$T/lines"
+# shellcheck disable=SC2086
+hostile "a value not UTF-8" '' '1:*config/target.xcconfig:6: not UTF-8*' $XO "$W/project.xcodeproj"
 
 # Usage.
 usage() {  # WHAT ARG...
