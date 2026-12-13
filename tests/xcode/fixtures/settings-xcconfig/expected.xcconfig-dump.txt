@@ -1,0 +1,13 @@
+nested/deeper.xcconfig:2	XC_DEEPER		deeper
+nested/deeper.xcconfig:3	XC_OVERRIDDEN		deeper
+common.xcconfig:2	XC_COMMON		common
+common.xcconfig:3	XC_OVERRIDDEN		common
+project.xcconfig:4	XC_PROJECT		p
+project.xcconfig:5	XC_SEMI		s
+project.xcconfig:6	XC_COND		any
+project.xcconfig:7	XC_COND	[arch=x86_64]	x86_64
+project.xcconfig:8	XC_OVERRIDDEN		project
+project.xcconfig:9	OTHER_CFLAGS		$(inherited) -DFROM_PROJECT_XCCONFIG
+shared.xcconfig:1	XC_SHARED		shared
+config/target.xcconfig:2	XC_TARGET		t
+config/target.xcconfig:3	OTHER_CFLAGS		$(inherited) -DFROM_TARGET_XCCONFIG

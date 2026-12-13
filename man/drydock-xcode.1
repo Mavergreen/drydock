@@ -22,6 +22,11 @@ drydock\-xcode \- read Xcode projects without Xcode
 .IR NAME ...]
 .RB [ sexport ]
 .I PROJECT.xcodeproj
+.br
+.B drydock\-xcode xcconfig\-dump
+.I FILE
+.B \-\-root
+.I DIR
 .SH DESCRIPTION
 \fBdrydock\-xcode\fR reads the \fBproject.pbxproj\fR of an Xcode project on any host, without Foundation.
 It runs on macOS and Linux.
@@ -139,6 +144,22 @@ A path is spelled as mulle spells it, which is not always as \fBinputs\fR resolv
 .PP
 \fBexport\fR refuses everything \fBinputs\fR refuses, and also, naming it, whatever no output of mulle's pins: a group path holding \fB./\fR, \fB..\fR or \fB//\fR, a non\-empty \fBprojectDirPath\fR, a data model in a Resources phase, and a target name, path or \fB.lproj\fR name holding a character whose spelling is not known.
 On a refusal it prints nothing.
+.SS xcconfig\-dump
+\fBdrydock\-xcode xcconfig\-dump FILE \-\-root DIR\fR is for testing the \fB.xcconfig\fR reader that resolves build settings; it is not for use in builds.
+It prints each assignment of the \fB.xcconfig\fR file \fBFILE\fR, in file order and each include spliced in where it stands:
+.IP
+.nf
+FILE:LINE<TAB>NAME<TAB>CONDITIONS<TAB>VALUE
+\fR
+.fi
+.PP
+\fBFILE\fR is relative to \fBDIR\fR.
+\fBCONDITIONS\fR is as written, \fB[sdk=macosx*][arch=x86_64]\fR, or empty.
+\fBVALUE\fR is trimmed of surrounding white space, and loses a \fB//\fR comment (anywhere outside a double\-quoted string, so a URL in a value ends at its \fB//\fR, as in Xcode) and a trailing \fB;\fR.
+\fB#include "F"\fR is read relative to the including file; \fB#include? "F"\fR of a file that is not there is skipped.
+.PP
+Refused, naming \fBFILE:LINE\fR: a file, including \fBFILE\fR, whose real path (symbolic links followed) is not under \fBDIR\fR, which is the project's directory; an include cycle; includes nested deeper than 32; and any line that is not blank, a \fB//\fR comment, an include, or \fBNAME[CONDITION]... = VALUE\fR.
+A \fB..\fR in an include that stays under \fBDIR\fR is read.
 .SH EXIT STATUS
 .IP \[bu] 2
 0: the plist or export was printed, or the file written.

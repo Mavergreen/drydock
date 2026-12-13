@@ -14,9 +14,14 @@
  *     prints them, byte for byte (see src/xcode/write_export.h); -r and sexport are taken and ignored, so shipyard's
  *     invocation of mulle works unchanged. It refuses whatever inputs refuses, and what no golden pins.
  *
+ *   drydock-xcode xcconfig-dump FILE --root DIR
+ *     for testing: prints the .xcconfig FILE's assignments, includes spliced in, one per line,
+ *     FILE:LINE<TAB>NAME<TAB>CONDITIONS<TAB>VALUE (see src/xcode/xcconfig.h); an include outside DIR is refused.
+ *
  * Exit status: 0 printed or written; 1 refused or failed, the reason on stderr, nothing written; 2 usage.
  */
 #include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,14 +33,16 @@
 #include "plist_dump.h"
 #include "write_export.h"
 #include "write_inputs.h"
+#include "xcconfig.h"
 
 #define PLIST_MAX ((size_t)1 << 28)
 
 #define INPUTS_USAGE "drydock-xcode inputs --project ABS.xcodeproj --target NAME [--target NAME...] --output FILE.json"
 #define EXPORT_USAGE "drydock-xcode export [-r] -t NAME [-t NAME...] [sexport] PROJECT.xcodeproj"
+#define XCCONFIG_USAGE "drydock-xcode xcconfig-dump FILE --root DIR"
 
 static int usage(void) {
-    fprintf(stderr, "usage: drydock-xcode plist-dump FILE\n       " INPUTS_USAGE "\n       " EXPORT_USAGE "\n");
+    fprintf(stderr, "usage: drydock-xcode plist-dump FILE\n       " INPUTS_USAGE "\n       " EXPORT_USAGE "\n       " XCCONFIG_USAGE "\n");
     return 2;
 }
 
@@ -184,9 +191,31 @@ static int export_(int argc, char **argv) {
     return 0;
 }
 
+/* The test-only reader: FILE:LINE<TAB>NAME<TAB>CONDITIONS<TAB>VALUE per assignment, nothing printed on a refusal. */
+static int xcconfig_dump(int argc, char **argv) {
+    char why[1024], root[PATH_MAX];
+    XcAssign *a;
+    size_t n, i;
+    if (argc != 5 || strcmp(argv[3], "--root") || argv[2][0] == '-') {
+        fprintf(stderr, "usage: " XCCONFIG_USAGE "\n");
+        return 2;
+    }
+    if (!realpath(argv[4], root)) {
+        fprintf(stderr, "drydock-xcode: %s: cannot read: %s\n", argv[4], strerror(errno));
+        return 1;
+    }
+    if (xc_read(argv[2], root, &a, &n, why, sizeof why)) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
+    for (i = 0; i < n; i++)
+        printf("%s:%u\t%s\t%s\t%s\n", a[i].file, a[i].line, a[i].name, a[i].cond, a[i].value);
+    xc_free(a, n);
+    if (fflush(stdout) || ferror(stdout)) { fprintf(stderr, "drydock-xcode: cannot write the dump\n"); return 1; }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], "inputs")) return inputs(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "export")) return export_(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "xcconfig-dump")) return xcconfig_dump(argc, argv);
     if (argc != 3 || strcmp(argv[1], "plist-dump") || (argv[2][0] == '-' && argv[2][1])) return usage();
     return plist_dump_file(argv[2]);
 }

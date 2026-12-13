@@ -367,7 +367,7 @@ endif()
 
 # drydock-xcode: Xcode projects. Its plist reader lives in src/resources, which drydock-resources will reuse.
 add_executable(drydock-xcode cli/drydock-xcode.c src/xcode/plist_dump.c src/xcode/pbxproj.c src/xcode/write_inputs.c
-  src/xcode/write_export.c src/xcode/nsorder.c
+  src/xcode/write_export.c src/xcode/nsorder.c src/xcode/xcconfig.c
   src/resources/asciiplist.c src/resources/bplist.c)
 target_include_directories(drydock-xcode PRIVATE src/resources src/xcode)
 set_target_properties(drydock-xcode PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -984,7 +984,7 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS)
   set_tests_properties(resources_keyed_asan PROPERTIES ENVIRONMENT
     "DRYDOCK_RESOURCES=${DRYDOCK_RESOURCES_EXE};DRYDOCK_RESOURCES_KEYED_DRIVER=$<TARGET_FILE:resources-keyed-asan-driver>;DRYDOCK_RESOURCES_BPLIST_DRIVER=$<TARGET_FILE:resources-bplist-driver>")
   add_executable(drydock-xcode-asan cli/drydock-xcode.c src/xcode/plist_dump.c src/xcode/pbxproj.c src/xcode/write_inputs.c
-  src/xcode/write_export.c src/xcode/nsorder.c
+  src/xcode/write_export.c src/xcode/nsorder.c src/xcode/xcconfig.c
   src/resources/asciiplist.c src/resources/bplist.c)
   target_include_directories(drydock-xcode-asan PRIVATE src/resources src/xcode)
   set_target_properties(drydock-xcode-asan PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -996,7 +996,7 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS)
   drydock_add_test(NAME xcode_plist_asan COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
     sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/plist_test.sh")
   set_tests_properties(xcode_plist_asan PROPERTIES TIMEOUT 300 ENVIRONMENT "DRYDOCK_XCODE=$<TARGET_FILE:drydock-xcode-asan>")
-  foreach(cmd inputs export)
+  foreach(cmd inputs export xcconfig)
     drydock_add_test(NAME xcode_${cmd}_asan COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
       sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/${cmd}_test.sh")
     set_tests_properties(xcode_${cmd}_asan PROPERTIES TIMEOUT 600 ENVIRONMENT
@@ -1334,6 +1334,10 @@ set_tests_properties(xcode_inputs PROPERTIES TIMEOUT 120 ENVIRONMENT "DRYDOCK_XC
 drydock_add_test(NAME xcode_export COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/export_test.sh")
 set_tests_properties(xcode_export PROPERTIES TIMEOUT 120 ENVIRONMENT "DRYDOCK_XCODE=${DRYDOCK_XCODE_EXE}")
+# platform: host-agnostic -- drydock-xcode xcconfig-dump on the committed settings fixtures and on files generated here.
+drydock_add_test(NAME xcode_xcconfig COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+  sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/xcconfig_test.sh")
+set_tests_properties(xcode_xcconfig PROPERTIES TIMEOUT 120 ENVIRONMENT "DRYDOCK_XCODE=${DRYDOCK_XCODE_EXE}")
 if(APPLE)
   # platform: Apple only -- guard malloc, where ASan is absent (10.9), under truncated and malformed plists.
   drydock_add_test(NAME xcode_plist_gmalloc COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
@@ -1341,7 +1345,7 @@ if(APPLE)
   set_property(TEST xcode_plist_gmalloc APPEND PROPERTY LABELS macos-only)
   set_tests_properties(xcode_plist_gmalloc PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 ENVIRONMENT
     "DRYDOCK_XCODE=${DRYDOCK_XCODE_EXE};DRYDOCK_XCODE_GMALLOC=1")
-  foreach(cmd inputs export)
+  foreach(cmd inputs export xcconfig)
     drydock_add_test(NAME xcode_${cmd}_gmalloc COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
       sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/xcode/${cmd}_test.sh")
     set_property(TEST xcode_${cmd}_gmalloc APPEND PROPERTY LABELS macos-only)
