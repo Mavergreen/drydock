@@ -42,6 +42,13 @@ mkdir -p "$T/root/bin"
 fxcc -c "$FX/refresh/app.c" -o "$T/app.o"
 fxcc "$T/app.o" "$T/reg/demo-1.0.1/lib.o" "$T/reg/demo-x-1.0.1/lib.o" -o "$T/root/bin/r"
 A="$T/root/bin/r"
+# A2 also links demo 2.0.0 (2V2, demo::helper2), a second major of demo beside 1.0.1.
+mkdir -p "$T/reg/demo-2.0.0/src"
+cp "$FX/refresh/demo2.c" "$T/reg/demo-2.0.0/src/lib.c"
+(cd "$T/reg/demo-2.0.0" && fxcc -g -c src/lib.c -o lib.o) || exit 1
+fxcc "$T/app.o" "$T/reg/demo-1.0.1/lib.o" "$T/reg/demo-x-1.0.1/lib.o" "$T/reg/demo-2.0.0/lib.o" -o "$T/root/bin/r2"
+A2="$T/root/bin/r2"
+ART=$A
 S100=$(sha "$T/reg/demo-1.0.0/src/lib.c")
 S102=$(sha "$T/reg/demo-1.0.2/src/lib.c")
 SX=$(sha "$T/reg/demo-x-1.0.0/src/lib.c")
@@ -83,7 +90,7 @@ lock() {  # lock FILE [NAME VERSION CHECKSUM]...: a Cargo.lock with those crates
 }
 refresh() {  # refresh NAME EVIDENCE LOCK [EXTRA-ARGS]...: rc, $T/out.NAME, $T/err
   name=$1 evf=$2 lk=$3; shift 3
-  rc=0; "$DRYDOCK_OBJC" refresh --reviewed "$evf" --lock "$lk" --crate-sources "$T/reg" --artifact "$A" --output "$T/out.$name" "$@" 2>"$T/err" || rc=$?
+  rc=0; "$DRYDOCK_OBJC" refresh --reviewed "$evf" --lock "$lk" --crate-sources "$T/reg" --artifact "$ART" --output "$T/out.$name" "$@" 2>"$T/err" || rc=$?
 }
 needs_review() {  # needs_review NAME LINE: exit 1, no output, LINE on stderr
   [ "$rc" = 1 ] || fail "$1: exit $rc, want 1"
@@ -124,12 +131,65 @@ needs_review moved "missing: t-demo crate:demo-1.0.0/src/lib.c -> crate:demo-1.0
 lock "$T/lock-two" demo 1.0.1 c-101 demo 1.0.10 c-1010
 refresh two_versions "$T/ev" "$T/lock-two"
 [ "$rc" = 1 ] && [ ! -e "$T/out.two_versions" ] || fail "two-versions: exit $rc"
+cp "$T/err" "$T/err.two_versions"
 grep '^drydock-objc refresh: lock: crate demo: ' "$T/err" >/dev/null || fail 'two-versions: no lock finding'
 # Absent from the lock.
 lock "$T/lock-none"
 refresh absent "$T/ev" "$T/lock-none"
 [ "$rc" = 1 ] && [ ! -e "$T/out.absent" ] || fail "absent: exit $rc"
 grep '^drydock-objc refresh: lock: crate demo: ' "$T/err" >/dev/null || fail 'absent: no lock finding'
+grep -xF 'drydock-objc refresh: lock: crate demo: the lock has 2 versions of it, 2 of them Cargo-compatible with the pinned 1.0.0' \
+  "$T/err.two_versions" >/dev/null || fail 'two-versions: why'
+
+# two-majors: demo pinned at 1.0.0 and 2.0.0, the lock has 1.0.1 and 2.0.0: each pin keeps to its own major.
+ev "$T/ev-majors" "$APP, $DEMO, {\"name\": \"demo\", \"version\": \"2.0.0\", \"checksum\": \"c-200\"}" \
+  "$(row t-demo demo::helper crate:demo-1.0.0/src/lib.c "$S100" "$NOTE"),
+  $(row t-two demo::helper2 crate:demo-2.0.0/src/lib.c "$(sha "$T/reg/demo-2.0.0/src/lib.c")" n)"
+lock "$T/lock-majors" demo 1.0.1 c-101 demo 2.0.0 c-200
+ART=$A2
+refresh two_majors "$T/ev-majors" "$T/lock-majors"
+ART=$A
+[ "$rc" = 0 ] || fail "two-majors: exit $rc"
+grep -F '"cite": "crate:demo-1.0.1/src/lib.c"' "$T/out.two_majors" >/dev/null || fail 'two-majors: 1.0.0 cite not moved'
+grep -F '"cite": "crate:demo-2.0.0/src/lib.c"' "$T/out.two_majors" >/dev/null || fail 'two-majors: 2.0.0 cite moved'
+grep -F '"checksum": "c-101"' "$T/out.two_majors" >/dev/null && grep -F '"checksum": "c-200"' "$T/out.two_majors" >/dev/null ||
+  fail 'two-majors: pins'
+grep -F '"symbol": "__RNvCs2V2_4demo7helper2"' "$T/out.two_majors" >/dev/null || fail 'two-majors: 2.0.0 row not bound'
+# zero-minor: 0.3.1 is Cargo-compatible with 0.3.2 and not 0.4.0; 0.0.3 with neither 0.0.4 nor 0.1.0.
+ev "$T/ev-03" "$APP, {\"name\": \"demo\", \"version\": \"0.3.1\", \"checksum\": \"c-031\"}" \
+  "$(row t-demo demo::helper crate:demo-0.3.1/src/lib.c "$S100" n)"
+lock "$T/lock-03" demo 0.4.0 c-040 demo 0.3.2 c-032
+refresh zero_minor "$T/ev-03" "$T/lock-03"
+needs_review zero_minor "missing: t-demo crate:demo-0.3.1/src/lib.c -> crate:demo-0.3.2/src/lib.c ($S100 -> missing)"
+ev "$T/ev-003" "$APP, {\"name\": \"demo\", \"version\": \"0.0.3\", \"checksum\": \"c-003\"}" \
+  "$(row t-demo demo::helper crate:demo-0.0.3/src/lib.c "$S100" n)"
+lock "$T/lock-003" demo 0.0.4 c-004 demo 0.1.0 c-010
+refresh zero_patch "$T/ev-003" "$T/lock-003"
+needs_review zero_patch 'lock: crate demo: the lock has 2 versions of it, none of them the pinned 0.0.3 or Cargo-compatible with it'
+
+# lock-version: a lock version that would name a directory outside the crate's is refused, never cited.
+for bad in .. 1.0.1/../../demo-1.0.1; do
+  lock "$T/lock-bad" demo "$bad" c-bad
+  refresh lock_version "$T/ev" "$T/lock-bad" --report "$T/rep.bad"
+  [ "$rc" = 1 ] && [ ! -e "$T/out.lock_version" ] || fail "lock-version $bad: exit $rc, want 1"
+  grep '^drydock-objc refresh: lock: crate demo: the lock.s version .* names no crate directory$' "$T/err" >/dev/null ||
+    fail "lock-version $bad: no lock finding"
+  grep -F 'missing: ' "$T/err" >/dev/null && fail "lock-version $bad: cited"
+  grep -F '"kind": "lock"' "$T/rep.bad" >/dev/null || fail "lock-version $bad: report"
+  rm -f "$T/rep.bad"
+done
+# lock-utf8: a lock version that is not UTF-8 is a lock finding, not an error.
+lock "$T/lock-u8" demo "$(printf '1.0.\377')" c-u8
+refresh lock_utf8 "$T/ev" "$T/lock-u8"
+needs_review lock_utf8 'lock: crate demo: the lock'"'"'s version of it is not UTF-8'
+
+# duplicate: pins at 1.0.0 and 1.0.1 both land on the lock's 1.0.1: a lock finding, exit 1.
+ev "$T/ev-dup" "$APP, $DEMO, {\"name\": \"demo\", \"version\": \"1.0.1\", \"checksum\": \"c-101\"}" \
+  "$(row t-demo demo::helper crate:demo-1.0.0/src/lib.c "$S100" "$NOTE")"
+refresh duplicate "$T/ev-dup" "$T/lock-101" --report "$T/rep.dup"
+needs_review duplicate 'lock: crate demo: two pins are at 1.0.1 after the re-pin'
+[ "$(grep -c '^drydock-objc refresh: ' "$T/err")" = 1 ] || fail 'duplicate: not exactly one finding'
+grep -F '"why": "two pins are at 1.0.1 after the re-pin"' "$T/rep.dup" >/dev/null || fail 'duplicate: report'
 
 # underscore: crates[] spells demo_x, the cites and the lock demo-x; the note uses both spellings.
 ev "$T/ev-x" "$APP, {\"name\": \"demo_x\", \"version\": \"1.0.0\", \"checksum\": \"cx-old\"}" \

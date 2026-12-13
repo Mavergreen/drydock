@@ -130,7 +130,7 @@ void objc_refresh_repins_free(ObjcRefreshRepins *r) {
     r->v = NULL; r->n = 0;
 }
 
-typedef struct { const char *name; char *from, *to; } Move;
+typedef struct { char *name, *from, *to; } Move;
 
 /* NOTE with each token NAME-FROM (NAME in either spelling, as written) not preceded by [A-Za-z0-9_-] nor
  * followed by [A-Za-z0-9.+-] made NAME-TO; NULL when out of memory. */
@@ -185,16 +185,52 @@ static int reload_crates(ObjcAnalysis *a, const json_t *crates) {
     return OBJC_OK;
 }
 
+static int utf8(const unsigned char *s) {
+    while (*s) {
+        unsigned long c = *s++, min;
+        int n, k;
+        if (c < 0x80) continue;
+        if (c >= 0xc2 && c <= 0xdf) { n = 1; min = 0x80; c &= 0x1f; }
+        else if (c >= 0xe0 && c <= 0xef) { n = 2; min = 0x800; c &= 0x0f; }
+        else if (c >= 0xf0 && c <= 0xf4) { n = 3; min = 0x10000; c &= 0x07; }
+        else return 0;
+        for (k = 0; k < n; k++) { if ((*s & 0xc0) != 0x80) return 0; c = c << 6 | (*s++ & 0x3f); }
+        if (c < min || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)) return 0;
+    }
+    return 1;
+}
+
+/* V's MAJOR.MINOR.PATCH, any -pre or +build after it ignored; nonzero when V does not begin so. */
+static int semver(const char *v, unsigned long x[3]) {
+    int i;
+    for (i = 0; i < 3; i++) {
+        char *e;
+        if (*v < '0' || *v > '9') return -1;
+        x[i] = strtoul(v, &e, 10);
+        v = e;
+        if (i < 2 && *v++ != '.') return -1;
+    }
+    return *v && *v != '-' && *v != '+';
+}
+
+/* Cargo's default requirement on OLD admits NEW: the same major, the same 0.minor, or the same 0.0.patch. */
+static int compatible(const char *old, const char *new) {
+    unsigned long o[3], n[3];
+    if (semver(old, o) || semver(new, n)) return 0;
+    return o[0] ? n[0] == o[0] : o[1] ? !n[0] && n[1] == o[1] : !n[0] && !n[1] && n[2] == o[2];
+}
+
 /* Each checksum-carrying pin against the lock: kept at its version when the lock has it with the same checksum,
- * moved when the lock has exactly one version of it, else a lock finding. */
+ * moved when the lock has exactly one version of it, or of several exactly one Cargo-compatible with the pin,
+ * else a lock finding. Then a pin that lands on another's version is a lock finding, and dropped. */
 static int repin(ObjcAnalysis *a, json_t *crates, const ObjcLock *lock, ObjcRefreshFindings *f, Move **moves, size_t *nmoves) {
     json_t *c;
     size_t ci, i;
     json_array_foreach(crates, ci, c) {
         const char *name = objc_jstr(c, "name"), *version = objc_jstr(c, "version"), *checksum = objc_jstr(c, "checksum");
-        const ObjcLockEntry *at = NULL, *only = NULL;
+        const ObjcLockEntry *at = NULL, *only = NULL, *to = NULL;
         const char *sum_old = NULL, *sum_new = NULL;
-        size_t ncand = 0;
+        size_t ncand = 0, ncompat = 0;
         char why[512], row[300];
         if (!json_is_object(c) || !name || !*name || !version || !*version || (json_object_get(c, "checksum") && !checksum))
             return objc_fail(a, MBE, NULL, 0, "crate %zu lacks name or version, or has a checksum that is not a string", ci + 1);
@@ -203,31 +239,57 @@ static int repin(ObjcAnalysis *a, json_t *crates, const ObjcLock *lock, ObjcRefr
             if (!same_name(lock->v[i].name, strlen(lock->v[i].name), name)) continue;
             ncand++; only = &lock->v[i];
             if (!at && !strcmp(lock->v[i].version, version)) at = &lock->v[i];
+            if (compatible(version, lock->v[i].version)) { ncompat++; to = &lock->v[i]; }
         }
+        if (ncand == 1) to = only; else if (ncompat != 1) to = NULL;
         snprintf(row, sizeof row, "crate %.250s", name);
         why[0] = 0;
         if (at) {
-            if (!at->checksum || strcmp(at->checksum, checksum)) {
+            if (at->checksum && !utf8((const unsigned char *)at->checksum)) {
+                snprintf(why, sizeof why, "the lock's %.100s has a checksum that is not UTF-8", version);
+            } else if (!at->checksum || strcmp(at->checksum, checksum)) {
                 sum_old = checksum; sum_new = at->checksum;
                 snprintf(why, sizeof why, "the lock's %.100s has checksum %.100s, the pin %.100s", version,
                          at->checksum ? at->checksum : "(none)", checksum);
             }
         } else if (ncand == 0) {
             snprintf(why, sizeof why, "not in the lock");
-        } else if (ncand > 1) {
-            snprintf(why, sizeof why, "the lock has %zu versions of it and not the pinned %.100s", ncand, version);
-        } else if (!only->checksum) {
-            snprintf(why, sizeof why, "the lock's %.100s has no checksum", only->version);
+        } else if (!to && ncompat) {
+            snprintf(why, sizeof why, "the lock has %zu versions of it, %zu of them Cargo-compatible with the pinned %.100s", ncand, ncompat, version);
+        } else if (!to) {
+            snprintf(why, sizeof why, "the lock has %zu versions of it, none of them the pinned %.100s or Cargo-compatible with it", ncand, version);
+        } else if (!utf8((const unsigned char *)to->version)) {
+            snprintf(why, sizeof why, "the lock's version of it is not UTF-8");
+        } else if (!*to->version || !strcmp(to->version, ".") || !strcmp(to->version, "..") || strchr(to->version, '/')) {
+            snprintf(why, sizeof why, "the lock's version %.100s names no crate directory", to->version);
+        } else if (!to->checksum) {
+            snprintf(why, sizeof why, "the lock's %.100s has no checksum", to->version);
+        } else if (!utf8((const unsigned char *)to->checksum)) {
+            snprintf(why, sizeof why, "the lock's %.100s has a checksum that is not UTF-8", to->version);
         } else {
             Move *g = realloc(*moves, (*nmoves + 1) * sizeof *g);
             if (!g) return objc_fail(a, "out-of-memory", NULL, 0, "refresh");
             *moves = g; g = &g[(*nmoves)++];
-            g->name = name; g->from = strdup(version); g->to = strdup(only->version);
-            if (!g->from || !g->to || json_object_set_new(c, "version", json_string(only->version)) ||
-                json_object_set_new(c, "checksum", json_string(only->checksum)))
+            g->name = strdup(name); g->from = strdup(version); g->to = strdup(to->version);
+            if (!g->name || !g->from || !g->to || json_object_set_new(c, "version", json_string(to->version)) ||
+                json_object_set_new(c, "checksum", json_string(to->checksum)))
                 return objc_fail(a, "out-of-memory", NULL, 0, "refresh");
         }
         if (*why && objc_refresh_add(f, "lock", row, NULL, NULL, sum_old, sum_new, why)) return objc_fail(a, "out-of-memory", NULL, 0, "refresh");
+    }
+    for (ci = 1; ci < json_array_size(crates); ci++) {
+        const char *name = objc_jstr(json_array_get(crates, ci), "name"), *version = objc_jstr(json_array_get(crates, ci), "version");
+        for (i = 0; i < ci; i++) {
+            const json_t *e = json_array_get(crates, i);
+            if (same_name(objc_jstr(e, "name"), strlen(objc_jstr(e, "name")), name) && !strcmp(objc_jstr(e, "version"), version)) break;
+        }
+        if (i < ci) {
+            char why[200], row[300];
+            snprintf(row, sizeof row, "crate %.250s", name);
+            snprintf(why, sizeof why, "two pins are at %.100s after the re-pin", version);
+            if (objc_refresh_add(f, "lock", row, NULL, NULL, NULL, NULL, why)) return objc_fail(a, "out-of-memory", NULL, 0, "refresh");
+            json_array_remove(crates, ci--);
+        }
     }
     return OBJC_OK;
 }
@@ -288,7 +350,7 @@ int objc_refresh_repin(ObjcAnalysis *a, json_t *doc, const ObjcLock *lock, ObjcR
             if (!json_is_object(r)) { rc = objc_fail(a, MBE, NULL, 0, "%s is not an object", where); break; }
             if ((rc = rehash_row(a, r, where, moves, nmoves, f))) break;
         }
-    for (i = 0; i < nmoves; i++) { free(moves[i].from); free(moves[i].to); }
+    for (i = 0; i < nmoves; i++) { free(moves[i].name); free(moves[i].from); free(moves[i].to); }
     free(moves);
     return rc;
 }

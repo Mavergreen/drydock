@@ -145,8 +145,9 @@ An unbound row that could match a measured send is \fBstale\-build\-evidence\fR.
 .SS Refreshing reviewed evidence
 \fBdrydock\-objc refresh \-\-reviewed OLD \-\-lock Cargo.lock \-\-crate\-sources DIR [\-\-source\-root DIR] [\-\-sdk\-root DIR] \-\-artifact FILE [\-\-dsym DSYM] \-\-output NEW [\-\-report FILE]\fR moves schema-2 reviewed evidence to the crate versions in \fBCargo.lock\fR, so that a bump which changes no cited byte needs no re-review.
 Only \fB[[package]]\fR entries sourced from crates.io count, a name\(aqs \fB_\fR and \fB\-\fR alike.
-A \fBcrates[]\fR pin with a \fBchecksum\fR whose name has exactly one version in the lock moves to that version and checksum; a pin the lock keeps unchanged is only verified.
-A pin the lock lacks, has under another checksum or without a checksum, has at several versions none of which is pinned, or has at one other version without a checksum is a \fBlock\fR finding, never a guess.
+A \fBcrates[]\fR pin with a \fBchecksum\fR whose name has exactly one version in the lock moves to that version and checksum, even across a major; a pin the lock keeps unchanged is only verified.
+When the lock has several versions of the name and not the pinned one, the pin moves to the one Cargo-compatible with it (the same major, or the same \fB0.\fIminor\fR, or the same \fB0.0.\fIpatch\fR).
+A pin the lock lacks, has under another checksum or without a checksum, has at several versions none or more than one of which is compatible, or has at one other version without a checksum is a \fBlock\fR finding, never a guess; so is a lock version that is not UTF-8 or names no crate directory (empty, \fB.\fR, \fB..\fR or holding a \fB/\fR), and two pins that land on one version.
 Each moved crate\(aqs \fBcrate:NAME\-OLD/\fR cites become \fBcrate:NAME\-NEW/\fR, and a \fBNAME\-OLD\fR token in a carried row\(aqs \fBnote\fR becomes \fBNAME\-NEW\fR unless a name character precedes it or a version character (\fB[A\-Za\-z0\-9.+\-]\fR) follows; the top-level \fBnotes\fR and the rest of each note stay as they are.
 .PP
 Every cited file of every guard, position and type row, whether \fBcrate:\fR, \fBtree:\fR (under \fB\-\-source\-root\fR) or \fBsdk:\fR (under \fB\-\-sdk\-root\fR), is hashed again, and byte-identity is the only bar: the row is carried when the hash equals its \fBsha256\fR.
