@@ -243,7 +243,8 @@ A list value is its elements joined with one space, each as written, quotes incl
 The operators \fB:lower\fR, \fB:upper\fR, \fB:identifier\fR, \fB:c99extidentifier\fR, \fB:rfc1034identifier\fR and \fB:standardizepath\fR are known, one to a reference.
 .PP
 An assignment \fBNAME[sdk=S][arch=A][config=C] = VALUE\fR applies when each condition matches, a value ending in \fB*\fR matching what begins with the rest.
-\fB\-\-sdk\fR is \fBmacosx\fR by default, and must begin with \fBmacosx\fR; \fB\-\-configuration\fR is the project's \fBdefaultConfigurationName\fR by default.
+An \fBsdk\fR condition's value is a platform's name and \fB*\fR (\fBmacosx*\fR), or \fB*\fR alone, the forms the goldens pin; one with a version or without the \fB*\fR (\fBmacosx27*\fR, \fBmacosx27.2\fR, \fBmacosx\fR) is refused.
+\fB\-\-sdk\fR is \fBmacosx\fR, the default and the one SDK the goldens pin; another, \fBmacosx10.9\fR included, is refused, naming it; \fB\-\-configuration\fR is the project's \fBdefaultConfigurationName\fR by default.
 Without \-\-arch, no [arch=...] condition applies, and CURRENT_ARCH is undefined_arch, as \fB\-showBuildSettings\fR has it; with \fB\-\-arch A\fR, those for \fBA\fR apply.
 With \fB\-\-arch A\fR, \fBCURRENT_ARCH\fR is \fBA\fR: a rule no golden pins, since every capture ran without an architecture.
 At one level, the assignment that applies with the most conditions wins, and in an \fB.xcconfig\fR, of the same conditions, the later.

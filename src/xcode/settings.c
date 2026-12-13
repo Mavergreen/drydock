@@ -186,6 +186,15 @@ static int cond_value_ok(const char *v, size_t n) {
     return 1;
 }
 
+/* An sdk condition's value: a platform's name and a *, or * alone, the forms the goldens pin. */
+static int sdk_value_ok(const char *v, size_t n) {
+    size_t i;
+    if (!n || v[n - 1] != '*') return 0;
+    for (i = 0; i + 1 < n; i++)
+        if (v[i] < 'a' || v[i] > 'z') return 0;
+    return 1;
+}
+
 static int pat_match(const char *pat, size_t n, const char *s) {
     if (!s) return 0;
     if (n && pat[n - 1] == '*') return strncmp(pat, s, n - 1) == 0;
@@ -218,6 +227,9 @@ static int parse_key(R *r, const char *spelled, const char *origin, const char *
         if (k[i]) return fail(r, "%s (%s): the condition %s twice", spelled, origin, keys[i]);
         if (!cond_value_ok(eqs + 1, (size_t)(end - eqs - 1)))
             return fail(r, "%s (%s): no golden pins the condition value %.*s; a word, maybe ending in *", spelled,
+                        origin, (int)(end - eqs - 1), eqs + 1);
+        if (i == 2 && !sdk_value_ok(eqs + 1, (size_t)(end - eqs - 1)))
+            return fail(r, "%s (%s): no golden pins the sdk condition value %.*s; a platform's name and *, or *", spelled,
                         origin, (int)(end - eqs - 1), eqs + 1);
         k[i] = eqs + 1;
         kl[i] = (size_t)(end - eqs - 1);
@@ -917,8 +929,9 @@ static int resolve(R *r, const XProject *p, size_t target) {
     size_t i;
     if (!t || !(tid = xp_target_id(p, target)) || !(tobj = xp_object(p, tid)) || !(root = xp_object(p, xp_root_id(p))))
         return fail(r, "no target %lu", (unsigned long)target);
-    if (strncmp(r->sdk, "macosx", 6) != 0)
-        return fail(r, "--sdk %s: no golden pins the built-ins of a platform other than macosx", r->sdk);
+    if (strcmp(r->sdk, "macosx") != 0)
+        return fail(r, "--sdk %s (the options): no golden pins an SDK other than macosx, its built-ins or its conditions",
+                    r->sdk);
     if (era(r, p)) return -1;
     {
         /* The table's defaults are a static library's; what each product type a golden has refuses is the table's. */

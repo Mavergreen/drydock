@@ -222,7 +222,7 @@ cond "--arch x86_64: the x86_64 assignment, not arm64's" Release x86_64 '' 'OTHE
   'COND_ARCH = x86_64' 'CURRENT_ARCH = x86_64'
 cond "--arch arm64: the arm64 assignment" Release arm64 '' 'OTHER_CFLAGS = -DBASE -DARM' 'COND_ARCH = arm64'
 cond "--arch i386: neither, so the unconditional one" Release i386 '' 'OTHER_CFLAGS = -DBASE' 'COND_ARCH = none'
-cond "--sdk macosx27.2 matches sdk=macosx*" Release '' macosx27.2 'COND_SDK = macosx'
+cond "--sdk macosx matches sdk=macosx*" Release '' macosx 'COND_SDK = macosx'
 
 # Refusals: exit 1, nothing printed, stderr naming each WORD.
 refused() {  # WHAT W WORDS... -- ARGS...
@@ -424,6 +424,17 @@ gen '"C3[arch=x86_64,arm64]" = x;'
 refused "a list in a condition" "$W" 'C3[arch=x86_64,arm64]' target:Release -- --target Lib "$W/project.xcodeproj"
 gen '"C4[sdk=macosx*]" = a;\n"C4[config=Release]" = b;'
 refused "two conditions at one level that both apply" "$W" C4 target:Release -- --target Lib "$W/project.xcodeproj"
+# An sdk condition is a platform's name and a *, or * alone: no golden pins a version in one, or a bare name.
+gen '"C5[sdk=macosx27*]" = x;'
+refused "an sdk condition with a version and a *" "$W" 'C5[sdk=macosx27*]' target:Release -- --target Lib "$W/project.xcodeproj"
+gen '"C6[sdk=macosx27.2]" = x;'
+refused "an sdk condition with a version" "$W" 'C6[sdk=macosx27.2]' target:Release -- --target Lib "$W/project.xcodeproj"
+gen '"C7[sdk=macosx]" = x;'
+refused "an sdk condition without a *" "$W" 'C7[sdk=macosx]' target:Release -- --target Lib "$W/project.xcodeproj"
+gen '"C8[sdk=*]" = any;\n"C9[sdk=iphoneos*]" = no;'
+run "$W" --target Lib "$W/project.xcodeproj"
+has "an sdk condition of * alone applies, another platform's does not" 'C8 = any'
+grep -q '^C9 = ' "$T/out" && flunk "C9[sdk=iphoneos*] applies on macosx"
 gen 'D1 = "$X";'
 refused "a \$ not before ( or {" "$W" D1 target:Release -- --target Lib "$W/project.xcodeproj"
 gen 'D2 = "$(X";'
@@ -455,6 +466,10 @@ refused "a configuration the target lacks" "$W" Nope -- --configuration Nope --t
 refused "an Xcode with no defaults table" "$W" 'Xcode 26' -- --xcode 26 --target Lib "$W/project.xcodeproj"
 refused "a target the project lacks" "$W" Nope -- --target Nope "$W/project.xcodeproj"
 refused "an SDK no golden pins" "$W" iphoneos -- --sdk iphoneos --target Lib "$W/project.xcodeproj"
+refused "an SDK with a version, macosx10.9" "$W" '--sdk macosx10.9' 'the options' -- --sdk macosx10.9 --target Lib \
+  "$W/project.xcodeproj"
+refused "an SDK with a version, macosx27.2" "$W" '--sdk macosx27.2' 'the options' -- --sdk macosx27.2 --target Lib \
+  "$W/project.xcodeproj"
 lay colorpicker-3.2.9
 refused "a LastUpgradeCheck era with no table, without --xcode" "$W" LastUpgradeCheck 0900 -- --target ColorPicker \
   "$W/project.xcodeproj"
