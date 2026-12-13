@@ -414,6 +414,12 @@ printf 'NONUTF = "a\377\376b";\n' >"$T/lines"
 genf "$T/lines"
 # shellcheck disable=SC2086
 hostile "a value not UTF-8 in the project" '' '1:*project.pbxproj*invalid UTF-8*' $XO "$W/project.xcodeproj"
+# A value holding a line break: NAME = value per line cannot carry it, so refused, naming the setting.
+printf 'NL_VALUE = "a\\nb";\n' >"$T/lines"
+genf "$T/lines"
+refused "a value with a line break" "$W" NL_VALUE target:Release 'line break' -- --target Lib "$W/project.xcodeproj"
+refused "a value with a line break, with --origins" "$W" NL_VALUE target:Release 'line break' -- --origins --target Lib \
+  "$W/project.xcodeproj"
 
 # Conditions no golden pins, refused naming the setting and where it is set.
 gen '"C1[foo=bar]" = x;'

@@ -304,10 +304,18 @@ static int settings(int argc, char **argv) {
         fprintf(stderr, "drydock-xcode: target %s: %s\n", target, why);
         return 1;
     }
-    /* -showBuildSettings prints no setting whose value is empty. */
-    for (i = 0; i < xs_count(s); i++)
-        if (*xs_value(s, i))
-            total += strlen(xs_name(s, i)) + strlen(xs_value(s, i)) + 4 + (origins ? strlen(xs_origin(s, i)) : 0);
+    /* -showBuildSettings prints no setting whose value is empty; one line per setting cannot carry a line break. */
+    for (i = 0; i < xs_count(s); i++) {
+        if (!*xs_value(s, i)) continue;
+        if (strpbrk(xs_value(s, i), "\n\r")) {
+            fprintf(stderr, "drydock-xcode: target %s: %s (%s) has a value with a line break, which one setting per line "
+                    "cannot carry\n", target, xs_name(s, i), xs_origin(s, i));
+            xs_free(s);
+            xp_close(p);
+            return 1;
+        }
+        total += strlen(xs_name(s, i)) + strlen(xs_value(s, i)) + 4 + (origins ? strlen(xs_origin(s, i)) : 0);
+    }
     if (total > xp_output_cap()) {
         fprintf(stderr, "drydock-xcode: target %s: its settings would make more than %lu bytes of output\n", target,
                 (unsigned long)xp_output_cap());
