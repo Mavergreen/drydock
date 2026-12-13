@@ -14,10 +14,15 @@ typedef enum { XP_SOURCES, XP_HEADERS, XP_RESOURCES } XPhase;
  * NULL; visibility: "public", "private" or "project" for a header (its build file's ATTRIBUTES), else NULL; variant:
  * for a variant's file in a directory NAME.lproj, NAME, else NULL; ref_id: the object the entry came from; spelled:
  * the path as mulle-xcode-to-cmake spells it (pbxproj.c's spelling() says how), or NULL where no golden pins its
- * spelling (spelled_why then says why, for the export to refuse with). */
+ * spelling (spelled_why then says why, for the export to refuse with); file_type: the reference's explicitFileType,
+ * else its lastKnownFileType, else NULL (NULL too where the one read is not a string); compiler_flags: its build
+ * file's settings' COMPILER_FLAGS, else NULL, and compiler_flags_why, when COMPILER_FLAGS is there but is not a
+ * string (or holds a NUL), says so, compiler_flags then NULL; file_type_why, when explicitFileType is there but is
+ * not a string (or holds a NUL), says so, file_type then NULL. */
 typedef struct { XPhase phase; XKind kind; const char *path; const char *type; const char *visibility;
                  const char *variant; const char *ref_id; const char *spelled; const char *spelled_why;
-                 size_t phase_no; } XEntry;
+                 size_t phase_no; const char *file_type, *file_type_why, *compiler_flags,
+                 *compiler_flags_why; } XEntry;
 /* entries: every phase's entries in phase order, duplicates kept, each with phase_no, its phase's index in phases;
  * phases: the kind of each Sources, Headers and Resources phase the target lists, in its order, empty ones too. */
 typedef struct { const char *name; XEntry *entries; size_t n; XPhase *phases; size_t nphases; } XTarget;

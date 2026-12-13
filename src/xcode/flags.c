@@ -516,30 +516,18 @@ static int unpinned(F *f, const char *name, const Val *o) {
     return fail(f, "%s = %s (%s): no golden pins its clang arguments in %s", name, o->v, o->origin, f->lang);
 }
 
-/* The words of O's value, split as Xcode 27.2 splits a list setting: at spaces, "..." one word without its quotes
- * (settings-space-in-path), \" a quote (settings-defines' QUOTED=\"a b\" makes QUOTED="a and b"). What no golden
- * pins is refused: a single quote, a backslash before anything else, a tab or newline, an unterminated quote, an
- * empty word. 0 with *words (free each and it) and *n. */
-static int split(F *f, const char *name, const Val *o, char ***words, size_t *n) {
-    const char *p = o->v ? o->v : "", *from = xs_spliced(f->s, name);
-    size_t len = strlen(p), cap = len / 2 + 1, k = 0;
+int xf_split(const char *p, int single_quotes, char ***words, size_t *n, const char **bad_out) {
+    size_t len = strlen(p), cap = len / 2 + 1, k = 0, cn = 0;
     char **w = malloc(cap * sizeof *w), *cur = malloc(len + 1);
-    size_t cn = 0;
-    int inq = 0, any = 0;
+    char q = 0;   /* the quote open, or 0 */
+    int any = 0;
     const char *bad = NULL;
     *words = NULL;
     *n = 0;
-    if (from) {
-        const char *fv = xs_get(f->s, from);
-        free(w);
-        free(cur);
-        return fail(f, "%s = %s (%s): %s, which it refers to, puts a space in it (%s), and no golden pins how Xcode "
-                    "splits a value after expanding it", name, o->v, o->origin, from, fv ? fv : "");
-    }
-    if (!w || !cur) { free(w); free(cur); return fail(f, "out of memory"); }
+    if (!w || !cur) { free(w); free(cur); *bad_out = "out of memory"; return 1; }
     for (;; p++) {
-        if (*p == 0 || (*p == ' ' && !inq)) {
-            if (inq) { bad = "an unterminated double quote"; break; }
+        if (*p == 0 || (*p == ' ' && !q)) {
+            if (q) { bad = q == '"' ? "an unterminated double quote" : "an unterminated single quote"; break; }
             if (any) {
                 if (!cn) { bad = "an empty quoted word"; break; }
                 if (!(w[k] = malloc(cn + 1))) { bad = "out of memory"; break; }
@@ -552,33 +540,56 @@ static int split(F *f, const char *name, const Val *o, char ***words, size_t *n)
             continue;
         }
         any = 1;
-        if (*p == '"') {
-            if (!inq && cn) { bad = "a double quote opening within a word"; break; }
-            if (inq && p[1] != ' ' && p[1] != 0) { bad = "a double quote closing within a word"; break; }
-            inq = !inq;
-        }
-        else if (*p == '\\') {
+        if (*p == '\t' || *p == '\n' || *p == '\r') { bad = "a tab or line break"; break; }
+        if (q == '\'') {
+            if (*p == '\'') {
+                if (p[1] != ' ' && p[1] != 0) { bad = "a single quote closing within a word"; break; }
+                q = 0;
+            } else if (*p == '"' || *p == '\\') { bad = "a double quote or backslash within single quotes"; break; }
+            else cur[cn++] = *p;
+        } else if (*p == '"') {
+            if (!q && cn) { bad = "a double quote opening within a word"; break; }
+            if (q && p[1] != ' ' && p[1] != 0) { bad = "a double quote closing within a word"; break; }
+            q = q ? 0 : '"';
+        } else if (*p == '\\') {
             if (p[1] != '"') { bad = "a backslash before other than a double quote"; break; }
             cur[cn++] = *++p;
-        } else if (*p == '\'') { bad = "a single quote"; break; }
-        else if (*p == '\t' || *p == '\n' || *p == '\r') { bad = "a tab or line break"; break; }
-        else cur[cn++] = *p;
+        } else if (*p == '\'') {
+            if (!single_quotes || q) { bad = "a single quote"; break; }
+            if (cn) { bad = "a single quote opening within a word"; break; }
+            q = '\'';
+        } else cur[cn++] = *p;
     }
     free(cur);
     if (bad) {
-        while (k) free(w[--k]);
-        free(w);
-        if (strcmp(bad, "out of memory") == 0) return fail(f, "out of memory");
-        return fail(f, "%s = %s (%s): no golden pins how Xcode splits a value with %s", name, o->v, o->origin, bad);
+        xf_free_words(w, k);
+        *bad_out = bad;
+        return 1;
     }
     *words = w;
     *n = k;
     return 0;
 }
 
-static void free_words(char **w, size_t n) {
+void xf_free_words(char **w, size_t n) {
     while (n) free(w[--n]);
     free(w);
+}
+
+/* The words of O's value, split by xf_split; a space a reference put in it is refused too. 0 with *words (free with
+ * xf_free_words) and *n. */
+static int split(F *f, const char *name, const Val *o, char ***words, size_t *n) {
+    const char *from = xs_spliced(f->s, name), *bad;
+    *words = NULL;
+    *n = 0;
+    if (from) {
+        const char *fv = xs_get(f->s, from);
+        return fail(f, "%s = %s (%s): %s, which it refers to, puts a space in it (%s), and no golden pins how Xcode "
+                    "splits a value after expanding it", name, o->v, o->origin, from, fv ? fv : "");
+    }
+    if (!xf_split(o->v ? o->v : "", 0, words, n, &bad)) return 0;
+    if (strcmp(bad, "out of memory") == 0) return fail(f, "out of memory");
+    return fail(f, "%s = %s (%s): no golden pins how Xcode splits a value with %s", name, o->v, o->origin, bad);
 }
 
 /* Each word of NAME's value, after PREFIX. */
@@ -596,7 +607,7 @@ static int words(F *f, const char *name, const char *prefix, int paths) {
         }
         if (push2(f, prefix, w[i], name)) break;
     }
-    free_words(w, n);
+    xf_free_words(w, n);
     return f->failed ? -1 : 0;
 }
 
@@ -668,7 +679,7 @@ static int cxxwords(F *f) {
     val(f->s, "OTHER_CPLUSPLUSFLAGS", &o);
     if (o.v && !from_xcode(&o)) {
         if (split(f, "OTHER_CPLUSPLUSFLAGS", &o, &w, &n)) return -1;
-        free_words(w, n);
+        xf_free_words(w, n);
         return n ? fail(f, "OTHER_CPLUSPLUSFLAGS = %s (%s): no golden pins its place in a %s compile", o.v, o.origin,
                         f->lang)
                  : 0;
@@ -676,7 +687,7 @@ static int cxxwords(F *f) {
     val(f->s, "OTHER_CFLAGS", &c);
     if (c.refused) return refused(f, "OTHER_CFLAGS", &c);
     if (split(f, "OTHER_CFLAGS", &c, &w, &n)) return -1;
-    free_words(w, n);
+    xf_free_words(w, n);
     if (n)
         return fail(f, "OTHER_CPLUSPLUSFLAGS, which Xcode makes of OTHER_CFLAGS = %s (%s): no golden shows it in a %s "
                     "compile", c.v, c.origin, f->lang);
@@ -745,7 +756,7 @@ static int empty_only(F *f, const Row *r) {
     val(f->s, r->name, &o);
     if (o.refused) return refused(f, r->name, &o);
     if (split(f, r->name, &o, &w, &n)) return -1;
-    free_words(w, n);
+    xf_free_words(w, n);
     return n ? fail(f, "%s = %s (%s): no golden shows where its arguments go", r->name, o.v, o.origin) : 0;
 }
 

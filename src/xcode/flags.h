@@ -22,6 +22,16 @@ typedef struct {
 int xf_flags(const XSettings *, const char *language, XArg **out, size_t *n, char *why, size_t whysz);
 void xf_free(XArg *, size_t);
 
+/* The words of VALUE, split as Xcode 27.2 splits a list setting: at spaces, "..." one word without its quotes
+ * (settings-space-in-path), \" a quote (settings-defines' QUOTED=\"a b\" makes QUOTED="a and b"); with
+ * SINGLE_QUOTES, '...' one word without its quotes too, as Xcode splits a source's COMPILER_FLAGS (settings-per-file's
+ * '-DSPACED=a b'). What no golden pins is refused: a single quote otherwise, a double quote or backslash within
+ * single quotes, a backslash before other than a double quote, a quote opening or closing within a word, a tab or
+ * line break, an unterminated quote, an empty quoted word. 0 with *words (xf_free_words them) and *n, or 1 with *bad
+ * naming what ("out of memory" when it is that). */
+int xf_split(const char *value, int single_quotes, char ***words, size_t *n, const char **bad);
+void xf_free_words(char **words, size_t n);
+
 enum { XF_UNKNOWN, XF_TRANSLATED, XF_NO_EFFECT };
 /* A setting's class: XF_TRANSLATED when it bears on a compile (flags gives its arguments, refuses a value no golden
  * pins, or checks for the header maps), XF_NO_EFFECT when Xcode 27.2 knows it and it bears on no compile (signing,

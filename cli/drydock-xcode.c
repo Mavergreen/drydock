@@ -14,13 +14,21 @@
  *     prints them, byte for byte (see src/xcode/write_export.h); -r and sexport are taken and ignored, so shipyard's
  *     invocation of mulle works unchanged. It refuses whatever inputs refuses, and what no golden pins.
  *
- *   drydock-xcode settings [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D] [--sdk-path P]
+ *   drydock-xcode settings [--origins] [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D] [--sdk-path P]
  *                          [--developer-dir D] --target T PROJECT.xcodeproj
  *     prints target T's build settings, NAME = value, sorted, as Xcode's -showBuildSettings (see src/xcode/settings.h).
  *
- *   drydock-xcode flags [settings' options] --target T --language c|objective-c|c++|objective-c++ PROJECT.xcodeproj
+ *   drydock-xcode flags [--origins] [settings' options] --target T --language c|objective-c|c++|objective-c++ PROJECT.xcodeproj
  *     prints the clang arguments T's settings give a compile in that language, one per line, in the order of Xcode
  *     27.2's compile line (see src/xcode/flags.h); --arch is x86_64 by default.
+ *
+ *   --origins, for testing, makes settings print NAME<TAB>ORIGIN<TAB>VALUE and flags ARG<TAB>SETTING, as describe
+ *   pairs them.
+ *
+ *   drydock-xcode describe [settings' options] --target T [--target T...] PROJECT.xcodeproj
+ *     prints each target's settings with their origins, the clang arguments of each language its sources use with
+ *     the settings they came from, and its sources, headers and resources, as one JSON document (see
+ *     src/xcode/describe.h); --arch is x86_64 by default.
  *
  *   drydock-xcode hmap [settings' options] --build-dir D --target T PROJECT.xcodeproj
  *     writes the header maps Xcode 27.2 writes for T, at its paths under D (see src/xcode/hmap.h); prints nothing.
@@ -46,6 +54,7 @@
 #include <unistd.h>
 
 #include "asciiplist.h"
+#include "describe.h"
 #include "flags.h"
 #include "hmap.h"
 #include "pbxproj.h"
@@ -59,10 +68,12 @@
 
 #define INPUTS_USAGE "drydock-xcode inputs --project ABS.xcodeproj --target NAME [--target NAME...] --output FILE.json"
 #define EXPORT_USAGE "drydock-xcode export [-r] -t NAME [-t NAME...] [sexport] PROJECT.xcodeproj"
-#define SETTINGS_USAGE "drydock-xcode settings [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
+#define SETTINGS_USAGE "drydock-xcode settings [--origins] [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
     " [--sdk-path P] [--developer-dir D] --target T PROJECT.xcodeproj"
-#define FLAGS_USAGE "drydock-xcode flags [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
+#define FLAGS_USAGE "drydock-xcode flags [--origins] [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
     " [--sdk-path P] [--developer-dir D] --target T --language c|objective-c|c++|objective-c++ PROJECT.xcodeproj"
+#define DESCRIBE_USAGE "drydock-xcode describe [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
+    " [--sdk-path P] [--developer-dir D] --target T [--target T...] PROJECT.xcodeproj"
 #define HMAP_USAGE "drydock-xcode hmap [--configuration C] [--sdk S] [--arch A] [--xcode N] --build-dir D" \
     " [--sdk-path P] [--developer-dir D] --target T PROJECT.xcodeproj"
 #define HMAP_DUMP_USAGE "drydock-xcode hmap-dump FILE"
@@ -71,7 +82,7 @@
 
 static int usage(void) {
     fprintf(stderr, "usage: drydock-xcode plist-dump FILE\n       " INPUTS_USAGE "\n       " EXPORT_USAGE "\n       " SETTINGS_USAGE
-            "\n       " FLAGS_USAGE "\n       " HMAP_USAGE "\n       " HMAP_DUMP_USAGE "\n       " CLASSIFY_USAGE "\n       " XCCONFIG_USAGE "\n");
+            "\n       " FLAGS_USAGE "\n       " DESCRIBE_USAGE "\n       " HMAP_USAGE "\n       " HMAP_DUMP_USAGE "\n       " CLASSIFY_USAGE "\n       " XCCONFIG_USAGE "\n");
     return 2;
 }
 
@@ -230,12 +241,14 @@ static int flags_usage(void) {
     return 2;
 }
 
-/* The settings options, --target and the project, and --language where LANGUAGE is given: 0, or 2 on a usage error. */
+/* The settings options, --target and the project, and --language where LANGUAGE is given: 0, or 2 on a usage error.
+ * Where TARGETS is given, each --target goes in it, *NTARGETS of them, and *target is the first. */
 static int settings_args(int argc, char **argv, XSettingsOpts *o, const char **target, const char **project,
-                         const char **language) {
+                         const char **language, const char **targets, size_t *ntargets) {
     int a;
     memset(o, 0, sizeof *o);
     *target = *project = NULL;
+    if (ntargets) *ntargets = 0;
     for (a = 2; a < argc; a++) {
         const char **slot = NULL;
         if (!strcmp(argv[a], "--configuration")) slot = &o->configuration;
@@ -249,8 +262,10 @@ static int settings_args(int argc, char **argv, XSettingsOpts *o, const char **t
         else if (language && !strcmp(argv[a], "--language")) slot = language;
         else if (argv[a][0] == '-' || *project) return 2;
         else { *project = argv[a]; continue; }
-        if (a + 1 >= argc || *slot || !argv[a + 1][0]) return 2;
-        *slot = argv[++a];
+        if (a + 1 >= argc || (*slot && !(targets && slot == target)) || !argv[a + 1][0]) return 2;
+        if (targets && slot == target) targets[(*ntargets)++] = argv[a + 1];
+        if (!*slot) *slot = argv[a + 1];
+        a++;
     }
     if (!*target || !*project) return 2;
     if ((o->build_dir && o->build_dir[0] != '/') || (o->sdk_path && o->sdk_path[0] != '/') ||
@@ -259,7 +274,20 @@ static int settings_args(int argc, char **argv, XSettingsOpts *o, const char **t
     return 0;
 }
 
-/* Target T's settings, NAME = value per line; nothing printed on a refusal. */
+/* Takes the test-only --origins out of argv, once: 1 if it was there. */
+static int take_origins(int *argc, char **argv) {
+    int a;
+    for (a = 2; a < *argc; a++) {
+        if (strcmp(argv[a], "--origins")) continue;
+        memmove(&argv[a], &argv[a + 1], (size_t)(*argc - a) * sizeof *argv);
+        (*argc)--;
+        return 1;
+    }
+    return 0;
+}
+
+/* Target T's settings, NAME = value per line, or NAME<TAB>ORIGIN<TAB>VALUE with --origins; nothing printed on a
+ * refusal. */
 static int settings(int argc, char **argv) {
     XSettingsOpts o;
     const char *target, *project;
@@ -267,7 +295,8 @@ static int settings(int argc, char **argv) {
     XSettings *s;
     char why[2048];
     size_t i, total = 0;
-    if (settings_args(argc, argv, &o, &target, &project, NULL)) return settings_usage();
+    int origins = take_origins(&argc, argv);
+    if (settings_args(argc, argv, &o, &target, &project, NULL, NULL, NULL)) return settings_usage();
     if (xp_open(project, &target, 1, &p, why, sizeof why)) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
     if (xs_resolve(p, 0, &o, &s, why, sizeof why)) {
         xp_close(p);
@@ -276,7 +305,8 @@ static int settings(int argc, char **argv) {
     }
     /* -showBuildSettings prints no setting whose value is empty. */
     for (i = 0; i < xs_count(s); i++)
-        if (*xs_value(s, i)) total += strlen(xs_name(s, i)) + strlen(xs_value(s, i)) + 4;
+        if (*xs_value(s, i))
+            total += strlen(xs_name(s, i)) + strlen(xs_value(s, i)) + 4 + (origins ? strlen(xs_origin(s, i)) : 0);
     if (total > xp_output_cap()) {
         fprintf(stderr, "drydock-xcode: target %s: its settings would make more than %lu bytes of output\n", target,
                 (unsigned long)xp_output_cap());
@@ -285,7 +315,9 @@ static int settings(int argc, char **argv) {
         return 1;
     }
     for (i = 0; i < xs_count(s); i++)
-        if (*xs_value(s, i)) printf("%s = %s\n", xs_name(s, i), xs_value(s, i));
+        if (!*xs_value(s, i)) continue;
+        else if (origins) printf("%s\t%s\t%s\n", xs_name(s, i), xs_origin(s, i), xs_value(s, i));
+        else printf("%s = %s\n", xs_name(s, i), xs_value(s, i));
     xs_free(s);
     xp_close(p);
     if (fflush(stdout) || ferror(stdout)) { fprintf(stderr, "drydock-xcode: cannot write the settings\n"); return 1; }
@@ -301,8 +333,8 @@ static int flags(int argc, char **argv) {
     XArg *a;
     char why[2048];
     size_t i, n, total = 0;
-    int rc;
-    if (settings_args(argc, argv, &o, &target, &project, &language) || !language ||
+    int rc, origins = take_origins(&argc, argv);
+    if (settings_args(argc, argv, &o, &target, &project, &language, NULL, NULL) || !language ||
         (strcmp(language, "c") && strcmp(language, "objective-c") && strcmp(language, "c++") &&
          strcmp(language, "objective-c++")))
         return flags_usage();
@@ -325,16 +357,46 @@ static int flags(int argc, char **argv) {
     xs_free(s);
     xp_close(p);
     if (rc) { fprintf(stderr, "drydock-xcode: target %s, %s: %s\n", target, language, why); return 1; }
-    for (i = 0; i < n; i++) total += strlen(a[i].arg) + 1;
+    for (i = 0; i < n; i++) total += strlen(a[i].arg) + 1 + (origins ? strlen(a[i].setting) + 1 : 0);
     if (total > xp_output_cap()) {
         fprintf(stderr, "drydock-xcode: target %s, %s: its arguments would make more than %lu bytes of output\n",
                 target, language, (unsigned long)xp_output_cap());
         xf_free(a, n);
         return 1;
     }
-    for (i = 0; i < n; i++) printf("%s\n", a[i].arg);
+    for (i = 0; i < n; i++) {
+        if (origins) printf("%s\t%s\n", a[i].arg, a[i].setting);
+        else printf("%s\n", a[i].arg);
+    }
     xf_free(a, n);
     if (fflush(stdout) || ferror(stdout)) { fprintf(stderr, "drydock-xcode: cannot write the arguments\n"); return 1; }
+    return 0;
+}
+
+/* The targets' description, one JSON document; nothing printed on a refusal. */
+static int describe(int argc, char **argv) {
+    XSettingsOpts o;
+    const char *target, *project, **targets;
+    size_t nt, n;
+    XProject *p;
+    char why[2048], *doc;
+    int rc;
+    if (!(targets = malloc((size_t)argc * sizeof *targets))) { fprintf(stderr, "drydock-xcode: out of memory\n"); return 1; }
+    if (settings_args(argc, argv, &o, &target, &project, NULL, targets, &nt)) {
+        free(targets);
+        fprintf(stderr, "usage: " DESCRIBE_USAGE "\n");
+        return 2;
+    }
+    if (!o.arch) o.arch = "x86_64";
+    rc = xp_open(project, targets, nt, &p, why, sizeof why);
+    free(targets);
+    if (rc) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
+    rc = xd_describe(p, &o, &doc, &n, why, sizeof why);
+    xp_close(p);
+    if (rc) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
+    fwrite(doc, 1, n, stdout);
+    free(doc);
+    if (fflush(stdout) || ferror(stdout)) { fprintf(stderr, "drydock-xcode: cannot write the description\n"); return 1; }
     return 0;
 }
 
@@ -346,7 +408,7 @@ static int hmap(int argc, char **argv) {
     XSettings *s;
     char why[2048];
     int rc;
-    if (settings_args(argc, argv, &o, &target, &project, NULL) || !o.build_dir) {
+    if (settings_args(argc, argv, &o, &target, &project, NULL, NULL, NULL) || !o.build_dir) {
         fprintf(stderr, "usage: " HMAP_USAGE "\n");
         return 2;
     }
@@ -410,6 +472,7 @@ int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], "export")) return export_(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "settings")) return settings(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "flags")) return flags(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "describe")) return describe(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "hmap")) return hmap(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "hmap-dump")) return hmap_dump(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "classify")) return classify(argc, argv);

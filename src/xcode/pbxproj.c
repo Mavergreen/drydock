@@ -548,6 +548,7 @@ static int add(XProject *p, XTarget *t, size_t *cap, XPhase ph, XKind k, const c
     e->phase_no = t->nphases - 1;
     e->spelled = k == XK_PRODUCT ? path : NULL;
     e->spelled_why = NULL;
+    e->file_type = e->file_type_why = e->compiler_flags = e->compiler_flags_why = NULL;
     return 0;
 }
 
@@ -622,9 +623,29 @@ static int phase_file(XProject *p, XTarget *t, size_t *cap, XPhase ph, const cha
                 type ? type : "(null)");
 }
 
+/* The entries from N0 on, which build file BF gave: each one's file type, and BF's COMPILER_FLAGS. Neither is
+ * refused here, as inputs and export read neither: describe refuses what it cannot read. */
+static void file_facts(XProject *p, XTarget *t, size_t n0, const Slot *bf) {
+    const BpNode *settings = bp_get(bf->obj, "settings");
+    const char *flags = NULL, *why = NULL;
+    if (settings && as_str(bp_get(settings, "COMPILER_FLAGS"), &flags) < 0)
+        why = "COMPILER_FLAGS that are not a string, or hold a NUL";
+    for (; n0 < t->n; n0++) {
+        XEntry *e = &t->entries[n0];
+        long k = lookup(p, e->ref_id);
+        const char *type = NULL;
+        int rc = k >= 0 ? as_str(bp_get(p->slots[k].obj, "explicitFileType"), &type) : 0;
+        if (k >= 0 && rc == 0) as_str(bp_get(p->slots[k].obj, "lastKnownFileType"), &type);
+        e->file_type = type;
+        e->file_type_why = rc < 0 ? "an explicitFileType that is not a string, or holds a NUL" : NULL;
+        e->compiler_flags = flags;
+        e->compiler_flags_why = why;
+    }
+}
+
 static int walk_target(XProject *p, const Slot *ts, XTarget *t) {
     const BpNode *phases = bp_get(ts->obj, "buildPhases");
-    size_t i, j, cap = 0;
+    size_t i, j, cap = 0, n0;
     if (str_list(p, phases, ts->id, "buildPhases")) return -1;
     for (i = 0; i < count(phases); i++) {
         Slot *ph = object(p, at(phases, i));
@@ -652,7 +673,9 @@ static int walk_target(XProject *p, const Slot *ts, XTarget *t) {
             if (!eq(bf->isa, "PBXBuildFile"))
                 return fail(p, "phase %s lists %s, a %s, not a PBXBuildFile", ph->id, bf->id, bf->isa);
             if (as_str(bp_get(bf->obj, "fileRef"), &ref) != 1) return fail(p, "build file %s names no file", bf->id);
+            n0 = t->n;
             if (phase_file(p, t, &cap, kind, name, bf, ref)) return -1;
+            file_facts(p, t, n0, bf);
         }
     }
     return 0;

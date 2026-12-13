@@ -24,6 +24,7 @@ drydock\-xcode \- read Xcode projects without Xcode
 .I PROJECT.xcodeproj
 .br
 .B drydock\-xcode settings
+.RB [ \-\-origins ]
 .RB [ \-\-configuration
 .IR C ]
 .RB [ \-\-sdk
@@ -43,6 +44,7 @@ drydock\-xcode \- read Xcode projects without Xcode
 .I PROJECT.xcodeproj
 .br
 .B drydock\-xcode flags
+.RB [ \-\-origins ]
 .RB [ \-\-configuration
 .IR C ]
 .RB [ \-\-sdk
@@ -61,6 +63,27 @@ drydock\-xcode \- read Xcode projects without Xcode
 .I T
 .B \-\-language
 .I L
+.I PROJECT.xcodeproj
+.br
+.B drydock\-xcode describe
+.RB [ \-\-configuration
+.IR C ]
+.RB [ \-\-sdk
+.IR S ]
+.RB [ \-\-arch
+.IR A ]
+.RB [ \-\-xcode
+.IR N ]
+.RB [ \-\-build\-dir
+.IR D ]
+.RB [ \-\-sdk\-path
+.IR P ]
+.RB [ \-\-developer\-dir
+.IR D ]
+.B \-\-target
+.I T
+.RB [ \-\-target
+.IR T ...]
 .I PROJECT.xcodeproj
 .br
 .B drydock\-xcode hmap
@@ -275,6 +298,46 @@ Settings that bear on a compile but that no golden shows an argument for (\fBCLA
 A setting the resolver refuses for the target's product type (an application's \fBGCC_SYMBOLS_PRIVATE_EXTERN\fR, which Xcode gives a value drydock does not model) is refused for the target, naming the setting, the product type and why, and so is one needing \fB\-\-build\-dir\fR or \fB\-\-sdk\-path\fR when it is not given; \fB\-\-developer\-dir\fR is not needed.
 Refused also: a recursive search path (\fB**\fR); a value split into words holding a single quote, a backslash before other than a double quote, a double quote opening or closing within a word (\fBNAME="Foo"\fR), an unterminated quote or an empty quoted word; a value split into words with a space a reference put in it (a project under a directory with a space, referred to as \fB$(SRCROOT)\fR, or a \fB\-\-build\-dir\fR with a space, which Xcode's default search paths refer to), as no golden pins splitting after expanding, while spaces written in the value split as above; an argument with a line break; an arch \fBARCHS\fR does not name (the goldens' compiles are x86_64 ones only because they were built with \fBARCHS=x86_64\fR); and a name a level sets that Xcode 27.2 does not know but whose name says it bears on a compile (\fBCLANG_*\fR, \fBGCC_*\fR, \fBPER_ARCH_*\fR, \fB*CFLAGS*\fR, \fB*_SEARCH_PATHS\fR, as \fBGCC_ENABLE_OBJC_GC\fR), which Xcode may still read; another unknown name is ignored.
 Each refusal names the setting, its value and where it is set, and nothing is printed.
+.SS describe
+\fBdrydock\-xcode describe \-\-target T PROJECT.xcodeproj\fR prints, as one JSON document, each target's settings with where each is set, the clang arguments of each language its sources are compiled in with the setting each came from, and its sources, headers and resources.
+It takes \fBsettings\fR' options and \fB\-\-target\fR once or more, the targets described in the order given; \fB\-\-arch\fR is \fBx86_64\fR by default, as for \fBflags\fR.
+The layout, keys in this order:
+.IP
+.nf
+{"schema":1,"xcode":"27","configuration":"Release","sdk":"macosx","arch":"x86_64","targets":[
+{"name":"Lib",
+ "settings":{
+  "ARCHS":{"value":"x86_64","origin":"project:Release"},
+  ...},
+ "flags":{
+  "c":[
+   {"arg":"\-x","setting":"builtin"},
+   ...
+   {"arg":"\-Os","setting":"GCC_OPTIMIZATION_LEVEL"},
+   ...]},
+ "sources":[
+  {"path":"main.c","language":"c","flags":["\-DPER_FILE=1","\-DSPACED=a b"]},
+  {"path":"Model.xcdatamodeld","language":null,"flags":[]}],
+ "headers":[
+  {"path":"include/lib.h","visibility":"public"}],
+ "resources":[
+  {"path":"en.lproj/Localizable.strings","variant":"en"},
+  {"path":"icon.png","variant":null}]}]}
+.fi
+.PP
+\fBxcode\fR is the defaults table used and \fBconfiguration\fR the configuration resolved (the project's \fBdefaultConfigurationName\fR unless given).
+\fBsettings\fR are those \fBsettings\fR prints, sorted bytewise and none empty, each with its origin as \fBsettings\fR finds it: \fBtarget:CONFIG\fR, \fBtarget\-xcconfig:FILE:LINE\fR, \fBproject:CONFIG\fR, \fBproject\-xcconfig:FILE:LINE\fR, \fBdefault:N\fR or \fBbuiltin\fR.
+\fBflags\fR holds the arguments \fBflags\fR prints, in its order, for each language the target's compiled sources use and only those, keyed \fBc\fR, \fBobjective\-c\fR, \fBc++\fR, \fBobjective\-c++\fR in that order; a language no source uses is absent, not refused, so a C\-only target is described though its C++ standard is left to the compiler; with no compiled source, \fBflags\fR is \fB{}\fR.
+\fBsources\fR, \fBheaders\fR and \fBresources\fR are the target's entries as \fBinputs\fR reads them, in phase order, duplicates kept, each path as \fBinputs\fR writes it.
+A compiled source's \fB"language"\fR comes from its file type, its \fBexplicitFileType\fR, else its \fBlastKnownFileType\fR: \fBsourcecode.c.c\fR is \fBc\fR, \fBsourcecode.c.objc\fR \fBobjective\-c\fR, \fBsourcecode.cpp.cpp\fR \fBc++\fR and \fBsourcecode.cpp.objcpp\fR \fBobjective\-c++\fR, as the goldens' compiles show each; a data model or a file Xcode does not compile with clang (a \fB.metal\fR shader) has \fBnull\fR.
+A source's \fB"flags"\fR are its build file's \fBCOMPILER_FLAGS\fR split into arguments as \fBflags\fR splits a list setting, and also a \fB\(aq...\(aq\fR word as one argument without its quotes, as Xcode compiled \fBsettings\-per\-file\fR's \fB\(aq\-DSPACED=a b\(aq\fR; Xcode passes them after the target's arguments.
+A header carries its visibility, \fBpublic\fR, \fBprivate\fR or \fBproject\fR; a resource the region of the \fBNAME.lproj\fR directory a variant group's file is in, else \fBnull\fR.
+Strings are written as \fBinputs\fR writes them: \fB"\fR and \fB\e\fR escaped, a control character as \fB\eu00XX\fR, the rest, UTF\-8, as it is.
+.PP
+Refused, exit 1 and nothing printed, with the reason \fBinputs\fR, \fBsettings\fR or \fBflags\fR gives (for the first language used that \fBflags\fR refuses, its header maps' refusal included); and naming the source: a compiled source whose file type is no language above, or that has none; \fBCOMPILER_FLAGS\fR that are not a string, that hold \fB$\fR (no golden pins how Xcode expands a reference there), or that do not split (a quote opening or closing within a word, a double quote or backslash within single quotes, a tab, an unterminated quote, an empty quoted word, a backslash before other than a double quote).
+Refused also: a string not UTF\-8, which a JSON document cannot hold, naming the setting or path; and a document longer than the output cap.
+.PP
+For testing, \fB\-\-origins\fR makes \fBsettings\fR print \fBNAME<TAB>ORIGIN<TAB>VALUE\fR per setting and \fBflags\fR \fBARG<TAB>SETTING\fR per argument, the pairs \fBdescribe\fR writes; it is not for use in builds.
 .SS hmap
 \fBdrydock\-xcode hmap \-\-build\-dir D \-\-target T PROJECT.xcodeproj\fR writes the six header maps Xcode 27.2 writes for target \fBT\fR, in clang's header\-map format, at Xcode's paths: \fB$(TARGET_TEMP_DIR)/P\-ROLE.hmap\fR, \fBP\fR being \fBPRODUCT_NAME\fR, for the roles \fBgenerated\-files\fR, \fBown\-target\-headers\fR, \fBall\-target\-headers\fR, \fBall\-non\-framework\-target\-headers\fR and \fBproject\-headers\fR, and \fBP.hmap\fR, the traditional map.
 It takes \fBsettings\fR' options; \fB\-\-build\-dir\fR, an existing directory, is required, and every map is written under it, each file whole or as it was, and nothing is printed.
@@ -307,7 +370,7 @@ Refused, naming \fBFILE:LINE\fR: a file, including \fBFILE\fR, whose real path (
 A \fB..\fR in an include that stays under \fBDIR\fR is read.
 .SH EXIT STATUS
 .IP \[bu] 2
-0: the plist, export, settings, arguments, header map or classes were printed, or the files written.
+0: the plist, export, settings, arguments, description, header map or classes were printed, or the files written.
 .IP \[bu] 2
 1: a file that cannot be read or is refused, or output that cannot be written; the reason is on stderr, \fBinputs\fR and \fBhmap\fR write no file, and \fBexport\fR prints nothing.
 .IP \[bu] 2
