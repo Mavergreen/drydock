@@ -859,6 +859,10 @@ const BpNode *xp_object(const XProject *p, const char *id) {
 
 const char *xp_root_id(const XProject *p) { return p->root_id; }
 
+size_t xp_nslots(const XProject *p) { return p->cap; }
+
+const char *xp_slot_id(const XProject *p, size_t i) { return i < p->cap ? p->slots[i].id : NULL; }
+
 const char *xp_target_id(const XProject *p, size_t i) { return i < p->ntargets ? p->tids[i] : NULL; }
 
 const char *xp_dir(const XProject *p) { return p->root_real; }

@@ -50,6 +50,7 @@ struct XSettings {
     char **strs;
     size_t nstrs, capstrs;
     const char *xcode, *kind;
+    XSettingsOpts opts;
 };
 
 typedef struct {
@@ -993,6 +994,7 @@ int xs_resolve(const XProject *p, size_t target, const XSettingsOpts *o, XSettin
     *out = NULL;
     if (!(r.s = calloc(1, sizeof *r.s))) { snprintf(why, whysz, "out of memory"); return 1; }
     r.o = o ? o : &none;
+    r.s->opts = *r.o;
     r.config = r.o->configuration;
     r.sdk = r.o->sdk ? r.o->sdk : "macosx";
     r.why = why;
@@ -1047,6 +1049,7 @@ const char *xs_spliced(const XSettings *s, const char *name) {
 
 const char *xs_xcode(const XSettings *s) { return s->xcode; }
 const char *xs_product_type(const XSettings *s) { return s->kind; }
+const XSettingsOpts *xs_opts(const XSettings *s) { return &s->opts; }
 
 int xs_refused(const XSettings *s, const char *name, const char **reason) {
     const Ent *e = find(s, name);

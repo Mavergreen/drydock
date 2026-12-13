@@ -41,6 +41,7 @@ int xs_refused(const XSettings *, const char *name, const char **reason);
 const char *xs_spliced(const XSettings *, const char *name);
 const char *xs_xcode(const XSettings *);                   /* the defaults table used */
 const char *xs_product_type(const XSettings *);            /* the target's productType */
+const XSettingsOpts *xs_opts(const XSettings *);           /* the options it was resolved with */
 void xs_free(XSettings *);
 
 #endif

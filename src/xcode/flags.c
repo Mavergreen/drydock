@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "defaults.h"
+#include "hmap.h"
 
 /* The languages, as bits. */
 enum { LC = 1, LOBJC = 2, LCXX = 4, LOBJCXX = 8, ALL = 15, CFAM = LC | LOBJC, CXXFAM = LCXX | LOBJCXX, OBJ = LOBJC | LOBJCXX };
@@ -22,7 +23,8 @@ typedef struct {
 } Cell;
 
 /* A row's kind: its cells, or the rule named. */
-enum { K_CELLS, K_STD, K_TARGET, K_SYSROOT, K_DEFINES, K_IPATHS, K_FPATHS, K_WORDS, K_CXXWORDS, K_PREFIX, K_EMPTY_ONLY };
+enum { K_CELLS, K_STD, K_TARGET, K_SYSROOT, K_DEFINES, K_HMAPS, K_IPATHS, K_DERIVED, K_FPATHS, K_WORDS, K_CXXWORDS,
+       K_PREFIX, K_EMPTY_ONLY };
 typedef struct {
     const char *name;
     int kind, langs;
@@ -116,8 +118,14 @@ static const Row kRows[] = {
     ROW1("ENABLE_STRICT_OBJC_MSGSEND", OBJ, "-DOBJC_OLD_DISPATCH_PROTOTYPES=1"),
     ROW1("GCC_CW_ASM_SYNTAX", ALL, "-fasm-blocks"),
     ROW1("GCC_GENERATE_DEBUGGING_SYMBOLS", ALL, "-g"),
+    /* The header maps hmap writes, in every golden: -iquote generated-files, -I own-target-headers, -I
+     * all-target-headers, -iquote project-headers. */
+    {"USE_HEADERMAP", K_HMAPS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     /* Xcode's default, @BUILD@/Release/include, in every golden; settings-space-in-path's own. */
     {"HEADER_SEARCH_PATHS", K_IPATHS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    /* Xcode's implicit -I of $(DERIVED_FILE_DIR)-$(CURRENT_VARIANT)/$(CURRENT_ARCH), $(DERIVED_FILE_DIR)/$(CURRENT_ARCH)
+     * and $(DERIVED_FILE_DIR), in every golden. */
+    {"DERIVED_FILE_DIR", K_DERIVED, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     /* Xcode's default, @BUILD@/Release, in every golden. */
     {"FRAMEWORK_SEARCH_PATHS", K_FPATHS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     /* settings-references', settings-xcconfig's, settings-inherited-*'s, settings-conditions', in C. */
@@ -227,20 +235,6 @@ static const char *const kChecked[] = {
     "__LIBRARY_HARDENING_DEFAULT_VALUE_OPT_LEVEL_s_ENHANCED_SECURITY_OR_BOUNDS_SAFE_BUFFERS_YES",
     "__LIBRARY_HARDENING_DEFAULT_VALUE_OPT_LEVEL_z_ENHANCED_SECURITY_OR_BOUNDS_SAFE_BUFFERS_YES",
     "__ORIGINAL_SDK_DEFINED_LLVM_TARGET_TRIPLE_SYS",
-};
-
-/* The header maps' and Xcode's implicit search paths' settings, which bear on a compile through the arguments the
- * next step adds; flags does not read them yet. Sorted bytewise. */
-static const char *const kHeaderMaps[] = {
-    "ALWAYS_SEARCH_USER_PATHS", "ALWAYS_USE_SEPARATE_HEADERMAPS", "CPP_HEADERMAP_FILE",
-    "CPP_HEADERMAP_FILE_FOR_ALL_NON_FRAMEWORK_TARGET_HEADERS", "CPP_HEADERMAP_FILE_FOR_ALL_TARGET_HEADERS",
-    "CPP_HEADERMAP_FILE_FOR_GENERATED_FILES", "CPP_HEADERMAP_FILE_FOR_OWN_TARGET_HEADERS",
-    "CPP_HEADERMAP_FILE_FOR_PROJECT_FILES", "CPP_HEADERMAP_PRODUCT_HEADERS_VFS_FILE", "CPP_HEADER_SYMLINKS_DIR",
-    "DERIVED_FILE_DIR", "HEADERMAP_FILE_FORMAT", "HEADERMAP_INCLUDES_FLAT_ENTRIES_FOR_TARGET_BEING_BUILT",
-    "HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_ALL_PRODUCT_TYPES",
-    "HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_TARGETS_NOT_BEING_BUILT",
-    "HEADERMAP_INCLUDES_NONPUBLIC_NONPRIVATE_HEADERS", "HEADERMAP_INCLUDES_PROJECT_HEADERS",
-    "HEADERMAP_USES_FRAMEWORK_PREFIX_ENTRIES", "HEADERMAP_USES_VFS", "USE_HEADERMAP", "USE_HEADER_SYMLINKS",
 };
 
 /* What Xcode 27.2 knows (CATALOG.txt) that bears on no compile: signing, linking, installing, Info.plist and
@@ -389,7 +383,7 @@ static const char *const kNoEffect[] = {
     "SYSTEM_EXTENSIONS_FOLDER_PATH", "SYSTEM_EXTENSIONS_FOLDER_PATH_SHALLOW_BUNDLE_NO",
     "SYSTEM_EXTENSIONS_FOLDER_PATH_SHALLOW_BUNDLE_YES", "SYSTEM_KEXT_INSTALL_PATH", "SYSTEM_LIBRARY_DIR",
     "TAPI_DEMANGLE", "TAPI_ENABLE_PROJECT_HEADERS", "TAPI_LANGUAGE", "TAPI_LANGUAGE_STANDARD", "TAPI_USE_SRCROOT",
-    "TAPI_VERIFY_MODE", "TARGETNAME", "TARGET_BUILD_DIR", "TARGET_NAME", "TARGET_TEMP_DIR", "TEMP_DIR",
+    "TAPI_VERIFY_MODE", "TARGETNAME", "TARGET_BUILD_DIR", "TARGET_NAME", "TEMP_DIR",
     "TEMP_FILES_DIR", "TEMP_FILE_DIR", "TEMP_ROOT", "TEMP_SANDBOX_DIR", "TEST_LIBRARY_SEARCH_PATHS", "TOOLCHAIN_DIR",
     "TREAT_MISSING_BASELINES_AS_TEST_FAILURES", "TREAT_MISSING_SCRIPT_PHASE_OUTPUTS_AS_ERRORS",
     "TVOS_DEPLOYMENT_TARGET", "UID", "UNINSTALLED_PRODUCTS_DIR", "UNLOCALIZED_RESOURCES_FOLDER_PATH",
@@ -427,7 +421,7 @@ int xf_classify(const char *name) {
         if (strcmp(kRows[i].name, name) == 0) return XF_TRANSLATED;
     for (i = 0; i < COUNT(kReadElsewhere); i++)
         if (strcmp(kReadElsewhere[i], name) == 0) return XF_TRANSLATED;
-    if (in(kChecked, COUNT(kChecked), name) || in(kHeaderMaps, COUNT(kHeaderMaps), name)) return XF_TRANSLATED;
+    if (in(kChecked, COUNT(kChecked), name) || xh_setting(name)) return XF_TRANSLATED;
     if (in(kNoEffect, COUNT(kNoEffect), name)) return XF_NO_EFFECT;
     return XF_UNKNOWN;
 }
@@ -709,6 +703,41 @@ static int prefix(F *f) {
     return push(f, path, "GCC_PREFIX_HEADER");
 }
 
+/* The header maps' arguments, as hmap names the files, each "builtin". */
+static int hmaps(F *f) {
+    static const struct { int map; const char *flag; } kArgs[] = {
+        {XH_GENERATED_FILES, "-iquote"}, {XH_OWN_TARGET_HEADERS, "-I"}, {XH_ALL_TARGET_HEADERS, "-I"},
+        {XH_PROJECT_HEADERS, "-iquote"}};
+    size_t i;
+    char *path;
+    for (i = 0; i < COUNT(kArgs); i++) {
+        if (xh_path(f->s, kArgs[i].map, &path, f->why, f->whysz)) { f->failed = 1; return -1; }
+        if (kArgs[i].flag[1] == 'i') {
+            if (push2(f, "", kArgs[i].flag, "builtin")) { free(path); return -1; }
+            if (push(f, path, "builtin")) return -1;
+        } else if (push2(f, kArgs[i].flag, path, "builtin")) { free(path); return -1; }
+        else free(path);
+    }
+    return 0;
+}
+
+/* Xcode's implicit search paths in DERIVED_FILE_DIR (xh_path checks it is Xcode's), each "builtin". */
+static int derived(F *f) {
+    const char *dir = xs_get(f->s, "DERIVED_FILE_DIR"), *variant = xs_get(f->s, "CURRENT_VARIANT"),
+               *arch = xs_get(f->s, "CURRENT_ARCH");
+    char *path, *a;
+    if (xh_path(f->s, XH_GENERATED_FILES, &path, f->why, f->whysz)) { f->failed = 1; return -1; }
+    free(path);
+    if (!variant || !*variant) return fail(f, "CURRENT_VARIANT has no value");
+    if (!(a = malloc(strlen(dir) + strlen(variant) + strlen(arch) + 3))) return fail(f, "out of memory");
+    sprintf(a, "%s-%s/%s", dir, variant, arch);
+    if (push2(f, "-I", a, "builtin")) { free(a); return -1; }
+    sprintf(a, "%s/%s", dir, arch);
+    if (push2(f, "-I", a, "builtin")) { free(a); return -1; }
+    free(a);
+    return push2(f, "-I", dir, "builtin");
+}
+
 static int empty_only(F *f, const Row *r) {
     Val o;
     char **w;
@@ -802,7 +831,9 @@ int xf_flags(const XSettings *s, const char *language, XArg **out, size_t *n, ch
         case K_TARGET: rc = target(&f); break;
         case K_SYSROOT: rc = sysroot(&f); break;
         case K_DEFINES: rc = words(&f, r->name, "-D", 0); break;
+        case K_HMAPS: rc = hmaps(&f); break;
         case K_IPATHS: rc = words(&f, r->name, "-I", 1); break;
+        case K_DERIVED: rc = derived(&f); break;
         case K_FPATHS: rc = words(&f, r->name, "-F", 1); break;
         case K_WORDS: rc = words(&f, r->name, "", 0); break;
         case K_CXXWORDS: rc = cxxwords(&f); break;

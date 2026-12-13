@@ -49,14 +49,10 @@ B=$T/b S=$T/s D=$T/d
 CACHE_DROP='-ivfsstatcache VALUE;-fmodules-cache-path=*;-fbuild-session-file=*'
 PER_FILE='settings-per-file Lib c -DPER_FILE=1|-DSPACED=a b'
 PER_FILE_SOURCE='settings-per-file COMPILER_FLAGS = "-DPER_FILE=1 '"'"'-DSPACED=a b'"'"'";'
-# Task 6 deletes this list: header maps (-iquote and the map after it, -I of a map) and Xcode's implicit search
-# paths, -I of $(DERIVED_FILE_DIR)-normal/x86_64, $(DERIVED_FILE_DIR)/x86_64 and $(DERIVED_FILE_DIR); flags gives
-# them from Task 6 on.
-TASK6=1
 
 # expect GOLDEN FIXTURE TARGET LANGUAGE > out: the golden less the lines above; counts in $T/fired.
 expect() {
-  awk -v cache="$CACHE_DROP" -v perfile="$PER_FILE" -v fx="$2" -v tg="$3" -v lang="$4" -v task6="$TASK6" \
+  awk -v cache="$CACHE_DROP" -v perfile="$PER_FILE" -v fx="$2" -v tg="$3" -v lang="$4" \
       -v fired="$T/fired" '
     { line[NR] = $0 }
     END {
@@ -81,11 +77,6 @@ expect() {
         }
         if (hit) { f["cache"]++; continue }
         if (l in pf) { f["perfile"]++; continue }
-        if (task6 && l == "-iquote" && line[i + 1] ~ /\.hmap$/) { i++; f["hmap"]++; continue }
-        if (task6 && l ~ /^-I.*\.hmap$/) { f["hmap"]++; continue }
-        if (task6 && l ~ /^-I@BUILD@\/project\.build\/[^\/]*\/[^\/]*\.build\/DerivedSources(-normal\/x86_64|\/x86_64)?$/) {
-          f["implicit"]++; continue
-        }
         if (l ~ /^@BUILD@\/SharedPrecompiledHeaders\/SharedPrecompiledHeaders\/[0-9]+\/[^\/]+$/) {
           sub(/^@BUILD@\/SharedPrecompiledHeaders\/SharedPrecompiledHeaders\/[0-9]+\//, "@PROJECT@/", l)
           f["pch"]++
@@ -206,7 +197,7 @@ done
 [ "$n" -ge 29 ] && pass "$n targets and languages ($nstd with their standard set): $lines arguments equal the goldens'" \
   || flunk "only $n goldens compared (want 29 or more)"
 # Each list took out what it says, somewhere: none of them is dead but the cache list.
-for k in c perfile hmap implicit pch; do
+for k in c perfile pch; do
   grep -q "^n $k [1-9]" "$T/fired" && pass "the list '$k' took out or rewrote lines" || flunk "the list '$k' fired nowhere"
 done
 grep -q '^n cache ' "$T/fired" && flunk "a golden holds a cache argument: the capture's drop list missed it"
@@ -393,7 +384,7 @@ refused "a setting refused for the target's product type" "$W" com.apple.product
 gen 'OTHER_CFLAGS = "";'
 # shellcheck disable=SC2086
 refused "an arch no golden compiled" "$W" arm64 x86_64 -- $ALL --arch arm64 --language c "$W/project.xcodeproj"
-refused "no --build-dir" "$W" HEADER_SEARCH_PATHS --build-dir -- --sdk-path "$S" --target Lib --language c \
+refused "no --build-dir, which the header maps' directory needs" "$W" TARGET_TEMP_DIR --build-dir -- --sdk-path "$S" --target Lib --language c \
   "$W/project.xcodeproj"
 refused "no --sdk-path" "$W" SDKROOT --sdk-path -- --build-dir "$B" --target Lib --language c "$W/project.xcodeproj"
 

@@ -22,6 +22,12 @@
  *     prints the clang arguments T's settings give a compile in that language, one per line, in the order of Xcode
  *     27.2's compile line (see src/xcode/flags.h); --arch is x86_64 by default.
  *
+ *   drydock-xcode hmap [settings' options] --build-dir D --target T PROJECT.xcodeproj
+ *     writes the header maps Xcode 27.2 writes for T, at its paths under D (see src/xcode/hmap.h); prints nothing.
+ *
+ *   drydock-xcode hmap-dump FILE
+ *     prints the header map FILE as key<TAB>prefix<TAB>suffix lines, sorted bytewise.
+ *
  *   drydock-xcode classify NAME...
  *     for testing: prints NAME<TAB>translated, no-effect or unknown, how flags classifies each setting.
  *
@@ -41,6 +47,7 @@
 
 #include "asciiplist.h"
 #include "flags.h"
+#include "hmap.h"
 #include "pbxproj.h"
 #include "plist_dump.h"
 #include "settings.h"
@@ -56,12 +63,15 @@
     " [--sdk-path P] [--developer-dir D] --target T PROJECT.xcodeproj"
 #define FLAGS_USAGE "drydock-xcode flags [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
     " [--sdk-path P] [--developer-dir D] --target T --language c|objective-c|c++|objective-c++ PROJECT.xcodeproj"
+#define HMAP_USAGE "drydock-xcode hmap [--configuration C] [--sdk S] [--arch A] [--xcode N] --build-dir D" \
+    " [--sdk-path P] [--developer-dir D] --target T PROJECT.xcodeproj"
+#define HMAP_DUMP_USAGE "drydock-xcode hmap-dump FILE"
 #define CLASSIFY_USAGE "drydock-xcode classify NAME..."
 #define XCCONFIG_USAGE "drydock-xcode xcconfig-dump FILE --root DIR"
 
 static int usage(void) {
     fprintf(stderr, "usage: drydock-xcode plist-dump FILE\n       " INPUTS_USAGE "\n       " EXPORT_USAGE "\n       " SETTINGS_USAGE
-            "\n       " FLAGS_USAGE "\n       " CLASSIFY_USAGE "\n       " XCCONFIG_USAGE "\n");
+            "\n       " FLAGS_USAGE "\n       " HMAP_USAGE "\n       " HMAP_DUMP_USAGE "\n       " CLASSIFY_USAGE "\n       " XCCONFIG_USAGE "\n");
     return 2;
 }
 
@@ -303,6 +313,14 @@ static int flags(int argc, char **argv) {
         fprintf(stderr, "drydock-xcode: target %s: %s\n", target, why);
         return 1;
     }
+    /* The arguments pass the header maps; where hmap would not write them, a compile would go on without them. */
+    if (xh_check(p, 0, s, why, sizeof why)) {
+        xs_free(s);
+        xp_close(p);
+        fprintf(stderr, "drydock-xcode: target %s, %s: flags needs the header maps hmap cannot write: %s\n", target,
+                language, why);
+        return 1;
+    }
     rc = xf_flags(s, language, &a, &n, why, sizeof why);
     xs_free(s);
     xp_close(p);
@@ -317,6 +335,42 @@ static int flags(int argc, char **argv) {
     for (i = 0; i < n; i++) printf("%s\n", a[i].arg);
     xf_free(a, n);
     if (fflush(stdout) || ferror(stdout)) { fprintf(stderr, "drydock-xcode: cannot write the arguments\n"); return 1; }
+    return 0;
+}
+
+/* Target T's header maps, written under --build-dir; nothing printed. */
+static int hmap(int argc, char **argv) {
+    XSettingsOpts o;
+    const char *target, *project;
+    XProject *p;
+    XSettings *s;
+    char why[2048];
+    int rc;
+    if (settings_args(argc, argv, &o, &target, &project, NULL) || !o.build_dir) {
+        fprintf(stderr, "usage: " HMAP_USAGE "\n");
+        return 2;
+    }
+    if (xp_open(project, &target, 1, &p, why, sizeof why)) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
+    if (xs_resolve(p, 0, &o, &s, why, sizeof why)) {
+        xp_close(p);
+        fprintf(stderr, "drydock-xcode: target %s: %s\n", target, why);
+        return 1;
+    }
+    rc = xh_write(p, 0, s, why, sizeof why);
+    xs_free(s);
+    xp_close(p);
+    if (rc) { fprintf(stderr, "drydock-xcode: target %s: %s\n", target, why); return 1; }
+    return 0;
+}
+
+static int hmap_dump(int argc, char **argv) {
+    char why[2048];
+    if (argc != 3 || (argv[2][0] == '-' && argv[2][1])) {
+        fprintf(stderr, "usage: " HMAP_DUMP_USAGE "\n");
+        return 2;
+    }
+    if (xh_dump(argv[2], stdout, why, sizeof why)) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
+    if (fflush(stdout) || ferror(stdout)) { fprintf(stderr, "drydock-xcode: cannot write the dump\n"); return 1; }
     return 0;
 }
 
@@ -356,6 +410,8 @@ int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], "export")) return export_(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "settings")) return settings(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "flags")) return flags(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "hmap")) return hmap(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "hmap-dump")) return hmap_dump(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "classify")) return classify(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "xcconfig-dump")) return xcconfig_dump(argc, argv);
     if (argc != 3 || strcmp(argv[1], "plist-dump") || (argv[2][0] == '-' && argv[2][1])) return usage();

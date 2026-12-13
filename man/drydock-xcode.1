@@ -63,6 +63,28 @@ drydock\-xcode \- read Xcode projects without Xcode
 .I L
 .I PROJECT.xcodeproj
 .br
+.B drydock\-xcode hmap
+.RB [ \-\-configuration
+.IR C ]
+.RB [ \-\-sdk
+.IR S ]
+.RB [ \-\-arch
+.IR A ]
+.RB [ \-\-xcode
+.IR N ]
+.B \-\-build\-dir
+.I D
+.RB [ \-\-sdk\-path
+.IR P ]
+.RB [ \-\-developer\-dir
+.IR D ]
+.B \-\-target
+.I T
+.I PROJECT.xcodeproj
+.br
+.B drydock\-xcode hmap\-dump
+.I FILE
+.br
 .B drydock\-xcode classify
 .IR NAME ...
 .br
@@ -245,7 +267,7 @@ The first two arguments are \fB\-x L\fR; there is no compiler and no source.
 Each argument comes from one setting, by a table read off Xcode 27.2's compile lines for the \fBsettings\-*\fR fixtures, static libraries all: \fB\-target x86_64\-apple\-macosV\fR from \fBMACOSX_DEPLOYMENT_TARGET\fR (with \fBLLVM_TARGET_TRIPLE_VENDOR\fR \fBapple\fR and \fBLLVM_TARGET_TRIPLE_OS_VERSION\fR \fBmacosV\fR), \fB\-isysroot\fR from \fBSDKROOT\fR, the warnings Xcode passes for settings left unset (\fB\-Wno\-trigraphs\fR, \fB\-Wshorten\-64\-to\-32\fR and the rest, each in the languages its golden shows it), \fB\-std=\fR from \fBGCC_C_LANGUAGE_STANDARD\fR (\fBgnu99\fR, \fBc11\fR, \fBgnu11\fR) in C and Objective\-C and from \fBCLANG_CXX_LANGUAGE_STANDARD\fR (\fBgnu++11\fR, with \fB\-fno\-cxx\-modules\fR, and \fBc++14\fR) in C++ and Objective\-C++, \fB\-fobjc\-arc\fR and \fB\-fobjc\-weak\fR in Objective\-C and Objective\-C++, \fB\-Os\fR, \fB\-D\fR of each word of \fBGCC_PREPROCESSOR_DEFINITIONS\fR, \fB\-I\fR of each of \fBHEADER_SEARCH_PATHS\fR, \fB\-F\fR of each of \fBFRAMEWORK_SEARCH_PATHS\fR, the words of \fBOTHER_CFLAGS\fR in C and Objective\-C, and \fB\-include\fR of \fBGCC_PREFIX_HEADER\fR, relative to the project's directory, precompiled or not: drydock does not precompile, so the header itself is included where Xcode includes its precompiled copy.
 A list setting splits into words at spaces, a \fB"..."\fR one word without its quotes and \fB\e"\fR a quote, as Xcode splits \fBQUOTED=\e"a b\e"\fR into \fBQUOTED="a\fR and \fBb"\fR, and \fB"$(SRCROOT)/My Dir"\fR into one \fB\-I\fR.
 Where no golden holds two arguments together, their order is drydock's, after Xcode's specification.
-The header maps and Xcode's implicit search paths (\fB\-I\fR of the derived sources) are not given yet, and flags does not read their settings (\fBUSE_HEADERMAP\fR, \fBHEADERMAP_*\fR and the like).
+Before \fBHEADER_SEARCH_PATHS\fR come the header maps \fBhmap\fR writes, each from Xcode, not a setting: \fB\-iquote\fR of the generated\-files map, \fB\-I\fR of the own\-target\-headers and all\-target\-headers maps, and \fB\-iquote\fR of the project\-headers map; after it, Xcode's implicit search paths, \fB\-I\fR of \fB$(DERIVED_FILE_DIR)\-$(CURRENT_VARIANT)/$(CURRENT_ARCH)\fR, \fB$(DERIVED_FILE_DIR)/$(CURRENT_ARCH)\fR and \fB$(DERIVED_FILE_DIR)\fR (the target's \fBDerivedSources\fR); their settings are checked as \fBhmap\fR checks them, and wherever \fBhmap\fR would refuse the target, \fBflags\fR is refused with its reason, as it needs the header maps \fBhmap\fR cannot write (clang would ignore a missing map and compile without it).
 .PP
 A setting the table translates must have a value a golden pins, else the compile is refused.
 The C or C++ standard left unset or \fBcompiler\-default\fR is refused, naming the setting and where it is set: Xcode then passes no \fB\-std=\fR, leaving the standard to Apple clang 27.2's default, which no golden shows.
@@ -253,8 +275,20 @@ Settings that bear on a compile but that no golden shows an argument for (\fBCLA
 A setting the resolver refuses for the target's product type (an application's \fBGCC_SYMBOLS_PRIVATE_EXTERN\fR, which Xcode gives a value drydock does not model) is refused for the target, naming the setting, the product type and why, and so is one needing \fB\-\-build\-dir\fR or \fB\-\-sdk\-path\fR when it is not given; \fB\-\-developer\-dir\fR is not needed.
 Refused also: a recursive search path (\fB**\fR); a value split into words holding a single quote, a backslash before other than a double quote, a double quote opening or closing within a word (\fBNAME="Foo"\fR), an unterminated quote or an empty quoted word; a value split into words with a space a reference put in it (a project under a directory with a space, referred to as \fB$(SRCROOT)\fR, or a \fB\-\-build\-dir\fR with a space, which Xcode's default search paths refer to), as no golden pins splitting after expanding, while spaces written in the value split as above; an argument with a line break; an arch \fBARCHS\fR does not name (the goldens' compiles are x86_64 ones only because they were built with \fBARCHS=x86_64\fR); and a name a level sets that Xcode 27.2 does not know but whose name says it bears on a compile (\fBCLANG_*\fR, \fBGCC_*\fR, \fBPER_ARCH_*\fR, \fB*CFLAGS*\fR, \fB*_SEARCH_PATHS\fR, as \fBGCC_ENABLE_OBJC_GC\fR), which Xcode may still read; another unknown name is ignored.
 Each refusal names the setting, its value and where it is set, and nothing is printed.
+.SS hmap
+\fBdrydock\-xcode hmap \-\-build\-dir D \-\-target T PROJECT.xcodeproj\fR writes the six header maps Xcode 27.2 writes for target \fBT\fR, in clang's header\-map format, at Xcode's paths: \fB$(TARGET_TEMP_DIR)/P\-ROLE.hmap\fR, \fBP\fR being \fBPRODUCT_NAME\fR, for the roles \fBgenerated\-files\fR, \fBown\-target\-headers\fR, \fBall\-target\-headers\fR, \fBall\-non\-framework\-target\-headers\fR and \fBproject\-headers\fR, and \fBP.hmap\fR, the traditional map.
+It takes \fBsettings\fR' options; \fB\-\-build\-dir\fR, an existing directory, is required, and every map is written under it, each file whole or as it was, and nothing is printed.
+.PP
+The entries, read off the \fBsettings\-*\fR fixtures' maps (static libraries all): \fBproject\-headers\fR maps every header in the project's groups (a \fBsourcecode.c.h\fR file reference, in a target or not) by its file name, a public or private one to \fBTARGET/NAME\fR and any other to its path; \fBown\-target\-headers\fR maps the target's own Headers phase, a public or private header's name to \fBP/NAME\fR, a project header's name and \fBP/NAME\fR to its path; \fBall\-target\-headers\fR and \fBall\-non\-framework\-target\-headers\fR map \fBTARGET/NAME\fR of every target's public and private headers to their paths; the generated\-files and traditional maps are empty.
+.PP
+Refused, naming the setting, its value and where it is set, and writing nothing: a header\-map setting at a value no golden pins (\fBUSE_HEADERMAP\fR and \fBHEADERMAP_INCLUDES_*\fR not \fBYES\fR, \fBALWAYS_SEARCH_USER_PATHS\fR not \fBYES\fR, \fBALWAYS_USE_SEPARATE_HEADERMAPS\fR, \fBUSE_HEADER_SYMLINKS\fR or \fBHEADERMAP_USES_VFS\fR not \fBNO\fR, any \fBCPP_HEADERMAP_FILE*\fR, \fBCPP_HEADER_SYMLINKS_DIR\fR or \fBHEADERMAP_FILE_FORMAT\fR set, \fBTARGET_TEMP_DIR\fR or \fBDERIVED_FILE_DIR\fR not Xcode's own); a \fBPRODUCT_NAME\fR empty or with a slash, or, where a target's headers are mapped as \fBTARGET/NAME\fR, not the target's name; and \fBflags\fR refuses the same settings.
+Refused also, naming the headers: a Headers phase's \fBATTRIBUTES\fR other than \fBPublic\fR, \fBPrivate\fR or none (\fB(Public, Private)\fR, an unknown value); a header some build file names that no group under the project's \fBmainGroup\fR holds; two keys of one map that clang, which looks keys up case\-insensitively, reads as one (\fBb.h\fR and \fBB.h\fR); a header in two Headers phases; a header type other than \fBsourcecode.c.h\fR, or a header's extension without a type; a localized header; a non\-ASCII key; a target with public or private headers that is not a static library; a script phase with outputs, a data model compiled, or a header copied as a resource (what Xcode may put in the generated\-files map); a project referring to other projects; and a \fBTARGET_TEMP_DIR\fR with an empty, \fB.\fR or \fB..\fR component, or that resolves outside \fB\-\-build\-dir\fR; and a symbolic link, or a file, where a directory under \fB\-\-build\-dir\fR is to be, checked before any directory is made.
+.SS hmap\-dump
+\fBdrydock\-xcode hmap\-dump FILE\fR prints the header map \fBFILE\fR as \fBkey<TAB>prefix<TAB>suffix\fR lines, sorted bytewise, as \fBscripts/xcode\-goldens.sh \-\-hmap\-dump\fR prints Xcode's.
+It reads clang's layout in either byte order: a 24\-byte header (magic, version 1, reserved 0, string\-table offset, entry count, bucket count, longest value) and 12\-byte buckets of string offsets.
+Refused, naming what, with nothing printed: a file shorter than its header or its buckets, a bad magic, version or reserved field, a bucket count not a power of two, a string offset past the file or a string not NUL\-terminated, a string not UTF\-8 or holding a tab or newline, and a key that clang's lookup (its hash, each byte lower\-cased times 13, summed, then the next bucket until an empty one) does not reach.
 .SS classify
-\fBdrydock\-xcode classify NAME...\fR is for testing: it prints \fBNAME<TAB>translated\fR, \fBno\-effect\fR or \fBunknown\fR for each name, as \fBflags\fR classifies the settings Xcode 27.2 knows: translated when it bears on a compile (\fBflags\fR translates it, refuses a value no golden pins, or, for the header maps, will), no\-effect when it bears on none (signing, linking, Info.plist, the analyzer, paths that matter only through settings referring to them).
+\fBdrydock\-xcode classify NAME...\fR is for testing: it prints \fBNAME<TAB>translated\fR, \fBno\-effect\fR or \fBunknown\fR for each name, as \fBflags\fR classifies the settings Xcode 27.2 knows: translated when it bears on a compile (\fBflags\fR translates it, refuses a value no golden pins, or checks for the header maps), no\-effect when it bears on none (signing, linking, Info.plist, the analyzer, paths that matter only through settings referring to them).
 .SS xcconfig\-dump
 \fBdrydock\-xcode xcconfig\-dump FILE \-\-root DIR\fR is for testing the \fB.xcconfig\fR reader that resolves build settings; it is not for use in builds.
 It prints each assignment of the \fB.xcconfig\fR file \fBFILE\fR, in file order and each include spliced in where it stands:
@@ -273,9 +307,9 @@ Refused, naming \fBFILE:LINE\fR: a file, including \fBFILE\fR, whose real path (
 A \fB..\fR in an include that stays under \fBDIR\fR is read.
 .SH EXIT STATUS
 .IP \[bu] 2
-0: the plist, export, settings, arguments or classes were printed, or the file written.
+0: the plist, export, settings, arguments, header map or classes were printed, or the files written.
 .IP \[bu] 2
-1: a file that cannot be read or is refused, or output that cannot be written; the reason is on stderr, \fBinputs\fR writes no file, and \fBexport\fR prints nothing.
+1: a file that cannot be read or is refused, or output that cannot be written; the reason is on stderr, \fBinputs\fR and \fBhmap\fR write no file, and \fBexport\fR prints nothing.
 .IP \[bu] 2
 2: a usage error.
 .SH SEE ALSO

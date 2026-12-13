@@ -45,6 +45,10 @@ void xp_close(XProject *);
  * id of the target xp_target(i) is; the project's directory, a real path. */
 const BpNode *xp_object(const XProject *, const char *id);
 const char *xp_root_id(const XProject *);
+/* Every object, for a caller that must see them all: the id at slot i, for i below xp_nslots, NULL at an empty slot;
+ * in no particular order. */
+size_t xp_nslots(const XProject *);
+const char *xp_slot_id(const XProject *, size_t i);
 const char *xp_target_id(const XProject *, size_t i);
 const char *xp_dir(const XProject *);
 const char *xp_path(const XProject *);   /* the .xcodeproj, as xp_open was given it */
