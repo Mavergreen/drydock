@@ -6,7 +6,7 @@
 # I mod its length of, a word empty for no path; FIRST, when given and not empty, is group 0's path instead. FILES
 # (1 when not given) files are in the last group and the target's Sources phase: a.c, then F1F1F1F1 and J in 16 hex
 # digits, fJ.c, for J from 1. Generated at test time, as a deep chain is megabytes.
-# limit SECONDS CMD...: CMD, killed by SIGALRM (status 142) past SECONDS, so a hang fails rather than stalls.
+# limit SECONDS CMD...: CMD, killed by SIGALRM (status 142) past SECONDS times DRYDOCK_XCODE_LIMIT_SCALE (default 1), so a hang fails rather than stalls.
 chain_project() {
   mkdir -p "$4/project.xcodeproj" || return 1
   awk -v n="$2" -v paths="$3" -v first="${5:-}" -v files="${6:-1}" '
@@ -40,7 +40,7 @@ chain_project() {
     /a\.c in Sources \*\/,$/ { for (j = 1; j < files; j++) printf "\t\t\t\t%s,\n", bid(j) }' "$1" \
     >"$4/project.xcodeproj/project.pbxproj"
 }
-limit() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }
+limit() { limit_s=$(($1 * ${DRYDOCK_XCODE_LIMIT_SCALE:-1})); shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$limit_s" "$@"; }
 # comb_project TEMPLATE SPINE BRANCHES DEPTH DEST: as chain_project, but the chain is SPINE groups each with path x
 # and sourceTree SOURCE_ROOT, the last holding a.c and BRANCHES branches, branch B a chain of DEPTH <group> groups
 # C1C1C1C1, B and K in 8 hex digits each, path y, the last holding fB.c (F1F1F1F1, B in 16 hex digits, B from 1),
