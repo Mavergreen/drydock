@@ -13,6 +13,7 @@
  *   objc-compat emit-build-evidence --artifact FILE --prestrip FILE --source-root DIR [--link-map FILE
  *               [--provider-prefix DIR]] --references REF_DIR --output NEW_FILE  (scripts/objc-build-evidence.sh)
  *   objc-compat resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]   (resolve_main)
+ *   objc-compat refresh --reviewed OLD --lock Cargo.lock --crate-sources DIR ... --output NEW   (refresh_main)
  *
  * --source-root, --crate-sources and --sdk-root are where schema-2 build evidence's cites resolve;
  * the analyzer hashes every cited file itself (source-hash.c). --dsym names the link-time .dSYM (bundle or its DWARF
@@ -69,6 +70,7 @@
 #include "linkmap.h"
 #include "attest.h"
 #include "json.h"
+#include "refresh.h"
 
 #define JSON_MAX (16u << 20)
 #define MANIFEST_MAX (1u << 20)
@@ -2193,15 +2195,42 @@ static int rv_inline_roots(ObjcAnalysis *a, Strv *roots, const ObjcDsymSlice *sl
     return OBJC_OK;
 }
 
-static int resolve_main(int argc, char **argv) {
-    static const char *NAMES[] = { "--artifact", "--reviewed", "--output", "--dsym" };
-    static const char *const LISTS[] = { "guards", "position_evidence", "type_evidence" };
-    const char *v[4], *slash, *nm;
-    char dir[PATH_MAX], why[200], where[300];
+static int fresh_output(const char *verb, const char *out) {
+    char dir[PATH_MAX];
+    const char *slash = strrchr(out, '/');
     struct stat st;
-    ObjcAnalysis *a;
+    if (lstat(out, &st) == 0 || errno != ENOENT) { fprintf(stderr, "drydock-objc %s: %s exists; it is never replaced\n", verb, out); return 2; }
+    if (slash) snprintf(dir, sizeof dir, "%.*s", (int)(slash - out), out); else snprintf(dir, sizeof dir, ".");
+    if (!*dir) snprintf(dir, sizeof dir, "/");
+    if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) { fprintf(stderr, "drydock-objc %s: %s is not a directory\n", verb, dir); return 2; }
+    return 0;
+}
+
+static int schema2(ObjcAnalysis *a, const json_t *b, const char *path) {
+    uint64_t schema = 0;
+    if (!json_count(member(b, "schema"), &schema) || schema != 2 || !is(b, "kind", "objc-build-evidence"))
+        return objc_fail(a, MBE, NULL, 0, "%s: not schema-2 objc build evidence", path);
+    return OBJC_OK;
+}
+
+static int write_document(const char *verb, const json_t *b, const char *out) {
+    Out o;
+    int rc;
+    memset(&o, 0, sizeof o);
+    jvalue(&o, b, 0);
+    raw(&o, "\n");
+    if (o.bad) { fprintf(stderr, "drydock-objc %s: %s\n", verb, o.why); free(o.b); return 4; }
+    rc = publish(out, &o) ? 4 : 0;
+    free(o.b);
+    return rc;
+}
+
+/* B's rows bound to ARTIFACT's functions and its crates to their disambiguators, in place; nonzero after objc_fail. */
+static int resolve_document(ObjcAnalysis *a, json_t *b, const char *artifact, const char *dsym) {
+    static const char *const LISTS[] = { "guards", "position_evidence", "type_evidence" };
+    const char *nm;
+    char why[200], where[300];
     ObjcImage *im = NULL;
-    json_t *b = NULL;
     RvPins pins = { { NULL, 0 }, { NULL, 0 } };    /* crate name -> its pinned disambiguators */
     Strv chosen = { NULL, 0 }, chosen_version = { NULL, 0 };   /* "name=dis" -> the version that chose it */
     Strv absent = { NULL, 0 };                       /* crate pins with neither symbol nor debug linkage */
@@ -2209,29 +2238,13 @@ static int resolve_main(int argc, char **argv) {
     RvPlace *places = NULL;
     Strv roots = { NULL, 0 };                        /* "name=dis" of every v0 symbol's own path */
     size_t nfns = 0, nplaces = 0, i, j, li, ci;
-    uint64_t schema = 0, value;
+    uint64_t value;
     uint8_t type;
     char group[4 * PATH_MAX] = "";
     int last_so = 0, rc = 0, measured = 0;
-    Out o;
-    if (pairs(argc, argv, NAMES, 4, v, "resolve") || !v[0] || !v[1] || !v[2]) {
-        fprintf(stderr, "usage: drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]\n");
-        return 2;
-    }
-    if (lstat(v[2], &st) == 0 || errno != ENOENT) { fprintf(stderr, "drydock-objc resolve: %s exists; it is never replaced\n", v[2]); return 2; }
-    slash = strrchr(v[2], '/');
-    if (slash) snprintf(dir, sizeof dir, "%.*s", (int)(slash - v[2]), v[2]); else snprintf(dir, sizeof dir, ".");
-    if (!*dir) snprintf(dir, sizeof dir, "/");
-    if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) { fprintf(stderr, "drydock-objc resolve: %s is not a directory\n", dir); return 2; }
-    if (!(a = objc_analysis_create())) return 4;
-    if (!(b = read_json(a, v[1], JSON_MAX, "reviewed evidence"))) goto done;
-    if (!json_count(member(b, "schema"), &schema) || schema != 2 || !is(b, "kind", "objc-build-evidence")) {
-        objc_fail(a, MBE, NULL, 0, "%s: not schema-2 objc build evidence", v[1]);
-        goto done;
-    }
-    if (objc_image_open(a, v[0], &im)) goto done;
-    if (v[3]) {
-        if (load_dsym(a, v[3]) || (rc = rv_measure(a, im, v[0]))) goto done;
+    if (objc_image_open(a, artifact, &im)) goto done;
+    if (dsym) {
+        if (load_dsym(a, dsym) || (rc = rv_measure(a, im, artifact))) goto done;
         measured = 1;
     }
     if (a->dsym && !(a->dsym_paths = calloc(a->dsym->nslices + 1, sizeof *a->dsym_paths))) { objc_fail(a, "out-of-memory", NULL, 0, "resolve"); goto done; }
@@ -2306,7 +2319,7 @@ static int resolve_main(int argc, char **argv) {
                 if (mine && !other && strv_add(&ties, d)) { objc_fail(a, "out-of-memory", NULL, 0, "resolve"); goto done; }
             }
             if (!dis.n) {
-                if (!measured && (rc = rv_measure(a, im, v[0]))) goto done;
+                if (!measured && (rc = rv_measure(a, im, artifact))) goto done;
                 measured = 1;
                 if ((rc = objc_check_retired_crate(a, name, version))) goto done;
                 if (!strv_has(&absent, name) && strv_add(&absent, name)) {
@@ -2316,7 +2329,7 @@ static int resolve_main(int argc, char **argv) {
             } else if (dis.n > 1 && ties.n != 1) {
                 char *dl = strv_join(&dis, ", "), *tl = strv_join(&ties, " and ");
                 objc_fail(a, "resolve-ambiguous", NULL, 0, "crate %s %s: %s names it with disambiguators %s, and its debug map ties %s to version %s",
-                          name, version, v[0], dl ? dl : "", ties.n ? (tl ? tl : "") : "none of them", version);
+                          name, version, artifact, dl ? dl : "", ties.n ? (tl ? tl : "") : "none of them", version);
                 free(dl); free(tl);
             } else {
                 const char *d = dis.n == 1 ? dis.v[0] : ties.v[0];
@@ -2370,23 +2383,23 @@ static int resolve_main(int argc, char **argv) {
             qsort(hit, nhit, sizeof *hit, rv_sort);
             if (a->dsym && rv_inlined(a, fns, nfns, &pins, path, own, own_ok, &inl_copies, &leaves, &ent, &nent)) goto row_done;
             if (!nhit && !nent) {
-                if (!measured && (rc = rv_measure(a, im, v[0]))) goto row_done;
+                if (!measured && (rc = rv_measure(a, im, artifact))) goto row_done;
                 measured = 1;
                 if (rv_selector_possible(a, r0, !strcmp(list, "guards")))
                     objc_fail(a, "stale-build-evidence", NULL, 0, "%s: no function of %s has path %s, and a measured send could match; "
-                              "supply matching --dsym for inlined code", where, v[0], path);
+                              "supply matching --dsym for inlined code", where, artifact, path);
                 else rv_clear_binding(r0);
             } else if (nhit > 1 && !copies) {
                 Strv names = { hit, nhit };
                 char *nl = strv_join(&names, ", ");
                 objc_fail(a, "resolve-ambiguous", NULL, 0, "%s: path %s names %zu functions of %s that are not copies of one instance: %s",
-                          where, path, nhit, v[0], nl ? nl : "");
+                          where, path, nhit, artifact, nl ? nl : "");
                 free(nl);
             } else if (!inl_copies) {
                 Strv names = { hit, nhit };
                 char *nl = strv_join(&names, ", "), *ll = strv_join(&leaves, ", ");
                 objc_fail(a, "resolve-ambiguous", NULL, 0, "%s: path %s names functions of %s, out of line (%s) and inlined (%s), that are "
-                          "not copies of one instance", where, path, v[0], nl && *nl ? nl : "none", ll ? ll : "");
+                          "not copies of one instance", where, path, artifact, nl && *nl ? nl : "none", ll ? ll : "");
                 free(nl); free(ll);
             } else {
                 json_t *names, *ip = nent ? json_array() : NULL;
@@ -2428,21 +2441,93 @@ done:
     for (i = 0; i < nplaces; i++) { free(places[i].crate); free(places[i].dis); free(places[i].where); }
     free(fns); free(places);
     strv_free(&roots); strv_free(&chosen); strv_free(&chosen_version); strv_free(&pins.name); strv_free(&pins.dis); strv_free(&absent);
+    return rc ? rc : a->n_errors ? OBJC_CANNOT_MEASURE : OBJC_OK;
+}
+
+static void print_verb_errors(const char *verb, const ObjcAnalysis *a) {
+    size_t i;
+    for (i = 0; i < a->n_errors; i++)
+        fprintf(stderr, "drydock-objc %s: %s: %s\n", verb, a->errors[i].code, a->errors[i].detail ? a->errors[i].detail : "");
+}
+
+static int resolve_main(int argc, char **argv) {
+    static const char *NAMES[] = { "--artifact", "--reviewed", "--output", "--dsym" };
+    const char *v[4];
+    ObjcAnalysis *a;
+    json_t *b;
+    int rc;
+    if (pairs(argc, argv, NAMES, 4, v, "resolve") || !v[0] || !v[1] || !v[2]) {
+        fprintf(stderr, "usage: drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]\n");
+        return 2;
+    }
+    if ((rc = fresh_output("resolve", v[2]))) return rc;
+    if (!(a = objc_analysis_create())) return 4;
+    b = read_json(a, v[1], JSON_MAX, "reviewed evidence");
+    rc = b && !schema2(a, b, v[1]) ? resolve_document(a, b, v[0], v[3]) : OBJC_CANNOT_MEASURE;
     if (rc || a->n_errors) {
-        for (i = 0; i < a->n_errors; i++)
-            fprintf(stderr, "drydock-objc resolve: %s: %s\n", a->errors[i].code, a->errors[i].detail ? a->errors[i].detail : "");
+        print_verb_errors("resolve", a);
         objc_analysis_destroy(a);
         json_decref(b);
         return 4;
     }
     objc_analysis_destroy(a);
-    memset(&o, 0, sizeof o);
-    jvalue(&o, b, 0);
+    rc = write_document("resolve", b, v[2]);
     json_decref(b);
-    raw(&o, "\n");
-    if (o.bad) { fprintf(stderr, "drydock-objc resolve: %s\n", o.why); free(o.b); return 4; }
-    rc = publish(v[2], &o) ? 4 : 0;
-    free(o.b);
+    return rc;
+}
+
+static int rv_bound(const json_t *row) { return member(row, "symbol") || member(row, "symbols") || member(row, "inlined_path"); }
+
+static void print_finding(const ObjcRefreshFinding *x) {
+    if (!strcmp(x->kind, "lock") || !strcmp(x->kind, "unbound"))
+        fprintf(stderr, "drydock-objc refresh: %s: %s%s%s\n", x->kind, x->row, strcmp(x->kind, "lock") ? " " : ": ", x->why ? x->why : "");
+    else
+        fprintf(stderr, "drydock-objc refresh: %s: %s %s -> %s (%s -> %s)\n", x->kind, x->row, x->cite_old, x->cite_new, x->sha_old,
+                x->sha_new ? x->sha_new : "missing");
+}
+
+/* refresh: reviewed evidence re-pinned from a Cargo.lock (refresh.c), then bound as resolve binds it. NEW is written
+ * only when every cited file is byte-identical and every bound row stays bound; otherwise each change is named. */
+static int refresh_main(int argc, char **argv) {
+    static const char *NAMES[] = { "--reviewed", "--lock", "--crate-sources", "--source-root", "--sdk-root", "--artifact", "--dsym", "--output" };
+    static const char *const LISTS[] = { "guards", "position_evidence", "type_evidence" };
+    const char *v[8];
+    ObjcAnalysis *a;
+    ObjcLock lock = { NULL, 0 };
+    ObjcRefreshFindings f = { NULL, 0 };
+    json_t *b, *r;
+    unsigned char *bound = NULL;
+    size_t li, ri, k, nrows = 0;
+    int rc;
+    if (pairs(argc, argv, NAMES, 8, v, "refresh") || !v[0] || !v[1] || !v[2] || !v[5] || !v[7]) {
+        fprintf(stderr, "usage: drydock-objc refresh --reviewed OLD --lock Cargo.lock --crate-sources DIR [--source-root DIR] [--sdk-root DIR] "
+                        "--artifact FILE [--dsym DSYM] --output NEW [--report FILE]\n");
+        return 2;
+    }
+    if ((rc = fresh_output("refresh", v[7]))) return rc;
+    if (!(a = objc_analysis_create())) return 4;
+    if (objc_set_string(&a->crate_sources, v[2]) || objc_set_string(&a->source_root, v[3]) || objc_set_string(&a->sdk_root, v[4])) {
+        objc_analysis_destroy(a);
+        return 4;
+    }
+    b = read_json(a, v[0], JSON_MAX, "reviewed evidence");
+    rc = b && !schema2(a, b, v[0]) && !objc_lock_read(a, v[1], &lock) ? objc_refresh_repin(a, b, &lock, &f) : OBJC_CANNOT_MEASURE;
+    for (li = 0; !rc && li < sizeof LISTS / sizeof *LISTS; li++) nrows += json_array_size(arr(b, LISTS[li]));
+    if (!rc && !(bound = calloc(nrows + 1, 1))) rc = objc_fail(a, "out-of-memory", NULL, 0, "refresh");
+    for (li = k = 0; !rc && li < sizeof LISTS / sizeof *LISTS; li++) json_array_foreach(arr(b, LISTS[li]), ri, r) bound[k++] = (unsigned char)rv_bound(r);
+    if (!rc) rc = resolve_document(a, b, v[5], v[6]);
+    for (li = k = 0; !rc && li < sizeof LISTS / sizeof *LISTS; li++)
+        json_array_foreach(arr(b, LISTS[li]), ri, r)
+            if (bound[k++] && !rv_bound(r) && objc_refresh_add(&f, "unbound", S(r, "id") ? S(r, "id") : LISTS[li], NULL, NULL, NULL, NULL, S(r, "path")))
+                rc = objc_fail(a, "out-of-memory", NULL, 0, "refresh");
+    for (k = 0; k < f.n; k++) print_finding(&f.v[k]);
+    if (rc || a->n_errors) print_verb_errors("refresh", a);
+    rc = rc || a->n_errors ? 4 : f.n ? 1 : write_document("refresh", b, v[7]);
+    free(bound);
+    objc_refresh_findings_free(&f);
+    objc_lock_free(&lock);
+    objc_analysis_destroy(a);
+    json_decref(b);
     return rc;
 }
 
@@ -2479,6 +2564,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "provider-link-args")) return link_args_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "emit-build-evidence")) return build_evidence_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "resolve")) return resolve_main(argc - 1, argv + 1);
+    if (argc > 1 && !strcmp(argv[1], "refresh")) return refresh_main(argc - 1, argv + 1);
     for (i = 1; i < argc; i++) {
         int n;
         for (n = 0; n < 17 && strcmp(argv[i], OPT[n]); n++) ;

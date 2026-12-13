@@ -37,17 +37,24 @@
  *                                    each crate's disambiguator filled in
  *                                    (src/objc/main.c resolve_main); 0, 2 usage, 4
  *                                    unresolvable (resolve-ambiguous, a missing path)
+ *   drydock-objc refresh --reviewed OLD --lock Cargo.lock --crate-sources DIR [--source-root DIR]
+ *                        [--sdk-root DIR] --artifact FILE [--dsym DSYM] --output NEW [--report FILE]
+ *                                    OLD re-pinned from Cargo.lock's crates.io packages, its
+ *                                    cited files re-hashed, then resolved against FILE
+ *                                    (src/objc/main.c refresh_main); 0, 1 a change
+ *                                    for review (nothing written), 2 usage, 4
+ *                                    unreadable or unresolvable, as resolve
  *   drydock-objc receipt ARGS...     shipyard's scripts/objc-source-inventory.sh, with the
  *                                    clang and the floor SDK named: --clang-prefix PREFIX
  *                                    --sdk FLOOR_SDK --inputs FILE --root DIR [--root DIR...]
  *                                    --unit LABEL [--unit LABEL...] [--include LABELDIR...]
  *                                    [--unit-flags LABEL] --output NEW_FILE
  *
- * DELEGATION: analyze, evidence, link-args and resolve call objc_compat_main -- src/objc/main.c, the
+ * DELEGATION: analyze, evidence, link-args, resolve and refresh call objc_compat_main -- src/objc/main.c, the
  * C front end on every host, compiled with -Dmain=objc_compat_main -- with the arguments the shell
  * wrapper passed it. main.c validates every option, value, repeat and destination itself, as
  * it did behind the wrappers, so exits are unchanged: analyze 0/1/2/4,
- * evidence 0/2/4, link-args 0/2/4, resolve 0/2/4.
+ * evidence 0/2/4, link-args 0/2/4, resolve 0/2/4, refresh 0/1/2/4.
  *
  * TWO DEFAULTS are added, and only when the caller did not give the option:
  *   --analyzer-id (analyze only): DRYDOCK_OBJC_ANALYZER_ID, the release version
@@ -126,6 +133,8 @@ static void usage(void) {
             "       drydock-objc evidence --sdk-digest-only --sdk-root DIR\n"
             "       drydock-objc link-args --prefix PREFIX --link-map FILE [--provider ID]...\n"
             "       drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]\n"
+            "       drydock-objc refresh --reviewed OLD --lock Cargo.lock --crate-sources DIR [--source-root DIR] [--sdk-root DIR]"
+            " --artifact FILE [--dsym DSYM] --output NEW [--report FILE]\n"
             "       drydock-objc receipt --clang-prefix PREFIX --sdk FLOOR_SDK --inputs FILE --root DIR [--root DIR]..."
             " --unit LABEL [--unit LABEL]... [--include LABELDIR]... [--unit-flags LABEL] --output NEW_FILE\n");
 }
@@ -337,7 +346,8 @@ int main(int argc, char **argv) {
     /* objc-compat.sh accepted only option names in option positions, so main.c's
      * mode words never reached it there; they do not reach it through analyze. */
     if (!strcmp(argv[1], "analyze")) {
-        if (argc > 2 && (!strcmp(argv[2], "emit-build-evidence") || !strcmp(argv[2], "provider-link-args") || !strcmp(argv[2], "resolve"))) {
+        if (argc > 2 && (!strcmp(argv[2], "emit-build-evidence") || !strcmp(argv[2], "provider-link-args") || !strcmp(argv[2], "resolve") ||
+                         !strcmp(argv[2], "refresh"))) {
             usage();
             return 2;
         }
@@ -352,6 +362,7 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(argv[1], "link-args")) return run("provider-link-args", argc - 2, argv + 2, 0, 0);
     if (!strcmp(argv[1], "resolve")) return run("resolve", argc - 2, argv + 2, 0, 0);
+    if (!strcmp(argv[1], "refresh")) return run("refresh", argc - 2, argv + 2, 0, 0);
     usage();
     return 2;
 }
