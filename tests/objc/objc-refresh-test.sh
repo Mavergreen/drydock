@@ -252,16 +252,16 @@ ev "$T/ev-sent" "$APP, $DEMO" "$(row t-demo demo::helper crate:demo-1.0.0/src/li
   $(row t-sent demo::renamed crate:demo-1.0.0/src/lib.c "$S100" n '"symbol": "__RNvCs1V1_4demo7renamed", ' | sed 's/\["UTF8String"\]/[]/')"
 refresh unbound_sent "$T/ev-sent" "$T/lock-101" --report "$T/rep.sent"
 [ "$rc" = 1 ] && [ ! -e "$T/out.unbound_sent" ] || fail "unbound-sent: exit $rc, want 1"
-grep -F 'drydock-objc refresh: unbound: t-sent t-sent: no function of ' "$T/err" | grep -F 'has path demo::renamed, and a measured send could match' >/dev/null ||
+grep -F 'drydock-objc refresh: unbound: t-sent no function of ' "$T/err" | grep -F 'has path demo::renamed, and a measured send could match' >/dev/null ||
   fail 'unbound-sent: no finding'
 grep -F 'stale-build-evidence' "$T/err" >/dev/null && fail 'unbound-sent: reported as an error'
 grep -F '"kind": "unbound"' "$T/rep.sent" >/dev/null && grep -F '"row": "t-sent"' "$T/rep.sent" >/dev/null &&
-  grep -F '"why": "t-sent: no function of ' "$T/rep.sent" >/dev/null || fail 'unbound-sent: report'
+  grep -F '"why": "no function of ' "$T/rep.sent" >/dev/null || fail 'unbound-sent: report'
 # A second pin of demo, unchecksummed so never moved, binds to the same disambiguator: a crate's ambiguity is a lock finding.
 ev "$T/ev-twice" "$APP, $DEMO, {\"name\": \"demo\", \"version\": \"2.0.0\", \"disambiguator\": \"other\"}" \
   "$(row t-demo demo::helper crate:demo-1.0.0/src/lib.c "$S100" "$NOTE")"
 refresh crate_ambiguous "$T/ev-twice" "$T/lock-101" --report "$T/rep.twice"
-needs_review crate_ambiguous 'lock: crate demo: crate demo: versions 1.0.1 and 2.0.0 both resolve to disambiguator 1V1'
+needs_review crate_ambiguous 'lock: crate demo: versions 1.0.1 and 2.0.0 both resolve to disambiguator 1V1'
 grep -F '"row": "crate demo"' "$T/rep.twice" >/dev/null && grep -F '"kind": "lock"' "$T/rep.twice" >/dev/null || fail 'crate-ambiguous: report'
 
 # escape by ..: the re-cited path climbs out of the crate directory to a byte-identical file: never read, so missing.
@@ -351,6 +351,19 @@ refresh report_exists "$T/ev" "$T/lock-101" --report "$T/rep.carried"
 [ "$rc" = 2 ] && [ ! -e "$T/out.report_exists" ] && grep -F 'exists; it is never replaced' "$T/err" >/dev/null || fail "report-exists: exit $rc"
 refresh report_same "$T/ev" "$T/lock-101" --report "$T/out.report_same"
 [ "$rc" = 2 ] && [ ! -e "$T/out.report_same" ] || fail "report-same: exit $rc"
+# report-same-dot: ./ spells the same file, as a symlinked directory does.
+(cd "$T" && rc=0 && "$DRYDOCK_OBJC" refresh --reviewed ev --lock lock-101 --crate-sources reg --artifact "$A" --output out.dot \
+  --report ./out.dot 2>err || rc=$?; [ "$rc" = 2 ] && [ ! -e out.dot ]) || fail 'report-same-dot: not refused'
+ln -s . "$T/here"
+refresh report_same_link "$T/ev" "$T/lock-101" --report "$T/here/out.report_same_link"
+[ "$rc" = 2 ] && [ ! -e "$T/out.report_same_link" ] || fail "report-same-link: exit $rc"
+# report-unwritable: exit 4 when the report cannot be written leaves no output behind, so a rerun is not refused.
+if [ "$(id -u)" != 0 ]; then
+  mkdir "$T/ro" && chmod 555 "$T/ro"
+  refresh report_unwritable "$T/ev" "$T/lock-101" --report "$T/ro/rep"
+  chmod 755 "$T/ro"
+  [ "$rc" = 4 ] && [ ! -e "$T/out.report_unwritable" ] && [ ! -e "$T/ro/rep" ] || fail "report-unwritable: exit $rc, or left a file"
+fi
 
 # man: drydock-objc(1) lists refresh in its synopsis and gives every exit status in its section.
 sed 's/\\-/-/g' "$ROOT/man/drydock-objc.1" >"$T/manpage"

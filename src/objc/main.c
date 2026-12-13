@@ -2195,15 +2195,28 @@ static int rv_inline_roots(ObjcAnalysis *a, Strv *roots, const ObjcDsymSlice *sl
     return OBJC_OK;
 }
 
+/* PATH's directory into DIR, "." for none; returns its last component. */
+static const char *path_dir(const char *path, char dir[PATH_MAX]) {
+    const char *slash = strrchr(path, '/');
+    if (slash) snprintf(dir, PATH_MAX, "%.*s", (int)(slash - path), path); else snprintf(dir, PATH_MAX, ".");
+    if (!*dir) snprintf(dir, PATH_MAX, "/");
+    return slash ? slash + 1 : path;
+}
+
 static int fresh_output(const char *verb, const char *out) {
     char dir[PATH_MAX];
-    const char *slash = strrchr(out, '/');
     struct stat st;
     if (lstat(out, &st) == 0 || errno != ENOENT) { fprintf(stderr, "drydock-objc %s: %s exists; it is never replaced\n", verb, out); return 2; }
-    if (slash) snprintf(dir, sizeof dir, "%.*s", (int)(slash - out), out); else snprintf(dir, sizeof dir, ".");
-    if (!*dir) snprintf(dir, sizeof dir, "/");
+    path_dir(out, dir);
     if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) { fprintf(stderr, "drydock-objc %s: %s is not a directory\n", verb, dir); return 2; }
     return 0;
+}
+
+/* X and Y, neither yet existing, name one file: the same resolved directory and last component. */
+static int same_new_file(const char *x, const char *y) {
+    char dx[PATH_MAX], dy[PATH_MAX], rx[PATH_MAX], ry[PATH_MAX];
+    const char *bx = path_dir(x, dx), *by = path_dir(y, dy);
+    return !strcmp(x, y) || (!strcmp(bx, by) && realpath(dx, rx) && realpath(dy, ry) && !strcmp(rx, ry));
 }
 
 static int schema2(ObjcAnalysis *a, const json_t *b, const char *path) {
@@ -2509,6 +2522,8 @@ static void refresh_refusals(ObjcAnalysis *a, json_t *b, size_t from, ObjcRefres
                     kind = "unbound";
                 }
         }
+        if (kind && e->detail && !strncmp(e->detail, where, strlen(where)) && !strncmp(e->detail + strlen(where), ": ", 2))
+            memmove(e->detail, e->detail + strlen(where) + 2, strlen(e->detail + strlen(where) + 2) + 1);
         if (!kind || objc_refresh_add(f, kind, where, NULL, NULL, NULL, NULL, e->detail)) { a->errors[k++] = *e; continue; }
         free(e->code); free(e->slice); free(e->detail);
     }
@@ -2527,22 +2542,20 @@ static json_t *refresh_report(const ObjcRefreshFindings *f, const ObjcRefreshRep
     for (k = 0; k < f->n; k++) {
         const ObjcRefreshFinding *x = &f->v[k];
         json_t *e = json_object();
-        if (!e) continue;
-        json_object_set_new(e, "kind", json_string(x->kind));
-        json_object_set_new(e, "row", json_string(x->row));
-        json_object_set_new(e, "cite_old", nullable(x->cite_old));
-        json_object_set_new(e, "cite_new", nullable(x->cite_new));
-        json_object_set_new(e, "sha256_old", nullable(x->sha_old));
-        json_object_set_new(e, "sha256_new", nullable(x->sha_new));
-        json_object_set_new(e, "why", nullable(x->why));
-        json_array_append_new(fs, e);
+        if (!e || json_array_append_new(fs, e) || json_object_set_new(e, "kind", json_string(x->kind)) ||
+            json_object_set_new(e, "row", json_string(x->row)) || json_object_set_new(e, "cite_old", nullable(x->cite_old)) ||
+            json_object_set_new(e, "cite_new", nullable(x->cite_new)) || json_object_set_new(e, "sha256_old", nullable(x->sha_old)) ||
+            json_object_set_new(e, "sha256_new", nullable(x->sha_new)) || json_object_set_new(e, "why", nullable(x->why)))
+            break;
     }
-    if (json_array_size(pins) != rp->n || json_array_size(fs) != f->n) { json_decref(d); json_decref(pins); json_decref(fs); return NULL; }
-    json_object_set_new(d, "schema", json_integer(1));
-    json_object_set_new(d, "kind", json_string("objc-refresh-report"));
-    json_object_set_new(d, "result", json_string(f->n ? "needs-review" : "carried"));
-    json_object_set_new(d, "repinned", pins);
-    json_object_set_new(d, "findings", fs);
+    if (json_array_size(pins) != rp->n || k != f->n) { json_decref(d); json_decref(pins); json_decref(fs); return NULL; }
+    if (json_object_set_new(d, "repinned", pins)) { json_decref(d); json_decref(fs); return NULL; }
+    if (json_object_set_new(d, "findings", fs) || json_object_set_new(d, "schema", json_integer(1)) ||
+        json_object_set_new(d, "kind", json_string("objc-refresh-report")) ||
+        json_object_set_new(d, "result", json_string(f->n ? "needs-review" : "carried"))) {
+        json_decref(d);
+        return NULL;
+    }
     return d;
 }
 
@@ -2566,10 +2579,11 @@ static int refresh_main(int argc, char **argv) {
         return 2;
     }
     if ((rc = fresh_output("refresh", v[7]))) return rc;
-    if (v[8] && !strcmp(v[7], v[8])) { fprintf(stderr, "drydock-objc refresh: --report and --output name the same file\n"); return 2; }
     if (v[8] && (rc = fresh_output("refresh", v[8]))) return rc;
-    if (!(a = objc_analysis_create())) return 4;
+    if (v[8] && same_new_file(v[7], v[8])) { fprintf(stderr, "drydock-objc refresh: --report and --output name the same file\n"); return 2; }
+    if (!(a = objc_analysis_create())) { fprintf(stderr, "drydock-objc refresh: out of memory\n"); return 4; }
     if (objc_set_string(&a->crate_sources, v[2]) || objc_set_string(&a->source_root, v[3]) || objc_set_string(&a->sdk_root, v[4])) {
+        fprintf(stderr, "drydock-objc refresh: out of memory\n");
         objc_analysis_destroy(a);
         return 4;
     }
@@ -2597,6 +2611,7 @@ static int refresh_main(int argc, char **argv) {
     if (v[8] && (rc == 0 || rc == 1)) {
         if (!(rep = refresh_report(&f, &rp))) { fprintf(stderr, "drydock-objc refresh: out of memory\n"); rc = 4; }
         else { rc = write_document("refresh", rep, v[8]) ? 4 : rc; json_decref(rep); }
+        if (rc == 4 && !f.n) unlink(v[7]);
     }
     free(bound);
     objc_refresh_repins_free(&rp);
