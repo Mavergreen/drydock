@@ -125,6 +125,26 @@ if [ "$rc0" = 0 ] && [ "$(wc -l <"$T/fl")" -eq 4 ] && [ -z "$(comm -23 "$T/fl" "
   pass "flags' four maps are files hmap wrote"
 else flunk "flags' maps (exit $rc0, $(cat "$T/err")): $(tr '\n' ' ' <"$T/fl"); written: $(tr '\n' ' ' <"$T/all")"; fi
 
+# hmap resolves as flags does, --arch x86_64 by default: with PRODUCT_NAME set for x86_64 alone, the maps flags passes
+# are the ones hmap writes, and no others are written.
+lay settings-inherited-bottom
+awk '/OTHER_CFLAGS = / { print "\t\t\t\tARCHS = x86_64;\n\t\t\t\tGCC_C_LANGUAGE_STANDARD = gnu11;\n\t\t\t\t\"PRODUCT_NAME[arch=x86_64]\" = LibX;"; next }
+  { print }' "$FX/settings-inherited-bottom/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
+archmaps() {  # WHAT P ARGS...: flags' maps and hmap's files, for the same ARGS, P-named
+  _what=$1 _p=$2; shift 2
+  rm -rf "$B" && mkdir -p "$B"
+  run --build-dir "$B" --sdk-path "$S" --target Lib "$@" "$W/project.xcodeproj"
+  rc0=$rc
+  "$X" flags --build-dir "$B" --sdk-path "$S" --target Lib --language c "$@" "$W/project.xcodeproj" >"$T/flags" 2>"$T/err" || rc0=x
+  awk '/\.hmap$/ { sub(/^-I/, ""); print }' "$T/flags" | sort >"$T/fl"
+  find "$B" -type f -name '*-*.hmap' ! -name '*-all-non-framework-target-headers.hmap' | sort >"$T/all"
+  if [ "$rc0" = 0 ] && [ "$(wc -l <"$T/fl")" -eq 4 ] && cmp -s "$T/fl" "$T/all" && grep -q "/$_p-project-headers.hmap\$" "$T/fl"; then
+    pass "$_what: flags' four maps are exactly those hmap wrote, $_p's"
+  else flunk "$_what (exit $rc0, $(cat "$T/err")): flags $(tr '\n' ' ' <"$T/fl"); hmap $(tr '\n' ' ' <"$T/all")"; fi
+}
+archmaps "PRODUCT_NAME[arch=x86_64], no --arch" LibX
+archmaps "PRODUCT_NAME[arch=x86_64], --arch x86_64" LibX --arch x86_64
+
 # hmap-dump on maps made here: both byte orders, and what clang would not read.
 printf 'pamh\001\000\000\000\044\000\000\000\001\000\000\000\001\000\000\000\003\000\000\000\001\000\000\000\003\000\000\000\006\000\000\000\000a\000b/\000a\000' >"$H/le.hmap"
 printf 'hmap\000\001\000\000\000\000\000\044\000\000\000\001\000\000\000\001\000\000\000\003\000\000\000\001\000\000\000\003\000\000\000\006\000a\000b/\000a\000' >"$H/be.hmap"

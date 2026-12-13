@@ -31,7 +31,8 @@
  *     src/xcode/describe.h); --arch is x86_64 by default.
  *
  *   drydock-xcode hmap [settings' options] --build-dir D --target T PROJECT.xcodeproj
- *     writes the header maps Xcode 27.2 writes for T, at its paths under D (see src/xcode/hmap.h); prints nothing.
+ *     writes the header maps Xcode 27.2 writes for T, at its paths under D (see src/xcode/hmap.h); prints nothing;
+ *     --arch is x86_64 by default, as for flags, whose arguments name these maps.
  *
  *   drydock-xcode hmap-dump FILE
  *     prints the header map FILE as key<TAB>prefix<TAB>suffix lines, sorted bytewise.
@@ -412,6 +413,7 @@ static int hmap(int argc, char **argv) {
         fprintf(stderr, "usage: " HMAP_USAGE "\n");
         return 2;
     }
+    if (!o.arch) o.arch = "x86_64";
     if (xp_open(project, &target, 1, &p, why, sizeof why)) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
     if (xs_resolve(p, 0, &o, &s, why, sizeof why)) {
         xp_close(p);
