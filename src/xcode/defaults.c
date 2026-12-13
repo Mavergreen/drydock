@@ -77,7 +77,7 @@ const char *xd_chain(const char *xcode, size_t i) {
 }
 
 const char *xd_era(const char *luc) {
-    char e[16];
+    char e[24];
     size_t t;
     if (!luc || !*luc || strlen(luc) > 6 || strspn(luc, "0123456789") != strlen(luc)) return NULL;
     snprintf(e, sizeof e, "%ld", strtol(luc, NULL, 10) / 100);

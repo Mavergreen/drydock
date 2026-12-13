@@ -80,7 +80,7 @@ static char *wa_temp(const char *target, const char *meta, int umask_mode, const
 
     if (have_meta) {
         fchmod(tfd, ist.st_mode & 07777);
-        fchown(tfd, ist.st_uid, ist.st_gid);   /* best-effort: needs privilege */
+        if (fchown(tfd, ist.st_uid, ist.st_gid) != 0) { /* best-effort: needs privilege */ }
         if (wa_copy_xattrs(meta, tfd) != 0)
             fprintf(stderr, "warning: %s: could not copy all extended attributes "
                             "(e.g. com.apple.quarantine) from %s\n", target, meta);

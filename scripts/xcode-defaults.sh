@@ -373,21 +373,21 @@ function reaches(d, n,   r, k, seen, todo, m, x) {
   return 0
 }
 function literal(f) { gsub(/\$\([^)]*\)/, " ", f); return f }
-function boundary_prefix(v, w,   i, nx, pv) {
+function boundary_prefix(v, w,   i, nx, pc) {
   for (i = index(w, v); i > 0; ) {
-    pv = i > 1 ? substr(w, i - 1, 1) : ""
+    pc = i > 1 ? substr(w, i - 1, 1) : ""
     nx = substr(w, i + length(v), 1)
-    if ((pv == "" || pv == " " || pv == "\"") && (nx == "" || nx ~ /[\/ "]/)) return 1
+    if ((pc == "" || pc == " " || pc == "\"") && (nx == "" || nx ~ /[\/ "]/)) return 1
     if (!index(substr(w, i + 1), v)) return 0
     i = i + index(substr(w, i + 1), v)
   }
   return 0
 }
-function has_word(v, w,   i, pv, nx) {
+function has_word(v, w,   i, pc, nx) {
   for (i = index(w, v); i > 0; ) {
-    pv = i > 1 ? substr(w, i - 1, 1) : ""
+    pc = i > 1 ? substr(w, i - 1, 1) : ""
     nx = substr(w, i + length(v), 1)
-    if ((pv == "" || !alnum(pv)) && (nx == "" || !alnum(nx))) return 1
+    if ((pc == "" || !alnum(pc)) && (nx == "" || !alnum(nx))) return 1
     if (!index(substr(w, i + 1), v)) return 0
     i = i + index(substr(w, i + 1), v)
   }
