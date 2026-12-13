@@ -2328,7 +2328,7 @@ static int resolve_document(ObjcAnalysis *a, json_t *b, const char *artifact, co
                 json_array_remove(crates, --ci);
             } else if (dis.n > 1 && ties.n != 1) {
                 char *dl = strv_join(&dis, ", "), *tl = strv_join(&ties, " and ");
-                objc_fail(a, "resolve-ambiguous", NULL, 0, "crate %s %s: %s names it with disambiguators %s, and its debug map ties %s to version %s",
+                objc_fail(a, "resolve-ambiguous", "crates", ci, "crate %s %s: %s names it with disambiguators %s, and its debug map ties %s to version %s",
                           name, version, artifact, dl ? dl : "", ties.n ? (tl ? tl : "") : "none of them", version);
                 free(dl); free(tl);
             } else {
@@ -2339,7 +2339,7 @@ static int resolve_document(ObjcAnalysis *a, json_t *b, const char *artifact, co
                 sprintf(k, "%s=%s", name, d);
                 for (ki = 0; ki < chosen.n && strcmp(chosen.v[ki], k); ki++) ;
                 if (ki < chosen.n) {
-                    objc_fail(a, "resolve-ambiguous", NULL, 0, "crate %s: versions %s and %s both resolve to disambiguator %s", name,
+                    objc_fail(a, "resolve-ambiguous", "crates", ci, "crate %s: versions %s and %s both resolve to disambiguator %s", name,
                               chosen_version.v[ki], version, d);
                     free(chosen_version.v[ki]);
                     chosen_version.v[ki] = strdup(version);
@@ -2386,19 +2386,19 @@ static int resolve_document(ObjcAnalysis *a, json_t *b, const char *artifact, co
                 if (!measured && (rc = rv_measure(a, im, artifact))) goto row_done;
                 measured = 1;
                 if (rv_selector_possible(a, r0, !strcmp(list, "guards")))
-                    objc_fail(a, "stale-build-evidence", NULL, 0, "%s: no function of %s has path %s, and a measured send could match; "
+                    objc_fail(a, "stale-build-evidence", list, i, "%s: no function of %s has path %s, and a measured send could match; "
                               "supply matching --dsym for inlined code", where, artifact, path);
                 else rv_clear_binding(r0);
             } else if (nhit > 1 && !copies) {
                 Strv names = { hit, nhit };
                 char *nl = strv_join(&names, ", ");
-                objc_fail(a, "resolve-ambiguous", NULL, 0, "%s: path %s names %zu functions of %s that are not copies of one instance: %s",
+                objc_fail(a, "resolve-ambiguous", list, i, "%s: path %s names %zu functions of %s that are not copies of one instance: %s",
                           where, path, nhit, artifact, nl ? nl : "");
                 free(nl);
             } else if (!inl_copies) {
                 Strv names = { hit, nhit };
                 char *nl = strv_join(&names, ", "), *ll = strv_join(&leaves, ", ");
-                objc_fail(a, "resolve-ambiguous", NULL, 0, "%s: path %s names functions of %s, out of line (%s) and inlined (%s), that are "
+                objc_fail(a, "resolve-ambiguous", list, i, "%s: path %s names functions of %s, out of line (%s) and inlined (%s), that are "
                           "not copies of one instance", where, path, artifact, nl && *nl ? nl : "none", ll ? ll : "");
                 free(nl); free(ll);
             } else {
@@ -2480,10 +2480,39 @@ static int rv_bound(const json_t *row) { return member(row, "symbol") || member(
 
 static void print_finding(const ObjcRefreshFinding *x) {
     if (!strcmp(x->kind, "lock") || !strcmp(x->kind, "unbound"))
-        fprintf(stderr, "drydock-objc refresh: %s: %s%s%s\n", x->kind, x->row, strcmp(x->kind, "lock") ? " " : ": ", x->why ? x->why : "");
+        fprintf(stderr, "drydock-objc refresh: %s: %s%s%s\n", x->kind, x->row, !x->why ? "" : strcmp(x->kind, "lock") ? " " : ": ", x->why ? x->why : "");
     else
         fprintf(stderr, "drydock-objc refresh: %s: %s %s -> %s (%s -> %s)\n", x->kind, x->row, x->cite_old, x->cite_new, x->sha_old,
                 x->sha_new ? x->sha_new : "missing");
+}
+
+/* resolve tags a refusal of one row with its list and 1-based position, and a crate's ambiguity with "crates" and
+ * the crate's: each becomes a finding (unbound, lock) in place of an error. Any other error stays, exit 4. */
+static void refresh_refusals(ObjcAnalysis *a, json_t *b, size_t from, ObjcRefreshFindings *f) {
+    static const char *const LISTS[] = { "guards", "position_evidence", "type_evidence" };
+    size_t i, k = from, li;
+    for (i = from; i < a->n_errors; i++) {
+        ObjcError *e = &a->errors[i];
+        const char *kind = NULL;
+        const json_t *r;
+        char where[300];
+        if (e->code && e->slice && e->address &&
+            (!strcmp(e->code, "stale-build-evidence") || !strcmp(e->code, "resolve-ambiguous"))) {
+            if (!strcmp(e->code, "resolve-ambiguous") && !strcmp(e->slice, "crates") &&
+                (r = json_array_get(arr(b, "crates"), e->address - 1)) && has_text(r, "name")) {
+                snprintf(where, sizeof where, "crate %.250s", str(r, "name"));
+                kind = "lock";
+            }
+            for (li = 0; !kind && li < sizeof LISTS / sizeof *LISTS; li++)
+                if (!strcmp(e->slice, LISTS[li]) && (r = json_array_get(arr(b, LISTS[li]), e->address - 1))) {
+                    objc_refresh_row_name(where, sizeof where, r, LISTS[li], e->address - 1);
+                    kind = "unbound";
+                }
+        }
+        if (!kind || objc_refresh_add(f, kind, where, NULL, NULL, NULL, NULL, e->detail)) { a->errors[k++] = *e; continue; }
+        free(e->code); free(e->slice); free(e->detail);
+    }
+    a->n_errors = k;
 }
 
 static json_t *nullable(const char *s) { return s ? json_string(s) : json_null(); }
@@ -2549,11 +2578,19 @@ static int refresh_main(int argc, char **argv) {
     for (li = 0; !rc && li < sizeof LISTS / sizeof *LISTS; li++) nrows += json_array_size(arr(b, LISTS[li]));
     if (!rc && !(bound = calloc(nrows + 1, 1))) rc = objc_fail(a, "out-of-memory", NULL, 0, "refresh");
     for (li = k = 0; !rc && li < sizeof LISTS / sizeof *LISTS; li++) json_array_foreach(arr(b, LISTS[li]), ri, r) bound[k++] = (unsigned char)rv_bound(r);
-    if (!rc) rc = resolve_document(a, b, v[5], v[6]);
+    if (!rc) {
+        k = a->n_errors;
+        rc = resolve_document(a, b, v[5], v[6]);
+        refresh_refusals(a, b, k, &f);
+        if (!a->n_errors) rc = 0;
+    }
     for (li = k = 0; !rc && li < sizeof LISTS / sizeof *LISTS; li++)
-        json_array_foreach(arr(b, LISTS[li]), ri, r)
-            if (bound[k++] && !rv_bound(r) && objc_refresh_add(&f, "unbound", S(r, "id") ? S(r, "id") : LISTS[li], NULL, NULL, NULL, NULL, S(r, "path")))
+        json_array_foreach(arr(b, LISTS[li]), ri, r) {
+            char where[300];
+            objc_refresh_row_name(where, sizeof where, r, LISTS[li], ri);
+            if (bound[k++] && !rv_bound(r) && objc_refresh_add(&f, "unbound", where, NULL, NULL, NULL, NULL, S(r, "path")))
                 rc = objc_fail(a, "out-of-memory", NULL, 0, "refresh");
+        }
     for (k = 0; k < f.n; k++) print_finding(&f.v[k]);
     if (rc || a->n_errors) print_verb_errors("refresh", a);
     rc = rc || a->n_errors ? 4 : f.n ? 1 : write_document("refresh", b, v[7]);

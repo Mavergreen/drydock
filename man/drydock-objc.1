@@ -21,7 +21,7 @@ drydock\-objc \- report which Objective\-C message sends the Mavericks runtime a
 .RI "\-\-artifact FILE \-\-reviewed FILE \-\-output NEW_FILE [\-\-dsym DSYM]"
 .br
 .B drydock\-objc refresh
-.RI "\-\-reviewed OLD \-\-lock Cargo.lock \-\-crate\-sources DIR [\-\-source\-root DIR] [\-\-sdk\-root DIR] \-\-artifact FILE [\-\-dsym DSYM] \-\-output NEW_FILE [\-\-report FILE]"
+.RI "\-\-reviewed OLD \-\-lock Cargo.lock \-\-crate\-sources DIR [\-\-source\-root DIR] [\-\-sdk\-root DIR] \-\-artifact FILE [\-\-dsym DSYM] \-\-output NEW [\-\-report FILE]"
 .br
 .B drydock\-objc receipt
 .RI "\-\-clang\-prefix PREFIX \-\-sdk FLOOR_SDK \-\-inputs FILE \-\-root DIR [\-\-root DIR]... \-\-unit LABEL [\-\-unit LABEL]... [\-\-include LABELDIR]... [\-\-unit\-flags LABEL] \-\-output NEW_FILE"
@@ -57,7 +57,7 @@ The rule needs exactly one member\(aqs copy placed; the app\(aqs copy, or two me
 Run \fBdrydock\-objc\fR with no arguments for the usage.
 It reads its reference set from \fBshare/drydock/objc/reference\fR, found from where the real \fBdrydock\-objc\fR binary is, so a symlink to it works; \fB\-\-references DIR\fR names another.
 .PP
-All five subcommands run on macOS and on Linux, with the same arguments and exit statuses.
+All six subcommands run on macOS and on Linux, with the same arguments and exit statuses.
 \fBreceipt\fR takes \fB\-\-clang\-prefix\fR and \fB\-\-sdk\fR, and fetches nothing: you name the clang and the SDK, and it loads that clang\(aqs libclang at run time.
 On Linux, using \fBreceipt\fR needs a host with glibc 2.35 or newer (Ubuntu 22.04+), because the pinned libclang.so needs it; \fBdrydock\-objc\fR itself stays within the archive\(aqs floor.
 .SS Modes and exceptions
@@ -143,16 +143,16 @@ The output is the whole document with its keys sorted by Unicode code point (byt
 It exits 0 when it wrote the output, 2 for a usage error or an existing destination, and 4 for a measurement or evidence error.
 An unbound row that could match a measured send is \fBstale\-build\-evidence\fR.
 .SS Refreshing reviewed evidence
-\fBdrydock\-objc refresh \-\-reviewed OLD \-\-lock Cargo.lock \-\-crate\-sources DIR [\-\-source\-root DIR] [\-\-sdk\-root DIR] \-\-artifact FILE [\-\-dsym DSYM] \-\-output NEW_FILE [\-\-report FILE]\fR moves schema-2 reviewed evidence to the crate versions in \fBCargo.lock\fR, so that a bump which changes no cited byte needs no re-review.
+\fBdrydock\-objc refresh \-\-reviewed OLD \-\-lock Cargo.lock \-\-crate\-sources DIR [\-\-source\-root DIR] [\-\-sdk\-root DIR] \-\-artifact FILE [\-\-dsym DSYM] \-\-output NEW [\-\-report FILE]\fR moves schema-2 reviewed evidence to the crate versions in \fBCargo.lock\fR, so that a bump which changes no cited byte needs no re-review.
 Only \fB[[package]]\fR entries sourced from crates.io count, a name\(aqs \fB_\fR and \fB\-\fR alike.
 A \fBcrates[]\fR pin with a \fBchecksum\fR whose name has exactly one version in the lock moves to that version and checksum; a pin the lock keeps unchanged is only verified.
-A pin the lock lacks, has under another checksum, or has at several versions none of which is pinned is a \fBlock\fR finding, never a guess.
+A pin the lock lacks, has under another checksum or without a checksum, has at several versions none of which is pinned, or has at one other version without a checksum is a \fBlock\fR finding, never a guess.
 Each moved crate\(aqs \fBcrate:NAME\-OLD/\fR cites become \fBcrate:NAME\-NEW/\fR, and a \fBNAME\-OLD\fR token in a carried row\(aqs \fBnote\fR becomes \fBNAME\-NEW\fR unless a name character precedes it or a version character (\fB[A\-Za\-z0\-9.+\-]\fR) follows; the top-level \fBnotes\fR and the rest of each note stay as they are.
 .PP
 Every cited file of every guard, position and type row, whether \fBcrate:\fR, \fBtree:\fR (under \fB\-\-source\-root\fR) or \fBsdk:\fR (under \fB\-\-sdk\-root\fR), is hashed again, and byte-identity is the only bar: the row is carried when the hash equals its \fBsha256\fR.
 A cite whose root option is absent is exit 4.
 A cite that is gone (or escapes its root, by \fB..\fR or a symlink) is a \fBmissing\fR finding, a cite whose bytes differ a \fBchanged\fR one.
-Then the paths and crate disambiguators are bound as \fBresolve\fR binds them, and a row that was bound and is no longer is an \fBunbound\fR finding.
+Then the paths and crate disambiguators are bound as \fBresolve\fR binds them, and a row that was bound and is no longer, or that \fBresolve\fR would refuse (\fBstale\-build\-evidence\fR, \fBresolve\-ambiguous\fR), is an \fBunbound\fR finding; a crate whose pins \fBresolve\fR finds ambiguous is a \fBlock\fR one.
 \fBrefresh\fR vouches only for cited files: \fBsource\fR, its \fBtree_sha256\fR included, is carried untouched, so evidence that records a tree digest must be regenerated with \fBdrydock\-objc evidence\fR afterwards.
 An \fBsdk:\fR cite is checked per file; \fBanalyze\fR still checks the floor SDK digest in the usual gates.
 \fBrefresh\fR does not look for unreviewed sends: run \fBanalyze \-\-mode strict\fR on its output.
@@ -160,7 +160,8 @@ An \fBsdk:\fR cite is checked per file; \fBanalyze\fR still checks the floor SDK
 The output is written as \fBresolve\fR writes it, and only when there is no finding.
 Each finding is named on standard error, \fBlock\fR and \fBunbound\fR ones with a reason, the others with the old and new cite and hash (\fBmissing\fR for a file that is gone).
 \fB\-\-report FILE\fR, a new file written the same way on exit 0 and 1 only, is for CI: \fB{"schema": 1, "kind": "objc\-refresh\-report", "result": "carried" or "needs\-review", "repinned": [{"name", "from", "to"}], "findings": [{"kind", "row", "cite_old", "cite_new", "sha256_old", "sha256_new", "why"}]}\fR, an absent value being \fBnull\fR.
-A \fBlock\fR finding carries its reason in \fBwhy\fR, and for a checksum mismatch the pin\(aqs checksum as \fBsha256_old\fR and the lock\(aqs as \fBsha256_new\fR; an \fBunbound\fR finding carries the row\(aqs path in \fBwhy\fR.
+A \fBlock\fR finding carries its reason in \fBwhy\fR, and for a checksum mismatch the pin\(aqs checksum as \fBsha256_old\fR and the lock\(aqs as \fBsha256_new\fR; an \fBunbound\fR finding carries the row\(aqs path in \fBwhy\fR, or \fBresolve\fR\(aqs reason for refusing it.
+A row is named by its \fBid\fR, or by its list and position (\fBguards #2\fR) when it has none.
 Neither \fB\-\-output\fR nor \fB\-\-report\fR may name an existing file.
 .PP
 Exit status of \fBrefresh\fR:

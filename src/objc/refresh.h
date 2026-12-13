@@ -12,7 +12,7 @@ typedef struct { ObjcLockEntry *v; size_t n; } ObjcLock;
 int objc_lock_read(ObjcAnalysis *a, const char *path, ObjcLock *out);
 void objc_lock_free(ObjcLock *l);
 
-/* A change for review. kind: changed, missing, unbound or lock. row: the row's id, or "crate NAME" for lock.
+/* A change for review. kind: changed, missing, unbound or lock. row: objc_refresh_row_name, or "crate NAME" for lock.
  * sha_new NULL: the cited file is missing. why: a lock finding's reason, an unbound row's path. Absent fields are NULL. */
 typedef struct { char *row, *cite_old, *cite_new, *sha_old, *sha_new, *kind, *why; } ObjcRefreshFinding;
 typedef struct { ObjcRefreshFinding *v; size_t n; } ObjcRefreshFindings;
@@ -28,4 +28,6 @@ int objc_refresh_repin(ObjcAnalysis *a, json_t *doc, const ObjcLock *lock, ObjcR
 int objc_refresh_add(ObjcRefreshFindings *f, const char *kind, const char *row, const char *cite_old, const char *cite_new,
                      const char *sha_old, const char *sha_new, const char *why);
 void objc_refresh_findings_free(ObjcRefreshFindings *f);
+/* A row's name in findings: its id, else "LIST #N" for the row at 0-based INDEX of LIST. */
+void objc_refresh_row_name(char *buf, size_t n, const json_t *r, const char *list, size_t index);
 #endif

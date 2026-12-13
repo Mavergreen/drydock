@@ -232,6 +232,11 @@ static int repin(ObjcAnalysis *a, json_t *crates, const ObjcLock *lock, ObjcRefr
     return OBJC_OK;
 }
 
+void objc_refresh_row_name(char *buf, size_t n, const json_t *r, const char *list, size_t index) {
+    const char *id = objc_jstr(r, "id");
+    if (id && *id) snprintf(buf, n, "%.250s", id); else snprintf(buf, n, "%s #%zu", list, index + 1);
+}
+
 static int rehash_row(ObjcAnalysis *a, json_t *r, const char *where, const Move *moves, size_t nmoves, ObjcRefreshFindings *f) {
     json_t *s;
     size_t si, mi;
@@ -250,7 +255,6 @@ static int rehash_row(ObjcAnalysis *a, json_t *r, const char *where, const Move 
         bad = objc_cite_sha256(a, moved ? moved : cite, h);
         if (bad || strcmp(h, old))
             oom = objc_refresh_add(f, bad ? "missing" : "changed", where, cite, moved ? moved : cite, old, bad ? NULL : h, NULL);
-        /* cite and old are the source's own strings: replacing its cite frees them. */
         if (!oom && moved) oom = json_object_set_new(s, "cite", json_string(moved));
         free(moved);
         if (oom) return objc_fail(a, "out-of-memory", NULL, 0, "refresh");
@@ -280,8 +284,7 @@ int objc_refresh_repin(ObjcAnalysis *a, json_t *doc, const ObjcLock *lock, ObjcR
     for (li = 0; !rc && li < sizeof LISTS / sizeof *LISTS; li++)
         json_array_foreach(objc_jarr(doc, LISTS[li]), ri, r) {
             char where[300];
-            const char *id = objc_jstr(r, "id");
-            if (id && *id) snprintf(where, sizeof where, "%.250s", id); else snprintf(where, sizeof where, "%s #%zu", LISTS[li], ri + 1);
+            objc_refresh_row_name(where, sizeof where, r, LISTS[li], ri);
             if (!json_is_object(r)) { rc = objc_fail(a, MBE, NULL, 0, "%s is not an object", where); break; }
             if ((rc = rehash_row(a, r, where, moves, nmoves, f))) break;
         }

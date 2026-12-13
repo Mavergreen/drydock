@@ -51,7 +51,7 @@ LIB=$(sha "$T/src/lib.rs")
 
 APP='{"name": "app", "version": "0.1.0", "disambiguator": "old"}'
 DEMO='{"name": "demo", "version": "1.0.0", "checksum": "c-old", "disambiguator": "stale"}'
-NOTE="demo-1.0.0 src/lib.c:5 (sha256:$S100); see demo-1.0.00 and xdemo-1.0.0 and demo-1.0.0.1"
+NOTE="demo-1.0.0 src/lib.c:5 (sha256:$S100); see demo-1.0.00 and xdemo-1.0.0 and demo-1.0.0.1 and demo-x-1.0.0"
 # ev OUT CRATES ROWS [GUARDS]: schema-2 reviewed evidence for $A.
 ev() {
   cat >"$1" <<EOF
@@ -104,8 +104,9 @@ grep -F '"version": "1.0.0"' "$T/out.carried" >/dev/null && fail 'carried: old v
 grep -F '"disambiguator": "stale"' "$T/out.carried" >/dev/null && fail 'carried: disambiguator not re-bound'
 grep -F '"disambiguator": "1V1"' "$T/out.carried" >/dev/null || fail 'carried: no disambiguator 1V1'
 grep -F '"symbol": "__RNvCs1V1_4demo6helper"' "$T/out.carried" >/dev/null || fail 'carried: row not bound'
-# note-boundaries: only the exact token moves; a longer version, a longer name and a longer dotted version stay.
-grep -F "\"note\": \"demo-1.0.1 src/lib.c:5 (sha256:$S100); see demo-1.0.00 and xdemo-1.0.0 and demo-1.0.0.1\"" \
+# note-boundaries: only the exact token moves; a longer version, a longer name, a longer dotted version and
+# another crate whose name begins with this one's stay.
+grep -F "\"note\": \"demo-1.0.1 src/lib.c:5 (sha256:$S100); see demo-1.0.00 and xdemo-1.0.0 and demo-1.0.0.1 and demo-x-1.0.0\"" \
   "$T/out.carried" >/dev/null || fail 'note-boundaries'
 head -c 2 "$T/out.carried" | grep -x '{' >/dev/null && grep -x '  "artifact": {' "$T/out.carried" >/dev/null || fail 'carried: not written as resolve writes'
 
@@ -178,6 +179,35 @@ ev "$T/ev-gone" "$APP, $DEMO" "$(row t-demo demo::helper crate:demo-1.0.0/src/li
   $(row t-gone demo::nosuch crate:demo-1.0.0/src/lib.c "$S100" n '"symbol": "__RNvCs1V1_4demo6nosuch", ')"
 refresh unbound "$T/ev-gone" "$T/lock-101"
 needs_review unbound 'unbound: t-gone demo::nosuch'
+
+# unbound, no id: the row is named by its list and position, as a changed cite's row is.
+ev "$T/ev-anon" "$APP, $DEMO" "$(row t-demo demo::helper crate:demo-1.0.0/src/lib.c "$S100" "$NOTE"),
+  $(row x demo::nosuch crate:demo-1.0.0/src/lib.c "$S100" n '"symbol": "__RNvCs1V1_4demo6nosuch", ' | sed 's/"id": "x", //')"
+refresh unbound_anon "$T/ev-anon" "$T/lock-101"
+needs_review unbound_anon 'unbound: type_evidence #2 demo::nosuch'
+
+# unbound, still sent: the path is gone after the bump while a send could match it, which resolve refuses.
+# Each such row is a finding (exit 1, report written), not an evidence error.
+ev "$T/ev-sent" "$APP, $DEMO" "$(row t-demo demo::helper crate:demo-1.0.0/src/lib.c "$S100" "$NOTE"),
+  $(row t-sent demo::renamed crate:demo-1.0.0/src/lib.c "$S100" n '"symbol": "__RNvCs1V1_4demo7renamed", ' | sed 's/\["UTF8String"\]/[]/')"
+refresh unbound_sent "$T/ev-sent" "$T/lock-101" --report "$T/rep.sent"
+[ "$rc" = 1 ] && [ ! -e "$T/out.unbound_sent" ] || fail "unbound-sent: exit $rc, want 1"
+grep -F 'drydock-objc refresh: unbound: t-sent t-sent: no function of ' "$T/err" | grep -F 'has path demo::renamed, and a measured send could match' >/dev/null ||
+  fail 'unbound-sent: no finding'
+grep -F 'stale-build-evidence' "$T/err" >/dev/null && fail 'unbound-sent: reported as an error'
+grep -F '"kind": "unbound"' "$T/rep.sent" >/dev/null && grep -F '"row": "t-sent"' "$T/rep.sent" >/dev/null &&
+  grep -F '"why": "t-sent: no function of ' "$T/rep.sent" >/dev/null || fail 'unbound-sent: report'
+# A second pin of demo, unchecksummed so never moved, binds to the same disambiguator: a crate's ambiguity is a lock finding.
+ev "$T/ev-twice" "$APP, $DEMO, {\"name\": \"demo\", \"version\": \"2.0.0\", \"disambiguator\": \"other\"}" \
+  "$(row t-demo demo::helper crate:demo-1.0.0/src/lib.c "$S100" "$NOTE")"
+refresh crate_ambiguous "$T/ev-twice" "$T/lock-101" --report "$T/rep.twice"
+needs_review crate_ambiguous 'lock: crate demo: crate demo: versions 1.0.1 and 2.0.0 both resolve to disambiguator 1V1'
+grep -F '"row": "crate demo"' "$T/rep.twice" >/dev/null && grep -F '"kind": "lock"' "$T/rep.twice" >/dev/null || fail 'crate-ambiguous: report'
+
+# escape by ..: the re-cited path climbs out of the crate directory to a byte-identical file: never read, so missing.
+ev "$T/ev-dots" "$APP, $DEMO" "$(row t-dots demo::helper crate:demo-1.0.0/../demo-1.0.10/src/lib.c "$S100" n)"
+refresh escape_dots "$T/ev-dots" "$T/lock-101"
+needs_review escape_dots "missing: t-dots crate:demo-1.0.0/../demo-1.0.10/src/lib.c -> crate:demo-1.0.1/../demo-1.0.10/src/lib.c ($S100 -> missing)"
 
 # escape: at 1.0.4 src/lib.c is a symlink to a byte-identical file outside the crate: never read, so missing.
 lock "$T/lock-104" demo 1.0.4 c-104
@@ -269,6 +299,12 @@ sed -n '/^\.SS Refreshing reviewed evidence/,/^\.S[SH] [^R]/p' "$T/manpage" >"$T
 [ -s "$T/mansec" ] || fail 'man: no refresh section'
 for c in 0 1 2 4; do grep -E "^$c: " "$T/mansec" >/dev/null || fail "man: exit code $c"; done
 grep -F -- '--report FILE' "$T/mansec" >/dev/null || fail 'man: --report'
+sed -n '/^\.SH SYNOPSIS/,/^\.SH DESCRIPTION/p' "$T/manpage" | grep -F -- '--output NEW [--report FILE]' >/dev/null || fail 'man: SYNOPSIS says NEW as usage does'
+grep -F -- '--output NEW [--report FILE]' "$T/mansec" >/dev/null || fail 'man: section says NEW as usage does'
+grep -F 'without a checksum' "$T/mansec" >/dev/null || fail 'man: a lock version without a checksum'
+n=$(sed -n 's/.*It has \([a-z]*\) subcommands.*/\1/p' "$T/manpage")
+[ -n "$n" ] || fail 'man: no subcommand count (positive control)'
+grep -E 'All [a-z]+ subcommands' "$T/manpage" | grep -vF "All $n subcommands" >/dev/null && fail "man: a subcommand count other than $n"
 
 # Usage: an existing output is never replaced; a missing --lock.
 echo keep >"$T/out.exists"
