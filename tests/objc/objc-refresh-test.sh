@@ -214,13 +214,22 @@ lock "$T/lock-sum" demo 1.0.0 c-other
 refresh lock_checksum "$T/ev" "$T/lock-sum"
 [ "$rc" = 1 ] && [ ! -e "$T/out.lock_checksum" ] || fail "lock-checksum: exit $rc"
 grep '^drydock-objc refresh: lock: crate demo: ' "$T/err" >/dev/null || fail 'lock-checksum: no lock finding'
+# no-checksum: a pin without a checksum (a workspace or path crate) is never moved, whatever the lock has.
+ev "$T/ev-nosum" "$APP, {\"name\": \"demo\", \"version\": \"1.0.0\", \"disambiguator\": \"stale\"}" \
+  "$(row t-demo demo::helper crate:demo-1.0.0/src/lib.c "$S100" "$NOTE")"
+refresh no_checksum "$T/ev-nosum" "$T/lock-101"
+[ "$rc" = 0 ] || fail "no-checksum: exit $rc"
+tr -d ' \n' <"$T/out.no_checksum" | grep -F '{"disambiguator":"1V1","name":"demo","version":"1.0.0"}' >/dev/null || fail 'no-checksum: pin moved'
+grep -F '"checksum"' "$T/out.no_checksum" >/dev/null && fail 'no-checksum: gained a checksum'
+grep -F '"cite": "crate:demo-1.0.0/src/lib.c"' "$T/out.no_checksum" >/dev/null || fail 'no-checksum: cite moved'
 
 # A tree: cite is re-hashed under --source-root; without one it cannot be, exit 4.
 ev "$T/ev-tree" "$APP, $DEMO" "$(row t-demo demo::helper crate:demo-1.0.0/src/lib.c "$S100" "$NOTE")" \
   "$(guard g-tree app::unique tree:lib.rs "$LIB")"
 refresh no_source_root "$T/ev-tree" "$T/lock-101"
 [ "$rc" = 4 ] && [ ! -e "$T/out.no_source_root" ] || fail "no-source-root: exit $rc, want 4"
-grep -F 'g-tree: tree:lib.rs cannot be hashed without --source-root' "$T/err" >/dev/null || fail 'no-source-root: reason'
+grep -xF 'drydock-objc refresh: unreadable-input: g-tree: tree:lib.rs cannot be hashed without --source-root' "$T/err" >/dev/null ||
+  fail 'no-source-root: reason'
 refresh source_root "$T/ev-tree" "$T/lock-101" --source-root "$T/src"
 [ "$rc" = 0 ] || fail "source-root: exit $rc"
 printf 'pub fn unique() { edited() }\n' >"$T/src/lib.rs"
@@ -233,6 +242,19 @@ ev "$T/ev-sdk" "$APP, $DEMO" "$(row t-demo demo::helper crate:demo-1.0.0/src/lib
 refresh no_sdk_root "$T/ev-sdk" "$T/lock-101"
 [ "$rc" = 4 ] && [ ! -e "$T/out.no_sdk_root" ] || fail "no-sdk-root: exit $rc, want 4"
 grep -F 'g-sdk: sdk:usr/include/stdio.h cannot be hashed without --sdk-root' "$T/err" >/dev/null || fail 'no-sdk-root: reason'
+# sdk-root: an unchanged SDK header is carried with its hash; an edited one is a change.
+mkdir -p "$T/sdk/usr/include"
+printf 'int printf(const char *, ...);\n' >"$T/sdk/usr/include/stdio.h"
+STDIO=$(sha "$T/sdk/usr/include/stdio.h")
+ev "$T/ev-sdk2" "$APP, $DEMO" "$(row t-demo demo::helper crate:demo-1.0.0/src/lib.c "$S100" "$NOTE")" \
+  "$(guard g-sdk app::unique sdk:usr/include/stdio.h "$STDIO")"
+refresh sdk_root "$T/ev-sdk2" "$T/lock-101" --sdk-root "$T/sdk"
+[ "$rc" = 0 ] || fail "sdk-root: exit $rc"
+grep -F '"cite": "sdk:usr/include/stdio.h"' "$T/out.sdk_root" >/dev/null && grep -F "\"sha256\": \"$STDIO\"" "$T/out.sdk_root" >/dev/null ||
+  fail 'sdk-root: cite or sha256 not carried'
+printf 'int puts(const char *);\n' >>"$T/sdk/usr/include/stdio.h"
+refresh sdk_changed "$T/ev-sdk2" "$T/lock-101" --sdk-root "$T/sdk"
+needs_review sdk_changed "changed: g-sdk sdk:usr/include/stdio.h -> sdk:usr/include/stdio.h ($STDIO -> $(sha "$T/sdk/usr/include/stdio.h"))"
 
 # unbound: a row bound before that the artifact no longer has; its selector is not sent, so resolve unbinds it.
 ev "$T/ev-gone" "$APP, $DEMO" "$(row t-demo demo::helper crate:demo-1.0.0/src/lib.c "$S100" "$NOTE"),

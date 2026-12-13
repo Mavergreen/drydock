@@ -142,7 +142,7 @@ typedef struct {
 
 typedef struct {
     char *code;         /* stable reason, e.g. "computed-selector-producer" */
-    char *slice;        /* NULL when the failure is not slice-specific */
+    char *slice;        /* NULL when the failure is not slice-specific; resolve and refresh reuse it for a row's list name or "crates" */
     uint64_t address;
     char *detail;
 } ObjcError;

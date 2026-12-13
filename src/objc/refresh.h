@@ -13,7 +13,8 @@ int objc_lock_read(ObjcAnalysis *a, const char *path, ObjcLock *out);
 void objc_lock_free(ObjcLock *l);
 
 /* A change for review. kind: changed, missing, unbound or lock. row: objc_refresh_row_name, or "crate NAME" for lock.
- * sha_new NULL: the cited file is missing. why: a lock finding's reason, an unbound row's path. Absent fields are NULL. */
+ * sha_new NULL: the cited file is missing. why: a lock finding's reason, an unbound row's path or resolve's refusal reason.
+ * Absent fields are NULL. */
 typedef struct { char *row, *cite_old, *cite_new, *sha_old, *sha_new, *kind, *why; } ObjcRefreshFinding;
 typedef struct { ObjcRefreshFinding *v; size_t n; } ObjcRefreshFindings;
 /* A crate pin moved by refresh: NAME as crates[] spells it, from version FROM to TO. */
