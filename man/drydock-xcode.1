@@ -23,6 +23,25 @@ drydock\-xcode \- read Xcode projects without Xcode
 .RB [ sexport ]
 .I PROJECT.xcodeproj
 .br
+.B drydock\-xcode settings
+.RB [ \-\-configuration
+.IR C ]
+.RB [ \-\-sdk
+.IR S ]
+.RB [ \-\-arch
+.IR A ]
+.RB [ \-\-xcode
+.IR N ]
+.RB [ \-\-build\-dir
+.IR D ]
+.RB [ \-\-sdk\-path
+.IR P ]
+.RB [ \-\-developer\-dir
+.IR D ]
+.B \-\-target
+.I T
+.I PROJECT.xcodeproj
+.br
 .B drydock\-xcode xcconfig\-dump
 .I FILE
 .B \-\-root
@@ -144,6 +163,30 @@ A path is spelled as mulle spells it, which is not always as \fBinputs\fR resolv
 .PP
 \fBexport\fR refuses everything \fBinputs\fR refuses, and also, naming it, whatever no output of mulle's pins: a group path holding \fB./\fR, \fB..\fR or \fB//\fR, a non\-empty \fBprojectDirPath\fR, a data model in a Resources phase, and a target name, path or \fB.lproj\fR name holding a character whose spelling is not known.
 On a refusal it prints nothing.
+.SS settings
+\fBdrydock\-xcode settings \-\-target T PROJECT.xcodeproj\fR prints target \fBT\fR's build settings, \fBNAME = value\fR per line, sorted by the bytes of the name, as Xcode 27.2's \fBxcodebuild \-showBuildSettings\fR prints them.
+A setting whose value is empty is not printed, as there.
+.PP
+The levels, highest first: the target's configuration, its \fB.xcconfig\fR (its \fBbaseConfigurationReference\fR), the project's configuration, its \fB.xcconfig\fR, Xcode's defaults, and the built\-ins.
+A list value is its elements joined with one space, each as written, quotes included.
+\fB$(inherited)\fR is the next level's value of the setting, empty below the last: \fBOTHER_CFLAGS = $(inherited) \-DX\fR with nothing below is \fB" \-DX"\fR, its space kept.
+\fB$(NAME)\fR and \fB${NAME}\fR are the setting's value, empty for a setting nothing sets; a reference may hold references, \fB$(A_$(B))\fR.
+The operators \fB:lower\fR, \fB:upper\fR, \fB:identifier\fR, \fB:c99extidentifier\fR, \fB:rfc1034identifier\fR and \fB:standardizepath\fR are known, one to a reference.
+.PP
+An assignment \fBNAME[sdk=S][arch=A][config=C] = VALUE\fR applies when each condition matches, a value ending in \fB*\fR matching what begins with the rest.
+\fB\-\-sdk\fR is \fBmacosx\fR by default, and must begin with \fBmacosx\fR; \fB\-\-configuration\fR is the project's \fBdefaultConfigurationName\fR by default.
+Without \-\-arch, no [arch=...] condition applies, and CURRENT_ARCH is undefined_arch, as \fB\-showBuildSettings\fR has it; with \fB\-\-arch A\fR, those for \fBA\fR apply.
+With \fB\-\-arch A\fR, \fBCURRENT_ARCH\fR is \fBA\fR: a rule no golden pins, since every capture ran without an architecture.
+At one level, the assignment that applies with the most conditions wins, and in an \fB.xcconfig\fR, of the same conditions, the later.
+.PP
+The built\-ins are \fBPROJECT_DIR\fR, \fBSRCROOT\fR and \fBSOURCE_ROOT\fR (the project's directory, its real path), \fBPROJECT_NAME\fR, \fBPROJECT_FILE_PATH\fR, \fBTARGET_NAME\fR, \fBTARGETNAME\fR, \fBPRODUCT_NAME\fR (empty), \fBCONFIGURATION\fR, \fBPLATFORM_NAME\fR, \fBCURRENT_ARCH\fR, \fBARCHS\fR, \fBSDK_DIR\fR, and the directories under \fB\-\-build\-dir\fR in Xcode's layout: \fBCONFIGURATION_BUILD_DIR\fR, \fBBUILT_PRODUCTS_DIR\fR and \fBTARGET_BUILD_DIR\fR are \fBD/C\fR, \fBPROJECT_TEMP_DIR\fR is \fBD/PROJECT.build\fR, \fBTARGET_TEMP_DIR\fR is \fBD/PROJECT.build/C/T.build\fR, and \fBDERIVED_FILE_DIR\fR and \fBDERIVED_FILES_DIR\fR are its \fBDerivedSources\fR.
+\fB\-\-build\-dir D\fR is \fBSYMROOT\fR and \fBOBJROOT\fR, \fB\-\-sdk\-path P\fR is \fBSDKROOT\fR, and \fB\-\-developer\-dir D\fR is \fBDEVELOPER_DIR\fR, each an absolute path standing above every level.
+Without one, the settings that need it are not printed, and a setting a level sets that refers to one is refused, naming it.
+.PP
+Defaults are Xcode's, by era: \fB\-\-xcode N\fR chooses Xcode \fBN\fR's table, by default the era of the project's \fBLastUpgradeCheck\fR (\fB2700\fR is Xcode 27).
+An era with no table is refused unless \fB\-\-xcode\fR names one; drydock has Xcode 27's.
+.PP
+Refused, exit 1 and nothing printed, naming the setting and where it is set (\fBtarget:C\fR, \fBtarget\-xcconfig:FILE:LINE\fR, \fBproject:C\fR, \fBproject\-xcconfig:FILE:LINE\fR, \fBbuiltin\fR): a reference cycle, a setting referring to itself included; references nested deeper than 256 settings, or deeper than 1024 counting each reference nested in a value as well; values expanding to more than 256 MB in all; an operator not listed above, or two in one reference; a \fB$\fR not before \fB(\fR or \fB{\fR, and an unterminated reference; a condition other than \fBsdk\fR, \fBarch\fR and \fBconfig\fR, or with a \fB*\fR not at its end, or a list; two assignments with different conditions of the same number that both apply at one level, and in an \fB.xcconfig\fR a later one with fewer conditions than one that applies; \fB$(inherited)\fR at a level that assigns the setting more than once; a value that is not a string or a list of strings; an \fB.xcconfig\fR that \fBxcconfig\-dump\fR refuses; a configuration the target or project lacks; and a non\-empty \fBprojectDirPath\fR.
 .SS xcconfig\-dump
 \fBdrydock\-xcode xcconfig\-dump FILE \-\-root DIR\fR is for testing the \fB.xcconfig\fR reader that resolves build settings; it is not for use in builds.
 It prints each assignment of the \fB.xcconfig\fR file \fBFILE\fR, in file order and each include spliced in where it stands:
@@ -162,7 +205,7 @@ Refused, naming \fBFILE:LINE\fR: a file, including \fBFILE\fR, whose real path (
 A \fB..\fR in an include that stays under \fBDIR\fR is read.
 .SH EXIT STATUS
 .IP \[bu] 2
-0: the plist or export was printed, or the file written.
+0: the plist, export or settings were printed, or the file written.
 .IP \[bu] 2
 1: a file that cannot be read or is refused, or output that cannot be written; the reason is on stderr, \fBinputs\fR writes no file, and \fBexport\fR prints nothing.
 .IP \[bu] 2

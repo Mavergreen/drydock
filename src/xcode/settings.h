@@ -1,0 +1,36 @@
+/* settings.h -- an Xcode target's build settings, resolved as Xcode 27.2's -showBuildSettings resolves them. */
+
+#ifndef DRYDOCK_XCODE_SETTINGS_H
+#define DRYDOCK_XCODE_SETTINGS_H
+
+#include <stddef.h>
+
+#include "pbxproj.h"
+
+/* NULL = the default: configuration, the project's defaultConfigurationName; sdk, macosx; arch, none, so no
+ * [arch=...] condition applies and CURRENT_ARCH is undefined_arch, as -showBuildSettings has it; xcode, the era the
+ * project's LastUpgradeCheck names. build_dir is SYMROOT and OBJROOT, sdk_path SDKROOT, developer_dir DEVELOPER_DIR:
+ * without one, the built-ins that need it are left out, and a setting that refers to one is refused. */
+typedef struct {
+    const char *configuration, *sdk, *arch, *xcode, *build_dir, *sdk_path, *developer_dir;
+} XSettingsOpts;
+typedef struct XSettings XSettings;
+
+/* Resolves target xp_target(p, target)'s settings. Levels, highest first: the options' directories; the target's
+ * configuration; its .xcconfig; the project's configuration; its .xcconfig; the defaults table; the built-ins. Each
+ * level's assignment of a NAME is the one whose [sdk=][arch=][config=] conditions apply with the most conditions;
+ * $(inherited) is the next level's value. References expand with a visited set, at most 256 deep, and all the
+ * values together are at most xp_output_cap() bytes. 0 with *out, or 1 with why naming the setting and where it
+ * was set: a cycle, an unknown operator or condition, an .xcconfig refused, a construct no golden pins. */
+int xs_resolve(const XProject *, size_t target, const XSettingsOpts *, XSettings **out, char *why, size_t whysz);
+size_t xs_count(const XSettings *);                   /* sorted bytewise by name */
+const char *xs_name(const XSettings *, size_t i);
+const char *xs_value(const XSettings *, size_t i);    /* fully expanded */
+/* "target:CONFIG", "target-xcconfig:FILE:LINE", "project:CONFIG", "project-xcconfig:FILE:LINE", "default:N",
+ * "builtin": where the value's assignment is. */
+const char *xs_origin(const XSettings *, size_t i);
+const char *xs_get(const XSettings *, const char *name);   /* NULL if unset */
+const char *xs_xcode(const XSettings *);                   /* the defaults table used */
+void xs_free(XSettings *);
+
+#endif

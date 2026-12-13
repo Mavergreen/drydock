@@ -14,6 +14,10 @@
  *     prints them, byte for byte (see src/xcode/write_export.h); -r and sexport are taken and ignored, so shipyard's
  *     invocation of mulle works unchanged. It refuses whatever inputs refuses, and what no golden pins.
  *
+ *   drydock-xcode settings [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D] [--sdk-path P]
+ *                          [--developer-dir D] --target T PROJECT.xcodeproj
+ *     prints target T's build settings, NAME = value, sorted, as Xcode's -showBuildSettings (see src/xcode/settings.h).
+ *
  *   drydock-xcode xcconfig-dump FILE --root DIR
  *     for testing: prints the .xcconfig FILE's assignments, includes spliced in, one per line,
  *     FILE:LINE<TAB>NAME<TAB>CONDITIONS<TAB>VALUE (see src/xcode/xcconfig.h); an include outside DIR is refused.
@@ -31,6 +35,7 @@
 #include "asciiplist.h"
 #include "pbxproj.h"
 #include "plist_dump.h"
+#include "settings.h"
 #include "write_export.h"
 #include "write_inputs.h"
 #include "xcconfig.h"
@@ -39,10 +44,12 @@
 
 #define INPUTS_USAGE "drydock-xcode inputs --project ABS.xcodeproj --target NAME [--target NAME...] --output FILE.json"
 #define EXPORT_USAGE "drydock-xcode export [-r] -t NAME [-t NAME...] [sexport] PROJECT.xcodeproj"
+#define SETTINGS_USAGE "drydock-xcode settings [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
+    " [--sdk-path P] [--developer-dir D] --target T PROJECT.xcodeproj"
 #define XCCONFIG_USAGE "drydock-xcode xcconfig-dump FILE --root DIR"
 
 static int usage(void) {
-    fprintf(stderr, "usage: drydock-xcode plist-dump FILE\n       " INPUTS_USAGE "\n       " EXPORT_USAGE "\n       " XCCONFIG_USAGE "\n");
+    fprintf(stderr, "usage: drydock-xcode plist-dump FILE\n       " INPUTS_USAGE "\n       " EXPORT_USAGE "\n       " SETTINGS_USAGE "\n       " XCCONFIG_USAGE "\n");
     return 2;
 }
 
@@ -191,6 +198,64 @@ static int export_(int argc, char **argv) {
     return 0;
 }
 
+static int settings_usage(void) {
+    fprintf(stderr, "usage: " SETTINGS_USAGE "\n");
+    return 2;
+}
+
+/* Target T's settings, NAME = value per line; nothing printed on a refusal. */
+static int settings(int argc, char **argv) {
+    XSettingsOpts o;
+    const char *target = NULL, *project = NULL;
+    XProject *p;
+    XSettings *s;
+    char why[2048];
+    size_t i, total = 0;
+    int a;
+    memset(&o, 0, sizeof o);
+    for (a = 2; a < argc; a++) {
+        const char **slot = NULL;
+        if (!strcmp(argv[a], "--configuration")) slot = &o.configuration;
+        else if (!strcmp(argv[a], "--sdk")) slot = &o.sdk;
+        else if (!strcmp(argv[a], "--arch")) slot = &o.arch;
+        else if (!strcmp(argv[a], "--xcode")) slot = &o.xcode;
+        else if (!strcmp(argv[a], "--build-dir")) slot = &o.build_dir;
+        else if (!strcmp(argv[a], "--sdk-path")) slot = &o.sdk_path;
+        else if (!strcmp(argv[a], "--developer-dir")) slot = &o.developer_dir;
+        else if (!strcmp(argv[a], "--target")) slot = &target;
+        else if (argv[a][0] == '-' || project) return settings_usage();
+        else { project = argv[a]; continue; }
+        if (a + 1 >= argc || *slot || !argv[a + 1][0]) return settings_usage();
+        *slot = argv[++a];
+    }
+    if (!target || !project) return settings_usage();
+    if ((o.build_dir && o.build_dir[0] != '/') || (o.sdk_path && o.sdk_path[0] != '/') ||
+        (o.developer_dir && o.developer_dir[0] != '/'))
+        return settings_usage();
+    if (xp_open(project, &target, 1, &p, why, sizeof why)) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
+    if (xs_resolve(p, 0, &o, &s, why, sizeof why)) {
+        xp_close(p);
+        fprintf(stderr, "drydock-xcode: target %s: %s\n", target, why);
+        return 1;
+    }
+    /* -showBuildSettings prints no setting whose value is empty. */
+    for (i = 0; i < xs_count(s); i++)
+        if (*xs_value(s, i)) total += strlen(xs_name(s, i)) + strlen(xs_value(s, i)) + 4;
+    if (total > xp_output_cap()) {
+        fprintf(stderr, "drydock-xcode: target %s: its settings would make more than %lu bytes of output\n", target,
+                (unsigned long)xp_output_cap());
+        xs_free(s);
+        xp_close(p);
+        return 1;
+    }
+    for (i = 0; i < xs_count(s); i++)
+        if (*xs_value(s, i)) printf("%s = %s\n", xs_name(s, i), xs_value(s, i));
+    xs_free(s);
+    xp_close(p);
+    if (fflush(stdout) || ferror(stdout)) { fprintf(stderr, "drydock-xcode: cannot write the settings\n"); return 1; }
+    return 0;
+}
+
 /* The test-only reader: FILE:LINE<TAB>NAME<TAB>CONDITIONS<TAB>VALUE per assignment, nothing printed on a refusal. */
 static int xcconfig_dump(int argc, char **argv) {
     char why[1024], root[PATH_MAX];
@@ -215,6 +280,7 @@ static int xcconfig_dump(int argc, char **argv) {
 int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], "inputs")) return inputs(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "export")) return export_(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "settings")) return settings(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "xcconfig-dump")) return xcconfig_dump(argc, argv);
     if (argc != 3 || strcmp(argv[1], "plist-dump") || (argv[2][0] == '-' && argv[2][1])) return usage();
     return plist_dump_file(argv[2]);

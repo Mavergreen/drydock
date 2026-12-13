@@ -57,6 +57,8 @@ struct XProject {
     const char *main_group;
     int dirpath_set;   /* projectDirPath is not empty */
     XTarget *targets;
+    const char **tids;   /* each target's object id */
+    const char *root_id, *xcodeproj;
     size_t ntargets;
     char **strs;
     size_t nstrs, capstrs;
@@ -753,6 +755,7 @@ static int open_project(XProject *p, const char *xcodeproj, const char *const *n
     Slot *proj;
     int rc;
     if (!(file = keep(p, path_append(xcodeproj, "project.pbxproj")))) return -1;
+    if (!(p->xcodeproj = keep(p, dup_n(xcodeproj, strlen(xcodeproj))))) return -1;
     if (!(buf = read_all(p, file, &n))) return -1;
     rc = ap_read(buf, n, &p->plist, p->why, p->whysz);
     free(buf);
@@ -797,7 +800,9 @@ static int open_project(XProject *p, const char *xcodeproj, const char *const *n
         }
     }
     if (index_parents(p, objects)) return -1;
+    p->root_id = root_id;
     if (!(p->targets = calloc(nnames ? nnames : 1, sizeof *p->targets))) return oom(p);
+    if (!(p->tids = calloc(nnames ? nnames : 1, sizeof *p->tids))) return oom(p);
     for (i = 0; i < nnames; i++) {
         const Slot *found = NULL;
         for (j = 0; j < i; j++)
@@ -815,6 +820,7 @@ static int open_project(XProject *p, const char *xcodeproj, const char *const *n
         if (!found) return fail(p, "the project has no target %s", names[i]);
         if (!(p->targets[i].name = keep(p, dup_n(names[i], strlen(names[i]))))) return -1;
         p->ntargets = i + 1;
+        p->tids[i] = found->id;
         if (walk_target(p, found, &p->targets[i])) return -1;
     }
     return 0;
@@ -846,6 +852,44 @@ size_t xp_count(const XProject *p) { return p->ntargets; }
 
 const XTarget *xp_target(const XProject *p, size_t i) { return i < p->ntargets ? &p->targets[i] : NULL; }
 
+const BpNode *xp_object(const XProject *p, const char *id) {
+    long i = lookup(p, id);
+    return i < 0 ? NULL : p->slots[i].obj;
+}
+
+const char *xp_root_id(const XProject *p) { return p->root_id; }
+
+const char *xp_target_id(const XProject *p, size_t i) { return i < p->ntargets ? p->tids[i] : NULL; }
+
+const char *xp_dir(const XProject *p) { return p->root_real; }
+
+const char *xp_path(const XProject *p) { return p->xcodeproj; }
+
+int xp_ref_path(const XProject *cp, const char *id, const char **rel, char *why, size_t whysz) {
+    XProject *p = (XProject *)cp;   /* existing() caches what it resolves; what the project says does not change */
+    long i = lookup(p, id);
+    *rel = NULL;
+    if (i < 0) {
+        snprintf(why, whysz, "the project names object %s, which it does not define", id ? id : "(none)");
+        return 1;
+    }
+    if (!eq(p->slots[i].isa, "PBXFileReference")) {
+        snprintf(why, whysz, "%s is a %s, not a file reference", id, p->slots[i].isa);
+        return 1;
+    }
+    p->why = why;
+    p->whysz = whysz;
+    p->failed = 0;
+    *rel = existing(p, &p->slots[i]);
+    p->why = NULL;
+    if (!*rel || p->failed) {
+        *rel = NULL;
+        p->failed = 0;
+        return 1;
+    }
+    return 0;
+}
+
 void xp_close(XProject *p) {
     size_t i;
     if (!p) return;
@@ -855,6 +899,7 @@ void xp_close(XProject *p) {
                 (unsigned long)p->out);
     for (i = 0; i < p->ntargets; i++) free(p->targets[i].entries), free(p->targets[i].phases);
     free(p->targets);
+    free(p->tids);
     for (i = 0; i < p->nstrs; i++) free(p->strs[i]);
     free(p->strs);
     free(p->slots);

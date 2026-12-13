@@ -6,6 +6,8 @@
 
 #include <stddef.h>
 
+#include "bplist.h"
+
 typedef enum { XK_SOURCE, XK_MODEL, XK_NOT_COMPILED, XK_HEADER, XK_FILE, XK_VARIANT, XK_PRODUCT } XKind;
 typedef enum { XP_SOURCES, XP_HEADERS, XP_RESOURCES } XPhase;
 /* path: relative to the project's directory, or a product's name; type: the file type of a not-compiled entry, else
@@ -39,6 +41,16 @@ int xp_open_flags(const char *xcodeproj, const char *const *targets, size_t ntar
 size_t xp_count(const XProject *);
 const XTarget *xp_target(const XProject *, size_t i);   /* in the order given */
 void xp_close(XProject *);
+/* What the project holds, for the settings resolver: an object by id (NULL if absent); the root object's id; the
+ * id of the target xp_target(i) is; the project's directory, a real path. */
+const BpNode *xp_object(const XProject *, const char *id);
+const char *xp_root_id(const XProject *);
+const char *xp_target_id(const XProject *, size_t i);
+const char *xp_dir(const XProject *);
+const char *xp_path(const XProject *);   /* the .xcodeproj, as xp_open was given it */
+/* The path, relative to xp_dir, of file reference ID, resolved through its groups as an entry's is and checked to
+ * exist inside the project: 0 with *rel, or 1 with why. */
+int xp_ref_path(const XProject *, const char *id, const char **rel, char *why, size_t whysz);
 /* The most bytes of output drydock-xcode makes, 256 MB, as the most project it reads: xp_open refuses a target whose
  * entries would hold more, and the writers refuse output that would pass it, each naming the target. */
 size_t xp_output_cap(void);
