@@ -36,8 +36,8 @@ ln -s ../../outside.c "$T/reg/demo-1.0.4/src/lib.c"
 for v in 3.6.1 3.7.0; do mkdir -p "$T/reg/arb-$v/src/platform"; printf 'pub fn arb() {}\n' >"$T/reg/arb-$v/src/lib.rs"; done
 seq 1 40 | sed 's/^/\/\/ line /' >"$T/reg/arb-3.6.1/src/platform/osx.rs"
 { seq 1 7 | sed 's/^/\/\/ new /'; cat "$T/reg/arb-3.6.1/src/platform/osx.rs"; } >"$T/reg/arb-3.7.0/src/platform/osx.rs"
-(cd "$T/reg/demo-1.0.1" && fxcc -g -c src/lib.c -DDIS=1V1 -o lib.o)
-(cd "$T/reg/demo-x-1.0.1" && fxcc -g -c src/lib.c -o lib.o)
+(cd "$T/reg/demo-1.0.1" && fxcc -g -c src/lib.c -DDIS=1V1 -o lib.o) || exit 1
+(cd "$T/reg/demo-x-1.0.1" && fxcc -g -c src/lib.c -o lib.o) || exit 1
 mkdir -p "$T/root/bin"
 fxcc -c "$FX/refresh/app.c" -o "$T/app.o"
 fxcc "$T/app.o" "$T/reg/demo-1.0.1/lib.o" "$T/reg/demo-x-1.0.1/lib.o" -o "$T/root/bin/r"
