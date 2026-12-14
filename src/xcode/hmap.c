@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -757,6 +758,55 @@ static int project_headers(W *w) {
     return w->failed ? -1 : 0;
 }
 
+/* Data model E (an XCVersionGroup) generates no header, as settings-data-model's Xcode 7 Model.xcdatamodeld, whose maps
+ * are empty: its current version, a directory in it, holds a regular file contents naming no codeGenerationType. Else
+ * a refusal, in WHY. */
+static int model_quiet(W *w, const XEntry *e, char *why, size_t whysz) {
+    const BpNode *g = xp_object(w->p, e->ref_id), *v;
+    const char *cv = str_at(g, "currentVersion"), *vp, *tree;
+    char *path;
+    struct stat st;
+    FILE *f;
+    size_t n = 0, got;
+    char buf[4096 + 32];
+    int found = 0;
+    if (!cv || !(v = xp_object(w->p, cv)) || !(vp = str_at(v, "path")) || !*vp || strchr(vp, '/') ||
+        strcmp(vp, ".") == 0 || strcmp(vp, "..") == 0 || !(tree = str_at(v, "sourceTree")) || strcmp(tree, "<group>") != 0)
+        return failf(why, whysz, "its current version is not a file reference named in it");
+    if (!(path = malloc(strlen(xp_dir(w->p)) + strlen(e->path) + strlen(vp) + 12)))
+        return failf(why, whysz, "out of memory");
+    sprintf(path, "%s/%s/%s", xp_dir(w->p), e->path, vp);
+    if (lstat(path, &st) || !S_ISDIR(st.st_mode)) {
+        free(path);
+        return failf(why, whysz, "its current version %s is not a directory", vp);
+    }
+    strcat(path, "/contents");
+    if (lstat(path, &st) || !S_ISREG(st.st_mode) || !(f = fopen(path, "rb"))) {
+        free(path);
+        return failf(why, whysz, "its current version %s holds no contents file to read", vp);
+    }
+    free(path);
+    /* Read in pieces, each searched with the last 31 bytes before it, so a name split across two is found. */
+    while (!found && (got = fread(buf + n, 1, sizeof buf - 1 - n, f)) > 0) {
+        n += got;
+        buf[n] = '\0';
+        if (memchr(buf, '\0', n)) {
+            fclose(f);
+            return failf(why, whysz, "its current version's contents hold a NUL byte");
+        }
+        found = strstr(buf, "codeGenerationType") != NULL;
+        if (n > 31) {
+            memmove(buf, buf + n - 31, 31);
+            n = 31;
+        }
+    }
+    if (ferror(f)) found = -1;
+    fclose(f);
+    if (found < 0) return failf(why, whysz, "its current version's contents could not be read");
+    if (found) return failf(why, whysz, "its current version's entities name a codeGenerationType");
+    return 0;
+}
+
 /* The target's own phases: what may make a header Xcode maps as generated is refused. */
 static int check_generators(W *w) {
     const XTarget *t = xp_target(w->p, w->target);
@@ -765,9 +815,11 @@ static int check_generators(W *w) {
     for (i = 0; i < t->n; i++) {
         const XEntry *e = &t->entries[i];
         const char *ty;
-        if (e->kind == XK_MODEL)
-            fail(w, "target %s compiles data model %s, whose generated headers no golden pins in the header maps",
-                 t->name, e->path);
+        char sub[256];
+        if (e->kind == XK_MODEL &&
+            (e->phase != XP_SOURCES ? failf(sub, sizeof sub, "it is in no Sources phase") : model_quiet(w, e, sub, sizeof sub)))
+            fail(w, "target %s compiles data model %s: %s; no golden pins the headers it may generate in the header "
+                 "maps", t->name, e->path, sub);
         else if (e->phase == XP_RESOURCES && e->ref_id && (ty = ftype(w, e->ref_id, xp_object(w->p, e->ref_id))) &&
                  mapped_type(ty))
             fail(w, "target %s copies header %s as a resource; no golden pins it in the header maps", t->name, e->path);

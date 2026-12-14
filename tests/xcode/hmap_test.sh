@@ -840,6 +840,36 @@ for m in 'CLANG_ENABLE_MODULES = NO;:CLANG_ENABLE_MODULES = YES;' 'DEFINES_MODUL
     --xcode 27 --build-dir "$B" --sdk-path "$S" --target ColorPicker "$W/project.xcodeproj"
 done
 
+# A data model compiled: settings-data-model's, an Xcode 7 model naming no codeGenerationType, generates no header,
+# and its maps are empty, as the goldens compared above. Its current version's contents naming one, missing (iTerm2's
+# skeleton lays out its model's directory alone), a link, or a model in no Sources phase: refused.
+M=Model.xcdatamodeld/Model.xcdatamodel
+lay settings-data-model
+sed 's|<entity name="Item" |<entity name="Item" codeGenerationType="class" |' "$FX/settings-data-model/$M/contents" >"$W/$M/contents"
+grep -q 'codeGenerationType="class"' "$W/$M/contents" || flunk "settings-data-model's entity was not given a codeGenerationType"
+refused "a data model whose entity names a codeGenerationType" Model.xcdatamodeld codeGenerationType -- --build-dir "$B" \
+  --target App "$W/project.xcodeproj"
+awk 'BEGIN { for (i = 0; i < 1000; i++) printf "<!-- %04d padding the contents past one read -->\n", i }
+  { print } /<entity / { print "<!-- codeGenerationType -->" }' "$FX/settings-data-model/$M/contents" >"$W/$M/contents"
+refused "a data model naming codeGenerationType past its first 4096 bytes" Model.xcdatamodeld codeGenerationType -- \
+  --build-dir "$B" --target App "$W/project.xcodeproj"
+lay settings-data-model
+rm "$W/$M/contents"
+refused "a data model whose current version holds no contents" Model.xcdatamodeld 'no contents file' -- \
+  --build-dir "$B" --target App "$W/project.xcodeproj"
+lay settings-data-model
+mv "$W/$M/contents" "$T/contents" && ln -s "$T/contents" "$W/$M/contents" || exit 1
+refused "a data model whose contents is a link" Model.xcdatamodeld 'no contents file' -- \
+  --build-dir "$B" --target App "$W/project.xcodeproj"
+lay settings-data-model
+sed '/currentVersion = /d' "$FX/settings-data-model/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
+refused "a data model with no current version" Model.xcdatamodeld 'current version' -- \
+  --build-dir "$B" --target App "$W/project.xcodeproj"
+real iterm2-3.0.15
+run --xcode 27 --configuration Deployment --build-dir "$B" --sdk-path "$S" --target iTerm2 "$W/project.xcodeproj"
+grep -q 'data model Model.xcdatamodeld: its current version Model.xcdatamodel is not a directory' "$T/err" &&
+  pass "iTerm2's data model, laid out as a directory alone, is refused" || flunk "iTerm2's data model: exit $rc, $(cat "$T/err")"
+
 # Usage.
 usage() {  # WHAT VERB ARG...
   _what=$1 _verb=$2; shift 2

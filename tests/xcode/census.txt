@@ -51,7 +51,7 @@ iterm2-3.0.15	SSKeychain	drydock-xcode: target SSKeychain, objective-c: ENABLE_N
 iterm2-3.0.15	SSKeychain	drydock-xcode: target SSKeychain, objective-c: GCC_ENABLE_OBJC_EXCEPTIONS = YES (target:Deployment): no golden shows a compile with it set, so flags cannot say what it gives
 iterm2-3.0.15	SSKeychain	drydock-xcode: target SSKeychain, objective-c: GCC_VERSION = com.apple.compilers.llvm.clang.1_0 (project:Deployment): no golden shows a compile with it set, so flags cannot say what it gives
 iterm2-3.0.15	SSKeychain	drydock-xcode: target SSKeychain, objective-c: GCC_WARN_SIGN_COMPARE = NO (project:Deployment): no golden shows a compile with it set, so flags cannot say what it gives
-iterm2-3.0.15	iTerm2	drydock-xcode: target iTerm2, objective-c: flags needs the header maps hmap cannot write: target iTerm2 compiles data model Model.xcdatamodeld, whose generated headers no golden pins in the header maps
+iterm2-3.0.15	iTerm2	drydock-xcode: target iTerm2, objective-c: flags needs the header maps hmap cannot write: target iTerm2 compiles data model Model.xcdatamodeld: its current version Model.xcdatamodel is not a directory; no golden pins the headers it may generate in the header maps
 iterm2-3.0.15	iTerm2	drydock-xcode: target iTerm2, objective-c: GCC_WARN_PROTOTYPE_CONVERSION = NO (project:Deployment): Xcode 27.2 does not know it as flags does, and its name says it bears on a compile
 iterm2-3.0.15	iTerm2	drydock-xcode: target iTerm2, objective-c: GCC_WARN_ABOUT_MISSING_PROTOTYPES = YES (target:Deployment): no golden pins its clang arguments in objective-c
 iterm2-3.0.15	iTerm2	drydock-xcode: target iTerm2, objective-c: GCC_WARN_MISSING_PARENTHESES = YES (target:Deployment): no golden pins its clang arguments in objective-c
@@ -164,7 +164,7 @@ iterm2-3.2.9	SSKeychain	drydock-xcode: target SSKeychain, objective-c: GCC_NO_CO
 iterm2-3.2.9	SSKeychain	drydock-xcode: target SSKeychain, objective-c: GCC_VERSION = com.apple.compilers.llvm.clang.1_0 (project:Deployment): no golden shows a compile with it set, so flags cannot say what it gives
 iterm2-3.2.9	SSKeychain	drydock-xcode: target SSKeychain, objective-c: GCC_WARN_SIGN_COMPARE = NO (project:Deployment): no golden shows a compile with it set, so flags cannot say what it gives
 iterm2-3.2.9	iTerm2	drydock-xcode: target iTerm2, objective-c: flags needs the header maps hmap cannot write: USE_HEADERMAP = NO (target:Deployment): no golden pins the header maps or search paths then (YES)
-iterm2-3.2.9	iTerm2	drydock-xcode: target iTerm2, objective-c: flags needs the header maps hmap cannot write: target iTerm2 compiles data model Model.xcdatamodeld, whose generated headers no golden pins in the header maps
+iterm2-3.2.9	iTerm2	drydock-xcode: target iTerm2, objective-c: flags needs the header maps hmap cannot write: target iTerm2 compiles data model Model.xcdatamodeld: its current version Model.xcdatamodel is not a directory; no golden pins the headers it may generate in the header maps
 iterm2-3.2.9	iTerm2	drydock-xcode: target iTerm2, objective-c: GCC_WARN_PROTOTYPE_CONVERSION = NO (project:Deployment): Xcode 27.2 does not know it as flags does, and its name says it bears on a compile
 iterm2-3.2.9	iTerm2	drydock-xcode: target iTerm2, objective-c: GCC_WARN_ABOUT_MISSING_PROTOTYPES = YES (target:Deployment): no golden pins its clang arguments in objective-c
 iterm2-3.2.9	iTerm2	drydock-xcode: target iTerm2, objective-c: GCC_WARN_ABOUT_RETURN_TYPE = YES (project:Deployment): no golden pins its clang arguments in objective-c

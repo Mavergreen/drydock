@@ -453,9 +453,9 @@ static const XdEntry kRefused27_application[] = {
     {"INSTALL_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"JAVA_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"LD_RUNPATH_SEARCH_PATHS_YES", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-product-types App Release */
+    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-data-model App Release */
     {"LINK_FILE_LIST_normal_x86_64", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-product-types App Release */
+    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-data-model App Release */
     {"LM_AUX_CONST_METADATA_LIST_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"LOCALIZED_RESOURCES_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"MACH_O_TYPE", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
@@ -497,7 +497,7 @@ static const XdEntry kRefused27_application[] = {
     {"STRIP_STYLE", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"SUPPORTS_MACCATALYST", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"SUPPORTS_ON_DEMAND_RESOURCES", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-product-types App Release */
+    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-data-model App Release */
     {"SWIFT_RESPONSE_FILE_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"SYSTEM_EXTENSIONS_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"SYSTEM_EXTENSIONS_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
@@ -511,7 +511,7 @@ static const XdEntry kRefused27_application[] = {
     {"USER_LIBRARY_DIR", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"VERSIONPLIST_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"VERSION_INFO_BUILDER", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"WRAPPER_EXTENSION", "set"},  /* settings-product-types App Release */
+    {"WRAPPER_EXTENSION", "set"},  /* settings-data-model App Release */
     {"WRAPPER_NAME", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"WRAPPER_SUFFIX", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"XPCSERVICES_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
