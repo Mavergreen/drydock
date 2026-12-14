@@ -79,7 +79,7 @@ jobs:
   capture:
     needs: gate
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
         with:

@@ -604,7 +604,7 @@ jobs:
     needs: [build]
     if: needs.build.outputs.publish == 'yes'
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       # Rosetta writes a translation under /var/db/oah for each x86_64 binary it runs, so a file that appears
       # there between this step and this job's last is something the job ran translated. The last step names it.
