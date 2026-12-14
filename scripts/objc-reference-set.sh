@@ -956,6 +956,7 @@ build() {
         done
         printf '\n'
       }
+      [ $? -eq 0 ] || return 1
       printf '    ],\n'
       if [ -d "$work/floor.units.d" ] || [ -n "$IMAGE_EXCLUSIONS" ]; then
         if [ -z "$IMAGE_EXCLUSIONS" ]; then printf '    "image_exclusions": [],\n'
