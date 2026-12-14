@@ -435,9 +435,6 @@ static const XdEntry kRefused27_application[] = {
     {"EXTENSIONS_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"FRAMEWORKS_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"FULL_PRODUCT_NAME", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"GCC_DYNAMIC_NO_PIC", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"GCC_INLINES_ARE_PRIVATE_EXTERN", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"GCC_SYMBOLS_PRIVATE_EXTERN", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"GENERATE_PKGINFO_FILE", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"GID", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"GROUP", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
@@ -527,6 +524,248 @@ static const XdEntry kRefused27_application[] = {
     {"__IS_NOT_SIMULATOR", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"__IS_NOT_SIMULATOR_simulator", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
 };
+/* The defaults of Xcode for a com.apple.product-type.application where the table differs or has none, as every golden of one shows them
+ * (the first named); for a search path, the value below its rule. */
+static const XdEntry kTyped27_application[] = {
+    {"GCC_DYNAMIC_NO_PIC", "NO"},  /* iterm2-3.0.15 iTerm2 Deployment */
+    {"GCC_INLINES_ARE_PRIVATE_EXTERN", "YES"},  /* iterm2-3.0.15 iTerm2 Deployment */
+    {"GCC_SYMBOLS_PRIVATE_EXTERN", "YES"},  /* iterm2-3.0.15 iTerm2 Deployment */
+};
+/* Refused for a com.apple.product-type.bundle: "set", a golden of one shows a value Xcode gives it (the first such named);
+ * "unseen", none shows its default. */
+static const XdEntry kRefused27_bundle[] = {
+    {"ALTERNATE_GROUP", "set"},  /* settings-more-products Bundle Release */
+    {"ALTERNATE_OWNER", "set"},  /* settings-more-products Bundle Release */
+    {"ARCHS_BASE", "set"},  /* settings-more-products Bundle Release */
+    {"CACHE_ROOT", "set"},  /* settings-more-products Bundle Release */
+    {"CCHROOT", "set"},  /* settings-more-products Bundle Release */
+    {"CLANG_MODULES_BUILD_SESSION_FILE", "set"},  /* settings-more-products Bundle Release */
+    {"CODESIGNING_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"CODE_SIGNING_ALLOWED", "set"},  /* settings-more-products Bundle Release */
+    {"CODE_SIGNING_REQUIRED", "set"},  /* settings-more-products Bundle Release */
+    {"CODE_SIGN_STYLE", "unseen"},
+    {"COMPILATION_CACHE_CAS_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"CONTENTS_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"CONTENTS_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* settings-more-products Bundle Release */
+    {"CONTENTS_FOLDER_PATH_SHALLOW_BUNDLE_YES", "set"},  /* settings-more-products Bundle Release */
+    {"DEVELOPMENT_LANGUAGE", "set"},  /* settings-more-products Bundle Release */
+    {"DOCUMENTATION_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"DWARF_DSYM_FILE_NAME", "set"},  /* settings-more-products Bundle Release */
+    {"ENTITLEMENTS_REQUIRED", "set"},  /* settings-more-products Bundle Release */
+    {"EXECUTABLES_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"EXECUTABLE_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"EXECUTABLE_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* settings-more-products Bundle Release */
+    {"EXECUTABLE_FOLDER_PATH_SHALLOW_BUNDLE_YES", "set"},  /* settings-more-products Bundle Release */
+    {"EXECUTABLE_NAME", "set"},  /* settings-more-products Bundle Release */
+    {"EXECUTABLE_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"EXTENSIONS_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"FRAMEWORKS_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"FULL_PRODUCT_NAME", "set"},  /* settings-more-products Bundle Release */
+    {"GENERATE_PKGINFO_FILE", "set"},  /* settings-more-products Bundle Release */
+    {"GID", "set"},  /* settings-more-products Bundle Release */
+    {"GROUP", "set"},  /* settings-more-products Bundle Release */
+    {"HEADERMAP_USES_VFS", "set"},  /* settings-more-products Bundle Release */
+    {"HOME", "set"},  /* settings-more-products Bundle Release */
+    {"HOST_ARCH", "set"},  /* settings-more-products Bundle Release */
+    {"INFOPLIST_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"INFOSTRINGS_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"INSTALL_DIR", "set"},  /* settings-more-products Bundle Release */
+    {"INSTALL_GROUP", "set"},  /* settings-more-products Bundle Release */
+    {"INSTALL_OWNER", "set"},  /* settings-more-products Bundle Release */
+    {"JAVA_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-more-products Bundle Release */
+    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-more-products Bundle Release */
+    {"LOCALIZED_RESOURCES_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"MACH_O_TYPE", "set"},  /* settings-more-products Bundle Release */
+    {"MAC_OS_X_PRODUCT_BUILD_VERSION", "set"},  /* settings-more-products Bundle Release */
+    {"MAC_OS_X_VERSION_ACTUAL", "set"},  /* settings-more-products Bundle Release */
+    {"MAC_OS_X_VERSION_MAJOR", "set"},  /* settings-more-products Bundle Release */
+    {"MAC_OS_X_VERSION_MINOR", "set"},  /* settings-more-products Bundle Release */
+    {"METAL_LIBRARY_OUTPUT_DIR", "set"},  /* settings-more-products Bundle Release */
+    {"MODULES_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"NATIVE_ARCH", "set"},  /* settings-more-products Bundle Release */
+    {"NATIVE_ARCH_32_BIT", "set"},  /* settings-more-products Bundle Release */
+    {"NATIVE_ARCH_64_BIT", "set"},  /* settings-more-products Bundle Release */
+    {"NATIVE_ARCH_ACTUAL", "set"},  /* settings-more-products Bundle Release */
+    {"ONLY_ARCH", "set"},  /* settings-more-products Bundle Release */
+    {"PACKAGE_TYPE", "set"},  /* settings-more-products Bundle Release */
+    {"PATH", "set"},  /* settings-more-products Bundle Release */
+    {"PBDEVELOPMENTPLIST_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"PKGINFO_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"PLUGINS_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"PRIVATE_HEADERS_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"PRODUCT_BUNDLE_IDENTIFIER", "unseen"},
+    {"PRODUCT_BUNDLE_PACKAGE_TYPE", "set"},  /* settings-more-products Bundle Release */
+    {"PRODUCT_TYPE", "set"},  /* settings-more-products Bundle Release */
+    {"PROJECT_GUID", "set"},  /* settings-more-products Bundle Release */
+    {"PUBLIC_HEADERS_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"SCRIPTS_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"SDK_STAT_CACHE_DIR", "set"},  /* settings-more-products Bundle Release */
+    {"SDK_STAT_CACHE_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"SHALLOW_BUNDLE_PLATFORM", "set"},  /* settings-more-products Bundle Release */
+    {"SHALLOW_BUNDLE_TRIPLE", "set"},  /* settings-more-products Bundle Release */
+    {"SHALLOW_BUNDLE_ios_macabi", "set"},  /* settings-more-products Bundle Release */
+    {"SHALLOW_BUNDLE_macos", "set"},  /* settings-more-products Bundle Release */
+    {"SHARED_FRAMEWORKS_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"SHARED_SUPPORT_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"STRIP_STYLE", "set"},  /* settings-more-products Bundle Release */
+    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-more-products Bundle Release */
+    {"SYSTEM_EXTENSIONS_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"SYSTEM_EXTENSIONS_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* settings-more-products Bundle Release */
+    {"SYSTEM_EXTENSIONS_FOLDER_PATH_SHALLOW_BUNDLE_YES", "set"},  /* settings-more-products Bundle Release */
+    {"UID", "set"},  /* settings-more-products Bundle Release */
+    {"UNLOCALIZED_RESOURCES_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"UNLOCALIZED_RESOURCES_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* settings-more-products Bundle Release */
+    {"UNLOCALIZED_RESOURCES_FOLDER_PATH_SHALLOW_BUNDLE_YES", "set"},  /* settings-more-products Bundle Release */
+    {"USER", "set"},  /* settings-more-products Bundle Release */
+    {"USER_APPS_DIR", "set"},  /* settings-more-products Bundle Release */
+    {"USER_LIBRARY_DIR", "set"},  /* settings-more-products Bundle Release */
+    {"VERSIONPLIST_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"VERSION_INFO_BUILDER", "set"},  /* settings-more-products Bundle Release */
+    {"WRAPPER_EXTENSION", "set"},  /* settings-more-products Bundle Release */
+    {"WRAPPER_NAME", "set"},  /* settings-more-products Bundle Release */
+    {"WRAPPER_SUFFIX", "set"},  /* settings-more-products Bundle Release */
+    {"XPCSERVICES_FOLDER_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"_DEVELOPMENT_TEAM_IS_EMPTY", "set"},  /* settings-more-products Bundle Release */
+    {"_WRAPPER_CONTENTS_DIR", "set"},  /* settings-more-products Bundle Release */
+    {"_WRAPPER_CONTENTS_DIR_SHALLOW_BUNDLE_NO", "set"},  /* settings-more-products Bundle Release */
+    {"_WRAPPER_PARENT_PATH", "set"},  /* settings-more-products Bundle Release */
+    {"_WRAPPER_PARENT_PATH_SHALLOW_BUNDLE_NO", "set"},  /* settings-more-products Bundle Release */
+    {"_WRAPPER_RESOURCES_DIR", "set"},  /* settings-more-products Bundle Release */
+    {"_WRAPPER_RESOURCES_DIR_SHALLOW_BUNDLE_NO", "set"},  /* settings-more-products Bundle Release */
+    {"__ARCHS__", "set"},  /* settings-more-products Bundle Release */
+};
+/* The defaults of Xcode for a com.apple.product-type.bundle where the table differs or has none, as every golden of one shows them
+ * (the first named); for a search path, the value below its rule. */
+static const XdEntry kTyped27_bundle[] = {
+    {"GCC_INLINES_ARE_PRIVATE_EXTERN", "YES"},  /* settings-more-products Bundle Release */
+    {"SKIP_INSTALL", "YES"},  /* settings-more-products Bundle Release */
+};
+/* Refused for a com.apple.product-type.bundle.unit-test: "set", a golden of one shows a value Xcode gives it (the first such named);
+ * "unseen", none shows its default. */
+static const XdEntry kRefused27_bundle_unit_test[] = {
+    {"ALTERNATE_GROUP", "set"},  /* settings-unit-test Tests Release */
+    {"ALTERNATE_OWNER", "set"},  /* settings-unit-test Tests Release */
+    {"ARCHS_BASE", "set"},  /* settings-unit-test Tests Release */
+    {"CACHE_ROOT", "set"},  /* settings-unit-test Tests Release */
+    {"CCHROOT", "set"},  /* settings-unit-test Tests Release */
+    {"CLANG_MODULES_BUILD_SESSION_FILE", "set"},  /* settings-unit-test Tests Release */
+    {"CODESIGNING_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"CODE_SIGNING_ALLOWED", "set"},  /* settings-unit-test Tests Release */
+    {"CODE_SIGNING_REQUIRED", "set"},  /* settings-unit-test Tests Release */
+    {"CODE_SIGN_STYLE", "unseen"},
+    {"COMPILATION_CACHE_CAS_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"CONTENTS_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"CONTENTS_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* settings-unit-test Tests Release */
+    {"CONTENTS_FOLDER_PATH_SHALLOW_BUNDLE_YES", "set"},  /* settings-unit-test Tests Release */
+    {"DEVELOPMENT_LANGUAGE", "set"},  /* settings-unit-test Tests Release */
+    {"DOCUMENTATION_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"DWARF_DSYM_FILE_NAME", "set"},  /* settings-unit-test Tests Release */
+    {"ENTITLEMENTS_REQUIRED", "set"},  /* settings-unit-test Tests Release */
+    {"EXECUTABLES_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"EXECUTABLE_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"EXECUTABLE_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* settings-unit-test Tests Release */
+    {"EXECUTABLE_FOLDER_PATH_SHALLOW_BUNDLE_YES", "set"},  /* settings-unit-test Tests Release */
+    {"EXECUTABLE_NAME", "set"},  /* settings-unit-test Tests Release */
+    {"EXECUTABLE_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"EXTENSIONS_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"FRAMEWORKS_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"FULL_PRODUCT_NAME", "set"},  /* settings-unit-test Tests Release */
+    {"GENERATED_TEST_ENTRY_POINT_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"GENERATE_PKGINFO_FILE", "set"},  /* settings-unit-test Tests Release */
+    {"GID", "set"},  /* settings-unit-test Tests Release */
+    {"GROUP", "set"},  /* settings-unit-test Tests Release */
+    {"HEADERMAP_USES_VFS", "set"},  /* settings-unit-test Tests Release */
+    {"HOME", "set"},  /* settings-unit-test Tests Release */
+    {"HOST_ARCH", "set"},  /* settings-unit-test Tests Release */
+    {"INFOPLIST_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"INFOSTRINGS_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"INSTALL_DIR", "set"},  /* settings-unit-test Tests Release */
+    {"INSTALL_GROUP", "set"},  /* settings-unit-test Tests Release */
+    {"INSTALL_OWNER", "set"},  /* settings-unit-test Tests Release */
+    {"JAVA_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"LD_RUNPATH_SEARCH_PATHS", "set"},  /* settings-unit-test Tests Release */
+    {"LD_RUNPATH_SEARCH_PATHS_SHALLOW_BUNDLE_NO", "set"},  /* settings-unit-test Tests Release */
+    {"LD_RUNPATH_SEARCH_PATHS_SHALLOW_BUNDLE_YES", "set"},  /* settings-unit-test Tests Release */
+    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-unit-test Tests Release */
+    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-unit-test Tests Release */
+    {"LOCALIZED_RESOURCES_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"MACH_O_TYPE", "set"},  /* settings-unit-test Tests Release */
+    {"MAC_OS_X_PRODUCT_BUILD_VERSION", "set"},  /* settings-unit-test Tests Release */
+    {"MAC_OS_X_VERSION_ACTUAL", "set"},  /* settings-unit-test Tests Release */
+    {"MAC_OS_X_VERSION_MAJOR", "set"},  /* settings-unit-test Tests Release */
+    {"MAC_OS_X_VERSION_MINOR", "set"},  /* settings-unit-test Tests Release */
+    {"METAL_LIBRARY_OUTPUT_DIR", "set"},  /* settings-unit-test Tests Release */
+    {"MODULES_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"NATIVE_ARCH", "set"},  /* settings-unit-test Tests Release */
+    {"NATIVE_ARCH_32_BIT", "set"},  /* settings-unit-test Tests Release */
+    {"NATIVE_ARCH_64_BIT", "set"},  /* settings-unit-test Tests Release */
+    {"NATIVE_ARCH_ACTUAL", "set"},  /* settings-unit-test Tests Release */
+    {"ONLY_ARCH", "set"},  /* settings-unit-test Tests Release */
+    {"OTHER_SWIFT_FLAGS", "set"},  /* settings-unit-test Tests Release */
+    {"PACKAGE_TYPE", "set"},  /* settings-unit-test Tests Release */
+    {"PATH", "set"},  /* settings-unit-test Tests Release */
+    {"PBDEVELOPMENTPLIST_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"PKGINFO_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"PLUGINS_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"PRIVATE_HEADERS_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"PRODUCT_BUNDLE_IDENTIFIER", "unseen"},
+    {"PRODUCT_BUNDLE_PACKAGE_TYPE", "set"},  /* settings-unit-test Tests Release */
+    {"PRODUCT_SPECIFIC_LDFLAGS", "set"},  /* settings-unit-test Tests Release */
+    {"PRODUCT_SPECIFIC_LDFLAGS_NO_XCTEST_NO", "set"},  /* settings-unit-test Tests Release */
+    {"PRODUCT_TYPE", "set"},  /* settings-unit-test Tests Release */
+    {"PRODUCT_TYPE_SWIFT_STDLIB_TOOL_FLAGS", "set"},  /* settings-unit-test Tests Release */
+    {"PRODUCT_TYPE_SWIFT_STDLIB_TOOL_FLAGS_NO_XCTEST_NO", "set"},  /* settings-unit-test Tests Release */
+    {"PROJECT_GUID", "set"},  /* settings-unit-test Tests Release */
+    {"PROVISIONING_PROFILE_REQUIRED", "set"},  /* settings-unit-test Tests Release */
+    {"PROVISIONING_PROFILE_SUPPORTED", "set"},  /* settings-unit-test Tests Release */
+    {"PUBLIC_HEADERS_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"SCRIPTS_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"SDK_STAT_CACHE_DIR", "set"},  /* settings-unit-test Tests Release */
+    {"SDK_STAT_CACHE_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"SHALLOW_BUNDLE_PLATFORM", "set"},  /* settings-unit-test Tests Release */
+    {"SHALLOW_BUNDLE_TRIPLE", "set"},  /* settings-unit-test Tests Release */
+    {"SHALLOW_BUNDLE_ios_macabi", "set"},  /* settings-unit-test Tests Release */
+    {"SHALLOW_BUNDLE_macos", "set"},  /* settings-unit-test Tests Release */
+    {"SHARED_FRAMEWORKS_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"SHARED_SUPPORT_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"STRIP_STYLE", "set"},  /* settings-unit-test Tests Release */
+    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-unit-test Tests Release */
+    {"SWIFT_SYSTEM_INCLUDE_PATHS", "set"},  /* settings-unit-test Tests Release */
+    {"SYSTEM_EXTENSIONS_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"SYSTEM_EXTENSIONS_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* settings-unit-test Tests Release */
+    {"SYSTEM_EXTENSIONS_FOLDER_PATH_SHALLOW_BUNDLE_YES", "set"},  /* settings-unit-test Tests Release */
+    {"UID", "set"},  /* settings-unit-test Tests Release */
+    {"UNLOCALIZED_RESOURCES_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"UNLOCALIZED_RESOURCES_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* settings-unit-test Tests Release */
+    {"UNLOCALIZED_RESOURCES_FOLDER_PATH_SHALLOW_BUNDLE_YES", "set"},  /* settings-unit-test Tests Release */
+    {"USER", "set"},  /* settings-unit-test Tests Release */
+    {"USER_APPS_DIR", "set"},  /* settings-unit-test Tests Release */
+    {"USER_LIBRARY_DIR", "set"},  /* settings-unit-test Tests Release */
+    {"VERSIONPLIST_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"VERSION_INFO_BUILDER", "set"},  /* settings-unit-test Tests Release */
+    {"WRAPPER_EXTENSION", "set"},  /* settings-unit-test Tests Release */
+    {"WRAPPER_NAME", "set"},  /* settings-unit-test Tests Release */
+    {"WRAPPER_SUFFIX", "set"},  /* settings-unit-test Tests Release */
+    {"XPCSERVICES_FOLDER_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"_DEVELOPMENT_TEAM_IS_EMPTY", "set"},  /* settings-unit-test Tests Release */
+    {"_WRAPPER_CONTENTS_DIR", "set"},  /* settings-unit-test Tests Release */
+    {"_WRAPPER_CONTENTS_DIR_SHALLOW_BUNDLE_NO", "set"},  /* settings-unit-test Tests Release */
+    {"_WRAPPER_PARENT_PATH", "set"},  /* settings-unit-test Tests Release */
+    {"_WRAPPER_PARENT_PATH_SHALLOW_BUNDLE_NO", "set"},  /* settings-unit-test Tests Release */
+    {"_WRAPPER_RESOURCES_DIR", "set"},  /* settings-unit-test Tests Release */
+    {"_WRAPPER_RESOURCES_DIR_SHALLOW_BUNDLE_NO", "set"},  /* settings-unit-test Tests Release */
+    {"__ARCHS__", "set"},  /* settings-unit-test Tests Release */
+};
+/* The defaults of Xcode for a com.apple.product-type.bundle.unit-test where the table differs or has none, as every golden of one shows them
+ * (the first named); for a search path, the value below its rule. */
+static const XdEntry kTyped27_bundle_unit_test[] = {
+    {"ENABLE_TESTING_SEARCH_PATHS", "YES"},  /* settings-unit-test Tests Release */
+    {"GCC_INLINES_ARE_PRIVATE_EXTERN", "YES"},  /* settings-unit-test Tests Release */
+    {"LIBRARY_SEARCH_PATHS", "  $(DEVELOPER_DIR)/Platforms/MacOSX.platform/Developer/usr/lib"},  /* settings-unit-test Tests Release */
+    {"SKIP_INSTALL", "YES"},  /* settings-unit-test Tests Release */
+    {"SYSTEM_FRAMEWORK_SEARCH_PATHS", "  $(DEVELOPER_DIR)/Platforms/MacOSX.platform/Developer/Library/Frameworks"},  /* settings-unit-test Tests Release */
+};
 /* Refused for a com.apple.product-type.framework: "set", a golden of one shows a value Xcode gives it (the first such named);
  * "unseen", none shows its default. */
 static const XdEntry kRefused27_framework[] = {
@@ -560,7 +799,6 @@ static const XdEntry kRefused27_framework[] = {
     {"EXTENSIONS_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"FRAMEWORKS_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"FULL_PRODUCT_NAME", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"GCC_INLINES_ARE_PRIVATE_EXTERN", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"GENERATE_PKGINFO_FILE", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"GID", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"GROUP", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
@@ -644,6 +882,88 @@ static const XdEntry kRefused27_framework[] = {
     {"_WRAPPER_RESOURCES_DIR", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"_WRAPPER_RESOURCES_DIR_SHALLOW_BUNDLE_NO", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"__ARCHS__", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
+};
+/* The defaults of Xcode for a com.apple.product-type.framework where the table differs or has none, as every golden of one shows them
+ * (the first named); for a search path, the value below its rule. */
+static const XdEntry kTyped27_framework[] = {
+    {"GCC_INLINES_ARE_PRIVATE_EXTERN", "YES"},  /* colorpicker-3.2.9 ColorPicker Release */
+};
+/* Refused for a com.apple.product-type.library.dynamic: "set", a golden of one shows a value Xcode gives it (the first such named);
+ * "unseen", none shows its default. */
+static const XdEntry kRefused27_library_dynamic[] = {
+    {"ALTERNATE_GROUP", "set"},  /* settings-more-products Dylib Release */
+    {"ALTERNATE_OWNER", "set"},  /* settings-more-products Dylib Release */
+    {"ARCHS_BASE", "set"},  /* settings-more-products Dylib Release */
+    {"CACHE_ROOT", "set"},  /* settings-more-products Dylib Release */
+    {"CCHROOT", "set"},  /* settings-more-products Dylib Release */
+    {"CLANG_MODULES_BUILD_SESSION_FILE", "set"},  /* settings-more-products Dylib Release */
+    {"CODESIGNING_FOLDER_PATH", "set"},  /* settings-more-products Dylib Release */
+    {"CODE_SIGNING_ALLOWED", "set"},  /* settings-more-products Dylib Release */
+    {"CODE_SIGNING_REQUIRED", "set"},  /* settings-more-products Dylib Release */
+    {"CODE_SIGN_STYLE", "unseen"},
+    {"COMPILATION_CACHE_CAS_PATH", "set"},  /* settings-more-products Dylib Release */
+    {"DEVELOPMENT_LANGUAGE", "set"},  /* settings-more-products Dylib Release */
+    {"DWARF_DSYM_FILE_NAME", "set"},  /* settings-more-products Dylib Release */
+    {"DYLIB_COMPATIBILITY_VERSION", "set"},  /* settings-more-products Dylib Release */
+    {"DYLIB_CURRENT_VERSION", "set"},  /* settings-more-products Dylib Release */
+    {"DYLIB_INSTALL_NAME_BASE", "set"},  /* settings-more-products Dylib Release */
+    {"DYLIB_INSTALL_NAME_BASE_apple", "set"},  /* settings-more-products Dylib Release */
+    {"ENTITLEMENTS_REQUIRED", "set"},  /* settings-more-products Dylib Release */
+    {"EXECUTABLE_EXTENSION", "set"},  /* settings-more-products Dylib Release */
+    {"EXECUTABLE_NAME", "set"},  /* settings-more-products Dylib Release */
+    {"EXECUTABLE_PATH", "set"},  /* settings-more-products Dylib Release */
+    {"EXECUTABLE_SUFFIX", "set"},  /* settings-more-products Dylib Release */
+    {"FULL_PRODUCT_NAME", "set"},  /* settings-more-products Dylib Release */
+    {"GENERATE_PKGINFO_FILE", "set"},  /* settings-more-products Dylib Release */
+    {"GID", "set"},  /* settings-more-products Dylib Release */
+    {"GROUP", "set"},  /* settings-more-products Dylib Release */
+    {"HEADERMAP_USES_VFS", "set"},  /* settings-more-products Dylib Release */
+    {"HOME", "set"},  /* settings-more-products Dylib Release */
+    {"HOST_ARCH", "set"},  /* settings-more-products Dylib Release */
+    {"INSTALL_DIR", "set"},  /* settings-more-products Dylib Release */
+    {"INSTALL_GROUP", "set"},  /* settings-more-products Dylib Release */
+    {"INSTALL_OWNER", "set"},  /* settings-more-products Dylib Release */
+    {"INSTALL_PATH", "set"},  /* settings-more-products Dylib Release */
+    {"LD_DYLIB_INSTALL_NAME", "set"},  /* settings-more-products Dylib Release */
+    {"LD_DYLIB_INSTALL_NAME_WHEN_BASE_", "set"},  /* settings-more-products Dylib Release */
+    {"LD_DYLIB_INSTALL_NAME_WHEN_BASE_NONEMPTY", "set"},  /* settings-more-products Dylib Release */
+    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-more-products Dylib Release */
+    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-more-products Dylib Release */
+    {"MACH_O_TYPE", "set"},  /* settings-more-products Dylib Release */
+    {"MAC_OS_X_PRODUCT_BUILD_VERSION", "set"},  /* settings-more-products Dylib Release */
+    {"MAC_OS_X_VERSION_ACTUAL", "set"},  /* settings-more-products Dylib Release */
+    {"MAC_OS_X_VERSION_MAJOR", "set"},  /* settings-more-products Dylib Release */
+    {"MAC_OS_X_VERSION_MINOR", "set"},  /* settings-more-products Dylib Release */
+    {"METAL_LIBRARY_OUTPUT_DIR", "set"},  /* settings-more-products Dylib Release */
+    {"NATIVE_ARCH", "set"},  /* settings-more-products Dylib Release */
+    {"NATIVE_ARCH_32_BIT", "set"},  /* settings-more-products Dylib Release */
+    {"NATIVE_ARCH_64_BIT", "set"},  /* settings-more-products Dylib Release */
+    {"NATIVE_ARCH_ACTUAL", "set"},  /* settings-more-products Dylib Release */
+    {"ONLY_ARCH", "set"},  /* settings-more-products Dylib Release */
+    {"PACKAGE_TYPE", "set"},  /* settings-more-products Dylib Release */
+    {"PATH", "set"},  /* settings-more-products Dylib Release */
+    {"PRIVATE_HEADERS_FOLDER_PATH", "set"},  /* settings-more-products Dylib Release */
+    {"PRODUCT_TYPE", "set"},  /* settings-more-products Dylib Release */
+    {"PROJECT_GUID", "set"},  /* settings-more-products Dylib Release */
+    {"PUBLIC_HEADERS_FOLDER_PATH", "set"},  /* settings-more-products Dylib Release */
+    {"REZ_EXECUTABLE", "set"},  /* settings-more-products Dylib Release */
+    {"SDK_STAT_CACHE_DIR", "set"},  /* settings-more-products Dylib Release */
+    {"SDK_STAT_CACHE_PATH", "set"},  /* settings-more-products Dylib Release */
+    {"STRIP_STYLE", "set"},  /* settings-more-products Dylib Release */
+    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-more-products Dylib Release */
+    {"UID", "set"},  /* settings-more-products Dylib Release */
+    {"USER", "set"},  /* settings-more-products Dylib Release */
+    {"USER_APPS_DIR", "set"},  /* settings-more-products Dylib Release */
+    {"USER_LIBRARY_DIR", "set"},  /* settings-more-products Dylib Release */
+    {"VERSION_INFO_BUILDER", "set"},  /* settings-more-products Dylib Release */
+    {"XPCSERVICES_FOLDER_PATH", "set"},  /* settings-more-products Dylib Release */
+    {"_DEVELOPMENT_TEAM_IS_EMPTY", "set"},  /* settings-more-products Dylib Release */
+    {"__ARCHS__", "set"},  /* settings-more-products Dylib Release */
+};
+/* The defaults of Xcode for a com.apple.product-type.library.dynamic where the table differs or has none, as every golden of one shows them
+ * (the first named); for a search path, the value below its rule. */
+static const XdEntry kTyped27_library_dynamic[] = {
+    {"GCC_INLINES_ARE_PRIVATE_EXTERN", "YES"},  /* settings-more-products Dylib Release */
 };
 /* Refused for a com.apple.product-type.library.static: "set", a golden of one shows a value Xcode gives it (the first such named);
  * "unseen", none shows its default. */
@@ -736,8 +1056,6 @@ static const XdEntry kRefused27_tool[] = {
     {"EXECUTABLE_NAME", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"EXECUTABLE_PATH", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"FULL_PRODUCT_NAME", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"GCC_INLINES_ARE_PRIVATE_EXTERN", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"GCC_SYMBOLS_PRIVATE_EXTERN", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"GENERATE_PKGINFO_FILE", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"GID", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"GROUP", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
@@ -782,11 +1100,20 @@ static const XdEntry kRefused27_tool[] = {
     {"_DEVELOPMENT_TEAM_IS_EMPTY", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"__ARCHS__", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
 };
+/* The defaults of Xcode for a com.apple.product-type.tool where the table differs or has none, as every golden of one shows them
+ * (the first named); for a search path, the value below its rule. */
+static const XdEntry kTyped27_tool[] = {
+    {"GCC_INLINES_ARE_PRIVATE_EXTERN", "YES"},  /* iterm2-3.0.15 image_decoder Deployment */
+    {"GCC_SYMBOLS_PRIVATE_EXTERN", "YES"},  /* iterm2-3.0.15 image_decoder Deployment */
+};
 static const XdType kTypes27[] = {
-    {"com.apple.product-type.application", kRefused27_application, sizeof kRefused27_application / sizeof *kRefused27_application},
-    {"com.apple.product-type.framework", kRefused27_framework, sizeof kRefused27_framework / sizeof *kRefused27_framework},
-    {"com.apple.product-type.library.static", kRefused27_library_static, sizeof kRefused27_library_static / sizeof *kRefused27_library_static},
-    {"com.apple.product-type.tool", kRefused27_tool, sizeof kRefused27_tool / sizeof *kRefused27_tool},
+    {"com.apple.product-type.application", kRefused27_application, sizeof kRefused27_application / sizeof *kRefused27_application, kTyped27_application, sizeof kTyped27_application / sizeof *kTyped27_application},
+    {"com.apple.product-type.bundle", kRefused27_bundle, sizeof kRefused27_bundle / sizeof *kRefused27_bundle, kTyped27_bundle, sizeof kTyped27_bundle / sizeof *kTyped27_bundle},
+    {"com.apple.product-type.bundle.unit-test", kRefused27_bundle_unit_test, sizeof kRefused27_bundle_unit_test / sizeof *kRefused27_bundle_unit_test, kTyped27_bundle_unit_test, sizeof kTyped27_bundle_unit_test / sizeof *kTyped27_bundle_unit_test},
+    {"com.apple.product-type.framework", kRefused27_framework, sizeof kRefused27_framework / sizeof *kRefused27_framework, kTyped27_framework, sizeof kTyped27_framework / sizeof *kTyped27_framework},
+    {"com.apple.product-type.library.dynamic", kRefused27_library_dynamic, sizeof kRefused27_library_dynamic / sizeof *kRefused27_library_dynamic, kTyped27_library_dynamic, sizeof kTyped27_library_dynamic / sizeof *kTyped27_library_dynamic},
+    {"com.apple.product-type.library.static", kRefused27_library_static, sizeof kRefused27_library_static / sizeof *kRefused27_library_static, NULL, 0},
+    {"com.apple.product-type.tool", kRefused27_tool, sizeof kRefused27_tool / sizeof *kRefused27_tool, kTyped27_tool, sizeof kTyped27_tool / sizeof *kTyped27_tool},
 };
 static const char *const kChain27[] = {
     "ACTION",  /* in PROJECT_TEMP_DIR */

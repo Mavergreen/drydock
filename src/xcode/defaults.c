@@ -12,6 +12,8 @@ typedef struct {
     const char *type;
     const XdEntry *refused;
     size_t n;
+    const XdEntry *typed;
+    size_t ntyped;
 } XdType;
 
 #include "defaults_27.h"
@@ -67,6 +69,18 @@ const char *xd_refused(const char *xcode, const char *type, size_t i, int *unsee
             if (i >= kTables[t].types[k].n) return NULL;
             if (unseen) *unseen = strcmp(kTables[t].types[k].refused[i].value, "unseen") == 0;
             return kTables[t].types[k].refused[i].name;
+        }
+    return NULL;
+}
+
+const char *xd_typed(const char *xcode, const char *type, size_t i, const char **value) {
+    size_t t = table(xcode), k;
+    if (t == (size_t)-1 || !type) return NULL;
+    for (k = 0; k < kTables[t].ntypes; k++)
+        if (strcmp(kTables[t].types[k].type, type) == 0) {
+            if (i >= kTables[t].types[k].ntyped) return NULL;
+            *value = kTables[t].types[k].typed[i].value;
+            return kTables[t].types[k].typed[i].name;
         }
     return NULL;
 }

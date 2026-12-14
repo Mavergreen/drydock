@@ -51,6 +51,10 @@
 #        silently shrink: the run fails unless it reads exactly those of SRCROOT, SOURCE_ROOT, TARGETNAME, ARCHS,
 #        SDK_DIR, CONFIGURATION_BUILD_DIR, BUILT_PRODUCTS_DIR, TARGET_BUILD_DIR, PROJECT_TEMP_DIR, TARGET_TEMP_DIR,
 #        DERIVED_FILE_DIR and DERIVED_FILES_DIR.
+#        Typed: for the names listed in `tl0` below, a golden of P that no level assigns the name in gives P's
+#        default, the golden's value turned back as the table's are (for a search path with a rule, the value
+#        below the rule's $(BUILT_PRODUCTS_DIR)); every golden of P must agree, or the name stays refused for P.
+#        kTyped27_P lists those that differ from the table's value, or that have none and are not empty.
 #        Exit 1 on any failure, naming it; 2 on a usage error.
 set -eu
 [ $# -eq 1 ] || { echo "usage: xcode-defaults.sh FIXTURES_DIR" >&2; exit 2; }
@@ -311,6 +315,7 @@ function evidence(   ns, sl, i, j, L, x, fx, path, base, T, C, gi, l, k, tid, pi
         else { if ((lv[L], n) in xc) ok = 0; else if ((lv[L], n) in xv) vals[++nl] = xv[lv[L], n] }
       }
       if (!ok) continue
+      if (nl == 0 && (n in typedn)) typed_evidence(P, n, gi, path)
       if (nl == 0) c = ""
       else {
         c = ""
@@ -326,6 +331,40 @@ function evidence(   ns, sl, i, j, L, x, fx, path, base, T, C, gi, l, k, tid, pi
     }
   }
 }
+# FORMULA expanded over the own values of golden GI, $(inherited) empty.
+function expand_g(f, gi,   out, i, j, ref) {
+  out = ""
+  while ((i = index(f, "$(")) > 0) {
+    out = out substr(f, 1, i - 1); f = substr(f, i + 2); j = index(f, ")")
+    ref = substr(f, 1, j - 1); f = substr(f, j + 1)
+    if (index(ref, ":") || index(ref, "$")) die("typed formula reference " ref)
+    out = out (ref == "inherited" ? "" : gp[gi, ref])
+  }
+  return out f
+}
+# A typed name N in golden GI of type P, no level assigning it: the default it shows, its paths turned back as the
+# table values are (which must expand to it again), less the $(BUILT_PRODUCTS_DIR) of the search-path rule and space before it; every golden of P
+# showing it must agree, or it stays refused (tconf).
+function typed_evidence(P, n, gi, path,   v, pre, d) {
+  v = gp[gi, n]
+  if (n in srule) {
+    pre = gp[gi, "BUILT_PRODUCTS_DIR"] " "
+    if (substr(v, 1, length(pre)) != pre) die(path ": " n " = " v " does not begin with the rule prefix " pre)
+    v = substr(v, length(pre) + 1)
+  }
+  if (index(v, "$")) die(path ": " n " = " v ", a $ in the golden value")
+  if (!((P, n) in tval)) { tval[P, n] = v; tgold[P, n] = gname[gi]; tgi[P, n] = gi; tpath[P, n] = path }
+  else if (tval[P, n] != v && !((P, n) in tconf)) tconf[P, n] = gname[gi]
+}
+# The value typed_evidence recorded for P and N, its paths turned back (once the table is read, at the END).
+function typed_value(P, n,   v, d) {
+  v = tval[P, n]
+  if (v !~ /@/) return v
+  d = turn_back(v)
+  if (expand_g(d, tgi[P, n]) != v) die(tpath[P, n] ": " n " = " v " turned back is " d ", which is " expand_g(d, tgi[P, n]))
+  if (d ~ /@(PROJECT|BUILD|SDK|DEVELOPER)@/) die(tpath[P, n] ": " n " = " d " still holds a capture path")
+  return d
+}
 function cstr(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return "\"" s "\"" }
 BEGIN {
   while ((getline l < tools) > 0) if (l ~ /^Xcode /) xline = l
@@ -334,6 +373,10 @@ BEGIN {
   build = xline; sub(/.*BUILD=/, "", build); sub(/ .*/, "", build)
   era = version; sub(/\..*/, "", era)
   while ((getline l < catalog) > 0) { cat[l] = 1; catorder[++ncat] = l }
+  # Typed: names whose default Xcode gives by product type and a compile or the settings golden shows (see the usage).
+  split("ENABLE_TESTING_SEARCH_PATHS GCC_DYNAMIC_NO_PIC GCC_INLINES_ARE_PRIVATE_EXTERN GCC_SYMBOLS_PRIVATE_EXTERN LIBRARY_SEARCH_PATHS SKIP_INSTALL SYSTEM_FRAMEWORK_SEARCH_PATHS", tl0, " ")
+  for (i in tl0) typedn[tl0[i]] = 1
+  srule["LIBRARY_SEARCH_PATHS"] = 1
   evidence()
   split("PROJECT_DIR SRCROOT SOURCE_ROOT PROJECT_NAME PROJECT_FILE_PATH TARGET_NAME TARGETNAME PRODUCT_NAME CONFIGURATION PLATFORM_NAME CURRENT_ARCH ARCHS SDKROOT SDK_DIR SYMROOT OBJROOT BUILT_PRODUCTS_DIR CONFIGURATION_BUILD_DIR TARGET_BUILD_DIR PROJECT_TEMP_DIR TARGET_TEMP_DIR DERIVED_FILE_DIR DERIVED_FILES_DIR DEVELOPER_DIR", b, " ")
   for (i in b) builtin[b[i]] = 1
@@ -442,15 +485,31 @@ END {
     for (i = 1; i <= ncat; i++) {
       k = catorder[i]
       if ((k in row) || (k in builtin) || (k in rule)) continue
+      if ((P, k) in tval && !((P, k) in tconf)) continue
       if ((P, k) in valued) { print "    {" cstr(k) ", \"set\"},  /* " valued[P, k] " */"; refused[P, k] = 1; cnt++ }
       else if (!((P, k) in empty)) { print "    {" cstr(k) ", \"unseen\"},"; refused[P, k] = 1; cnt++ }
     }
     if (!cnt) die(P ": no name refused, so an empty C array")
     print "};"
+    ntyped[P] = 0
+    for (i = 1; i <= ncat; i++) {
+      k = catorder[i]
+      if (!((P, k) in tval) || ((P, k) in tconf)) continue
+      if ((k in row) ? tval[P, k] == val[k] : tval[P, k] == "") continue
+      if (!ntyped[P]) {
+        print "/* The defaults of Xcode for a " P " where the table differs or has none, as every golden of one shows them"
+        print " * (the first named); for a search path, the value below its rule. */"
+        print "static const XdEntry kTyped" era "_" sfx[P] "[] = {"
+      }
+      print "    {" cstr(k) ", " cstr(typed_value(P, k)) "},  /* " tgold[P, k] " */"
+      ntyped[P]++
+    }
+    if (ntyped[P]) print "};"
   }
+  for (k in typedn) if (!(k in cat)) die(k ": typed, but not in CATALOG.txt")
   print "static const XdType kTypes" era "[] = {"
   for (ti = 1; ti <= nt; ti++)
-    print "    {" cstr(tl[ti]) ", kRefused" era "_" sfx[tl[ti]] ", sizeof kRefused" era "_" sfx[tl[ti]] " / sizeof *kRefused" era "_" sfx[tl[ti]] "},"
+    print "    {" cstr(tl[ti]) ", kRefused" era "_" sfx[tl[ti]] ", sizeof kRefused" era "_" sfx[tl[ti]] " / sizeof *kRefused" era "_" sfx[tl[ti]] ", " (ntyped[tl[ti]] ? "kTyped" era "_" sfx[tl[ti]] ", sizeof kTyped" era "_" sfx[tl[ti]] " / sizeof *kTyped" era "_" sfx[tl[ti]] : "NULL, 0") "},"
   print "};"
   if (!("com.apple.product-type.library.static" in types)) die("no static library golden, the table" "s own type")
   for (k in row) { delete r; refs(comp[k], r); for (x in r) if (("com.apple.product-type.library.static", x) in refused) die(k ": its value " comp[k] " refers to " x ", which is refused for a static library") }

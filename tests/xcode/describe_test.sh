@@ -336,7 +336,8 @@ done
   pass "--all-refusals: the $ident described print the same; of the $nref refused, line 1 is the plain run's refusal" ||
   flunk "--all-refusals: $ident of $n the same, $nfirst of $nref with the plain run's line 1"
 # kind: the table's, for each product type the fixtures describe, and every product type they hold is in it.
-[ "$(sort -u "$T/ptypes")" = com.apple.product-type.library.static ] && pass "each target described above is a static-library" ||
+[ "$(sort -u "$T/ptypes")" = "$(echo "$KINDS" | cut -d' ' -f1 | sort)" ] &&
+  pass "the targets described above are of each product type the table holds a kind for" ||
   flunk "the product types described above: $(sort -u "$T/ptypes" | tr '\n' ' ')"
 # The table, row by row: mulle-header-visibility's Lib, which compiles nothing, made each product type. Those whose
 # defaults drydock checked are described with the row's kind; the others refused, as settings refuses them.
@@ -358,7 +359,7 @@ while read -r pt k; do
 done <<EOF
 $KINDS
 EOF
-[ "$nk" = 4 ] && pass "4 product types described with their kind" || flunk "$nk product types described with their kind, not 4"
+[ "$nk" = 7 ] && pass "7 product types described with their kind" || flunk "$nk product types described with their kind, not 7"
 sed -n 's/.*productType = "*\([^";]*\)"*;.*/\1/p' "$FX"/*/project.xcodeproj/project.pbxproj | sort -u >"$T/allpt"
 [ "$(wc -l <"$T/allpt" | tr -d ' ')" -ge 5 ] || flunk "only $(wc -l <"$T/allpt") product types read off the fixtures"
 while read -r pt; do

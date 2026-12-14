@@ -56,6 +56,10 @@ case $rc:$(cat "$T/gen.err") in
   (1:*"out of bytewise order"*) pass "the generator refuses a golden out of order: $(cat "$T/gen.err")" ;;
   (*) flunk "a golden out of order: exit $rc, $(cat "$T/gen.err")" ;;
 esac
+# typed FILE TYPE NAME VALUE: the table gives a TYPE (its C suffix) NAME = VALUE, not refusing it.
+typed() {
+  sed -n "/kTyped27_$2\[\]/,/^};/p" "$1" | grep -qF "    {\"$3\", \"$4\"}," && ! refuses "$1" "$2" "$3"
+}
 # Does FILE refuse NAME for product type TYPE (the suffix of kRefused27_TYPE), as WHY (set or unseen) if given?
 refuses() {  # FILE TYPE NAME [WHY]
   _l=$(sed -n "/kRefused27_$2\[\]/,/^};/p" "$1" | grep "^    {\"$3\", \"")
@@ -90,6 +94,17 @@ elif cmp -s "$T/gen2.h" "$TABLE"; then flunk "dropping settings-inherited-bottom
 elif refuses "$T/gen2.h" library_static OTHER_CFLAGS set; then pass "dropping an assignment the evidence reads changes the table"
 else flunk "dropping settings-inherited-bottom's OTHER_CFLAGS does not refuse it"; fi
 cp "$FX/settings-inherited-bottom/project.xcodeproj/project.pbxproj" "$T/fx/settings-inherited-bottom/project.xcodeproj/"
+# A typed name two goldens of a type disagree on stays refused: settings-data-model's App printing
+# GCC_DYNAMIC_NO_PIC = YES, where every other application prints NO.
+typed "$TABLE" application GCC_DYNAMIC_NO_PIC NO || flunk "an application's GCC_DYNAMIC_NO_PIC is not typed NO"
+sed 's/^GCC_DYNAMIC_NO_PIC = NO$/GCC_DYNAMIC_NO_PIC = YES/' "$FX/settings-data-model/golden.settings.App.Release.txt" \
+  >"$T/fx/settings-data-model/golden.settings.App.Release.txt"
+rc=0; sh "$ROOT/scripts/xcode-defaults.sh" "$T/fx" >"$T/gen2.h" 2>"$T/gen.err" || rc=$?
+if [ "$rc" = 0 ] && refuses "$T/gen2.h" application GCC_DYNAMIC_NO_PIC set &&
+  ! sed -n '/kTyped27_application\[\]/,/^};/p' "$T/gen2.h" | grep -q GCC_DYNAMIC_NO_PIC; then
+  pass "a typed name two goldens of a type disagree on stays refused"
+else flunk "GCC_DYNAMIC_NO_PIC disagreed on: exit $rc, $(cat "$T/gen.err")"; fi
+cp "$FX/settings-data-model/golden.settings.App.Release.txt" "$T/fx/settings-data-model/"
 # A golden whose target its project does not hold fails the run.
 mv "$T/fx/settings-empty/golden.settings.Lib.Release.txt" "$T/fx/settings-deployment/golden.settings.NoSuch.Release.txt"
 cp "$FX/settings-empty/golden.settings.Lib.Release.txt" "$T/fx/settings-empty/"
@@ -245,6 +260,9 @@ arow settings-product-types App Release '' 'IS_UNOPTIMIZED_BUILD = NO'
 arow settings-product-types Fw Release '' 'IS_UNOPTIMIZED_BUILD = NO'
 arow settings-product-types Tool Release '' 'IS_UNOPTIMIZED_BUILD = NO'
 arow settings-empty Lib Release '' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-more-products Bundle Release '' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-more-products Dylib Release '' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-unit-test Tests Release '' 'IS_UNOPTIMIZED_BUILD = NO'
 # GCC_VERSION: every iTerm2 target sets GCC_VERSION = "" at the target level, which outranks the defaults, yet
 # prints the default compiler (iterm2-3.2.9/golden.settings.iTerm2.Deployment.txt), where any other key set to ""
 # prints empty: an empty GCC_VERSION is DEFAULT_COMPILER.
@@ -285,8 +303,8 @@ run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib "$W/
 lacks "names Xcode takes from the host are not printed" USER HOME UID PATH CACHE_ROOT NATIVE_ARCH MACH_O_TYPE
 # What the table leaves out is refused, per product type, and the directory chain it flattens is listed whole.
 grep -q '^static const XdType kTypes27\[\]' "$TABLE" || flunk "the table has no product types"
-[ "$(grep -c '^    {"com\.apple\.product-type\.[a-z.]*", kRefused27_' "$TABLE")" = 4 ] || flunk "the table has not 4 product types"
-for t in application framework library_static tool; do
+[ "$(grep -c '^    {"com\.apple\.product-type\.[a-z.-]*", kRefused27_' "$TABLE")" = 7 ] || flunk "the table has not 7 product types"
+for t in application bundle bundle_unit_test framework library_dynamic library_static tool; do
   for k in USER HOME PATH MACH_O_TYPE EXECUTABLE_NAME FULL_PRODUCT_NAME EXECUTABLE_PATH PRODUCT_TYPE; do
     refuses "$TABLE" $t $k set || flunk "$k is not refused for $t, set"
   done
@@ -301,12 +319,28 @@ refuses "$TABLE" application WRAPPER_EXTENSION set || flunk "WRAPPER_EXTENSION i
 # Both assign PRODUCT_BUNDLE_IDENTIFIER, so no golden shows an application's default for it.
 refuses "$TABLE" application PRODUCT_BUNDLE_IDENTIFIER unseen ||
   flunk "PRODUCT_BUNDLE_IDENTIFIER is not unseen for an application"
-# The reviewer's: GCC_SYMBOLS_PRIVATE_EXTERN and GCC_DYNAMIC_NO_PIC, unassigned in iTerm2's application and printed.
+# Typed: GCC_SYMBOLS_PRIVATE_EXTERN and GCC_DYNAMIC_NO_PIC, unassigned in iTerm2's application and printed, are an
+# application's as every golden of one prints them; so for the other typed names and types.
 for k in GCC_SYMBOLS_PRIVATE_EXTERN GCC_DYNAMIC_NO_PIC; do
   grep -q "^$k = " "$FX/iterm2-3.2.9/golden.settings.iTerm2.Deployment.txt" || flunk "iTerm2's application does not print $k"
-  refuses "$TABLE" application $k set || flunk "$k is not refused for an application"
 done
-refuses "$TABLE" tool GCC_SYMBOLS_PRIVATE_EXTERN set || flunk "GCC_SYMBOLS_PRIVATE_EXTERN is not refused for a tool"
+for row in 'application GCC_SYMBOLS_PRIVATE_EXTERN YES' 'application GCC_DYNAMIC_NO_PIC NO' \
+  'application GCC_INLINES_ARE_PRIVATE_EXTERN YES' 'tool GCC_SYMBOLS_PRIVATE_EXTERN YES' \
+  'framework GCC_INLINES_ARE_PRIVATE_EXTERN YES' 'bundle SKIP_INSTALL YES' 'bundle_unit_test SKIP_INSTALL YES' \
+  'bundle_unit_test ENABLE_TESTING_SEARCH_PATHS YES' \
+  'bundle_unit_test SYSTEM_FRAMEWORK_SEARCH_PATHS   $(DEVELOPER_DIR)/Platforms/MacOSX.platform/Developer/Library/Frameworks' \
+  'bundle_unit_test LIBRARY_SEARCH_PATHS   $(DEVELOPER_DIR)/Platforms/MacOSX.platform/Developer/usr/lib' \
+  'library_dynamic GCC_INLINES_ARE_PRIVATE_EXTERN YES'; do
+  set -- $row
+  _t=$1 _k=$2; shift 2
+  typed "$TABLE" "$_t" "$_k" "$(echo "$row" | cut -d' ' -f3-)" && pass "a $_t's $_k is typed" ||
+    flunk "a $_t's $_k is not typed as '$*'"
+done
+# Not typed where the table's is every golden's of the type (a framework's SKIP_INSTALL), nor where its goldens print
+# none (a framework's GCC_SYMBOLS_PRIVATE_EXTERN, empty), nor for the table's own type.
+! sed -n '/kTyped27_framework\[\]/,/^};/p' "$TABLE" | grep -q 'SKIP_INSTALL\|GCC_SYMBOLS_PRIVATE_EXTERN' &&
+  ! refuses "$TABLE" framework GCC_SYMBOLS_PRIVATE_EXTERN && ! grep -q 'kTyped27_library_static' "$TABLE" &&
+  pass "a typed name the table or an empty value gives is not typed again" || flunk "a framework's typed names, or a static library's"
 # iTerm2's application assigns LD_RUNPATH_SEARCH_PATHS outright; settings-product-types' App leaves it unassigned and
 # prints none, an application's empty; ColorPicker's $(inherited) of it shows a framework's empty.
 ! refuses "$TABLE" application LD_RUNPATH_SEARCH_PATHS || flunk "LD_RUNPATH_SEARCH_PATHS is refused for an application"
@@ -460,14 +494,13 @@ has "without --build-dir the others are" 'ALWAYS_SEARCH_USER_PATHS = YES' 'ARCHS
 gen 'HEADER_SEARCH_PATHS = inc;'
 refused "a level's search path without --build-dir" "$W" HEADER_SEARCH_PATHS --build-dir -- --target Lib "$W/project.xcodeproj"
 
-# Product types: the table is checked for a static library, an application, a tool and a framework; any other
-# target is refused, naming its type (all three real projects hold unit-test bundles).
-# (Their skeletons leave out the test sources, so the projects themselves stop before settings at a missing file.)
+# Product types: the table is checked for a static library, an application, a tool, a framework, a bundle, a dynamic
+# library and a unit-test bundle (all three real projects hold one); any other target is refused, naming its type.
 for f in iterm2-3.0.15 iterm2-3.2.9 colorpicker-3.2.9; do
   grep -q 'productType = "com.apple.product-type.bundle.unit-test";' "$FX/$f/project.xcodeproj/project.pbxproj" \
     || flunk "$f holds no unit-test bundle"
 done
-for kind in bundle.unit-test library.dynamic; do
+for kind in bundle.ui-testing app-extension; do
   lay settings-empty
   sed "s/com\\.apple\\.product-type\\.library\\.static/com.apple.product-type.$kind/" \
     "$FX/settings-empty/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
@@ -500,10 +533,24 @@ gen_as() {  # TYPE LINES: a generated target of product type TYPE
   sed "s/com\.apple\.product-type\.library\.static/com.apple.product-type.$1/" "$W/project.xcodeproj/project.pbxproj" >"$T/as.pbxproj"
   mv "$T/as.pbxproj" "$W/project.xcodeproj/project.pbxproj"
 }
-gen_as application 'VIS = "-DV=$(GCC_SYMBOLS_PRIVATE_EXTERN)";'
+gen_as application 'VIS = "-DV=$(GCC_SYMBOLS_PRIVATE_EXTERN) -DP=$(GCC_DYNAMIC_NO_PIC)";'
 # shellcheck disable=SC2086
-refused "an application's \$(GCC_SYMBOLS_PRIVATE_EXTERN)" "$W" VIS GCC_SYMBOLS_PRIVATE_EXTERN 'does not model' -- \
-  $DIRS --target Lib "$W/project.xcodeproj"
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "an application's \$(GCC_SYMBOLS_PRIVATE_EXTERN) and \$(GCC_DYNAMIC_NO_PIC), typed" 'VIS = -DV=YES -DP=NO' \
+  'GCC_SYMBOLS_PRIVATE_EXTERN = YES' 'GCC_DYNAMIC_NO_PIC = NO'
+gen_as tool 'VIS = "-DV=$(GCC_SYMBOLS_PRIVATE_EXTERN) -DP=$(GCC_DYNAMIC_NO_PIC)";'
+# shellcheck disable=SC2086
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "a tool's \$(GCC_DYNAMIC_NO_PIC) is empty, as its goldens print none" 'VIS = -DV=YES -DP='
+gen_as bundle.unit-test 'VIS = "$(SKIP_INSTALL) $(ENABLE_TESTING_SEARCH_PATHS)";'
+# shellcheck disable=SC2086
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "a unit test's typed defaults" 'VIS = YES YES' "LIBRARY_SEARCH_PATHS = @BUILD@/Release   @DEVELOPER@/Platforms/MacOSX.platform/Developer/usr/lib" \
+  "SYSTEM_FRAMEWORK_SEARCH_PATHS =   @DEVELOPER@/Platforms/MacOSX.platform/Developer/Library/Frameworks"
+gen_as bundle.unit-test 'ENABLE_TESTING_SEARCH_PATHS = YES;'
+# shellcheck disable=SC2086
+refused "a unit test whose level sets ENABLE_TESTING_SEARCH_PATHS, even to Xcode's YES" "$W" ENABLE_TESTING_SEARCH_PATHS \
+  'testing search paths without it' -- $DIRS --target Lib "$W/project.xcodeproj"
 gen_as application 'PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).x";'
 # shellcheck disable=SC2086
 refused "an application's \$(inherited) of PRODUCT_BUNDLE_IDENTIFIER" "$W" PRODUCT_BUNDLE_IDENTIFIER \
@@ -602,7 +649,8 @@ for want in 'scripts/xcode-defaults.sh' 'an empty GCC_VERSION is DEFAULT_COMPILE
   'ARCHS_STANDARD is arm64 x86_64' 'compiler-default' 'kept as written, a rule no golden pins' 'or 10.07 among them, is refused' 'LLVM_TARGET_TRIPLE_OS_VERSION_NO, macosV for those' \
   'directory chain' 'ONLY_ACTIVE_ARCH' 'unit-test' 'does not model' 'EFFECTIVE_PLATFORM_NAME' 'CONTENTS_FOLDER_PATH' \
   'A name Xcode does not know is the project' 'Only a static library' 'no golden of that type shows its default' \
-  'composed over an empty default'; do
+  'composed over an empty default' 'Some names, a compile or the settings bear on, are typed instead' \
+  'goldens of a type that disagree leave it refused' 'TEST_LIBRARY_SEARCH_PATHS is refused'; do
   case $(cat "$T/man") in
     (*"$want"*) pass "the man page says $want" ;;
     (*) flunk "the man page does not say $want" ;;

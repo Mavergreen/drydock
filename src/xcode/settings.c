@@ -772,6 +772,8 @@ static const struct {
 } kUnoptimized[] = {
     {"", "com.apple.product-type.application", "NO"},     {"", "com.apple.product-type.framework", "NO"},
     {"", "com.apple.product-type.library.static", "NO"},  {"", "com.apple.product-type.tool", "NO"},
+    {"", "com.apple.product-type.bundle", "NO"},          {"", "com.apple.product-type.bundle.unit-test", "NO"},
+    {"", "com.apple.product-type.library.dynamic", "NO"},
     {"0", "com.apple.product-type.library.static", "YES"}, {"3", "com.apple.product-type.application", "NO"},
     {"3", "com.apple.product-type.library.static", "NO"}, {"s", "com.apple.product-type.library.static", "NO"},
 };
@@ -1124,6 +1126,8 @@ static int defaults(R *r) {
         if (put(r, L_DEFAULT, name, NULL, 0, NULL, origin, RULE_NONE) || !(e = find(r->s, name))) return -1;
         e->lv[L_DEFAULT]->unmodelled = unseen ? 2 : 1;
     }
+    for (i = 0; (name = xd_typed(r->s->xcode, r->kind, i, &value)); i++)
+        if (put(r, L_DEFAULT, name, value, 0, NULL, origin, RULE_NONE)) return -1;
     if (put(r, L_DEFAULT, "ARCHS_STANDARD", "$(MACOSX_DEPLOYMENT_TARGET)", 0, NULL, origin, RULE_ARCHS_STANDARD) ||
         put(r, L_DEFAULT, "IS_UNOPTIMIZED_BUILD", "$(GCC_OPTIMIZATION_LEVEL)", 0, NULL, origin, RULE_UNOPTIMIZED) ||
         put(r, L_RULE, "ARCHS", "$(inherited)", 0, NULL, origin, RULE_VALID_ARCHS) ||
@@ -1246,6 +1250,26 @@ static int resolve(R *r, const XProject *p, size_t target) {
             if (lv >= L_TARGET && lv <= L_PROJECT_XC &&
                 refuse_key(r, name, "%s (%s): drydock derives Xcode %s's directories without it, so they would not follow "
                             "it; no golden pins %s set", name, e->lv[lv]->origin, r->s->xcode, name) < 0)
+                return -1;
+        }
+    }
+    {
+        /* A product type whose defaults hold the testing search paths, as a unit test's do (settings-unit-test's
+         * Tests: SYSTEM_FRAMEWORK_SEARCH_PATHS and LIBRARY_SEARCH_PATHS, as their values print), with no reference to
+         * what Xcode makes them of: a level setting one of these would not move them, as it would Xcode's. */
+        static const char *const kTesting[] = {"ENABLE_TESTING_SEARCH_PATHS", "TEST_FRAMEWORK_SEARCH_PATHS",
+                                               "TEST_LIBRARY_SEARCH_PATHS"};
+        const char *name, *value;
+        int testing = 0;
+        for (i = 0; (name = xd_typed(r->s->xcode, r->kind, i, &value)); i++)
+            if (strcmp(name, "ENABLE_TESTING_SEARCH_PATHS") == 0) testing = 1;
+        for (i = 0; testing && i < sizeof kTesting / sizeof *kTesting; i++) {
+            Ent *e = find(r->s, kTesting[i]);
+            int lv = e ? top_level(e, L_OPT + 1) : -1;
+            if (lv >= L_TARGET && lv <= L_PROJECT_XC &&
+                refuse_key(r, kTesting[i], "%s (%s) for a %s: drydock gives Xcode %s's testing search paths without "
+                            "it, so they would not follow it; no golden pins it set", kTesting[i], e->lv[lv]->origin,
+                            r->kind, r->s->xcode) < 0)
                 return -1;
         }
     }

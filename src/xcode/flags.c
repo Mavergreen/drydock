@@ -12,19 +12,20 @@
 enum { LC = 1, LOBJC = 2, LCXX = 4, LOBJCXX = 8, ALL = 15, CFAM = LC | LOBJC, CXXFAM = LCXX | LOBJCXX, OBJ = LOBJC | LOBJCXX };
 
 /* A cell: when a setting's value is so, these arguments. W_UNSET: no level, default or built-in gives it a value;
- * W_IS: its value is VALUE; W_DEFAULT_IS: VALUE, and Xcode's table gives it; W_STATIC_REFUSED: the resolver refuses
- * it for a static library, whose goldens these are, and no level sets it. COND, when given, must have COND_VALUE
- * (NULL: no value). */
+ * W_IS: its value is VALUE; W_DEFAULT_IS: VALUE, and Xcode gives it (its table, or the product type);
+ * W_STATIC_REFUSED: the resolver refuses it for a static library, whose goldens these are, and no level sets it. COND,
+ * when given, must have COND_VALUE (NULL: no value); TYPE, when given, is the product type. */
 enum { W_UNSET = 1, W_IS, W_DEFAULT_IS, W_STATIC_REFUSED };
 typedef struct {
     int when;
     const char *value, *cond, *cond_value;
     const char *a[2];
+    const char *type;
 } Cell;
 
 /* A row's kind: its cells, or the rule named. */
 enum { K_CELLS, K_STD, K_TARGET, K_SYSROOT, K_DEFINES, K_HMAPS, K_UPATHS, K_IPATHS, K_DERIVED, K_FPATHS, K_WORDS,
-       K_CXXWORDS, K_PREFIX, K_EMPTY_ONLY, K_WARNING_CFLAGS, K_DEBUG };
+       K_CXXWORDS, K_PREFIX, K_EMPTY_ONLY, K_WARNING_CFLAGS, K_DEBUG, K_SYSFPATHS };
 typedef struct {
     const char *name;
     int kind, langs;
@@ -32,9 +33,12 @@ typedef struct {
 } Row;
 
 #define STATIC_LIBRARY "com.apple.product-type.library.static"
-#define UNSET(arg) {W_UNSET, NULL, NULL, NULL, {arg, NULL}}
+#define FRAMEWORK "com.apple.product-type.framework"
+#define UNIT_TEST "com.apple.product-type.bundle.unit-test"
+#define UNSET(arg) {W_UNSET, NULL, NULL, NULL, {arg, NULL}, NULL}
 #define ROW1(name, langs, arg) {name, K_CELLS, langs, {UNSET(arg)}}
-#define IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}}
+#define IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}, NULL}
+#define DEFAULT_IS(value, arg) {W_DEFAULT_IS, value, NULL, NULL, {arg, NULL}, NULL}
 /* A warning settings-warnings sets: unset (settings-empty), YES and NO (its Census and Flipped). */
 #define WARN(name, langs, unset, yes, no) {name, K_CELLS, langs, {UNSET(unset), IS("YES", yes), IS("NO", no)}}
 /* The same warning in the languages whose goldens show no argument for it, set or not. */
@@ -47,7 +51,7 @@ typedef struct {
  * the setting governs: for a setting whose default makes an argument, those whose golden holds it; for the rest,
  * as named. Where no golden holds two arguments together, their order is drydock's, Xcode's specification order. */
 static const Row kRows[] = {
-    {"MACOSX_DEPLOYMENT_TARGET", K_TARGET, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    {"MACOSX_DEPLOYMENT_TARGET", K_TARGET, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     ROW1("GCC_ENABLE_TRIGRAPHS", ALL, "-Wno-trigraphs"),
     ROW1("GCC_WARN_ABOUT_MISSING_FIELD_INITIALIZERS", ALL, "-Wno-missing-field-initializers"),
     WARN("GCC_WARN_ABOUT_MISSING_PROTOTYPES", ALL, "-Wno-missing-prototypes", "-Wmissing-prototypes",
@@ -84,7 +88,7 @@ static const Row kRows[] = {
     WARN("CLANG_WARN_EMPTY_BODY", ALL, "-Wno-empty-body", "-Wempty-body", "-Wno-empty-body"),
     {"GCC_WARN_UNINITIALIZED_AUTOS", K_CELLS, ALL,
      {UNSET("-Wno-uninitialized"), {W_IS, "YES_AGGRESSIVE", NULL, NULL, {"-Wuninitialized",
-      "-Wconditional-uninitialized"}},
+      "-Wconditional-uninitialized"}, NULL},
       IS("NO", "-Wno-uninitialized"), IS("YES", "-Wuninitialized")}},
     WARN("GCC_WARN_UNKNOWN_PRAGMAS", ALL, "-Wno-unknown-pragmas", "-Wunknown-pragmas", "-Wno-unknown-pragmas"),
     WARN("GCC_WARN_SHADOW", ALL, "-Wno-shadow", "-Wshadow", "-Wno-shadow"),
@@ -106,7 +110,7 @@ static const Row kRows[] = {
     /* -showBuildSettings prints NO, from Xcode's table, which it reads with no arch; the x86_64 compiles warn. NO set
      * by a level does not (Census). */
     {"GCC_WARN_64_TO_32_BIT_CONVERSION", K_CELLS, ALL,
-     {{W_DEFAULT_IS, "NO", NULL, NULL, {"-Wshorten-64-to-32", NULL}}, IS("NO", "-Wno-shorten-64-to-32"),
+     {{W_DEFAULT_IS, "NO", NULL, NULL, {"-Wshorten-64-to-32", NULL}, NULL}, IS("NO", "-Wno-shorten-64-to-32"),
       IS("YES", "-Wshorten-64-to-32")}},
     ROW1("GCC_WARN_ABOUT_POINTER_SIGNEDNESS", CFAM, "-Wpointer-sign"),
     ROW1("GCC_WARN_ABOUT_MISSING_NEWLINE", ALL, "-Wno-newline-eof"),
@@ -121,7 +125,7 @@ static const Row kRows[] = {
     WARN_NONE("CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS", LC | LCXX),
     ROW1("CLANG_WARN_CXX0X_EXTENSIONS", CXXFAM, "-Wno-c++11-extensions"),
     ROW1("CLANG_WARN_IMPLICIT_FALLTHROUGH", ALL, "-Wno-implicit-fallthrough"),
-    {"SDKROOT", K_SYSROOT, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    {"SDKROOT", K_SYSROOT, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     ROW1("GCC_STRICT_ALIASING", ALL, "-fstrict-aliasing"),
     ROW1("GCC_WARN_ALLOW_INCOMPLETE_PROTOCOL", OBJ, "-Wprotocol"),
     ROW1("GCC_WARN_ABOUT_DEPRECATED_FUNCTIONS", ALL, "-Wdeprecated-declarations"),
@@ -143,66 +147,86 @@ static const Row kRows[] = {
     ROW1("CLANG_WARN_SEMICOLON_BEFORE_METHOD_BODY", ALL, "-Wno-semicolon-before-method-body"),
     /* settings-standards' Gnu99, C11 and Gnu11, in C; settings-compile's On (c99). */
     {"GCC_C_LANGUAGE_STANDARD", K_STD, CFAM,
-     {{W_IS, "gnu99", NULL, NULL, {"-std=gnu99", NULL}}, {W_IS, "c11", NULL, NULL, {"-std=c11", NULL}},
-      {W_IS, "gnu11", NULL, NULL, {"-std=gnu11", NULL}}, {W_IS, "c99", NULL, NULL, {"-std=c99", NULL}}}},
+     {{W_IS, "gnu99", NULL, NULL, {"-std=gnu99", NULL}, NULL}, {W_IS, "c11", NULL, NULL, {"-std=c11", NULL}, NULL},
+      {W_IS, "gnu11", NULL, NULL, {"-std=gnu11", NULL}, NULL}, {W_IS, "c99", NULL, NULL, {"-std=c99", NULL}, NULL}}},
     /* settings-standards' Gnu99 and C11, in C++; settings-compile's On (gnu++0x). */
     {"CLANG_CXX_LANGUAGE_STANDARD", K_STD, CXXFAM,
-     {{W_IS, "gnu++11", NULL, NULL, {"-std=gnu++11", "-fno-cxx-modules"}}, {W_IS, "c++14", NULL, NULL, {"-std=c++14", NULL}},
-      {W_IS, "gnu++0x", NULL, NULL, {"-std=gnu++11", "-fno-cxx-modules"}}}},
+     {{W_IS, "gnu++11", NULL, NULL, {"-std=gnu++11", "-fno-cxx-modules"}, NULL}, {W_IS, "c++14", NULL, NULL, {"-std=c++14", NULL}, NULL},
+      {W_IS, "gnu++0x", NULL, NULL, {"-std=gnu++11", "-fno-cxx-modules"}, NULL}}},
     /* settings-objc's Arc (YES) and NoArc (NO); in C (Arc's C golden) it gives nothing. */
     {"CLANG_ENABLE_OBJC_ARC", K_CELLS, OBJ,
-     {UNSET(NULL), {W_IS, "YES", NULL, NULL, {"-fobjc-arc", NULL}}, {W_IS, "NO", NULL, NULL, {NULL, NULL}}}},
+     {UNSET(NULL), {W_IS, "YES", NULL, NULL, {"-fobjc-arc", NULL}, NULL}, {W_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}}},
     /* settings-objc's Arc (YES with ARC), NoArc (NO without) and ArcWeakUnset (unset with ARC). */
     {"CLANG_ENABLE_OBJC_WEAK", K_CELLS, OBJ,
-     {UNSET(NULL), {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", "YES", {"-fobjc-weak", NULL}},
-      {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", "NO", {NULL, NULL}}}},
+     {UNSET(NULL), {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", "YES", {"-fobjc-weak", NULL}, NULL},
+      {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", "NO", {NULL, NULL}, NULL}}},
     /* settings-warnings' Census, Flipped and Plain: its words, after -Wno-semicolon-before-method-body. */
-    {"WARNING_CFLAGS", K_WARNING_CFLAGS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    {"WARNING_CFLAGS", K_WARNING_CFLAGS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     ROW1("GCC_ENABLE_PASCAL_STRINGS", ALL, "-fpascal-strings"),
     /* settings-compile's On (3) and Off (s), in all four; settings-flipped's O0 and O0Arc (0), in C and Objective-C. */
     {"GCC_OPTIMIZATION_LEVEL", K_CELLS, CFAM,
-     {UNSET("-Os"), {W_IS, "s", NULL, NULL, {"-Os", NULL}}, {W_IS, "3", NULL, NULL, {"-O3", NULL}},
-      {W_IS, "0", NULL, NULL, {"-O0", NULL}}}},
+     {UNSET("-Os"), {W_IS, "s", NULL, NULL, {"-Os", NULL}, NULL}, {W_IS, "3", NULL, NULL, {"-O3", NULL}, NULL},
+      {W_IS, "0", NULL, NULL, {"-O0", NULL}, NULL}}},
     {"GCC_OPTIMIZATION_LEVEL", K_CELLS, CXXFAM,
-     {UNSET("-Os"), {W_IS, "s", NULL, NULL, {"-Os", NULL}}, {W_IS, "3", NULL, NULL, {"-O3", NULL}}}},
+     {UNSET("-Os"), {W_IS, "s", NULL, NULL, {"-Os", NULL}, NULL}, {W_IS, "3", NULL, NULL, {"-O3", NULL}, NULL}}},
     /* settings-defines', settings-conditions' and settings-inherited-chain's, in C. */
-    {"GCC_PREPROCESSOR_DEFINITIONS", K_DEFINES, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    {"GCC_PREPROCESSOR_DEFINITIONS", K_DEFINES, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     ROW1("ENABLE_STRICT_OBJC_MSGSEND", OBJ, "-DOBJC_OLD_DISPATCH_PROTOTYPES=1"),
     ROW1("GCC_CW_ASM_SYNTAX", ALL, "-fasm-blocks"),
     /* With DEBUG_INFORMATION_FORMAT: settings-empty's (unset, dwarf), Census' (YES, dwarf-with-dsym), Flipped's (NO,
      * dwarf). */
-    {"GCC_GENERATE_DEBUGGING_SYMBOLS", K_DEBUG, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    {"GCC_GENERATE_DEBUGGING_SYMBOLS", K_DEBUG, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
+    /* Xcode's YES for an application and a tool (settings-product-types' App and Tool), in Objective-C; unset for the
+     * other product types' goldens, in all four. */
+    {"GCC_SYMBOLS_PRIVATE_EXTERN", K_CELLS, LOBJC, {UNSET(NULL), DEFAULT_IS("YES", "-fvisibility=hidden")}},
+    ROW1("GCC_SYMBOLS_PRIVATE_EXTERN", LC | CXXFAM, NULL),
+    /* Xcode's YES for every product type but a static library gives nothing in Objective-C (App, Tool, Fw, Bundle,
+     * Tests) and in C (Dylib); no golden shows it in C++. */
+    {"GCC_INLINES_ARE_PRIVATE_EXTERN", K_CELLS, CFAM, {UNSET(NULL), DEFAULT_IS("YES", NULL)}},
+    ROW1("GCC_INLINES_ARE_PRIVATE_EXTERN", CXXFAM, NULL),
+    /* Xcode's NO for an application gives nothing in Objective-C (App). */
+    {"GCC_DYNAMIC_NO_PIC", K_CELLS, LOBJC, {UNSET(NULL), DEFAULT_IS("NO", NULL)}},
+    ROW1("GCC_DYNAMIC_NO_PIC", LC | CXXFAM, NULL),
+    /* NO gives nothing: settings-compile's Off, a static library, in all four; settings-product-types' Fw, a
+     * framework, in Objective-C. YES (settings-compile's On, -fmodules) waits on its own lift. */
+    {"CLANG_ENABLE_MODULES", K_CELLS, ALL, {UNSET(NULL), IS("NO", NULL)}},
+    /* Xcode's NO, and a level's, gives nothing (settings-empty); YES gives nothing for a framework with
+     * CLANG_ENABLE_MODULES = NO, in Objective-C (Fw, as ColorPicker). */
+    {"DEFINES_MODULE", K_CELLS, LOBJC,
+     {UNSET(NULL), IS("NO", NULL), {W_IS, "YES", "CLANG_ENABLE_MODULES", "NO", {NULL, NULL}, FRAMEWORK}}},
+    {"DEFINES_MODULE", K_CELLS, LC | CXXFAM, {UNSET(NULL), IS("NO", NULL)}},
     /* The header maps hmap writes, in every golden: -iquote generated-files, -I own-target-headers, -I
      * all-target-headers, -iquote project-headers. */
-    {"USE_HEADERMAP", K_HMAPS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    {"USE_HEADERMAP", K_HMAPS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     /* settings-user-paths': -iquote of each word under ALWAYS_SEARCH_USER_PATHS = NO (NoUser), -I under YES (User). */
-    {"USER_HEADER_SEARCH_PATHS", K_UPATHS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    {"USER_HEADER_SEARCH_PATHS", K_UPATHS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     /* Xcode's default, @BUILD@/Release/include, in every golden; settings-space-in-path's own. */
-    {"HEADER_SEARCH_PATHS", K_IPATHS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    {"HEADER_SEARCH_PATHS", K_IPATHS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     /* Xcode's implicit -I of $(DERIVED_FILE_DIR)-$(CURRENT_VARIANT)/$(CURRENT_ARCH), $(DERIVED_FILE_DIR)/$(CURRENT_ARCH)
      * and $(DERIVED_FILE_DIR), in every golden. */
-    {"DERIVED_FILE_DIR", K_DERIVED, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    {"DERIVED_FILE_DIR", K_DERIVED, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     /* Xcode's default, @BUILD@/Release, in every golden. */
-    {"FRAMEWORK_SEARCH_PATHS", K_FPATHS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    {"FRAMEWORK_SEARCH_PATHS", K_FPATHS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
+    /* Empty but for a unit test's, Xcode's testing search paths: -iframework each, after -F (settings-unit-test's
+     * Tests, in Objective-C). */
+    {"SYSTEM_FRAMEWORK_SEARCH_PATHS", K_SYSFPATHS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     /* settings-references', settings-xcconfig's, settings-inherited-*'s, settings-conditions', in C. */
-    {"OTHER_CFLAGS", K_WORDS, CFAM, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
-    {"OTHER_CPLUSPLUSFLAGS", K_CXXWORDS, CXXFAM, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    {"OTHER_CFLAGS", K_WORDS, CFAM, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
+    {"OTHER_CPLUSPLUSFLAGS", K_CXXWORDS, CXXFAM, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     /* settings-objc's Arc (precompiled) and NoArc. */
-    {"GCC_PREFIX_HEADER", K_PREFIX, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    {"GCC_PREFIX_HEADER", K_PREFIX, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     {"GCC_PRECOMPILE_PREFIX_HEADER", K_CELLS, ALL,
-     {UNSET(NULL), {W_IS, "YES", NULL, NULL, {NULL, NULL}}, {W_IS, "NO", NULL, NULL, {NULL, NULL}}}},
+     {UNSET(NULL), {W_IS, "YES", NULL, NULL, {NULL, NULL}, NULL}, {W_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}}},
     /* Xcode 27.2 knows no such setting; settings-warnings' Census sets it NO, Flipped YES, and neither compile shows
      * an argument for it. */
     WARN_NONE("GCC_WARN_PROTOTYPE_CONVERSION", ALL),
-    /* No golden sets these, so none shows where their arguments go: empty, or refused. The two are not in
-     * CATALOG.txt, which holds only what -showBuildSettings printed and the clang specification's names, but Xcode
-     * reads them. */
-    {"SYSTEM_HEADER_SEARCH_PATHS", K_EMPTY_ONLY, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
-    {"SYSTEM_FRAMEWORK_SEARCH_PATHS", K_EMPTY_ONLY, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    /* No golden sets it, so none shows where its arguments go: empty, or refused. It is not in CATALOG.txt, which
+     * holds only what -showBuildSettings printed and the clang specification's names, but Xcode reads it. */
+    {"SYSTEM_HEADER_SEARCH_PATHS", K_EMPTY_ONLY, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     /* The resolver refuses it for a static library (iterm2-3.0.15's SSKeychain prints none where settings-empty
      * prints NO); every golden is a static library's that leaves it to Xcode, and none shows an argument for it. */
     {"CLANG_ENABLE_MODULE_DEBUGGING", K_CELLS, ALL,
-     {UNSET(NULL), {W_DEFAULT_IS, "NO", NULL, NULL, {NULL, NULL}}, {W_STATIC_REFUSED, NULL, NULL, NULL, {NULL, NULL}}}},
+     {UNSET(NULL), {W_DEFAULT_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}, {W_STATIC_REFUSED, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
 };
 
 /* Settings read through others: what -target is made of, read by the MACOSX_DEPLOYMENT_TARGET row, and the testing
@@ -225,7 +249,7 @@ static const char *const kChecked[] = {
     "CLANG_ENABLE_BOUNDS_ATTRIBUTES", "CLANG_ENABLE_BOUNDS_SAFETY", "CLANG_ENABLE_CODE_COVERAGE",
     "CLANG_ENABLE_COMPILE_CACHE", "CLANG_ENABLE_CPLUSPLUS_TYPED_ALLOCATOR_SUPPORT",
     "CLANG_ENABLE_CPP_STATIC_DESTRUCTORS", "CLANG_ENABLE_C_TYPED_ALLOCATOR_SUPPORT", "CLANG_ENABLE_EXPLICIT_MODULES",
-    "CLANG_ENABLE_MODULES", "CLANG_ENABLE_MODULE_IMPLEMENTATION_OF", "CLANG_ENABLE_OBJC_ARC_EXCEPTIONS",
+    "CLANG_ENABLE_MODULE_IMPLEMENTATION_OF", "CLANG_ENABLE_OBJC_ARC_EXCEPTIONS",
     "CLANG_ENABLE_PREFIX_MAPPING", "CLANG_ENABLE_PROJECT_PREFIX_MAPPING", "CLANG_ENABLE_SECURITY_COMPILER_WARNINGS",
     "CLANG_ENABLE_STACK_ZERO_INIT", "CLANG_INSTRUMENT_FOR_OPTIMIZATION_PROFILING", "CLANG_LIBFUZZER",
     "CLANG_MEMORY_TAGGING_ADDRESS_SANITIZER", "CLANG_MODULES_AUTOLINK", "CLANG_MODULES_DISABLE_PRIVATE_WARNING",
@@ -248,22 +272,22 @@ static const char *const kChecked[] = {
     "DEBUGGING_SYMBOLS", "DEBUG_INFORMATION_VERSION", "DEFAULT_COMPILER", "DEFAULT_SSE_LEVEL_3_NO",
     "DEFAULT_SSE_LEVEL_3_SUPPLEMENTAL_NO", "DEFAULT_SSE_LEVEL_3_SUPPLEMENTAL_YES", "DEFAULT_SSE_LEVEL_3_YES",
     "DEFAULT_SSE_LEVEL_4_1_NO", "DEFAULT_SSE_LEVEL_4_1_YES", "DEFAULT_SSE_LEVEL_4_2_NO", "DEFAULT_SSE_LEVEL_4_2_YES",
-    "DEFINES_MODULE", "ENABLE_APPLE_KEXT_CODE_GENERATION", "ENABLE_BLOCKS", "ENABLE_CODE_COVERAGE",
+    "ENABLE_APPLE_KEXT_CODE_GENERATION", "ENABLE_BLOCKS", "ENABLE_CODE_COVERAGE",
     "ENABLE_COHORT_ARCHS", "ENABLE_CPLUSPLUS_BOUNDS_SAFE_BUFFERS", "ENABLE_C_BOUNDS_SAFETY",
     "ENABLE_DEFAULT_HEADER_SEARCH_PATHS", "ENABLE_DEFAULT_SEARCH_PATHS", "ENABLE_ENHANCED_SECURITY",
     "ENABLE_HARDWARE_CHECKED_POINTER_ARITHMETIC_SLICE", "ENABLE_NS_ASSERTIONS", "ENABLE_POINTER_AUTHENTICATION",
     "ENABLE_SDK_IMPORTS", "ENABLE_SECURITY_COMPILER_WARNINGS", "ENABLE_SYSTEM_SANITIZERS", "ENABLE_TESTABILITY",
     "ENABLE_TESTING_SEARCH_PATHS", "EXCLUDED_RECURSIVE_SEARCH_PATH_SUBDIRECTORIES", "GCC3_VERSION",
-    "GCC_CHAR_IS_UNSIGNED_CHAR", "GCC_DEBUG_INFORMATION_FORMAT", "GCC_DEBUG_INFORMATION_VERSION", "GCC_DYNAMIC_NO_PIC",
+    "GCC_CHAR_IS_UNSIGNED_CHAR", "GCC_DEBUG_INFORMATION_FORMAT", "GCC_DEBUG_INFORMATION_VERSION", 
     "GCC_ENABLE_ASM_KEYWORD", "GCC_ENABLE_BUILTIN_FUNCTIONS", "GCC_ENABLE_CPP_EXCEPTIONS", "GCC_ENABLE_CPP_RTTI",
     "GCC_ENABLE_EXCEPTIONS", "GCC_ENABLE_FLOATING_POINT_LIBRARY_CALLS", "GCC_ENABLE_KERNEL_DEVELOPMENT",
     "GCC_ENABLE_OBJC_EXCEPTIONS", "GCC_ENABLE_SSE3_EXTENSIONS", "GCC_ENABLE_SSE41_EXTENSIONS",
     "GCC_ENABLE_SSE42_EXTENSIONS", "GCC_ENABLE_SUPPLEMENTAL_SSE3_INSTRUCTIONS", "GCC_FAST_MATH",
-    "GCC_GENERATE_TEST_COVERAGE_FILES", "GCC_INCREASE_PRECOMPILED_HEADER_SHARING", "GCC_INLINES_ARE_PRIVATE_EXTERN",
+    "GCC_GENERATE_TEST_COVERAGE_FILES", "GCC_INCREASE_PRECOMPILED_HEADER_SHARING", 
     "GCC_INPUT_FILETYPE", "GCC_INSTRUMENT_PROGRAM_FLOW_ARCS", "GCC_NO_COMMON_BLOCKS", "GCC_OBJC_ABI_VERSION",
     "GCC_OBJC_LEGACY_DISPATCH", "GCC_OPERATION", "GCC_PFE_FILE_C_DIALECTS",
     "GCC_PREPROCESSOR_DEFINITIONS_NOT_USED_IN_PRECOMPS", "GCC_PRODUCT_TYPE_PREPROCESSOR_DEFINITIONS",
-    "GCC_REUSE_STRINGS", "GCC_SHORT_ENUMS", "GCC_SYMBOLS_PRIVATE_EXTERN", "GCC_THREADSAFE_STATICS",
+    "GCC_REUSE_STRINGS", "GCC_SHORT_ENUMS", "GCC_THREADSAFE_STATICS",
     "GCC_TREAT_IMPLICIT_FUNCTION_DECLARATIONS_AS_ERRORS", "GCC_TREAT_INCOMPATIBLE_POINTER_TYPE_WARNINGS_AS_ERRORS",
     "GCC_TREAT_WARNINGS_AS_ERRORS", "GCC_UNROLL_LOOPS", "GCC_USE_GCC3_PFE_SUPPORT",
     "GCC_USE_STANDARD_INCLUDE_SEARCHING", "GCC_VERSION", "GCC_VERSION_IDENTIFIER", "GCC_WARN_INHIBIT_ALL_WARNINGS",
@@ -783,6 +807,7 @@ static int cell_matches(F *f, const Cell *c, const Val *o) {
     if ((c->when == W_IS || c->when == W_DEFAULT_IS) && (!o->v || strcmp(o->v, c->value) != 0)) return 0;
     if (c->when == W_DEFAULT_IS && strncmp(o->origin, "default:", 8) != 0) return 0;
     if (c->when == W_STATIC_REFUSED && (!o->refused || strcmp(xs_product_type(f->s), STATIC_LIBRARY) != 0)) return 0;
+    if (c->type && strcmp(xs_product_type(f->s), c->type) != 0) return 0;
     if (c->cond) {
         Val cv;
         val(f->s, c->cond, &cv);
@@ -992,6 +1017,29 @@ static int debug(F *f, const Row *r) {
                 r->name, g.v, g.origin, d.v ? d.v : "", d.origin, f->lang);
 }
 
+/* SYSTEM_FRAMEWORK_SEARCH_PATHS: none, or a unit test's Objective-C compile with Xcode's testing search paths
+ * (ENABLE_TESTING_SEARCH_PATHS Xcode's YES), no level setting them, and nothing of OTHER_CFLAGS or a prefix header,
+ * which no golden shows beside them: -iframework and each word, as settings-unit-test's Tests. */
+static int sysfpaths(F *f, const Row *r) {
+    Val o, c, h;
+    char **w;
+    size_t n;
+    val(f->s, r->name, &o);
+    if (o.refused) return refused(f, r->name, &o);
+    if (split(f, r->name, &o, &w, &n)) return -1;
+    xf_free_words(w, n);
+    if (!n) return 0;
+    val(f->s, "OTHER_CFLAGS", &c);
+    val(f->s, "GCC_PREFIX_HEADER", &h);
+    if (!from_xcode(&o) || strcmp(xs_product_type(f->s), UNIT_TEST) != 0 || strcmp(f->lang, "objective-c") != 0)
+        return fail(f, "%s = %s (%s): no golden shows where its arguments go but for a unit test's testing search paths, "
+                    "in objective-c", r->name, o.v, o.origin);
+    if ((!c.refused && c.v && strspn(c.v, " ") != strlen(c.v)) || (!h.refused && h.v && *h.v))
+        return fail(f, "%s = %s (%s): no golden shows where its arguments go beside OTHER_CFLAGS or a prefix header",
+                    r->name, o.v, o.origin);
+    return words_as(f, r->name, "", "-iframework", 1);
+}
+
 static int checked(F *f, const char *name) {
     Val o;
     const char *d;
@@ -1094,6 +1142,7 @@ static int translate(F *f, XArg **out, size_t *n) {
         case K_EMPTY_ONLY: empty_only(f, r); break;
         case K_WARNING_CFLAGS: warning_cflags(f, r); break;
         case K_DEBUG: debug(f, r); break;
+        case K_SYSFPATHS: sysfpaths(f, r); break;
         }
         if (f->failed) go_on(f);
     }

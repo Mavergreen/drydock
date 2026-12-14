@@ -145,11 +145,11 @@ judge() {
 # clang's gnu++0x, and an iterm2 row agreeing and disagreeing.
 [ -z "$(judge f t OPTIMIZATION s xcode w com.apple.product-type.tool GCC_OPTIMIZATION_LEVEL '')" ] &&
   [ -n "$(judge f t OPTIMIZATION 3 xcode w com.apple.product-type.tool GCC_OPTIMIZATION_LEVEL s)" ] &&
-  [ -n "$(judge f t DYNAMIC_NO_PIC ON xcode w com.apple.product-type.application GCC_DYNAMIC_NO_PIC '')" ] &&
+  [ -n "$(judge f t DYNAMIC_NO_PIC ON xcode w com.apple.product-type.application HEADERMAP_USES_VFS '')" ] &&
   [ -z "$(judge f t DYNAMIC_NO_PIC ON xcode 'refused for com.apple.product-type.application' \
-    com.apple.product-type.application GCC_DYNAMIC_NO_PIC '')" ] &&
+    com.apple.product-type.application HEADERMAP_USES_VFS '')" ] &&
   [ -n "$(judge f t DYNAMIC_NO_PIC ON xcode 'refused for com.apple.product-type.application' \
-    com.apple.product-type.application GCC_DYNAMIC_NO_PIC NO)" ] &&
+    com.apple.product-type.application HEADERMAP_USES_VFS NO)" ] &&
   [ -n "$(judge f t CXX_STANDARD gnu++11 xcode w com.apple.product-type.tool CLANG_CXX_LANGUAGE_STANDARD c++14)" ] &&
   [ -z "$(judge f t CXX_STANDARD gnu++11 xcode w com.apple.product-type.tool CLANG_CXX_LANGUAGE_STANDARD gnu++0x)" ] &&
   [ -n "$(judge f t ARC OFF iterm2 w com.apple.product-type.tool CLANG_ENABLE_OBJC_ARC NO)" ] &&

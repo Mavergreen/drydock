@@ -595,7 +595,7 @@ run "$W" $WA --target Census --language objective-c "$W/project.xcodeproj"
   flunk "Census with ARC: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
 gen 'CLANG_ENABLE_MODULES = YES;'
 # shellcheck disable=SC2086
-refused "a compile setting no golden shows set, CLANG_ENABLE_MODULES" "$W" CLANG_ENABLE_MODULES YES target:Release -- \
+refused "CLANG_ENABLE_MODULES = YES, whose -fmodules no compared golden pins yet" "$W" CLANG_ENABLE_MODULES YES target:Release -- \
   $ALL --language c "$W/project.xcodeproj"
 gen 'WARNING_CFLAGS = "-Wall";'
 # shellcheck disable=SC2086
@@ -815,12 +815,168 @@ run "$W" $ALL --language c "$W/project.xcodeproj"
 lay_plain settings-inherited-bottom
 # shellcheck disable=SC2086
 refused "an arch ARCHS lacks" "$W" CURRENT_ARCH x86_64 ARCHS arm64 -- $ALL --language c "$W/project.xcodeproj"
-gen 'OTHER_CFLAGS = "";'
-sed 's/com.apple.product-type.library.static/com.apple.product-type.application/' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" &&
-  cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj"
+census() {  # WHAT LINES LANG: --all-refusals on $W's Lib in LANG gives LINES lines, the first the plain run's; $T/cerr
+  # shellcheck disable=SC2086
+  run "$W" $ALL --language "$3" "$W/project.xcodeproj"
+  # shellcheck disable=SC2086
+  census_first "$1" "$W" $ALL --language "$3" "$W/project.xcodeproj"
+  [ "$(wc -l <"$T/cerr" | tr -d ' ')" = "$2" ] || flunk "$1: $(wc -l <"$T/cerr" | tr -d ' ') lines, not $2: $(cat "$T/cerr")"
+}
+cline() {  # WHAT N TEXT: line N of $T/cerr holds TEXT
+  case $(sed -n "$2p" "$T/cerr") in (*"$3"*) pass "$1" ;; (*) flunk "$1: line $2 is $(sed -n "$2p" "$T/cerr")" ;; esac
+}
+# Product types: Xcode's defaults for each, as its goldens show them (settings-product-types' App, Tool and Fw,
+# settings-more-products' Bundle and Dylib, settings-unit-test's Tests), give the goldens' arguments in the goldens'
+# languages; elsewhere they are refused.
+as_type() {  # LINES TYPE: gen LINES, its Lib a com.apple.product-type.TYPE
+  gen "$1"
+  sed "s/com\.apple\.product-type\.library\.static/com.apple.product-type.$2/" "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" &&
+    cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj"
+}
+# The evidence. GCC_SYMBOLS_PRIVATE_EXTERN: Xcode's YES in two types, an application and a tool, each
+# -fvisibility=hidden in Objective-C, and no other golden prints it or compiles so. GCC_INLINES_ARE_PRIVATE_EXTERN: Xcode's YES in five types
+# in Objective-C and in Dylib's C, none passing -fvisibility-inlines-hidden. CLANG_ENABLE_MODULES = NO in two types,
+# settings-compile's Off (a static library, all four languages) and Fw, and no compile of theirs names a module.
+_ev=1
+for g in "$FX"/*/golden.settings.*.txt; do
+  f=${g%/golden.settings.*}; f=${f##*/}; tc=${g##*/golden.settings.}; t=${tc%.*.txt}
+  pending "$f" && continue
+  for c in "$FX/$f"/golden.flags."$t".*.txt; do
+    [ -f "$c" ] || continue
+    if grep -qx 'GCC_SYMBOLS_PRIVATE_EXTERN = YES' "$g"; then
+      case $c in (*.objective-c.txt) grep -qx -e -fvisibility=hidden "$c" || _ev=0 ;; esac
+      sed -n 's/^PRODUCT_TYPE = //p' "$g" >>"$T/vis"
+    else ! grep -q -e -fvisibility "$c" || _ev=0; fi
+    if grep -qx 'GCC_INLINES_ARE_PRIVATE_EXTERN = YES' "$g"; then
+      ! grep -q -e -fvisibility-inlines "$c" || _ev=0
+      echo "$(sed -n 's/^PRODUCT_TYPE = //p' "$g") ${c##*.flags.$t.}" >>"$T/inl"
+    fi
+  done
+done
+[ "$_ev" = 1 ] && [ "$(sort -u "$T/vis" | tr '\n' ' ')" = 'com.apple.product-type.application com.apple.product-type.tool ' ] &&
+  grep -qx 'com.apple.product-type.library.dynamic c.txt' "$T/inl" &&
+  [ "$(grep -c 'objective-c.txt$' "$T/inl")" -ge 5 ] && ! grep -q 'c++' "$T/inl" &&
+  pass "-fvisibility=hidden is GCC_SYMBOLS_PRIVATE_EXTERN's YES, in an application and a tool; Xcode's GCC_INLINES_ARE_PRIVATE_EXTERN gives nothing in C and Objective-C" ||
+  flunk "the visibility evidence: $(sort -u "$T/vis" | tr '\n' ' '); $(sort -u "$T/inl" | tr '\n' ' ')"
+_ev=1
+grep -qx 'CLANG_ENABLE_MODULES = NO' "$FX/settings-compile/golden.settings.Off.Release.txt" &&
+  grep -qx 'CLANG_ENABLE_MODULES = NO' "$FX/settings-product-types/golden.settings.Fw.Release.txt" &&
+  grep -qx 'DEFINES_MODULE = YES' "$FX/settings-product-types/golden.settings.Fw.Release.txt" || _ev=0
+for c in "$FX"/settings-compile/golden.flags.Off.*.txt "$FX/settings-product-types/golden.flags.Fw.objective-c.txt"; do
+  ! grep -qi module "$c" || _ev=0
+done
+grep -qx -e -fmodules "$FX/settings-compile/golden.flags.On.c.txt" || _ev=0
+[ "$_ev" = 1 ] && pass "CLANG_ENABLE_MODULES = NO names no module in settings-compile's Off (four languages) or Fw; On's YES gives -fmodules" ||
+  flunk "the modules evidence does not hold"
+as_type 'OTHER_CFLAGS = "";' application
 # shellcheck disable=SC2086
-refused "a setting refused for the target's product type" "$W" com.apple.product-type.application 'does not model' -- \
-  $ALL --language c "$W/project.xcodeproj"
+run "$W" $ALL --language objective-c "$W/project.xcodeproj"
+has "an application's Objective-C compile: -fvisibility=hidden" -fvisibility=hidden
+as_type 'OTHER_CFLAGS = "";' tool
+# shellcheck disable=SC2086
+run "$W" $ALL --language objective-c "$W/project.xcodeproj"
+has "a tool's Objective-C compile: -fvisibility=hidden" -fvisibility=hidden
+for tl in bundle:objective-c library.dynamic:c library.dynamic:objective-c; do
+  as_type 'OTHER_CFLAGS = "";' "${tl%:*}"
+  # shellcheck disable=SC2086
+  run "$W" $ALL --language "${tl#*:}" "$W/project.xcodeproj"
+  [ "$rc" = 0 ] && ! grep -q -e -fvisibility "$T/out" && pass "a ${tl%:*}'s ${tl#*:} compile: no visibility argument" ||
+    flunk "a ${tl%:*}'s ${tl#*:} compile: exit $rc, $(grep -e -fvisibility "$T/out") $(cut -c1-200 "$T/err")"
+done
+as_type 'OTHER_CFLAGS = "";' application
+# shellcheck disable=SC2086
+refused "an application's C compile, where no golden shows GCC_SYMBOLS_PRIVATE_EXTERN" "$W" \
+  'GCC_SYMBOLS_PRIVATE_EXTERN = YES (default:27): no golden pins its clang arguments in c' -- $ALL --language c \
+  "$W/project.xcodeproj"
+census "an application's C compile: GCC_SYMBOLS_PRIVATE_EXTERN and GCC_DYNAMIC_NO_PIC" 2 c
+cline "then GCC_DYNAMIC_NO_PIC" 2 'GCC_DYNAMIC_NO_PIC = NO (default:27): no golden pins its clang arguments in c'
+census "an application's C++ compile: each of the three" 3 c++
+cline "GCC_INLINES_ARE_PRIVATE_EXTERN, which no golden shows in C++" 2 \
+  'GCC_INLINES_ARE_PRIVATE_EXTERN = YES (default:27): no golden pins its clang arguments in c++'
+for nv in GCC_SYMBOLS_PRIVATE_EXTERN=YES GCC_INLINES_ARE_PRIVATE_EXTERN=YES GCC_DYNAMIC_NO_PIC=NO GCC_DYNAMIC_NO_PIC=YES; do
+  gen "${nv%=*} = ${nv#*=};"
+  # shellcheck disable=SC2086
+  refused "a static library setting ${nv%=*} = ${nv#*=}, which only Xcode's default for another type pins" "$W" \
+    "${nv%=*} = ${nv#*=} (target:Release): no golden pins its clang arguments in objective-c" -- $ALL \
+    --language objective-c "$W/project.xcodeproj"
+done
+gen 'OTHER_CFLAGS = "";'
+for l in c objective-c c++ objective-c++; do
+  # shellcheck disable=SC2086
+  run "$W" $ALL --language "$l" "$W/project.xcodeproj"
+  cp "$T/out" "$T/nomod"
+  gen 'CLANG_ENABLE_MODULES = NO;\nDEFINES_MODULE = NO;'
+  # shellcheck disable=SC2086
+  run "$W" $ALL --language "$l" "$W/project.xcodeproj"
+  [ "$rc" = 0 ] && cmp -s "$T/out" "$T/nomod" &&
+    pass "CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = NO give nothing in $l" ||
+    flunk "CLANG_ENABLE_MODULES = NO in $l: exit $rc, $(diff "$T/nomod" "$T/out" | head -4 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+  gen 'OTHER_CFLAGS = "";'
+done
+gen 'CLANG_ENABLE_MODULES = NO;\nDEFINES_MODULE = YES;'
+# shellcheck disable=SC2086
+refused "DEFINES_MODULE = YES for a static library, which no golden shows" "$W" \
+  'DEFINES_MODULE = YES (target:Release): no golden pins its clang arguments in objective-c' -- $ALL \
+  --language objective-c "$W/project.xcodeproj"
+as_type 'CLANG_ENABLE_MODULES = NO;\nDEFINES_MODULE = YES;' framework
+# shellcheck disable=SC2086
+refused "DEFINES_MODULE = YES for a framework, in C, which no golden shows" "$W" \
+  'DEFINES_MODULE = YES (target:Release): no golden pins its clang arguments in c' -- $ALL --language c \
+  "$W/project.xcodeproj"
+as_type 'CLANG_ENABLE_MODULES = YES;\nDEFINES_MODULE = YES;' framework
+# shellcheck disable=SC2086
+run "$W" --all-refusals $ALL --language objective-c "$W/project.xcodeproj"
+grep -q 'DEFINES_MODULE = YES (target:Release): no golden pins' "$T/err" &&
+  grep -q 'CLANG_ENABLE_MODULES = YES (target:Release): no golden pins' "$T/err" &&
+  pass "DEFINES_MODULE = YES for a framework with CLANG_ENABLE_MODULES = YES: both refused" ||
+  flunk "DEFINES_MODULE = YES with modules YES: exit $rc, $(cut -c1-300 "$T/err")"
+# A unit test's testing search paths: -iframework, in Objective-C alone, with no OTHER_CFLAGS beside them.
+# Its type and refusal checks guard a later capture: today the table gives no product type but a unit test a
+# SYSTEM_FRAMEWORK_SEARCH_PATHS of its own, and refuses it for none, so neither can yet be reached.
+tab=$HERE/../../src/xcode/defaults_27.h
+[ "$(sed -n '/^static const XdEntry kTyped27_/h; /"SYSTEM_FRAMEWORK_SEARCH_PATHS"/{x;p;}' "$tab")" = \
+  'static const XdEntry kTyped27_bundle_unit_test[] = {' ] &&
+  ! sed -n '/^static const XdEntry kRefused27_/,/^};/p' "$tab" | grep -q '"SYSTEM_FRAMEWORK_SEARCH_PATHS"' &&
+  ! sed -n '/^static const XdEntry kDefaults27\[\]/,/^};/p' "$tab" | grep -q '"SYSTEM_FRAMEWORK_SEARCH_PATHS", "[^"]' &&
+  pass "only a unit test has Xcode's SYSTEM_FRAMEWORK_SEARCH_PATHS, and no type refuses it" ||
+  flunk "SYSTEM_FRAMEWORK_SEARCH_PATHS in the table: another type has or refuses it; pin sysfpaths' type and refusal checks"
+as_type 'OTHER_CFLAGS = "";' bundle.unit-test
+# shellcheck disable=SC2086
+run "$W" $ALL --language objective-c "$W/project.xcodeproj"
+has "a unit test's Objective-C compile: Xcode's testing framework path, -iframework" -iframework \
+  "@DEVELOPER@/Platforms/MacOSX.platform/Developer/Library/Frameworks"
+# shellcheck disable=SC2086
+refused "a unit test's C compile, where no golden shows the testing search paths" "$W" \
+  'SYSTEM_FRAMEWORK_SEARCH_PATHS =   ' 'no golden shows where its arguments go but for a unit test' -- $ALL --language c \
+  "$W/project.xcodeproj"
+as_type 'OTHER_CFLAGS = "-DX";' bundle.unit-test
+# shellcheck disable=SC2086
+refused "a unit test's testing search paths beside OTHER_CFLAGS" "$W" 'beside OTHER_CFLAGS or a prefix header' -- $ALL \
+  --language objective-c "$W/project.xcodeproj"
+as_type 'OTHER_CFLAGS = "";\nGCC_PREFIX_HEADER = pch.h;' bundle.unit-test
+: >"$W/pch.h"
+# shellcheck disable=SC2086
+refused "a unit test's testing search paths beside a prefix header" "$W" 'beside OTHER_CFLAGS or a prefix header' -- $ALL \
+  --language objective-c "$W/project.xcodeproj"
+for nv in ENABLE_TESTING_SEARCH_PATHS=NO ENABLE_TESTING_SEARCH_PATHS=YES TEST_FRAMEWORK_SEARCH_PATHS=/x; do
+  as_type "OTHER_CFLAGS = \"\";\\n${nv%=*} = ${nv#*=};" bundle.unit-test
+  # shellcheck disable=SC2086
+  refused "a unit test whose level sets ${nv%=*}" "$W" "${nv%=*} (target:Release) for a com.apple.product-type.bundle.unit-test" \
+    'testing search paths without it' -- $ALL --language objective-c "$W/project.xcodeproj"
+done
+as_type 'OTHER_CFLAGS = "";\nSYSTEM_FRAMEWORK_SEARCH_PATHS = "$(inherited) /x";' bundle.unit-test
+# shellcheck disable=SC2086
+refused "a unit test whose level adds to its testing search paths" "$W" \
+  'SYSTEM_FRAMEWORK_SEARCH_PATHS =   ' '/Platforms/MacOSX.platform/Developer/Library/Frameworks /x (target:Release)' -- \
+  $ALL --language objective-c "$W/project.xcodeproj"
+as_type 'OTHER_CFLAGS = "";\nSYSTEM_FRAMEWORK_SEARCH_PATHS = "$(CONTENTS_FOLDER_PATH)";' application
+# shellcheck disable=SC2086
+refused "SYSTEM_FRAMEWORK_SEARCH_PATHS referring to a name the table refuses for an application" "$W" \
+  SYSTEM_FRAMEWORK_SEARCH_PATHS CONTENTS_FOLDER_PATH -- $ALL --language objective-c "$W/project.xcodeproj"
+gen 'SYSTEM_FRAMEWORK_SEARCH_PATHS = /x;'
+# shellcheck disable=SC2086
+refused "a static library's SYSTEM_FRAMEWORK_SEARCH_PATHS" "$W" 'SYSTEM_FRAMEWORK_SEARCH_PATHS = /x (target:Release)' -- \
+  $ALL --language objective-c "$W/project.xcodeproj"
 gen 'OTHER_CFLAGS = "";'
 # shellcheck disable=SC2086
 refused "an arch no golden compiled" "$W" arm64 x86_64 -- $ALL --arch arm64 --language c "$W/project.xcodeproj"
@@ -873,16 +1029,6 @@ refused "deployment target 10.13 with its settings a level's" "$W" "MACOSX_DEPLO
 
 # The census: past a header map hmap refuses, flags goes on to the arguments; a refusal the settings' list holds is
 # not listed again, at its root or through it.
-census() {  # WHAT LINES LANG: --all-refusals on $W's Lib in LANG gives LINES lines, the first the plain run's; $T/cerr
-  # shellcheck disable=SC2086
-  run "$W" $ALL --language "$3" "$W/project.xcodeproj"
-  # shellcheck disable=SC2086
-  census_first "$1" "$W" $ALL --language "$3" "$W/project.xcodeproj"
-  [ "$(wc -l <"$T/cerr" | tr -d ' ')" = "$2" ] || flunk "$1: $(wc -l <"$T/cerr" | tr -d ' ') lines, not $2: $(cat "$T/cerr")"
-}
-cline() {  # WHAT N TEXT: line N of $T/cerr holds TEXT
-  case $(sed -n "$2p" "$T/cerr") in (*"$3"*) pass "$1" ;; (*) flunk "$1: line $2 is $(sed -n "$2p" "$T/cerr")" ;; esac
-}
 # With --all-refusals, -target's settings refused are listed once, by the settings' list, -target adding none.
 dep_set 'MACOSX_DEPLOYMENT_TARGET = 10.13;'
 census "deployment target 10.13: the three settings following it, once each" 3 c
@@ -902,12 +1048,12 @@ cline "each header-map setting" 2 'objective-c: flags needs the header maps hmap
 cline "each argument, in the compile line's order" 3 'objective-c: WARNING_CFLAGS = -Wall (target:Release)'
 cline "the next past it" 4 'objective-c: GCC_OPTIMIZATION_LEVEL = 7 (target:Release)'
 # Past a name flags does not know, and past a setting no golden shows set: each listed, in order.
-gen 'GCC_ENABLE_OBJC_GC = supported;\nPER_ARCH_CFLAGS_x86_64 = "-DX";\nCLANG_ENABLE_MODULES = YES;\nCLANG_DEBUG_MODULES = YES;'
+gen 'GCC_ENABLE_OBJC_GC = supported;\nPER_ARCH_CFLAGS_x86_64 = "-DX";\nCLANG_ENABLE_CODE_COVERAGE = YES;\nCLANG_DEBUG_MODULES = YES;'
 census "two names flags does not know, and two settings no golden shows set" 4 c
 cline "the first unknown name" 1 'target Lib, c: GCC_ENABLE_OBJC_GC = supported (target:Release): Xcode 27.2 does not know it'
 cline "the second, past the first" 2 'target Lib, c: PER_ARCH_CFLAGS_x86_64 = -DX (target:Release): Xcode 27.2 does not know it'
 cline "the first setting no golden shows set, past them" 3 'target Lib, c: CLANG_DEBUG_MODULES = YES (target:Release): no golden shows'
-cline "the second, past the first" 4 'target Lib, c: CLANG_ENABLE_MODULES = YES (target:Release): no golden shows'
+cline "the second, past the first" 4 'target Lib, c: CLANG_ENABLE_CODE_COVERAGE = YES (target:Release): no golden shows'
 gen 'GCC_OPTIMIZATION_LEVEL = "$(TARGET_NAME:frob)";\nWARNING_CFLAGS = "-Wall";'
 census "a setting the settings refuse, which flags translates" 2 c
 cline "it is the settings' line, naming no language" 1 'drydock-xcode: target Lib: GCC_OPTIMIZATION_LEVEL (target:Release)'

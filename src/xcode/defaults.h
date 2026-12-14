@@ -18,6 +18,10 @@ const char *xd_product_type(const char *xcode, size_t i);
  * shows its default (*UNSEEN 1). Any other name with no value is empty. NULL past the end, or for a type with no
  * golden. */
 const char *xd_refused(const char *xcode, const char *type, size_t i, int *unseen);
+/* The I'th name, sorted, whose default Xcode XCODE gives a target of product TYPE otherwise than its table (or that
+ * the table lacks), as every golden of that type showing it does; its value, unexpanded, in *VALUE. NULL past the end,
+ * or for a type with no golden. */
+const char *xd_typed(const char *xcode, const char *type, size_t i, const char **value);
 /* The I'th name, sorted, of Xcode XCODE's directory chain as the table flattens it: names whose value other computed
  * settings hold without referring to them, so a level setting one would not move them. NULL past the end. */
 const char *xd_chain(const char *xcode, size_t i);

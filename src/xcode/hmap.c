@@ -18,6 +18,9 @@
 #define FRAMEWORK "com.apple.product-type.framework"
 #define APPLICATION "com.apple.product-type.application"
 #define TOOL "com.apple.product-type.tool"
+#define BUNDLE "com.apple.product-type.bundle"
+#define UNIT_TEST "com.apple.product-type.bundle.unit-test"
+#define DYNAMIC_LIBRARY "com.apple.product-type.library.dynamic"
 /* A census line's room: drydock-xcode's, so that it is cut where the refusal without the census is. */
 #define XH_WHY 2048
 
@@ -122,8 +125,8 @@ static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) 
     case P_UNSET: ok = !v && !refused; break;
     case P_BUILTIN: ok = v && strcmp(origin_of(s, name), "builtin") == 0; break;
     default: {
-        /* Refused for these types, Xcode's value is every golden's: NO for a static library, an application and a
-         * tool; YES for a framework (settings-product-types' Fw, ColorPicker), whose compile then has no
+        /* Refused for these types, Xcode's value is every golden's: NO for a static library, an application, a
+         * tool, a bundle, a unit test and a dynamic library (settings-more-products', settings-unit-test's); YES for a framework (settings-product-types' Fw, ColorPicker), whose compile then has no
          * -ivfsoverlay and whose maps are a static library's with CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES,
          * as both goldens'. */
         const char *pt = xs_product_type(s), *m = xs_get(s, "CLANG_ENABLE_MODULES"), *d = xs_get(s, "DEFINES_MODULE");
@@ -133,7 +136,8 @@ static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) 
                          "Xcode's YES", name, v, origin_of(s, name));
         ok = (v && strcmp(v, kPinned[i].value) == 0) ||
              (refused && pt &&
-              (strcmp(pt, STATIC_LIBRARY) == 0 || strcmp(pt, APPLICATION) == 0 || strcmp(pt, TOOL) == 0));
+              (strcmp(pt, STATIC_LIBRARY) == 0 || strcmp(pt, APPLICATION) == 0 || strcmp(pt, TOOL) == 0 ||
+               strcmp(pt, BUNDLE) == 0 || strcmp(pt, UNIT_TEST) == 0 || strcmp(pt, DYNAMIC_LIBRARY) == 0));
         if (fw && m && strcmp(m, "NO") == 0 && d && strcmp(d, "YES") == 0) ok = 1;
         else if (fw)
             return failf(why, whysz, "%s is YES for a framework, and no golden pins the header maps then but with "

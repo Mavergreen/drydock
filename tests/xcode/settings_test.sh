@@ -99,9 +99,20 @@ level_keys() {  # W T C
   sort -u "$T/keys" -o "$T/keys"
 }
 
+# typed TYPE: the names Xcode's defaults give a target of product TYPE otherwise than the table, or beside it
+# (src/xcode/defaults_27.h's kTyped27_ of TYPE), one per line.
+typed() {
+  _sfx=$(printf '%s\n' "${1#com.apple.product-type.}" | tr -c 'A-Za-z0-9\n' _)
+  sed -n "/^static const XdEntry kTyped27_$_sfx\[\]/,/^};/s/^    {\"\([A-Za-z0-9_]*\)\", .*/\1/p" \
+    "$HERE/../../src/xcode/defaults_27.h"
+}
+[ "$(typed com.apple.product-type.bundle.unit-test | grep -c .)" -ge 4 ] &&
+  [ -z "$(typed com.apple.product-type.library.static)" ] ||
+  { echo "FAIL typed does not read src/xcode/defaults_27.h's typed defaults"; exit 1; }
+
 # compare OUT GOLDEN: every key of $T/keys that GOLDEN prints with a value is in OUT (Xcode prints no empty value,
 # nor one whose only assignments' conditions do not apply), OUT holds those, the built-ins and Xcode's defaults
-# only, and each OUT line equals GOLDEN's line for its key. Sets cmp_bad (a description, empty when it holds) and
+# (the table's, and those of the target's product type) only, and each OUT line equals GOLDEN's line for its key. Sets cmp_bad (a description, empty when it holds) and
 # cmp_n (lines compared).
 compare() {
   cmp_bad= cmp_n=0
@@ -112,7 +123,7 @@ compare() {
   for k in $BUILTINS; do
     grep -q "^$k = " "$1" || cmp_bad="$cmp_bad; the built-in $k is not printed"
   done
-  _known=" $(cat "$T/keys" "$T/defaults" | tr '\n' ' ') $(echo $BUILTINS) "
+  _known=" $(cat "$T/keys" "$T/defaults" | tr '\n' ' ') $(typed "$(sed -n 's/^PRODUCT_TYPE = //p' "$2")" | tr '\n' ' ') $(echo $BUILTINS) "
   while IFS= read -r line; do
     k=${line%% = *}
     case $_known in
