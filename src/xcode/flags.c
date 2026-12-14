@@ -29,7 +29,7 @@ enum { K_CELLS, K_STD, K_TARGET, K_SYSROOT, K_DEFINES, K_HMAPS, K_UPATHS, K_IPAT
 typedef struct {
     const char *name;
     int kind, langs;
-    Cell c[4];
+    Cell c[6];
 } Row;
 
 #define STATIC_LIBRARY "com.apple.product-type.library.static"
@@ -39,6 +39,8 @@ typedef struct {
 #define ROW1(name, langs, arg) {name, K_CELLS, langs, {UNSET(arg)}}
 #define IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}, NULL}
 #define DEFAULT_IS(value, arg) {W_DEFAULT_IS, value, NULL, NULL, {arg, NULL}, NULL}
+/* VALUE in a static library, settings-compile's On and Off: whose argument no golden of another product type shows. */
+#define STATIC_IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}, STATIC_LIBRARY}
 /* A warning settings-warnings sets: unset (settings-empty), YES and NO (its Census and Flipped). */
 #define WARN(name, langs, unset, yes, no) {name, K_CELLS, langs, {UNSET(unset), IS("YES", yes), IS("NO", no)}}
 /* The same warning in the languages whose goldens show no argument for it, set or not. */
@@ -155,13 +157,19 @@ static const Row kRows[] = {
     {"CLANG_CXX_LANGUAGE_STANDARD", K_STD, CXXFAM,
      {{W_IS, "gnu++11", NULL, NULL, {"-std=gnu++11", NULL}, NULL}, {W_IS, "c++14", NULL, NULL, {"-std=c++14", NULL}, NULL},
       {W_IS, "gnu++0x", NULL, NULL, {"-std=gnu++11", NULL}, NULL}}},
+    /* settings-compile's On (libc++): -stdlib=libc++ in C++ and Objective-C++, nothing in C and Objective-C. */
+    {"CLANG_CXX_LIBRARY", K_CELLS, CXXFAM, {UNSET(NULL), STATIC_IS("libc++", "-stdlib=libc++")}},
+    {"CLANG_CXX_LIBRARY", K_CELLS, CFAM, {UNSET(NULL), STATIC_IS("libc++", NULL)}},
     /* settings-objc's Arc (YES) and NoArc (NO); in C (Arc's C golden) it gives nothing. */
     {"CLANG_ENABLE_OBJC_ARC", K_CELLS, OBJ,
      {UNSET(NULL), {W_IS, "YES", NULL, NULL, {"-fobjc-arc", NULL}, NULL}, {W_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}}},
-    /* settings-objc's Arc (YES with ARC), NoArc (NO without) and ArcWeakUnset (unset with ARC). */
+    /* settings-objc's Arc (YES with ARC), NoArc (NO without) and ArcWeakUnset (unset with ARC); settings-compile's On
+     * (YES, ARC unset) and Off (NO, ARC unset). */
     {"CLANG_ENABLE_OBJC_WEAK", K_CELLS, OBJ,
      {UNSET(NULL), {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", "YES", {"-fobjc-weak", NULL}, NULL},
-      {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", "NO", {NULL, NULL}, NULL}}},
+      {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", "NO", {NULL, NULL}, NULL},
+      {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", NULL, {"-fobjc-weak", NULL}, STATIC_LIBRARY},
+      {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", NULL, {NULL, NULL}, STATIC_LIBRARY}}},
     /* NO gives nothing: settings-compile's Off, a static library, in all four; settings-product-types' Fw, a
      * framework, in Objective-C. YES gives -fmodules in a static library (settings-compile's On, in all four). */
     {"CLANG_ENABLE_MODULES", K_CELLS, ALL,
@@ -179,9 +187,20 @@ static const Row kRows[] = {
       {W_IS, "0", NULL, NULL, {"-O0", NULL}, NULL}}},
     {"GCC_OPTIMIZATION_LEVEL", K_CELLS, CXXFAM,
      {UNSET("-Os"), {W_IS, "s", NULL, NULL, {"-Os", NULL}, NULL}, {W_IS, "3", NULL, NULL, {"-O3", NULL}, NULL}}},
+    /* settings-compile's On (YES) and Off (NO), here and in the next three settings' rows. */
+    {"GCC_NO_COMMON_BLOCKS", K_CELLS, ALL, {UNSET(NULL), STATIC_IS("YES", "-fno-common"), STATIC_IS("NO", NULL)}},
+    {"ENABLE_NS_ASSERTIONS", K_CELLS, OBJ,
+     {UNSET(NULL), STATIC_IS("NO", "-DNS_BLOCK_ASSERTIONS=1"), STATIC_IS("YES", NULL)}},
+    {"ENABLE_NS_ASSERTIONS", K_CELLS, LC | LCXX, {UNSET(NULL), STATIC_IS("NO", NULL), STATIC_IS("YES", NULL)}},
     /* settings-defines', settings-conditions' and settings-inherited-chain's, in C. */
     {"GCC_PREPROCESSOR_DEFINITIONS", K_DEFINES, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
-    ROW1("ENABLE_STRICT_OBJC_MSGSEND", OBJ, "-DOBJC_OLD_DISPATCH_PROTOTYPES=1"),
+    {"ENABLE_STRICT_OBJC_MSGSEND", K_CELLS, OBJ,
+     {UNSET("-DOBJC_OLD_DISPATCH_PROTOTYPES=1"), STATIC_IS("YES", "-DOBJC_OLD_DISPATCH_PROTOTYPES=0"),
+      STATIC_IS("NO", "-DOBJC_OLD_DISPATCH_PROTOTYPES=1")}},
+    {"ENABLE_STRICT_OBJC_MSGSEND", K_CELLS, LC | LCXX, {UNSET(NULL), STATIC_IS("YES", NULL), STATIC_IS("NO", NULL)}},
+    {"GCC_ENABLE_OBJC_EXCEPTIONS", K_CELLS, OBJ,
+     {UNSET(NULL), STATIC_IS("NO", "-fno-objc-exceptions"), STATIC_IS("YES", NULL)}},
+    {"GCC_ENABLE_OBJC_EXCEPTIONS", K_CELLS, LC | LCXX, {UNSET(NULL), STATIC_IS("NO", NULL), STATIC_IS("YES", NULL)}},
     ROW1("GCC_CW_ASM_SYNTAX", ALL, "-fasm-blocks"),
     /* With DEBUG_INFORMATION_FORMAT: settings-empty's (unset, dwarf), Census' (YES, dwarf-with-dsym), Flipped's (NO,
      * dwarf). */
@@ -224,6 +243,11 @@ static const Row kRows[] = {
     {"GCC_PREFIX_HEADER", K_PREFIX, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     {"GCC_PRECOMPILE_PREFIX_HEADER", K_CELLS, ALL,
      {UNSET(NULL), {W_IS, "YES", NULL, NULL, {NULL, NULL}, NULL}, {W_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}}},
+    /* settings-compile's On (YES) and Off (NO): no argument. */
+    {"CLANG_ENABLE_CODE_COVERAGE", K_CELLS, ALL, {UNSET(NULL), STATIC_IS("YES", NULL), STATIC_IS("NO", NULL)}},
+    /* Xcode's DEFAULT_COMPILER, the only value settings gives it (an empty one is it, another refused): every golden
+     * of every product type is compiled so, and none shows an argument for it. */
+    {"GCC_VERSION", K_CELLS, ALL, {IS("com.apple.compilers.llvm.clang.1_0", NULL)}},
     /* Xcode 27.2 knows no such setting; settings-warnings' Census sets it NO, Flipped YES, and neither compile shows
      * an argument for it. */
     WARN_NONE("GCC_WARN_PROTOTYPE_CONVERSION", ALL),
@@ -252,10 +276,10 @@ static const char *const kChecked[] = {
     "CLANG_ADDRESS_SANITIZER_USE_AFTER_SCOPE", "CLANG_ALLOW_NON_MODULAR_INCLUDES_IN_FRAMEWORK_MODULES",
     "CLANG_BOUNDS_SAFETY_BRINGUP_MISSING_CHECKS", "CLANG_BOUNDS_SAFETY_BRINGUP_MISSING_CHECKS_OPT_OUTS",
     "CLANG_BOUNDS_SAFETY_SOFT_TRAPS", "CLANG_CACHE_FINE_GRAINED_OUTPUTS", "CLANG_COHORT_ARCHS",
-    "CLANG_COVERAGE_MAPPING", "CLANG_CXX_LIBRARY", "CLANG_CXX_STANDARD_LIBRARY_HARDENING",
+    "CLANG_COVERAGE_MAPPING", "CLANG_CXX_STANDARD_LIBRARY_HARDENING",
     "CLANG_DEBUG_INFORMATION_LEVEL", "CLANG_DEBUG_MODULES", "CLANG_DISABLE_CXX_MODULES", "CLANG_ENABLE_APP_EXTENSION",
-    "CLANG_ENABLE_BOUNDS_ATTRIBUTES", "CLANG_ENABLE_BOUNDS_SAFETY", "CLANG_ENABLE_CODE_COVERAGE",
-    "CLANG_ENABLE_COMPILE_CACHE", "CLANG_ENABLE_CPLUSPLUS_TYPED_ALLOCATOR_SUPPORT",
+    "CLANG_ENABLE_BOUNDS_ATTRIBUTES", "CLANG_ENABLE_BOUNDS_SAFETY", "CLANG_ENABLE_COMPILE_CACHE",
+    "CLANG_ENABLE_CPLUSPLUS_TYPED_ALLOCATOR_SUPPORT",
     "CLANG_ENABLE_CPP_STATIC_DESTRUCTORS", "CLANG_ENABLE_C_TYPED_ALLOCATOR_SUPPORT", "CLANG_ENABLE_EXPLICIT_MODULES",
     "CLANG_ENABLE_MODULE_IMPLEMENTATION_OF", "CLANG_ENABLE_OBJC_ARC_EXCEPTIONS",
     "CLANG_ENABLE_PREFIX_MAPPING", "CLANG_ENABLE_PROJECT_PREFIX_MAPPING", "CLANG_ENABLE_SECURITY_COMPILER_WARNINGS",
@@ -283,22 +307,22 @@ static const char *const kChecked[] = {
     "ENABLE_APPLE_KEXT_CODE_GENERATION", "ENABLE_BLOCKS", "ENABLE_CODE_COVERAGE",
     "ENABLE_COHORT_ARCHS", "ENABLE_CPLUSPLUS_BOUNDS_SAFE_BUFFERS", "ENABLE_C_BOUNDS_SAFETY",
     "ENABLE_DEFAULT_HEADER_SEARCH_PATHS", "ENABLE_DEFAULT_SEARCH_PATHS", "ENABLE_ENHANCED_SECURITY",
-    "ENABLE_HARDWARE_CHECKED_POINTER_ARITHMETIC_SLICE", "ENABLE_NS_ASSERTIONS", "ENABLE_POINTER_AUTHENTICATION",
+    "ENABLE_HARDWARE_CHECKED_POINTER_ARITHMETIC_SLICE", "ENABLE_POINTER_AUTHENTICATION",
     "ENABLE_SDK_IMPORTS", "ENABLE_SECURITY_COMPILER_WARNINGS", "ENABLE_SYSTEM_SANITIZERS", "ENABLE_TESTABILITY",
     "ENABLE_TESTING_SEARCH_PATHS", "EXCLUDED_RECURSIVE_SEARCH_PATH_SUBDIRECTORIES", "GCC3_VERSION",
     "GCC_CHAR_IS_UNSIGNED_CHAR", "GCC_DEBUG_INFORMATION_FORMAT", "GCC_DEBUG_INFORMATION_VERSION",
     "GCC_ENABLE_ASM_KEYWORD", "GCC_ENABLE_BUILTIN_FUNCTIONS", "GCC_ENABLE_CPP_EXCEPTIONS", "GCC_ENABLE_CPP_RTTI",
     "GCC_ENABLE_EXCEPTIONS", "GCC_ENABLE_FLOATING_POINT_LIBRARY_CALLS", "GCC_ENABLE_KERNEL_DEVELOPMENT",
-    "GCC_ENABLE_OBJC_EXCEPTIONS", "GCC_ENABLE_SSE3_EXTENSIONS", "GCC_ENABLE_SSE41_EXTENSIONS",
+    "GCC_ENABLE_SSE3_EXTENSIONS", "GCC_ENABLE_SSE41_EXTENSIONS",
     "GCC_ENABLE_SSE42_EXTENSIONS", "GCC_ENABLE_SUPPLEMENTAL_SSE3_INSTRUCTIONS", "GCC_FAST_MATH",
     "GCC_GENERATE_TEST_COVERAGE_FILES", "GCC_INCREASE_PRECOMPILED_HEADER_SHARING",
-    "GCC_INPUT_FILETYPE", "GCC_INSTRUMENT_PROGRAM_FLOW_ARCS", "GCC_NO_COMMON_BLOCKS", "GCC_OBJC_ABI_VERSION",
+    "GCC_INPUT_FILETYPE", "GCC_INSTRUMENT_PROGRAM_FLOW_ARCS", "GCC_OBJC_ABI_VERSION",
     "GCC_OBJC_LEGACY_DISPATCH", "GCC_OPERATION", "GCC_PFE_FILE_C_DIALECTS",
     "GCC_PREPROCESSOR_DEFINITIONS_NOT_USED_IN_PRECOMPS", "GCC_PRODUCT_TYPE_PREPROCESSOR_DEFINITIONS",
     "GCC_REUSE_STRINGS", "GCC_SHORT_ENUMS", "GCC_THREADSAFE_STATICS",
     "GCC_TREAT_IMPLICIT_FUNCTION_DECLARATIONS_AS_ERRORS", "GCC_TREAT_INCOMPATIBLE_POINTER_TYPE_WARNINGS_AS_ERRORS",
     "GCC_TREAT_WARNINGS_AS_ERRORS", "GCC_UNROLL_LOOPS", "GCC_USE_GCC3_PFE_SUPPORT",
-    "GCC_USE_STANDARD_INCLUDE_SEARCHING", "GCC_VERSION", "GCC_VERSION_IDENTIFIER", "GCC_WARN_INHIBIT_ALL_WARNINGS",
+    "GCC_USE_STANDARD_INCLUDE_SEARCHING", "GCC_VERSION_IDENTIFIER", "GCC_WARN_INHIBIT_ALL_WARNINGS",
     "GCC_WARN_PEDANTIC", "GCC_WINDOWS_LIBC_RUNTIME", "GENERATE_PROFILING_CODE", "KASAN_CFLAGS_CLASSIC",
     "KASAN_CFLAGS_TBI", "KASAN_DEFAULT_CFLAGS", "LLVM_IMPLICIT_AGGRESSIVE_OPTIMIZATIONS", "LLVM_LTO",
     "LLVM_TARGET_TRIPLE_OS_VERSION_NO", "LLVM_TARGET_TRIPLE_OS_VERSION_YES", "NO_COMMON", "PASCAL_STRINGS",
@@ -798,6 +822,26 @@ static int words_as(F *f, const char *name, const char *prefix, const char *flag
 
 static int words(F *f, const char *name, const char *prefix, int paths) { return words_as(f, name, prefix, NULL, paths); }
 
+/* GCC_PREPROCESSOR_DEFINITIONS: -D and each word; refused straight after GCC_NO_COMMON_BLOCKS' -fno-common or
+ * ENABLE_NS_ASSERTIONS' -DNS_BLOCK_ASSERTIONS=1, as no golden holds a definition beside them. */
+static int defines(F *f, const Row *r) {
+    const XArg *last = f->n ? &f->a[f->n - 1] : NULL;
+    Val o;
+    char **w;
+    size_t n;
+    if (last &&
+        (strcmp(last->setting, "GCC_NO_COMMON_BLOCKS") == 0 || strcmp(last->setting, "ENABLE_NS_ASSERTIONS") == 0)) {
+        val(f->s, r->name, &o);
+        if (o.refused) return refused(f, r->name, &o);
+        if (split(f, r->name, &o, &w, &n)) return -1;
+        xf_free_words(w, n);
+        if (n)
+            return fail(f, "%s = %s (%s): no golden shows where its arguments go beside %s's %s", r->name, o.v, o.origin,
+                        last->setting, last->arg);
+    }
+    return words(f, r->name, "-D", 0);
+}
+
 /* USER_HEADER_SEARCH_PATHS, as ALWAYS_SEARCH_USER_PATHS has it searched: by #include <...> too (YES), or by #include
  * "..." alone (NO). */
 static int upaths(F *f) {
@@ -1175,7 +1219,7 @@ static int translate(F *f, XArg **out, size_t *n) {
         case K_STD: cells(f, r); break;
         case K_TARGET: target(f); break;
         case K_SYSROOT: sysroot(f); break;
-        case K_DEFINES: words(f, r->name, "-D", 0); break;
+        case K_DEFINES: defines(f, r); break;
         case K_HMAPS: hmaps(f); break;
         case K_UPATHS: upaths(f); break;
         case K_IPATHS: words(f, r->name, "-I", 1); break;

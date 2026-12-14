@@ -994,6 +994,106 @@ gen 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = yes;'
 # shellcheck disable=SC2086
 refused "CLANG_ENABLE_MODULES = yes" "$W" 'CLANG_ENABLE_MODULES = yes (target:Release): no golden pins its clang arguments in c' -- \
   $ALL --language c "$W/project.xcodeproj"
+# The compile group, as settings-compile's On and Off, both static libraries, show it in each language (their goldens
+# compared above): GCC_NO_COMMON_BLOCKS YES -fno-common; ENABLE_NS_ASSERTIONS NO -DNS_BLOCK_ASSERTIONS=1 and
+# ENABLE_STRICT_OBJC_MSGSEND YES -DOBJC_OLD_DISPATCH_PROTOTYPES=0 (NO, as unset, =1) and GCC_ENABLE_OBJC_EXCEPTIONS
+# NO -fno-objc-exceptions, in Objective-C and Objective-C++ alone; CLANG_CXX_LIBRARY libc++ -stdlib=libc++ in C++
+# and Objective-C++ alone; CLANG_ENABLE_OBJC_WEAK YES -fobjc-weak with ARC unset; CLANG_ENABLE_CODE_COVERAGE nothing.
+# Each value for another product type, which no golden shows, is refused naming it; another value is refused.
+_ev=1
+for l in c objective-c c++ objective-c++; do
+  case $l in (objective-c|objective-c++) o=1 ;; (*) o=0 ;; esac
+  case $l in (c++|objective-c++) x=1 ;; (*) x=0 ;; esac
+  on=$FX/settings-compile/golden.flags.On.$l.txt off=$FX/settings-compile/golden.flags.Off.$l.txt
+  [ "$(grep -c -x -e -fno-common "$on")" = 1 ] && ! grep -q -x -e -fno-common "$off" || _ev=0
+  [ "$(grep -c -x -e -DNS_BLOCK_ASSERTIONS=1 "$on")" = "$o" ] && ! grep -q NS_BLOCK "$off" || _ev=0
+  [ "$(grep -c -x -e -DOBJC_OLD_DISPATCH_PROTOTYPES=0 "$on")" = "$o" ] || _ev=0
+  [ "$(grep -c -x -e -DOBJC_OLD_DISPATCH_PROTOTYPES=1 "$off")" = "$o" ] || _ev=0
+  [ "$(grep -c -x -e -fno-objc-exceptions "$off")" = "$o" ] && ! grep -q objc-exceptions "$on" || _ev=0
+  [ "$(grep -c -x -e -stdlib=libc++ "$on")" = "$x" ] && ! grep -q stdlib "$off" || _ev=0
+  [ "$(grep -c -x -e -fobjc-weak "$on")" = "$o" ] && ! grep -q objc-weak "$off" || _ev=0
+  ! grep -q -i -e coverage -e profile "$on" "$off" || _ev=0
+done
+for s in On Off; do
+  g=$FX/settings-compile/golden.settings.$s.Release.txt
+  grep -qx 'PRODUCT_TYPE = com.apple.product-type.library.static' "$g" && ! grep -q '^CLANG_ENABLE_OBJC_ARC = ' "$g" ||
+    _ev=0
+done
+[ "$_ev" = 1 ] &&
+  pass "settings-compile's On and Off, static libraries without ARC: each compile setting's arguments in the languages flags gives them" ||
+  flunk "settings-compile's goldens do not show the compile group as flags gives it"
+for nv in GCC_NO_COMMON_BLOCKS=YES GCC_NO_COMMON_BLOCKS=NO ENABLE_NS_ASSERTIONS=NO ENABLE_NS_ASSERTIONS=YES \
+  ENABLE_STRICT_OBJC_MSGSEND=YES ENABLE_STRICT_OBJC_MSGSEND=NO GCC_ENABLE_OBJC_EXCEPTIONS=NO GCC_ENABLE_OBJC_EXCEPTIONS=YES \
+  CLANG_CXX_LIBRARY=libc++ CLANG_ENABLE_OBJC_WEAK=YES CLANG_ENABLE_OBJC_WEAK=NO CLANG_ENABLE_CODE_COVERAGE=YES \
+  CLANG_ENABLE_CODE_COVERAGE=NO; do
+  _why="${nv%=*} = ${nv#*=} (target:Release): no golden pins its clang arguments in"
+  _ty="for a com.apple.product-type.tool, only for a com.apple.product-type.library.static"
+  as_type "OTHER_CFLAGS = \"\";\\n${nv%=*} = ${nv#*=};" tool
+  # shellcheck disable=SC2086
+  refused "${nv%=*} = ${nv#*=} for a tool, in objective-c" "$W" "$_why objective-c $_ty" -- $ALL \
+    --language objective-c "$W/project.xcodeproj"
+  # A tool's C++ compile is refused first for Xcode's GCC_SYMBOLS_PRIVATE_EXTERN, which no golden shows in C++.
+  [ "${nv%=*}" = CLANG_ENABLE_OBJC_WEAK ] && continue
+  # shellcheck disable=SC2086
+  run "$W" --all-refusals $ALL --language c++ "$W/project.xcodeproj"
+  grep -qF "$_why c++ $_ty" "$T/err" && pass "${nv%=*} = ${nv#*=} for a tool, in c++: refused, naming the type" ||
+    flunk "${nv%=*} = ${nv#*=} for a tool, in c++: exit $rc, $(cut -c1-300 "$T/err")"
+done
+for nv in GCC_NO_COMMON_BLOCKS=maybe ENABLE_NS_ASSERTIONS=maybe ENABLE_STRICT_OBJC_MSGSEND=maybe \
+  GCC_ENABLE_OBJC_EXCEPTIONS=maybe CLANG_CXX_LIBRARY=libstdc++ CLANG_ENABLE_OBJC_WEAK=maybe CLANG_ENABLE_CODE_COVERAGE=maybe; do
+  for l in objective-c c++; do
+    [ "$nv:$l" = CLANG_ENABLE_OBJC_WEAK=maybe:c++ ] && continue
+    gen "OTHER_CFLAGS = \"\";\\n${nv%=*} = ${nv#*=};"
+    # shellcheck disable=SC2086
+    refused "${nv%=*} = ${nv#*=}, in $l" "$W" "${nv%=*} = ${nv#*=} (target:Release): no golden pins its clang arguments in $l" \
+      -- $ALL --language "$l" "$W/project.xcodeproj"
+  done
+done
+# CLANG_ENABLE_OBJC_WEAK = YES with ARC unset, in a static library: -fobjc-weak after the standard's -std=, as On.
+gen 'OTHER_CFLAGS = "";\nCLANG_ENABLE_OBJC_WEAK = YES;'
+# shellcheck disable=SC2086
+run "$W" $ALL --language objective-c "$W/project.xcodeproj"
+[ "$rc" = 0 ] && [ "$(grep -A1 '^-std=' "$T/out" | tr '\n' ' ')" = "-std=gnu11 -fobjc-weak " ] &&
+  pass "CLANG_ENABLE_OBJC_WEAK = YES, ARC unset: -fobjc-weak after -std=" ||
+  flunk "CLANG_ENABLE_OBJC_WEAK = YES, ARC unset: exit $rc, $(grep -A1 '^-std=' "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+# GCC_PREPROCESSOR_DEFINITIONS beside -fno-common or -DNS_BLOCK_ASSERTIONS=1, which no golden holds together: refused;
+# beside their NO and YES, which give nothing, where the goldens put definitions.
+gen 'GCC_NO_COMMON_BLOCKS = YES;\nGCC_PREPROCESSOR_DEFINITIONS = FOO;'
+# shellcheck disable=SC2086
+refused "definitions beside -fno-common" "$W" \
+  "GCC_PREPROCESSOR_DEFINITIONS = FOO (target:Release): no golden shows where its arguments go beside GCC_NO_COMMON_BLOCKS's -fno-common" \
+  -- $ALL --language c "$W/project.xcodeproj"
+gen 'ENABLE_NS_ASSERTIONS = NO;\nGCC_PREPROCESSOR_DEFINITIONS = FOO;'
+# shellcheck disable=SC2086
+refused "definitions beside -DNS_BLOCK_ASSERTIONS=1" "$W" \
+  "GCC_PREPROCESSOR_DEFINITIONS = FOO (target:Release): no golden shows where its arguments go beside ENABLE_NS_ASSERTIONS's -DNS_BLOCK_ASSERTIONS=1" \
+  -- $ALL --language objective-c "$W/project.xcodeproj"
+gen 'GCC_NO_COMMON_BLOCKS = YES;\nGCC_PREPROCESSOR_DEFINITIONS = "$(inherited)";'
+# shellcheck disable=SC2086
+run "$W" $ALL --language c "$W/project.xcodeproj"
+[ "$rc" = 0 ] && grep -qx -e -fno-common "$T/out" && pass "no definitions beside -fno-common: compiled" ||
+  flunk "no definitions beside -fno-common: exit $rc, $(cut -c1-200 "$T/err")"
+gen 'GCC_NO_COMMON_BLOCKS = NO;\nENABLE_NS_ASSERTIONS = YES;\nGCC_PREPROCESSOR_DEFINITIONS = FOO;'
+# shellcheck disable=SC2086
+run "$W" $ALL --language objective-c "$W/project.xcodeproj"
+[ "$rc" = 0 ] && [ "$(grep -B1 -A1 '^-DFOO$' "$T/out" | tr '\n' ' ')" = "-Os -DFOO -DOBJC_OLD_DISPATCH_PROTOTYPES=1 " ] &&
+  pass "definitions beside GCC_NO_COMMON_BLOCKS = NO and ENABLE_NS_ASSERTIONS = YES: after -Os, as settings-defines'" ||
+  flunk "definitions beside their NO and YES: exit $rc, $(grep -B1 -A1 '^-DFOO$' "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+# GCC_VERSION: settings gives it DEFAULT_COMPILER alone, every golden's, in every product type, with no argument;
+# set empty by a level, as iTerm2's targets, it compiles as unset.
+gen 'OTHER_CFLAGS = "";'
+# shellcheck disable=SC2086
+run "$W" $ALL --language objective-c "$W/project.xcodeproj"
+cp "$T/out" "$T/nover"
+gen 'OTHER_CFLAGS = "";\nGCC_VERSION = "";'
+# shellcheck disable=SC2086
+run "$W" $ALL --language objective-c "$W/project.xcodeproj"
+[ "$rc" = 0 ] && cmp -s "$T/out" "$T/nover" && pass "GCC_VERSION set empty compiles as unset" ||
+  flunk "GCC_VERSION set empty: exit $rc, $(diff "$T/nover" "$T/out" | head -4 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+[ "$(cat "$FX"/*/golden.settings.*.txt | grep -c '^GCC_VERSION = ')" = "$(ls "$FX"/*/golden.settings.*.txt | wc -l | tr -d ' ')" ] &&
+  [ "$(cat "$FX"/*/golden.settings.*.txt | sed -n 's/^GCC_VERSION = //p' | sort -u)" = com.apple.compilers.llvm.clang.1_0 ] &&
+  pass "every settings golden prints GCC_VERSION = com.apple.compilers.llvm.clang.1_0" ||
+  flunk "a settings golden prints another GCC_VERSION, or none"
 as_type 'OTHER_CFLAGS = "";' application
 # shellcheck disable=SC2086
 run "$W" $ALL --language objective-c "$W/project.xcodeproj"
@@ -1177,12 +1277,12 @@ cline "each header-map setting" 2 'objective-c: flags needs the header maps hmap
 cline "each argument, in the compile line's order" 3 'objective-c: WARNING_CFLAGS = -Wall (target:Release)'
 cline "the next past it" 4 'objective-c: GCC_OPTIMIZATION_LEVEL = 7 (target:Release)'
 # Past a name flags does not know, and past a setting no golden shows set: each listed, in order.
-gen 'GCC_ENABLE_OBJC_GC = supported;\nPER_ARCH_CFLAGS_x86_64 = "-DX";\nCLANG_ENABLE_CODE_COVERAGE = YES;\nCLANG_DEBUG_MODULES = YES;'
+gen 'GCC_ENABLE_OBJC_GC = supported;\nPER_ARCH_CFLAGS_x86_64 = "-DX";\nCLANG_ENABLE_BOUNDS_SAFETY = YES;\nCLANG_DEBUG_MODULES = YES;'
 census "two names flags does not know, and two settings no golden shows set" 4 c
 cline "the first unknown name" 1 'target Lib, c: GCC_ENABLE_OBJC_GC = supported (target:Release): Xcode 27.2 does not know it'
 cline "the second, past the first" 2 'target Lib, c: PER_ARCH_CFLAGS_x86_64 = -DX (target:Release): Xcode 27.2 does not know it'
 cline "the first setting no golden shows set, past them" 3 'target Lib, c: CLANG_DEBUG_MODULES = YES (target:Release): no golden shows'
-cline "the second, past the first" 4 'target Lib, c: CLANG_ENABLE_CODE_COVERAGE = YES (target:Release): no golden shows'
+cline "the second, past the first" 4 'target Lib, c: CLANG_ENABLE_BOUNDS_SAFETY = YES (target:Release): no golden shows'
 gen 'GCC_OPTIMIZATION_LEVEL = "$(TARGET_NAME:frob)";\nWARNING_CFLAGS = "-Wall";'
 census "a setting the settings refuse, which flags translates" 2 c
 cline "it is the settings' line, naming no language" 1 'drydock-xcode: target Lib: GCC_OPTIMIZATION_LEVEL (target:Release)'

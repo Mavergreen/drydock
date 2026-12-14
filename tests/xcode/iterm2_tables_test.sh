@@ -464,7 +464,7 @@ MODEL="target iTerm2 compiles data model Model.xcdatamodeld: its current version
 UPATHS="ALWAYS_SEARCH_USER_PATHS = NO (project:Release) for a com.apple.product-type.framework: no golden pins the header maps or search paths then but for a com.apple.product-type.library.static"
 TPATHS="ALWAYS_SEARCH_USER_PATHS = NO (target:Deployment) for a com.apple.product-type.tool: no golden pins the header maps or search paths then but for a com.apple.product-type.library.static"
 TIP="header iTermTip.h (@PROJECT@/sources/iTermTip.h) is in target iTerm2's Headers phase as a project header and target SSKeychain's as a project one; no golden pins how Xcode maps it then but as a project header of two static libraries"
-WEAK="CLANG_ENABLE_OBJC_WEAK = YES (target:Deployment): no golden pins its clang arguments in objective-c"
+WEAK="CLANG_ENABLE_OBJC_WEAK = YES (target:Deployment): no golden pins its clang arguments in objective-c for a com.apple.product-type.application, only for a com.apple.product-type.library.static"
 cat >"$T/refusals" <<EOF
 iterm2-3.0.15${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $MODEL
 iterm2-3.0.15${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $TIP
