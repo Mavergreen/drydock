@@ -776,7 +776,8 @@ static const struct {
     {"", "com.apple.product-type.library.static", "NO"},  {"", "com.apple.product-type.tool", "NO"},
     {"", "com.apple.product-type.bundle", "NO"},          {"", "com.apple.product-type.bundle.unit-test", "NO"},
     {"", "com.apple.product-type.library.dynamic", "NO"},
-    {"0", "com.apple.product-type.library.static", "YES"}, {"3", "com.apple.product-type.application", "NO"},
+    {"0", "com.apple.product-type.library.static", "YES"}, {"0", "com.apple.product-type.application", "YES"},
+    {"3", "com.apple.product-type.application", "NO"},
     {"3", "com.apple.product-type.library.static", "NO"}, {"s", "com.apple.product-type.library.static", "NO"},
 };
 

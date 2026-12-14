@@ -14,8 +14,6 @@ settings-deployment-range-more
 settings-framework-defines-module
 settings-framework-modules
 settings-objc-weak
-settings-optimization-types
-settings-product-languages
 settings-quotes-cflags
 settings-quotes-paths
 settings-spaced-flags

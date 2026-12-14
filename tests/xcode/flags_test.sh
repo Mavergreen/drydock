@@ -11,8 +11,8 @@
 #   C or C++ standard unset, where Xcode passes no -std=, gets the -std= of the standard Apple clang 27.2 then uses,
 #   as settings-std-default's macros goldens show it in each language, where settings-standards' goldens put a
 #   -std=, as for compiler-default, as settings-std-explicit's CompilerDefault shows it. GCC_OPTIMIZATION_LEVEL 3 and s give
-#   settings-compile's -O3 and -Os in every language; 0 gives settings-flipped's -O0 in C and Objective-C and is
-#   refused in C++ and Objective-C++. Warnings give settings-warnings' arguments for its values (YES, NO, YES_ERROR,
+#   settings-compile's -O3 and -Os in every language; 0 gives -O0 in every language, with libc++'s debug hardening
+#   in C++ and Objective-C++ (settings-optimization-types), refused beside WARNING_CFLAGS or a -std= Xcode passes. Warnings give settings-warnings' arguments for its values (YES, NO, YES_ERROR,
 #   YES_AGGRESSIVE as it sets them), in each language as its goldens show, for every product type and with ARC, as
 #   the goldens of both show the warnings alike; another value is refused. WARNING_CFLAGS' words follow
 #   -Wno-semicolon-before-method-body and a -std= drydock says, and are refused beside an argument Xcode passes there
@@ -491,13 +491,20 @@ for row in 'On 3' 'Off s'; do
       flunk "settings-empty at GCC_OPTIMIZATION_LEVEL = $2, in $l: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
   done
 done
+# 0's -D_LIBCPP_HARDENING_MODE in C++, straight after -Wno-semicolon-before-method-body with the standard unset
+# (settings-optimization-types' Lib0 and App0), is refused beside an argument no golden shows it with there.
 for l in c++ objective-c++; do
   gen 'GCC_OPTIMIZATION_LEVEL = 0;'
   # shellcheck disable=SC2086
-  refused "GCC_OPTIMIZATION_LEVEL = 0 in $l, which no golden pins" "$W" \
-    "GCC_OPTIMIZATION_LEVEL = 0 (target:Release): no golden pins its clang arguments in $l" -- $ALL --language "$l" \
-    "$W/project.xcodeproj"
+  refused "GCC_OPTIMIZATION_LEVEL = 0 in $l beside a -std= Xcode passes" "$W" \
+    "GCC_OPTIMIZATION_LEVEL = 0 (target:Release): no golden shows where its -D_LIBCPP_HARDENING_MODE goes beside CLANG_CXX_LANGUAGE_STANDARD's -std=c++14" \
+    -- $ALL --language "$l" "$W/project.xcodeproj"
 done
+lay settings-empty
+project_set "$W" 'GCC_OPTIMIZATION_LEVEL = 0;\nWARNING_CFLAGS = -Wall;' || exit 1
+refused "GCC_OPTIMIZATION_LEVEL = 0 in C++ beside WARNING_CFLAGS" "$W" \
+  "GCC_OPTIMIZATION_LEVEL = 0 (project:Release): no golden shows where its -D_LIBCPP_HARDENING_MODE goes beside WARNING_CFLAGS's -Wall" \
+  -- --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c++ "$W/project.xcodeproj"
 # Warnings and debug information: settings-warnings' Census, Flipped and Plain compile as their goldens (above). Each
 # warning's arguments are pinned per value and language; a value none of them sets is refused, in every language,
 # those whose goldens show no argument for it too.
@@ -854,30 +861,37 @@ as_type() {  # LINES TYPE: gen LINES, its Lib a com.apple.product-type.TYPE
     cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj"
 }
 # The evidence. GCC_SYMBOLS_PRIVATE_EXTERN: Xcode's YES in two types, an application and a tool, each
-# -fvisibility=hidden in Objective-C, and no other golden prints it or compiles so. GCC_INLINES_ARE_PRIVATE_EXTERN: Xcode's YES in five types
-# in Objective-C and in Dylib's C, none passing -fvisibility-inlines-hidden. CLANG_ENABLE_MODULES = NO in two types,
+# -fvisibility=hidden in every language, and no other golden prints it or compiles so. GCC_INLINES_ARE_PRIVATE_EXTERN:
+# Xcode's YES in five types in Objective-C and in Dylib's C, none passing -fvisibility-inlines-hidden, and in an
+# application's and a tool's C++ and Objective-C++, each passing it. CLANG_ENABLE_MODULES = NO in two types,
 # settings-compile's Off (a static library, all four languages) and Fw, and no compile of theirs names a module.
 _ev=1
+: >"$T/vis"; : >"$T/inl"
 for g in "$FX"/*/golden.settings.*.txt; do
   f=${g%/golden.settings.*}; f=${f##*/}; tc=${g##*/golden.settings.}; t=${tc%.*.txt}
   pending "$f" && continue
   for c in "$FX/$f"/golden.flags."$t".*.txt; do
     [ -f "$c" ] || continue
+    grep -qxF "$f/${c##*/}" "$FX/PENDING-FLAGS" && continue
     if grep -qx 'GCC_SYMBOLS_PRIVATE_EXTERN = YES' "$g"; then
-      case $c in (*.objective-c.txt) grep -qx -e -fvisibility=hidden "$c" || _ev=0 ;; esac
+      grep -qx -e -fvisibility=hidden "$c" || _ev=0
       sed -n 's/^PRODUCT_TYPE = //p' "$g" >>"$T/vis"
-    else ! grep -q -e -fvisibility "$c" || _ev=0; fi
+    else ! grep -qx -e -fvisibility=hidden "$c" || _ev=0; fi
     if grep -qx 'GCC_INLINES_ARE_PRIVATE_EXTERN = YES' "$g"; then
-      ! grep -q -e -fvisibility-inlines "$c" || _ev=0
+      case $c in
+        (*c++.txt) grep -qx -e -fvisibility-inlines-hidden "$c" || _ev=0 ;;
+        (*) ! grep -q -e -fvisibility-inlines "$c" || _ev=0 ;;
+      esac
       echo "$(sed -n 's/^PRODUCT_TYPE = //p' "$g") ${c##*.flags.$t.}" >>"$T/inl"
-    fi
+    else ! grep -q -e -fvisibility-inlines "$c" || _ev=0; fi
   done
 done
 [ "$_ev" = 1 ] && [ "$(sort -u "$T/vis" | tr '\n' ' ')" = 'com.apple.product-type.application com.apple.product-type.tool ' ] &&
   grep -qx 'com.apple.product-type.library.dynamic c.txt' "$T/inl" &&
-  [ "$(grep -c 'objective-c.txt$' "$T/inl")" -ge 5 ] && ! grep -q 'c++' "$T/inl" &&
-  pass "-fvisibility=hidden is GCC_SYMBOLS_PRIVATE_EXTERN's YES, in an application and a tool; Xcode's GCC_INLINES_ARE_PRIVATE_EXTERN gives nothing in C and Objective-C" ||
-  flunk "the visibility evidence: $(sort -u "$T/vis" | tr '\n' ' '); $(sort -u "$T/inl" | tr '\n' ' ')"
+  [ "$(grep -c 'objective-c.txt$' "$T/inl")" -ge 5 ] &&
+  [ "$(grep 'c++' "$T/inl" | cut -d' ' -f1 | sort -u | tr '\n' ' ')" = 'com.apple.product-type.application com.apple.product-type.tool ' ] &&
+  pass "-fvisibility=hidden is GCC_SYMBOLS_PRIVATE_EXTERN's YES, in an application and a tool; Xcode's GCC_INLINES_ARE_PRIVATE_EXTERN gives nothing in C and Objective-C, and -fvisibility-inlines-hidden in their C++" ||
+  flunk "the visibility evidence ($_ev): $(sort -u "$T/vis" | tr '\n' ' '); $(sort -u "$T/inl" | tr '\n' ' ')"
 _ev=1
 grep -qx 'CLANG_ENABLE_MODULES = NO' "$FX/settings-compile/golden.settings.Off.Release.txt" &&
   grep -qx 'CLANG_ENABLE_MODULES = NO' "$FX/settings-product-types/golden.settings.Fw.Release.txt" &&
@@ -1088,16 +1102,22 @@ for tl in bundle:objective-c library.dynamic:c library.dynamic:objective-c; do
   [ "$rc" = 0 ] && ! grep -q -e -fvisibility "$T/out" && pass "a ${tl%:*}'s ${tl#*:} compile: no visibility argument" ||
     flunk "a ${tl%:*}'s ${tl#*:} compile: exit $rc, $(grep -e -fvisibility "$T/out") $(cut -c1-200 "$T/err")"
 done
-as_type 'OTHER_CFLAGS = "";' application
+for tl in application:c application:c++ tool:objective-c++; do
+  as_type 'OTHER_CFLAGS = "";' "${tl%:*}"
+  # shellcheck disable=SC2086
+  run "$W" $ALL --language "${tl#*:}" "$W/project.xcodeproj"
+  case ${tl#*:} in (*c++) want='-fvisibility=hidden -fvisibility-inlines-hidden' ;; (*) want=-fvisibility=hidden ;; esac
+  [ "$rc" = 0 ] && [ "$(grep -e -fvisibility "$T/out" | tr '\n' ' ')" = "$want " ] &&
+    pass "a ${tl%:*}'s ${tl#*:} compile: Xcode's defaults give $want" ||
+    flunk "a ${tl%:*}'s ${tl#*:} compile: exit $rc, $(grep -e -fvisibility "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+done
+as_type 'CLANG_ENABLE_MODULES = NO;\nDEFINES_MODULE = YES;' framework
 # shellcheck disable=SC2086
-refused "an application's C compile, where no golden shows GCC_SYMBOLS_PRIVATE_EXTERN" "$W" \
-  'GCC_SYMBOLS_PRIVATE_EXTERN = YES (default:27): no golden pins its clang arguments in c' -- $ALL --language c \
-  "$W/project.xcodeproj"
-census "an application's C compile: GCC_SYMBOLS_PRIVATE_EXTERN and GCC_DYNAMIC_NO_PIC" 2 c
-cline "then GCC_DYNAMIC_NO_PIC" 2 'GCC_DYNAMIC_NO_PIC = NO (default:27): no golden pins its clang arguments in c'
-census "an application's C++ compile: each of the three" 3 c++
-cline "GCC_INLINES_ARE_PRIVATE_EXTERN, which no golden shows in C++" 2 \
-  'GCC_INLINES_ARE_PRIVATE_EXTERN = YES (default:27): no golden pins its clang arguments in c++'
+run "$W" --all-refusals $ALL --language c++ "$W/project.xcodeproj"
+[ "$rc" = 1 ] && [ ! -s "$T/out" ] &&
+  grep -q 'GCC_INLINES_ARE_PRIVATE_EXTERN = YES (default:27): no golden pins its clang arguments in c++' "$T/err" &&
+  pass "a framework's C++ compile, where no compared golden shows GCC_INLINES_ARE_PRIVATE_EXTERN: refused" ||
+  flunk "a framework's C++ compile: exit $rc, $(cut -c1-300 "$T/err")"
 for nv in GCC_SYMBOLS_PRIVATE_EXTERN=YES GCC_INLINES_ARE_PRIVATE_EXTERN=YES GCC_DYNAMIC_NO_PIC=NO GCC_DYNAMIC_NO_PIC=YES; do
   gen "${nv%=*} = ${nv#*=};"
   # shellcheck disable=SC2086

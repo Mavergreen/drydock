@@ -25,7 +25,7 @@ typedef struct {
 
 /* A row's kind: its cells, or the rule named. */
 enum { K_CELLS, K_STD, K_TARGET, K_SYSROOT, K_DEFINES, K_HMAPS, K_UPATHS, K_IPATHS, K_DERIVED, K_FPATHS, K_WORDS,
-       K_CXXWORDS, K_PREFIX, K_EMPTY_ONLY, K_WARNING_CFLAGS, K_DEBUG, K_SYSFPATHS, K_MODULES };
+       K_CXXWORDS, K_PREFIX, K_EMPTY_ONLY, K_WARNING_CFLAGS, K_DEBUG, K_SYSFPATHS, K_MODULES, K_HARDENING };
 typedef struct {
     const char *name;
     int kind, langs;
@@ -35,10 +35,14 @@ typedef struct {
 #define STATIC_LIBRARY "com.apple.product-type.library.static"
 #define FRAMEWORK "com.apple.product-type.framework"
 #define UNIT_TEST "com.apple.product-type.bundle.unit-test"
+#define APPLICATION "com.apple.product-type.application"
+#define TOOL "com.apple.product-type.tool"
 #define UNSET(arg) {W_UNSET, NULL, NULL, NULL, {arg, NULL}, NULL}
 #define ROW1(name, langs, arg) {name, K_CELLS, langs, {UNSET(arg)}}
 #define IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}, NULL}
 #define DEFAULT_IS(value, arg) {W_DEFAULT_IS, value, NULL, NULL, {arg, NULL}, NULL}
+/* Xcode's VALUE for a TYPE, whose golden shows its argument. */
+#define TYPED_DEFAULT_IS(value, arg, type) {W_DEFAULT_IS, value, NULL, NULL, {arg, NULL}, type}
 /* VALUE in a static library, settings-compile's On and Off: whose argument no golden of another product type shows. */
 #define STATIC_IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}, STATIC_LIBRARY}
 /* VALUE with CLANG_ENABLE_MODULES at MODULES (NULL: unset). */
@@ -193,13 +197,17 @@ static const Row kRows[] = {
       MODULES_IS("c++14", "NO", NULL), MODULES_IS("gnu++14", NULL, NULL), MODULES_IS("compiler-default", NULL, NULL)}},
     /* settings-warnings' Census, Flipped and Plain: its words, after -Wno-semicolon-before-method-body. */
     {"WARNING_CFLAGS", K_WARNING_CFLAGS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
+    /* GCC_OPTIMIZATION_LEVEL 0's libc++ hardening, in C++ and Objective-C++ (settings-optimization-types' Lib0 and App0). */
+    {"GCC_OPTIMIZATION_LEVEL", K_HARDENING, CXXFAM, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     ROW1("GCC_ENABLE_PASCAL_STRINGS", ALL, "-fpascal-strings"),
-    /* settings-compile's On (3) and Off (s), in all four; settings-flipped's O0 and O0Arc (0), in C and Objective-C. */
+    /* settings-compile's On (3) and Off (s), in all four; settings-flipped's O0 and O0Arc (0), in C and Objective-C,
+     * and settings-optimization-types' (0 and 3) in all four. */
     {"GCC_OPTIMIZATION_LEVEL", K_CELLS, CFAM,
      {UNSET("-Os"), {W_IS, "s", NULL, NULL, {"-Os", NULL}, NULL}, {W_IS, "3", NULL, NULL, {"-O3", NULL}, NULL},
       {W_IS, "0", NULL, NULL, {"-O0", NULL}, NULL}}},
     {"GCC_OPTIMIZATION_LEVEL", K_CELLS, CXXFAM,
-     {UNSET("-Os"), {W_IS, "s", NULL, NULL, {"-Os", NULL}, NULL}, {W_IS, "3", NULL, NULL, {"-O3", NULL}, NULL}}},
+     {UNSET("-Os"), {W_IS, "s", NULL, NULL, {"-Os", NULL}, NULL}, {W_IS, "3", NULL, NULL, {"-O3", NULL}, NULL},
+      {W_IS, "0", NULL, NULL, {"-O0", NULL}, NULL}}},
     /* settings-compile's On (YES) and Off (NO), here and in the next three settings' rows. */
     {"GCC_NO_COMMON_BLOCKS", K_CELLS, ALL, {UNSET(NULL), STATIC_IS("YES", "-fno-common"), STATIC_IS("NO", NULL)}},
     {"ENABLE_NS_ASSERTIONS", K_CELLS, OBJ,
@@ -218,17 +226,24 @@ static const Row kRows[] = {
     /* With DEBUG_INFORMATION_FORMAT: settings-empty's (unset, dwarf), Census' (YES, dwarf-with-dsym), Flipped's (NO,
      * dwarf). */
     {"GCC_GENERATE_DEBUGGING_SYMBOLS", K_DEBUG, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
-    /* Xcode's YES for an application and a tool (settings-product-types' App and Tool), in Objective-C; unset for the
-     * other product types' goldens, in all four. */
+    /* Xcode's YES for an application and a tool (settings-product-types' App and Tool), in Objective-C, and in the
+     * other three (settings-product-languages' App and Tool); unset for the other product types' goldens, in all four. */
     {"GCC_SYMBOLS_PRIVATE_EXTERN", K_CELLS, LOBJC, {UNSET(NULL), DEFAULT_IS("YES", "-fvisibility=hidden")}},
-    ROW1("GCC_SYMBOLS_PRIVATE_EXTERN", LC | CXXFAM, NULL),
+    {"GCC_SYMBOLS_PRIVATE_EXTERN", K_CELLS, LC | CXXFAM,
+     {UNSET(NULL), TYPED_DEFAULT_IS("YES", "-fvisibility=hidden", APPLICATION),
+      TYPED_DEFAULT_IS("YES", "-fvisibility=hidden", TOOL)}},
     /* Xcode's YES for every product type but a static library gives nothing in Objective-C (App, Tool, Fw, Bundle,
-     * Tests) and in C (Dylib); no golden shows it in C++. */
+     * Tests) and in C (Dylib); in C++ and Objective-C++, -fvisibility-inlines-hidden for an application and a tool
+     * (settings-product-languages' and settings-optimization-types' App0 and App3), no compared golden showing
+     * another. */
     {"GCC_INLINES_ARE_PRIVATE_EXTERN", K_CELLS, CFAM, {UNSET(NULL), DEFAULT_IS("YES", NULL)}},
-    ROW1("GCC_INLINES_ARE_PRIVATE_EXTERN", CXXFAM, NULL),
-    /* Xcode's NO for an application gives nothing in Objective-C (App). */
+    {"GCC_INLINES_ARE_PRIVATE_EXTERN", K_CELLS, CXXFAM,
+     {UNSET(NULL), TYPED_DEFAULT_IS("YES", "-fvisibility-inlines-hidden", APPLICATION),
+      TYPED_DEFAULT_IS("YES", "-fvisibility-inlines-hidden", TOOL)}},
+    /* Xcode's NO for an application gives nothing in Objective-C (App), and in the other three
+     * (settings-product-languages' App). */
     {"GCC_DYNAMIC_NO_PIC", K_CELLS, LOBJC, {UNSET(NULL), DEFAULT_IS("NO", NULL)}},
-    ROW1("GCC_DYNAMIC_NO_PIC", LC | CXXFAM, NULL),
+    {"GCC_DYNAMIC_NO_PIC", K_CELLS, LC | CXXFAM, {UNSET(NULL), TYPED_DEFAULT_IS("NO", NULL, APPLICATION)}},
     /* Xcode's NO, and a level's, gives nothing (settings-empty); YES gives nothing for a framework with
      * CLANG_ENABLE_MODULES = NO, in Objective-C (Fw, as ColorPicker). */
     {"DEFINES_MODULE", K_CELLS, LOBJC,
@@ -1063,6 +1078,27 @@ static int warning_cflags(F *f, const Row *r) {
     return words(f, r->name, "", 0);
 }
 
+/* GCC_OPTIMIZATION_LEVEL = 0 in C++: -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG straight after
+ * -Wno-semicolon-before-method-body, where settings-optimization-types' Lib0 and App0 put it, with no standard set.
+ * No golden holds it beside another argument of that place (WARNING_CFLAGS' words, a -std= Xcode passes), so one there
+ * refuses it. Another level gives nothing here, and the level's own row refuses a value no golden pins. */
+static int hardening(F *f, const Row *r) {
+    Val o, v;
+    size_t i;
+    val(f->s, r->name, &o);
+    if (o.refused || !o.v || strcmp(o.v, "0") != 0) return 0;
+    for (i = f->n; i > 0 && strcmp(f->a[i - 1].setting, "CLANG_WARN_SEMICOLON_BEFORE_METHOD_BODY") != 0; i--) {
+        const XArg *a = &f->a[i - 1];
+        val(f->s, a->setting, &v);
+        if (strstr(a->setting, "_LANGUAGE_STANDARD") && !v.v) continue;
+        return fail(f, "%s = %s (%s): no golden shows where its -D_LIBCPP_HARDENING_MODE goes beside %s's %s", r->name,
+                    o.v, o.origin, a->setting, a->arg);
+    }
+    if (i == 0) return f->met ? -1 : fail(f, "%s = %s (%s): no -Wno-semicolon-before-method-body to put it after",
+                                         r->name, o.v, o.origin);
+    return push2(f, "", "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG", r->name);
+}
+
 /* -g, as GCC_GENERATE_DEBUGGING_SYMBOLS and DEBUG_INFORMATION_FORMAT give it together: the goldens show three pairs,
  * and which of the two makes the -g none tells, so any other pair is refused. */
 static int debug(F *f, const Row *r) {
@@ -1238,6 +1274,7 @@ static int translate(F *f, XArg **out, size_t *n) {
         case K_EMPTY_ONLY: empty_only(f, r); break;
         case K_WARNING_CFLAGS: warning_cflags(f, r); break;
         case K_DEBUG: debug(f, r); break;
+        case K_HARDENING: hardening(f, r); break;
         case K_SYSFPATHS: sysfpaths(f, r); break;
         case K_MODULES: modules(f, r); break;
         }

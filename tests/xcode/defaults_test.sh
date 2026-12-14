@@ -254,11 +254,15 @@ arow iterm2-3.2.9 iTerm2SharedARC Deployment '--xcode 27' 'VALID_ARCHS = x86_64 
 arow settings-archs X86 Release '' 'ARCHS_STANDARD = arm64' 'ARCHS = x86_64'
 arow settings-archs Both Release '' 'ARCHS_STANDARD = arm64' 'ARCHS = arm64 x86_64'
 arow settings-debug Lib Debug '' 'ONLY_ACTIVE_ARCH = YES' 'ARCHS = arm64'
-# IS_UNOPTIMIZED_BUILD: YES for a GCC_OPTIMIZATION_LEVEL of 0 (settings-flipped, with ARC and without), NO for s, 3
-# or none, in the product types a golden shows each for.
+# IS_UNOPTIMIZED_BUILD: YES for a GCC_OPTIMIZATION_LEVEL of 0 (settings-flipped, with ARC and without, and
+# settings-optimization-types' application and static library), NO for s, 3 or none, in the product types a golden
+# shows each for.
 arow settings-flipped O0 Release '' 'GCC_OPTIMIZATION_LEVEL = 0' 'IS_UNOPTIMIZED_BUILD = YES'
 arow settings-flipped O0Arc Release '' 'CLANG_ENABLE_OBJC_ARC = YES' 'GCC_OPTIMIZATION_LEVEL = 0' 'IS_UNOPTIMIZED_BUILD = YES'
 arow settings-compile On Release '' 'GCC_OPTIMIZATION_LEVEL = 3' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-optimization-types App0 Release '' 'GCC_OPTIMIZATION_LEVEL = 0' 'IS_UNOPTIMIZED_BUILD = YES'
+arow settings-optimization-types App3 Release '' 'GCC_OPTIMIZATION_LEVEL = 3' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-optimization-types Lib0 Release '' 'GCC_OPTIMIZATION_LEVEL = 0' 'IS_UNOPTIMIZED_BUILD = YES'
 arow settings-compile Off Release '' 'GCC_OPTIMIZATION_LEVEL = s' 'IS_UNOPTIMIZED_BUILD = NO'
 arow iterm2-3.0.15 iTerm2 Deployment '--xcode 27' 'GCC_OPTIMIZATION_LEVEL = 3' 'IS_UNOPTIMIZED_BUILD = NO'
 arow settings-product-types App Release '' 'IS_UNOPTIMIZED_BUILD = NO'
@@ -451,7 +455,7 @@ gen 'ENABLE_DEFAULT_SEARCH_PATHS = NO;'
 refused "default search paths turned off" "$W" ENABLE_DEFAULT_SEARCH_PATHS target:Release -- $DIRS --target Lib "$W/project.xcodeproj"
 # IS_UNOPTIMIZED_BUILD where no golden shows it, another level or 0 in another product type: left out, as a default
 # no golden shows is, and a reference to it refused, naming the level and the product type.
-for row in '2 library.static' '"" library.static' '0 application'; do
+for row in '2 library.static' '"" library.static' '0 tool'; do
   set -- $row
   gen "GCC_OPTIMIZATION_LEVEL = $1;"
   sed "s/com\.apple\.product-type\.library\.static/com.apple.product-type.$2/" "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" &&

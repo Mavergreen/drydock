@@ -1066,9 +1066,9 @@ static const XdEntry kRefused27_tool[] = {
     {"INSTALL_GROUP", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"INSTALL_OWNER", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"INSTALL_PATH", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-product-types Tool Release */
+    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-product-languages Tool Release */
     {"LINK_FILE_LIST_normal_x86_64", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-product-types Tool Release */
+    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-product-languages Tool Release */
     {"LM_AUX_CONST_METADATA_LIST_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"MACH_O_TYPE", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"MAC_OS_X_PRODUCT_BUILD_VERSION", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
@@ -1089,7 +1089,7 @@ static const XdEntry kRefused27_tool[] = {
     {"SDK_STAT_CACHE_DIR", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"SDK_STAT_CACHE_PATH", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"STRIP_STYLE", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-product-types Tool Release */
+    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-product-languages Tool Release */
     {"SWIFT_RESPONSE_FILE_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"UID", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"USER", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
