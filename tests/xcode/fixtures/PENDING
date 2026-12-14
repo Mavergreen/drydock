@@ -4,8 +4,6 @@ settings-debug-archs
 settings-debug-old
 settings-debug-override
 settings-defines-module
-settings-deployment-builds
-settings-deployment-range-more
 settings-framework-defines-module
 settings-quotes-cflags
 settings-quotes-paths

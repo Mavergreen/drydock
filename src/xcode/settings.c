@@ -785,16 +785,17 @@ static const struct {
 };
 
 /* The deployment targets a golden shows, each with Xcode 27.2's ARCHS_STANDARD for it: settings-deployment-range's,
- * settings-deployment's 10.9, settings-deployment-12's 12.0 and the default 27.2. */
+ * settings-deployment-range-more's, settings-deployment's 10.9, settings-deployment-12's 12.0 and the default 27.2. */
 static const struct {
     const char *target, *archs;
 } kDeployment[] = {
-    {"10.7", "arm64 x86_64"}, {"10.8", "arm64 x86_64"}, {"10.9", "arm64 x86_64"},  {"10.10", "arm64 x86_64"},
-    {"10.11", "arm64 x86_64"}, {"10.12", "arm64 x86_64"}, {"11.0", "arm64 x86_64"}, {"12.0", "arm64 x86_64"},
-    {"13.0", "arm64 x86_64"}, {"14.0", "arm64 x86_64"}, {"15.0", "arm64 x86_64"}, {"26.0", "arm64 x86_64"},
-    {"27.2", "arm64"},
+    {"10.7", "arm64 x86_64"},  {"10.8", "arm64 x86_64"},  {"10.9", "arm64 x86_64"},  {"10.10", "arm64 x86_64"},
+    {"10.11", "arm64 x86_64"}, {"10.12", "arm64 x86_64"}, {"10.13", "arm64 x86_64"}, {"10.14", "arm64 x86_64"},
+    {"10.15", "arm64 x86_64"}, {"11.0", "arm64 x86_64"},  {"12.0", "arm64 x86_64"},  {"12.3", "arm64 x86_64"},
+    {"13.0", "arm64 x86_64"},  {"14.0", "arm64 x86_64"},  {"15.0", "arm64 x86_64"},  {"26.0", "arm64 x86_64"},
+    {"27.0", "arm64"},         {"27.2", "arm64"},
 };
-#define DEPLOYMENT_PINNED "10.7 to 10.12, 11.0, 12.0, 13.0, 14.0, 15.0, 26.0 and 27.2"
+#define DEPLOYMENT_PINNED "10.7 to 10.15, 11.0, 12.0, 12.3, 13.0, 14.0, 15.0, 26.0, 27.0 and 27.2"
 
 static const char *deployment_archs(const char *v, size_t vn) {
     size_t i;

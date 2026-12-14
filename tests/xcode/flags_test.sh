@@ -1240,22 +1240,22 @@ done
   flunk "$ndep of 11 deployment targets compile as 12.0 does"
 # Another deployment target no golden shows is refused, between pinned ones, one Xcode 27.2 suggests, another
 # spelling of a pinned one and a pinned one with more after it; so is one whose settings a level sets, which leaves only -target to refuse it.
-for v in 10.13 12.3 27.0 10.07 12.0.1; do
+for v in 10.6 12.4 27.1 10.07 12.0.1; do
   dep_set "MACOSX_DEPLOYMENT_TARGET = $v;"
   refused "deployment target $v" "$W" "MACOSX_DEPLOYMENT_TARGET is $v (target:Release); no golden pins" -- \
     --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
 done
-dep_set 'MACOSX_DEPLOYMENT_TARGET = 10.13; ARCHS_STANDARD = x86_64; LLVM_TARGET_TRIPLE_OS_VERSION = macos10.13; LLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.13;'
-refused "deployment target 10.13 with its settings a level's" "$W" "MACOSX_DEPLOYMENT_TARGET = 10.13 (target:Release)" -target -- \
+dep_set 'MACOSX_DEPLOYMENT_TARGET = 10.6; ARCHS_STANDARD = x86_64; LLVM_TARGET_TRIPLE_OS_VERSION = macos10.6; LLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.6;'
+refused "deployment target 10.6 with its settings a level's" "$W" "MACOSX_DEPLOYMENT_TARGET = 10.6 (target:Release)" -target -- \
   --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
 
 # The census: past a header map hmap refuses, flags goes on to the arguments; a refusal the settings' list holds is
 # not listed again, at its root or through it.
 # With --all-refusals, -target's settings refused are listed once, by the settings' list, -target adding none.
-dep_set 'MACOSX_DEPLOYMENT_TARGET = 10.13;'
-census "deployment target 10.13: the three settings following it, once each" 3 c
-! grep -q '(unset)' "$T/cerr" && pass "deployment target 10.13: no line calls a refused setting unset" ||
-  flunk "deployment target 10.13: $(grep '(unset)' "$T/cerr")"
+dep_set 'MACOSX_DEPLOYMENT_TARGET = 10.6;'
+census "deployment target 10.6: the three settings following it, once each" 3 c
+! grep -q '(unset)' "$T/cerr" && pass "deployment target 10.6: no line calls a refused setting unset" ||
+  flunk "deployment target 10.6: $(grep '(unset)' "$T/cerr")"
 dep_set 'MACOSX_DEPLOYMENT_TARGET = 12.0; LLVM_TARGET_TRIPLE_VENDOR = "$(TARGET_NAME:frob)";'
 census "LLVM_TARGET_TRIPLE_VENDOR refused: listed once" 1 c
 cline "LLVM_TARGET_TRIPLE_VENDOR refused: the settings' line" 1 'LLVM_TARGET_TRIPLE_VENDOR (target:Release): $(TARGET_NAME:frob)'

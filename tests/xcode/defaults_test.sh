@@ -408,26 +408,26 @@ gen 'MACOSX_DEPLOYMENT_TARGET = 10.9;'
 # shellcheck disable=SC2086
 run "$W" $DIRS --target Lib "$W/project.xcodeproj"
 has "the generated project takes its lines (10.9: arm64 x86_64)" 'ARCHS = arm64 x86_64'
-for v in 10.13 12.3 27.0 10.07 12.0.1; do
+for v in 10.6 12.4 27.1 10.07 12.0.1; do
   gen "MACOSX_DEPLOYMENT_TARGET = $v;"
   # shellcheck disable=SC2086
   refused "deployment target $v, which no golden shows" "$W" default:27 "MACOSX_DEPLOYMENT_TARGET is $v (target:Release)" \
-    'only for 10.7 to 10.12, 11.0, 12.0, 13.0, 14.0, 15.0, 26.0 and 27.2' -- $DIRS --target Lib "$W/project.xcodeproj"
+    'only for 10.7 to 10.15, 11.0, 12.0, 12.3, 13.0, 14.0, 15.0, 26.0, 27.0 and 27.2' -- $DIRS --target Lib "$W/project.xcodeproj"
 done
 # Each setting that follows the deployment target is refused for one no golden shows, the others set by a level.
-gen 'MACOSX_DEPLOYMENT_TARGET = 10.13;\nLLVM_TARGET_TRIPLE_OS_VERSION = macos10.13;\nLLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.13;'
+gen 'MACOSX_DEPLOYMENT_TARGET = 10.6;\nLLVM_TARGET_TRIPLE_OS_VERSION = macos10.6;\nLLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.6;'
 # shellcheck disable=SC2086
-refused "deployment target 10.13 with LLVM_TARGET_TRIPLE_OS_VERSION and its _NO a level's" "$W" 'ARCHS_STANDARD (default:27)' \
-  'is 10.13 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
-gen 'MACOSX_DEPLOYMENT_TARGET = 10.13;\nARCHS_STANDARD = x86_64;\nLLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.13;'
+refused "deployment target 10.6 with LLVM_TARGET_TRIPLE_OS_VERSION and its _NO a level's" "$W" 'ARCHS_STANDARD (default:27)' \
+  'is 10.6 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
+gen 'MACOSX_DEPLOYMENT_TARGET = 10.6;\nARCHS_STANDARD = x86_64;\nLLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.6;'
 # shellcheck disable=SC2086
-refused "deployment target 10.13 with ARCHS_STANDARD and LLVM_TARGET_TRIPLE_OS_VERSION_NO a level's" "$W" \
+refused "deployment target 10.6 with ARCHS_STANDARD and LLVM_TARGET_TRIPLE_OS_VERSION_NO a level's" "$W" \
   'LLVM_TARGET_TRIPLE_OS_VERSION (default:27)' \
-  'is 10.13 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
-gen 'MACOSX_DEPLOYMENT_TARGET = 10.13;\nARCHS_STANDARD = x86_64;\nLLVM_TARGET_TRIPLE_OS_VERSION = macos10.13;'
+  'is 10.6 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
+gen 'MACOSX_DEPLOYMENT_TARGET = 10.6;\nARCHS_STANDARD = x86_64;\nLLVM_TARGET_TRIPLE_OS_VERSION = macos10.6;'
 # shellcheck disable=SC2086
-refused "deployment target 10.13 with ARCHS_STANDARD and LLVM_TARGET_TRIPLE_OS_VERSION a level's" "$W" \
-  'LLVM_TARGET_TRIPLE_OS_VERSION_NO (default:27)' 'is 10.13 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
+refused "deployment target 10.6 with ARCHS_STANDARD and LLVM_TARGET_TRIPLE_OS_VERSION a level's" "$W" \
+  'LLVM_TARGET_TRIPLE_OS_VERSION_NO (default:27)' 'is 10.6 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
 gen 'MACOSX_DEPLOYMENT_TARGET = 11.0;'
 # shellcheck disable=SC2086
 run "$W" $DIRS --target Lib "$W/project.xcodeproj"
