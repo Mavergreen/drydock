@@ -39,6 +39,7 @@ typedef struct {
     unsigned char state[NLEVELS];    /* 0, 1 expanding, 2 done */
     const char *spliced[NLEVELS];    /* the setting a reference to which put a space or tab in the value, if one did */
     int shown;
+    int touched;                     /* a reference in the target's own levels names it */
     const char *refused;             /* not shown: why, when an option or the product type left it out */
     const char *croot;               /* the census's: the root of the refusal that refused it */
 } Ent;
@@ -48,6 +49,8 @@ struct XSettings {
     size_t cap, n;
     Ent **shown;
     size_t nshown;
+    Ent **unresolved;
+    size_t nunresolved;
     char **strs;
     size_t nstrs, capstrs;
     const char *xcode, *kind, *target;
@@ -590,6 +593,7 @@ static int reference(R *r, Ent *e, int lv, const char *ref, size_t n, Buf *b, un
         tl = top_level(e, lv + 1);
     } else {
         t = find_n(r->s, ref, nl);
+        if (t && lv >= L_TARGET && lv <= L_PROJECT_XC) t->touched = 1;
         if (t && t->croot) return through(r, t);
         tl = t ? top_level(t, 0) : -1;
     }
@@ -1147,6 +1151,17 @@ static int resolve(R *r, const XProject *p, size_t target) {
         r->s->shown[r->s->nshown++] = e;
     }
     qsort(r->s->shown, r->s->nshown, sizeof *r->s->shown, by_name);
+    /* Left out, not refused: a built-in for want of an option, or a name the target's own levels set or refer to. */
+    if (!(r->s->unresolved = malloc((r->s->n ? r->s->n : 1) * sizeof *r->s->unresolved))) return oom(r);
+    for (i = 0; i < r->s->cap; i++) {
+        Ent *e = r->s->slots[i];
+        int tl, lv, own = 0;
+        if (!e || e->shown || !e->refused || e->croot || (tl = top_level(e, 0)) < 0) continue;
+        for (lv = L_TARGET; lv <= L_PROJECT_XC; lv++)
+            if (e->lv[lv]) own = 1;
+        if (own || e->touched || tl == L_OPT || tl == L_BUILTIN) r->s->unresolved[r->s->nunresolved++] = e;
+    }
+    qsort(r->s->unresolved, r->s->nunresolved, sizeof *r->s->unresolved, by_name);
     return 0;
 }
 
@@ -1223,6 +1238,13 @@ const char *xs_spliced(const XSettings *s, const char *name) {
     return e && e->shown ? e->spliced[shown_level(e)] : NULL;
 }
 
+int xs_unresolved(const XSettings *s, size_t i, const char **name, const char **reason) {
+    if (i >= s->nunresolved) return 0;
+    *name = s->unresolved[i]->name;
+    *reason = s->unresolved[i]->refused;
+    return 1;
+}
+
 const char *xs_target(const XSettings *s) { return s->target ? s->target : ""; }
 const char *xs_xcode(const XSettings *s) { return s->xcode; }
 const char *xs_product_type(const XSettings *s) { return s->kind; }
@@ -1246,6 +1268,7 @@ void xs_free(XSettings *s) {
         }
     free(s->slots);
     free(s->shown);
+    free(s->unresolved);
     for (i = 0; i < s->nstrs; i++) free(s->strs[i]);
     free(s->strs);
     free(s);

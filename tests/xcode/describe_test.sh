@@ -4,9 +4,11 @@
 #   from them here, reading the JSON with lib/json-check.sh (sh and awk); with DRYDOCK_XCODE_GMALLOC=1 under macOS
 #   guard malloc, SKIP (77) without it
 # spec: drydock-xcode describe [settings options] --target T [--target T...] PROJECT.xcodeproj prints one JSON
-#   document: {"schema":1,"xcode","configuration","sdk","arch","targets":[...]}, each target {"name","directory",
-#   "settings","flags","sources","headers","resources"}, in that order, "directory" being PROJECT_DIR, which relative
-#   arguments are relative to. For every settings fixture and target, run with the
+#   document: {"schema":1,"xcode","configuration","sdk","arch","targets":[...]}, each target {"name","kind",
+#   "directory","settings","unresolved","flags","sources","headers","resources"}, in that order, "kind" the family of
+#   its product type by one table, "directory" being PROJECT_DIR, which relative arguments are relative to,
+#   "unresolved" the built-ins left out for a missing --build-dir, --sdk-path or --developer-dir, each with its reason
+#   naming the option, and no name a refusal names. For every settings fixture and target, run with the
 #   same options: its settings are settings' output, each with its origin; its flags are flags' arguments, each with
 #   the setting it came from, for exactly the languages its compiled sources use, keyed c, objective-c, c++,
 #   objective-c++ in that order; its sources, headers and resources are inputs' entries for the target, in order,
@@ -15,7 +17,9 @@
 #   golden pins), a header with its visibility, a resource with its variant. Refused, exit 1, nothing printed, with
 #   the reason inputs, settings or flags (for a language a source uses) gives, or naming the source: a file type no
 #   language, COMPILER_FLAGS that do not split or are not a string, or refer to a setting. A string not UTF-8 is
-#   refused; output past the cap is refused. Usage errors exit 2.
+#   refused; output past the cap is refused. Usage errors exit 2. With --all-refusals, a target described prints the
+#   same, and a refused one lists every refusal, the first the plain run's (but for the other languages it blocks,
+#   one line naming each), nothing printed.
 set -u
 : "${DRYDOCK_XCODE:?names the built drydock-xcode (CTest sets it)}"
 X=$DRYDOCK_XCODE
@@ -179,6 +183,49 @@ expect_entries() {
   return 0
 }
 
+# first_line PLAIN CENSUS: 0 when CENSUS, --all-refusals' line 1, is PLAIN, the plain run's refusal, but for the
+# settings refused through it and, where PLAIN names a language, the others that line blocks, in their order.
+first_line() {
+  _p=$1 _c=$2
+  case $_c in (*' (also refused through it: '*')') _c=${_c% (also refused through it: *)} ;; esac
+  [ "$_c" = "$_p" ] && return 0
+  for _l in objective-c++ objective-c c++ c; do
+    case $_p in ("drydock-xcode: target "*", $_l: "*) ;; (*) continue ;; esac
+    _h=${_p%%", $_l: "*}", $_l"
+    _r=${_p#"$_h"}
+    case $_c in ("$_h"*) _tl=${_c#"$_h"} ;; (*) continue ;; esac
+    while :; do
+      case $_tl in
+        (', objective-c++'[,:]*) _tl=${_tl#', objective-c++'} ;;
+        (', objective-c'[,:]*) _tl=${_tl#', objective-c'} ;;
+        (', c++'[,:]*) _tl=${_tl#', c++'} ;;
+        (', c'[,:]*) _tl=${_tl#', c'} ;;
+        (*) break ;;
+      esac
+    done
+    [ "$_tl" = "$_r" ] && return 0
+  done
+  return 1
+}
+# The kind of each product type: describe's table, written out.
+KINDS='com.apple.product-type.application application
+com.apple.product-type.framework framework
+com.apple.product-type.library.static static-library
+com.apple.product-type.library.dynamic dynamic-library
+com.apple.product-type.bundle bundle
+com.apple.product-type.tool tool
+com.apple.product-type.bundle.unit-test unit-test'
+kind_of() { echo "$KINDS" | awk -v t="$1" '$1 == t { print $2 }'; }
+# ptype W TARGET: the productType of W's native target TARGET.
+ptype() {
+  "$X" plist-dump "$1/project.xcodeproj/project.pbxproj" | awk -F'\t' -v t="$2" '
+    { split($1, k, "/") }
+    k[1] == "objects" && k[3] == "isa" && $3 == "PBXNativeTarget" { native[k[2]] = 1 }
+    k[1] == "objects" && k[3] == "name" && $3 == t { named[k[2]] = 1 }
+    k[1] == "objects" && k[3] == "productType" { type[k[2]] = $3 }
+    END { for (id in native) if (id in named) print type[id] }'
+}
+
 # check_target FIXTURE TARGET OPTS... (after lay): describe compared with inputs, settings and flags. Sets ok=1 when
 # describe printed and agreed, ok=2 when it was refused as it should be, else flunks.
 check_target() {
@@ -191,6 +238,13 @@ check_target() {
   cp "$T/out" "$T/settings"; cp "$T/err" "$T/serr"
   run describe "$W" "$@" --target "$_t" "$W/project.xcodeproj"; drc=$rc
   cp "$T/out" "$T/dout"; cp "$T/err" "$T/derr"; cp "$T/raw" "$T/draw"
+  run describe "$W" --all-refusals "$@" --target "$_t" "$W/project.xcodeproj"; crc=$rc
+  cp "$T/err" "$T/cerr"; cp "$T/raw" "$T/craw"
+  if [ "$drc" = 0 ]; then
+    [ "$crc" = 0 ] && cmp -s "$T/craw" "$T/draw" && cmp -s "$T/cerr" "$T/derr" && ident=$((ident + 1)) ||
+      flunk "$_fx $_t: described, but --all-refusals: exit $crc, $(cut -c1-200 "$T/cerr")"
+  elif [ "$crc" = 1 ] && [ ! -s "$T/craw" ] && first_line "$(cat "$T/derr")" "$(sed -n 1p "$T/cerr")"; then nfirst=$((nfirst + 1))
+  else flunk "$_fx $_t: --all-refusals: exit $crc, $(wc -c <"$T/craw") bytes, line 1 $(sed -n 1p "$T/cerr" | cut -c1-200), not $(cut -c1-200 "$T/derr")"; fi
   refused_as() {  # ERRFILE WHAT
     if [ "$drc" = 1 ] && [ ! -s "$T/draw" ] && cmp -s "$1" "$T/derr"; then ok=2
     else flunk "$_fx $_t: $2 refuses ($(cut -c1-200 "$1")), describe: exit $drc, $(wc -c <"$T/draw") bytes, $(cut -c1-200 "$T/derr")"; fi
@@ -228,12 +282,17 @@ check_target() {
   # The document's head and the target's keys, in order.
   _sdk=macosx _cfg=
   while [ $# -gt 0 ]; do case $1 in (--configuration) _cfg=$2; shift ;; (--sdk) _sdk=$2; shift ;; esac; shift; done
-  head -6 "$T/flat" >"$T/head"
-  printf 'schema\t1\nxcode\t"27"\nconfiguration\t"%s"\nsdk\t"%s"\narch\t"x86_64"\ntargets/0/name\t"%s"\n' \
-    "$_cfg" "$_sdk" "$_t" >"$T/hwant"
+  head -7 "$T/flat" >"$T/head"
+  _pt=$(ptype "$W" "$_t")
+  echo "$_pt" >>"$T/ptypes"
+  printf 'schema\t1\nxcode\t"27"\nconfiguration\t"%s"\nsdk\t"%s"\narch\t"x86_64"\ntargets/0/name\t"%s"\ntargets/0/kind\t"%s"\n' \
+    "$_cfg" "$_sdk" "$_t" "$(kind_of "$_pt")" >"$T/hwant"
   cmp -s "$T/head" "$T/hwant" || { flunk "$_fx $_t: the head is not $(tr '\n\t' '  ' <"$T/hwant"): $(tr '\n\t' '  ' <"$T/head")"; return; }
   [ "$(awk -F'\t' '{ split($1, p, "/") } p[1] == "targets" { k = p[3]; if (k != last) printf "%s ", k; last = k }' "$T/flat")" = \
-    "name directory settings flags sources headers resources " ] || { flunk "$_fx $_t: the target's keys are not in order"; return; }
+    "name kind directory settings unresolved flags sources headers resources " ] || { flunk "$_fx $_t: the target's keys are not in order"; return; }
+  # Every option given, nothing is left unresolved: not the names the defaults table refuses for the product type.
+  grep -qxF 'targets/0/unresolved	[]' "$T/flat" ||
+    { flunk "$_fx $_t: every option given, unresolved is not []: $(grep unresolved "$T/flat" | head -3 | tr '\n\t' '  ')"; return; }
   # The directory relative arguments are relative to: the project's, PROJECT_DIR, where Xcode runs each compile.
   grep -qxF 'targets/0/directory	"@PROJECT@"' "$T/flat" &&
     grep -qxF 'targets/0/settings/PROJECT_DIR/value	"@PROJECT@"' "$T/flat" ||
@@ -270,8 +329,10 @@ check_target() {
 }
 
 # Every settings fixture's targets, each with the configuration of its settings golden.
-n=0 nref=0
+n=0 nref=0 ident=0 nfirst=0
 : >"$T/described"
+: >"$T/ptypes"
+: >"$T/targets"
 for d in "$FX"/*/; do
   name=$(basename "$d")
   [ -f "$d/exit.settings" ] || continue
@@ -284,6 +345,7 @@ for d in "$FX"/*/; do
     c=${tc##*.} t=${tc%.*}
     # shellcheck disable=SC2086
     check_target "$name" "$t" $x --configuration "$c" --arch x86_64 --build-dir "$B" --sdk-path "$S" --developer-dir "$D"
+    echo "$name $t $c $x" >>"$T/targets"
     case $ok in
       (1) n=$((n + 1)); cp "$T/flat" "$T/flat.$name.$t"; echo "$name $t" >>"$T/described" ;;
       (2) nref=$((nref + 1)); echo "refused as its tools refuse: $name $t: $(cut -c1-160 "$T/derr")" ;;
@@ -292,6 +354,38 @@ for d in "$FX"/*/; do
 done
 [ "$n" -ge 20 ] && pass "$n settings fixture targets described as inputs, settings and flags give them; $nref refused as they refuse" ||
   flunk "only $n settings fixture targets described (want 20 or more)"
+[ "$ident" = "$n" ] && [ "$nfirst" = "$nref" ] && [ "$n" -gt 0 ] && [ "$nref" -gt 0 ] &&
+  pass "--all-refusals: the $ident described print the same; of the $nref refused, line 1 is the plain run's refusal" ||
+  flunk "--all-refusals: $ident of $n the same, $nfirst of $nref with the plain run's line 1"
+# kind: the table's, for each product type the fixtures describe, and every product type they hold is in it.
+[ "$(sort -u "$T/ptypes")" = com.apple.product-type.library.static ] && pass "each target described above is a static-library" ||
+  flunk "the product types described above: $(sort -u "$T/ptypes" | tr '\n' ' ')"
+# The table, row by row: mulle-header-visibility's Lib, which compiles nothing, made each product type. Those whose
+# defaults drydock checked are described with the row's kind; the others refused, as settings refuses them.
+lay mulle-header-visibility
+cp "$W/project.xcodeproj/project.pbxproj" "$T/mhv.pbx"
+nk=0
+while read -r pt k; do
+  sed "s/productType = \"*com.apple.product-type.library.static\"*;/productType = \"$pt\";/" "$T/mhv.pbx" >"$W/project.xcodeproj/project.pbxproj"
+  [ "$(ptype "$W" Lib)" = "$pt" ] || { flunk "kind $k: could not make Lib a $pt"; continue; }
+  run settings "$W" --xcode 27 --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib "$W/project.xcodeproj"; src=$rc
+  run describe "$W" --xcode 27 --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib "$W/project.xcodeproj"
+  if [ "$src" = 0 ]; then
+    flat && grep -qxF "targets/0/kind	\"$k\"" "$T/flat" && nk=$((nk + 1)) && pass "a $pt is $k" ||
+      flunk "a $pt: exit $rc, not $k: $(cut -c1-200 "$T/err") $(grep kind "$T/flat")"
+  else
+    [ "$rc" = 1 ] && grep -qF "is a $pt; drydock checked" "$T/err" && pass "a $pt ($k) is refused as settings refuses it" ||
+      flunk "a $pt: settings refuses it, describe: exit $rc, $(cut -c1-200 "$T/err")"
+  fi
+done <<EOF
+$KINDS
+EOF
+[ "$nk" = 4 ] && pass "4 product types described with their kind" || flunk "$nk product types described with their kind, not 4"
+sed -n 's/.*productType = "*\([^";]*\)"*;.*/\1/p' "$FX"/*/project.xcodeproj/project.pbxproj | sort -u >"$T/allpt"
+[ "$(wc -l <"$T/allpt" | tr -d ' ')" -ge 5 ] || flunk "only $(wc -l <"$T/allpt") product types read off the fixtures"
+while read -r pt; do
+  [ -n "$(kind_of "$pt")" ] && pass "product type $pt is $(kind_of "$pt")" || flunk "product type $pt has no kind in the table"
+done <"$T/allpt"
 grep -qx 'settings-per-file Lib' "$T/described" && grep -qx 'settings-objc Arc' "$T/described" &&
   grep -qx 'settings-empty Lib' "$T/described" && pass "settings-per-file, settings-objc and settings-empty among them" ||
   flunk "settings-per-file, settings-objc or settings-empty not described"
@@ -440,6 +534,17 @@ $1"; shift; done
 $_words
 EOF
   [ "$_ok" = 1 ] && pass "refuses $_what: $(cut -c1-240 "$T/err")" || flunk "$_what: stderr does not name all of$_words: $(cat "$T/err")"
+  census_first "$_what" "$_w" "$@"
+}
+# census_first WHAT W ARGS...: after a plain run that refused ($T/err), --all-refusals exits 1, prints nothing, and its
+# line 1 is the plain run's refusal, as first_line has it.
+census_first() {
+  _cw=$1 _cwd=$2; shift 2
+  cp "$T/err" "$T/err0" || exit 1
+  run describe "$_cwd" --all-refusals "$@"
+  if [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && first_line "$(cat "$T/err0")" "$(sed -n 1p "$T/err")"; then
+    pass "--all-refusals, $_cw: line 1 is the plain run's refusal"
+  else flunk "--all-refusals, $_cw: exit $rc, $(wc -c <"$T/raw") bytes printed, line 1 $(sed -n 1p "$T/err" | cut -c1-200), not $(cut -c1-200 "$T/err0")"; fi
 }
 # explicitFileType before lastKnownFileType, as inputs reads the phase: one no reader knows is refused there.
 gen 'explicitFileType = sourcecode.asm;' ''
@@ -483,6 +588,160 @@ refused "an arch no golden compiled, as flags refuses it" "$W" arm64 -- $ALL --a
 refused "no --build-dir, which the header maps need" "$W" --build-dir -- --sdk-path "$S" --target Lib "$W/project.xcodeproj"
 # shellcheck disable=SC2086
 refused "a target the project lacks" "$W" Nope -- $ALL --target Nope "$W/project.xcodeproj"
+
+# One refusal met in two languages is one line naming both: settings-per-file's Lib compiles main.c as c and other.m
+# as objective-c, and ALWAYS_SEARCH_USER_PATHS = NO refuses the header maps of each.
+lay settings-per-file
+project_set "$W" 'ALWAYS_SEARCH_USER_PATHS = NO;' || flunk "settings-per-file: could not set ALWAYS_SEARCH_USER_PATHS"
+# shellcheck disable=SC2086
+run describe "$W" $ALL --target Lib "$W/project.xcodeproj"
+cp "$T/err" "$T/gplain"
+# shellcheck disable=SC2086
+run describe "$W" --all-refusals $ALL --target Lib "$W/project.xcodeproj"
+_g='drydock-xcode: target Lib, c, objective-c: flags needs the header maps hmap cannot write: ALWAYS_SEARCH_USER_PATHS = NO (project:Release): '
+case $(cat "$T/gplain") in
+  ("drydock-xcode: target Lib, c: flags needs the header maps hmap cannot write: ALWAYS_SEARCH_USER_PATHS = NO (project:Release): "*) ;;
+  (*) flunk "grouping: the plain run's refusal is not ALWAYS_SEARCH_USER_PATHS's in c: $(cat "$T/gplain")" ;;
+esac
+case $rc:$(wc -l <"$T/err" | tr -d ' '):$(cat "$T/err") in
+  ("1:1:$_g"*) [ ! -s "$T/raw" ] && first_line "$(cat "$T/gplain")" "$(cat "$T/err")" &&
+    pass "one refusal of c and objective-c is one line naming both: $(cut -c1-160 "$T/err")" ||
+    flunk "grouping: printed, or line 1 is not the plain run's: $(cat "$T/err")" ;;
+  (*) flunk "grouping: exit $rc, not one line $_g...: $(cat "$T/err")" ;;
+esac
+# Every refusal of every target, in order: the settings', each source's, the header maps', the arguments'; past each,
+# the next, and the next target.
+_bad='WARNING_CFLAGS = -Wall;\nALWAYS_SEARCH_USER_PATHS = NO;\nBADOP = "$(TARGET_NAME:frob)";\nUSES_BAD = "$(BADOP)";'
+lay settings-per-file
+project_set "$W" "$_bad" || flunk "settings-per-file: could not set the refused settings"
+sed 's/-DPER_FILE=1/-DPER_FILE=$(SRCROOT)/' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx2" &&
+  cp "$T/pbx2" "$W/project.xcodeproj/project.pbxproj"
+# shellcheck disable=SC2086
+run describe "$W" --all-refusals $ALL --target Lib "$W/project.xcodeproj"
+cat >"$T/want" <<'EOF'
+drydock-xcode: target Lib: BADOP (project:Release): $(TARGET_NAME:frob): drydock does not know the operator frob (also refused through it: USES_BAD)
+drydock-xcode: target Lib: source main.c: COMPILER_FLAGS = -DPER_FILE=$(SRCROOT) '-DSPACED=a b': no golden pins how Xcode expands a reference to a setting there
+drydock-xcode: target Lib, c, objective-c: flags needs the header maps hmap cannot write: ALWAYS_SEARCH_USER_PATHS = NO (project:Release): no golden pins the header maps or search paths then (YES)
+drydock-xcode: target Lib, c, objective-c: WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go
+EOF
+[ "$rc" = 1 ] && [ ! -s "$T/raw" ] && cmp -s "$T/want" "$T/err" &&
+  pass "a setting, a source, the header maps and an argument refused: four lines, in order, nothing printed" ||
+  flunk "four refusals: exit $rc, $(wc -c <"$T/raw") bytes, $(diff "$T/want" "$T/err" | tr '\n' ' ')"
+lay settings-objc
+project_set "$W" "$_bad" || flunk "settings-objc: could not set the refused settings"
+# shellcheck disable=SC2086
+run describe "$W" --all-refusals $ALL --target NoArc --target Arc "$W/project.xcodeproj"
+cat >"$T/want" <<'EOF'
+drydock-xcode: target NoArc: BADOP (project:Release): $(TARGET_NAME:frob): drydock does not know the operator frob (also refused through it: USES_BAD)
+drydock-xcode: target NoArc, objective-c: flags needs the header maps hmap cannot write: ALWAYS_SEARCH_USER_PATHS = NO (project:Release): no golden pins the header maps or search paths then (YES)
+drydock-xcode: target NoArc, objective-c: WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go
+drydock-xcode: target Arc: BADOP (project:Release): $(TARGET_NAME:frob): drydock does not know the operator frob (also refused through it: USES_BAD)
+drydock-xcode: target Arc, c, objective-c, objective-c++: flags needs the header maps hmap cannot write: ALWAYS_SEARCH_USER_PATHS = NO (project:Release): no golden pins the header maps or search paths then (YES)
+drydock-xcode: target Arc, c, objective-c, objective-c++: WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go
+EOF
+[ "$rc" = 1 ] && [ ! -s "$T/raw" ] && cmp -s "$T/want" "$T/err" &&
+  pass "two targets: each one's refusals, in the order given, a refusal of three languages one line" ||
+  flunk "two targets' refusals: exit $rc, $(wc -c <"$T/raw") bytes, $(diff "$T/want" "$T/err" | tr '\n' ' ')"
+
+# first_line's own cases: another language after the plain run's, a dependant, and a line that differs.
+_p='drydock-xcode: target T, c: WHY'
+first_line "$_p" 'drydock-xcode: target T, c, objective-c, objective-c++: WHY' &&
+  first_line "$_p" 'drydock-xcode: target T, c: WHY (also refused through it: X)' &&
+  ! first_line "$_p" 'drydock-xcode: target T, objective-c: WHY' && ! first_line "$_p" 'drydock-xcode: target T, c, frob: WHY' &&
+  ! first_line "$_p" 'drydock-xcode: target T, c: WHY2' && pass "first_line takes other languages and dependants, nothing else" ||
+  flunk "first_line's own cases"
+
+# unresolved: the built-ins left out for want of an option, each reason naming it; exit 0, not a refusal. A target
+# with no compiled source is described without the options flags needs.
+lay mulle-header-visibility
+unres() {  # WANT-OPTION WANT-NAMES OPTS...: the unresolved names and their reasons, without WANT-OPTION
+  _o=$1 _names=$2; shift 2
+  run describe "$W" --xcode 27 "$@" --target Lib "$W/project.xcodeproj"
+  if [ "$rc" != 0 ] || ! flat; then flunk "unresolved without $_o: exit $rc, $(cat "$T/err")"; return; fi
+  cp "$T/raw" "$T/uraw"
+  section targets/0/unresolved name <"$T/flat" | cut -f2 | tr -d '"' | tr '\n' ' ' >"$T/un"
+  section targets/0/unresolved reason <"$T/flat" | cut -f2 >"$T/ur"
+  _bad=$(grep -vc "needs $_o, which was not given\"\$" "$T/ur")
+  _in=0
+  for _x in $(cat "$T/un"); do grep -q "^targets/0/settings/$_x/" "$T/flat" && _in=1; done
+  [ "$(cat "$T/un")" = "$_names" ] && [ "$_bad" = 0 ] && [ "$_in" = 0 ] &&
+    pass "without $_o, unresolved is $_names, each needing $_o, none among the settings" ||
+    flunk "without $_o: unresolved $(cat "$T/un"), $_bad reasons not naming it, among the settings: $_in"
+  run describe "$W" --all-refusals --xcode 27 "$@" --target Lib "$W/project.xcodeproj"
+  [ "$rc" = 0 ] && cmp -s "$T/raw" "$T/uraw" && [ ! -s "$T/err" ] && pass "without $_o, --all-refusals prints the same, exit 0" ||
+    flunk "without $_o, --all-refusals: exit $rc, $(cat "$T/err")"
+}
+unres --build-dir 'BUILT_PRODUCTS_DIR CONFIGURATION_BUILD_DIR DERIVED_FILES_DIR DERIVED_FILE_DIR OBJROOT PROJECT_TEMP_DIR SYMROOT TARGET_BUILD_DIR TARGET_TEMP_DIR ' \
+  --sdk-path "$S" --developer-dir "$D"
+unres --sdk-path 'SDKROOT SDK_DIR ' --build-dir "$B" --developer-dir "$D"
+unres --developer-dir 'DEVELOPER_DIR ' --build-dir "$B" --sdk-path "$S"
+# Not the catalog names the target never touches: an application's names the defaults table refuses for it.
+lay mulle-lproj-two-languages
+# shellcheck disable=SC2086
+run describe "$W" --xcode 27 $ALL --target App "$W/project.xcodeproj"
+[ "$(ptype "$W" App)" = com.apple.product-type.application ] && flat && grep -qxF 'targets/0/kind	"application"' "$T/flat" &&
+  grep -qxF 'targets/0/unresolved	[]' "$T/flat" && pass "an application is application, and leaves nothing unresolved" ||
+  flunk "mulle-lproj-two-languages App: exit $rc, $(cat "$T/err"), $(grep -e kind -e unresolved "$T/flat" | tr '\n\t' '  ')"
+
+# No name is both unresolved and a refusal: for every target above, and the two mulle ones, without each option in
+# turn, the unresolved names of the runs that describe it and the names the census of the runs that refuse it roots
+# its lines at or refuses through them.
+census_names() {  # TARGET < census lines: the root each line names first, and its dependants
+  awk -v t="$1" '
+    index($0, "drydock-xcode: target " t ":") != 1 && index($0, "drydock-xcode: target " t ",") != 1 { next }
+    {
+      why = substr($0, length("drydock-xcode: target " t) + 1); why = substr(why, index(why, ": ") + 2)
+      if (match(why, / \(also refused through it: [^)]*\)$/)) {
+        n = split(substr(why, RSTART + 27, RLENGTH - 28), d, ", "); for (i = 1; i <= n; i++) print d[i]
+        why = substr(why, 1, RSTART - 1)
+      }
+      sub(/^flags needs the header maps hmap cannot write: /, "", why)
+      if (match(why, /^[A-Z_][A-Z0-9_]*([ ,:=]|$)/)) { r = substr(why, 1, RLENGTH); sub(/[ ,:=]$/, "", r); print r }
+    }'
+}
+cat >"$T/cn" <<'EOF'
+drydock-xcode: target A b, c, objective-c: flags needs the header maps hmap cannot write: TARGET_TEMP_DIR, which (x) (also refused through it: X1, Y_2)
+drydock-xcode: target A b: source main.c has none
+drydock-xcode: target A b: FOO = 1 (project:Release): no
+drydock-xcode: target A bc: BAR = 1 (project:Release): no
+EOF
+_cn=$(census_names 'A b' <"$T/cn" | tr '\n' ' ')
+[ "$_cn" = 'X1 Y_2 TARGET_TEMP_DIR FOO ' ] && pass "census_names reads roots and dependants" || flunk "census_names' own cases: $_cn"
+{ cat "$T/targets"; echo 'mulle-header-visibility Lib - --xcode 27'; echo 'mulle-lproj-two-languages App - --xcode 27'; } >"$T/xtargets"
+nu=0 nc=0 nx=0 last=
+while read -r fx t c x; do
+  [ "$fx" = "$last" ] || { lay "$fx" || { flunk "$fx: could not lay it out"; continue; }; last=$fx; }
+  _cfg=; [ "$c" = - ] || _cfg="--configuration $c"
+  : >"$T/U" ; : >"$T/C"
+  for v in none --build-dir --sdk-path --developer-dir; do
+    set -- --arch x86_64
+    [ "$v" = --build-dir ] || set -- "$@" --build-dir "$B"
+    [ "$v" = --sdk-path ] || set -- "$@" --sdk-path "$S"
+    [ "$v" = --developer-dir ] || set -- "$@" --developer-dir "$D"
+    # shellcheck disable=SC2086
+    run describe "$W" --all-refusals $x $_cfg "$@" --target "$t" "$W/project.xcodeproj"
+    if [ "$rc" = 0 ] && flat; then section targets/0/unresolved name <"$T/flat" | cut -f2 | tr -d '"' >>"$T/U"
+    elif [ "$rc" = 1 ]; then census_names "$t" <"$T/err" >>"$T/C"
+    else flunk "$fx $t without $v: exit $rc, $(cut -c1-200 "$T/err")"; fi
+  done
+  sort -u "$T/U" >"$T/U1"; sort -u "$T/C" >"$T/C1"
+  nu=$((nu + $(wc -l <"$T/U1"))) nc=$((nc + $(wc -l <"$T/C1")))
+  if [ -n "$(comm -12 "$T/U1" "$T/C1")" ]; then flunk "$fx $t: both unresolved and refused: $(comm -12 "$T/U1" "$T/C1" | tr '\n' ' ')"
+  else nx=$((nx + 1)); fi
+done <"$T/xtargets"
+[ "$nx" = "$(wc -l <"$T/xtargets" | tr -d ' ')" ] && [ "$nu" -gt 0 ] && [ "$nc" -gt 0 ] &&
+  pass "no name both unresolved and refused, for $nx targets ($nu unresolved names, $nc refused)" ||
+  flunk "the cross-check: $nx targets clean, $nu unresolved names, $nc refused"
+# Its positive control: a name a target leaves unresolved that another's census refuses is seen.
+lay mulle-header-visibility
+run describe "$W" --xcode 27 --sdk-path "$S" --developer-dir "$D" --target Lib "$W/project.xcodeproj"
+flat; section targets/0/unresolved name <"$T/flat" | cut -f2 | tr -d '"' | sort -u >"$T/U1"
+lay settings-per-file
+run describe "$W" --all-refusals --sdk-path "$S" --developer-dir "$D" --target Lib "$W/project.xcodeproj"
+census_names Lib <"$T/err" | sort -u >"$T/C1"
+[ "$(comm -12 "$T/U1" "$T/C1" | tr '\n' ' ')" = 'DERIVED_FILE_DIR TARGET_TEMP_DIR ' ] &&
+  pass "control: mulle-header-visibility's unresolved DERIVED_FILE_DIR and TARGET_TEMP_DIR are settings-per-file's census roots" ||
+  flunk "the cross-check's control: $(comm -12 "$T/U1" "$T/C1" | tr '\n' ' ')"
 
 # Strings: a project's own setting with a tab, a quote and a backslash is escaped; a value not UTF-8 is refused.
 lay settings-inherited-bottom
@@ -579,6 +838,9 @@ usage "--language, which describe does not take" --target Lib --language c "$W/p
 usage "an unknown option" --frob x --target Lib "$W/project.xcodeproj"
 usage "a relative --build-dir" --build-dir rel --target Lib "$W/project.xcodeproj"
 usage "an empty --target" --target '' "$W/project.xcodeproj"
+usage "--all-refusals twice" --all-refusals --all-refusals --target Lib "$W/project.xcodeproj"
+case $("$X" describe 2>&1) in (*"[--all-refusals] --target T"*) pass "describe's usage line offers --all-refusals" ;;
+  (*) flunk "describe's usage line lacks --all-refusals" ;; esac
 case $("$X" 2>&1) in (*"drydock-xcode describe "*) pass "the usage message names describe" ;; (*) flunk "usage() lacks describe" ;; esac
 # shellcheck disable=SC2086
 rc=0; "$X" describe $ALL --target Lib "$W/project.xcodeproj" >&- 2>"$T/err" || rc=$?
@@ -588,7 +850,9 @@ rc=0; "$X" describe $ALL --target Lib "$W/project.xcodeproj" >&- 2>"$T/err" || r
 MAN=$(cd "$HERE/../.." && pwd)/man/drydock-xcode.1
 sed 's/\\-/-/g; s/\\(dq/"/g; s/\\e/\\/g' "$MAN" | tr '\n' ' ' >"$T/man"
 for want in 'drydock-xcode describe' '"language"' 'objective-c++' 'COMPILER_FLAGS' 'absent' 'explicitFileType' 'UTF-8' \
-  '"directory"' 'relative to PROJECT_DIR, the directory Xcode compiles in'; do
+  '"directory"' 'relative to PROJECT_DIR, the directory Xcode compiles in' '"kind"' '"unresolved"' 'static-library' \
+  'dynamic-library' 'unit-test' 'com.apple.product-type.application' '.bundle.unit-test' 'schema stays 1' \
+  'a refusal several languages meet is one line naming each'; do
   case $(cat "$T/man") in
     (*"$want"*) pass "the man page says $want" ;;
     (*) flunk "the man page does not say $want" ;;

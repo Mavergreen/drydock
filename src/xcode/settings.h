@@ -47,6 +47,11 @@ int xs_refused(const XSettings *, const char *name, const char **reason);
 /* The setting whose value, put in NAME's by a reference ($(inherited) aside, which passes on its own), brought a
  * space or tab into it; NULL when every space and tab in NAME's value is written in it or the levels it inherits. */
 const char *xs_spliced(const XSettings *, const char *name);
+/* The I-th name, bytewise, that drydock leaves unvalued though no refusal is about it, with *reason, why (naming the
+ * option, the setting or the product type): a built-in needing --build-dir, --sdk-path or --developer-dir when it is
+ * not given, and a name the target's own levels set or refer to; not a name only Xcode's defaults or rules give. 1, or
+ * 0 past the last. */
+int xs_unresolved(const XSettings *, size_t i, const char **name, const char **reason);
 const char *xs_target(const XSettings *);                  /* the target's name */
 const char *xs_xcode(const XSettings *);                   /* the defaults table used */
 const char *xs_product_type(const XSettings *);            /* the target's productType */
