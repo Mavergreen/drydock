@@ -11,7 +11,7 @@
 #   unterminated string, a key clang's lookup does not reach), one with a string not UTF-8 and one whose rows pass the
 #   output cap, exit 1, nothing printed, in time linear in its size and rows; it reads both byte orders. Refused, exit 1, nothing written, naming the setting, its value and where it
 #   is set: a header-map setting at a value no golden pins (hmap and flags alike); and, naming the headers, two
-#   headers one key names (case-insensitively, as clang looks keys up), a header in two Headers phases, a script
+#   headers one key names (case-insensitively, as clang looks keys up), a header in two Headers phases but as two targets' project header, a script
 #   phase's outputs (which Xcode may map), a target whose temporary directory leaves --build-dir. With --all-refusals,
 #   a target with no refusal is written the same, exit 0; one with refusals writes nothing and lists every one, the
 #   plain run's first, exit 1, as flags --all-refusals lists them too; one key's headers in the order drydock
@@ -459,7 +459,7 @@ else flunk "one key's 24 headers: exit $rc, refused in this order: $(tr "\n" ";"
 lay settings-headermap
 awk '{ print } /^\t*5E7783C80000000000000021 \/\* other\.h in Headers \*\/,$/ { print "\t\t\t\t5E7783C80000000000000017 /* a.h in Headers */," }' \
   "$FX/settings-headermap/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
-refused "a header in two Headers phases" a.h Lib Other -- --build-dir "$B" --target Other "$W/project.xcodeproj"
+refused "a public header in two Headers phases" a.h Lib Other public -- --build-dir "$B" --target Other "$W/project.xcodeproj"
 # A script phase's outputs, which Xcode may map; with none, the maps are written.
 script() {  # OUTPUTS
   lay settings-headermap
@@ -749,6 +749,15 @@ same() {  # WHAT T W ARGS...: hmap refused, and flags with the same reason
   _hr=$rc; sed "s/^drydock-xcode: target [^:]*: //" "$T/err" >"$T/hwhy"
   rc=0; "$X" flags --xcode 27 --build-dir "$B" --sdk-path "$S" --target "$_t" --language c "$@" "$_w/project.xcodeproj" \
     >"$T/raw" 2>"$T/err" || rc=$?
+  if [ "$_hr" = 0 ]; then
+    # hmap writes the maps: flags refuses nothing of them.
+    case $rc:$(cat "$T/err") in
+      (0:* | 1:*) grep -q 'flags needs the header maps' "$T/err" && flunk "$_what: hmap wrote its maps, yet flags: $(cut -c1-300 "$T/err")" ||
+        { nwritten=$((nwritten + 1)); pass "$_what: hmap writes its maps, and flags refuses none of them"; } ;;
+      (*) flunk "$_what: hmap wrote its maps; flags exit $rc, $(cut -c1-300 "$T/err")" ;;
+    esac
+    return
+  fi
   if [ "$_hr" != 1 ]; then flunk "$_what: hmap exit $_hr"; return; fi
   case $rc:$(cat "$T/err") in
     (1:*"$(cat "$T/hwhy")") [ -s "$T/raw" ] && flunk "$_what: flags printed" || pass "$_what: flags refused as hmap is: $(cut -c1-200 "$T/hwhy")" ;;
@@ -758,6 +767,7 @@ same() {  # WHAT T W ARGS...: hmap refused, and flags with the same reason
 real() {  # NAME: laid out as its skeleton in $T/w/NAME; W
   rm -rf "$T/w/$1" && lay_skeleton "$FX/$1" "$T/w/$1" && W=$(cd -P "$T/w/$1" && pwd)
 }
+nwritten=0
 for f in iterm2-3.2.9 iterm2-3.0.15 colorpicker-3.2.9; do
   real "$f" || { flunk "$f: could not lay it out"; continue; }
   while read -r t; do
@@ -766,9 +776,11 @@ for f in iterm2-3.2.9 iterm2-3.0.15 colorpicker-3.2.9; do
 done
 real iterm2-3.2.9
 grep -v 'ALWAYS_SEARCH_USER_PATHS = NO;' "$FX/iterm2-3.2.9/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
-same "iTerm2 3.2.9's SSKeychain, a header in two Headers phases" SSKeychain "$W" --configuration Deployment
-grep -q 'is in target iTerm2.s Headers phase and target SSKeychain.s' "$T/hwhy" &&
-  pass "iTerm2's SSKeychain reaches the header in two Headers phases" || flunk "iTerm2's SSKeychain: $(cat "$T/hwhy")"
+[ "$nwritten" -ge 2 ] && pass "$nwritten real targets' maps are written (iTerm2 3.0.15's iTerm2Shared and SSKeychain)" ||
+  flunk "only $nwritten real targets' maps are written"
+same "iTerm2 3.2.9's SSKeychain, past its project headers in two Headers phases" SSKeychain "$W" --configuration Deployment
+grep -q 'Headers phase' "$T/hwhy" && flunk "iTerm2's SSKeychain: $(cat "$T/hwhy")" ||
+  pass "iTerm2's SSKeychain maps its project headers that are in two Headers phases, as settings-header-two-phases'"
 real colorpicker-3.2.9
 sed 's/ALWAYS_SEARCH_USER_PATHS = NO;/HEADERMAP_USES_VFS = NO;/' "$FX/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" \
   >"$W/project.xcodeproj/project.pbxproj"

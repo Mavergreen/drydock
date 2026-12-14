@@ -429,10 +429,13 @@ static int record(W *w, const char *tid, const char *tname, const char *pid, con
     if (!t || strcmp(t, "sourcecode.c.h") != 0)
         return fail(w, "target %s's Headers phase holds %s, not a sourcecode.c.h file reference; no golden pins how "
                     "Xcode maps it", tname ? tname : "", ref);
+    /* settings-header-two-phases' shared.h, a project header of Lib's and of Other's: each maps it as its own. */
     for (a = 0; a < w->nr; a++)
-        if (strcmp(w->r[a].ref, ref) == 0)
-            return fail(w, "header %s (%s) is in target %s's Headers phase and target %s's; no golden pins how Xcode "
-                        "maps it then", base_of(w->r[a].abs), w->r[a].abs, w->r[a].tname, tname ? tname : "");
+        if (strcmp(w->r[a].ref, ref) == 0 &&
+            (strcmp(w->r[a].tid, tid) == 0 || strcmp(w->r[a].vis, "project") != 0 || strcmp(vis, "project") != 0))
+            return fail(w, "header %s (%s) is in target %s's Headers phase as a %s header and target %s's as a %s one; "
+                        "no golden pins how Xcode maps it then but as a project header of two targets",
+                        base_of(w->r[a].abs), w->r[a].abs, w->r[a].tname, w->r[a].vis, tname ? tname : "", vis);
     if (w->nr == w->capr) {
         size_t nc = w->capr ? 2 * w->capr : 16;
         Rec *m = realloc(w->r, nc * sizeof *m);
