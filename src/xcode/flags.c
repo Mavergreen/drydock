@@ -1053,29 +1053,55 @@ static int empty_only(F *f, const Row *r) {
     return n ? fail(f, "%s = %s (%s): no golden shows where its arguments go", r->name, o.v, o.origin) : 0;
 }
 
-/* WARNING_CFLAGS' words, where settings-warnings' goldens put them: straight after -Wno-semicolon-before-method-body,
- * with no -std= there (its targets leave the standard unset). No golden holds them beside another argument of that
- * place (a -std= Xcode passes, -fobjc-arc, -fobjc-weak), so one there refuses them; the -std= drydock says for a
- * standard left unset is no argument of Xcode's, and stays before them. */
+/* Is A an argument Xcode passes from a setting that settings-warnings-beside's goldens put after WARNING_CFLAGS'
+ * words: a -std= of a standard set (Std), the -fno-cxx-modules beside it or beside -fmodules (Std, Modules),
+ * -fobjc-arc (Arc), -fobjc-weak (ArcWeak) or -fmodules (Modules)? */
+static int after_warnings(const XArg *a) {
+    static const char *const kAfter[][2] = {
+        {"CLANG_CXX_LANGUAGE_STANDARD", "-fno-cxx-modules"}, {"CLANG_ENABLE_OBJC_ARC", "-fobjc-arc"},
+        {"CLANG_ENABLE_OBJC_WEAK", "-fobjc-weak"}, {"CLANG_ENABLE_MODULES", "-fmodules"}};
+    size_t i;
+    if (strstr(a->setting, "_LANGUAGE_STANDARD") && strncmp(a->arg, "-std=", 5) == 0) return 1;
+    for (i = 0; i < COUNT(kAfter); i++)
+        if (strcmp(a->setting, kAfter[i][0]) == 0 && strcmp(a->arg, kAfter[i][1]) == 0) return 1;
+    return 0;
+}
+
+/* WARNING_CFLAGS' words, where settings-warnings' and settings-warnings-beside's goldens put them: straight after
+ * -Wno-semicolon-before-method-body, before what Xcode passes there of the standard, ARC, weak references and modules
+ * (after_warnings). The -std= drydock says for a standard left unset or compiler-default is no argument of Xcode's,
+ * and stays before them. No golden holds them beside another argument of that place, so one there refuses them. */
 static int warning_cflags(F *f, const Row *r) {
     Val o, v;
     char **w;
-    size_t n, i;
+    size_t n, i, at, k, was;
+    XArg *moved;
     val(f->s, r->name, &o);
     if (o.refused) return refused(f, r->name, &o);
     if (split(f, r->name, &o, &w, &n)) return -1;
     xf_free_words(w, n);
     if (!n) return 0;
-    for (i = f->n; i > 0 && strcmp(f->a[i - 1].setting, "CLANG_WARN_SEMICOLON_BEFORE_METHOD_BODY") != 0; i--) {
-        const XArg *a = &f->a[i - 1];
-        val(f->s, a->setting, &v);
-        if (strstr(a->setting, "_LANGUAGE_STANDARD") && !v.v) continue;
-        return fail(f, "%s = %s (%s): no golden shows where its arguments go beside %s's %s", r->name, o.v, o.origin,
-                    a->setting, a->arg);
-    }
+    for (i = f->n; i > 0 && strcmp(f->a[i - 1].setting, "CLANG_WARN_SEMICOLON_BEFORE_METHOD_BODY") != 0; i--) {}
     if (i == 0) return f->met ? -1 : fail(f, "%s = %s (%s): no -Wno-semicolon-before-method-body to put it after",
                                          r->name, o.v, o.origin);
-    return words(f, r->name, "", 0);
+    at = i;
+    if (at < f->n && strstr(f->a[at].setting, "_LANGUAGE_STANDARD")) {
+        val(f->s, f->a[at].setting, &v);
+        if (!v.refused && (!v.v || strcmp(v.v, "compiler-default") == 0)) at++;
+    }
+    for (k = at; k < f->n; k++)
+        if (!after_warnings(&f->a[k]))
+            return fail(f, "%s = %s (%s): no golden shows where its arguments go beside %s's %s", r->name, o.v,
+                        o.origin, f->a[k].setting, f->a[k].arg);
+    was = f->n;
+    if (words(f, r->name, "", 0)) return -1;
+    if (at == was || f->n == was) return 0;
+    if (!(moved = malloc((f->n - was) * sizeof *moved))) return fail(f, "out of memory");
+    memcpy(moved, f->a + was, (f->n - was) * sizeof *moved);
+    memmove(f->a + at + (f->n - was), f->a + at, (was - at) * sizeof *moved);
+    memcpy(f->a + at, moved, (f->n - was) * sizeof *moved);
+    free(moved);
+    return 0;
 }
 
 /* GCC_OPTIMIZATION_LEVEL = 0 in C++: -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG straight after
@@ -1099,11 +1125,12 @@ static int hardening(F *f, const Row *r) {
     return push2(f, "", "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG", r->name);
 }
 
-/* -g, as GCC_GENERATE_DEBUGGING_SYMBOLS and DEBUG_INFORMATION_FORMAT give it together: the goldens show three pairs,
+/* -g, as GCC_GENERATE_DEBUGGING_SYMBOLS and DEBUG_INFORMATION_FORMAT give it together: the goldens show five pairs,
  * and which of the two makes the -g none tells, so any other pair is refused. */
 static int debug(F *f, const Row *r) {
     static const struct { const char *gen, *format; int g; } kPairs[] = {
-        {NULL, "dwarf", 1}, {"YES", "dwarf-with-dsym", 1}, {"NO", "dwarf", 0}};
+        {NULL, "dwarf", 1}, {"YES", "dwarf-with-dsym", 1}, {"NO", "dwarf", 0}, {NULL, "dwarf-with-dsym", 1},
+        {"YES", "dwarf", 1}};
     Val g, d;
     size_t i;
     val(f->s, r->name, &g);

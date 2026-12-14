@@ -569,7 +569,7 @@ walk() {
     }
     /mainGroup = / { print "\t\t\tprojectReferences = ({ProductGroup = 5E7783C8000000000000000C; ProjectRef = 5E7783C80000000000000013;});" }
     { print }
-    /PRODUCT_NAME = "\$\(TARGET_NAME\)";/ { print "\t\t\t\tARCHS = x86_64;\n\t\t\t\tGCC_C_LANGUAGE_STANDARD = gnu11;\n\t\t\t\tWARNING_CFLAGS = -Wall;" }
+    /PRODUCT_NAME = "\$\(TARGET_NAME\)";/ { print "\t\t\t\tARCHS = x86_64;\n\t\t\t\tGCC_C_LANGUAGE_STANDARD = gnu11;\n\t\t\t\tGCC_ENABLE_PASCAL_STRINGS = NO;" }
     /^\t*5E7783C80000000000000015 \/\* Headers \*\/,$/ { print "\t\t\t\t5E7783C800000000000000F1,\n\t\t\t\t5E7783C800000000000000F2,\n\t\t\t\t5E7783C800000000000000F5," }
     /^\t*Public,$/ { print "\t\t\t\t\tPrivate," }
     /^\t*5E7783C80000000000000007 \/\* loose\.h \*\/,$/ {
@@ -621,7 +621,7 @@ rc=0; limit 20 "$X" flags --all-refusals --build-dir "$B" --sdk-path "$S" --targ
 cp "$T/cerr" "$T/walk" || exit 1
 head -n "$#" "$T/walk" >"$T/cerr"
 lines 'drydock-xcode: target Lib, c: flags needs the header maps hmap cannot write: ' "$@" && [ "$rc" = 1 ] &&
-  [ ! -s "$T/raw" ] && [ "$(sed -n "$(($# + 1))p" "$T/walk")" = "drydock-xcode: target Lib, c: WARNING_CFLAGS = -Wall (target:Release): no golden shows where its arguments go beside GCC_C_LANGUAGE_STANDARD's -std=gnu11" ] &&
+  [ ! -s "$T/raw" ] && [ "$(sed -n "$(($# + 1))p" "$T/walk")" = "drydock-xcode: target Lib, c: GCC_ENABLE_PASCAL_STRINGS = NO (target:Release): no golden pins its clang arguments in c" ] &&
   [ "$(wc -l <"$T/walk" | tr -d ' ')" = $(($# + 1)) ] &&
   pass "flags --all-refusals lists them all, worded as flags words them, then the arguments'" ||
   flunk "flags --all-refusals, the walk: exit $rc,$_bad $(cat "$T/walk")"
