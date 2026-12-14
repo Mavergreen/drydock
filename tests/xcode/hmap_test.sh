@@ -503,7 +503,7 @@ else flunk "flags --all-refusals: exit $rc, $(cat "$T/cerr")"; fi
 
 # Past each refusal of the walk, the census goes on: settings-headermap with a refusal at each of its places, the
 # target's generators (two headers copied as resources, two script phases' outputs), a reference to another project, its Headers records, its PRODUCT_NAME, a key not ASCII, the
-# groups' headers (a type, a variant group's header, a file not there), the headers in no group (two) and keys clang
+# groups' headers (a type, a variant group's header; a file not there is mapped), the headers in no group (two) and keys clang
 # reads as one (two), each listed once, in the walk's order.
 walk() {
   lay settings-headermap
@@ -569,7 +569,6 @@ set -- "target Lib copies header GroupA/res.h as a resource" "target Lib copies 
   "PRODUCT_NAME = Renamed (target:Release) is not the target's name" \
   "header $W/GroupB/b$_e.h's key b$_e.h is not ASCII" "header $W/GroupB/b$_e.h's key Lib/b$_e.h is not ASCII" \
   "variant group 5E7783C8000000000000F0F2 holds header 5E7783C8000000000000F0F3" \
-  "header 5E7783C8000000000000F0F1: 5E7783C8000000000000F0F1 resolves to GroupA/gone.h, which does not exist" \
   "file reference 5E7783C80000000000000007 (loose.h) is a sourcecode.cpp.h" \
   "header 5E7783C80000000000000006 (GroupB/other.h), which build file 5E7783C80000000000000021 names, is in no group" \
   "header 5E7783C80000000000000004 (GroupB/sub/c.h), which build file 5E7783C80000000000000019 names, is in no group" \
@@ -630,6 +629,28 @@ lines 'drydock-xcode: target ../../../x: ' 'TARGET_TEMP_DIR = ' 'target ../../..
   "PRODUCT_NAME = Lib (target:Release) is not the target's name" \
   'file reference 5E7783C80000000000000007 (loose.h) is a sourcecode.cpp.h' &&
   pass "hmap --all-refusals goes on past the directory" || flunk "hmap --all-refusals, the directory:$_bad $(cat "$T/cerr")"
+
+# A header that is not there: in a group and no phase it is mapped to its path (settings-header-missing's gone.h); in a
+# Headers phase, or under a directory leading out of the project, it is refused.
+lay settings-header-missing
+rm -f "$W/Lib.h"
+refused "a header in a Headers phase that is not there" B2A600000000000000000004 Lib.h 'does not exist' -- \
+  --build-dir "$B" --target Lib "$W/project.xcodeproj"
+lay settings-header-missing
+mkdir -p "$T/away" && ln -s "$T/away" "$W/away" || exit 1
+sed 's|path = gone.h;|path = away/gone.h;|' "$FX/settings-header-missing/project.xcodeproj/project.pbxproj" \
+  >"$W/project.xcodeproj/project.pbxproj"
+refused "a header not there, under a link out of the project" B2A60000000000000000000E away/gone.h 'outside the project' -- \
+  --build-dir "$B" --target Lib "$W/project.xcodeproj"
+lay settings-header-missing
+mkdir "$W/here" || exit 1
+sed 's|path = gone.h;|path = here/deeper/gone.h;|' "$FX/settings-header-missing/project.xcodeproj/project.pbxproj" \
+  >"$W/project.xcodeproj/project.pbxproj"
+run --build-dir "$B" --target Lib "$W/project.xcodeproj"
+dump "$B/project.build/Release/Lib.build/Lib-project-headers.hmap"
+[ "$rc" = 0 ] && grep -q "^gone\.h	$W/here/deeper/	gone\.h\$" "$T/raw" &&
+  pass "a header not there, two directories down, one of them not there either, is mapped to its path" ||
+  flunk "a header not there, under a directory not there: exit $rc, $(cat "$T/err") $(cat "$T/raw")"
 
 # A symbolic link under --build-dir, leading out of it: refused before any directory is made, and nothing made.
 lay settings-headermap

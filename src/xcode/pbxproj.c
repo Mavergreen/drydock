@@ -365,6 +365,51 @@ static const char *existing(XProject *p, Slot *s) {
     return s->rel = rel;
 }
 
+/* The resolved path of S, which need not exist: what of it does exists must stay inside the project directory
+ * physically, as existing() checks; *GONE 1 when S itself is not there. NULL refused. */
+static const char *maybe_existing(XProject *p, Slot *s, int *gone) {
+    Node *n;
+    const char *rel;
+    char *full, real[PATH_MAX], *cut;
+    struct stat st;
+    size_t rl;
+    *gone = 0;
+    if (s->rel) return s->rel;
+    if (!(n = resolve(p, s)) || !(rel = keep(p, node_str(n, NULL, 0)))) return NULL;
+    if (!*rel) { fail(p, "%s resolves to the project directory itself", s->id); return NULL; }
+    if (!(full = path_append(p->root, rel))) { oom(p); return NULL; }
+    if (lstat(full, &st) == 0) {
+        free(full);
+        return existing(p, s);
+    }
+    if (errno != ENOENT) {
+        fail(p, "%s resolves to %s, which cannot be read: %s", s->id, rel, strerror(errno));
+        free(full);
+        return NULL;
+    }
+    /* The nearest directory above it that is there; the project's own at the last. */
+    cut = full + strlen(p->root);
+    for (;;) {
+        char *slash = strrchr(cut, '/');
+        if (!slash) { *cut = 0; break; }
+        *slash = 0;
+        if (lstat(full, &st) == 0) break;
+    }
+    if (!realpath(*cut ? full : p->root, real)) {
+        free(full);
+        fail(p, "%s resolves to %s, which does not exist, and the directory above it cannot be resolved", s->id, rel);
+        return NULL;
+    }
+    free(full);
+    rl = strlen(p->root_real);
+    if (strncmp(real, p->root_real, rl) != 0 || (real[rl] != '/' && real[rl] != 0)) {
+        fail(p, "%s resolves to %s, which does not exist, under %s, outside the project directory", s->id, rel, real);
+        return NULL;
+    }
+    *gone = 1;
+    return rel;
+}
+
 /* NAME for a file directly in NAME.lproj, else NULL. */
 static const char *lproj_of(XProject *p, const char *rel) {
     const char *end = strrchr(rel, '/'), *start;
@@ -908,6 +953,32 @@ int xp_ref_path(const XProject *cp, const char *id, const char **rel, char *why,
     p->whysz = whysz;
     p->failed = 0;
     *rel = existing(p, &p->slots[i]);
+    p->why = NULL;
+    if (!*rel || p->failed) {
+        *rel = NULL;
+        p->failed = 0;
+        return 1;
+    }
+    return 0;
+}
+
+int xp_ref_path_gone(const XProject *cp, const char *id, const char **rel, int *gone, char *why, size_t whysz) {
+    XProject *p = (XProject *)cp;
+    long i = lookup(p, id);
+    *rel = NULL;
+    *gone = 0;
+    if (i < 0) {
+        snprintf(why, whysz, "the project names object %s, which it does not define", id ? id : "(none)");
+        return 1;
+    }
+    if (!eq(p->slots[i].isa, "PBXFileReference")) {
+        snprintf(why, whysz, "%s is a %s, not a file reference", id, p->slots[i].isa);
+        return 1;
+    }
+    p->why = why;
+    p->whysz = whysz;
+    p->failed = 0;
+    *rel = maybe_existing(p, &p->slots[i], gone);
     p->why = NULL;
     if (!*rel || p->failed) {
         *rel = NULL;

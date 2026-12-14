@@ -378,13 +378,18 @@ static int is_header(W *w, const char *id, const BpNode *ref) {
     return 0;
 }
 
-/* The header's absolute path, checked to be in the project and named as its file is. */
-static char *abs_path(W *w, const char *id) {
+/* The header's absolute path, checked to be in the project and named as its file is; with GONE_OK, a file that is not
+ * there is mapped as if it were (settings-header-missing's gone.h, in a group and no phase). */
+static char *abs_path(W *w, const char *id, int gone_ok) {
     const char *rel, *name;
     const BpNode *ref = xp_object(w->p, id);
     char sub[1024];
     char *a;
-    if (xp_ref_path(w->p, id, &rel, sub, sizeof sub)) { fail(w, "header %s: %s", id, sub); return NULL; }
+    int gone;
+    if (gone_ok ? xp_ref_path_gone(w->p, id, &rel, &gone, sub, sizeof sub) : xp_ref_path(w->p, id, &rel, sub, sizeof sub)) {
+        fail(w, "header %s: %s", id, sub);
+        return NULL;
+    }
     if ((name = str_at(ref, "name")) && strcmp(name, base_of(rel)) != 0) {
         fail(w, "header %s is named %s but its file is %s; no golden pins which name Xcode maps", id, name, rel);
         return NULL;
@@ -439,7 +444,7 @@ static int record(W *w, const char *tid, const char *tname, const char *pid, con
     w->r[w->nr].tid = tid;
     w->r[w->nr].tname = tname ? tname : "";
     w->r[w->nr].vis = vis;
-    if (!(w->r[w->nr].abs = abs_path(w, ref))) return -1;
+    if (!(w->r[w->nr].abs = abs_path(w, ref, 0))) return -1;
     w->nr++;
     return 0;
 }
@@ -685,7 +690,7 @@ static int project_headers(W *w) {
             char *abs;
             if ((r = is_header(w, id, o)) < 0 && !go_on(w)) break;
             if (r <= 0) continue;
-            if (!(abs = abs_path(w, id))) {
+            if (!(abs = abs_path(w, id, 1))) {
                 if (go_on(w)) continue;
                 break;
             }

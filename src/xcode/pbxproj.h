@@ -60,6 +60,9 @@ const char *xp_path(const XProject *);   /* the .xcodeproj, as xp_open was given
 /* The path, relative to xp_dir, of file reference ID, resolved through its groups as an entry's is and checked to
  * exist inside the project: 0 with *rel, or 1 with why. */
 int xp_ref_path(const XProject *, const char *id, const char **rel, char *why, size_t whysz);
+/* As xp_ref_path, but the file need not exist (*gone 1 when it does not); what of its path does must be inside the
+ * project. */
+int xp_ref_path_gone(const XProject *, const char *id, const char **rel, int *gone, char *why, size_t whysz);
 /* The most bytes of output drydock-xcode makes, 256 MB, as the most project it reads: xp_open refuses a target whose
  * entries would hold more, and the writers refuse output that would pass it, each naming the target. */
 size_t xp_output_cap(void);
