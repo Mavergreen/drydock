@@ -165,30 +165,6 @@ census_same() {
   cp "$T/out0" "$T/out" || exit 1
 }
 
-# project_set W LINES: the project-level configurations of W's project set LINES (pbxproj text, \n-separated, which
-# awk -v makes newlines).
-project_set() {
-  "$X" plist-dump "$1/project.xcodeproj/project.pbxproj" >"$T/dump" || return 1
-  awk -F'\t' '
-    $1 == "rootObject" { root = $3 }
-    { v[$1] = $3 }
-    END {
-      list = v["objects/" root "/buildConfigurationList"]
-      for (i = 0; ("objects/" list "/buildConfigurations/" i) in v; i++) print v["objects/" list "/buildConfigurations/" i]
-    }' "$T/dump" >"$T/pcfg" || return 1
-  [ -s "$T/pcfg" ] || return 1
-  awk -v ids="$(tr '\n' ' ' <"$T/pcfg")" -v lines="$2" '
-    BEGIN { n = split(ids, id, " "); for (i = 1; i <= n; i++) want[id[i]] = 1; nl = split(lines, l, "\n") }
-    ($1 in want) && /= \{$/ { on = 1 }
-    on && /buildSettings = \{/ {
-      print
-      for (i = 1; i <= nl; i++) print "\t\t\t\t" l[i]
-      on = 0; done++; next
-    }
-    { print }
-    END { if (done != n) exit 1 }' "$1/project.xcodeproj/project.pbxproj" >"$T/pbx" || return 1
-  cp "$T/pbx" "$1/project.xcodeproj/project.pbxproj"
-}
 # default_std LANG: the -std= of the standard Apple clang 27.2 takes in LANG when Xcode passes none, read off
 # settings-std-default's golden.macros.Default.LANG.txt (clang -E -dM under Xcode's own arguments) by the values
 # ISO C and C++ give __STDC_VERSION__ and __cplusplus, gnu when __STRICT_ANSI__ is undefined; nothing for another.
@@ -226,7 +202,7 @@ for d in "$FX"/*/; do
   pending "$name" && continue
   [ -f "$d/capture.txt" ] || continue
   [ "$(sed -n 's/^kind //p' "$d/capture.txt")" = build ] || continue
-  c=$(sed -n 's/^configurations \([^ ]*\).*/\1/p' "$d/capture.txt")
+  c=$(configs "$name" | sed -n 1p)
   sed -n 's/^languages //p' "$d/capture.txt" >"$T/langs"
   while read -r t langs; do
     for l in $langs; do

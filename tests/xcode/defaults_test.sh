@@ -180,7 +180,8 @@ for d in "$FX"/*/; do
   lay "$name" || { flunk "$name: could not lay it out"; continue; }
   xc=
   case $name in (settings-*) ;; (*) xc='--xcode 27' ;; esac
-  for c in $(sed -n 's/^configurations //p' "$d/capture.txt"); do
+  configs "$name" >"$T/configs"
+  while IFS= read -r c; do
     while IFS= read -r t || [ -n "$t" ]; do
       g=$d/golden.settings.$t.$c.txt
       [ -f "$g" ] || { flunk "$name: no golden for $t $c"; continue; }
@@ -192,7 +193,7 @@ for d in "$FX"/*/; do
       compare "$T/out" "$g"
       if [ -n "$cmp_bad" ]; then flunk "$name $t $c:$cmp_bad"; else lines=$((lines + cmp_n)); fi
     done <"$d/targets.txt"
-  done
+  done <"$T/configs"
 done
 [ "$n" -ge 30 ] && [ "$lines" -ge 12000 ] \
   && pass "$n targets and configurations: all $lines lines printed equal the golden's, none skipped" \

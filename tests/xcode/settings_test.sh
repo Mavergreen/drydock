@@ -161,7 +161,8 @@ for d in "$FX"/*/; do
   lay "$name" || { flunk "$name: could not lay it out"; continue; }
   xc=
   case $name in (settings-*) ;; (*) xc='--xcode 27' ;; esac
-  for c in $(sed -n 's/^configurations //p' "$d/capture.txt"); do
+  configs "$name" >"$T/configs"
+  while IFS= read -r c; do
     while IFS= read -r t || [ -n "$t" ]; do
       g=$d/golden.settings.$t.$c.txt
       [ -f "$g" ] || { flunk "$name: no golden for $t $c"; continue; }
@@ -185,12 +186,34 @@ for d in "$FX"/*/; do
       else lines=$((lines + cmp_n)); fi
       sort -c "$T/out" 2>/dev/null || flunk "$name $t $c: not sorted bytewise"
     done <"$d/targets.txt"
-  done
+  done <"$T/configs"
 done
 [ "$ident" = "$n" ] && pass "$ident targets and configurations: --all-refusals prints the same, exit 0" ||
   flunk "--all-refusals matched the plain run for $ident of $n"
 [ "$n" -ge 30 ] && pass "$n targets and configurations: every key their levels set is printed, and $lines lines equal the golden's" \
   || flunk "only $n targets and configurations compared (want 30 or more)"
+
+# capture.txt's configurations and overrides, as the comparisons above read them: a `configuration` line is one name,
+# spaces and all; `configurations` names several; an override is laid at the project's level, where no level of the
+# fixture assigns it, and refused where one does.
+[ "$(configs settings-config-space)" = 'R -DEVIL=1' ] &&
+  [ "$(configs settings-debug-override | tr '\n' ' ')" = 'Debug Release ' ] &&
+  [ "$(overrides settings-debug-override)" = ARCHS=x86_64 ] && [ -z "$(overrides settings-debug)" ] &&
+  pass "configs and overrides read capture.txt's configuration, configurations and override lines" ||
+  flunk "configs or overrides: $(configs settings-config-space) / $(configs settings-debug-override | tr '\n' ' ') / $(overrides settings-debug-override)"
+lay settings-debug-override
+run "$W" --configuration Release --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib "$W/project.xcodeproj"
+run "$W" --origins --configuration Release --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib \
+  "$W/project.xcodeproj"
+grep -qxF "$(printf 'ARCHS\tproject:Release\tx86_64')" "$T/out" &&
+  pass "settings-debug-override is laid with its override, ARCHS=x86_64, at the project's level" ||
+  flunk "settings-debug-override laid without its override: exit $rc, $(grep '^ARCHS	' "$T/out") $(cut -c1-200 "$T/err")"
+mkdir -p "$T/fxo/ov" && cp -R "$FX/settings-debug-override/." "$T/fxo/ov/" || exit 1
+sed 's/ONLY_ACTIVE_ARCH = YES;/ONLY_ACTIVE_ARCH = YES; ARCHS = arm64;/' "$FX/settings-debug-override/project.xcodeproj/project.pbxproj" \
+  >"$T/fxo/ov/project.xcodeproj/project.pbxproj" || exit 1
+(FX=$T/fxo; lay_copy ov) 2>"$T/oerr" && flunk "an override of a name a level assigns is laid" ||
+  { grep -q 'ov assigns ARCHS' "$T/oerr" && pass "an override of a name a level assigns is not laid, as no level stands for it" ||
+    flunk "an override of a name a level assigns: $(cat "$T/oerr")"; }
 
 # Positive controls: a golden with one compared value changed, and keys with one more set than printed, fail.
 lay settings-levels

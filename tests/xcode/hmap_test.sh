@@ -70,7 +70,7 @@ for d in "$FX"/*/; do
   pending "$name" && continue
   [ -f "$d/capture.txt" ] || continue
   [ "$(sed -n 's/^kind //p' "$d/capture.txt")" = build ] || continue
-  c=$(sed -n 's/^configurations \([^ ]*\).*/\1/p' "$d/capture.txt")
+  c=$(configs "$name" | sed -n 1p)
   ngold=$((ngold + $(ls "$d" | grep -c '^golden\.hmap\.')))
   while read -r t; do
     n=$((n + 1))

@@ -77,29 +77,6 @@ ESC_AWK='BEGIN { for (c = 1; c <= 31; c++) code[sprintf("%c", c)] = c }
     return "\"" o "\""
   }'
 
-# project_set W LINES: the project-level configurations of W's project set LINES (pbxproj text, \n-separated).
-project_set() {
-  "$X" plist-dump "$1/project.xcodeproj/project.pbxproj" >"$T/dump" || return 1
-  awk -F'\t' '
-    $1 == "rootObject" { root = $3 }
-    { v[$1] = $3 }
-    END {
-      list = v["objects/" root "/buildConfigurationList"]
-      for (i = 0; ("objects/" list "/buildConfigurations/" i) in v; i++) print v["objects/" list "/buildConfigurations/" i]
-    }' "$T/dump" >"$T/pcfg" || return 1
-  [ -s "$T/pcfg" ] || return 1
-  awk -v ids="$(tr '\n' ' ' <"$T/pcfg")" -v lines="$2" '
-    BEGIN { n = split(ids, id, " "); for (i = 1; i <= n; i++) want[id[i]] = 1; nl = split(lines, l, "\n") }
-    ($1 in want) && /= \{$/ { on = 1 }
-    on && /buildSettings = \{/ {
-      print
-      for (i = 1; i <= nl; i++) print "\t\t\t\t" l[i]
-      on = 0; done++; next
-    }
-    { print }
-    END { if (done != n) exit 1 }' "$1/project.xcodeproj/project.pbxproj" >"$T/pbx" || return 1
-  cp "$T/pbx" "$1/project.xcodeproj/project.pbxproj"
-}
 # lay NAME: the fixture copied (or laid out as its skeleton) to $T/w/NAME, W its real path; a copy's project-level
 # configurations are given the capture's ARCHS = x86_64 and C and C++ standards, as flags_test.sh lays them, while
 # the real projects, which set them, are laid out as they are.
@@ -111,7 +88,7 @@ lay_plain() {
 }
 lay() {
   lay_plain "$1" || return 1
-  [ -f "$FX/$1/skeleton.txt" ] ||
+  [ -f "$FX/$1/skeleton.txt" ] || overrides "$1" | grep -q '^ARCHS=' ||
     project_set "$W" 'ARCHS = x86_64;'
 }
 
