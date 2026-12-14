@@ -378,7 +378,10 @@ for g in "$FX"/settings-*/golden.flags.*.txt; do
   tl=${g##*/golden.flags.}; tl=${tl%.txt}; t=${tl%%.*} l=${tl#*.}
   src=$(tail -1 "$g"); src=${src#@PROJECT@/}
   [ "$(sed -n 2p "$g")" = -x ] && [ "$(sed -n 3p "$g")" = "$l" ] || { flunk "$g: not a compile with -x $l"; continue; }
-  [ -f "$T/flat.$f.$t" ] || { flunk "$f $t: not described, so its golden's language is unchecked"; continue; }
+  # A target one of whose compiles PENDING-FLAGS lists is refused whole, its other languages' too.
+  [ -f "$T/flat.$f.$t" ] || grep -q "^$f/golden\.flags\.$t\." "$FX/PENDING-FLAGS" ||
+    { flunk "$f $t: not described, so its golden's language is unchecked"; continue; }
+  [ -f "$T/flat.$f.$t" ] || continue
   awk -F'\t' -v s="\"$src\"" -v l="\"$l\"" '
     $1 ~ /^targets\/0\/sources\/[0-9]+\/path$/ && $2 == s { want = $1; sub(/path$/, "language", want) }
     want != "" && $1 == want { if ($2 == l) found = 1; want = "" }

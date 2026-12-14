@@ -13,7 +13,6 @@ settings-deployment-builds
 settings-deployment-range-more
 settings-framework-defines-module
 settings-framework-modules
-settings-header-app-lib
 settings-objc-weak
 settings-optimization-types
 settings-product-languages
@@ -24,6 +23,5 @@ settings-spaced-refs
 settings-standards-modules
 settings-std-explicit
 settings-unit-test-more
-settings-user-paths-types
 settings-warnings-app
 settings-warnings-beside

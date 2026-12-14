@@ -461,21 +461,21 @@ done
 # describe through flag_keys and flags_disagree, as the controls above do, and drop its line.
 HMAP='flags needs the header maps hmap cannot write'
 MODEL="target iTerm2 compiles data model Model.xcdatamodeld: its current version Model.xcdatamodel is not a directory; no golden pins the headers it may generate in the header maps"
-UPATHS="ALWAYS_SEARCH_USER_PATHS = NO (project:Release) for a com.apple.product-type.framework: no golden pins the header maps or search paths then but for a com.apple.product-type.library.static"
-TPATHS="ALWAYS_SEARCH_USER_PATHS = NO (target:Deployment) for a com.apple.product-type.tool: no golden pins the header maps or search paths then but for a com.apple.product-type.library.static"
-TIP="header iTermTip.h (@PROJECT@/sources/iTermTip.h) is in target iTerm2's Headers phase as a project header and target SSKeychain's as a project one; no golden pins how Xcode maps it then but as a project header of two static libraries"
+WALL="WARNING_CFLAGS = -Wall (project:Deployment): no golden shows where its arguments go beside CLANG_ENABLE_MODULES's -fmodules"
+TLIB="CLANG_CXX_LIBRARY = libc++ (target:Deployment): no golden pins its clang arguments in objective-c for a com.apple.product-type.tool, only for a com.apple.product-type.library.static"
+FLIB="CLANG_CXX_LIBRARY = libc++ (project:Release): no golden pins its clang arguments in objective-c for a com.apple.product-type.framework, only for a com.apple.product-type.library.static"
 WEAK="CLANG_ENABLE_OBJC_WEAK = YES (target:Deployment): no golden pins its clang arguments in objective-c for a com.apple.product-type.application, only for a com.apple.product-type.library.static"
 cat >"$T/refusals" <<EOF
 iterm2-3.0.15${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $MODEL
-iterm2-3.0.15${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $TIP
-iterm2-3.0.15${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $HMAP: $TIP
-iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $TPATHS
+iterm2-3.0.15${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $WALL
+iterm2-3.0.15${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $WALL
+iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $TLIB
 iterm2-3.2.9${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $WEAK
-iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $TIP
-iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c: $HMAP: $TIP
-iterm2-3.2.9${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $HMAP: $TIP
-iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $TPATHS
-colorpicker-3.2.9${TAB}ColorPicker${TAB}drydock-xcode: target ColorPicker, objective-c: $HMAP: $UPATHS
+iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: WARNING_CFLAGS = -Wall -Wpartial-availability (target:Deployment): no golden shows where its arguments go beside CLANG_ENABLE_MODULES's -fmodules
+iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c: $WALL
+iterm2-3.2.9${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $WALL
+iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $TLIB
+colorpicker-3.2.9${TAB}ColorPicker${TAB}drydock-xcode: target ColorPicker, objective-c: $FLIB
 EOF
 nr=0
 for fc in $FIXTURES; do
