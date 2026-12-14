@@ -478,6 +478,136 @@ if [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && [ "$(grep -c '^drydock-xcode: target Li
   pass "flags --all-refusals lists the three, each worded as flags words it"
 else flunk "flags --all-refusals: exit $rc, $(cat "$T/cerr")"; fi
 
+# Past each refusal of the walk, the census goes on: settings-headermap with a refusal at each of its places, the
+# target's generators (two headers copied as resources, two script phases' outputs), a reference to another project, its Headers records, its PRODUCT_NAME, a key not ASCII, the
+# groups' headers (a type, a variant group's header, a file not there), the headers in no group (two) and keys clang
+# reads as one (two), each listed once, in the walk's order.
+walk() {
+  lay settings-headermap
+  _e=$(printf '\303\251')
+  mv "$W/GroupB/b.h" "$W/GroupB/b$_e.h" && : >"$W/GroupA/X.h" && : >"$W/GroupA/x.h" && : >"$W/GroupA/Y.h" &&
+    : >"$W/GroupA/y.h" && : >"$W/GroupA/res.h" && : >"$W/GroupA/res2.h" || return 1
+  awk '
+    /Begin PBXSourcesBuildPhase section/ {
+      print "\t\t5E7783C800000000000000F1 = {isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; files = (); inputPaths = (); outputPaths = (\"$(DERIVED_FILE_DIR)/gen.h\"); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = true;};"
+      print "\t\t5E7783C800000000000000F2 = {isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; files = (); inputPaths = (); outputPaths = (\"$(DERIVED_FILE_DIR)/gen2.h\"); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = true;};"
+      print "\t\t5E7783C800000000000000F5 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (5E7783C800000000000000F6, 5E7783C800000000000000F8); runOnlyForDeploymentPostprocessing = 0;};"
+      print "\t\t5E7783C800000000000000F6 = {isa = PBXBuildFile; fileRef = 5E7783C800000000000000F7;};"
+      print "\t\t5E7783C800000000000000F8 = {isa = PBXBuildFile; fileRef = 5E7783C800000000000000F9;};"
+    }
+    /End PBXFileReference section/ {
+      n = split("X.h x.h Y.h y.h", h, " ")
+      for (i = 1; i <= n; i++) printf "\t\t5E7783C8000000000000F00%d = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = %s; sourceTree = \"<group>\";};\n", i, h[i]
+      print "\t\t5E7783C8000000000000F0F1 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = gone.h; sourceTree = \"<group>\";};"
+      print "\t\t5E7783C800000000000000F7 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = res.h; sourceTree = \"<group>\";};"
+      print "\t\t5E7783C800000000000000F9 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = res2.h; sourceTree = \"<group>\";};"
+      print "\t\t5E7783C8000000000000F0F2 = {isa = PBXVariantGroup; children = (5E7783C8000000000000F0F3); name = v.h; sourceTree = \"<group>\";};"
+      print "\t\t5E7783C8000000000000F0F3 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = v.h; sourceTree = \"<group>\";};"
+    }
+    /mainGroup = / { print "\t\t\tprojectReferences = ({ProductGroup = 5E7783C8000000000000000C; ProjectRef = 5E7783C80000000000000013;});" }
+    { print }
+    /PRODUCT_NAME = "\$\(TARGET_NAME\)";/ { print "\t\t\t\tARCHS = x86_64;\n\t\t\t\tGCC_C_LANGUAGE_STANDARD = gnu11;\n\t\t\t\tWARNING_CFLAGS = -Wall;" }
+    /^\t*5E7783C80000000000000015 \/\* Headers \*\/,$/ { print "\t\t\t\t5E7783C800000000000000F1,\n\t\t\t\t5E7783C800000000000000F2,\n\t\t\t\t5E7783C800000000000000F5," }
+    /^\t*Public,$/ { print "\t\t\t\t\tPrivate," }
+    /^\t*5E7783C80000000000000007 \/\* loose\.h \*\/,$/ {
+      for (i = 1; i <= 4; i++) printf "\t\t\t\t5E7783C8000000000000F00%d,\n", i
+      print "\t\t\t\t5E7783C8000000000000F0F1,\n\t\t\t\t5E7783C8000000000000F0F2,\n\t\t\t\t5E7783C800000000000000F7,\n\t\t\t\t5E7783C800000000000000F9,"
+    }
+  ' "$FX/settings-headermap/project.xcodeproj/project.pbxproj" |
+  awk '!done && /PRODUCT_NAME = "\$\(TARGET_NAME\)";/ { sub(/"\$\(TARGET_NAME\)"/, "Renamed"); done = 1 } { print }' |
+  awk '!/^\t*5E7783C80000000000000004 \/\* c\.h \*\/,$/ && !/^\t*5E7783C80000000000000006 \/\* other\.h \*\/,$/' |
+  sed -e '/5E7783C80000000000000004 \/\* c\.h \*\/ = {/,/};/ s|path = c\.h;|path = GroupB/sub/c.h;|' \
+      -e '/5E7783C80000000000000004 \/\* c\.h \*\/ = {/,/};/ s|sourceTree = "<group>";|sourceTree = SOURCE_ROOT;|' \
+      -e '/5E7783C80000000000000006 \/\* other\.h \*\/ = {/,/};/ s|path = other\.h;|path = GroupB/other.h;|' \
+      -e '/5E7783C80000000000000006 \/\* other\.h \*\/ = {/,/};/ s|sourceTree = "<group>";|sourceTree = SOURCE_ROOT;|' \
+      -e '/5E7783C80000000000000003 \/\* b\.h \*\/ = {/,/};/ s|path = b\.h;|path = "b'"$_e"'.h";|' \
+      -e '/loose\.h \*\/ = {/,/};/ s/sourcecode\.c\.h/sourcecode.cpp.h/' \
+    >"$W/project.xcodeproj/project.pbxproj"
+}
+# lines PREFIX TEXT...: $T/cerr is one line per TEXT, in order, each PREFIX then TEXT.
+lines() {
+  _p=$1; shift
+  _i=0 _bad=
+  for _x in "$@"; do
+    _i=$((_i + 1))
+    case $(sed -n "${_i}p" "$T/cerr") in ("$_p$_x"*) ;; (*) _bad="$_bad line $_i not '$_x';" ;; esac
+  done
+  [ "$(wc -l <"$T/cerr" | tr -d ' ')" = "$#" ] || _bad="$_bad $(wc -l <"$T/cerr" | tr -d ' ') lines, not $#;"
+  [ -z "$_bad" ]
+}
+walk || flunk "could not lay out the walk's project"
+refused "a refusal at each place of the walk" GroupA/res.h 'as a resource' -- --build-dir "$B" --target Lib \
+  "$W/project.xcodeproj"
+set -- "target Lib copies header GroupA/res.h as a resource" "target Lib copies header GroupA/res2.h as a resource" \
+  "target Lib's script phase 5E7783C800000000000000F1 has outputs" \
+  "target Lib's script phase 5E7783C800000000000000F2 has outputs" \
+  "the project refers to other projects" \
+  "build file 5E7783C80000000000000017 of target Lib's Headers phase has ATTRIBUTES (Public, Private)" \
+  "PRODUCT_NAME = Renamed (target:Release) is not the target's name" \
+  "header $W/GroupB/b$_e.h's key b$_e.h is not ASCII" "header $W/GroupB/b$_e.h's key Lib/b$_e.h is not ASCII" \
+  "variant group 5E7783C8000000000000F0F2 holds header 5E7783C8000000000000F0F3" \
+  "header 5E7783C8000000000000F0F1: 5E7783C8000000000000F0F1 resolves to GroupA/gone.h, which does not exist" \
+  "file reference 5E7783C80000000000000007 (loose.h) is a sourcecode.cpp.h" \
+  "header 5E7783C80000000000000006 (GroupB/other.h), which build file 5E7783C80000000000000021 names, is in no group" \
+  "header 5E7783C80000000000000004 (GroupB/sub/c.h), which build file 5E7783C80000000000000019 names, is in no group" \
+  "header map project-headers: keys X.h" "header map project-headers: keys Y.h"
+lines 'drydock-xcode: target Lib: ' "$@" && pass "hmap --all-refusals goes on past each place of the walk: $# lines" ||
+  flunk "hmap --all-refusals, the walk:$_bad $(cat "$T/cerr")"
+rm -rf "$B" && mkdir -p "$B"
+rc=0; limit 20 "$X" flags --all-refusals --build-dir "$B" --sdk-path "$S" --target Lib --language c "$W/project.xcodeproj" \
+  >"$T/raw" 2>"$T/cerr" || rc=$?
+cp "$T/cerr" "$T/walk" || exit 1
+head -n "$#" "$T/walk" >"$T/cerr"
+lines 'drydock-xcode: target Lib, c: flags needs the header maps hmap cannot write: ' "$@" && [ "$rc" = 1 ] &&
+  [ ! -s "$T/raw" ] && [ "$(sed -n "$(($# + 1))p" "$T/walk")" = 'drydock-xcode: target Lib, c: WARNING_CFLAGS = -Wall (target:Release): no golden shows where its arguments go' ] &&
+  [ "$(wc -l <"$T/walk" | tr -d ' ')" = $(($# + 1)) ] &&
+  pass "flags --all-refusals lists them all, worded as flags words them, then the arguments'" ||
+  flunk "flags --all-refusals, the walk: exit $rc,$_bad $(cat "$T/walk")"
+# Past a header whose explicitFileType is no string (in another target's Headers phase and no group), the headers in no
+# group the build files name after it.
+lay settings-headermap
+: >"$W/GroupA/bad.h" || exit 1
+awk '
+    /End PBXFileReference section/ {
+      print "\t\t5E7783C800000000000000F9 = {isa = PBXFileReference; explicitFileType = (a, b); lastKnownFileType = sourcecode.c.h; path = bad.h; sourceTree = \"<group>\";};"
+      print "\t\t5E7783C800000000000000F8 = {isa = PBXBuildFile; fileRef = 5E7783C800000000000000F9;};"
+    }
+    { print }
+    /^\t*5E7783C80000000000000021 \/\* other\.h in Headers \*\/,$/ { print "\t\t\t\t5E7783C800000000000000F8," }' \
+  "$FX/settings-headermap/project.xcodeproj/project.pbxproj" | awk '!/^\t*5E7783C80000000000000004 \/\* c\.h \*\/,$/' |
+  sed -e '/5E7783C80000000000000004 \/\* c\.h \*\/ = {/,/};/ s|path = c\.h;|path = GroupB/sub/c.h;|' \
+      -e '/5E7783C80000000000000004 \/\* c\.h \*\/ = {/,/};/ s|sourceTree = "<group>";|sourceTree = SOURCE_ROOT;|' \
+  >"$W/project.xcodeproj/project.pbxproj"
+refused "a header's explicitFileType no string, and a header in no group" 5E7783C800000000000000F9 explicitFileType -- \
+  --build-dir "$B" --target Lib "$W/project.xcodeproj"
+lines 'drydock-xcode: target Lib: ' 'file reference 5E7783C800000000000000F9 (bad.h) has an explicitFileType that is not a string' \
+  'header 5E7783C80000000000000004 (GroupB/sub/c.h), which build file 5E7783C80000000000000019 names, is in no group' &&
+  pass "hmap --all-refusals goes on past a file type it cannot read" || flunk "hmap --all-refusals, a file type:$_bad $(cat "$T/cerr")"
+# Past a temporary directory leaving --build-dir, the target's first phase (a header copied as a resource) and its
+# headers (the target's name, not its PRODUCT_NAME, one of them).
+lay settings-headermap
+: >"$W/GroupA/res.h" || exit 1
+awk '
+    /Begin PBXSourcesBuildPhase section/ {
+      print "\t\t5E7783C800000000000000F5 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (5E7783C800000000000000F6); runOnlyForDeploymentPostprocessing = 0;};"
+      print "\t\t5E7783C800000000000000F6 = {isa = PBXBuildFile; fileRef = 5E7783C800000000000000F7;};"
+    }
+    /End PBXFileReference section/ {
+      print "\t\t5E7783C800000000000000F7 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = res.h; sourceTree = \"<group>\";};"
+    }
+    /^\t*5E7783C80000000000000015 \/\* Headers \*\/,$/ { print "\t\t\t\t5E7783C800000000000000F5," }
+    { print }
+    /^\t*5E7783C80000000000000007 \/\* loose\.h \*\/,$/ { print "\t\t\t\t5E7783C800000000000000F7," }' \
+  "$FX/settings-headermap/project.xcodeproj/project.pbxproj" |
+  sed -e 's/name = Lib;/name = "..\/..\/..\/x";/' -e 's/PRODUCT_NAME = "$(TARGET_NAME)";/PRODUCT_NAME = Lib;/' \
+    -e '/loose\.h \*\/ = {/,/};/ s/sourcecode\.c\.h/sourcecode.cpp.h/' >"$W/project.xcodeproj/project.pbxproj"
+refused "a temporary directory leaving --build-dir, and a header type" TARGET_TEMP_DIR -- --build-dir "$B" \
+  --target ../../../x "$W/project.xcodeproj"
+lines 'drydock-xcode: target ../../../x: ' 'TARGET_TEMP_DIR = ' 'target ../../../x copies header GroupA/res.h as a resource' \
+  "PRODUCT_NAME = Lib (target:Release) is not the target's name" \
+  'file reference 5E7783C80000000000000007 (loose.h) is a sourcecode.cpp.h' &&
+  pass "hmap --all-refusals goes on past the directory" || flunk "hmap --all-refusals, the directory:$_bad $(cat "$T/cerr")"
+
 # A symbolic link under --build-dir, leading out of it: refused before any directory is made, and nothing made.
 lay settings-headermap
 mkdir -p "$T/outside" && ln -s "$T/outside" "$B/project.build"

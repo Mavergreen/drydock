@@ -321,6 +321,11 @@ static int settings(int argc, char **argv) {
         return 1;
     }
     rc = xs_resolve(p, 0, &o, &s, why, sizeof why);
+    if (rc && census && s && !xr_count(census)) {   /* a refusal the census could not keep */
+        xs_free(s);
+        xp_close(p);
+        return census_refused(census, 1);
+    }
     if (rc && (!census || !s)) {
         xp_close(p);
         if (census && xr_count(census)) return census_refused(census, 0);
@@ -387,7 +392,12 @@ static int settings(int argc, char **argv) {
 static int census_resolve(const XProject *p, const char *target, XSettingsOpts *o, XRefusals *census, XSettings **s) {
     char why[2048];
     o->census = census;
-    if (!xs_resolve(p, 0, o, s, why, sizeof why) || *s) return 0;
+    if (!xs_resolve(p, 0, o, s, why, sizeof why) || (*s && xr_count(census))) return 0;
+    if (*s) {   /* a refusal the census could not keep */
+        xs_free(*s);
+        *s = NULL;
+        return census_refused(census, 1);
+    }
     if (xr_count(census)) return census_refused(census, 0);
     xr_free(census);
     fprintf(stderr, "drydock-xcode: target %s: %s\n", target, why);
@@ -405,7 +415,7 @@ static int flags(int argc, char **argv) {
     XArg *a;
     char why[2048];
     size_t i, n, total = 0;
-    int rc, origins = take_flag(&argc, argv, "--origins"), all = take_flag(&argc, argv, "--all-refusals");
+    int rc, met = 0, origins = take_flag(&argc, argv, "--origins"), all = take_flag(&argc, argv, "--all-refusals");
     if (settings_args(argc, argv, &o, &target, &project, &language, NULL, NULL) || !language ||
         (strcmp(language, "c") && strcmp(language, "objective-c") && strcmp(language, "c++") &&
          strcmp(language, "objective-c++")))
@@ -419,20 +429,21 @@ static int flags(int argc, char **argv) {
     }
     if (census) {
         if (census_resolve(p, target, &o, census, &s)) { xp_close(p); return 1; }
-        /* The header maps' refusals, as the plain run words them, then the arguments' past them. */
+        /* The header maps' refusals, as the plain run words them, then the arguments' past them. A refusal met that
+         * the census could not keep is memory run out: refused all the same. */
         rc = !(maps = xr_new());
         if (!rc) {
-            xh_check_census(p, 0, s, maps);
+            met = xh_check_census(p, 0, s, maps);
             rc = xr_add_all(census, maps, language, "flags needs the header maps hmap cannot write: ");
             xr_free(maps);
         }
         if (!rc) {
-            xf_flags_census(s, language, census, &a, &n);
-            if (xr_count(census)) xf_free(a, n), a = NULL, n = 0;
+            met |= xf_flags_census(s, language, census, &a, &n);
+            if (met || xr_count(census)) xf_free(a, n), a = NULL, n = 0;
         }
         xs_free(s);
         xp_close(p);
-        if (rc || xr_count(census)) return census_refused(census, rc);
+        if (rc || met || xr_count(census)) return census_refused(census, rc || !xr_count(census));
         xr_free(census);
     } else {
         if (xs_resolve(p, 0, &o, &s, why, sizeof why)) {
@@ -519,11 +530,10 @@ static int hmap(int argc, char **argv) {
     }
     if (census) {
         if (census_resolve(p, target, &o, census, &s)) { xp_close(p); return 1; }
-        xh_check_census(p, 0, s, census);
-        if (xr_count(census)) {
+        if (xh_check_census(p, 0, s, census) || xr_count(census)) {
             xs_free(s);
             xp_close(p);
-            return census_refused(census, 0);
+            return census_refused(census, !xr_count(census));
         }
         xr_free(census);
     } else if (xs_resolve(p, 0, &o, &s, why, sizeof why)) {

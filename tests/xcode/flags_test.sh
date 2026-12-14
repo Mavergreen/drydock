@@ -447,6 +447,13 @@ gen 'ALWAYS_SEARCH_USER_PATHS = NO;\nUSE_HEADERMAP = NO;\nGCC_OPTIMIZATION_LEVEL
 census "two header-map settings, and two arguments" 4 objective-c
 cline "each header-map setting" 2 'objective-c: flags needs the header maps hmap cannot write: USE_HEADERMAP = NO'
 cline "each argument, in the compile line's order" 3 'objective-c: GCC_OPTIMIZATION_LEVEL = 7 (target:Release)'
+# Past a name flags does not know, and past a setting no golden shows set: each listed, in order.
+gen 'GCC_ENABLE_OBJC_GC = supported;\nPER_ARCH_CFLAGS_x86_64 = "-DX";\nCLANG_ENABLE_MODULES = YES;\nCLANG_DEBUG_MODULES = YES;'
+census "two names flags does not know, and two settings no golden shows set" 4 c
+cline "the first unknown name" 1 'target Lib, c: GCC_ENABLE_OBJC_GC = supported (target:Release): Xcode 27.2 does not know it'
+cline "the second, past the first" 2 'target Lib, c: PER_ARCH_CFLAGS_x86_64 = -DX (target:Release): Xcode 27.2 does not know it'
+cline "the first setting no golden shows set, past them" 3 'target Lib, c: CLANG_DEBUG_MODULES = YES (target:Release): no golden shows'
+cline "the second, past the first" 4 'target Lib, c: CLANG_ENABLE_MODULES = YES (target:Release): no golden shows'
 gen 'GCC_OPTIMIZATION_LEVEL = "$(TARGET_NAME:frob)";\nWARNING_CFLAGS = "-Wall";'
 census "a setting the settings refuse, which flags translates" 2 c
 cline "it is the settings' line, naming no language" 1 'drydock-xcode: target Lib: GCC_OPTIMIZATION_LEVEL (target:Release)'

@@ -733,7 +733,7 @@ static int needs_check(W *w, size_t i) {
 static int build_maps(W *w) {
     const char *own = xp_target_id(w->p, w->target), *pn = xs_get(w->s, "PRODUCT_NAME");
     size_t i, j;
-    if ((check_generators(w) && !go_on(w)) || (records(w) && !go_on(w))) return -1;
+    if (check_generators(w) || records(w)) return -1;   /* in a census, each goes on past its refusals itself */
     for (i = 0; i < w->nr; i++) {
         const Rec *r = &w->r[i];
         const char *base = base_of(r->abs);
@@ -942,8 +942,9 @@ int xh_check_census(const XProject *p, size_t target, const XSettings *s, XRefus
     if (!build) census_add(w, "(--build-dir)", "the header maps are written under --build-dir, which is not given");
     if (!w->fatal && named) {
         if (dir && check_dir(w, build, xs_get(s, "TARGET_TEMP_DIR"))) go_on(w);
-        if (!w->fatal && build_maps(w)) go_on(w);
-        if (!w->fatal && collisions(w)) go_on(w);
+        /* Each goes on past its refusals itself: a -1 is memory, which ends the census. */
+        if (!w->fatal) (void)build_maps(w);
+        if (!w->fatal) (void)collisions(w);
         for (m = 0; !w->fatal && m < XH_NMAPS; m++) {
             if (serialize(&w->maps[m], &pr.bufs[m], &pr.sizes[m], why, sizeof why)) {
                 census_add(w, why, why);
