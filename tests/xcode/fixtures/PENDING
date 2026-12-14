@@ -1,8 +1,4 @@
-settings-compile-app
-settings-compile-defines
-settings-compile-framework-off
 settings-compile-framework-on
-settings-compile-tool
 settings-config-space
 settings-debug-archs
 settings-debug-old
@@ -11,7 +7,6 @@ settings-defines-module
 settings-deployment-builds
 settings-deployment-range-more
 settings-framework-defines-module
-settings-framework-modules
 settings-objc-weak
 settings-quotes-cflags
 settings-quotes-paths

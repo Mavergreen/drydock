@@ -860,7 +860,7 @@ as_type() {  # LINES TYPE: gen LINES, its Lib a com.apple.product-type.TYPE
 # The evidence. GCC_SYMBOLS_PRIVATE_EXTERN: Xcode's YES in two types, an application and a tool, each
 # -fvisibility=hidden in every language, and no other golden prints it or compiles so. GCC_INLINES_ARE_PRIVATE_EXTERN:
 # Xcode's YES in five types in Objective-C and in Dylib's C, none passing -fvisibility-inlines-hidden, and in an
-# application's and a tool's C++ and Objective-C++, each passing it. CLANG_ENABLE_MODULES = NO in two types,
+# application's, a tool's and a framework's C++ and Objective-C++, each passing it. CLANG_ENABLE_MODULES = NO in two types,
 # settings-compile's Off (a static library, all four languages) and Fw, and no compile of theirs names a module.
 _ev=1
 : >"$T/vis"; : >"$T/inl"
@@ -886,8 +886,8 @@ done
 [ "$_ev" = 1 ] && [ "$(sort -u "$T/vis" | tr '\n' ' ')" = 'com.apple.product-type.application com.apple.product-type.tool ' ] &&
   grep -qx 'com.apple.product-type.library.dynamic c.txt' "$T/inl" &&
   [ "$(grep -c 'objective-c.txt$' "$T/inl")" -ge 5 ] &&
-  [ "$(grep 'c++' "$T/inl" | cut -d' ' -f1 | sort -u | tr '\n' ' ')" = 'com.apple.product-type.application com.apple.product-type.tool ' ] &&
-  pass "-fvisibility=hidden is GCC_SYMBOLS_PRIVATE_EXTERN's YES, in an application and a tool; Xcode's GCC_INLINES_ARE_PRIVATE_EXTERN gives nothing in C and Objective-C, and -fvisibility-inlines-hidden in their C++" ||
+  [ "$(grep 'c++' "$T/inl" | cut -d' ' -f1 | sort -u | tr '\n' ' ')" = 'com.apple.product-type.application com.apple.product-type.framework com.apple.product-type.tool ' ] &&
+  pass "-fvisibility=hidden is GCC_SYMBOLS_PRIVATE_EXTERN's YES, in an application and a tool; Xcode's GCC_INLINES_ARE_PRIVATE_EXTERN gives nothing in C and Objective-C, and -fvisibility-inlines-hidden in theirs and a framework's C++" ||
   flunk "the visibility evidence ($_ev): $(sort -u "$T/vis" | tr '\n' ' '); $(sort -u "$T/inl" | tr '\n' ' ')"
 _ev=1
 grep -qx 'CLANG_ENABLE_MODULES = NO' "$FX/settings-compile/golden.settings.Off.Release.txt" &&
@@ -949,18 +949,18 @@ for l in c objective-c c++ objective-c++; do
     pass "settings-empty with CLANG_ENABLE_MODULES = YES compiles $l as its golden with On's module arguments" ||
     flunk "settings-empty with modules, in $l: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
 done
-for _ty in application tool; do
+for _ty in bundle; do
   as_type 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = YES;' $_ty
   # shellcheck disable=SC2086
   refused "CLANG_ENABLE_MODULES = YES in a $_ty" "$W" 'CLANG_ENABLE_MODULES = YES (target:Release)' \
-    "objective-c for a com.apple.product-type.$_ty, only for a com.apple.product-type.library.static" -- $ALL \
+    "objective-c for a com.apple.product-type.$_ty, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool" -- $ALL \
     --language objective-c "$W/project.xcodeproj"
 done
 # A framework's is refused past its header maps' refusal (HEADERMAP_USES_VFS, modules YES and DEFINES_MODULE NO).
 as_type 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = YES;' framework
 # shellcheck disable=SC2086
 run "$W" --all-refusals $ALL --language objective-c "$W/project.xcodeproj"
-grep -q 'CLANG_ENABLE_MODULES = YES (target:Release): no golden pins its clang arguments in objective-c for a com.apple.product-type.framework, only for a com.apple.product-type.library.static' "$T/err" &&
+grep -q 'CLANG_ENABLE_MODULES = YES (target:Release): no golden pins its clang arguments in objective-c for a com.apple.product-type.framework, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool' "$T/err" &&
   pass "CLANG_ENABLE_MODULES = YES in a framework: refused past its header maps" ||
   flunk "CLANG_ENABLE_MODULES = YES in a framework: exit $rc, $(cut -c1-300 "$T/err")"
 gen 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = YES;\nCLANG_MODULES_BUILD_SESSION_FILE = /tmp/session;'
@@ -1005,17 +1005,24 @@ for nv in GCC_NO_COMMON_BLOCKS=YES GCC_NO_COMMON_BLOCKS=NO ENABLE_NS_ASSERTIONS=
   CLANG_CXX_LIBRARY=libc++ CLANG_ENABLE_OBJC_WEAK=YES CLANG_ENABLE_OBJC_WEAK=NO CLANG_ENABLE_CODE_COVERAGE=YES \
   CLANG_ENABLE_CODE_COVERAGE=NO; do
   _why="${nv%=*} = ${nv#*=} (target:Release): no golden pins its clang arguments in"
-  _ty="for a com.apple.product-type.tool, only for a com.apple.product-type.library.static"
-  as_type "OTHER_CFLAGS = \"\";\\n${nv%=*} = ${nv#*=};" tool
+  # The On values (settings-compile's On, AppOn, ToolOn) and the Off values (Off, AppOff, ToolOff, FwOff).
+  case $nv in
+    (GCC_NO_COMMON_BLOCKS=YES | ENABLE_NS_ASSERTIONS=NO | ENABLE_STRICT_OBJC_MSGSEND=YES | GCC_ENABLE_OBJC_EXCEPTIONS=YES | \
+      CLANG_CXX_LIBRARY=libc++ | CLANG_ENABLE_OBJC_WEAK=YES | CLANG_ENABLE_CODE_COVERAGE=YES)
+      _ty="for a com.apple.product-type.bundle, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool" ;;
+    (*) _ty="for a com.apple.product-type.bundle, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool, a com.apple.product-type.framework" ;;
+  esac
+  as_type "OTHER_CFLAGS = \"\";\\n${nv%=*} = ${nv#*=};" bundle
   # shellcheck disable=SC2086
-  refused "${nv%=*} = ${nv#*=} for a tool, in objective-c" "$W" "$_why objective-c $_ty" -- $ALL \
-    --language objective-c "$W/project.xcodeproj"
-  # A tool's C++ compile is refused first for Xcode's GCC_SYMBOLS_PRIVATE_EXTERN, which no golden shows in C++.
+  run "$W" --all-refusals $ALL --language objective-c "$W/project.xcodeproj"
+  grep -qF "$_why objective-c $_ty" "$T/err" && [ "$rc" = 1 ] && [ ! -s "$T/out" ] &&
+    pass "${nv%=*} = ${nv#*=} for a bundle, in objective-c: refused, naming the types" ||
+    flunk "${nv%=*} = ${nv#*=} for a bundle, in objective-c: exit $rc, $(cut -c1-300 "$T/err")"
   [ "${nv%=*}" = CLANG_ENABLE_OBJC_WEAK ] && continue
   # shellcheck disable=SC2086
   run "$W" --all-refusals $ALL --language c++ "$W/project.xcodeproj"
-  grep -qF "$_why c++ $_ty" "$T/err" && pass "${nv%=*} = ${nv#*=} for a tool, in c++: refused, naming the type" ||
-    flunk "${nv%=*} = ${nv#*=} for a tool, in c++: exit $rc, $(cut -c1-300 "$T/err")"
+  grep -qF "$_why c++ $_ty" "$T/err" && pass "${nv%=*} = ${nv#*=} for a bundle, in c++: refused, naming the types" ||
+    flunk "${nv%=*} = ${nv#*=} for a bundle, in c++: exit $rc, $(cut -c1-300 "$T/err")"
 done
 for nv in GCC_NO_COMMON_BLOCKS=maybe ENABLE_NS_ASSERTIONS=maybe ENABLE_STRICT_OBJC_MSGSEND=maybe \
   GCC_ENABLE_OBJC_EXCEPTIONS=maybe CLANG_CXX_LIBRARY=libstdc++ CLANG_ENABLE_OBJC_WEAK=maybe CLANG_ENABLE_CODE_COVERAGE=maybe; do
@@ -1034,18 +1041,19 @@ run "$W" $ALL --language objective-c "$W/project.xcodeproj"
 [ "$rc" = 0 ] && [ "$(grep -A1 '^-std=' "$T/out" | tr '\n' ' ')" = "-std=gnu11 -fobjc-weak " ] &&
   pass "CLANG_ENABLE_OBJC_WEAK = YES, ARC unset: -fobjc-weak after -std=" ||
   flunk "CLANG_ENABLE_OBJC_WEAK = YES, ARC unset: exit $rc, $(grep -A1 '^-std=' "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
-# GCC_PREPROCESSOR_DEFINITIONS beside -fno-common or -DNS_BLOCK_ASSERTIONS=1, which no golden holds together: refused;
+# GCC_PREPROCESSOR_DEFINITIONS after -fno-common and before -DNS_BLOCK_ASSERTIONS=1 (settings-compile-defines' OnDefs);
 # beside their NO and YES, which give nothing, where the goldens put definitions.
 gen 'GCC_NO_COMMON_BLOCKS = YES;\nGCC_PREPROCESSOR_DEFINITIONS = FOO;'
 # shellcheck disable=SC2086
-refused "definitions beside -fno-common" "$W" \
-  "GCC_PREPROCESSOR_DEFINITIONS = FOO (target:Release): no golden shows where its arguments go beside GCC_NO_COMMON_BLOCKS's -fno-common" \
-  -- $ALL --language c "$W/project.xcodeproj"
+run "$W" $ALL --language c "$W/project.xcodeproj"
+[ "$rc" = 0 ] && [ "$(grep -B1 '^-DFOO$' "$T/out" | tr '\n' ' ')" = "-fno-common -DFOO " ] &&
+  pass "definitions after -fno-common" || flunk "definitions after -fno-common: exit $rc, $(cut -c1-200 "$T/err")"
 gen 'ENABLE_NS_ASSERTIONS = NO;\nGCC_PREPROCESSOR_DEFINITIONS = FOO;'
 # shellcheck disable=SC2086
-refused "definitions beside -DNS_BLOCK_ASSERTIONS=1" "$W" \
-  "GCC_PREPROCESSOR_DEFINITIONS = FOO (target:Release): no golden shows where its arguments go beside ENABLE_NS_ASSERTIONS's -DNS_BLOCK_ASSERTIONS=1" \
-  -- $ALL --language objective-c "$W/project.xcodeproj"
+run "$W" $ALL --language objective-c "$W/project.xcodeproj"
+[ "$rc" = 0 ] && [ "$(grep -A1 '^-DFOO$' "$T/out" | tr '\n' ' ')" = "-DFOO -DNS_BLOCK_ASSERTIONS=1 " ] &&
+  pass "definitions before -DNS_BLOCK_ASSERTIONS=1" ||
+  flunk "definitions before -DNS_BLOCK_ASSERTIONS=1: exit $rc, $(grep -A1 '^-DFOO$' "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
 gen 'GCC_NO_COMMON_BLOCKS = YES;\nGCC_PREPROCESSOR_DEFINITIONS = "$(inherited)";'
 # shellcheck disable=SC2086
 run "$W" $ALL --language c "$W/project.xcodeproj"
@@ -1104,13 +1112,6 @@ for tl in application:c application:c++ tool:objective-c++; do
     pass "a ${tl%:*}'s ${tl#*:} compile: Xcode's defaults give $want" ||
     flunk "a ${tl%:*}'s ${tl#*:} compile: exit $rc, $(grep -e -fvisibility "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
 done
-as_type 'CLANG_ENABLE_MODULES = NO;\nDEFINES_MODULE = YES;' framework
-# shellcheck disable=SC2086
-run "$W" --all-refusals $ALL --language c++ "$W/project.xcodeproj"
-[ "$rc" = 1 ] && [ ! -s "$T/out" ] &&
-  grep -q 'GCC_INLINES_ARE_PRIVATE_EXTERN = YES (default:27): no golden pins its clang arguments in c++' "$T/err" &&
-  pass "a framework's C++ compile, where no compared golden shows GCC_INLINES_ARE_PRIVATE_EXTERN: refused" ||
-  flunk "a framework's C++ compile: exit $rc, $(cut -c1-300 "$T/err")"
 for nv in GCC_SYMBOLS_PRIVATE_EXTERN=YES GCC_INLINES_ARE_PRIVATE_EXTERN=YES GCC_DYNAMIC_NO_PIC=NO GCC_DYNAMIC_NO_PIC=YES; do
   gen "${nv%=*} = ${nv#*=};"
   # shellcheck disable=SC2086

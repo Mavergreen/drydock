@@ -838,8 +838,9 @@ dump "$B/project.build/Deployment/SSKeychain.build/SSKeychain-project-headers.hm
   pass "iTerm2's SSKeychain maps iTermTip.h, in iTerm2's and its Headers phases" ||
   flunk "iTerm2's SSKeychain: exit $rc, $(cut -c1-300 "$T/err")"
 # ColorPicker, a framework with public headers, HEADERMAP_USES_VFS YES and ALWAYS_SEARCH_USER_PATHS = NO, as
-# settings-user-paths-types' Fw: mapped as it is. With CLANG_ENABLE_MODULES = YES, or DEFINES_MODULE = NO, which no
-# golden of a framework shows, refused.
+# settings-user-paths-types' Fw: mapped as it is, and with DEFINES_MODULE = NO, where Xcode's HEADERMAP_USES_VFS is
+# NO (settings-compile-framework-off's FwOff). With CLANG_ENABLE_MODULES = YES, DEFINES_MODULE YES or NO, which no
+# golden of a framework compared shows, refused.
 real colorpicker-3.2.9
 rm -rf "$B" && mkdir -p "$B"
 run --xcode 27 --build-dir "$B" --sdk-path "$S" --target ColorPicker "$W/project.xcodeproj"
@@ -850,12 +851,22 @@ dump "$B/project.build/Release/ColorPicker.build/ColorPicker-own-target-headers.
 dump "$B/project.build/Release/ColorPicker.build/ColorPicker-all-non-framework-target-headers.hmap"
 [ "$rc" = 0 ] && [ ! -s "$T/raw" ] && pass "ColorPicker's all-non-framework-target-headers is empty, as Fw's" ||
   flunk "ColorPicker's all-non-framework-target-headers: exit $rc, $(head -3 "$T/raw" | tr '\n' ' ')"
-for m in 'CLANG_ENABLE_MODULES = NO;:CLANG_ENABLE_MODULES = YES;' 'DEFINES_MODULE = YES;:DEFINES_MODULE = NO;'; do
+real colorpicker-3.2.9
+sed 's/DEFINES_MODULE = YES;/DEFINES_MODULE = NO;/' "$FX/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" \
+  >"$W/project.xcodeproj/project.pbxproj"
+grep -qF 'DEFINES_MODULE = NO;' "$W/project.xcodeproj/project.pbxproj" || flunk "ColorPicker does not set DEFINES_MODULE"
+rm -rf "$B" && mkdir -p "$B"
+run --xcode 27 --build-dir "$B" --sdk-path "$S" --target ColorPicker "$W/project.xcodeproj"
+dump "$B/project.build/Release/ColorPicker.build/ColorPicker-own-target-headers.hmap"
+[ "$rc" = 0 ] && grep -q '	ColorPicker/	' "$T/raw" && pass "ColorPicker with DEFINES_MODULE = NO is mapped as FwOff" ||
+  flunk "ColorPicker with DEFINES_MODULE = NO: exit $rc, $(cat "$T/err")"
+for m in 'CLANG_ENABLE_MODULES = YES;:DEFINES_MODULE = YES;' 'CLANG_ENABLE_MODULES = YES;:DEFINES_MODULE = NO;'; do
   real colorpicker-3.2.9
-  grep -v 'ALWAYS_SEARCH_USER_PATHS = NO;' "$FX/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" |
-    sed "s/${m%%:*}/${m#*:}/" >"$W/project.xcodeproj/project.pbxproj"
-  grep -qF "${m#*:}" "$W/project.xcodeproj/project.pbxproj" || flunk "ColorPicker does not set ${m%%:*}"
-  refused "ColorPicker with ${m#*:}" HEADERMAP_USES_VFS 'CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES' -- \
+  sed -e "s/CLANG_ENABLE_MODULES = NO;/${m%%:*}/" -e "s/DEFINES_MODULE = YES;/${m#*:}/" \
+    "$FX/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
+  grep -qF "${m#*:}" "$W/project.xcodeproj/project.pbxproj" && grep -qF 'CLANG_ENABLE_MODULES = YES;' "$W/project.xcodeproj/project.pbxproj" ||
+    flunk "ColorPicker was not set $m"
+  refused "ColorPicker with $m" HEADERMAP_USES_VFS 'CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES, or NO or unset and NO' -- \
     --xcode 27 --build-dir "$B" --sdk-path "$S" --target ColorPicker "$W/project.xcodeproj"
 done
 

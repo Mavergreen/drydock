@@ -465,19 +465,18 @@ done
 HMAP='flags needs the header maps hmap cannot write'
 MODEL="target iTerm2 compiles data model Model.xcdatamodeld: its current version Model.xcdatamodel is not a directory; no golden pins the headers it may generate in the header maps"
 WALL="WARNING_CFLAGS = -Wall (project:Deployment): no golden shows where its arguments go beside CLANG_CXX_LIBRARY's -stdlib=libc++"
-TLIB="CLANG_CXX_LIBRARY = libc++ (target:Deployment): no golden pins its clang arguments in objective-c for a com.apple.product-type.tool, only for a com.apple.product-type.library.static"
-FLIB="CLANG_CXX_LIBRARY = libc++ (project:Release): no golden pins its clang arguments in objective-c for a com.apple.product-type.framework, only for a com.apple.product-type.library.static"
-WEAK="CLANG_ENABLE_OBJC_WEAK = YES (target:Deployment): no golden pins its clang arguments in objective-c for a com.apple.product-type.application, only for a com.apple.product-type.library.static"
+GMOD="WARNING_CFLAGS = -Wall (project:Deployment): no golden shows where its arguments go beside CLANG_ENABLE_MODULE_DEBUGGING's -gmodules"
+FLIB="CLANG_CXX_LIBRARY = libc++ (project:Release): no golden pins its clang arguments in objective-c for a com.apple.product-type.framework, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool"
 cat >"$T/refusals" <<EOF
 iterm2-3.0.15${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $MODEL
 iterm2-3.0.15${TAB}iTerm2Shared${TAB}(described)
 iterm2-3.0.15${TAB}SSKeychain${TAB}(described)
-iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $TLIB
-iterm2-3.2.9${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $WEAK
+iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $GMOD
+iterm2-3.2.9${TAB}iTerm2${TAB}(described)
 iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, objective-c: CLANG_ENABLE_OBJC_WEAK = YES (target:Deployment): no golden pins its clang arguments in objective-c
 iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c++: $WALL
 iterm2-3.2.9${TAB}SSKeychain${TAB}(described)
-iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $TLIB
+iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $GMOD
 colorpicker-3.2.9${TAB}ColorPicker${TAB}drydock-xcode: target ColorPicker, objective-c: $FLIB
 EOF
 nr=0 nd=0

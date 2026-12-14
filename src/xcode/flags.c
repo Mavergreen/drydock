@@ -43,8 +43,16 @@ typedef struct {
 #define DEFAULT_IS(value, arg) {W_DEFAULT_IS, value, NULL, NULL, {arg, NULL}, NULL}
 /* Xcode's VALUE for a TYPE, whose golden shows its argument. */
 #define TYPED_DEFAULT_IS(value, arg, type) {W_DEFAULT_IS, value, NULL, NULL, {arg, NULL}, type}
-/* VALUE in a static library, settings-compile's On and Off: whose argument no golden of another product type shows. */
-#define STATIC_IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}, STATIC_LIBRARY}
+/* The product types whose goldens compile settings-compile's On values alike: a static library (On), an application
+ * (settings-compile-app's AppOn) and a tool (settings-compile-tool's ToolOn); space-separated, as a cell's type may
+ * be. A framework's On (settings-compile-framework-on's FwOn) stays pending on its VFS overlay. */
+#define ON_TYPES STATIC_LIBRARY " " APPLICATION " " TOOL
+/* Those whose goldens compile the Off values alike: the same (Off, AppOff, ToolOff) and a framework
+ * (settings-compile-framework-off's FwOff). */
+#define OFF_TYPES ON_TYPES " " FRAMEWORK
+/* VALUE, an On or an Off value, in those, whose argument no golden of another product type shows. */
+#define ON_IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}, ON_TYPES}
+#define OFF_IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}, OFF_TYPES}
 /* VALUE with CLANG_ENABLE_MODULES at MODULES (NULL: unset). */
 #define MODULES_IS(value, modules, arg) {W_IS, value, "CLANG_ENABLE_MODULES", modules, {arg, NULL}, NULL}
 /* A warning settings-warnings sets: unset (settings-empty), YES and NO (its Census and Flipped). */
@@ -168,8 +176,8 @@ static const Row kRows[] = {
       {W_IS, "gnu++0x", NULL, NULL, {"-std=gnu++11", NULL}, NULL},
       {W_IS, "gnu++14", NULL, NULL, {"-std=gnu++14", NULL}, NULL}}},
     /* settings-compile's On (libc++): -stdlib=libc++ in C++ and Objective-C++, nothing in C and Objective-C. */
-    {"CLANG_CXX_LIBRARY", K_CELLS, CXXFAM, {UNSET(NULL), STATIC_IS("libc++", "-stdlib=libc++")}},
-    {"CLANG_CXX_LIBRARY", K_CELLS, CFAM, {UNSET(NULL), STATIC_IS("libc++", NULL)}},
+    {"CLANG_CXX_LIBRARY", K_CELLS, CXXFAM, {UNSET(NULL), ON_IS("libc++", "-stdlib=libc++")}},
+    {"CLANG_CXX_LIBRARY", K_CELLS, CFAM, {UNSET(NULL), ON_IS("libc++", NULL)}},
     /* settings-objc's Arc (YES) and NoArc (NO); in C (Arc's C golden) it gives nothing. */
     {"CLANG_ENABLE_OBJC_ARC", K_CELLS, OBJ,
      {UNSET(NULL), {W_IS, "YES", NULL, NULL, {"-fobjc-arc", NULL}, NULL}, {W_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}}},
@@ -178,12 +186,12 @@ static const Row kRows[] = {
     {"CLANG_ENABLE_OBJC_WEAK", K_CELLS, OBJ,
      {UNSET(NULL), {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", "YES", {"-fobjc-weak", NULL}, NULL},
       {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", "NO", {NULL, NULL}, NULL},
-      {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", NULL, {"-fobjc-weak", NULL}, STATIC_LIBRARY},
-      {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", NULL, {NULL, NULL}, STATIC_LIBRARY}}},
+      {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", NULL, {"-fobjc-weak", NULL}, ON_TYPES},
+      {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", NULL, {NULL, NULL}, OFF_TYPES}}},
     /* NO gives nothing: settings-compile's Off, a static library, in all four; settings-product-types' Fw, a
      * framework, in Objective-C. YES gives -fmodules in a static library (settings-compile's On, in all four). */
     {"CLANG_ENABLE_MODULES", K_CELLS, ALL,
-     {UNSET(NULL), IS("NO", NULL), {W_IS, "YES", NULL, NULL, {"-fmodules", NULL}, STATIC_LIBRARY}}},
+     {UNSET(NULL), IS("NO", NULL), {W_IS, "YES", NULL, NULL, {"-fmodules", NULL}, ON_TYPES}}},
     /* -fno-cxx-modules, as the standard and CLANG_ENABLE_MODULES give it together: the standard unset with YES, after
      * -fmodules (settings-warnings-beside's Modules), and nothing with modules unset (settings-empty); gnu++11 with
      * modules unset,
@@ -195,6 +203,16 @@ static const Row kRows[] = {
       {W_UNSET, NULL, "CLANG_ENABLE_MODULES", NULL, {NULL, NULL}, NULL}, MODULES_IS("gnu++11", NULL, "-fno-cxx-modules"), MODULES_IS("gnu++0x", "YES", "-fno-cxx-modules"),
       MODULES_IS("gnu++0x", NULL, NULL), MODULES_IS("gnu++0x", "NO", NULL), MODULES_IS("c++14", NULL, NULL),
       MODULES_IS("c++14", "NO", NULL), MODULES_IS("gnu++14", NULL, NULL), MODULES_IS("compiler-default", NULL, NULL)}},
+    /* -gmodules after -fmodules (and -fno-cxx-modules) for an application and a tool with CLANG_ENABLE_MODULES = YES and
+     * this unset, as Xcode leaves it for them (settings-compile-app's AppOn, settings-compile-tool's ToolOn); a static
+     * library's is Xcode's NO, which gives nothing (settings-compile's On). The resolver refuses it for a static library
+     * (iterm2-3.0.15's SSKeychain prints none where settings-empty prints NO). Before WARNING_CFLAGS' row, which no
+     * golden shows beside it, so that one refuses them together. */
+    {"CLANG_ENABLE_MODULE_DEBUGGING", K_CELLS, ALL,
+     {{W_UNSET, NULL, "CLANG_ENABLE_MODULES", "YES", {"-gmodules", NULL}, APPLICATION " " TOOL},
+      {W_UNSET, NULL, "CLANG_ENABLE_MODULES", "NO", {NULL, NULL}, NULL},
+      {W_UNSET, NULL, "CLANG_ENABLE_MODULES", NULL, {NULL, NULL}, NULL},
+      {W_DEFAULT_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}, {W_STATIC_REFUSED, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     /* settings-warnings' Census, Flipped and Plain: its words, after -Wno-semicolon-before-method-body. */
     {"WARNING_CFLAGS", K_WARNING_CFLAGS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     /* GCC_OPTIMIZATION_LEVEL 0's libc++ hardening, in C++ and Objective-C++ (settings-optimization-types' Lib0 and App0). */
@@ -209,19 +227,19 @@ static const Row kRows[] = {
      {UNSET("-Os"), {W_IS, "s", NULL, NULL, {"-Os", NULL}, NULL}, {W_IS, "3", NULL, NULL, {"-O3", NULL}, NULL},
       {W_IS, "0", NULL, NULL, {"-O0", NULL}, NULL}}},
     /* settings-compile's On (YES) and Off (NO), here and in the next three settings' rows. */
-    {"GCC_NO_COMMON_BLOCKS", K_CELLS, ALL, {UNSET(NULL), STATIC_IS("YES", "-fno-common"), STATIC_IS("NO", NULL)}},
+    {"GCC_NO_COMMON_BLOCKS", K_CELLS, ALL, {UNSET(NULL), ON_IS("YES", "-fno-common"), OFF_IS("NO", NULL)}},
     {"ENABLE_NS_ASSERTIONS", K_CELLS, OBJ,
-     {UNSET(NULL), STATIC_IS("NO", "-DNS_BLOCK_ASSERTIONS=1"), STATIC_IS("YES", NULL)}},
-    {"ENABLE_NS_ASSERTIONS", K_CELLS, LC | LCXX, {UNSET(NULL), STATIC_IS("NO", NULL), STATIC_IS("YES", NULL)}},
+     {UNSET(NULL), ON_IS("NO", "-DNS_BLOCK_ASSERTIONS=1"), OFF_IS("YES", NULL)}},
+    {"ENABLE_NS_ASSERTIONS", K_CELLS, LC | LCXX, {UNSET(NULL), ON_IS("NO", NULL), OFF_IS("YES", NULL)}},
     /* settings-defines', settings-conditions' and settings-inherited-chain's, in C. */
     {"GCC_PREPROCESSOR_DEFINITIONS", K_DEFINES, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     {"ENABLE_STRICT_OBJC_MSGSEND", K_CELLS, OBJ,
-     {UNSET("-DOBJC_OLD_DISPATCH_PROTOTYPES=1"), STATIC_IS("YES", "-DOBJC_OLD_DISPATCH_PROTOTYPES=0"),
-      STATIC_IS("NO", "-DOBJC_OLD_DISPATCH_PROTOTYPES=1")}},
-    {"ENABLE_STRICT_OBJC_MSGSEND", K_CELLS, LC | LCXX, {UNSET(NULL), STATIC_IS("YES", NULL), STATIC_IS("NO", NULL)}},
+     {UNSET("-DOBJC_OLD_DISPATCH_PROTOTYPES=1"), ON_IS("YES", "-DOBJC_OLD_DISPATCH_PROTOTYPES=0"),
+      OFF_IS("NO", "-DOBJC_OLD_DISPATCH_PROTOTYPES=1")}},
+    {"ENABLE_STRICT_OBJC_MSGSEND", K_CELLS, LC | LCXX, {UNSET(NULL), ON_IS("YES", NULL), OFF_IS("NO", NULL)}},
     {"GCC_ENABLE_OBJC_EXCEPTIONS", K_CELLS, OBJ,
-     {UNSET(NULL), STATIC_IS("NO", "-fno-objc-exceptions"), STATIC_IS("YES", NULL)}},
-    {"GCC_ENABLE_OBJC_EXCEPTIONS", K_CELLS, LC | LCXX, {UNSET(NULL), STATIC_IS("NO", NULL), STATIC_IS("YES", NULL)}},
+     {UNSET(NULL), OFF_IS("NO", "-fno-objc-exceptions"), ON_IS("YES", NULL)}},
+    {"GCC_ENABLE_OBJC_EXCEPTIONS", K_CELLS, LC | LCXX, {UNSET(NULL), OFF_IS("NO", NULL), ON_IS("YES", NULL)}},
     ROW1("GCC_CW_ASM_SYNTAX", ALL, "-fasm-blocks"),
     /* With DEBUG_INFORMATION_FORMAT: settings-empty's (unset, dwarf), Census' (YES, dwarf-with-dsym), Flipped's (NO,
      * dwarf). */
@@ -234,12 +252,13 @@ static const Row kRows[] = {
       TYPED_DEFAULT_IS("YES", "-fvisibility=hidden", TOOL)}},
     /* Xcode's YES for every product type but a static library gives nothing in Objective-C (App, Tool, Fw, Bundle,
      * Tests) and in C (Dylib); in C++ and Objective-C++, -fvisibility-inlines-hidden for an application and a tool
-     * (settings-product-languages' and settings-optimization-types' App0 and App3), no compared golden showing
-     * another. */
+     * (settings-product-languages' and settings-optimization-types' App0 and App3) and a framework
+     * (settings-compile-framework-off's FwOff, settings-framework-modules' Fw), no compared golden showing another. */
     {"GCC_INLINES_ARE_PRIVATE_EXTERN", K_CELLS, CFAM, {UNSET(NULL), DEFAULT_IS("YES", NULL)}},
     {"GCC_INLINES_ARE_PRIVATE_EXTERN", K_CELLS, CXXFAM,
      {UNSET(NULL), TYPED_DEFAULT_IS("YES", "-fvisibility-inlines-hidden", APPLICATION),
-      TYPED_DEFAULT_IS("YES", "-fvisibility-inlines-hidden", TOOL)}},
+      TYPED_DEFAULT_IS("YES", "-fvisibility-inlines-hidden", TOOL),
+      TYPED_DEFAULT_IS("YES", "-fvisibility-inlines-hidden", FRAMEWORK)}},
     /* Xcode's NO for an application gives nothing in Objective-C (App), and in the other three
      * (settings-product-languages' App). */
     {"GCC_DYNAMIC_NO_PIC", K_CELLS, LOBJC, {UNSET(NULL), DEFAULT_IS("NO", NULL)}},
@@ -272,7 +291,7 @@ static const Row kRows[] = {
     {"GCC_PRECOMPILE_PREFIX_HEADER", K_CELLS, ALL,
      {UNSET(NULL), {W_IS, "YES", NULL, NULL, {NULL, NULL}, NULL}, {W_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}}},
     /* settings-compile's On (YES) and Off (NO): no argument. */
-    {"CLANG_ENABLE_CODE_COVERAGE", K_CELLS, ALL, {UNSET(NULL), STATIC_IS("YES", NULL), STATIC_IS("NO", NULL)}},
+    {"CLANG_ENABLE_CODE_COVERAGE", K_CELLS, ALL, {UNSET(NULL), ON_IS("YES", NULL), OFF_IS("NO", NULL)}},
     /* Xcode's DEFAULT_COMPILER, the only value settings gives it (an empty one is it, another refused): every golden
      * of every product type is compiled so, and none shows an argument for it. */
     {"GCC_VERSION", K_CELLS, ALL, {IS("com.apple.compilers.llvm.clang.1_0", NULL)}},
@@ -282,10 +301,6 @@ static const Row kRows[] = {
     /* No golden sets it, so none shows where its arguments go: empty, or refused. It is not in CATALOG.txt, which
      * holds only what -showBuildSettings printed and the clang specification's names, but Xcode reads it. */
     {"SYSTEM_HEADER_SEARCH_PATHS", K_EMPTY_ONLY, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
-    /* The resolver refuses it for a static library (iterm2-3.0.15's SSKeychain prints none where settings-empty
-     * prints NO); every golden is a static library's that leaves it to Xcode, and none shows an argument for it. */
-    {"CLANG_ENABLE_MODULE_DEBUGGING", K_CELLS, ALL,
-     {UNSET(NULL), {W_DEFAULT_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}, {W_STATIC_REFUSED, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
 };
 
 /* Settings read through others: what -target is made of, read by the MACOSX_DEPLOYMENT_TARGET row, the module
@@ -850,24 +865,26 @@ static int words_as(F *f, const char *name, const char *prefix, const char *flag
 
 static int words(F *f, const char *name, const char *prefix, int paths) { return words_as(f, name, prefix, NULL, paths); }
 
-/* GCC_PREPROCESSOR_DEFINITIONS: -D and each word; refused straight after GCC_NO_COMMON_BLOCKS' -fno-common or
- * ENABLE_NS_ASSERTIONS' -DNS_BLOCK_ASSERTIONS=1, as no golden holds a definition beside them. */
+/* Move the arguments from WAS to the end so that they start at AT (AT <= WAS). */
+static int move_to(F *f, size_t at, size_t was) {
+    XArg *moved;
+    if (at == was || f->n == was) return 0;
+    if (!(moved = malloc((f->n - was) * sizeof *moved))) return fail(f, "out of memory");
+    memcpy(moved, f->a + was, (f->n - was) * sizeof *moved);
+    memmove(f->a + at + (f->n - was), f->a + at, (was - at) * sizeof *moved);
+    memcpy(f->a + at, moved, (f->n - was) * sizeof *moved);
+    free(moved);
+    return 0;
+}
+
+/* GCC_PREPROCESSOR_DEFINITIONS: -D and each word, after GCC_NO_COMMON_BLOCKS' -fno-common and before
+ * ENABLE_NS_ASSERTIONS' -DNS_BLOCK_ASSERTIONS=1, as settings-compile-defines' OnDefs has them. */
 static int defines(F *f, const Row *r) {
-    const XArg *last = f->n ? &f->a[f->n - 1] : NULL;
-    Val o;
-    char **w;
-    size_t n;
-    if (last &&
-        (strcmp(last->setting, "GCC_NO_COMMON_BLOCKS") == 0 || strcmp(last->setting, "ENABLE_NS_ASSERTIONS") == 0)) {
-        val(f->s, r->name, &o);
-        if (o.refused) return refused(f, r->name, &o);
-        if (split(f, r->name, &o, &w, &n)) return -1;
-        xf_free_words(w, n);
-        if (n)
-            return fail(f, "%s = %s (%s): no golden shows where its arguments go beside %s's %s", r->name, o.v, o.origin,
-                        last->setting, last->arg);
-    }
-    return words(f, r->name, "-D", 0);
+    size_t at = f->n, was;
+    if (at && strcmp(f->a[at - 1].setting, "ENABLE_NS_ASSERTIONS") == 0) at--;
+    was = f->n;
+    if (words(f, r->name, "-D", 0)) return -1;
+    return move_to(f, at, was);
 }
 
 /* USER_HEADER_SEARCH_PATHS, as ALWAYS_SEARCH_USER_PATHS has it searched: by #include <...> too (YES), or by #include
@@ -882,13 +899,15 @@ static int upaths(F *f) {
                    "USER_HEADER_SEARCH_PATHS go then (YES or NO)", a.v ? a.v : "", a.origin);
 }
 
-/* Does C match O, the product type aside when ANY_TYPE? */
+static int has_word(const char *list, const char *w);
+
+/* Does C match O, the product type aside when ANY_TYPE? A cell's type may name several, space-separated. */
 static int cell_matches(F *f, const Cell *c, const Val *o, int any_type) {
     if (c->when == W_UNSET && (o->v || o->refused)) return 0;
     if ((c->when == W_IS || c->when == W_DEFAULT_IS) && (!o->v || strcmp(o->v, c->value) != 0)) return 0;
     if (c->when == W_DEFAULT_IS && strncmp(o->origin, "default:", 8) != 0) return 0;
     if (c->when == W_STATIC_REFUSED && (!o->refused || strcmp(xs_product_type(f->s), STATIC_LIBRARY) != 0)) return 0;
-    if (!any_type && c->type && strcmp(xs_product_type(f->s), c->type) != 0) return 0;
+    if (!any_type && c->type && !has_word(c->type, xs_product_type(f->s))) return 0;
     if (c->cond) {
         Val cv;
         val(f->s, c->cond, &cv);
@@ -899,7 +918,8 @@ static int cell_matches(F *f, const Cell *c, const Val *o, int any_type) {
 
 static int cells(F *f, const Row *r) {
     Val o;
-    size_t i, j;
+    size_t i, j, n;
+    char types[8][48];
     val(f->s, r->name, &o);
     /* A standard left unset, or compiler-default, where Xcode passes no -std=: the one Apple clang 27.2 then takes, as
      * settings-std-default's golden.macros.Default.LANGUAGE.txt give it, and settings-std-explicit's CompilerDefault
@@ -914,11 +934,27 @@ static int cells(F *f, const Row *r) {
                 if (push2(f, "", r->c[i].a[j], r->name)) return -1;
             return 0;
         }
-    /* Each row pins a value for one product type at most. */
-    for (i = 0; o.v && i < COUNT(r->c) && r->c[i].when; i++)
-        if (cell_matches(f, &r->c[i], &o, 1))
-            return fail(f, "%s = %s (%s): no golden pins its clang arguments in %s for a %s, only for a %s", r->name, o.v,
-                        o.origin, f->lang, xs_product_type(f->s), r->c[i].type);
+    /* The product types the cells matching but for their type pin, each named (no two such cells share a type). */
+    for (i = 0, n = 0; o.v && i < COUNT(r->c) && r->c[i].when; i++)
+        if (cell_matches(f, &r->c[i], &o, 1) && r->c[i].type) {
+            const char *t = r->c[i].type;
+            while (*t) {
+                size_t k = strcspn(t, " ");
+                if (n < COUNT(types) && k < sizeof types[0]) {
+                    memcpy(types[n], t, k);
+                    types[n++][k] = 0;
+                }
+                t += k + (t[k] == ' ');
+            }
+        }
+    if (n) {
+        char only[COUNT(types) * (sizeof types[0] + 4)];
+        size_t at = 0;
+        for (j = 0; j < n; j++)
+            at += (size_t)snprintf(only + at, sizeof only - at, "%sa %s", j ? ", " : "", types[j]);
+        return fail(f, "%s = %s (%s): no golden pins its clang arguments in %s for a %s, only for %s", r->name, o.v,
+                    o.origin, f->lang, xs_product_type(f->s), only);
+    }
     return unpinned(f, r->name, &o);
 }
 
@@ -1075,7 +1111,6 @@ static int warning_cflags(F *f, const Row *r) {
     Val o, v;
     char **w;
     size_t n, i, at, k, was;
-    XArg *moved;
     val(f->s, r->name, &o);
     if (o.refused) return refused(f, r->name, &o);
     if (split(f, r->name, &o, &w, &n)) return -1;
@@ -1095,13 +1130,7 @@ static int warning_cflags(F *f, const Row *r) {
                         o.origin, f->a[k].setting, f->a[k].arg);
     was = f->n;
     if (words(f, r->name, "", 0)) return -1;
-    if (at == was || f->n == was) return 0;
-    if (!(moved = malloc((f->n - was) * sizeof *moved))) return fail(f, "out of memory");
-    memcpy(moved, f->a + was, (f->n - was) * sizeof *moved);
-    memmove(f->a + at + (f->n - was), f->a + at, (was - at) * sizeof *moved);
-    memcpy(f->a + at, moved, (f->n - was) * sizeof *moved);
-    free(moved);
-    return 0;
+    return move_to(f, at, was);
 }
 
 /* GCC_OPTIMIZATION_LEVEL = 0 in C++: -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG straight after

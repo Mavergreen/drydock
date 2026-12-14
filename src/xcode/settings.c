@@ -766,7 +766,8 @@ static int has_word(const char *s, size_t n, const char *w, size_t wn) {
  * RULE_DEPLOYMENT: LLVM_TARGET_TRIPLE_OS_VERSION and its _NO are refused for a MACOSX_DEPLOYMENT_TARGET kDeployment
  *   lacks, as no golden prints them for it.
  * RULE_UNOPTIMIZED: IS_UNOPTIMIZED_BUILD is YES for a GCC_OPTIMIZATION_LEVEL of 0 and NO for s, 3 or none, in the
- *   product types kUnoptimized names for each (settings-flipped's, settings-compile's and every golden leaving it
+ *   product types kUnoptimized names for each (settings-flipped's, settings-compile's, settings-compile-app's,
+ *   settings-compile-tool's, settings-compile-framework-off's, settings-optimization-types' and every golden leaving it
  *   unset); for another level or product type, or a GCC_OPTIMIZATION_LEVEL assigned under a condition anywhere in
  *   the configuration, applying or not, it is left out, as a default no golden shows is. */
 static const struct {
@@ -777,7 +778,9 @@ static const struct {
     {"", "com.apple.product-type.bundle", "NO"},          {"", "com.apple.product-type.bundle.unit-test", "NO"},
     {"", "com.apple.product-type.library.dynamic", "NO"},
     {"0", "com.apple.product-type.library.static", "YES"}, {"0", "com.apple.product-type.application", "YES"},
-    {"3", "com.apple.product-type.application", "NO"},
+    {"3", "com.apple.product-type.application", "NO"},    {"s", "com.apple.product-type.application", "NO"},
+    {"3", "com.apple.product-type.tool", "NO"},           {"s", "com.apple.product-type.tool", "NO"},
+    {"s", "com.apple.product-type.framework", "NO"},
     {"3", "com.apple.product-type.library.static", "NO"}, {"s", "com.apple.product-type.library.static", "NO"},
 };
 

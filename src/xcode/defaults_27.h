@@ -449,9 +449,9 @@ static const XdEntry kRefused27_application[] = {
     {"INSTALL_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"JAVA_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"LD_RUNPATH_SEARCH_PATHS_YES", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-data-model App Release */
+    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-compile-app AppOff Release */
     {"LINK_FILE_LIST_normal_x86_64", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-data-model App Release */
+    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-compile-app AppOff Release */
     {"LM_AUX_CONST_METADATA_LIST_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"LOCALIZED_RESOURCES_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"MACH_O_TYPE", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
@@ -493,7 +493,7 @@ static const XdEntry kRefused27_application[] = {
     {"STRIP_STYLE", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"SUPPORTS_MACCATALYST", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"SUPPORTS_ON_DEMAND_RESOURCES", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-data-model App Release */
+    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-compile-app AppOff Release */
     {"SWIFT_RESPONSE_FILE_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"SYSTEM_EXTENSIONS_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"SYSTEM_EXTENSIONS_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
@@ -507,7 +507,7 @@ static const XdEntry kRefused27_application[] = {
     {"USER_LIBRARY_DIR", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"VERSIONPLIST_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"VERSION_INFO_BUILDER", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"WRAPPER_EXTENSION", "set"},  /* settings-data-model App Release */
+    {"WRAPPER_EXTENSION", "set"},  /* settings-compile-app AppOff Release */
     {"WRAPPER_NAME", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"WRAPPER_SUFFIX", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"XPCSERVICES_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
@@ -774,7 +774,6 @@ static const XdEntry kRefused27_framework[] = {
     {"ARCHS_BASE", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"CACHE_ROOT", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"CCHROOT", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"CLANG_ENABLE_MODULES", "unseen"},
     {"CLANG_MODULES_BUILD_SESSION_FILE", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"CODESIGNING_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"CODE_SIGNING_ALLOWED", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
@@ -788,7 +787,7 @@ static const XdEntry kRefused27_framework[] = {
     {"DEVELOPMENT_LANGUAGE", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"DOCUMENTATION_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"DWARF_DSYM_FILE_NAME", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"DYLIB_INSTALL_NAME_BASE", "set"},  /* settings-product-types Fw Release */
+    {"DYLIB_INSTALL_NAME_BASE", "set"},  /* settings-compile-framework-off FwOff Release */
     {"ENTITLEMENTS_REQUIRED", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"EXECUTABLES_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"EXECUTABLE_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
@@ -810,7 +809,7 @@ static const XdEntry kRefused27_framework[] = {
     {"INSTALL_DIR", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"INSTALL_GROUP", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"INSTALL_OWNER", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"INSTALL_PATH", "set"},  /* settings-product-types Fw Release */
+    {"INSTALL_PATH", "set"},  /* settings-compile-framework-off FwOff Release */
     {"JAVA_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"LD_DYLIB_INSTALL_NAME", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"LINK_FILE_LIST_normal_arm64", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
@@ -1066,9 +1065,9 @@ static const XdEntry kRefused27_tool[] = {
     {"INSTALL_GROUP", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"INSTALL_OWNER", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"INSTALL_PATH", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-product-languages Tool Release */
+    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-compile-tool ToolOff Release */
     {"LINK_FILE_LIST_normal_x86_64", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-product-languages Tool Release */
+    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-compile-tool ToolOff Release */
     {"LM_AUX_CONST_METADATA_LIST_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"MACH_O_TYPE", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"MAC_OS_X_PRODUCT_BUILD_VERSION", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
@@ -1089,7 +1088,7 @@ static const XdEntry kRefused27_tool[] = {
     {"SDK_STAT_CACHE_DIR", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"SDK_STAT_CACHE_PATH", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"STRIP_STYLE", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-product-languages Tool Release */
+    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-compile-tool ToolOff Release */
     {"SWIFT_RESPONSE_FILE_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"UID", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"USER", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
