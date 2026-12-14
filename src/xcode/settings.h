@@ -58,6 +58,8 @@ const unsigned char *xs_kept(const XSettings *, const char *name, const char **f
  * not given, and a name the target's own levels set or refer to; not a name only Xcode's defaults or rules give. 1, or
  * 0 past the last. */
 int xs_unresolved(const XSettings *, size_t i, const char **name, const char **reason);
+/* 1 when a golden shows Xcode 27.2's settings for MACOSX_DEPLOYMENT_TARGET = TARGET (see the man page). */
+int xs_deployment_pinned(const char *target);
 const char *xs_target(const XSettings *);                  /* the target's name */
 const char *xs_xcode(const XSettings *);                   /* the defaults table used */
 const char *xs_product_type(const XSettings *);            /* the target's productType */

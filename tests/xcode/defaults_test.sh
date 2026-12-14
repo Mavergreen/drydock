@@ -9,7 +9,8 @@
 #   built-ins that the golden prints with a value is printed. Xcode 27.2's rules, each pinned by name below:
 #   ARCHS_STANDARD by MACOSX_DEPLOYMENT_TARGET, ARCHS filtered by VALID_ARCHS, an empty GCC_VERSION the default
 #   compiler, and the default search paths before the levels' own. What no golden pins is refused, exit 1 and
-#   nothing printed, naming the setting: another deployment target, an architecture a level names that
+#   nothing printed, naming the setting: another deployment target (by ARCHS_STANDARD, or LLVM_TARGET_TRIPLE_OS_VERSION
+#   when a level sets that), an architecture a level names that
 #   VALID_ARCHS lacks, another compiler, default search paths turned off. IS_UNOPTIMIZED_BUILD by GCC_OPTIMIZATION_LEVEL
 #   (YES at 0, NO at s, 3 or none), for the product types a golden shows each in; for another level or product type,
 #   or GCC_OPTIMIZATION_LEVEL assigned under any condition, it is left out, a reference to it refused. An era with no table is refused naming
@@ -215,9 +216,14 @@ arow() {  # FIXTURE TARGET CONFIG XCODE LINE...: settings' lines for it
   has "$_f $_t: $*" "$@"
 }
 
-# ARCHS: Xcode 27.2's ARCHS_STANDARD is arm64 x86_64 for a deployment target of 10.7 to 10.12 and arm64 for 27.2,
-# and ARCHS, $(ARCHS_STANDARD) by default, keeps what VALID_ARCHS names. One row per fixture that pins it.
+# ARCHS: Xcode 27.2's ARCHS_STANDARD is arm64 x86_64 for each deployment target from 10.7 to 26.0 a golden shows and
+# arm64 for 27.2, and ARCHS, $(ARCHS_STANDARD) by default, keeps what VALID_ARCHS names. One row per fixture that pins it.
 arow settings-empty Lib Release '' 'MACOSX_DEPLOYMENT_TARGET = 27.2' 'ARCHS_STANDARD = arm64' 'ARCHS = arm64'
+arow settings-deployment-12 Lib Release '' 'MACOSX_DEPLOYMENT_TARGET = 12.0' 'ARCHS_STANDARD = arm64 x86_64' \
+  'LLVM_TARGET_TRIPLE_OS_VERSION = macos12.0'
+arow settings-deployment-range Mac11_0 Release '' 'MACOSX_DEPLOYMENT_TARGET = 11.0' 'ARCHS_STANDARD = arm64 x86_64' \
+  'LLVM_TARGET_TRIPLE_OS_VERSION_NO = macos11.0'
+arow settings-deployment-range Mac26_0 Release '' 'MACOSX_DEPLOYMENT_TARGET = 26.0' 'ARCHS_STANDARD = arm64 x86_64'
 arow settings-deployment Lib Release '' 'MACOSX_DEPLOYMENT_TARGET = 10.9' 'ARCHS_STANDARD = arm64 x86_64' \
   'VALID_ARCHS = arm64 arm64e arm64e.x1 i386 x86_64' 'ARCHS = arm64 x86_64'
 arow colorpicker-3.2.9 ColorPicker Release '--xcode 27' 'MACOSX_DEPLOYMENT_TARGET = 10.8' \
@@ -355,10 +361,31 @@ gen 'MACOSX_DEPLOYMENT_TARGET = 10.9;'
 # shellcheck disable=SC2086
 run "$W" $DIRS --target Lib "$W/project.xcodeproj"
 has "the generated project takes its lines (10.9: arm64 x86_64)" 'ARCHS = arm64 x86_64'
+for v in 10.13 12.3 27.0 10.07 12.0.1; do
+  gen "MACOSX_DEPLOYMENT_TARGET = $v;"
+  # shellcheck disable=SC2086
+  refused "deployment target $v, which no golden shows" "$W" default:27 "MACOSX_DEPLOYMENT_TARGET is $v (target:Release)" \
+    'only for 10.7 to 10.12, 11.0, 12.0, 13.0, 14.0, 15.0, 26.0 and 27.2' -- $DIRS --target Lib "$W/project.xcodeproj"
+done
+# Each setting that follows the deployment target is refused for one no golden shows, the others set by a level.
+gen 'MACOSX_DEPLOYMENT_TARGET = 10.13;\nLLVM_TARGET_TRIPLE_OS_VERSION = macos10.13;\nLLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.13;'
+# shellcheck disable=SC2086
+refused "deployment target 10.13 with LLVM_TARGET_TRIPLE_OS_VERSION and its _NO a level's" "$W" 'ARCHS_STANDARD (default:27)' \
+  'is 10.13 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
+gen 'MACOSX_DEPLOYMENT_TARGET = 10.13;\nARCHS_STANDARD = x86_64;\nLLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.13;'
+# shellcheck disable=SC2086
+refused "deployment target 10.13 with ARCHS_STANDARD and LLVM_TARGET_TRIPLE_OS_VERSION_NO a level's" "$W" \
+  'LLVM_TARGET_TRIPLE_OS_VERSION (default:27)' \
+  'is 10.13 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
+gen 'MACOSX_DEPLOYMENT_TARGET = 10.13;\nARCHS_STANDARD = x86_64;\nLLVM_TARGET_TRIPLE_OS_VERSION = macos10.13;'
+# shellcheck disable=SC2086
+refused "deployment target 10.13 with ARCHS_STANDARD and LLVM_TARGET_TRIPLE_OS_VERSION a level's" "$W" \
+  'LLVM_TARGET_TRIPLE_OS_VERSION_NO (default:27)' 'is 10.13 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
 gen 'MACOSX_DEPLOYMENT_TARGET = 11.0;'
 # shellcheck disable=SC2086
-refused "a deployment target no golden pins ARCHS_STANDARD for" "$W" ARCHS_STANDARD default:27 11.0 'target:Release' -- \
-  $DIRS --target Lib "$W/project.xcodeproj"
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "deployment target 11.0, settings-deployment-range's: arm64 x86_64" 'ARCHS = arm64 x86_64' \
+  'LLVM_TARGET_TRIPLE_OS_VERSION = macos11.0'
 gen 'ARCHS = "arm64 i386";\nVALID_ARCHS = arm64;'
 # shellcheck disable=SC2086
 refused "a level's ARCHS naming what VALID_ARCHS lacks" "$W" ARCHS target:Release VALID_ARCHS -- $DIRS --target Lib "$W/project.xcodeproj"
@@ -572,7 +599,7 @@ done
 # The man page states the rules.
 sed 's/\\-/-/g; s/\\fB//g; s/\\fR//g' "$ROOT/man/drydock-xcode.1" | tr '\n' ' ' >"$T/man"
 for want in 'scripts/xcode-defaults.sh' 'an empty GCC_VERSION is DEFAULT_COMPILER' 'keeps only the architectures VALID_ARCHS names' \
-  'ARCHS_STANDARD is arm64 x86_64' 'compiler-default' 'kept as written, a rule no golden pins' '10.10 and 10.11 interpolated' \
+  'ARCHS_STANDARD is arm64 x86_64' 'compiler-default' 'kept as written, a rule no golden pins' 'or 10.07 among them, is refused' 'LLVM_TARGET_TRIPLE_OS_VERSION_NO, macosV for those' \
   'directory chain' 'ONLY_ACTIVE_ARCH' 'unit-test' 'does not model' 'EFFECTIVE_PLATFORM_NAME' 'CONTENTS_FOLDER_PATH' \
   'A name Xcode does not know is the project' 'Only a static library' 'no golden of that type shows its default' \
   'composed over an empty default'; do

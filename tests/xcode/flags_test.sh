@@ -17,7 +17,8 @@
 #   the goldens of both show the warnings alike; another value is refused. WARNING_CFLAGS' words follow
 #   -Wno-semicolon-before-method-body and a -std= drydock says, and are refused beside an argument Xcode passes there
 #   (a -std=, -fobjc-arc); -g is pinned for GCC_GENERATE_DEBUGGING_SYMBOLS and DEBUG_INFORMATION_FORMAT unset and dwarf,
-#   YES and dwarf-with-dsym, NO and dwarf, any other pair refused. Every name in CATALOG.txt classifies (classify, for
+#   YES and dwarf-with-dsym, NO and dwarf, any other pair refused. -target is x86_64-apple-macosV for a deployment
+#   target V a settings golden shows, inferred but for 12.0 and 27.2 (below), another refused. Every name in CATALOG.txt classifies (classify, for
 #   testing) as translated or as having no compile effect. Refused, exit 1 and nothing printed, naming the setting,
 #   its value and where it is set: a value no golden pins the arguments of (GCC_OPTIMIZATION_LEVEL = 7), a setting
 #   the resolver refuses for the target's product type, a word split no golden pins. With --all-refusals, a target
@@ -827,6 +828,49 @@ refused "no --build-dir, which the header maps' directory needs" "$W" TARGET_TEM
   "$W/project.xcodeproj"
 refused "no --sdk-path" "$W" SDKROOT --sdk-path -- --build-dir "$B" --target Lib --language c "$W/project.xcodeproj"
 
+# Deployment targets. settings-deployment-12's Lib, built at 12.0, compiles as settings-header-missing's Lib at 27.2
+# but for -target's token. Xcode 27.2 builds no deployment target below 12.0, and the capture built none but these
+# two, so for another whose settings a golden shows (settings-deployment-range's, settings-deployment's 10.9) -target
+# is inferred: the same substitution of LLVM_TARGET_TRIPLE_OS_VERSION, which each of those goldens prints as macosV.
+dep12=$FX/settings-deployment-12/golden.flags.Lib.c.txt
+[ "$(diff "$dep12" "$FX/settings-header-missing/golden.flags.Lib.c.txt" | grep -c '^[<>]')" = 2 ] &&
+  [ "$(sed -n 4,5p "$dep12" | tr '\n' ' ')" = '-target x86_64-apple-macos12.0 ' ] &&
+  [ "$(sed -n 5p "$FX/settings-header-missing/golden.flags.Lib.c.txt")" = x86_64-apple-macos27.2 ] &&
+  pass "settings-deployment-12's compile at 12.0 is settings-header-missing's at 27.2 but for -target's token" ||
+  flunk "settings-deployment-12's compile differs from settings-header-missing's in more than -target's token"
+dep_set() {  # LINES: settings-deployment-12 laid out, its MACOSX_DEPLOYMENT_TARGET = 12.0 replaced by LINES
+  lay settings-deployment-12 &&
+    sed "s/MACOSX_DEPLOYMENT_TARGET = 12\.0;/$1/" "$FX/settings-deployment-12/project.xcodeproj/project.pbxproj" >"$T/pbx" &&
+    ! cmp -s "$T/pbx" "$FX/settings-deployment-12/project.xcodeproj/project.pbxproj" &&
+    cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj" || exit 1
+  project_set "$W" 'ARCHS = x86_64;' || exit 1
+}
+ndep=0
+for g in "$FX"/settings-deployment-range/golden.settings.*.Release.txt "$FX/settings-deployment/golden.settings.Lib.Release.txt"; do
+  v=$(sed -n 's/^MACOSX_DEPLOYMENT_TARGET = //p' "$g")
+  grep -qxF "LLVM_TARGET_TRIPLE_OS_VERSION = macos$v" "$g" ||
+    { flunk "$g: LLVM_TARGET_TRIPLE_OS_VERSION is not macos$v"; continue; }
+  dep_set "MACOSX_DEPLOYMENT_TARGET = $v;"
+  expect "$dep12" settings-deployment-12 Lib c | sed "s/^x86_64-apple-macos12\.0\$/x86_64-apple-macos$v/" |
+    with_std "$(default_std c)" >"$T/want" || exit 1
+  grep -qxF "x86_64-apple-macos$v" "$T/want" || { flunk "$v: no -target token to substitute"; continue; }
+  run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
+  [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" && ndep=$((ndep + 1)) ||
+    flunk "deployment target $v: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-300 "$T/err")"
+done
+[ "$ndep" = 11 ] && pass "$ndep deployment targets a settings golden shows compile as 12.0 does, -target x86_64-apple-macosV" ||
+  flunk "$ndep of 11 deployment targets compile as 12.0 does"
+# Another deployment target no golden shows is refused, between pinned ones, one Xcode 27.2 suggests, another
+# spelling of a pinned one and a pinned one with more after it; so is one whose settings a level sets, which leaves only -target to refuse it.
+for v in 10.13 12.3 27.0 10.07 12.0.1; do
+  dep_set "MACOSX_DEPLOYMENT_TARGET = $v;"
+  refused "deployment target $v" "$W" "MACOSX_DEPLOYMENT_TARGET is $v (target:Release); no golden pins" -- \
+    --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
+done
+dep_set 'MACOSX_DEPLOYMENT_TARGET = 10.13; ARCHS_STANDARD = x86_64; LLVM_TARGET_TRIPLE_OS_VERSION = macos10.13; LLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.13;'
+refused "deployment target 10.13 with its settings a level's" "$W" "MACOSX_DEPLOYMENT_TARGET = 10.13 (target:Release)" -target -- \
+  --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
+
 # The census: past a header map hmap refuses, flags goes on to the arguments; a refusal the settings' list holds is
 # not listed again, at its root or through it.
 census() {  # WHAT LINES LANG: --all-refusals on $W's Lib in LANG gives LINES lines, the first the plain run's; $T/cerr
@@ -1011,7 +1055,8 @@ sed 's/\\-/-/g' "$MAN" | tr '\n' ' ' >"$T/man"
 for want in 'drydock-xcode flags' 'compiler-default' 'refused for the target' 'x86_64' 'header maps' \
   'In flags, a header map hmap refuses does not end the list' \
   'relative to PROJECT_DIR, the directory Xcode compiles in' 'In \fBGCC_PREPROCESSOR_DEFINITIONS\fR alone, a quoted part' \
-  'as Xcode compiled \fBsettings-spaced\fR under a directory with a space' 'a consumer takes each line as one argument'; do
+  'as Xcode compiled \fBsettings-spaced\fR under a directory with a space' 'a consumer takes each line as one argument' \
+  'drydock infers that word likewise for the rest'; do
   case $(cat "$T/man") in
     (*"$want"*) pass "the man page says $want" ;;
     (*) flunk "the man page does not say $want" ;;

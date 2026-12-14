@@ -813,7 +813,9 @@ static int cells(F *f, const Row *r) {
     return unpinned(f, r->name, &o);
 }
 
-/* -target ARCH-apple-macosVERSION, as every golden's x86_64-apple-macos27.2. */
+/* -target ARCH-apple-macosVERSION, as every golden's x86_64-apple-macos27.2 and settings-deployment-12's
+ * x86_64-apple-macos12.0; for another deployment target whose settings a golden shows, inferred alike (see the man
+ * page). */
 static int target(F *f) {
     Val dt, vendor, os;
     char *t;
@@ -828,6 +830,9 @@ static int target(F *f) {
     if (!os.v || strncmp(os.v, "macos", 5) != 0 || strcmp(os.v + 5, dt.v) != 0)
         return fail(f, "LLVM_TARGET_TRIPLE_OS_VERSION = %s (%s) is not macos and MACOSX_DEPLOYMENT_TARGET %s (%s); no "
                     "golden pins -target then", os.v ? os.v : "", os.origin, dt.v, dt.origin);
+    if (!xs_deployment_pinned(dt.v))
+        return fail(f, "MACOSX_DEPLOYMENT_TARGET = %s (%s): no golden pins Xcode 27.2's settings for it, so flags "
+                    "cannot say its -target", dt.v, dt.origin);
     if (push2(f, "", "-target", "MACOSX_DEPLOYMENT_TARGET")) return -1;
     if (!(t = malloc(strlen("x86_64-apple-") + strlen(os.v) + 1))) return fail(f, "out of memory");
     sprintf(t, "x86_64-apple-%s", os.v);

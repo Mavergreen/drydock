@@ -18,7 +18,8 @@
 enum { L_RULE, L_OPT, L_TARGET, L_TARGET_XC, L_PROJECT, L_PROJECT_XC, L_DEFAULT, L_BUILTIN, NLEVELS };
 
 /* A rule applied to an assignment's expanded value (see rules()). */
-enum { RULE_NONE, RULE_SEARCH_PATHS, RULE_COMPILER, RULE_VALID_ARCHS, RULE_ARCHS_STANDARD, RULE_UNOPTIMIZED };
+enum { RULE_NONE, RULE_SEARCH_PATHS, RULE_COMPILER, RULE_VALID_ARCHS, RULE_ARCHS_STANDARD, RULE_UNOPTIMIZED,
+       RULE_DEPLOYMENT };
 
 typedef struct {
     const char *value;   /* NULL: needs the option `need` */
@@ -759,8 +760,9 @@ static int has_word(const char *s, size_t n, const char *w, size_t wn) {
  *   level, and prints com.apple.compilers.llvm.clang.1_0); any other value than DEFAULT_COMPILER is refused.
  * RULE_VALID_ARCHS: ARCHS keeps only the architectures VALID_ARCHS names (iTerm2's VALID_ARCHS = x86_64 makes
  *   ARCHS_STANDARD's arm64 x86_64 into x86_64); a level's ARCHS that would lose one is refused, as no golden sets one.
- * RULE_ARCHS_STANDARD: ARCHS_STANDARD is arm64 x86_64 for a MACOSX_DEPLOYMENT_TARGET of 10.7 to 10.12 (iTerm2's,
- *   ColorPicker's, settings-deployment's) and arm64 for 27.2 (Xcode's default); another is refused.
+ * RULE_ARCHS_STANDARD: ARCHS_STANDARD by MACOSX_DEPLOYMENT_TARGET, as kDeployment has it; another is refused.
+ * RULE_DEPLOYMENT: LLVM_TARGET_TRIPLE_OS_VERSION and its _NO are refused for a MACOSX_DEPLOYMENT_TARGET kDeployment
+ *   lacks, as no golden prints them for it.
  * RULE_UNOPTIMIZED: IS_UNOPTIMIZED_BUILD is YES for a GCC_OPTIMIZATION_LEVEL of 0 and NO for s, 3 or none, in the
  *   product types kUnoptimized names for each (settings-flipped's, settings-compile's and every golden leaving it
  *   unset); for another level or product type, or a GCC_OPTIMIZATION_LEVEL assigned under a condition anywhere in
@@ -773,6 +775,28 @@ static const struct {
     {"0", "com.apple.product-type.library.static", "YES"}, {"3", "com.apple.product-type.application", "NO"},
     {"3", "com.apple.product-type.library.static", "NO"}, {"s", "com.apple.product-type.library.static", "NO"},
 };
+
+/* The deployment targets a golden shows, each with Xcode 27.2's ARCHS_STANDARD for it: settings-deployment-range's,
+ * settings-deployment's 10.9, settings-deployment-12's 12.0 and the default 27.2. */
+static const struct {
+    const char *target, *archs;
+} kDeployment[] = {
+    {"10.7", "arm64 x86_64"}, {"10.8", "arm64 x86_64"}, {"10.9", "arm64 x86_64"},  {"10.10", "arm64 x86_64"},
+    {"10.11", "arm64 x86_64"}, {"10.12", "arm64 x86_64"}, {"11.0", "arm64 x86_64"}, {"12.0", "arm64 x86_64"},
+    {"13.0", "arm64 x86_64"}, {"14.0", "arm64 x86_64"}, {"15.0", "arm64 x86_64"}, {"26.0", "arm64 x86_64"},
+    {"27.2", "arm64"},
+};
+#define DEPLOYMENT_PINNED "10.7 to 10.12, 11.0, 12.0, 13.0, 14.0, 15.0, 26.0 and 27.2"
+
+static const char *deployment_archs(const char *v, size_t vn) {
+    size_t i;
+    for (i = 0; i < sizeof kDeployment / sizeof *kDeployment; i++)
+        if (vn == strlen(kDeployment[i].target) && memcmp(v, kDeployment[i].target, vn) == 0)
+            return kDeployment[i].archs;
+    return NULL;
+}
+
+int xs_deployment_pinned(const char *target) { return target && deployment_archs(target, strlen(target)) != NULL; }
 
 static int rules(R *r, Ent *e, int lv, Buf *b) {
     Asg *a = e->lv[lv];
@@ -849,21 +873,19 @@ static int rules(R *r, Ent *e, int lv, Buf *b) {
                      "(%s) in a %s: no golden shows it", r->s->xcode, (int)vn, v, origin, r->kind);
     }
     if (a->rule == RULE_ARCHS_STANDARD) {
-        const char *archs = NULL;
-        char *end;
-        long major, minor;
+        const char *archs = deployment_archs(s, b->n);
         if (setting(r, "MACOSX_DEPLOYMENT_TARGET", &v, &vn, &origin)) return -1;
-        major = strtol(s, &end, 10);
-        if (end != s && *end == '.' && end[1] >= '0' && end[1] <= '9') {
-            minor = strtol(end + 1, &end, 10);
-            if (end == s + b->n && major == 10 && minor >= 7 && minor <= 12) archs = "arm64 x86_64";
-            else if (end == s + b->n && major == 27 && minor == 2) archs = "arm64";
-        }
         if (!archs)
             return failc(r, "MACOSX_DEPLOYMENT_TARGET is %s (%s); no golden pins Xcode 27.2's ARCHS_STANDARD for it, "
-                         "only for 10.7 to 10.12 and 27.2", s, origin);
+                         "only for " DEPLOYMENT_PINNED, s, origin);
         buf_drop(r, b);
         return buf_add(r, b, archs, strlen(archs));
+    }
+    if (a->rule == RULE_DEPLOYMENT) {
+        if (setting(r, "MACOSX_DEPLOYMENT_TARGET", &v, &vn, &origin)) return -1;
+        if (deployment_archs(v, vn)) return 0;
+        return failc(r, "MACOSX_DEPLOYMENT_TARGET is %.*s (%s); no golden pins Xcode 27.2's %s for it, only for "
+                     DEPLOYMENT_PINNED, (int)vn, v, origin, e->name);
     }
     return 0;
 }
@@ -1113,6 +1135,12 @@ static int defaults(R *r) {
         put(r, L_RULE, "LIBRARY_SEARCH_PATHS", "$(BUILT_PRODUCTS_DIR) $(inherited)", 0, NULL, origin,
             RULE_SEARCH_PATHS))
         return -1;
+    for (i = 0; i < 2; i++) {
+        Ent *e = find(r->s, i ? "LLVM_TARGET_TRIPLE_OS_VERSION_NO" : "LLVM_TARGET_TRIPLE_OS_VERSION");
+        if (!e || !e->lv[L_DEFAULT])
+            return fail(r, "drydock's Xcode %s defaults table has no LLVM_TARGET_TRIPLE_OS_VERSION", r->s->xcode);
+        e->lv[L_DEFAULT]->rule = RULE_DEPLOYMENT;
+    }
     return 0;
 }
 
