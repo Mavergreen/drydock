@@ -243,6 +243,8 @@ for d in "$FX"/*/; do
           flunk "$name $t $l: PENDING-FLAGS lists it, yet flags exits 0: take it off once its golden compares"
         elif grep -q '_LANGUAGE_STANDARD' "$T/err"; then
           flunk "$name $t $l: pending, refused for its standard: $(grep '_LANGUAGE_STANDARD' "$T/err" | cut -c1-300)"
+        elif grep -q 'CLANG_ENABLE_MODULES' "$T/err"; then
+          flunk "$name $t $l: pending, refused for modules: $(grep 'CLANG_ENABLE_MODULES' "$T/err" | cut -c1-300)"
         elif grep -q 'GCC_OPTIMIZATION_LEVEL' "$T/err"; then
           flunk "$name $t $l: pending, refused for its optimization level: $(grep 'GCC_OPTIMIZATION_LEVEL' "$T/err" | cut -c1-300)"
         elif grep -qE '(CLANG|GCC)_WARN|WARNING_CFLAGS|DEBUG_INFORMATION_FORMAT|GCC_GENERATE_DEBUGGING_SYMBOLS' "$T/err"; then
@@ -620,10 +622,6 @@ run "$W" $WA --target Census --language objective-c "$W/project.xcodeproj"
 [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" &&
   pass "Census with ARC and no WARNING_CFLAGS compiles objective-c as its golden, less those, with -fobjc-arc" ||
   flunk "Census with ARC: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
-gen 'CLANG_ENABLE_MODULES = YES;'
-# shellcheck disable=SC2086
-refused "CLANG_ENABLE_MODULES = YES, whose -fmodules no compared golden pins yet" "$W" CLANG_ENABLE_MODULES YES target:Release -- \
-  $ALL --language c "$W/project.xcodeproj"
 gen 'WARNING_CFLAGS = "-Wall";'
 # shellcheck disable=SC2086
 refused "WARNING_CFLAGS beside a -std= Xcode passes, which no golden shows" "$W" \
@@ -921,6 +919,81 @@ done
 grep -qx -e -fmodules "$FX/settings-compile/golden.flags.On.c.txt" || _ev=0
 [ "$_ev" = 1 ] && pass "CLANG_ENABLE_MODULES = NO names no module in settings-compile's Off (four languages) or Fw; On's YES gives -fmodules" ||
   flunk "the modules evidence does not hold"
+# CLANG_ENABLE_MODULES = YES (settings-compile's On, a static library): the five arguments On has straight after
+# -target, the same in all four languages, and -fmodules after the standard's -std= (and -stdlib=, -fobjc-weak), before
+# gnu++11's -fno-cxx-modules. settings-standards' Gnu99 (C, C++) and settings-empty (all four), set so, compile as
+# their goldens with those added. Refused: another product type, as no golden shows modules in one; a level's
+# CLANG_MODULES_BUILD_SESSION_FILE, as only Xcode's own is pinned; WARNING_CFLAGS beside -fmodules; another value.
+sed -n '/^x86_64-apple-macos/,/^-Wno-trigraphs$/p' "$FX/settings-compile/golden.flags.On.c.txt" | sed '1d;$d' >"$T/modargs"
+_ev=1
+[ "$(wc -l <"$T/modargs" | tr -d ' ')" = 5 ] && [ "$(grep -c module "$T/modargs")" = 5 ] || _ev=0
+for l in c objective-c c++ objective-c++; do
+  sed -n '/^x86_64-apple-macos/,/^-Wno-trigraphs$/p' "$FX/settings-compile/golden.flags.On.$l.txt" | sed '1d;$d' |
+    cmp -s - "$T/modargs" || _ev=0
+  case $l in (c|objective-c) _after=-fpascal-strings ;; (*) _after=-fno-cxx-modules ;; esac
+  [ "$(awk '/^-std=/ { s = 1; next } s && ($0 == "-stdlib=libc++" || $0 == "-fobjc-weak") { next }
+      s { print; getline; print; exit }' "$FX/settings-compile/golden.flags.On.$l.txt" | tr '\n' ' ')" = "-fmodules $_after " ] ||
+    _ev=0
+  [ "$(grep -c module "$FX/settings-compile/golden.flags.On.$l.txt")" = "$(case $l in (c|objective-c) echo 6 ;; (*) echo 7 ;; esac)" ] ||
+    _ev=0
+done
+[ "$_ev" = 1 ] &&
+  pass "settings-compile On's module arguments: five after -target in each language, -fmodules after the standard's, before -fno-cxx-modules" ||
+  flunk "settings-compile On's module arguments are not as the modules rule reads them: $(tr '\n' ' ' <"$T/modargs")"
+with_modules() {  # < golden-less-lists: On's module arguments added where On has them
+  awk -v args="$(tr '\n' ' ' <"$T/modargs")" '
+    { print }
+    /^x86_64-apple-macos/ { n = split(args, a, " "); for (i = 1; i <= n; i++) print a[i]; m++ }
+    /^-std=/ { print "-fmodules"; m++ }
+    END { exit m != 2 }'
+}
+lay settings-standards
+project_set "$W" 'CLANG_ENABLE_MODULES = YES;' || exit 1
+for l in c c++; do
+  expect "$FX/settings-standards/golden.flags.Gnu99.$l.txt" settings-standards Gnu99 "$l" | with_modules >"$T/want" ||
+    flunk "settings-standards' Gnu99 $l: no place for the module arguments"
+  run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Gnu99 --language "$l" "$W/project.xcodeproj"
+  [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" &&
+    pass "settings-standards' Gnu99 with CLANG_ENABLE_MODULES = YES compiles $l as its golden with On's module arguments" ||
+    flunk "settings-standards' Gnu99 with modules, in $l: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+done
+lay settings-empty
+project_set "$W" 'CLANG_ENABLE_MODULES = YES;' || exit 1
+for l in c objective-c c++ objective-c++; do
+  expect "$FX/settings-empty/golden.flags.Lib.$l.txt" settings-empty Lib "$l" | with_std "$(default_std "$l")" |
+    with_modules >"$T/want" || flunk "settings-empty's $l: no place for the module arguments"
+  run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language "$l" "$W/project.xcodeproj"
+  [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" &&
+    pass "settings-empty with CLANG_ENABLE_MODULES = YES compiles $l as its golden with On's module arguments" ||
+    flunk "settings-empty with modules, in $l: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+done
+for _ty in application tool; do
+  as_type 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = YES;' $_ty
+  # shellcheck disable=SC2086
+  refused "CLANG_ENABLE_MODULES = YES in a $_ty" "$W" 'CLANG_ENABLE_MODULES = YES (target:Release)' \
+    "objective-c for a com.apple.product-type.$_ty, only for a com.apple.product-type.library.static" -- $ALL \
+    --language objective-c "$W/project.xcodeproj"
+done
+# A framework's is refused past its header maps' refusal (HEADERMAP_USES_VFS, modules YES and DEFINES_MODULE NO).
+as_type 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = YES;' framework
+# shellcheck disable=SC2086
+run "$W" --all-refusals $ALL --language objective-c "$W/project.xcodeproj"
+grep -q 'CLANG_ENABLE_MODULES = YES (target:Release): no golden pins its clang arguments in objective-c for a com.apple.product-type.framework, only for a com.apple.product-type.library.static' "$T/err" &&
+  pass "CLANG_ENABLE_MODULES = YES in a framework: refused past its header maps" ||
+  flunk "CLANG_ENABLE_MODULES = YES in a framework: exit $rc, $(cut -c1-300 "$T/err")"
+gen 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = YES;\nCLANG_MODULES_BUILD_SESSION_FILE = /tmp/session;'
+# shellcheck disable=SC2086
+refused "a level's CLANG_MODULES_BUILD_SESSION_FILE beside CLANG_ENABLE_MODULES = YES" "$W" \
+  'CLANG_MODULES_BUILD_SESSION_FILE = /tmp/session (target:Release) with CLANG_ENABLE_MODULES = YES' -- $ALL \
+  --language c "$W/project.xcodeproj"
+gen 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = YES;\nWARNING_CFLAGS = -Wall;'
+# shellcheck disable=SC2086
+refused "WARNING_CFLAGS beside -fmodules" "$W" "beside CLANG_ENABLE_MODULES's -fmodules" -- $ALL --language c \
+  "$W/project.xcodeproj"
+gen 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = yes;'
+# shellcheck disable=SC2086
+refused "CLANG_ENABLE_MODULES = yes" "$W" 'CLANG_ENABLE_MODULES = yes (target:Release): no golden pins its clang arguments in c' -- \
+  $ALL --language c "$W/project.xcodeproj"
 as_type 'OTHER_CFLAGS = "";' application
 # shellcheck disable=SC2086
 run "$W" $ALL --language objective-c "$W/project.xcodeproj"
@@ -969,7 +1042,8 @@ done
 gen 'CLANG_ENABLE_MODULES = NO;\nDEFINES_MODULE = YES;'
 # shellcheck disable=SC2086
 refused "DEFINES_MODULE = YES for a static library, which no golden shows" "$W" \
-  'DEFINES_MODULE = YES (target:Release): no golden pins its clang arguments in objective-c' -- $ALL \
+  'DEFINES_MODULE = YES (target:Release): no golden pins its clang arguments in objective-c' \
+  'for a com.apple.product-type.library.static, only for a com.apple.product-type.framework' -- $ALL \
   --language objective-c "$W/project.xcodeproj"
 as_type 'CLANG_ENABLE_MODULES = NO;\nDEFINES_MODULE = YES;' framework
 # shellcheck disable=SC2086

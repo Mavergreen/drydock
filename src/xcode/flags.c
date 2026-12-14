@@ -25,7 +25,7 @@ typedef struct {
 
 /* A row's kind: its cells, or the rule named. */
 enum { K_CELLS, K_STD, K_TARGET, K_SYSROOT, K_DEFINES, K_HMAPS, K_UPATHS, K_IPATHS, K_DERIVED, K_FPATHS, K_WORDS,
-       K_CXXWORDS, K_PREFIX, K_EMPTY_ONLY, K_WARNING_CFLAGS, K_DEBUG, K_SYSFPATHS };
+       K_CXXWORDS, K_PREFIX, K_EMPTY_ONLY, K_WARNING_CFLAGS, K_DEBUG, K_SYSFPATHS, K_MODULES };
 typedef struct {
     const char *name;
     int kind, langs;
@@ -52,6 +52,8 @@ typedef struct {
  * as named. Where no golden holds two arguments together, their order is drydock's, Xcode's specification order. */
 static const Row kRows[] = {
     {"MACOSX_DEPLOYMENT_TARGET", K_TARGET, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
+    /* YES: Xcode's module arguments, straight after -target, in all four (settings-compile's On, a static library). */
+    {"CLANG_ENABLE_MODULES", K_MODULES, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     ROW1("GCC_ENABLE_TRIGRAPHS", ALL, "-Wno-trigraphs"),
     ROW1("GCC_WARN_ABOUT_MISSING_FIELD_INITIALIZERS", ALL, "-Wno-missing-field-initializers"),
     WARN("GCC_WARN_ABOUT_MISSING_PROTOTYPES", ALL, "-Wno-missing-prototypes", "-Wmissing-prototypes",
@@ -151,8 +153,8 @@ static const Row kRows[] = {
       {W_IS, "gnu11", NULL, NULL, {"-std=gnu11", NULL}, NULL}, {W_IS, "c99", NULL, NULL, {"-std=c99", NULL}, NULL}}},
     /* settings-standards' Gnu99 and C11, in C++; settings-compile's On (gnu++0x). */
     {"CLANG_CXX_LANGUAGE_STANDARD", K_STD, CXXFAM,
-     {{W_IS, "gnu++11", NULL, NULL, {"-std=gnu++11", "-fno-cxx-modules"}, NULL}, {W_IS, "c++14", NULL, NULL, {"-std=c++14", NULL}, NULL},
-      {W_IS, "gnu++0x", NULL, NULL, {"-std=gnu++11", "-fno-cxx-modules"}, NULL}}},
+     {{W_IS, "gnu++11", NULL, NULL, {"-std=gnu++11", NULL}, NULL}, {W_IS, "c++14", NULL, NULL, {"-std=c++14", NULL}, NULL},
+      {W_IS, "gnu++0x", NULL, NULL, {"-std=gnu++11", NULL}, NULL}}},
     /* settings-objc's Arc (YES) and NoArc (NO); in C (Arc's C golden) it gives nothing. */
     {"CLANG_ENABLE_OBJC_ARC", K_CELLS, OBJ,
      {UNSET(NULL), {W_IS, "YES", NULL, NULL, {"-fobjc-arc", NULL}, NULL}, {W_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}}},
@@ -160,6 +162,14 @@ static const Row kRows[] = {
     {"CLANG_ENABLE_OBJC_WEAK", K_CELLS, OBJ,
      {UNSET(NULL), {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", "YES", {"-fobjc-weak", NULL}, NULL},
       {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", "NO", {NULL, NULL}, NULL}}},
+    /* NO gives nothing: settings-compile's Off, a static library, in all four; settings-product-types' Fw, a
+     * framework, in Objective-C. YES gives -fmodules in a static library (settings-compile's On, in all four). */
+    {"CLANG_ENABLE_MODULES", K_CELLS, ALL,
+     {UNSET(NULL), IS("NO", NULL), {W_IS, "YES", NULL, NULL, {"-fmodules", NULL}, STATIC_LIBRARY}}},
+    /* -fno-cxx-modules for gnu++11 and gnu++0x: straight after -std= in settings-standards' Gnu99, after -fmodules in
+     * settings-compile's On. */
+    {"CLANG_CXX_LANGUAGE_STANDARD", K_CELLS, CXXFAM,
+     {UNSET(NULL), IS("gnu++11", "-fno-cxx-modules"), IS("gnu++0x", "-fno-cxx-modules"), IS("c++14", NULL)}},
     /* settings-warnings' Census, Flipped and Plain: its words, after -Wno-semicolon-before-method-body. */
     {"WARNING_CFLAGS", K_WARNING_CFLAGS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     ROW1("GCC_ENABLE_PASCAL_STRINGS", ALL, "-fpascal-strings"),
@@ -187,9 +197,6 @@ static const Row kRows[] = {
     /* Xcode's NO for an application gives nothing in Objective-C (App). */
     {"GCC_DYNAMIC_NO_PIC", K_CELLS, LOBJC, {UNSET(NULL), DEFAULT_IS("NO", NULL)}},
     ROW1("GCC_DYNAMIC_NO_PIC", LC | CXXFAM, NULL),
-    /* NO gives nothing: settings-compile's Off, a static library, in all four; settings-product-types' Fw, a
-     * framework, in Objective-C. YES (settings-compile's On, -fmodules) waits on its own lift. */
-    {"CLANG_ENABLE_MODULES", K_CELLS, ALL, {UNSET(NULL), IS("NO", NULL)}},
     /* Xcode's NO, and a level's, gives nothing (settings-empty); YES gives nothing for a framework with
      * CLANG_ENABLE_MODULES = NO, in Objective-C (Fw, as ColorPicker). */
     {"DEFINES_MODULE", K_CELLS, LOBJC,
@@ -229,12 +236,13 @@ static const Row kRows[] = {
      {UNSET(NULL), {W_DEFAULT_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}, {W_STATIC_REFUSED, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
 };
 
-/* Settings read through others: what -target is made of, read by the MACOSX_DEPLOYMENT_TARGET row, and the testing
- * search paths, which reach a compile only through SYSTEM_FRAMEWORK_SEARCH_PATHS, a unit test's typed default (they
- * refer to DEVELOPER_DIR, so checking them would need --developer-dir for every compile). */
-static const char *const kReadElsewhere[] = {"CURRENT_ARCH", "DEBUG_INFORMATION_FORMAT",
-                                             "LLVM_TARGET_TRIPLE_OS_VERSION", "LLVM_TARGET_TRIPLE_VENDOR",
-                                             "TEST_FRAMEWORK_SEARCH_PATHS"};
+/* Settings read through others: what -target is made of, read by the MACOSX_DEPLOYMENT_TARGET row, the module
+ * session file, read by the CLANG_ENABLE_MODULES row, and the testing search paths, which reach a compile only
+ * through SYSTEM_FRAMEWORK_SEARCH_PATHS, a unit test's typed default (they refer to DEVELOPER_DIR, so checking them
+ * would need --developer-dir for every compile). */
+static const char *const kReadElsewhere[] = {"CLANG_MODULES_BUILD_SESSION_FILE", "CURRENT_ARCH",
+                                             "DEBUG_INFORMATION_FORMAT", "LLVM_TARGET_TRIPLE_OS_VERSION",
+                                             "LLVM_TARGET_TRIPLE_VENDOR", "TEST_FRAMEWORK_SEARCH_PATHS"};
 
 /* Settings that bear on a compile and that no golden shows an argument for: each must be unset, Xcode's own value
  * (its table's, or a built-in), or a level's value equal to the table's; anything else is refused. Sorted bytewise. */
@@ -351,8 +359,8 @@ static const char *const kNoEffect[] = {
     "CLANG_ANALYZER_USE_AFTER_MOVE", "CLANG_CLANG_COVERAGE_MAPPING_LINKER_ARGS", "CLANG_COLOR_DIAGNOSTICS",
     "CLANG_COVERAGE_MAPPING_LINKER_ARGS", "CLANG_INDEX_STORE_COMPRESS", "CLANG_INDEX_STORE_ENABLE",
     "CLANG_INDEX_STORE_IGNORE_MACROS", "CLANG_INDEX_STORE_ONLY_PROJECT_FILES", "CLANG_INDEX_STORE_PATH",
-    "CLANG_LINK_OBJC_RUNTIME", "CLANG_MACRO_BACKTRACE_LIMIT", "CLANG_MODULES_BUILD_SESSION_FILE",
-    "CLANG_MODULE_CACHE_PATH", "CLANG_STATIC_ANALYZER_MODE", "CLANG_STATIC_ANALYZER_MODE_ACTION_deep",
+    "CLANG_LINK_OBJC_RUNTIME", "CLANG_MACRO_BACKTRACE_LIMIT", "CLANG_MODULE_CACHE_PATH",
+    "CLANG_STATIC_ANALYZER_MODE", "CLANG_STATIC_ANALYZER_MODE_ACTION_deep",
     "CLANG_STATIC_ANALYZER_MODE_ACTION_shallow", "CLANG_STATIC_ANALYZER_MODE_ON_ANALYZE_ACTION",
     "CLANG_TIDY_BUGPRONE_ASSERT_SIDE_EFFECT", "CLANG_TIDY_BUGPRONE_INFINITE_LOOP",
     "CLANG_TIDY_BUGPRONE_MOVE_FORWARDING_REFERENCE", "CLANG_TIDY_BUGPRONE_REDUNDANT_BRANCH_CONDITION",
@@ -802,12 +810,13 @@ static int upaths(F *f) {
                    "USER_HEADER_SEARCH_PATHS go then (YES or NO)", a.v ? a.v : "", a.origin);
 }
 
-static int cell_matches(F *f, const Cell *c, const Val *o) {
+/* Does C match O, the product type aside when ANY_TYPE? */
+static int cell_matches(F *f, const Cell *c, const Val *o, int any_type) {
     if (c->when == W_UNSET && (o->v || o->refused)) return 0;
     if ((c->when == W_IS || c->when == W_DEFAULT_IS) && (!o->v || strcmp(o->v, c->value) != 0)) return 0;
     if (c->when == W_DEFAULT_IS && strncmp(o->origin, "default:", 8) != 0) return 0;
     if (c->when == W_STATIC_REFUSED && (!o->refused || strcmp(xs_product_type(f->s), STATIC_LIBRARY) != 0)) return 0;
-    if (c->type && strcmp(xs_product_type(f->s), c->type) != 0) return 0;
+    if (!any_type && c->type && strcmp(xs_product_type(f->s), c->type) != 0) return 0;
     if (c->cond) {
         Val cv;
         val(f->s, c->cond, &cv);
@@ -830,11 +839,16 @@ static int cells(F *f, const Row *r) {
         return fail(f, "%s = compiler-default (%s): no golden shows a compile with it so; leave it unset for Apple "
                     "clang 27.2's default", r->name, o.origin);
     for (i = 0; i < COUNT(r->c) && r->c[i].when; i++)
-        if (cell_matches(f, &r->c[i], &o)) {
+        if (cell_matches(f, &r->c[i], &o, 0)) {
             for (j = 0; j < COUNT(r->c[i].a) && r->c[i].a[j]; j++)
                 if (push2(f, "", r->c[i].a[j], r->name)) return -1;
             return 0;
         }
+    /* Each row pins a value for one product type at most. */
+    for (i = 0; o.v && i < COUNT(r->c) && r->c[i].when; i++)
+        if (cell_matches(f, &r->c[i], &o, 1))
+            return fail(f, "%s = %s (%s): no golden pins its clang arguments in %s for a %s, only for a %s", r->name, o.v,
+                        o.origin, f->lang, xs_product_type(f->s), r->c[i].type);
     return unpinned(f, r->name, &o);
 }
 
@@ -1040,6 +1054,34 @@ static int sysfpaths(F *f, const Row *r) {
     return words_as(f, r->name, "", "-iframework", 1);
 }
 
+/* CLANG_ENABLE_MODULES = YES: Xcode's module arguments after -target, as settings-compile's On, a static library,
+ * shows them in all four languages, with Xcode's own CLANG_MODULES_BUILD_SESSION_FILE (a path in the host's module
+ * cache, refused) and the prune intervals left to Xcode (checked); the module cache's and session file's arguments
+ * the capture drops, and flags gives none. NO and unset give none. */
+static int modules(F *f, const Row *r) {
+    static const char *const kArgs[] = {"-fmodules-prune-interval=86400", "-fmodules-prune-after=345600",
+                                        "-fmodules-validate-once-per-build-session",
+                                        "-Wnon-modular-include-in-framework-module",
+                                        "-Werror=non-modular-include-in-framework-module"};
+    Val o, sess;
+    size_t i;
+    val(f->s, r->name, &o);
+    if (o.refused) return refused(f, r->name, &o);
+    if (!o.v || strcmp(o.v, "NO") == 0) return 0;
+    if (strcmp(o.v, "YES") != 0) return unpinned(f, r->name, &o);
+    if (strcmp(xs_product_type(f->s), STATIC_LIBRARY) != 0)
+        return fail(f, "%s = YES (%s): no golden pins its clang arguments in %s for a %s, only for a " STATIC_LIBRARY,
+                    r->name, o.origin, f->lang, xs_product_type(f->s));
+    val(f->s, "CLANG_MODULES_BUILD_SESSION_FILE", &sess);
+    if (!sess.refused)
+        return fail_at(f, "CLANG_MODULES_BUILD_SESSION_FILE", "CLANG_MODULES_BUILD_SESSION_FILE = %s (%s) with %s = YES: "
+                       "no golden pins the module arguments but with Xcode's own", sess.v ? sess.v : "", sess.origin,
+                       r->name);
+    for (i = 0; i < COUNT(kArgs); i++)
+        if (push2(f, "", kArgs[i], r->name)) return -1;
+    return 0;
+}
+
 static int checked(F *f, const char *name) {
     Val o;
     const char *d;
@@ -1146,6 +1188,7 @@ static int translate(F *f, XArg **out, size_t *n) {
         case K_WARNING_CFLAGS: warning_cflags(f, r); break;
         case K_DEBUG: debug(f, r); break;
         case K_SYSFPATHS: sysfpaths(f, r); break;
+        case K_MODULES: modules(f, r); break;
         }
         if (f->failed) go_on(f);
     }
