@@ -10,7 +10,7 @@
 #   @DEVELOPER@. --arch is x86_64 by default, as the goldens' compiles; another is refused. A target that leaves its
 #   C or C++ standard unset, where Xcode passes no -std=, gets the -std= of the standard Apple clang 27.2 then uses,
 #   as settings-std-default's macros goldens show it in each language, where settings-standards' goldens put a
-#   -std=; set to compiler-default it is refused, as no golden shows it so. GCC_OPTIMIZATION_LEVEL 3 and s give
+#   -std=, as for compiler-default, as settings-std-explicit's CompilerDefault shows it. GCC_OPTIMIZATION_LEVEL 3 and s give
 #   settings-compile's -O3 and -Os in every language; 0 gives settings-flipped's -O0 in C and Objective-C and is
 #   refused in C++ and Objective-C++. Warnings give settings-warnings' arguments for its values (YES, NO, YES_ERROR,
 #   YES_AGGRESSIVE as it sets them), in each language as its goldens show, for every product type and with ARC, as
@@ -453,43 +453,24 @@ for l in c objective-c c++ objective-c++; do
     pass "a standard left unset gives $(default_std "$l") in $l" ||
     flunk "a standard left unset, in $l: exit $rc, $(grep '^-std=' "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
 done
-awk '/OTHER_CFLAGS = / { print "\t\t\t\tGCC_C_LANGUAGE_STANDARD = \"compiler-default\";\n\t\t\t\tCLANG_CXX_LANGUAGE_STANDARD = \"compiler-default\";" } { print }' \
-  "$FX/settings-inherited-bottom/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
-project_set "$W" 'ARCHS = x86_64;'
+# The standard with CLANG_ENABLE_MODULES: -fno-cxx-modules is pinned for the pairs the goldens compared above show
+# (gnu++0x with modules unset and NO, settings-standards-modules'; with YES, settings-compile's On); another, gnu++11 or
+# c++14 with YES, is refused.
+gen 'CLANG_ENABLE_MODULES = YES;'
 # shellcheck disable=SC2086
-refused "a C standard set to compiler-default" "$W" 'GCC_C_LANGUAGE_STANDARD = compiler-default (target:Release)' \
-  'no golden shows a compile with it so' -- $ALL --language c "$W/project.xcodeproj"
-# shellcheck disable=SC2086
-refused "a C++ standard set to compiler-default" "$W" 'CLANG_CXX_LANGUAGE_STANDARD = compiler-default (target:Release)' \
-  'no golden shows a compile with it so' -- $ALL --language objective-c++ "$W/project.xcodeproj"
-# c99 and gnu++0x: settings-standards' Gnu99 set to them compiles as its golden but for the -std= line, which is
-# settings-compile On's in each language, gnu++0x's -std=gnu++11 with gnu++11's -fno-cxx-modules.
+refused "CLANG_CXX_LANGUAGE_STANDARD = c++14 with CLANG_ENABLE_MODULES = YES" "$W" \
+  'CLANG_CXX_LANGUAGE_STANDARD = c++14 (target:Release): no golden pins its clang arguments in c++' -- $ALL \
+  --language c++ "$W/project.xcodeproj"
 lay settings-standards
-sed -e 's/GCC_C_LANGUAGE_STANDARD = gnu99;/GCC_C_LANGUAGE_STANDARD = c99;/' \
-  -e 's/CLANG_CXX_LANGUAGE_STANDARD = "gnu++11";/CLANG_CXX_LANGUAGE_STANDARD = "gnu++0x";/' \
-  "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" && cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj" || exit 1
-[ "$(grep -c -e '= c99;' -e '"gnu++0x";' "$W/project.xcodeproj/project.pbxproj")" = 2 ] ||
-  flunk "settings-standards' Gnu99 was not set to c99 and gnu++0x"
-grep -qxF -- -fno-cxx-modules "$FX/settings-compile/golden.flags.On.c++.txt" &&
-  grep -qxF -- -fno-cxx-modules "$FX/settings-compile/golden.flags.On.objective-c++.txt" ||
-  flunk "settings-compile On's C++ compiles hold no -fno-cxx-modules"
-for l in c c++; do
-  on=$(grep '^-std=' "$FX/settings-compile/golden.flags.On.$l.txt")
-  expect "$FX/settings-standards/golden.flags.Gnu99.$l.txt" settings-standards Gnu99 "$l" |
-    awk -v on="$on" '/^-std=/ { print on; next } { print }' >"$T/want"
-  run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Gnu99 --language "$l" "$W/project.xcodeproj"
-  [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" &&
-    pass "settings-standards' Gnu99 at c99 and gnu++0x compiles $l as its golden, with settings-compile On's $on" ||
-    flunk "settings-standards' Gnu99 at c99 and gnu++0x, in $l: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
-done
-for l in objective-c objective-c++; do
-  on=$(grep '^-std=' "$FX/settings-compile/golden.flags.On.$l.txt")
-  run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Gnu99 --language "$l" "$W/project.xcodeproj"
-  [ "$rc" = 0 ] && [ "$(grep -c '^-std=' "$T/out")" = 1 ] && grep -qxF -e "$on" "$T/out" &&
-    { [ "$l" = objective-c ] || grep -qxF -- -fno-cxx-modules "$T/out"; } &&
-    pass "c99 and gnu++0x give settings-compile On's $on in $l" ||
-    flunk "c99 and gnu++0x, in $l: exit $rc, $(grep '^-std=' "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
-done
+project_set "$W" 'CLANG_ENABLE_MODULES = YES;' || exit 1
+refused "CLANG_CXX_LANGUAGE_STANDARD = gnu++11 with CLANG_ENABLE_MODULES = YES" "$W" \
+  'CLANG_CXX_LANGUAGE_STANDARD = gnu++11 (target:Release): no golden pins its clang arguments in objective-c++' -- \
+  --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Gnu99 --language objective-c++ "$W/project.xcodeproj"
+lay settings-empty
+project_set "$W" 'CLANG_ENABLE_MODULES = NO;' || exit 1
+refused "the C++ standard unset with CLANG_ENABLE_MODULES = NO, in C++" "$W" \
+  'CLANG_CXX_LANGUAGE_STANDARD is unset, and no golden pins its clang arguments in c++' -- --build-dir "$B" \
+  --sdk-path "$S" --developer-dir "$D" --target Lib --language c++ "$W/project.xcodeproj"
 # GCC_OPTIMIZATION_LEVEL 3 and s: settings-empty set to each compiles as its golden but for the -O line, which is
 # settings-compile On's (3) or Off's (s) in each language. 0, which settings-flipped's goldens pin in C and
 # Objective-C, is refused in C++ and Objective-C++.
@@ -928,16 +909,17 @@ done
 [ "$_ev" = 1 ] &&
   pass "settings-compile On's module arguments: five after -target in each language, -fmodules after the standard's, before -fno-cxx-modules" ||
   flunk "settings-compile On's module arguments are not as the modules rule reads them: $(tr '\n' ' ' <"$T/modargs")"
-with_modules() {  # < golden-less-lists: On's module arguments added where On has them
-  awk -v args="$(tr '\n' ' ' <"$T/modargs")" '
+with_modules() {  # [CXX] < golden-less-lists: On's module arguments added where On has them; with CXX, the standard left
+  # unset, -fno-cxx-modules after -fmodules, as settings-warnings-beside's Modules shows it
+  awk -v args="$(tr '\n' ' ' <"$T/modargs")" -v cxx="${1:-}" '
     { print }
     /^x86_64-apple-macos/ { n = split(args, a, " "); for (i = 1; i <= n; i++) print a[i]; m++ }
-    /^-std=/ { print "-fmodules"; m++ }
+    /^-std=/ { print "-fmodules"; if (cxx) print "-fno-cxx-modules"; m++ }
     END { exit m != 2 }'
 }
 lay settings-standards
 project_set "$W" 'CLANG_ENABLE_MODULES = YES;' || exit 1
-for l in c c++; do
+for l in c; do
   expect "$FX/settings-standards/golden.flags.Gnu99.$l.txt" settings-standards Gnu99 "$l" | with_modules >"$T/want" ||
     flunk "settings-standards' Gnu99 $l: no place for the module arguments"
   run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Gnu99 --language "$l" "$W/project.xcodeproj"
@@ -948,8 +930,9 @@ done
 lay settings-empty
 project_set "$W" 'CLANG_ENABLE_MODULES = YES;' || exit 1
 for l in c objective-c c++ objective-c++; do
+  case $l in (*c++) cx=1 ;; (*) cx= ;; esac
   expect "$FX/settings-empty/golden.flags.Lib.$l.txt" settings-empty Lib "$l" | with_std "$(default_std "$l")" |
-    with_modules >"$T/want" || flunk "settings-empty's $l: no place for the module arguments"
+    with_modules $cx >"$T/want" || flunk "settings-empty's $l: no place for the module arguments"
   run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language "$l" "$W/project.xcodeproj"
   [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" &&
     pass "settings-empty with CLANG_ENABLE_MODULES = YES compiles $l as its golden with On's module arguments" ||

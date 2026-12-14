@@ -555,10 +555,10 @@ run describe "$W" $ALL --target Lib "$W/project.xcodeproj"
   pass "a C-only target is described with c's flags alone, though flags refuses c++ for it" ||
   flunk "C-only target: flags c++ exit $frc, describe exit $rc, $(cat "$T/err")"
 lay_plain settings-inherited-bottom
-project_set "$W" 'ARCHS = x86_64;\nGCC_C_LANGUAGE_STANDARD = "compiler-default";'
+project_set "$W" 'ARCHS = x86_64;\nGCC_C_LANGUAGE_STANDARD = gnu89;'
 # shellcheck disable=SC2086
-refused "a C standard set to compiler-default, as flags refuses it" "$W" 'target Lib, c:' \
-  'GCC_C_LANGUAGE_STANDARD = compiler-default (project:Release)' -- $ALL --target Lib "$W/project.xcodeproj"
+refused "a C standard no golden pins, as flags refuses it" "$W" 'target Lib, c:' \
+  'GCC_C_LANGUAGE_STANDARD = gnu89 (project:Release)' -- $ALL --target Lib "$W/project.xcodeproj"
 lay settings-inherited-bottom
 # shellcheck disable=SC2086
 refused "an arch no golden compiled, as flags refuses it" "$W" arm64 -- $ALL --arch arm64 --target Lib "$W/project.xcodeproj"

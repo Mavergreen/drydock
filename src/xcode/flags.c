@@ -29,7 +29,7 @@ enum { K_CELLS, K_STD, K_TARGET, K_SYSROOT, K_DEFINES, K_HMAPS, K_UPATHS, K_IPAT
 typedef struct {
     const char *name;
     int kind, langs;
-    Cell c[6];
+    Cell c[10];
 } Row;
 
 #define STATIC_LIBRARY "com.apple.product-type.library.static"
@@ -41,6 +41,8 @@ typedef struct {
 #define DEFAULT_IS(value, arg) {W_DEFAULT_IS, value, NULL, NULL, {arg, NULL}, NULL}
 /* VALUE in a static library, settings-compile's On and Off: whose argument no golden of another product type shows. */
 #define STATIC_IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}, STATIC_LIBRARY}
+/* VALUE with CLANG_ENABLE_MODULES at MODULES (NULL: unset). */
+#define MODULES_IS(value, modules, arg) {W_IS, value, "CLANG_ENABLE_MODULES", modules, {arg, NULL}, NULL}
 /* A warning settings-warnings sets: unset (settings-empty), YES and NO (its Census and Flipped). */
 #define WARN(name, langs, unset, yes, no) {name, K_CELLS, langs, {UNSET(unset), IS("YES", yes), IS("NO", no)}}
 /* The same warning in the languages whose goldens show no argument for it, set or not. */
@@ -149,14 +151,18 @@ static const Row kRows[] = {
          "-Wno-range-loop-analysis"),
     WARN_NONE("CLANG_WARN_RANGE_LOOP_ANALYSIS", CFAM),
     ROW1("CLANG_WARN_SEMICOLON_BEFORE_METHOD_BODY", ALL, "-Wno-semicolon-before-method-body"),
-    /* settings-standards' Gnu99, C11 and Gnu11, in C; settings-compile's On (c99). */
+    /* settings-standards' Gnu99, C11 and Gnu11, in C; settings-compile's On and settings-standards-modules' (c99);
+     * settings-std-explicit's Explicit (gnu17). */
     {"GCC_C_LANGUAGE_STANDARD", K_STD, CFAM,
      {{W_IS, "gnu99", NULL, NULL, {"-std=gnu99", NULL}, NULL}, {W_IS, "c11", NULL, NULL, {"-std=c11", NULL}, NULL},
-      {W_IS, "gnu11", NULL, NULL, {"-std=gnu11", NULL}, NULL}, {W_IS, "c99", NULL, NULL, {"-std=c99", NULL}, NULL}}},
-    /* settings-standards' Gnu99 and C11, in C++; settings-compile's On (gnu++0x). */
+      {W_IS, "gnu11", NULL, NULL, {"-std=gnu11", NULL}, NULL}, {W_IS, "c99", NULL, NULL, {"-std=c99", NULL}, NULL},
+      {W_IS, "gnu17", NULL, NULL, {"-std=gnu17", NULL}, NULL}}},
+    /* settings-standards' Gnu99 and C11, in C++; settings-compile's On and settings-standards-modules' (gnu++0x);
+     * settings-std-explicit's Explicit (gnu++14). */
     {"CLANG_CXX_LANGUAGE_STANDARD", K_STD, CXXFAM,
      {{W_IS, "gnu++11", NULL, NULL, {"-std=gnu++11", NULL}, NULL}, {W_IS, "c++14", NULL, NULL, {"-std=c++14", NULL}, NULL},
-      {W_IS, "gnu++0x", NULL, NULL, {"-std=gnu++11", NULL}, NULL}}},
+      {W_IS, "gnu++0x", NULL, NULL, {"-std=gnu++11", NULL}, NULL},
+      {W_IS, "gnu++14", NULL, NULL, {"-std=gnu++14", NULL}, NULL}}},
     /* settings-compile's On (libc++): -stdlib=libc++ in C++ and Objective-C++, nothing in C and Objective-C. */
     {"CLANG_CXX_LIBRARY", K_CELLS, CXXFAM, {UNSET(NULL), STATIC_IS("libc++", "-stdlib=libc++")}},
     {"CLANG_CXX_LIBRARY", K_CELLS, CFAM, {UNSET(NULL), STATIC_IS("libc++", NULL)}},
@@ -174,10 +180,17 @@ static const Row kRows[] = {
      * framework, in Objective-C. YES gives -fmodules in a static library (settings-compile's On, in all four). */
     {"CLANG_ENABLE_MODULES", K_CELLS, ALL,
      {UNSET(NULL), IS("NO", NULL), {W_IS, "YES", NULL, NULL, {"-fmodules", NULL}, STATIC_LIBRARY}}},
-    /* -fno-cxx-modules for gnu++11 and gnu++0x: straight after -std= in settings-standards' Gnu99, after -fmodules in
-     * settings-compile's On. */
+    /* -fno-cxx-modules, as the standard and CLANG_ENABLE_MODULES give it together: the standard unset with YES, after
+     * -fmodules (settings-warnings-beside's Modules), and nothing with modules unset (settings-empty); gnu++11 with
+     * modules unset,
+     * straight after -std= (settings-standards' Gnu99); gnu++0x with YES, after -fmodules (settings-compile's On), and
+     * not with modules unset or NO (settings-standards-modules'); nothing for c++14 unset (C11) or NO (settings-compile's
+     * Off), gnu++14 or compiler-default unset (settings-std-explicit's). Any other pair is refused. */
     {"CLANG_CXX_LANGUAGE_STANDARD", K_CELLS, CXXFAM,
-     {UNSET(NULL), IS("gnu++11", "-fno-cxx-modules"), IS("gnu++0x", "-fno-cxx-modules"), IS("c++14", NULL)}},
+     {{W_UNSET, NULL, "CLANG_ENABLE_MODULES", "YES", {"-fno-cxx-modules", NULL}, NULL},
+      {W_UNSET, NULL, "CLANG_ENABLE_MODULES", NULL, {NULL, NULL}, NULL}, MODULES_IS("gnu++11", NULL, "-fno-cxx-modules"), MODULES_IS("gnu++0x", "YES", "-fno-cxx-modules"),
+      MODULES_IS("gnu++0x", NULL, NULL), MODULES_IS("gnu++0x", "NO", NULL), MODULES_IS("c++14", NULL, NULL),
+      MODULES_IS("c++14", "NO", NULL), MODULES_IS("gnu++14", NULL, NULL), MODULES_IS("compiler-default", NULL, NULL)}},
     /* settings-warnings' Census, Flipped and Plain: its words, after -Wno-semicolon-before-method-body. */
     {"WARNING_CFLAGS", K_WARNING_CFLAGS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     ROW1("GCC_ENABLE_PASCAL_STRINGS", ALL, "-fpascal-strings"),
@@ -873,15 +886,13 @@ static int cells(F *f, const Row *r) {
     Val o;
     size_t i, j;
     val(f->s, r->name, &o);
-    /* A standard left unset, where Xcode passes no -std=: the one Apple clang 27.2 then takes, as settings-std-default's
-     * golden.macros.Default.LANGUAGE.txt give it (__STDC_VERSION__ or __cplusplus, no __STRICT_ANSI__). The C row
-     * reaches only C and Objective-C, the C++ row only C++ and Objective-C++. */
-    if (r->kind == K_STD && !o.v && !o.refused)
+    /* A standard left unset, or compiler-default, where Xcode passes no -std=: the one Apple clang 27.2 then takes, as
+     * settings-std-default's golden.macros.Default.LANGUAGE.txt give it, and settings-std-explicit's CompilerDefault
+     * ones alike (__STDC_VERSION__ or __cplusplus, no __STRICT_ANSI__). The C row reaches only C and Objective-C, the
+     * C++ row only C++ and Objective-C++. */
+    if (r->kind == K_STD && ((!o.v && !o.refused) || strcmp(o.v ? o.v : "", "compiler-default") == 0))
         return push2(f, "", strcmp(f->lang, "c") == 0 ? "-std=gnu17"
                             : strcmp(f->lang, "objective-c") == 0 ? "-std=gnu11" : "-std=gnu++14", r->name);
-    if (r->kind == K_STD && strcmp(o.v ? o.v : "", "compiler-default") == 0)
-        return fail(f, "%s = compiler-default (%s): no golden shows a compile with it so; leave it unset for Apple "
-                    "clang 27.2's default", r->name, o.origin);
     for (i = 0; i < COUNT(r->c) && r->c[i].when; i++)
         if (cell_matches(f, &r->c[i], &o, 0)) {
             for (j = 0; j < COUNT(r->c[i].a) && r->c[i].a[j]; j++)

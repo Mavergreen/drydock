@@ -20,8 +20,6 @@ settings-quotes-cflags
 settings-quotes-paths
 settings-spaced-flags
 settings-spaced-refs
-settings-standards-modules
-settings-std-explicit
 settings-unit-test-more
 settings-warnings-app
 settings-warnings-beside
