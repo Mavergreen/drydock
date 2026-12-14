@@ -28,6 +28,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 FX=$HERE/fixtures
 . "$HERE/lib/skeleton.sh"
 . "$HERE/lib/chain.sh"
+. "$HERE/lib/pending.sh"
+. "$HERE/lib/first-line.sh"
 JC=$HERE/lib/json-check.sh
 T=$(mktemp -d "${TMPDIR:-/tmp}/xcode-describe.XXXXXX") || exit 1
 passed=
@@ -183,30 +185,6 @@ expect_entries() {
   return 0
 }
 
-# first_line PLAIN CENSUS: 0 when CENSUS, --all-refusals' line 1, is PLAIN, the plain run's refusal, but for the
-# settings refused through it and, where PLAIN names a language, the others that line blocks, in their order.
-first_line() {
-  _p=$1 _c=$2
-  case $_c in (*' (also refused through it: '*')') _c=${_c% (also refused through it: *)} ;; esac
-  [ "$_c" = "$_p" ] && return 0
-  for _l in objective-c++ objective-c c++ c; do
-    case $_p in ("drydock-xcode: target "*", $_l: "*) ;; (*) continue ;; esac
-    _h=${_p%%", $_l: "*}", $_l"
-    _r=${_p#"$_h"}
-    case $_c in ("$_h"*) _tl=${_c#"$_h"} ;; (*) continue ;; esac
-    while :; do
-      case $_tl in
-        (', objective-c++'[,:]*) _tl=${_tl#', objective-c++'} ;;
-        (', objective-c'[,:]*) _tl=${_tl#', objective-c'} ;;
-        (', c++'[,:]*) _tl=${_tl#', c++'} ;;
-        (', c'[,:]*) _tl=${_tl#', c'} ;;
-        (*) break ;;
-      esac
-    done
-    [ "$_tl" = "$_r" ] && return 0
-  done
-  return 1
-}
 # The kind of each product type: describe's table, written out.
 KINDS='com.apple.product-type.application application
 com.apple.product-type.framework framework
@@ -335,6 +313,7 @@ n=0 nref=0 ident=0 nfirst=0
 : >"$T/targets"
 for d in "$FX"/*/; do
   name=$(basename "$d")
+  pending "$name" && continue
   [ -f "$d/exit.settings" ] || continue
   lay "$name" || { flunk "$name: could not lay it out"; continue; }
   x=
@@ -403,6 +382,7 @@ grep -qF "COMPILER_FLAGS = \"-DPER_FILE=1 '-DSPACED=a b'\";" "$FX/settings-per-f
 ng=0
 for g in "$FX"/settings-*/golden.flags.*.txt; do
   f=${g#"$FX/"}; f=${f%%/*}
+  pending "$f" && continue
   tl=${g##*/golden.flags.}; tl=${tl%.txt}; t=${tl%%.*} l=${tl#*.}
   src=$(tail -1 "$g"); src=${src#@PROJECT@/}
   [ "$(sed -n 2p "$g")" = -x ] && [ "$(sed -n 3p "$g")" = "$l" ] || { flunk "$g: not a compile with -x $l"; continue; }

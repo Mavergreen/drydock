@@ -4,7 +4,8 @@
 #        Prints, as C data, Xcode's defaults table for the Xcode TOOLS names (its major version the table's era),
 #        read off settings-empty's -showBuildSettings golden, the settings of a target that sets nothing but
 #        PRODUCT_NAME. Run once when the goldens are regenerated, and the output committed; the build never runs
-#        it, and tests/xcode/defaults_test.sh fails if the committed file is not what it prints.
+#        it, and tests/xcode/defaults_test.sh fails if the committed file is not what it prints. A fixture
+#        FIXTURES_DIR/PENDING lists is left out, as no comparison test reads its goldens yet.
 #        Each line of the golden is a default, but for the names left out below, each with its reason; a line
 #        printed empty is a known-empty row, so a reference to its name is legitimately empty. Its value is the golden's with the capture's own paths and names turned back into the
 #        references they came from: an occurrence of a built-in's value (the longest first, at the start of the
@@ -62,6 +63,7 @@ LC_ALL=C; export LC_ALL
 # Every settings golden, and its fixture's .xcconfig files, in bytewise order: "G|X FIXTURE PATH".
 SEEN=$(for g in "$FX"/*/golden.settings.*.txt; do
   d=${g%/*}; f=${d##*/}
+  ! grep -qxF -e "$f" "$FX/PENDING" 2>/dev/null || continue
   echo "G $f $g"
   find "$d" -name '*.xcconfig' -type f | sed "s|^|X $f |"
 done | sort -u)

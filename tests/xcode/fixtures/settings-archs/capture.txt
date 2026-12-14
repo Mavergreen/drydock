@@ -1,0 +1,4 @@
+kind build
+configurations Release
+languages X86 c
+languages Both c

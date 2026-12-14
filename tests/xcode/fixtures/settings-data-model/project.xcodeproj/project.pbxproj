@@ -1,0 +1,167 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2A700000000000000000005 /* App.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A700000000000000000004 /* App.m */;
+		};
+		B2A700000000000000000006 /* Model.xcdatamodeld in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A700000000000000000F00 /* Model.xcdatamodeld */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2A700000000000000000002 /* App.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = App.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2A700000000000000000004 /* App.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = App.m;
+			sourceTree = "<group>";
+		};
+		B2A700000000000000000F01 /* Model.xcdatamodel */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.xcdatamodel;
+			path = Model.xcdatamodel;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2A700000000000000000009 = {
+			isa = PBXGroup;
+			children = (
+				B2A700000000000000000004 /* App.m */,
+				B2A700000000000000000F00 /* Model.xcdatamodeld */,
+				B2A70000000000000000000A /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2A70000000000000000000A /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2A700000000000000000002 /* App.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B2A700000000000000000001 /* App */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2A700000000000000000007 /* Build configuration list for PBXNativeTarget "App" */;
+			buildPhases = (
+				B2A700000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = App;
+			productName = App;
+			productReference = B2A700000000000000000002 /* App.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2A70000000000000000000B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2A70000000000000000000C /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2A700000000000000000009;
+			productRefGroup = B2A70000000000000000000A /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2A700000000000000000001 /* App */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2A700000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2A700000000000000000005 /* App.m in Sources */,
+				B2A700000000000000000006 /* Model.xcdatamodeld in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2A700000000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2A70000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2A700000000000000000007 /* Build configuration list for PBXNativeTarget "App" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2A700000000000000000008 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2A70000000000000000000C /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2A70000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCVersionGroup section */
+		B2A700000000000000000F00 /* Model.xcdatamodeld */ = {
+			isa = XCVersionGroup;
+			children = (
+				B2A700000000000000000F01 /* Model.xcdatamodel */,
+			);
+			currentVersion = B2A700000000000000000F01 /* Model.xcdatamodel */;
+			path = Model.xcdatamodeld;
+			sourceTree = "<group>";
+			versionGroupType = wrapper.xcdatamodel;
+		};
+/* End XCVersionGroup section */
+	};
+	rootObject = B2A70000000000000000000B /* Project object */;
+}

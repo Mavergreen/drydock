@@ -15,10 +15,14 @@
 #   refuse Xcode's -showBuildSettings status); for kinds build and show, golden.settings.T.C.txt for each target and
 #   configuration (`NAME = value` lines, sorted bytewise, the runner's paths as @PROJECT@, @BUILD@, @SDK@,
 #   @DEVELOPER@ (the Xcode's Contents above it as @DEVELOPER@/..), @USERCACHE@, @USERTEMP@ and @USERHOME@); for kind build, golden.flags.T.LANG.txt for each language capture.txt names, and at least one
-#   golden.hmap.T.ROLE.txt (`key<TAB>prefix<TAB>suffix` lines, sorted); and no other settings golden. No settings
+#   golden.hmap.T.ROLE.txt (`key<TAB>prefix<TAB>suffix` lines, sorted) unless its settings golden of the first
+#   configuration says USE_HEADERMAP = NO; with a `macros NAME...` line, golden.macros.T.LANG.txt for each such
+#   language, a line per NAME in order, `#define NAME...` or `#undef NAME`; and no other settings golden. No settings
 #   golden holds a host path (HOST_PATH) that its own project.pbxproj or .xcconfig files do not hold verbatim, as
 #   iTerm2's /Users/gnachman/iTerm2 is held. CATALOG.txt holds the setting names that Xcode knows, sorted bytewise,
-#   once each; TOOLS also names that Xcode, and ` BUILD_ARCHS=x86_64` where its builds needed that.
+#   once each; TOOLS also names that Xcode, and ` BUILD_ARCHS=x86_64` where its builds needed that. PENDING lists
+#   settings fixtures (each once) no comparison test reads yet; only one listed there may be uncaptured: its
+#   capture.txt and no exit.settings or golden.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 FX=$HERE/xcode/fixtures
@@ -76,6 +80,14 @@ problems() {  # ROOT: what each fixture under ROOT lacks, one line each, naming 
 }
 
 settings_problems() {  # ROOT: what each settings fixture under ROOT lacks or holds amiss, and CATALOG.txt's faults
+  if [ ! -f "$1/PENDING" ]; then echo "PENDING: missing"
+  else
+    [ -z "$(sort "$1/PENDING" | uniq -d)" ] || echo "PENDING: a fixture twice"
+    while IFS= read -r p; do
+      case $p in settings-*) [ -f "$1/$p/capture.txt" ] && continue ;; esac
+      echo "PENDING: $p is not a settings fixture holding a capture.txt"
+    done <"$1/PENDING"
+  fi
   if [ ! -f "$1/CATALOG.txt" ]; then echo "CATALOG.txt: missing"
   else
     [ -s "$1/CATALOG.txt" ] || echo "CATALOG.txt: empty"
@@ -92,6 +104,11 @@ settings_problems() {  # ROOT: what each settings fixture under ROOT lacks or ho
     kind=$(sed -n 's/^kind //p' "$c") configs=$(sed -n 's/^configurations //p' "$c")
     case $kind in build | show | refuse) ;; *) echo "$n: capture.txt's kind is not build, show or refuse"; continue ;; esac
     [ -n "$configs" ] || { echo "$n: capture.txt names no configurations"; continue; }
+    if [ ! -e "$d/exit.settings" ] && grep -qxF -e "$n" "$1/PENDING" 2>/dev/null; then
+      ! ls "$d" | grep -q '^golden\.' || echo "$n: uncaptured, yet it holds goldens"
+      continue
+    fi
+    macros=$(sed -n 's/^macros //p' "$c")
     if ! is_status "$d/exit.settings"; then echo "$n: missing exit.settings, or it is not one exit status"
     elif [ "$kind" != refuse ] && [ "$(cat "$d/exit.settings")" != 0 ]; then echo "$n: exit.settings is not 0 for kind $kind"
     fi
@@ -119,6 +136,13 @@ settings_problems() {  # ROOT: what each settings fixture under ROOT lacks or ho
           case " $LANGS " in *" $l "*) ;; *) echo "$n: capture.txt names language '$l' for $t"; continue ;; esac
           echo "golden.flags.$t.$l.txt" >>"$T/want"
           [ -s "$d/golden.flags.$t.$l.txt" ] || echo "$n: missing golden.flags.$t.$l.txt"
+          [ -n "$macros" ] || continue
+          m=golden.macros.$t.$l.txt
+          echo "$m" >>"$T/want"
+          if [ ! -f "$d/$m" ]; then echo "$n: missing $m"; continue; fi
+          awk -v names="$macros" 'BEGIN { k = split(names, nm, " ") }
+            { i++; if (!(i <= k && ($0 == "#undef " nm[i] || index($0, "#define " nm[i] " ") == 1))) bad = 1 }
+            END { exit bad || i != k }' "$d/$m" || echo "$n: $m is not a #define or #undef line per name of capture.txt's"
         done
         nh=0
         for h in "$d"/golden.hmap."$t".*.txt; do
@@ -128,7 +152,8 @@ settings_problems() {  # ROOT: what each settings fixture under ROOT lacks or ho
           LC_ALL=C sort -c "$h" 2>/dev/null || echo "$n: $(basename "$h") is not sorted bytewise"
           awk -F '\t' 'NF != 3 { bad = 1 } END { exit bad }' "$h" || echo "$n: $(basename "$h") has a line that is not key, prefix, suffix"
         done
-        [ "$nh" -gt 0 ] || echo "$n: missing golden.hmap.$t.*.txt"
+        [ "$nh" -gt 0 ] || grep -qx 'USE_HEADERMAP = NO' "$d/golden.settings.$t.${configs%% *}.txt" 2>/dev/null ||
+          echo "$n: missing golden.hmap.$t.*.txt"
       done <"$d/targets.txt"
     fi
     for g in "$d"/golden.settings.* "$d"/golden.flags.* "$d"/golden.hmap.*; do
@@ -162,6 +187,13 @@ printf 'zzzz\tfields\n' >>"$T/copy/settings-objc/golden.hmap.Arc.own-target-head
 echo 1 >"$T/copy/settings-defines/exit.settings"
 echo 'zzzz_host = /Users/runner/work' >>"$T/copy/settings-per-file/golden.settings.Lib.Release.txt"
 printf 'ZZZ\nAAA\n' >>"$T/copy/CATALOG.txt"
+echo nowhere >>"$T/copy/PENDING"
+: >"$T/copy/settings-spaced/golden.settings.Lib.Release.txt"
+echo 'macros __STDC_VERSION__' >>"$T/copy/settings-defines/capture.txt"
+echo 'macros __STDC_VERSION__ __cplusplus' >>"$T/copy/settings-conditions/capture.txt"
+printf '#define __STDC_VERSION__ 201710L\n' >"$T/copy/settings-conditions/golden.macros.Lib.c.txt"
+sed 's/^USE_HEADERMAP = YES$/USE_HEADERMAP = NO/' "$FX/settings-references/golden.settings.Lib.Release.txt" \
+  >"$T/copy/settings-references/golden.settings.Lib.Release.txt" && rm "$T/copy/settings-references"/golden.hmap.*
 { problems "$T/copy"; settings_problems "$T/copy"; } >"$T/said"
 for want in 'mulle-lone-target: missing golden.export.txt' 'mulle-two-targets: exit.inputs is not one exit status' \
   'mulle-nested-groups: skeleton.txt line' 'settings-levels: missing golden.settings.Lib.Release.txt' \
@@ -170,10 +202,13 @@ for want in 'mulle-lone-target: missing golden.export.txt' 'mulle-two-targets: e
   'settings-objc: missing golden.flags.NoArc.objective-c.txt' \
   'settings-objc: golden.hmap.Arc.own-target-headers.txt has a line that is not key, prefix, suffix' \
   'settings-defines: exit.settings is not 0 for kind build' \
-  'settings-per-file: golden.settings.Lib.Release.txt holds the host path /Users/runner'; do
+  'settings-per-file: golden.settings.Lib.Release.txt holds the host path /Users/runner' \
+  'PENDING: nowhere is not a settings fixture' 'settings-spaced: uncaptured, yet it holds goldens' \
+  'settings-defines: missing golden.macros.Lib.c.txt' \
+  'settings-conditions: golden.macros.Lib.c.txt is not a #define or #undef line per name'; do
   grep -qF "$want" "$T/said" && pass "the check names '$want'" || flunk "the check misses '$want'; it said: $(cat "$T/said")"
 done
-[ "$(wc -l <"$T/said" | tr -d ' ')" = 12 ] && pass "and names nothing else" || flunk "it said more: $(cat "$T/said")"
+[ "$(wc -l <"$T/said" | tr -d ' ')" = 16 ] && pass "and names nothing else, settings-references' missing maps under USE_HEADERMAP = NO" || flunk "it said more: $(cat "$T/said")"
 
 # Every skeleton lays out, and lay_skeleton refuses a path that leaves its destination.
 laid=0 skeletons=0

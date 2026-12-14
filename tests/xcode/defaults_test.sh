@@ -21,6 +21,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 FX=$HERE/fixtures
 . "$HERE/lib/skeleton.sh"
 . "$HERE/lib/chain.sh"
+. "$HERE/lib/pending.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/xcode-defaults.XXXXXX") || exit 1
 passed=
 trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
@@ -155,6 +156,7 @@ compare() {
 n=0 lines=0
 for d in "$FX"/*/; do
   name=$(basename "$d")
+  pending "$name" && continue
   [ -f "$d/capture.txt" ] || continue
   [ "$(sed -n 's/^kind //p' "$d/capture.txt")" = refuse ] && continue
   lay "$name" || { flunk "$name: could not lay it out"; continue; }

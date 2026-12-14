@@ -1,0 +1,338 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2A200000000000000000005 /* App.h in Headers */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A200000000000000000004 /* App.h */;
+		};
+		B2A200000000000000000008 /* App.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A200000000000000000007 /* App.m */;
+		};
+		B2A20000000000000000000F /* Tool.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A20000000000000000000E /* Tool.m */;
+		};
+		B2A200000000000000000016 /* Fw.h in Headers */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A200000000000000000015 /* Fw.h */;
+			settings = {
+				ATTRIBUTES = (
+					Public,
+				);
+			};
+		};
+		B2A200000000000000000018 /* FwPrivate.h in Headers */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A200000000000000000017 /* FwPrivate.h */;
+			settings = {
+				ATTRIBUTES = (
+					Private,
+				);
+			};
+		};
+		B2A20000000000000000001A /* FwProject.h in Headers */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A200000000000000000019 /* FwProject.h */;
+		};
+		B2A20000000000000000001D /* Fw.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A20000000000000000001C /* Fw.m */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2A200000000000000000002 /* App.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = App.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2A200000000000000000004 /* App.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = App.h;
+			sourceTree = "<group>";
+		};
+		B2A200000000000000000007 /* App.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = App.m;
+			sourceTree = "<group>";
+		};
+		B2A20000000000000000000C /* Tool */ = {
+			isa = PBXFileReference;
+			explicitFileType = "compiled.mach-o.executable";
+			includeInIndex = 0;
+			path = Tool;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2A20000000000000000000E /* Tool.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = Tool.m;
+			sourceTree = "<group>";
+		};
+		B2A200000000000000000013 /* Fw.framework */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.framework;
+			includeInIndex = 0;
+			path = Fw.framework;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2A200000000000000000015 /* Fw.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = Fw.h;
+			sourceTree = "<group>";
+		};
+		B2A200000000000000000017 /* FwPrivate.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = FwPrivate.h;
+			sourceTree = "<group>";
+		};
+		B2A200000000000000000019 /* FwProject.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = FwProject.h;
+			sourceTree = "<group>";
+		};
+		B2A20000000000000000001C /* Fw.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = Fw.m;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2A200000000000000000020 = {
+			isa = PBXGroup;
+			children = (
+				B2A200000000000000000004 /* App.h */,
+				B2A200000000000000000007 /* App.m */,
+				B2A20000000000000000000E /* Tool.m */,
+				B2A200000000000000000015 /* Fw.h */,
+				B2A200000000000000000017 /* FwPrivate.h */,
+				B2A200000000000000000019 /* FwProject.h */,
+				B2A20000000000000000001C /* Fw.m */,
+				B2A200000000000000000021 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2A200000000000000000021 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2A200000000000000000002 /* App.app */,
+				B2A20000000000000000000C /* Tool */,
+				B2A200000000000000000013 /* Fw.framework */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXHeadersBuildPhase section */
+		B2A200000000000000000003 /* Headers */ = {
+			isa = PBXHeadersBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2A200000000000000000005 /* App.h in Headers */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2A200000000000000000014 /* Headers */ = {
+			isa = PBXHeadersBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2A200000000000000000016 /* Fw.h in Headers */,
+				B2A200000000000000000018 /* FwPrivate.h in Headers */,
+				B2A20000000000000000001A /* FwProject.h in Headers */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXHeadersBuildPhase section */
+
+/* Begin PBXNativeTarget section */
+		B2A200000000000000000001 /* App */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2A200000000000000000009 /* Build configuration list for PBXNativeTarget "App" */;
+			buildPhases = (
+				B2A200000000000000000003 /* Headers */,
+				B2A200000000000000000006 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = App;
+			productName = App;
+			productReference = B2A200000000000000000002 /* App.app */;
+			productType = "com.apple.product-type.application";
+		};
+		B2A20000000000000000000B /* Tool */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2A200000000000000000010 /* Build configuration list for PBXNativeTarget "Tool" */;
+			buildPhases = (
+				B2A20000000000000000000D /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Tool;
+			productName = Tool;
+			productReference = B2A20000000000000000000C /* Tool */;
+			productType = "com.apple.product-type.tool";
+		};
+		B2A200000000000000000012 /* Fw */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2A20000000000000000001E /* Build configuration list for PBXNativeTarget "Fw" */;
+			buildPhases = (
+				B2A200000000000000000014 /* Headers */,
+				B2A20000000000000000001B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Fw;
+			productName = Fw;
+			productReference = B2A200000000000000000013 /* Fw.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2A200000000000000000022 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2A200000000000000000023 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2A200000000000000000020;
+			productRefGroup = B2A200000000000000000021 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2A200000000000000000001 /* App */,
+				B2A20000000000000000000B /* Tool */,
+				B2A200000000000000000012 /* Fw */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2A200000000000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2A200000000000000000008 /* App.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2A20000000000000000000D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2A20000000000000000000F /* Tool.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2A20000000000000000001B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2A20000000000000000001D /* Fw.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2A20000000000000000000A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2A200000000000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2A20000000000000000001F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = NO;
+				DEFINES_MODULE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2A200000000000000000024 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2A200000000000000000009 /* Build configuration list for PBXNativeTarget "App" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2A20000000000000000000A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2A200000000000000000010 /* Build configuration list for PBXNativeTarget "Tool" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2A200000000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2A20000000000000000001E /* Build configuration list for PBXNativeTarget "Fw" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2A20000000000000000001F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2A200000000000000000023 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2A200000000000000000024 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B2A200000000000000000022 /* Project object */;
+}

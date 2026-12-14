@@ -8,6 +8,10 @@
 #   the 1 failures above", then "TOOLS: not rewritten, because of the failures above", in that order and nothing
 #   else; the `built` marker, set only once a build's compile lines are read, is not there. Its control, the same run
 #   without the failing fixture, exits 0 and rewrites both.
+#   A built fixture's goldens: its compile line, its header map, and with `macros NAME...` golden.macros.T.LANG.txt,
+#   clang's #define of each NAME, run from the copy, or #undef NAME; with USE_HEADERMAP = NO no map, and a build
+#   writing none without it fails; with `under DIR` the copy and the build directory are NAME/DIR, here with a space.
+#   Refused before any xcodebuild, naming the fixture: macros for a kind but build, an under line holding a /.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT=$HERE/../scripts/xcode-goldens.sh
@@ -22,32 +26,60 @@ flunk() { echo "FAIL $1"; fails=$((fails + 1)); }
 
 command -v python3 >/dev/null 2>&1 || { echo "FAIL no python3, which the capture script runs"; exit 1; }
 
-# The fake Xcode 27.2 (build 27B52, as TOOLS names it): -showBuildSettings prints four settings, a build fails
-# (exit 65), xcrun names an SDK beside it, and one clang .xcspec names FAKE_CLANG_OPTION. The fake plutil gives that
-# .xcspec's JSON, and every project's as no objects, so no name is a fixture's own; the fake getconf names two
-# directories here.
+# The fake Xcode 27.2 (build 27B52, as TOOLS names it): -showBuildSettings prints seven settings, USE_HEADERMAP NO
+# where the project says so; a build fails (exit 65) for settings-levels, and otherwise prints one x86_64 C compile of
+# main.c by the fake clang and writes an empty header map, none where the project says USE_HEADERMAP = NO or
+# FAKE_NO_MAP. Each call's action, -project and SYMROOT go to calls.log here. The fake clang, given -E -dM and no -c,
+# predefines __STDC_VERSION__ and FAKE_CWD, the directory it runs in. xcrun names an SDK beside it, and one clang
+# .xcspec names FAKE_CLANG_OPTION. The fake plutil gives that .xcspec's JSON, and every project's as no objects, so no
+# name is a fixture's own; the fake getconf names two directories here.
 DEV=$T/Xcode.app/Contents/Developer
-mkdir -p "$DEV/usr/bin" "$DEV/Platforms/MacOSX.platform" "$DEV/SDKs/MacOSX.sdk" "$T/Xcode.app/Contents/PlugIns" || exit 1
+CLANG=$DEV/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang
+mkdir -p "$DEV/usr/bin" "$DEV/Platforms/MacOSX.platform" "$DEV/SDKs/MacOSX.sdk" "$T/Xcode.app/Contents/PlugIns" \
+  "${CLANG%/*}" || exit 1
 cat >"$DEV/usr/bin/xcodebuild" <<'EOF'
 #!/bin/sh
 dev=$(cd "$(dirname "$0")/../.." && pwd -P)
 [ "${1:-}" = -version ] && { echo "Xcode 27.2"; echo "Build version 27B52"; exit 0; }
-t= c= act=
+t= c= act= p= sym=
 while [ $# -gt 0 ]; do
   case $1 in
     (-target) t=$2; shift 2 ;;
     (-configuration) c=$2; shift 2 ;;
+    (-project) p=$2; shift 2 ;;
+    (SYMROOT=*) sym=${1#SYMROOT=}; shift ;;
     (-showBuildSettings) act=show; shift ;;
     (build) act=build; shift ;;
     (*) shift ;;
   esac
 done
+printf '%s|%s|%s\n' "$act" "$p" "$sym" >>"$dev/../../../calls.log"
+d=${p%/project.xcodeproj} ttd=$sym/project.build/$c/$t.build
+grep -q 'USE_HEADERMAP = NO;' "$p/project.pbxproj" && uh=NO || uh=YES
+esc() { printf '%s' "$1" | sed 's/ /\\ /g'; }
 case $act in
   (show) printf 'Build settings for action build and target %s:\n    CONFIGURATION = %s\n    FAKE_SETTING = yes\n' "$t" "$c"
-         printf '    PRODUCT_NAME = %s\n    SDKROOT = %s/SDKs/MacOSX.sdk\n\n' "$t" "$dev" ;;
-  (build) echo "fake xcodebuild: no build here" >&2; exit 65 ;;
+         printf '    PRODUCT_NAME = %s\n    PROJECT_DIR = %s\n    SDKROOT = %s/SDKs/MacOSX.sdk\n' "$t" "$d" "$dev"
+         printf '    TARGET_TEMP_DIR = %s\n    USE_HEADERMAP = %s\n\n' "$ttd" "$uh" ;;
+  (build)
+    case $p in (*/settings-levels/*) echo "fake xcodebuild: no build here" >&2; exit 65 ;; esac
+    printf "CompileC %s %s normal x86_64 c com.apple.compilers.llvm.clang.1_0.compiler (in target '%s' from project 'project')\n" \
+      "$(esc "$ttd/main.o")" "$(esc "$d/main.c")" "$t"
+    printf '    cd %s\n    %s -x c -target x86_64-apple-macos27.2 -c %s -o %s\n\n' "$(esc "$d")" \
+      "$(esc "$dev/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang")" "$(esc "$d/main.c")" "$(esc "$ttd/main.o")"
+    mkdir -p "$ttd" || exit 1
+    [ "$uh" = NO ] || grep -q FAKE_NO_MAP "$p/project.pbxproj" ||
+      { printf 'pamh\001\000\000\000\044\000\000\000\000\000\000\000\001\000\000\000\000\000\000\000'
+        printf '\000\000\000\000\000\000\000\000\000\000\000\000'; } >"$ttd/$t-project-headers.hmap" ;;
   (*) exit 64 ;;
 esac
+EOF
+cat >"$CLANG" <<'EOF'
+#!/bin/sh
+dm=0
+for a in "$@"; do case $a in (-dM) dm=1 ;; (-c) exit 3 ;; esac; done
+[ "$dm" = 1 ] || exit 0
+printf '#define __STDC_VERSION__ 201710L\n#define FAKE_CWD "%s"\n#define __clang__ 1\n' "$(pwd -P)"
 EOF
 cat >"$DEV/usr/bin/xcrun" <<'EOF'
 #!/bin/sh
@@ -73,7 +105,7 @@ case $* in
   (*) exit 1 ;;
 esac
 EOF
-chmod +x "$DEV/usr/bin/xcodebuild" "$DEV/usr/bin/xcrun" "$DEV/usr/bin/plutil" "$DEV/usr/bin/getconf" || exit 1
+chmod +x "$DEV/usr/bin/xcodebuild" "$DEV/usr/bin/xcrun" "$DEV/usr/bin/plutil" "$DEV/usr/bin/getconf" "$CLANG" || exit 1
 printf '( { Identifier = "com.apple.compilers.llvm.clang.1_0"; Options = ( { Name = FAKE_CLANG_OPTION; } ); } )\n' \
   >"$T/Xcode.app/Contents/PlugIns/clang.xcspec"
 
@@ -133,6 +165,66 @@ grep -qF "xcode-goldens: 1 failures, and CATALOG.txt and TOOLS left as they were
   pass "stderr says so" || flunk "stderr: $(tail -5 "$T/err" | tr '\n' ' ')"
 [ ! -e "$T/root/settings/built" ] && [ ! -e "$T/root/settings/fallback-used" ] &&
   pass "no built marker, as no build's compile lines were read" || flunk "a marker was set: $(ls "$T/root/settings")"
+
+# Built fixtures: each a project, main.c and Lib, its capture.txt and project text as given.
+built() {  # NAME CAPTURE PBXPROJ
+  mkdir -p "$T/fx/$1/project.xcodeproj" || return 1
+  printf '%s\n' "$3" >"$T/fx/$1/project.xcodeproj/project.pbxproj" && echo Lib >"$T/fx/$1/targets.txt" &&
+    echo 'int fixture_main(void) { return 0; }' >"$T/fx/$1/main.c" && printf '%s\n' "$2" >"$T/fx/$1/capture.txt"
+}
+B='kind build
+configurations Release
+languages Lib c'
+setup && rm -f "$T/calls.log" &&
+  built settings-fakebuilt "$B
+macros __STDC_VERSION__ __cplusplus FAKE_CWD" '// fake' &&
+  built settings-fakenomap "$B" '// USE_HEADERMAP = NO;' &&
+  built settings-fakespaced "$B
+under with space
+macros FAKE_CWD" '// fake' || { echo "FAIL could not make the built fixtures"; exit 1; }
+capture settings-empty settings-fakebuilt settings-fakenomap settings-fakespaced
+G=$T/fx/settings-fakebuilt
+[ "$rc" = 0 ] && pass "built fixtures: the run exits 0" || flunk "built fixtures: exit $rc, $(tail -5 "$T/err" | tr '\n' ' ')"
+printf '%s\n' @DEVELOPER@/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -x c -target x86_64-apple-macos27.2 -c \
+  @PROJECT@/main.c >"$T/want.flags"
+printf '%s\n' '#define __STDC_VERSION__ 201710L' '#undef __cplusplus' '#define FAKE_CWD "@PROJECT@"' >"$T/want.macros"
+same "$G/golden.flags.Lib.c.txt" "$T/want.flags" && pass "the compile line, its plumbing dropped" ||
+  flunk "golden.flags.Lib.c.txt: $(cat "$G/golden.flags.Lib.c.txt" 2>/dev/null | tr '\n' ' ')"
+same "$G/golden.macros.Lib.c.txt" "$T/want.macros" &&
+  pass "golden.macros: clang's #define of each name, #undef of one it lacks, run from the copy" ||
+  flunk "golden.macros.Lib.c.txt: $(cat "$G/golden.macros.Lib.c.txt" 2>/dev/null | tr '\n' '|')"
+[ -f "$G/golden.hmap.Lib.project-headers.txt" ] && [ ! -s "$G/golden.hmap.Lib.project-headers.txt" ] &&
+  [ ! -e "$T/fx/settings-fakenomap/golden.macros.Lib.c.txt" ] && pass "the empty header map, and no macros unasked" ||
+  flunk "settings-fakebuilt's map, or macros unasked: $(ls "$G" "$T/fx/settings-fakenomap" | tr '\n' ' ')"
+N=$T/fx/settings-fakenomap
+[ -f "$N/golden.flags.Lib.c.txt" ] && ! ls "$N"/golden.hmap.* >/dev/null 2>&1 &&
+  grep -qx 'USE_HEADERMAP = NO' "$N/golden.settings.Lib.Release.txt" && pass "USE_HEADERMAP = NO: no map, and no failure" ||
+  flunk "settings-fakenomap: $(ls "$N" | tr '\n' ' ')"
+grep -F '/settings-fakespaced' "$T/calls.log" >"$T/spaced.calls"
+if [ "$(wc -l <"$T/spaced.calls" | tr -d ' ')" = 2 ] &&
+  ! grep -vE '\|.*/settings-fakespaced/with space/project\.xcodeproj\|.*/settings-fakespaced/with space$' "$T/spaced.calls" >/dev/null &&
+  grep -qx 'PROJECT_DIR = @PROJECT@' "$T/fx/settings-fakespaced/golden.settings.Lib.Release.txt" &&
+  grep -qxF '#define FAKE_CWD "@PROJECT@"' "$T/fx/settings-fakespaced/golden.macros.Lib.c.txt"; then
+  pass "under with space: the copy and SYMROOT in NAME/with space, both @PROJECT@ and @BUILD@"
+else flunk "under with space: $(tr '\n' ' ' <"$T/spaced.calls")"; fi
+
+# Refused: a build that writes no map without USE_HEADERMAP = NO; macros for kind show; an under line with a /.
+setup && rm -f "$T/calls.log" && built settings-fakemapless "$B" '// FAKE_NO_MAP' &&
+  built settings-fakeshowmacros 'kind show
+configurations Release
+macros FAKE_CWD' '// fake' &&
+  built settings-fakeslash 'kind show
+configurations Release
+under a/b' '// fake' || { echo "FAIL could not make the refused fixtures"; exit 1; }
+capture settings-empty settings-fakemapless settings-fakeshowmacros settings-fakeslash
+F=$T/root/settings/logs/failures
+[ "$rc" = 1 ] && grep -q '^settings-fakemapless: the build of Lib wrote no .hmap in ' "$F" &&
+  grep -q '^settings-fakeshowmacros: capture.txt names macros, but its kind is show, not build ' "$F" &&
+  grep -q "^settings-fakeslash: capture.txt's under line is not one directory name " "$F" &&
+  pass "refused: no map without USE_HEADERMAP = NO, macros for kind show, under a/b" ||
+  flunk "refusals: exit $rc, $(tr '\n' '|' <"$F" 2>/dev/null)"
+[ "$(grep -cE '/settings-fake(showmacros|slash)/' "$T/calls.log")" = 0 ] && pass "and no xcodebuild ran for the two capture.txt refusals" ||
+  flunk "xcodebuild ran for a refused capture.txt: $(grep -E 'showmacros|slash' "$T/calls.log" | head -2 | tr '\n' ' ')"
 
 echo "xcode_goldens_capture_test: $fails failed"
 [ "$fails" -eq 0 ] || exit 1

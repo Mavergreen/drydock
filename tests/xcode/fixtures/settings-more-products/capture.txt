@@ -1,0 +1,4 @@
+kind build
+configurations Release
+languages Dylib c
+languages Bundle objective-c

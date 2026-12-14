@@ -1,0 +1,99 @@
+# B2's capture: what one Xcode 27.2 run of .github/workflows/xcode-settings-goldens.yml pins, planned from
+# tests/xcode/census.txt (scripts/xcode-census.sh: describe --all-refusals on the 10 targets of iTerm2 3.0.15, iTerm2
+# 3.2.9 and ColorPicker 3.2.9). A row per distinct root of the census (its lines with the target, languages, origin
+# and paths taken out, a root repeated across languages or product types once), then a row per item of the B2
+# design's queued list (root "queued"), each with the fixture whose goldens will pin it.
+# The run captures every fixture holding a capture.txt: 41, of which these 19 are B2's, listed in PENDING until a
+# lift compares them. About 172 xcodebuild invocations (96 of them B2's): one -showBuildSettings per target and
+# configuration, and for kind build one build of the first configuration, again with ARCHS=x86_64 where Xcode's
+# default ARCHS (arm64) compiles no x86_64; and 4 clang -E -dM runs for settings-std-default's macros line.
+# root	fixture	what the capture records
+ALWAYS_SEARCH_USER_PATHS = NO: no golden pins the header maps or search paths then (YES)	settings-user-paths	NoUser, NO from the project level as ColorPicker's, and User, YES at its own, each with HEADER_SEARCH_PATHS and USER_HEADER_SEARCH_PATHS: settings, c and objective-c compile lines, header maps
+CLANG_CXX_LANGUAGE_STANDARD = gnu++0x: no golden pins its clang arguments in objective-c++	settings-compile	On sets c99 and gnu++0x, Off gnu11 and c++14: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_CXX_LIBRARY = libc++: no golden shows a compile with it set, so flags cannot say what it gives	settings-compile	On sets iTerm2's value, Off leaves it unset: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_ENABLE_CODE_COVERAGE = YES: no golden shows a compile with it set, so flags cannot say what it gives	settings-compile	On sets iTerm2's value, Off the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_ENABLE_MODULES = NO: no golden shows a compile with it set, so flags cannot say what it gives	settings-compile	Off sets NO, On YES, and Fw (settings-product-types) NO beside DEFINES_MODULE, as ColorPicker: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_ENABLE_MODULES = YES: no golden shows a compile with it set, so flags cannot say what it gives	settings-compile	On sets iTerm2's value, Off the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_ENABLE_OBJC_WEAK = YES: no golden pins its clang arguments in objective-c	settings-compile	On sets iTerm2's value, Off the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_BOOL_CONVERSION = YES: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_COMMA = YES: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_CONSTANT_CONVERSION = YES: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR: no golden shows a compile with it set, so flags cannot say what it gives	settings-warnings	Census sets iTerm2's value, Flipped the other, Plain YES: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_EMPTY_BODY = YES: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_ENUM_CONVERSION = YES: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_INFINITE_RECURSION = YES: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_INT_CONVERSION = YES: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES: no golden shows a compile with it set, so flags cannot say what it gives	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_OBJC_LITERAL_CONVERSION = YES: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR: no golden shows a compile with it set, so flags cannot say what it gives	settings-warnings	Census sets iTerm2's value, Flipped the other, Plain YES: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_RANGE_LOOP_ANALYSIS = YES: no golden pins its clang arguments in objective-c++	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_STRICT_PROTOTYPES = YES: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_SUSPICIOUS_MOVE = YES: no golden pins its clang arguments in objective-c++	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN_UNREACHABLE_CODE = YES: no golden shows a compile with it set, so flags cannot say what it gives	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+CLANG_WARN__DUPLICATE_METHOD_MATCH = YES: no golden shows a compile with it set, so flags cannot say what it gives	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+DEBUG_INFORMATION_FORMAT = dwarf-with-dsym: no golden shows a compile with it set, so flags cannot say what it gives	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+DEFINES_MODULE = YES: no golden shows a compile with it set, so flags cannot say what it gives	settings-product-types	Fw sets it, as ColorPicker: its objective-c compile line and maps
+ENABLE_NS_ASSERTIONS = NO: no golden shows a compile with it set, so flags cannot say what it gives	settings-compile	On sets iTerm2's value, Off the other: the c, objective-c, c++ and objective-c++ compile lines
+ENABLE_STRICT_OBJC_MSGSEND = YES: no golden pins its clang arguments in objective-c	settings-compile	On sets iTerm2's value, Off the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_C_LANGUAGE_STANDARD = c99: no golden pins its clang arguments in objective-c	settings-compile	On sets c99 and gnu++0x, Off gnu11 and c++14: the c, objective-c, c++ and objective-c++ compile lines
+GCC_DYNAMIC_NO_PIC for a product type: drydock does not model Xcode 27's default for application	settings-product-types	App, Tool and Fw leaving it unset: its default for each, and what their objective-c compile lines pass
+GCC_ENABLE_OBJC_EXCEPTIONS = YES: no golden shows a compile with it set, so flags cannot say what it gives	settings-compile	On sets iTerm2's value, Off the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_GENERATE_DEBUGGING_SYMBOLS = YES: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_INLINES_ARE_PRIVATE_EXTERN for a product type: drydock does not model Xcode 27's default for application, framework, tool	settings-product-types	App, Tool and Fw leaving it unset: its default for each, and what their objective-c compile lines pass
+GCC_NO_COMMON_BLOCKS = YES: no golden shows a compile with it set, so flags cannot say what it gives	settings-compile	On sets iTerm2's value, Off the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_OPTIMIZATION_LEVEL = 3: no golden pins its clang arguments in objective-c	settings-compile	On sets 3, Off s: the c, objective-c, c++ and objective-c++ compile lines
+GCC_OPTIMIZATION_LEVEL = s: no golden pins its clang arguments in c, objective-c	settings-compile	On sets 3, Off s: the c, objective-c, c++ and objective-c++ compile lines
+GCC_SYMBOLS_PRIVATE_EXTERN for a product type: drydock does not model Xcode 27's default for application, tool	settings-product-types	App, Tool and Fw leaving it unset: its default for each, and what their objective-c compile lines pass
+GCC_VERSION = com.apple.compilers.llvm.clang.1_0: no golden shows a compile with it set, so flags cannot say what it gives	settings-compile	On sets iTerm2's value, Off leaves it unset: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_64_TO_32_BIT_CONVERSION = NO: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_64_TO_32_BIT_CONVERSION = YES: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_ABOUT_MISSING_PROTOTYPES = YES: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_ABOUT_RETURN_TYPE = YES: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other, Plain YES: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other, Plain YES: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_FOUR_CHARACTER_CONSTANTS = NO: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_MISSING_PARENTHESES = YES: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_PROTOTYPE_CONVERSION = NO: Xcode 27.2 does not know it as flags does, and its name says it bears on a compile	settings-warnings	Census sets NO, Flipped YES: whether Xcode 27.2, which does not know it, passes anything, in the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_SHADOW = YES: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_SIGN_COMPARE = NO: no golden shows a compile with it set, so flags cannot say what it gives	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_TYPECHECK_CALLS_TO_PRINTF = YES: no golden shows a compile with it set, so flags cannot say what it gives	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_UNDECLARED_SELECTOR = YES: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_UNINITIALIZED_AUTOS = NO: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other, Plain YES: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other, Plain YES: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_UNKNOWN_PRAGMAS = NO: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_UNUSED_FUNCTION = YES: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_UNUSED_LABEL = YES: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_UNUSED_PARAMETER = NO: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_UNUSED_VALUE = YES: no golden pins its clang arguments in objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+GCC_WARN_UNUSED_VARIABLE = YES: no golden pins its clang arguments in c, objective-c	settings-warnings	Census sets iTerm2's value, Flipped the other: the c, objective-c, c++ and objective-c++ compile lines
+HEADERMAP_USES_VFS for a product type: drydock does not model Xcode 27's default for application, framework, tool	settings-product-types	App, Tool and Fw leaving it unset: its default for each in the settings goldens, and their header maps
+USE_HEADERMAP = NO: no golden pins the header maps or search paths then (YES)	settings-no-headermap	an application with USE_HEADERMAP = NO, as iTerm2 3.2.9's iTerm2: settings, its objective-c compile line, and the maps Xcode writes then, if any
+WARNING_CFLAGS = -Wall -Wpartial-availability: no golden shows where its arguments go	settings-warnings	target Plain sets it so: where its arguments go in the c, objective-c, c++ and objective-c++ compile lines
+WARNING_CFLAGS = -Wall: no golden shows where its arguments go	settings-warnings	target Flipped sets it so: where its arguments go in the c, objective-c, c++ and objective-c++ compile lines
+WARNING_CFLAGS = -Wextra -Wall -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wundeclared-selector: no golden shows where its arguments go	settings-warnings	target Census sets it so: where its arguments go in the c, objective-c, c++ and objective-c++ compile lines
+a data model compiled, whose generated headers no golden pins	settings-data-model	an application compiling Model.xcdatamodeld with no code generation, as iTerm2's (an Xcode 7 model): its header maps and objective-c compile line
+a header in a Headers phase whose file does not exist	settings-header-missing	gone.h and gone.pch in Other's Headers phase, absent on disk: Lib's and Other's maps (on the real targets, headers the skeletons do not lay; the real trees may hold them)
+a header in two Headers phases; no golden pins how Xcode maps it then	settings-header-two-phases	shared.h in Lib's and Other's Headers phases: both targets' maps
+a header of type sourcecode.cpp.h in the project	settings-header-same-name	lru.hpp, a sourcecode.cpp.h in the project and no phase, as iTerm2's lrucache.hpp: whether and how the maps hold it
+header map own-target-headers: two headers one key names	settings-header-same-name	a/dup.h and b/dup.h in Lib's Headers phase, and twice.h by two file references: the entry each map keeps for the one key
+header map project-headers: two headers one key names	settings-header-same-name	a/dup.h and b/dup.h in Lib's Headers phase, and twice.h by two file references: the entry each map keeps for the one key
+the header-map entries of a com.apple.product-type.application	settings-product-types	App with App.h in its Headers phase: the entries the maps give an application's headers
+the header-map entries of a com.apple.product-type.framework	settings-product-types	Fw with Fw.h Public, FwPrivate.h Private and FwProject.h project: the entries the maps give them
+queued	settings-std-default	Apple clang 27.2's default C and C++ standards: Default leaves both standards unset; with capture.txt's macros line, golden.macros.Default.LANG.txt holds __STDC_VERSION__, __cplusplus and __STRICT_ANSI__ as clang predefines them under xcodebuild's own arguments
+queued	settings-warnings	warnings and debug info (GCC_WARN_*, CLANG_WARN_*, WARNING_CFLAGS, DEBUG_INFORMATION_FORMAT): Census, Flipped and Plain, above: the c, objective-c, c++ and objective-c++ compile lines
+queued	settings-spaced	a spaced project directory and build directory: capture.txt's `under with space` puts the copy and SYMROOT/OBJROOT in .../settings-spaced/with space; HEADER_SEARCH_PATHS $(SRCROOT)/inc and GCC_PREPROCESSOR_DEFINITIONS DIR=$(PROJECT_DIR) take the space in through a reference, and Xcode's default search paths through the build directory: settings, c compile line, maps
+queued	settings-quotes	mid-word quotes: GCC_PREPROCESSOR_DEFINITIONS NAME="Foo" A="x y" E"C"D S='q r' X'T'U, double and single quotes opening and closing within words: how Xcode splits them, in the c compile line (each split harmless to the compile, so the build cannot fail on it)
+queued	settings-header-two-phases	a header in two targets' Headers phases: as its census root, above
+queued	settings-product-types	a framework with Public and Private headers: Fw, as its census root, above
+queued	settings-unit-test	a unit-test target: Tests, a com.apple.product-type.bundle.unit-test with no host: its defaults, objective-c compile line and maps
+queued	settings-more-products	a dylib target (and a bundle): Dylib (c) and Bundle (objective-c): their defaults, compile lines and maps
+queued	settings-debug	a debug configuration (ONLY_ACTIVE_ARCH = YES): configurations Debug (built; the project's ONLY_ACTIVE_ARCH = YES) and Release: both settings, and Debug's c compile line
+queued	settings-archs	a level-set ARCHS: X86 (ARCHS = x86_64) and Both (arm64 x86_64): settings and c compile lines with no command-line ARCHS override
+queued	settings-deployment-12	settings-deployment built at 12.0: Lib at MACOSX_DEPLOYMENT_TARGET = 12.0, built: settings and the c compile line's -target
+queued	settings-deployment-range	deployment targets 10.10, 10.11 and 11.x to 26.x: kind show (Xcode 27 builds only 12.0 to 27.2): settings at 10.7, 10.8, 10.10, 10.11, 10.12 (iTerm2's among them), 11.0, 13.0, 14.0, 15.0 and 26.0
+queued	settings-compile	c99, gnu++0x, GCC_OPTIMIZATION_LEVEL 3 and s: On and Off, above
+queued	settings-flipped	flipped inputs for derived table values (IS_UNOPTIMIZED_BUILD): O0 (GCC_OPTIMIZATION_LEVEL = 0) and O0Arc (also CLANG_ENABLE_OBJC_ARC = YES): settings, c and objective-c compile lines
+queued	settings-user-paths	ALWAYS_SEARCH_USER_PATHS = NO (header maps and search paths): as its census root, above
+queued	settings-product-types	HEADERMAP_USES_VFS for an application: App, as its census root, above

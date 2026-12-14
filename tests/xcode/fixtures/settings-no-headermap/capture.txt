@@ -1,0 +1,3 @@
+kind build
+configurations Release
+languages App objective-c

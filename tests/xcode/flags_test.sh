@@ -23,6 +23,7 @@ LC_ALL=C; export LC_ALL
 HERE=$(cd "$(dirname "$0")" && pwd)
 FX=$HERE/fixtures
 . "$HERE/lib/chain.sh"
+. "$HERE/lib/pending.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/xcode-flags.XXXXXX") || exit 1
 passed=
 trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
@@ -190,6 +191,7 @@ std_setting() {
 n=0 nstd=0 lines=0 ident=0 nfirst=0
 for d in "$FX"/*/; do
   name=$(basename "$d")
+  pending "$name" && continue
   [ -f "$d/capture.txt" ] || continue
   [ "$(sed -n 's/^kind //p' "$d/capture.txt")" = build ] || continue
   c=$(sed -n 's/^configurations \([^ ]*\).*/\1/p' "$d/capture.txt")

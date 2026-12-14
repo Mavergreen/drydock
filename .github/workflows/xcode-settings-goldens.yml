@@ -48,6 +48,11 @@ jobs:
               grep -qF "name = $c;" "$p" 2>/dev/null || grep -qF "name = \"$c\";" "$p" 2>/dev/null ||
                 flunk "$d: its project has no configuration $c"
             done
+            ! grep '^macros' "$d/capture.txt" | grep -qvE '^macros( [A-Za-z_][A-Za-z0-9_]*)+$' ||
+              flunk "$d: its macros line is not macro names"
+            ! grep -q '^macros' "$d/capture.txt" || [ "$kind" = build ] || flunk "$d: macros, but kind $kind, not build"
+            [ "$(grep -c '^under' "$d/capture.txt")" -le 1 ] && ! grep -qE '^under($| ?$| (\.|\.\.)$|.*/)' "$d/capture.txt" ||
+              flunk "$d: its under line is not one directory name"
             if [ "$kind" = build ] && [ -s "$d/targets.txt" ]; then
               while IFS= read -r t; do
                 grep -q "^languages $t [^ ]" "$d/capture.txt" || flunk "$d: kind build, but no languages line for $t"

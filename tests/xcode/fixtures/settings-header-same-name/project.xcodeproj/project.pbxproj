@@ -1,0 +1,202 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2A500000000000000000007 /* dup.h in Headers */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A500000000000000000006 /* dup.h */;
+		};
+		B2A500000000000000000009 /* dup.h in Headers */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A500000000000000000008 /* dup.h */;
+		};
+		B2A50000000000000000000B /* twice.h in Headers */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A50000000000000000000A /* twice.h */;
+		};
+		B2A50000000000000000000E /* Lib.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A50000000000000000000D /* Lib.c */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2A500000000000000000001 /* twice.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = twice.h;
+			sourceTree = "<group>";
+		};
+		B2A500000000000000000002 /* lru.hpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.h;
+			path = lru.hpp;
+			sourceTree = "<group>";
+		};
+		B2A500000000000000000004 /* libLib.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libLib.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2A500000000000000000006 /* dup.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = a/dup.h;
+			sourceTree = "<group>";
+		};
+		B2A500000000000000000008 /* dup.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = b/dup.h;
+			sourceTree = "<group>";
+		};
+		B2A50000000000000000000A /* twice.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = twice.h;
+			sourceTree = "<group>";
+		};
+		B2A50000000000000000000D /* Lib.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Lib.c;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2A500000000000000000011 = {
+			isa = PBXGroup;
+			children = (
+				B2A500000000000000000001 /* twice.h */,
+				B2A500000000000000000002 /* lru.hpp */,
+				B2A500000000000000000006 /* dup.h */,
+				B2A500000000000000000008 /* dup.h */,
+				B2A50000000000000000000A /* twice.h */,
+				B2A50000000000000000000D /* Lib.c */,
+				B2A500000000000000000012 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2A500000000000000000012 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2A500000000000000000004 /* libLib.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXHeadersBuildPhase section */
+		B2A500000000000000000005 /* Headers */ = {
+			isa = PBXHeadersBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2A500000000000000000007 /* dup.h in Headers */,
+				B2A500000000000000000009 /* dup.h in Headers */,
+				B2A50000000000000000000B /* twice.h in Headers */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXHeadersBuildPhase section */
+
+/* Begin PBXNativeTarget section */
+		B2A500000000000000000003 /* Lib */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2A50000000000000000000F /* Build configuration list for PBXNativeTarget "Lib" */;
+			buildPhases = (
+				B2A500000000000000000005 /* Headers */,
+				B2A50000000000000000000C /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Lib;
+			productName = Lib;
+			productReference = B2A500000000000000000004 /* libLib.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2A500000000000000000013 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2A500000000000000000014 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2A500000000000000000011;
+			productRefGroup = B2A500000000000000000012 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2A500000000000000000003 /* Lib */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2A50000000000000000000C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2A50000000000000000000E /* Lib.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2A500000000000000000010 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2A500000000000000000015 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2A50000000000000000000F /* Build configuration list for PBXNativeTarget "Lib" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2A500000000000000000010 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2A500000000000000000014 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2A500000000000000000015 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B2A500000000000000000013 /* Project object */;
+}

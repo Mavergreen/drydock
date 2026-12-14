@@ -1,0 +1,4 @@
+kind build
+configurations Release
+languages Lib c
+languages Other c

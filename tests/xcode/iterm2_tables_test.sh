@@ -8,7 +8,9 @@
 #   Deployment, ColorPicker's Release), through the key map below; no xcode row is missing for an INCLUDES or DEFINES
 #   element drydock resolves, and no iterm2 row names one. A key whose setting is unset takes the defaults table's
 #   value for the target's product type; one the table refuses for that type must say so in its why. describe
-#   refuses every one of these targets today, each with the reason pinned below, byte for byte.
+#   refuses every one of these targets today, each with the reason pinned below, byte for byte. tests/xcode/census.txt
+#   is exactly what scripts/xcode-census.sh prints of them (every refusal, describe --all-refusals), and its first line
+#   for each target is the plain refusal.
 set -u
 : "${DRYDOCK_XCODE:?names the built drydock-xcode (CTest sets it)}"
 X=$DRYDOCK_XCODE
@@ -19,6 +21,7 @@ JC=$HERE/lib/json-check.sh
 DEFAULTS=$HERE/../../src/xcode/defaults_27.h
 . "$HERE/lib/skeleton.sh"
 . "$HERE/lib/chain.sh"
+. "$HERE/lib/first-line.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/xcode-iterm2-tables.XXXXXX") || exit 1
 passed=
 trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
@@ -416,6 +419,42 @@ for case in "Arc:ARC ON|OBJC_WEAK ON|C_STANDARD 11|C_EXTENSIONS ON|CXX_STANDARD 
     esac
   fi
 done
+
+# The census: tests/xcode/census.txt is exactly what scripts/xcode-census.sh prints of the 10 targets, and each
+# target's first census line is describe's plain refusal, as first_line has it.
+rc=0
+sh "$HERE/../../scripts/xcode-census.sh" "$X" "$FX" >"$T/census" 2>"$T/cerr" || rc=$?
+if [ "$rc" != 0 ]; then flunk "scripts/xcode-census.sh: exit $rc, $(cat "$T/cerr")"
+elif cmp -s "$T/census" "$HERE/census.txt"; then pass "tests/xcode/census.txt is what scripts/xcode-census.sh prints"
+else flunk "tests/xcode/census.txt differs from what scripts/xcode-census.sh prints: $(diff "$HERE/census.txt" "$T/census" | head -3)"; fi
+# Control: ColorPicker with ALWAYS_SEARCH_USER_PATHS = YES makes another census, differing in its lines alone.
+mkdir -p "$T/fxc" && for f in colorpicker-3.2.9 iterm2-3.0.15 iterm2-3.2.9; do cp -R "$FX/$f" "$T/fxc/$f" || exit 1; done
+sed 's/ALWAYS_SEARCH_USER_PATHS = NO;/ALWAYS_SEARCH_USER_PATHS = YES;/' "$FX/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" \
+  >"$T/fxc/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" || exit 1
+rc=0
+sh "$HERE/../../scripts/xcode-census.sh" "$X" "$T/fxc" >"$T/census2" 2>"$T/cerr" || rc=$?
+if [ "$rc" = 0 ] && ! cmp -s "$T/census2" "$HERE/census.txt" &&
+  [ "$(grep -v '^colorpicker-3.2.9	' "$T/census2")" = "$(grep -v '^colorpicker-3.2.9	' "$HERE/census.txt")" ]; then
+  pass "control: ColorPicker searching user paths changes its census lines and no others"
+else flunk "control: the census of ColorPicker with ALWAYS_SEARCH_USER_PATHS = YES: exit $rc, $(cat "$T/cerr")"; fi
+nc=0
+for fc in $FIXTURES; do
+  f=${fc%%:*} c=${fc#*:}
+  rm -rf "$T/w"; mkdir -p "$T/w"
+  lay_skeleton "$FX/$f" "$T/w/$f" || { flunk "$f: could not lay it out"; continue; }
+  W=$(cd -P "$T/w/$f" && pwd)
+  for tg in $(grep -v '^#' "$FX/$f/iterm2-table.tsv" | cut -f1 | uniq); do
+    rc=0
+    # shellcheck disable=SC2086
+    limit 60 "$X" describe --configuration "$c" --xcode 27 $DIRS --target "$tg" "$W/project.xcodeproj" \
+      >/dev/null 2>"$T/err" || rc=$?
+    plain=$(sed -e "s|$W|@PROJECT@|g" -e "s|$B|@BUILD@|g" -e "s|$S|@SDK@|g" -e "s|$D|@DEVELOPER@|g" "$T/err")
+    line1=$(awk -F'\t' -v f="$f" -v t="$tg" '$1 == f && $2 == t { print $3; exit }' "$HERE/census.txt")
+    if [ "$rc" = 1 ] && first_line "$plain" "$line1"; then nc=$((nc + 1))
+    else flunk "$f $tg: describe exit $rc, '$plain', yet the census's line 1 is '$line1'"; fi
+  done
+done
+[ "$nc" = 10 ] && pass "each of the 10 targets' census line 1 is its plain refusal" || flunk "$nc of 10 census line 1s are the plain refusal"
 
 # The switch point. describe refuses every target of the tables today, so the flags layer compares nothing of them;
 # each refusal is pinned here byte for byte. When a capture lifts one, its line fails: then compare that target's

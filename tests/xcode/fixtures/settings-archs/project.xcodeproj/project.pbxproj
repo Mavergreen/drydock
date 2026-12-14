@@ -1,0 +1,201 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2B900000000000000000005 /* X86.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2B900000000000000000004 /* X86.c */;
+		};
+		B2B90000000000000000000C /* Both.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2B90000000000000000000B /* Both.c */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2B900000000000000000002 /* libX86.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libX86.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2B900000000000000000004 /* X86.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = X86.c;
+			sourceTree = "<group>";
+		};
+		B2B900000000000000000009 /* libBoth.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libBoth.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2B90000000000000000000B /* Both.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Both.c;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2B90000000000000000000F = {
+			isa = PBXGroup;
+			children = (
+				B2B900000000000000000004 /* X86.c */,
+				B2B90000000000000000000B /* Both.c */,
+				B2B900000000000000000010 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2B900000000000000000010 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2B900000000000000000002 /* libX86.a */,
+				B2B900000000000000000009 /* libBoth.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B2B900000000000000000001 /* X86 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2B900000000000000000006 /* Build configuration list for PBXNativeTarget "X86" */;
+			buildPhases = (
+				B2B900000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = X86;
+			productName = X86;
+			productReference = B2B900000000000000000002 /* libX86.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2B900000000000000000008 /* Both */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2B90000000000000000000D /* Build configuration list for PBXNativeTarget "Both" */;
+			buildPhases = (
+				B2B90000000000000000000A /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Both;
+			productName = Both;
+			productReference = B2B900000000000000000009 /* libBoth.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2B900000000000000000011 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2B900000000000000000012 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2B90000000000000000000F;
+			productRefGroup = B2B900000000000000000010 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2B900000000000000000001 /* X86 */,
+				B2B900000000000000000008 /* Both */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2B900000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2B900000000000000000005 /* X86.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2B90000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2B90000000000000000000C /* Both.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2B900000000000000000007 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = x86_64;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2B90000000000000000000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = "arm64 x86_64";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2B900000000000000000013 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2B900000000000000000006 /* Build configuration list for PBXNativeTarget "X86" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2B900000000000000000007 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2B90000000000000000000D /* Build configuration list for PBXNativeTarget "Both" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2B90000000000000000000E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2B900000000000000000012 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2B900000000000000000013 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B2B900000000000000000011 /* Project object */;
+}

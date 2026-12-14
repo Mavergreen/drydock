@@ -1,0 +1,448 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2A800000000000000000005 /* Census.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A800000000000000000004 /* Census.c */;
+		};
+		B2A800000000000000000007 /* Census.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A800000000000000000006 /* Census.m */;
+		};
+		B2A800000000000000000009 /* Census.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A800000000000000000008 /* Census.cpp */;
+		};
+		B2A80000000000000000000B /* Census.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A80000000000000000000A /* Census.mm */;
+		};
+		B2A800000000000000000012 /* Flipped.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A800000000000000000011 /* Flipped.c */;
+		};
+		B2A800000000000000000014 /* Flipped.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A800000000000000000013 /* Flipped.m */;
+		};
+		B2A800000000000000000016 /* Flipped.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A800000000000000000015 /* Flipped.cpp */;
+		};
+		B2A800000000000000000018 /* Flipped.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A800000000000000000017 /* Flipped.mm */;
+		};
+		B2A80000000000000000001F /* Plain.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A80000000000000000001E /* Plain.c */;
+		};
+		B2A800000000000000000021 /* Plain.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A800000000000000000020 /* Plain.m */;
+		};
+		B2A800000000000000000023 /* Plain.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A800000000000000000022 /* Plain.cpp */;
+		};
+		B2A800000000000000000025 /* Plain.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2A800000000000000000024 /* Plain.mm */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2A800000000000000000002 /* libCensus.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libCensus.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2A800000000000000000004 /* Census.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Census.c;
+			sourceTree = "<group>";
+		};
+		B2A800000000000000000006 /* Census.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = Census.m;
+			sourceTree = "<group>";
+		};
+		B2A800000000000000000008 /* Census.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = Census.cpp;
+			sourceTree = "<group>";
+		};
+		B2A80000000000000000000A /* Census.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = Census.mm;
+			sourceTree = "<group>";
+		};
+		B2A80000000000000000000F /* libFlipped.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libFlipped.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2A800000000000000000011 /* Flipped.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Flipped.c;
+			sourceTree = "<group>";
+		};
+		B2A800000000000000000013 /* Flipped.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = Flipped.m;
+			sourceTree = "<group>";
+		};
+		B2A800000000000000000015 /* Flipped.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = Flipped.cpp;
+			sourceTree = "<group>";
+		};
+		B2A800000000000000000017 /* Flipped.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = Flipped.mm;
+			sourceTree = "<group>";
+		};
+		B2A80000000000000000001C /* libPlain.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libPlain.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2A80000000000000000001E /* Plain.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Plain.c;
+			sourceTree = "<group>";
+		};
+		B2A800000000000000000020 /* Plain.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = Plain.m;
+			sourceTree = "<group>";
+		};
+		B2A800000000000000000022 /* Plain.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = Plain.cpp;
+			sourceTree = "<group>";
+		};
+		B2A800000000000000000024 /* Plain.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = Plain.mm;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2A800000000000000000028 = {
+			isa = PBXGroup;
+			children = (
+				B2A800000000000000000004 /* Census.c */,
+				B2A800000000000000000006 /* Census.m */,
+				B2A800000000000000000008 /* Census.cpp */,
+				B2A80000000000000000000A /* Census.mm */,
+				B2A800000000000000000011 /* Flipped.c */,
+				B2A800000000000000000013 /* Flipped.m */,
+				B2A800000000000000000015 /* Flipped.cpp */,
+				B2A800000000000000000017 /* Flipped.mm */,
+				B2A80000000000000000001E /* Plain.c */,
+				B2A800000000000000000020 /* Plain.m */,
+				B2A800000000000000000022 /* Plain.cpp */,
+				B2A800000000000000000024 /* Plain.mm */,
+				B2A800000000000000000029 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2A800000000000000000029 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2A800000000000000000002 /* libCensus.a */,
+				B2A80000000000000000000F /* libFlipped.a */,
+				B2A80000000000000000001C /* libPlain.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B2A800000000000000000001 /* Census */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2A80000000000000000000C /* Build configuration list for PBXNativeTarget "Census" */;
+			buildPhases = (
+				B2A800000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Census;
+			productName = Census;
+			productReference = B2A800000000000000000002 /* libCensus.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2A80000000000000000000E /* Flipped */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2A800000000000000000019 /* Build configuration list for PBXNativeTarget "Flipped" */;
+			buildPhases = (
+				B2A800000000000000000010 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Flipped;
+			productName = Flipped;
+			productReference = B2A80000000000000000000F /* libFlipped.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2A80000000000000000001B /* Plain */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2A800000000000000000026 /* Build configuration list for PBXNativeTarget "Plain" */;
+			buildPhases = (
+				B2A80000000000000000001D /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Plain;
+			productName = Plain;
+			productReference = B2A80000000000000000001C /* libPlain.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2A80000000000000000002A /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2A80000000000000000002B /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2A800000000000000000028;
+			productRefGroup = B2A800000000000000000029 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2A800000000000000000001 /* Census */,
+				B2A80000000000000000000E /* Flipped */,
+				B2A80000000000000000001B /* Plain */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2A800000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2A800000000000000000005 /* Census.c in Sources */,
+				B2A800000000000000000007 /* Census.m in Sources */,
+				B2A800000000000000000009 /* Census.cpp in Sources */,
+				B2A80000000000000000000B /* Census.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2A800000000000000000010 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2A800000000000000000012 /* Flipped.c in Sources */,
+				B2A800000000000000000014 /* Flipped.m in Sources */,
+				B2A800000000000000000016 /* Flipped.cpp in Sources */,
+				B2A800000000000000000018 /* Flipped.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2A80000000000000000001D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2A80000000000000000001F /* Plain.c in Sources */,
+				B2A800000000000000000021 /* Plain.m in Sources */,
+				B2A800000000000000000023 /* Plain.cpp in Sources */,
+				B2A800000000000000000025 /* Plain.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2A80000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				GCC_GENERATE_DEBUGGING_SYMBOLS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = NO;
+				GCC_WARN_ABOUT_MISSING_PROTOTYPES = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_FOUR_CHARACTER_CONSTANTS = NO;
+				GCC_WARN_MISSING_PARENTHESES = YES;
+				GCC_WARN_PROTOTYPE_CONVERSION = NO;
+				GCC_WARN_SHADOW = YES;
+				GCC_WARN_SIGN_COMPARE = NO;
+				GCC_WARN_TYPECHECK_CALLS_TO_PRINTF = YES;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNKNOWN_PRAGMAS = NO;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_LABEL = YES;
+				GCC_WARN_UNUSED_PARAMETER = NO;
+				GCC_WARN_UNUSED_VALUE = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				WARNING_CFLAGS = "-Wextra -Wall -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wundeclared-selector";
+			};
+			name = Release;
+		};
+		B2A80000000000000000001A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = NO;
+				CLANG_WARN_BOOL_CONVERSION = NO;
+				CLANG_WARN_COMMA = NO;
+				CLANG_WARN_CONSTANT_CONVERSION = NO;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = NO;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = NO;
+				CLANG_WARN_EMPTY_BODY = NO;
+				CLANG_WARN_ENUM_CONVERSION = NO;
+				CLANG_WARN_INFINITE_RECURSION = NO;
+				CLANG_WARN_INT_CONVERSION = NO;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = NO;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = NO;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = NO;
+				CLANG_WARN_OBJC_ROOT_CLASS = NO;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = NO;
+				CLANG_WARN_STRICT_PROTOTYPES = NO;
+				CLANG_WARN_SUSPICIOUS_MOVE = NO;
+				CLANG_WARN_UNREACHABLE_CODE = NO;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				GCC_GENERATE_DEBUGGING_SYMBOLS = NO;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_MISSING_PROTOTYPES = NO;
+				GCC_WARN_ABOUT_RETURN_TYPE = NO;
+				GCC_WARN_FOUR_CHARACTER_CONSTANTS = YES;
+				GCC_WARN_MISSING_PARENTHESES = NO;
+				GCC_WARN_PROTOTYPE_CONVERSION = YES;
+				GCC_WARN_SHADOW = NO;
+				GCC_WARN_SIGN_COMPARE = YES;
+				GCC_WARN_TYPECHECK_CALLS_TO_PRINTF = NO;
+				GCC_WARN_UNDECLARED_SELECTOR = NO;
+				GCC_WARN_UNINITIALIZED_AUTOS = NO;
+				GCC_WARN_UNKNOWN_PRAGMAS = YES;
+				GCC_WARN_UNUSED_FUNCTION = NO;
+				GCC_WARN_UNUSED_LABEL = NO;
+				GCC_WARN_UNUSED_PARAMETER = YES;
+				GCC_WARN_UNUSED_VALUE = NO;
+				GCC_WARN_UNUSED_VARIABLE = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				WARNING_CFLAGS = "-Wall";
+			};
+			name = Release;
+		};
+		B2A800000000000000000027 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				WARNING_CFLAGS = "-Wall -Wpartial-availability";
+			};
+			name = Release;
+		};
+		B2A80000000000000000002C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2A80000000000000000000C /* Build configuration list for PBXNativeTarget "Census" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2A80000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2A800000000000000000019 /* Build configuration list for PBXNativeTarget "Flipped" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2A80000000000000000001A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2A800000000000000000026 /* Build configuration list for PBXNativeTarget "Plain" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2A800000000000000000027 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2A80000000000000000002B /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2A80000000000000000002C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B2A80000000000000000002A /* Project object */;
+}

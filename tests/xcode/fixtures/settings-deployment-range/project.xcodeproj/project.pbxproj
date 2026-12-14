@@ -1,0 +1,673 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2BB00000000000000000005 /* Mac10_7.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2BB00000000000000000004 /* Mac10_7.c */;
+		};
+		B2BB0000000000000000000C /* Mac10_8.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2BB0000000000000000000B /* Mac10_8.c */;
+		};
+		B2BB00000000000000000013 /* Mac10_10.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2BB00000000000000000012 /* Mac10_10.c */;
+		};
+		B2BB0000000000000000001A /* Mac10_11.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2BB00000000000000000019 /* Mac10_11.c */;
+		};
+		B2BB00000000000000000021 /* Mac10_12.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2BB00000000000000000020 /* Mac10_12.c */;
+		};
+		B2BB00000000000000000028 /* Mac11_0.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2BB00000000000000000027 /* Mac11_0.c */;
+		};
+		B2BB0000000000000000002F /* Mac13_0.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2BB0000000000000000002E /* Mac13_0.c */;
+		};
+		B2BB00000000000000000036 /* Mac14_0.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2BB00000000000000000035 /* Mac14_0.c */;
+		};
+		B2BB0000000000000000003D /* Mac15_0.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2BB0000000000000000003C /* Mac15_0.c */;
+		};
+		B2BB00000000000000000044 /* Mac26_0.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2BB00000000000000000043 /* Mac26_0.c */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2BB00000000000000000002 /* libMac10_7.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libMac10_7.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2BB00000000000000000004 /* Mac10_7.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Mac10_7.c;
+			sourceTree = "<group>";
+		};
+		B2BB00000000000000000009 /* libMac10_8.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libMac10_8.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2BB0000000000000000000B /* Mac10_8.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Mac10_8.c;
+			sourceTree = "<group>";
+		};
+		B2BB00000000000000000010 /* libMac10_10.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libMac10_10.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2BB00000000000000000012 /* Mac10_10.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Mac10_10.c;
+			sourceTree = "<group>";
+		};
+		B2BB00000000000000000017 /* libMac10_11.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libMac10_11.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2BB00000000000000000019 /* Mac10_11.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Mac10_11.c;
+			sourceTree = "<group>";
+		};
+		B2BB0000000000000000001E /* libMac10_12.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libMac10_12.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2BB00000000000000000020 /* Mac10_12.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Mac10_12.c;
+			sourceTree = "<group>";
+		};
+		B2BB00000000000000000025 /* libMac11_0.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libMac11_0.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2BB00000000000000000027 /* Mac11_0.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Mac11_0.c;
+			sourceTree = "<group>";
+		};
+		B2BB0000000000000000002C /* libMac13_0.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libMac13_0.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2BB0000000000000000002E /* Mac13_0.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Mac13_0.c;
+			sourceTree = "<group>";
+		};
+		B2BB00000000000000000033 /* libMac14_0.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libMac14_0.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2BB00000000000000000035 /* Mac14_0.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Mac14_0.c;
+			sourceTree = "<group>";
+		};
+		B2BB0000000000000000003A /* libMac15_0.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libMac15_0.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2BB0000000000000000003C /* Mac15_0.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Mac15_0.c;
+			sourceTree = "<group>";
+		};
+		B2BB00000000000000000041 /* libMac26_0.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libMac26_0.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2BB00000000000000000043 /* Mac26_0.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Mac26_0.c;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2BB00000000000000000047 = {
+			isa = PBXGroup;
+			children = (
+				B2BB00000000000000000004 /* Mac10_7.c */,
+				B2BB0000000000000000000B /* Mac10_8.c */,
+				B2BB00000000000000000012 /* Mac10_10.c */,
+				B2BB00000000000000000019 /* Mac10_11.c */,
+				B2BB00000000000000000020 /* Mac10_12.c */,
+				B2BB00000000000000000027 /* Mac11_0.c */,
+				B2BB0000000000000000002E /* Mac13_0.c */,
+				B2BB00000000000000000035 /* Mac14_0.c */,
+				B2BB0000000000000000003C /* Mac15_0.c */,
+				B2BB00000000000000000043 /* Mac26_0.c */,
+				B2BB00000000000000000048 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2BB00000000000000000048 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2BB00000000000000000002 /* libMac10_7.a */,
+				B2BB00000000000000000009 /* libMac10_8.a */,
+				B2BB00000000000000000010 /* libMac10_10.a */,
+				B2BB00000000000000000017 /* libMac10_11.a */,
+				B2BB0000000000000000001E /* libMac10_12.a */,
+				B2BB00000000000000000025 /* libMac11_0.a */,
+				B2BB0000000000000000002C /* libMac13_0.a */,
+				B2BB00000000000000000033 /* libMac14_0.a */,
+				B2BB0000000000000000003A /* libMac15_0.a */,
+				B2BB00000000000000000041 /* libMac26_0.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B2BB00000000000000000001 /* Mac10_7 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2BB00000000000000000006 /* Build configuration list for PBXNativeTarget "Mac10_7" */;
+			buildPhases = (
+				B2BB00000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Mac10_7;
+			productName = Mac10_7;
+			productReference = B2BB00000000000000000002 /* libMac10_7.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2BB00000000000000000008 /* Mac10_8 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2BB0000000000000000000D /* Build configuration list for PBXNativeTarget "Mac10_8" */;
+			buildPhases = (
+				B2BB0000000000000000000A /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Mac10_8;
+			productName = Mac10_8;
+			productReference = B2BB00000000000000000009 /* libMac10_8.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2BB0000000000000000000F /* Mac10_10 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2BB00000000000000000014 /* Build configuration list for PBXNativeTarget "Mac10_10" */;
+			buildPhases = (
+				B2BB00000000000000000011 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Mac10_10;
+			productName = Mac10_10;
+			productReference = B2BB00000000000000000010 /* libMac10_10.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2BB00000000000000000016 /* Mac10_11 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2BB0000000000000000001B /* Build configuration list for PBXNativeTarget "Mac10_11" */;
+			buildPhases = (
+				B2BB00000000000000000018 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Mac10_11;
+			productName = Mac10_11;
+			productReference = B2BB00000000000000000017 /* libMac10_11.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2BB0000000000000000001D /* Mac10_12 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2BB00000000000000000022 /* Build configuration list for PBXNativeTarget "Mac10_12" */;
+			buildPhases = (
+				B2BB0000000000000000001F /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Mac10_12;
+			productName = Mac10_12;
+			productReference = B2BB0000000000000000001E /* libMac10_12.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2BB00000000000000000024 /* Mac11_0 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2BB00000000000000000029 /* Build configuration list for PBXNativeTarget "Mac11_0" */;
+			buildPhases = (
+				B2BB00000000000000000026 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Mac11_0;
+			productName = Mac11_0;
+			productReference = B2BB00000000000000000025 /* libMac11_0.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2BB0000000000000000002B /* Mac13_0 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2BB00000000000000000030 /* Build configuration list for PBXNativeTarget "Mac13_0" */;
+			buildPhases = (
+				B2BB0000000000000000002D /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Mac13_0;
+			productName = Mac13_0;
+			productReference = B2BB0000000000000000002C /* libMac13_0.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2BB00000000000000000032 /* Mac14_0 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2BB00000000000000000037 /* Build configuration list for PBXNativeTarget "Mac14_0" */;
+			buildPhases = (
+				B2BB00000000000000000034 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Mac14_0;
+			productName = Mac14_0;
+			productReference = B2BB00000000000000000033 /* libMac14_0.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2BB00000000000000000039 /* Mac15_0 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2BB0000000000000000003E /* Build configuration list for PBXNativeTarget "Mac15_0" */;
+			buildPhases = (
+				B2BB0000000000000000003B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Mac15_0;
+			productName = Mac15_0;
+			productReference = B2BB0000000000000000003A /* libMac15_0.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2BB00000000000000000040 /* Mac26_0 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2BB00000000000000000045 /* Build configuration list for PBXNativeTarget "Mac26_0" */;
+			buildPhases = (
+				B2BB00000000000000000042 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Mac26_0;
+			productName = Mac26_0;
+			productReference = B2BB00000000000000000041 /* libMac26_0.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2BB00000000000000000049 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2BB0000000000000000004A /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2BB00000000000000000047;
+			productRefGroup = B2BB00000000000000000048 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2BB00000000000000000001 /* Mac10_7 */,
+				B2BB00000000000000000008 /* Mac10_8 */,
+				B2BB0000000000000000000F /* Mac10_10 */,
+				B2BB00000000000000000016 /* Mac10_11 */,
+				B2BB0000000000000000001D /* Mac10_12 */,
+				B2BB00000000000000000024 /* Mac11_0 */,
+				B2BB0000000000000000002B /* Mac13_0 */,
+				B2BB00000000000000000032 /* Mac14_0 */,
+				B2BB00000000000000000039 /* Mac15_0 */,
+				B2BB00000000000000000040 /* Mac26_0 */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2BB00000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2BB00000000000000000005 /* Mac10_7.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2BB0000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2BB0000000000000000000C /* Mac10_8.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2BB00000000000000000011 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2BB00000000000000000013 /* Mac10_10.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2BB00000000000000000018 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2BB0000000000000000001A /* Mac10_11.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2BB0000000000000000001F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2BB00000000000000000021 /* Mac10_12.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2BB00000000000000000026 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2BB00000000000000000028 /* Mac11_0.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2BB0000000000000000002D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2BB0000000000000000002F /* Mac13_0.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2BB00000000000000000034 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2BB00000000000000000036 /* Mac14_0.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2BB0000000000000000003B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2BB0000000000000000003D /* Mac15_0.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2BB00000000000000000042 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2BB00000000000000000044 /* Mac26_0.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2BB00000000000000000007 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 10.7;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2BB0000000000000000000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 10.8;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2BB00000000000000000015 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 10.10;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2BB0000000000000000001C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 10.11;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2BB00000000000000000023 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 10.12;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2BB0000000000000000002A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 11.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2BB00000000000000000031 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2BB00000000000000000038 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2BB0000000000000000003F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2BB00000000000000000046 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2BB0000000000000000004B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2BB00000000000000000006 /* Build configuration list for PBXNativeTarget "Mac10_7" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2BB00000000000000000007 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2BB0000000000000000000D /* Build configuration list for PBXNativeTarget "Mac10_8" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2BB0000000000000000000E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2BB00000000000000000014 /* Build configuration list for PBXNativeTarget "Mac10_10" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2BB00000000000000000015 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2BB0000000000000000001B /* Build configuration list for PBXNativeTarget "Mac10_11" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2BB0000000000000000001C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2BB00000000000000000022 /* Build configuration list for PBXNativeTarget "Mac10_12" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2BB00000000000000000023 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2BB00000000000000000029 /* Build configuration list for PBXNativeTarget "Mac11_0" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2BB0000000000000000002A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2BB00000000000000000030 /* Build configuration list for PBXNativeTarget "Mac13_0" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2BB00000000000000000031 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2BB00000000000000000037 /* Build configuration list for PBXNativeTarget "Mac14_0" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2BB00000000000000000038 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2BB0000000000000000003E /* Build configuration list for PBXNativeTarget "Mac15_0" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2BB0000000000000000003F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2BB00000000000000000045 /* Build configuration list for PBXNativeTarget "Mac26_0" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2BB00000000000000000046 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2BB0000000000000000004A /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2BB0000000000000000004B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B2BB00000000000000000049 /* Project object */;
+}

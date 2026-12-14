@@ -23,15 +23,17 @@
 #
 #        --settings records what Xcode itself says of each named fixture, which must hold a capture.txt:
 #        `kind build|show|refuse`, `configurations C...` (the first is the one built) and, for kind build, one
-#        `languages T LANG...` line per target of targets.txt naming the languages its x86_64 compiles are in.
+#        `languages T LANG...` line per target of targets.txt naming the languages its x86_64 compiles are in; and
+#        optionally, for kind build, `macros NAME...` and, for any kind, `under DIR` (both below).
 #        The Xcode is DEVELOPER_DIR's, else xcode-select's. Test hooks: XCODEBUILD, XCRUN, PLUTIL and GETCONF
 #        (default xcodebuild, xcrun, plutil and getconf, found on the PATH below) name the tools run in their place,
 #        so tests/xcode_goldens_capture_test.sh runs fakes on any host. Each fixture is copied (or, holding a skeleton.txt,
-#        laid out) to XCODE_GOLDENS_ROOT/settings/project/NAME, and every xcodebuild runs under `env -i` with
+#        laid out) to XCODE_GOLDENS_ROOT/settings/project/NAME (NAME/DIR with `under DIR`, one directory name, so
+#        a fixture can sit in a directory with a space), and every xcodebuild runs under `env -i` with
 #        only DEVELOPER_DIR, PATH=/usr/bin:/bin:/usr/sbin:/sbin, and HOME (and CFFIXED_USER_HOME, which Xcode's
 #        CoreFoundation reads in its place) and TMPDIR set to @BUILD@/home and @BUILD@/tmp, so no runner variable or home directory becomes a setting. Its command-line overrides, the
 #        highest settings level and so part of every golden, are exactly these, @BUILD@ being
-#        XCODE_GOLDENS_ROOT/settings/build/NAME:
+#        XCODE_GOLDENS_ROOT/settings/build/NAME (NAME/DIR with `under DIR`):
 #          SYMROOT=@BUILD@ OBJROOT=@BUILD@
 #        For each target T and configuration C, `xcodebuild -project P -target T -configuration C
 #        -showBuildSettings OVERRIDES`: its body (the lines under "Build settings for action build and target
@@ -63,12 +65,17 @@
 #   drop: -ivfsstatcache VALUE
 #   drop: -fmodules-cache-path=*
 #   drop: -fbuild-session-file=*
+#        With `macros NAME...`, each language's kept arguments (the golden's) are run again, from the copy, in
+#        xcodebuild's environment, with -c taken out and -E -dM added, and golden.macros.T.LANG.txt holds, for each
+#        NAME in order, the `#define NAME ...` line clang printed, or `#undef NAME` for one it does not predefine:
+#        Apple clang's own answer, as for the C and C++ standards it takes when Xcode passes no -std=.
 #        Every .hmap in T's TARGET_TEMP_DIR becomes golden.hmap.T.ROLE.txt, as --hmap-dump prints it. ROLE comes
 #        from the CPP_HEADERMAP_FILE* setting (of T's built configuration) that names the file: its name past
 #        CPP_HEADERMAP_FILE_FOR_, lower-cased with hyphens (CPP_HEADERMAP_FILE_FOR_OWN_TARGET_HEADERS:
 #        own-target-headers), or `traditional` for CPP_HEADERMAP_FILE itself. A map no setting names is
 #        PRODUCT_NAME-ROLE.hmap, or PRODUCT_NAME.hmap (`traditional`), PRODUCT_NAME possibly empty (Xcode's
-#        default: Xcode 27.2 names that target's maps -own-target-headers.hmap and so on); any other fails. Kind refuse records only exit.settings, the -showBuildSettings status for its one
+#        default: Xcode 27.2 names that target's maps -own-target-headers.hmap and so on); any other fails. A build
+#        that writes no map fails, unless T's built configuration has USE_HEADERMAP = NO. Kind refuse records only exit.settings, the -showBuildSettings status for its one
 #        target and configuration; what Xcode printed is in the logs. Kinds build and show record exit.settings
 #        0, and any xcodebuild failure there fails the run. A fixture's settings goldens are replaced only when
 #        all of them were captured. A fixture that fails is listed, with the reason and its logs, in
@@ -401,6 +408,32 @@ for lang, (src, argv) in found.items():
 PY
   }
 
+  predefined() {  # ARGS OUT NAME...: each NAME as clang predefines it under ARGS (one argument a line, the golden's)
+    python3 -I - "$PROJ" "$XHOME" "$XTMP" "$DEV" "$@" <<'PY'
+import subprocess, sys
+proj, home, tmp, dev, argsf, out = sys.argv[1:7]
+names = sys.argv[7:]
+def fail(why):
+    sys.stderr.write("xcode-goldens: %s: %s\n" % (argsf, why)); sys.exit(1)
+args = open(argsf, encoding="utf-8").read().split("\n")[:-1]
+if args.count("-c") != 1: fail("%d -c arguments, not one" % args.count("-c"))
+args.remove("-c")
+env = {"HOME": home, "CFFIXED_USER_HOME": home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": tmp, "DEVELOPER_DIR": dev}
+try:
+    r = subprocess.run(args + ["-E", "-dM"], cwd=proj, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=120)
+except subprocess.TimeoutExpired: fail("clang -E -dM ran past 120 seconds")
+except OSError as e: fail("cannot run %s: %s" % (args[0], e.strerror))
+if r.returncode != 0:
+    sys.stderr.write(r.stderr.decode("utf-8", "replace")); fail("clang -E -dM exited %d" % r.returncode)
+defined = {}
+for l in r.stdout.decode("utf-8", "replace").split("\n"):
+    w = l.split(" ", 2)
+    if len(w) >= 2 and w[0] == "#define": defined[w[1].split("(")[0]] = l
+open(out, "w", encoding="utf-8").write("".join((defined.get(n) or "#undef " + n) + "\n" for n in names))
+PY
+  }
+
   xrun() {  # SECONDS CMD...: CMD under limit, in the capture's environment (XHOME, XTMP)
     _s=$1; shift
     limit "$_s" env -i HOME="$XHOME" CFFIXED_USER_HOME="$XHOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$XTMP" DEVELOPER_DIR="$DEV" "$@"
@@ -456,8 +489,16 @@ PY
     configs=$(sed -n 's/^configurations //p' "$fx/capture.txt")
     case $kind in build | show | refuse) ;; *) die "$n: capture.txt's kind is '$kind', not build, show or refuse" ;; esac
     [ -n "$configs" ] || die "$n: capture.txt names no configurations"
+    ! grep '^macros' "$fx/capture.txt" | grep -qvE '^macros( [A-Za-z_][A-Za-z0-9_]*)+$' ||
+      die "$n: capture.txt's macros line is not macro names"
+    macros=$(sed -n 's/^macros //p' "$fx/capture.txt")
+    [ -z "$macros" ] || [ "$kind" = build ] || die "$n: capture.txt names macros, but its kind is $kind, not build"
+    [ "$(grep -c '^under' "$fx/capture.txt")" -le 1 ] && ! grep -qE '^under($| ?$| (\.|\.\.)$|.*/)' "$fx/capture.txt" ||
+      die "$n: capture.txt's under line is not one directory name"
+    under=$(sed -n 's/^under //p' "$fx/capture.txt")
     PROJ=$ROOT/settings/project/$n BLD=$ROOT/settings/build/$n O=$ROOT/settings/out/$n L=$LOGS/$n
     rm -rf "$PROJ" "$BLD" "$O" "$L"
+    [ -z "$under" ] || PROJ=$PROJ/$under BLD=$BLD/$under
     mkdir -p "$BLD" "$O" "$L"
     if [ -f "$fx/skeleton.txt" ]; then
       lay_skeleton "$fx" "$PROJ" || die "$n: could not lay out its skeleton"
@@ -511,6 +552,11 @@ PY
       elif [ "$crc" != 0 ]; then
         die "$n: $t's compile lines"
       fi
+      for l in $langs; do
+        [ -z "$macros" ] && break
+        # shellcheck disable=SC2086 # macros is a list of words
+        predefined "$O/flags.$t/$l.args" "$O/flags.$t/$l.macros" $macros || die "$n: $t's $l predefined macros"
+      done
       : >"$ROOT/settings/built"
       ttd=$(setting_of "$O/settings.$t.$first.raw" TARGET_TEMP_DIR)
       pn=$(setting_of "$O/settings.$t.$first.raw" PRODUCT_NAME)
@@ -524,7 +570,8 @@ PY
         hmap_dump "$h" >"$O/hmap.$t.$hn.raw" || die "$n: $h is not a header map"
         nh=$((nh + 1))
       done
-      [ "$nh" -gt 0 ] || die "$n: the build of $t wrote no .hmap in $ttd"
+      [ "$nh" -gt 0 ] || [ "$(setting_of "$O/settings.$t.$first.raw" USE_HEADERMAP)" = NO ] ||
+        die "$n: the build of $t wrote no .hmap in $ttd"
     done <"$fx/targets.txt"
 
     # Tokenise into a staging directory, check it, and only then replace the fixture's settings goldens.
@@ -541,6 +588,10 @@ PY
       for a in "$d"/*.args; do
         tokenise "$a" "$F/golden.flags.$t.$(basename "$a" .args).txt" || die "$n: tokenising $a"
       done
+      for m in "$d"/*.macros; do
+        [ -f "$m" ] || continue
+        tokenise "$m" "$F/golden.macros.$t.$(basename "$m" .macros).txt" || die "$n: tokenising $m"
+      done
     done
     for r in "$O"/hmap.*.raw; do
       [ -f "$r" ] || continue
@@ -553,9 +604,9 @@ PY
       cat "$L/host-paths" >&2
       die "$n: goldens hold a host path its project does not: $(tr '\n' ';' <"$L/host-paths")"
     fi
-    rm -f "$fx"/golden.settings.* "$fx"/golden.flags.* "$fx"/golden.hmap.* "$fx/exit.settings"
+    rm -f "$fx"/golden.settings.* "$fx"/golden.flags.* "$fx"/golden.hmap.* "$fx"/golden.macros.* "$fx/exit.settings"
     for g in "$F"/*; do cat "$g" >"$fx/$(basename "$g")"; done
-    echo "$n: $kind, exit.settings $(cat "$fx/exit.settings"), $(ls "$fx" | grep -cE '^golden\.(settings|flags|hmap)\.') goldens"
+    echo "$n: $kind, exit.settings $(cat "$fx/exit.settings"), $(ls "$fx" | grep -cE '^golden\.(settings|flags|hmap|macros)\.') goldens"
     ) 2>"$ROOT/settings/stderr"
     frc=$?
     set -e

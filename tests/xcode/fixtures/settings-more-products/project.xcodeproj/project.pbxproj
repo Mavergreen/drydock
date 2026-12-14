@@ -1,0 +1,200 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2B600000000000000000005 /* Dylib.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2B600000000000000000004 /* Dylib.c */;
+		};
+		B2B60000000000000000000C /* Bundle.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2B60000000000000000000B /* Bundle.m */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2B600000000000000000002 /* libDylib.dylib */ = {
+			isa = PBXFileReference;
+			explicitFileType = "compiled.mach-o.dylib";
+			includeInIndex = 0;
+			path = libDylib.dylib;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2B600000000000000000004 /* Dylib.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Dylib.c;
+			sourceTree = "<group>";
+		};
+		B2B600000000000000000009 /* Bundle.bundle */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = Bundle.bundle;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2B60000000000000000000B /* Bundle.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = Bundle.m;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2B60000000000000000000F = {
+			isa = PBXGroup;
+			children = (
+				B2B600000000000000000004 /* Dylib.c */,
+				B2B60000000000000000000B /* Bundle.m */,
+				B2B600000000000000000010 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2B600000000000000000010 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2B600000000000000000002 /* libDylib.dylib */,
+				B2B600000000000000000009 /* Bundle.bundle */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B2B600000000000000000001 /* Dylib */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2B600000000000000000006 /* Build configuration list for PBXNativeTarget "Dylib" */;
+			buildPhases = (
+				B2B600000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Dylib;
+			productName = Dylib;
+			productReference = B2B600000000000000000002 /* libDylib.dylib */;
+			productType = "com.apple.product-type.library.dynamic";
+		};
+		B2B600000000000000000008 /* Bundle */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2B60000000000000000000D /* Build configuration list for PBXNativeTarget "Bundle" */;
+			buildPhases = (
+				B2B60000000000000000000A /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Bundle;
+			productName = Bundle;
+			productReference = B2B600000000000000000009 /* Bundle.bundle */;
+			productType = "com.apple.product-type.bundle";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2B600000000000000000011 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2B600000000000000000012 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2B60000000000000000000F;
+			productRefGroup = B2B600000000000000000010 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2B600000000000000000001 /* Dylib */,
+				B2B600000000000000000008 /* Bundle */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2B600000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2B600000000000000000005 /* Dylib.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2B60000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2B60000000000000000000C /* Bundle.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2B600000000000000000007 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2B60000000000000000000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2B600000000000000000013 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2B600000000000000000006 /* Build configuration list for PBXNativeTarget "Dylib" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2B600000000000000000007 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2B60000000000000000000D /* Build configuration list for PBXNativeTarget "Bundle" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2B60000000000000000000E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2B600000000000000000012 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2B600000000000000000013 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B2B600000000000000000011 /* Project object */;
+}

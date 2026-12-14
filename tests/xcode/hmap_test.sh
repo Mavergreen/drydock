@@ -23,6 +23,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 FX=$HERE/fixtures
 . "$HERE/lib/skeleton.sh"
 . "$HERE/lib/chain.sh"
+. "$HERE/lib/pending.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/xcode-hmap.XXXXXX") || exit 1
 passed=
 trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
@@ -66,6 +67,7 @@ sums() { (cd "$B" && find . -type f -exec cksum {} \; >"$T/s") || exit 1; sort "
 n=0 nfiles=0 ngold=0 rows=0 nother=0 ident=0
 for d in "$FX"/*/; do
   name=$(basename "$d")
+  pending "$name" && continue
   [ -f "$d/capture.txt" ] || continue
   [ "$(sed -n 's/^kind //p' "$d/capture.txt")" = build ] || continue
   c=$(sed -n 's/^configurations \([^ ]*\).*/\1/p' "$d/capture.txt")

@@ -1,0 +1,4 @@
+kind build
+configurations Release
+languages NoUser c objective-c
+languages User c objective-c

@@ -1,0 +1,4 @@
+kind build
+configurations Release
+languages Default c objective-c c++ objective-c++
+macros __STDC_VERSION__ __cplusplus __STRICT_ANSI__
