@@ -478,6 +478,24 @@ iterm2-3.2.9${TAB}SSKeychain${TAB}(described)
 iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $GMOD
 colorpicker-3.2.9${TAB}ColorPicker${TAB}(described)
 EOF
+# Controls on a described target's own rows, iTerm2 3.2.9's iTerm2 (a sed command, then what the disagreement must
+# name): a scalar one value off, an iterm2 define reclassed xcode, an xcode include dropped, each is seen.
+FLAGS_MUTATIONS="s/^\\(iTerm2${TAB}OPTIMIZATION${TAB}\\)3/\\1s/|the table's OPTIMIZATION s is not in the flags
+s/^\\(iTerm2${TAB}OBJC_WEAK${TAB}\\)ON/\\1OFF/|the table's OBJC_WEAK OFF is not in the flags
+s/^\\(iTerm2${TAB}DEFINES${TAB}ITERM_NO_METAL${TAB}\\)iterm2/\\1xcode/|the table's DEFINES ITERM_NO_METAL is not in the flags
+/^iTerm2${TAB}INCLUDES${TAB}ThirdParty${TAB}/d|the flags give INCLUDES${TAB}ThirdParty, which has no xcode row"
+flags_controls() {
+  _n=0 _m=0
+  printf '%s\n' "$FLAGS_MUTATIONS" >"$T/fmutations"
+  while IFS='|' read -r _sed _want; do
+    _m=$((_m + 1))
+    sed "$_sed" "$T/trows" >"$T/mtrows"
+    if cmp -s "$T/trows" "$T/mtrows"; then flunk "flags control '$_sed' changes no row"; continue; fi
+    _off=$(flags_disagree "$T/mtrows" "$T/keys")
+    case $_off in (*"$_want"*) _n=$((_n + 1)) ;; (*) flunk "flags control '$_sed' is not seen as '$_want': $_off" ;; esac
+  done <"$T/fmutations"
+  [ "$_n" = "$_m" ] && pass "flags layer: $_n mutations of $f $tg's rows are each seen"
+}
 nr=0 nd=0
 for fc in $FIXTURES; do
   f=${fc%%:*} c=${fc#*:}
@@ -508,14 +526,15 @@ for fc in $FIXTURES; do
       if [ -z "$off" ] && [ "$(wc -l <"$T/keys")" -ge 5 ]; then nr=$((nr + 1)); nd=$((nd + 1))
         pass "flags layer: $f $tg, described, agrees with its table ($(grep -c xcode "$T/trows") xcode rows)"
       else flunk "flags layer: $f $tg: $off"; fi
+      [ "$f $tg" != "iterm2-3.2.9 iTerm2" ] || flags_controls
       continue
     fi
     if [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && [ "$got" = "$want" ]; then nr=$((nr + 1))
     else flunk "$f $tg: describe exit $rc, $(wc -c <"$T/raw" | tr -d ' ') bytes, '$got', not the pinned refusal"; fi
   done
 done
-[ "$nr" = 10 ] && pass "describe refuses or describes all 10 targets as pinned ($nd described, compared by the flags layer)" ||
-  flunk "$nr of 10 refusals as pinned"
+[ "$nr" = 10 ] && pass "describe refuses or describes all 10 targets as pinned: $nd compared with their tables by the flags layer, $((nr - nd)) stay refused" ||
+  flunk "$nr of 10 targets as pinned ($nd compared with their tables, $((nr - nd)) refused)"
 
 echo "iterm2_tables_test: $fails failed"
 [ "$fails" -eq 0 ] || exit 1
