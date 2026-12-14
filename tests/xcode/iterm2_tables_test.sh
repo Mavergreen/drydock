@@ -464,13 +464,13 @@ MODEL="target iTerm2 compiles data model Model.xcdatamodeld: its current version
 UPATHS="ALWAYS_SEARCH_USER_PATHS = NO (project:Release) for a com.apple.product-type.framework: no golden pins the header maps or search paths then but for a com.apple.product-type.library.static"
 TPATHS="ALWAYS_SEARCH_USER_PATHS = NO (target:Deployment) for a com.apple.product-type.tool: no golden pins the header maps or search paths then but for a com.apple.product-type.library.static"
 TIP="header iTermTip.h (@PROJECT@/sources/iTermTip.h) is in target iTerm2's Headers phase as a project header and target SSKeychain's as a project one; no golden pins how Xcode maps it then but as a project header of two static libraries"
-PROTO="GCC_WARN_PROTOTYPE_CONVERSION = NO (project:Deployment): Xcode 27.2 does not know it as flags does, and its name says it bears on a compile"
+WEAK="CLANG_ENABLE_OBJC_WEAK = YES (target:Deployment): no golden pins its clang arguments in objective-c"
 cat >"$T/refusals" <<EOF
 iterm2-3.0.15${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $MODEL
 iterm2-3.0.15${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $TIP
 iterm2-3.0.15${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $HMAP: $TIP
 iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $TPATHS
-iterm2-3.2.9${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $PROTO
+iterm2-3.2.9${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $WEAK
 iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $TIP
 iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c: $HMAP: $TIP
 iterm2-3.2.9${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $HMAP: $TIP

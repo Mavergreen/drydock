@@ -200,7 +200,7 @@ echo 1 >"$T/copy/settings-defines/exit.settings"
 echo 'zzzz_host = /Users/runner/work' >>"$T/copy/settings-per-file/golden.settings.Lib.Release.txt"
 printf 'ZZZ\nAAA\n' >>"$T/copy/CATALOG.txt"
 echo nowhere >>"$T/copy/PENDING"
-printf 'settings-objc/golden.flags.Nowhere.c.txt\nsettings-warnings/golden.flags.Lib.c.txt\n' >>"$T/copy/PENDING-FLAGS"
+printf 'settings-objc/golden.flags.Nowhere.c.txt\nsettings-unit-test/golden.flags.Lib.c.txt\n' >>"$T/copy/PENDING-FLAGS"
 rm "$T/copy/settings-spaced/exit.settings"
 echo 'macros __STDC_VERSION__' >>"$T/copy/settings-defines/capture.txt"
 echo 'macros __STDC_VERSION__ __cplusplus' >>"$T/copy/settings-conditions/capture.txt"
@@ -219,7 +219,7 @@ for want in 'mulle-lone-target: missing golden.export.txt' 'mulle-two-targets: e
   'settings-per-file: golden.settings.Lib.Release.txt holds the host path /Users/runner' \
   'PENDING: nowhere is not a settings fixture' 'settings-spaced: uncaptured, yet it holds goldens' \
   'PENDING-FLAGS: settings-objc/golden.flags.Nowhere.c.txt is not a settings fixture' \
-  'PENDING-FLAGS: settings-warnings/golden.flags.Lib.c.txt is of a fixture PENDING lists' \
+  'PENDING-FLAGS: settings-unit-test/golden.flags.Lib.c.txt is of a fixture PENDING lists' \
   'settings-defines: missing golden.macros.Lib.c.txt' \
   'settings-conditions: golden.macros.Lib.c.txt is not a #define or #undef line per name' \
   'settings-objc: holds golden.macros.Arc.c.txt, which its kind build'; do

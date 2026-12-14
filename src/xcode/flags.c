@@ -24,7 +24,7 @@ typedef struct {
 
 /* A row's kind: its cells, or the rule named. */
 enum { K_CELLS, K_STD, K_TARGET, K_SYSROOT, K_DEFINES, K_HMAPS, K_UPATHS, K_IPATHS, K_DERIVED, K_FPATHS, K_WORDS,
-       K_CXXWORDS, K_PREFIX, K_EMPTY_ONLY };
+       K_CXXWORDS, K_PREFIX, K_EMPTY_ONLY, K_WARNING_CFLAGS, K_DEBUG };
 typedef struct {
     const char *name;
     int kind, langs;
@@ -34,6 +34,11 @@ typedef struct {
 #define STATIC_LIBRARY "com.apple.product-type.library.static"
 #define UNSET(arg) {W_UNSET, NULL, NULL, NULL, {arg, NULL}}
 #define ROW1(name, langs, arg) {name, K_CELLS, langs, {UNSET(arg)}}
+#define IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}}
+/* A warning settings-warnings sets: unset (settings-empty), YES and NO (its Census and Flipped). */
+#define WARN(name, langs, unset, yes, no) {name, K_CELLS, langs, {UNSET(unset), IS("YES", yes), IS("NO", no)}}
+/* The same warning in the languages whose goldens show no argument for it, set or not. */
+#define WARN_NONE(name, langs) WARN(name, langs, NULL, NULL, NULL)
 
 /* The settings flags translates, in the order of Xcode 27.2's compile line (settings-empty's goldens, in all four
  * languages, give the order of every argument a setting left unset makes; settings-standards', settings-objc's,
@@ -45,43 +50,75 @@ static const Row kRows[] = {
     {"MACOSX_DEPLOYMENT_TARGET", K_TARGET, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     ROW1("GCC_ENABLE_TRIGRAPHS", ALL, "-Wno-trigraphs"),
     ROW1("GCC_WARN_ABOUT_MISSING_FIELD_INITIALIZERS", ALL, "-Wno-missing-field-initializers"),
-    ROW1("GCC_WARN_ABOUT_MISSING_PROTOTYPES", ALL, "-Wno-missing-prototypes"),
-    ROW1("GCC_WARN_ABOUT_RETURN_TYPE", ALL, "-Wno-return-type"),
+    WARN("GCC_WARN_ABOUT_MISSING_PROTOTYPES", ALL, "-Wno-missing-prototypes", "-Wmissing-prototypes",
+         "-Wno-missing-prototypes"),
+    /* YES_ERROR in Census, YES in Plain: settings-warnings' values other than YES and NO, here and below. */
+    {"GCC_WARN_ABOUT_RETURN_TYPE", K_CELLS, ALL,
+     {UNSET("-Wno-return-type"), IS("YES_ERROR", "-Werror=return-type"), IS("NO", "-Wno-return-type"),
+      IS("YES", NULL)}},
+    WARN("CLANG_WARN_UNREACHABLE_CODE", ALL, NULL, "-Wunreachable-code", NULL),
     ROW1("CLANG_WARN_OBJC_IMPLICIT_ATOMIC_PROPERTIES", OBJ, "-Wno-implicit-atomic-properties"),
+    {"CLANG_WARN_DIRECT_OBJC_ISA_USAGE", K_CELLS, ALL,
+     {UNSET(NULL), IS("YES_ERROR", "-Werror=deprecated-objc-isa-usage"), IS("NO", "-Wno-deprecated-objc-isa-usage"),
+      IS("YES", NULL)}},
     ROW1("CLANG_WARN_OBJC_INTERFACE_IVARS", OBJ, "-Wno-objc-interface-ivars"),
+    {"CLANG_WARN_OBJC_ROOT_CLASS", K_CELLS, ALL,
+     {UNSET(NULL), IS("YES_ERROR", "-Werror=objc-root-class"), IS("NO", "-Wno-objc-root-class"), IS("YES", NULL)}},
     ROW1("CLANG_WARN_OBJC_REPEATED_USE_OF_WEAK", OBJ, "-Wno-arc-repeated-use-of-weak"),
+    WARN("CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF", OBJ, NULL, "-Wimplicit-retain-self", NULL),
+    WARN_NONE("CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF", LC | LCXX),
     ROW1("GCC_WARN_NON_VIRTUAL_DESTRUCTOR", CXXFAM, "-Wno-non-virtual-dtor"),
     ROW1("GCC_WARN_HIDDEN_VIRTUAL_FUNCTIONS", CXXFAM, "-Wno-overloaded-virtual"),
     ROW1("CLANG_WARN__EXIT_TIME_DESTRUCTORS", CXXFAM, "-Wno-exit-time-destructors"),
+    WARN("CLANG_WARN__DUPLICATE_METHOD_MATCH", OBJ, NULL, "-Wduplicate-method-match", NULL),
+    WARN_NONE("CLANG_WARN__DUPLICATE_METHOD_MATCH", LC | LCXX),
+    WARN("GCC_WARN_TYPECHECK_CALLS_TO_PRINTF", ALL, NULL, NULL, "-Wno-format"),
     ROW1("GCC_WARN_INITIALIZER_NOT_FULLY_BRACKETED", ALL, "-Wno-missing-braces"),
-    ROW1("GCC_WARN_MISSING_PARENTHESES", ALL, "-Wparentheses"),
+    WARN("GCC_WARN_MISSING_PARENTHESES", ALL, "-Wparentheses", "-Wparentheses", "-Wno-parentheses"),
     ROW1("GCC_WARN_CHECK_SWITCH_STATEMENTS", ALL, "-Wswitch"),
-    ROW1("GCC_WARN_UNUSED_FUNCTION", ALL, "-Wno-unused-function"),
-    ROW1("GCC_WARN_UNUSED_LABEL", ALL, "-Wno-unused-label"),
-    ROW1("GCC_WARN_UNUSED_PARAMETER", ALL, "-Wno-unused-parameter"),
-    ROW1("GCC_WARN_UNUSED_VARIABLE", ALL, "-Wno-unused-variable"),
-    ROW1("GCC_WARN_UNUSED_VALUE", ALL, "-Wunused-value"),
-    ROW1("CLANG_WARN_EMPTY_BODY", ALL, "-Wno-empty-body"),
-    ROW1("GCC_WARN_UNINITIALIZED_AUTOS", ALL, "-Wno-uninitialized"),
-    ROW1("GCC_WARN_UNKNOWN_PRAGMAS", ALL, "-Wno-unknown-pragmas"),
-    ROW1("GCC_WARN_SHADOW", ALL, "-Wno-shadow"),
-    ROW1("GCC_WARN_FOUR_CHARACTER_CONSTANTS", ALL, "-Wno-four-char-constants"),
+    WARN("GCC_WARN_UNUSED_FUNCTION", ALL, "-Wno-unused-function", "-Wunused-function", "-Wno-unused-function"),
+    WARN("GCC_WARN_UNUSED_LABEL", ALL, "-Wno-unused-label", "-Wunused-label", "-Wno-unused-label"),
+    WARN("GCC_WARN_UNUSED_PARAMETER", ALL, "-Wno-unused-parameter", "-Wunused-parameter", "-Wno-unused-parameter"),
+    WARN("GCC_WARN_UNUSED_VARIABLE", ALL, "-Wno-unused-variable", "-Wunused-variable", "-Wno-unused-variable"),
+    WARN("GCC_WARN_UNUSED_VALUE", ALL, "-Wunused-value", "-Wunused-value", "-Wno-unused-value"),
+    WARN("CLANG_WARN_EMPTY_BODY", ALL, "-Wno-empty-body", "-Wempty-body", "-Wno-empty-body"),
+    {"GCC_WARN_UNINITIALIZED_AUTOS", K_CELLS, ALL,
+     {UNSET("-Wno-uninitialized"), {W_IS, "YES_AGGRESSIVE", NULL, NULL, {"-Wuninitialized",
+      "-Wconditional-uninitialized"}},
+      IS("NO", "-Wno-uninitialized"), IS("YES", "-Wuninitialized")}},
+    WARN("GCC_WARN_UNKNOWN_PRAGMAS", ALL, "-Wno-unknown-pragmas", "-Wunknown-pragmas", "-Wno-unknown-pragmas"),
+    WARN("GCC_WARN_SHADOW", ALL, "-Wno-shadow", "-Wshadow", "-Wno-shadow"),
+    WARN("GCC_WARN_FOUR_CHARACTER_CONSTANTS", ALL, "-Wno-four-char-constants", "-Wfour-char-constants",
+         "-Wno-four-char-constants"),
     ROW1("CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", ALL, "-Wno-conversion"),
-    ROW1("CLANG_WARN_CONSTANT_CONVERSION", ALL, "-Wno-constant-conversion"),
-    ROW1("CLANG_WARN_INT_CONVERSION", ALL, "-Wno-int-conversion"),
-    ROW1("CLANG_WARN_BOOL_CONVERSION", ALL, "-Wno-bool-conversion"),
-    ROW1("CLANG_WARN_ENUM_CONVERSION", ALL, "-Wno-enum-conversion"),
+    WARN("CLANG_WARN_CONSTANT_CONVERSION", ALL, "-Wno-constant-conversion", "-Wconstant-conversion",
+         "-Wno-constant-conversion"),
+    WARN("CLANG_WARN_INT_CONVERSION", ALL, "-Wno-int-conversion", "-Wint-conversion", "-Wno-int-conversion"),
+    WARN("CLANG_WARN_BOOL_CONVERSION", ALL, "-Wno-bool-conversion", "-Wbool-conversion", "-Wno-bool-conversion"),
+    WARN("CLANG_WARN_ENUM_CONVERSION", ALL, "-Wno-enum-conversion", "-Wenum-conversion", "-Wno-enum-conversion"),
     ROW1("CLANG_WARN_FLOAT_CONVERSION", ALL, "-Wno-float-conversion"),
-    ROW1("CLANG_WARN_NON_LITERAL_NULL_CONVERSION", ALL, "-Wno-non-literal-null-conversion"),
-    ROW1("CLANG_WARN_OBJC_LITERAL_CONVERSION", ALL, "-Wno-objc-literal-conversion"),
-    /* -showBuildSettings prints NO, from Xcode's table, which it reads with no arch; the x86_64 compiles warn. */
-    {"GCC_WARN_64_TO_32_BIT_CONVERSION", K_CELLS, ALL, {{W_DEFAULT_IS, "NO", NULL, NULL, {"-Wshorten-64-to-32", NULL}}}},
+    WARN("CLANG_WARN_NON_LITERAL_NULL_CONVERSION", ALL, "-Wno-non-literal-null-conversion",
+         "-Wnon-literal-null-conversion",
+         "-Wno-non-literal-null-conversion"),
+    WARN("CLANG_WARN_OBJC_LITERAL_CONVERSION", ALL, "-Wno-objc-literal-conversion", "-Wobjc-literal-conversion",
+         "-Wno-objc-literal-conversion"),
+    WARN("GCC_WARN_SIGN_COMPARE", ALL, NULL, "-Wsign-compare", NULL),
+    /* -showBuildSettings prints NO, from Xcode's table, which it reads with no arch; the x86_64 compiles warn. NO set
+     * by a level does not (Census). */
+    {"GCC_WARN_64_TO_32_BIT_CONVERSION", K_CELLS, ALL,
+     {{W_DEFAULT_IS, "NO", NULL, NULL, {"-Wshorten-64-to-32", NULL}}, IS("NO", "-Wno-shorten-64-to-32"),
+      IS("YES", "-Wshorten-64-to-32")}},
     ROW1("GCC_WARN_ABOUT_POINTER_SIGNEDNESS", CFAM, "-Wpointer-sign"),
     ROW1("GCC_WARN_ABOUT_MISSING_NEWLINE", ALL, "-Wno-newline-eof"),
     ROW1("GCC_WARN_MULTIPLE_DEFINITION_TYPES_FOR_SELECTOR", OBJ, "-Wno-selector"),
     ROW1("GCC_WARN_STRICT_SELECTOR_MATCH", OBJ, "-Wno-strict-selector-match"),
-    ROW1("GCC_WARN_UNDECLARED_SELECTOR", OBJ, "-Wno-undeclared-selector"),
-    ROW1("CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS", OBJ, "-Wno-deprecated-implementations"),
+    WARN("GCC_WARN_UNDECLARED_SELECTOR", OBJ, "-Wno-undeclared-selector", "-Wundeclared-selector",
+         "-Wno-undeclared-selector"),
+    WARN_NONE("GCC_WARN_UNDECLARED_SELECTOR", LC | LCXX),
+    WARN("CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS", OBJ, "-Wno-deprecated-implementations",
+         "-Wdeprecated-implementations",
+         "-Wno-deprecated-implementations"),
+    WARN_NONE("CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS", LC | LCXX),
     ROW1("CLANG_WARN_CXX0X_EXTENSIONS", CXXFAM, "-Wno-c++11-extensions"),
     ROW1("CLANG_WARN_IMPLICIT_FALLTHROUGH", ALL, "-Wno-implicit-fallthrough"),
     {"SDKROOT", K_SYSROOT, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
@@ -90,12 +127,19 @@ static const Row kRows[] = {
     ROW1("GCC_WARN_ABOUT_DEPRECATED_FUNCTIONS", ALL, "-Wdeprecated-declarations"),
     ROW1("GCC_WARN_ABOUT_INVALID_OFFSETOF_MACRO", CXXFAM, "-Winvalid-offsetof"),
     ROW1("CLANG_WARN_IMPLICIT_SIGN_CONVERSION", ALL, "-Wno-sign-conversion"),
-    ROW1("CLANG_WARN_INFINITE_RECURSION", ALL, "-Wno-infinite-recursion"),
-    ROW1("CLANG_WARN_SUSPICIOUS_MOVE", CXXFAM, "-Wno-move"),
-    ROW1("CLANG_WARN_COMMA", ALL, "-Wno-comma"),
-    ROW1("CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING", ALL, "-Wno-block-capture-autoreleasing"),
-    ROW1("CLANG_WARN_STRICT_PROTOTYPES", ALL, "-Wno-strict-prototypes"),
-    ROW1("CLANG_WARN_RANGE_LOOP_ANALYSIS", CXXFAM, "-Wno-range-loop-analysis"),
+    WARN("CLANG_WARN_INFINITE_RECURSION", ALL, "-Wno-infinite-recursion", "-Winfinite-recursion",
+         "-Wno-infinite-recursion"),
+    WARN("CLANG_WARN_SUSPICIOUS_MOVE", CXXFAM, "-Wno-move", "-Wmove", "-Wno-move"),
+    WARN_NONE("CLANG_WARN_SUSPICIOUS_MOVE", CFAM),
+    WARN("CLANG_WARN_COMMA", ALL, "-Wno-comma", "-Wcomma", "-Wno-comma"),
+    WARN("CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING", ALL, "-Wno-block-capture-autoreleasing",
+         "-Wblock-capture-autoreleasing",
+         "-Wno-block-capture-autoreleasing"),
+    WARN("CLANG_WARN_STRICT_PROTOTYPES", ALL, "-Wno-strict-prototypes", "-Wstrict-prototypes",
+         "-Wno-strict-prototypes"),
+    WARN("CLANG_WARN_RANGE_LOOP_ANALYSIS", CXXFAM, "-Wno-range-loop-analysis", "-Wrange-loop-analysis",
+         "-Wno-range-loop-analysis"),
+    WARN_NONE("CLANG_WARN_RANGE_LOOP_ANALYSIS", CFAM),
     ROW1("CLANG_WARN_SEMICOLON_BEFORE_METHOD_BODY", ALL, "-Wno-semicolon-before-method-body"),
     /* settings-standards' Gnu99, C11 and Gnu11, in C; settings-compile's On (c99). */
     {"GCC_C_LANGUAGE_STANDARD", K_STD, CFAM,
@@ -112,6 +156,8 @@ static const Row kRows[] = {
     {"CLANG_ENABLE_OBJC_WEAK", K_CELLS, OBJ,
      {UNSET(NULL), {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", "YES", {"-fobjc-weak", NULL}},
       {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", "NO", {NULL, NULL}}}},
+    /* settings-warnings' Census, Flipped and Plain: its words, after -Wno-semicolon-before-method-body. */
+    {"WARNING_CFLAGS", K_WARNING_CFLAGS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     ROW1("GCC_ENABLE_PASCAL_STRINGS", ALL, "-fpascal-strings"),
     /* settings-compile's On (3) and Off (s), in all four; settings-flipped's O0 and O0Arc (0), in C and Objective-C. */
     {"GCC_OPTIMIZATION_LEVEL", K_CELLS, CFAM,
@@ -123,7 +169,9 @@ static const Row kRows[] = {
     {"GCC_PREPROCESSOR_DEFINITIONS", K_DEFINES, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     ROW1("ENABLE_STRICT_OBJC_MSGSEND", OBJ, "-DOBJC_OLD_DISPATCH_PROTOTYPES=1"),
     ROW1("GCC_CW_ASM_SYNTAX", ALL, "-fasm-blocks"),
-    ROW1("GCC_GENERATE_DEBUGGING_SYMBOLS", ALL, "-g"),
+    /* With DEBUG_INFORMATION_FORMAT: settings-empty's (unset, dwarf), Census' (YES, dwarf-with-dsym), Flipped's (NO,
+     * dwarf). */
+    {"GCC_GENERATE_DEBUGGING_SYMBOLS", K_DEBUG, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     /* The header maps hmap writes, in every golden: -iquote generated-files, -I own-target-headers, -I
      * all-target-headers, -iquote project-headers. */
     {"USE_HEADERMAP", K_HMAPS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
@@ -143,10 +191,12 @@ static const Row kRows[] = {
     {"GCC_PREFIX_HEADER", K_PREFIX, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     {"GCC_PRECOMPILE_PREFIX_HEADER", K_CELLS, ALL,
      {UNSET(NULL), {W_IS, "YES", NULL, NULL, {NULL, NULL}}, {W_IS, "NO", NULL, NULL, {NULL, NULL}}}},
-    /* No golden sets these, so none shows where their arguments go: empty, or refused. The last two are not in
+    /* Xcode 27.2 knows no such setting; settings-warnings' Census sets it NO, Flipped YES, and neither compile shows
+     * an argument for it. */
+    WARN_NONE("GCC_WARN_PROTOTYPE_CONVERSION", ALL),
+    /* No golden sets these, so none shows where their arguments go: empty, or refused. The two are not in
      * CATALOG.txt, which holds only what -showBuildSettings printed and the clang specification's names, but Xcode
      * reads them. */
-    {"WARNING_CFLAGS", K_EMPTY_ONLY, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     {"SYSTEM_HEADER_SEARCH_PATHS", K_EMPTY_ONLY, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     {"SYSTEM_FRAMEWORK_SEARCH_PATHS", K_EMPTY_ONLY, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     /* The resolver refuses it for a static library (iterm2-3.0.15's SSKeychain prints none where settings-empty
@@ -158,7 +208,8 @@ static const Row kRows[] = {
 /* Settings read through others: what -target is made of, read by the MACOSX_DEPLOYMENT_TARGET row, and the testing
  * search paths, read only while ENABLE_TESTING_SEARCH_PATHS is YES, which kChecked refuses (they refer to
  * DEVELOPER_DIR, so checking them would need --developer-dir for every compile). */
-static const char *const kReadElsewhere[] = {"CURRENT_ARCH", "LLVM_TARGET_TRIPLE_OS_VERSION", "LLVM_TARGET_TRIPLE_VENDOR",
+static const char *const kReadElsewhere[] = {"CURRENT_ARCH", "DEBUG_INFORMATION_FORMAT",
+                                             "LLVM_TARGET_TRIPLE_OS_VERSION", "LLVM_TARGET_TRIPLE_VENDOR",
                                              "TEST_FRAMEWORK_SEARCH_PATHS"};
 
 /* Settings that bear on a compile and that no golden shows an argument for: each must be unset, Xcode's own value
@@ -187,44 +238,40 @@ static const char *const kChecked[] = {
     "CLANG_UNDEFINED_BEHAVIOR_SANITIZER_NULLABILITY", "CLANG_UNDEFINED_BEHAVIOR_SANITIZER_TRAP_ON_SECURITY_ISSUES",
     "CLANG_UNDEFINED_BEHAVIOR_SANITIZER_TRAP_ON_SECURITY_ISSUES_OPT", "CLANG_USE_OPTIMIZATION_PROFILE",
     "CLANG_WARN_ASSIGN_ENUM", "CLANG_WARN_ATOMIC_IMPLICIT_SEQ_CST", "CLANG_WARN_COMPLETION_HANDLER_MISUSE",
-    "CLANG_WARN_DELETE_NON_VIRTUAL_DTOR", "CLANG_WARN_DIRECT_OBJC_ISA_USAGE", "CLANG_WARN_DOCUMENTATION_COMMENTS",
+    "CLANG_WARN_DELETE_NON_VIRTUAL_DTOR", "CLANG_WARN_DOCUMENTATION_COMMENTS",
     "CLANG_WARN_FRAMEWORK_INCLUDE_PRIVATE_FROM_PUBLIC", "CLANG_WARN_MISSING_NOESCAPE",
     "CLANG_WARN_NULLABLE_TO_NONNULL_CONVERSION", "CLANG_WARN_OBJC_EXPLICIT_OWNERSHIP_TYPE",
-    "CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF", "CLANG_WARN_OBJC_MISSING_PROPERTY_SYNTHESIS",
-    "CLANG_WARN_OBJC_ROOT_CLASS", "CLANG_WARN_PRAGMA_PACK", "CLANG_WARN_PRIVATE_MODULE",
+    "CLANG_WARN_OBJC_MISSING_PROPERTY_SYNTHESIS", "CLANG_WARN_PRAGMA_PACK", "CLANG_WARN_PRIVATE_MODULE",
     "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER", "CLANG_WARN_UNGUARDED_AVAILABILITY",
-    "CLANG_WARN_UNREACHABLE_CODE", "CLANG_WARN_UNSAFE_BUFFER_USAGE", "CLANG_WARN_VEXING_PARSE",
-    "CLANG_WARN_XNU_TYPED_ALLOCATORS", "CLANG_WARN__ARC_BRIDGE_CAST_NONARC", "CLANG_WARN__DUPLICATE_METHOD_MATCH",
-    "CLANG_X86_VECTOR_INSTRUCTIONS", "CPLUSPLUS", "CURRENT_VARIANT", "DEBUGGING_SYMBOLS", "DEBUG_INFORMATION_FORMAT",
-    "DEBUG_INFORMATION_VERSION", "DEFAULT_COMPILER", "DEFAULT_SSE_LEVEL_3_NO", "DEFAULT_SSE_LEVEL_3_SUPPLEMENTAL_NO",
-    "DEFAULT_SSE_LEVEL_3_SUPPLEMENTAL_YES", "DEFAULT_SSE_LEVEL_3_YES", "DEFAULT_SSE_LEVEL_4_1_NO",
-    "DEFAULT_SSE_LEVEL_4_1_YES", "DEFAULT_SSE_LEVEL_4_2_NO", "DEFAULT_SSE_LEVEL_4_2_YES", "DEFINES_MODULE",
-    "ENABLE_APPLE_KEXT_CODE_GENERATION", "ENABLE_BLOCKS", "ENABLE_CODE_COVERAGE", "ENABLE_COHORT_ARCHS",
-    "ENABLE_CPLUSPLUS_BOUNDS_SAFE_BUFFERS", "ENABLE_C_BOUNDS_SAFETY", "ENABLE_DEFAULT_HEADER_SEARCH_PATHS",
-    "ENABLE_DEFAULT_SEARCH_PATHS", "ENABLE_ENHANCED_SECURITY", "ENABLE_HARDWARE_CHECKED_POINTER_ARITHMETIC_SLICE",
-    "ENABLE_NS_ASSERTIONS", "ENABLE_POINTER_AUTHENTICATION", "ENABLE_SDK_IMPORTS",
-    "ENABLE_SECURITY_COMPILER_WARNINGS", "ENABLE_SYSTEM_SANITIZERS", "ENABLE_TESTABILITY",
+    "CLANG_WARN_UNSAFE_BUFFER_USAGE", "CLANG_WARN_VEXING_PARSE", "CLANG_WARN_XNU_TYPED_ALLOCATORS",
+    "CLANG_WARN__ARC_BRIDGE_CAST_NONARC", "CLANG_X86_VECTOR_INSTRUCTIONS", "CPLUSPLUS", "CURRENT_VARIANT",
+    "DEBUGGING_SYMBOLS", "DEBUG_INFORMATION_VERSION", "DEFAULT_COMPILER", "DEFAULT_SSE_LEVEL_3_NO",
+    "DEFAULT_SSE_LEVEL_3_SUPPLEMENTAL_NO", "DEFAULT_SSE_LEVEL_3_SUPPLEMENTAL_YES", "DEFAULT_SSE_LEVEL_3_YES",
+    "DEFAULT_SSE_LEVEL_4_1_NO", "DEFAULT_SSE_LEVEL_4_1_YES", "DEFAULT_SSE_LEVEL_4_2_NO", "DEFAULT_SSE_LEVEL_4_2_YES",
+    "DEFINES_MODULE", "ENABLE_APPLE_KEXT_CODE_GENERATION", "ENABLE_BLOCKS", "ENABLE_CODE_COVERAGE",
+    "ENABLE_COHORT_ARCHS", "ENABLE_CPLUSPLUS_BOUNDS_SAFE_BUFFERS", "ENABLE_C_BOUNDS_SAFETY",
+    "ENABLE_DEFAULT_HEADER_SEARCH_PATHS", "ENABLE_DEFAULT_SEARCH_PATHS", "ENABLE_ENHANCED_SECURITY",
+    "ENABLE_HARDWARE_CHECKED_POINTER_ARITHMETIC_SLICE", "ENABLE_NS_ASSERTIONS", "ENABLE_POINTER_AUTHENTICATION",
+    "ENABLE_SDK_IMPORTS", "ENABLE_SECURITY_COMPILER_WARNINGS", "ENABLE_SYSTEM_SANITIZERS", "ENABLE_TESTABILITY",
     "ENABLE_TESTING_SEARCH_PATHS", "EXCLUDED_RECURSIVE_SEARCH_PATH_SUBDIRECTORIES", "GCC3_VERSION",
-    "GCC_CHAR_IS_UNSIGNED_CHAR", "GCC_DEBUG_INFORMATION_FORMAT", "GCC_DEBUG_INFORMATION_VERSION",
-    "GCC_DYNAMIC_NO_PIC", "GCC_ENABLE_ASM_KEYWORD", "GCC_ENABLE_BUILTIN_FUNCTIONS", "GCC_ENABLE_CPP_EXCEPTIONS",
-    "GCC_ENABLE_CPP_RTTI", "GCC_ENABLE_EXCEPTIONS", "GCC_ENABLE_FLOATING_POINT_LIBRARY_CALLS",
-    "GCC_ENABLE_KERNEL_DEVELOPMENT", "GCC_ENABLE_OBJC_EXCEPTIONS", "GCC_ENABLE_SSE3_EXTENSIONS",
-    "GCC_ENABLE_SSE41_EXTENSIONS", "GCC_ENABLE_SSE42_EXTENSIONS", "GCC_ENABLE_SUPPLEMENTAL_SSE3_INSTRUCTIONS",
-    "GCC_FAST_MATH", "GCC_GENERATE_TEST_COVERAGE_FILES", "GCC_INCREASE_PRECOMPILED_HEADER_SHARING",
-    "GCC_INLINES_ARE_PRIVATE_EXTERN", "GCC_INPUT_FILETYPE", "GCC_INSTRUMENT_PROGRAM_FLOW_ARCS",
-    "GCC_NO_COMMON_BLOCKS", "GCC_OBJC_ABI_VERSION", "GCC_OBJC_LEGACY_DISPATCH", "GCC_OPERATION",
-    "GCC_PFE_FILE_C_DIALECTS", "GCC_PREPROCESSOR_DEFINITIONS_NOT_USED_IN_PRECOMPS",
-    "GCC_PRODUCT_TYPE_PREPROCESSOR_DEFINITIONS", "GCC_REUSE_STRINGS", "GCC_SHORT_ENUMS", "GCC_SYMBOLS_PRIVATE_EXTERN",
-    "GCC_THREADSAFE_STATICS", "GCC_TREAT_IMPLICIT_FUNCTION_DECLARATIONS_AS_ERRORS",
-    "GCC_TREAT_INCOMPATIBLE_POINTER_TYPE_WARNINGS_AS_ERRORS", "GCC_TREAT_WARNINGS_AS_ERRORS", "GCC_UNROLL_LOOPS",
-    "GCC_USE_GCC3_PFE_SUPPORT", "GCC_USE_STANDARD_INCLUDE_SEARCHING", "GCC_VERSION", "GCC_VERSION_IDENTIFIER",
-    "GCC_WARN_INHIBIT_ALL_WARNINGS", "GCC_WARN_PEDANTIC", "GCC_WARN_SIGN_COMPARE",
-    "GCC_WARN_TYPECHECK_CALLS_TO_PRINTF", "GCC_WINDOWS_LIBC_RUNTIME", "GENERATE_PROFILING_CODE",
-    "KASAN_CFLAGS_CLASSIC", "KASAN_CFLAGS_TBI", "KASAN_DEFAULT_CFLAGS", "LLVM_IMPLICIT_AGGRESSIVE_OPTIMIZATIONS",
-    "LLVM_LTO", "LLVM_TARGET_TRIPLE_OS_VERSION_NO", "LLVM_TARGET_TRIPLE_OS_VERSION_YES", "NO_COMMON",
-    "PASCAL_STRINGS", "PRECOMPS_INCLUDE_HEADERS_FROM_BUILT_PRODUCTS_DIR", "PROFILING_CODE",
-    "RECURSIVE_SEARCH_PATHS_FOLLOW_SYMLINKS", "SUPPRESS_WARNINGS", "TOOLCHAINS",
-    "USE_DYNAMIC_NO_PIC", "_CLANG_ENABLE_TYPED_ALLOCATOR_SUPPORT_DEFAULT",
+    "GCC_CHAR_IS_UNSIGNED_CHAR", "GCC_DEBUG_INFORMATION_FORMAT", "GCC_DEBUG_INFORMATION_VERSION", "GCC_DYNAMIC_NO_PIC",
+    "GCC_ENABLE_ASM_KEYWORD", "GCC_ENABLE_BUILTIN_FUNCTIONS", "GCC_ENABLE_CPP_EXCEPTIONS", "GCC_ENABLE_CPP_RTTI",
+    "GCC_ENABLE_EXCEPTIONS", "GCC_ENABLE_FLOATING_POINT_LIBRARY_CALLS", "GCC_ENABLE_KERNEL_DEVELOPMENT",
+    "GCC_ENABLE_OBJC_EXCEPTIONS", "GCC_ENABLE_SSE3_EXTENSIONS", "GCC_ENABLE_SSE41_EXTENSIONS",
+    "GCC_ENABLE_SSE42_EXTENSIONS", "GCC_ENABLE_SUPPLEMENTAL_SSE3_INSTRUCTIONS", "GCC_FAST_MATH",
+    "GCC_GENERATE_TEST_COVERAGE_FILES", "GCC_INCREASE_PRECOMPILED_HEADER_SHARING", "GCC_INLINES_ARE_PRIVATE_EXTERN",
+    "GCC_INPUT_FILETYPE", "GCC_INSTRUMENT_PROGRAM_FLOW_ARCS", "GCC_NO_COMMON_BLOCKS", "GCC_OBJC_ABI_VERSION",
+    "GCC_OBJC_LEGACY_DISPATCH", "GCC_OPERATION", "GCC_PFE_FILE_C_DIALECTS",
+    "GCC_PREPROCESSOR_DEFINITIONS_NOT_USED_IN_PRECOMPS", "GCC_PRODUCT_TYPE_PREPROCESSOR_DEFINITIONS",
+    "GCC_REUSE_STRINGS", "GCC_SHORT_ENUMS", "GCC_SYMBOLS_PRIVATE_EXTERN", "GCC_THREADSAFE_STATICS",
+    "GCC_TREAT_IMPLICIT_FUNCTION_DECLARATIONS_AS_ERRORS", "GCC_TREAT_INCOMPATIBLE_POINTER_TYPE_WARNINGS_AS_ERRORS",
+    "GCC_TREAT_WARNINGS_AS_ERRORS", "GCC_UNROLL_LOOPS", "GCC_USE_GCC3_PFE_SUPPORT",
+    "GCC_USE_STANDARD_INCLUDE_SEARCHING", "GCC_VERSION", "GCC_VERSION_IDENTIFIER", "GCC_WARN_INHIBIT_ALL_WARNINGS",
+    "GCC_WARN_PEDANTIC", "GCC_WINDOWS_LIBC_RUNTIME", "GENERATE_PROFILING_CODE", "KASAN_CFLAGS_CLASSIC",
+    "KASAN_CFLAGS_TBI", "KASAN_DEFAULT_CFLAGS", "LLVM_IMPLICIT_AGGRESSIVE_OPTIMIZATIONS", "LLVM_LTO",
+    "LLVM_TARGET_TRIPLE_OS_VERSION_NO", "LLVM_TARGET_TRIPLE_OS_VERSION_YES", "NO_COMMON", "PASCAL_STRINGS",
+    "PRECOMPS_INCLUDE_HEADERS_FROM_BUILT_PRODUCTS_DIR", "PROFILING_CODE", "RECURSIVE_SEARCH_PATHS_FOLLOW_SYMLINKS",
+    "SUPPRESS_WARNINGS", "TOOLCHAINS", "USE_DYNAMIC_NO_PIC", "_CLANG_ENABLE_TYPED_ALLOCATOR_SUPPORT_DEFAULT",
     "_CLANG_ENABLE_TYPED_ALLOCATOR_SUPPORT_DEFAULT_ENHANCED_SECURITY_NO",
     "_CLANG_ENABLE_TYPED_ALLOCATOR_SUPPORT_DEFAULT_ENHANCED_SECURITY_YES", "_CLANG_TRIVIAL_AUTO_VAR_INIT_DEFAULT",
     "_CLANG_TRIVIAL_AUTO_VAR_INIT_DEFAULT_ENABLE_ZERO_INIT_NO",
@@ -848,6 +895,54 @@ static int empty_only(F *f, const Row *r) {
     return n ? fail(f, "%s = %s (%s): no golden shows where its arguments go", r->name, o.v, o.origin) : 0;
 }
 
+/* WARNING_CFLAGS' words, where settings-warnings' goldens put them: straight after -Wno-semicolon-before-method-body,
+ * with no -std= there (its targets leave the standard unset). No golden holds them beside another argument of that
+ * place (a -std= Xcode passes, -fobjc-arc, -fobjc-weak), so one there refuses them; the -std= drydock says for a
+ * standard left unset is no argument of Xcode's, and stays before them. */
+static int warning_cflags(F *f, const Row *r) {
+    Val o, v;
+    char **w;
+    size_t n, i;
+    val(f->s, r->name, &o);
+    if (o.refused) return refused(f, r->name, &o);
+    if (split(f, r->name, &o, &w, &n)) return -1;
+    xf_free_words(w, n);
+    if (!n) return 0;
+    for (i = f->n; i > 0 && strcmp(f->a[i - 1].setting, "CLANG_WARN_SEMICOLON_BEFORE_METHOD_BODY") != 0; i--) {
+        const XArg *a = &f->a[i - 1];
+        val(f->s, a->setting, &v);
+        if (strstr(a->setting, "_LANGUAGE_STANDARD") && !v.v) continue;
+        return fail(f, "%s = %s (%s): no golden shows where its arguments go beside %s's %s", r->name, o.v, o.origin,
+                    a->setting, a->arg);
+    }
+    if (i == 0) return f->met ? -1 : fail(f, "%s = %s (%s): no -Wno-semicolon-before-method-body to put it after",
+                                         r->name, o.v, o.origin);
+    return words(f, r->name, "", 0);
+}
+
+/* -g, as GCC_GENERATE_DEBUGGING_SYMBOLS and DEBUG_INFORMATION_FORMAT give it together: the goldens show three pairs,
+ * and which of the two makes the -g none tells, so any other pair is refused. */
+static int debug(F *f, const Row *r) {
+    static const struct { const char *gen, *format; int g; } kPairs[] = {
+        {NULL, "dwarf", 1}, {"YES", "dwarf-with-dsym", 1}, {"NO", "dwarf", 0}};
+    Val g, d;
+    size_t i;
+    val(f->s, r->name, &g);
+    val(f->s, "DEBUG_INFORMATION_FORMAT", &d);
+    if (g.refused) return refused(f, r->name, &g);
+    if (d.refused) return refused(f, "DEBUG_INFORMATION_FORMAT", &d);
+    for (i = 0; i < COUNT(kPairs); i++)
+        if ((kPairs[i].gen ? g.v && strcmp(g.v, kPairs[i].gen) == 0 : !g.v) && d.v &&
+            strcmp(d.v, kPairs[i].format) == 0)
+            return kPairs[i].g ? push2(f, "", "-g", r->name) : 0;
+    if (!g.v)
+        return fail_at(f, "DEBUG_INFORMATION_FORMAT",
+                       "DEBUG_INFORMATION_FORMAT = %s (%s) with %s unset: no golden pins its clang arguments so in %s",
+                       d.v ? d.v : "", d.origin, r->name, f->lang);
+    return fail(f, "%s = %s (%s) with DEBUG_INFORMATION_FORMAT = %s (%s): no golden pins its clang arguments so in %s",
+                r->name, g.v, g.origin, d.v ? d.v : "", d.origin, f->lang);
+}
+
 static int checked(F *f, const char *name) {
     Val o;
     const char *d;
@@ -948,6 +1043,8 @@ static int translate(F *f, XArg **out, size_t *n) {
         case K_CXXWORDS: cxxwords(f); break;
         case K_PREFIX: prefix(f); break;
         case K_EMPTY_ONLY: empty_only(f, r); break;
+        case K_WARNING_CFLAGS: warning_cflags(f, r); break;
+        case K_DEBUG: debug(f, r); break;
         }
         if (f->failed) go_on(f);
     }

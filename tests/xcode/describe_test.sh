@@ -594,7 +594,7 @@ case $rc:$(wc -l <"$T/err" | tr -d ' '):$(cat "$T/err") in
 esac
 # Every refusal of every target, in order: the settings', each source's, the header maps', the arguments'; past each,
 # the next, and the next target.
-_bad='WARNING_CFLAGS = -Wall;\nALWAYS_USE_SEPARATE_HEADERMAPS = YES;\nBADOP = "$(TARGET_NAME:frob)";\nUSES_BAD = "$(BADOP)";'
+_bad='GCC_WARN_PEDANTIC = YES;\nALWAYS_USE_SEPARATE_HEADERMAPS = YES;\nBADOP = "$(TARGET_NAME:frob)";\nUSES_BAD = "$(BADOP)";'
 lay settings-per-file
 project_set "$W" "$_bad" || flunk "settings-per-file: could not set the refused settings"
 sed 's/-DPER_FILE=1/-DPER_FILE=$(SRCROOT)/' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx2" &&
@@ -605,7 +605,7 @@ cat >"$T/want" <<'EOF'
 drydock-xcode: target Lib: BADOP (project:Release): $(TARGET_NAME:frob): drydock does not know the operator frob (also refused through it: USES_BAD)
 drydock-xcode: target Lib: source main.c: COMPILER_FLAGS = -DPER_FILE=$(SRCROOT) '-DSPACED=a b': no golden pins how Xcode expands a reference to a setting there
 drydock-xcode: target Lib, c, objective-c: flags needs the header maps hmap cannot write: ALWAYS_USE_SEPARATE_HEADERMAPS = YES (project:Release): no golden pins the header maps or search paths then (NO)
-drydock-xcode: target Lib, c, objective-c: WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go
+drydock-xcode: target Lib, c, objective-c: GCC_WARN_PEDANTIC = YES (project:Release): no golden shows a compile with it set, so flags cannot say what it gives
 EOF
 [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && cmp -s "$T/want" "$T/err" &&
   pass "a setting, a source, the header maps and an argument refused: four lines, in order, nothing printed" ||
@@ -617,10 +617,10 @@ run describe "$W" --all-refusals $ALL --target NoArc --target Arc "$W/project.xc
 cat >"$T/want" <<'EOF'
 drydock-xcode: target NoArc: BADOP (project:Release): $(TARGET_NAME:frob): drydock does not know the operator frob (also refused through it: USES_BAD)
 drydock-xcode: target NoArc, objective-c: flags needs the header maps hmap cannot write: ALWAYS_USE_SEPARATE_HEADERMAPS = YES (project:Release): no golden pins the header maps or search paths then (NO)
-drydock-xcode: target NoArc, objective-c: WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go
+drydock-xcode: target NoArc, objective-c: GCC_WARN_PEDANTIC = YES (project:Release): no golden shows a compile with it set, so flags cannot say what it gives
 drydock-xcode: target Arc: BADOP (project:Release): $(TARGET_NAME:frob): drydock does not know the operator frob (also refused through it: USES_BAD)
 drydock-xcode: target Arc, c, objective-c, objective-c++: flags needs the header maps hmap cannot write: ALWAYS_USE_SEPARATE_HEADERMAPS = YES (project:Release): no golden pins the header maps or search paths then (NO)
-drydock-xcode: target Arc, c, objective-c, objective-c++: WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go
+drydock-xcode: target Arc, c, objective-c, objective-c++: GCC_WARN_PEDANTIC = YES (project:Release): no golden shows a compile with it set, so flags cannot say what it gives
 EOF
 [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && cmp -s "$T/want" "$T/err" &&
   pass "two targets: each one's refusals, in the order given, a refusal of three languages one line" ||
