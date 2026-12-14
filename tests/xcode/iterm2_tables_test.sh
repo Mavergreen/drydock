@@ -427,16 +427,16 @@ limit 60 env DRYDOCK_XCODE_LIMIT_SCALE="${DRYDOCK_XCODE_LIMIT_SCALE:-1}" sh "$HE
 if [ "$rc" != 0 ]; then flunk "scripts/xcode-census.sh: exit $rc, $(cat "$T/cerr")"
 elif cmp -s "$T/census" "$HERE/census.txt"; then pass "tests/xcode/census.txt is what scripts/xcode-census.sh prints"
 else flunk "tests/xcode/census.txt differs from what scripts/xcode-census.sh prints: $(diff "$HERE/census.txt" "$T/census" | head -3)"; fi
-# Control: ColorPicker with ALWAYS_SEARCH_USER_PATHS = YES makes another census, differing in its lines alone.
+# Control: ColorPicker with ALWAYS_USE_SEPARATE_HEADERMAPS = YES makes another census, differing in its lines alone.
 mkdir -p "$T/fxc" && for f in colorpicker-3.2.9 iterm2-3.0.15 iterm2-3.2.9; do cp -R "$FX/$f" "$T/fxc/$f" || exit 1; done
-sed 's/ALWAYS_SEARCH_USER_PATHS = NO;/ALWAYS_SEARCH_USER_PATHS = YES;/' "$FX/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" \
+sed 's/ALWAYS_SEARCH_USER_PATHS = NO;/ALWAYS_USE_SEPARATE_HEADERMAPS = YES;/' "$FX/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" \
   >"$T/fxc/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" || exit 1
 rc=0
 limit 60 env DRYDOCK_XCODE_LIMIT_SCALE="${DRYDOCK_XCODE_LIMIT_SCALE:-1}" sh "$HERE/../../scripts/xcode-census.sh" "$X" "$T/fxc" >"$T/census2" 2>"$T/cerr" || rc=$?
 if [ "$rc" = 0 ] && ! cmp -s "$T/census2" "$HERE/census.txt" &&
   [ "$(grep -v '^colorpicker-3.2.9	' "$T/census2")" = "$(grep -v '^colorpicker-3.2.9	' "$HERE/census.txt")" ]; then
-  pass "control: ColorPicker searching user paths changes its census lines and no others"
-else flunk "control: the census of ColorPicker with ALWAYS_SEARCH_USER_PATHS = YES: exit $rc, $(cat "$T/cerr")"; fi
+  pass "control: ColorPicker with separate header maps changes its census lines and no others"
+else flunk "control: the census of ColorPicker with ALWAYS_USE_SEPARATE_HEADERMAPS = YES: exit $rc, $(cat "$T/cerr")"; fi
 nc=0
 for fc in $FIXTURES; do
   f=${fc%%:*} c=${fc#*:}
@@ -460,19 +460,19 @@ done
 # each refusal is pinned here byte for byte. When a capture lifts one, its line fails: then compare that target's
 # describe through flag_keys and flags_disagree, as the controls above do, and drop its line.
 HMAP='flags needs the header maps hmap cannot write'
-VFS="HEADERMAP_USES_VFS, which the header maps read, has no value drydock can give it: HEADERMAP_USES_VFS (default:27): drydock does not model Xcode 27's HEADERMAP_USES_VFS for a com.apple.product-type.application, which the product type, the host or the project gives"
-NOUSER='ALWAYS_SEARCH_USER_PATHS = NO (target:Deployment): no golden pins the header maps or search paths then (YES)'
+vfs() { echo "HEADERMAP_USES_VFS, which the header maps read, has no value drydock can give it: HEADERMAP_USES_VFS (default:27): drydock does not model Xcode 27's HEADERMAP_USES_VFS for a com.apple.product-type.$1, which the product type, the host or the project gives"; }
+TWO="header iTermTip.h (@PROJECT@/sources/iTermTip.h) is in target iTerm2's Headers phase and target SSKeychain's; no golden pins how Xcode maps it then"
 cat >"$T/refusals" <<EOF
-iterm2-3.0.15${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $VFS
-iterm2-3.0.15${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $NOUSER
-iterm2-3.0.15${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $HMAP: $NOUSER
-iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $NOUSER
-iterm2-3.2.9${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $VFS
-iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $NOUSER
-iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c: $HMAP: $NOUSER
-iterm2-3.2.9${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $HMAP: $NOUSER
-iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $NOUSER
-colorpicker-3.2.9${TAB}ColorPicker${TAB}drydock-xcode: target ColorPicker, objective-c: $HMAP: ALWAYS_SEARCH_USER_PATHS = NO (project:Release): no golden pins the header maps or search paths then (YES)
+iterm2-3.0.15${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $(vfs application)
+iterm2-3.0.15${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $TWO
+iterm2-3.0.15${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $HMAP: $TWO
+iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $(vfs tool)
+iterm2-3.2.9${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $(vfs application)
+iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $TWO
+iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c: $HMAP: $TWO
+iterm2-3.2.9${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $HMAP: $TWO
+iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $(vfs tool)
+colorpicker-3.2.9${TAB}ColorPicker${TAB}drydock-xcode: target ColorPicker, objective-c: $HMAP: $(vfs framework)
 EOF
 nr=0
 for fc in $FIXTURES; do
@@ -487,8 +487,9 @@ for fc in $FIXTURES; do
     # shellcheck disable=SC2086
     limit 60 "$X" describe --configuration "$c" --xcode 27 $DIRS --target "$tg" "$W/project.xcodeproj" \
       >"$T/raw" 2>"$T/err" || rc=$?
-    if [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && [ "$(cat "$T/err")" = "$want" ]; then nr=$((nr + 1))
-    else flunk "$f $tg: describe exit $rc, $(wc -c <"$T/raw" | tr -d ' ') bytes, '$(cat "$T/err")', not the pinned refusal"; fi
+    got=$(sed -e "s|$W|@PROJECT@|g" -e "s|$B|@BUILD@|g" -e "s|$S|@SDK@|g" -e "s|$D|@DEVELOPER@|g" "$T/err")
+    if [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && [ "$got" = "$want" ]; then nr=$((nr + 1))
+    else flunk "$f $tg: describe exit $rc, $(wc -c <"$T/raw" | tr -d ' ') bytes, '$got', not the pinned refusal"; fi
   done
 done
 [ "$nr" = 10 ] && pass "describe refuses all 10 targets with the pinned reasons (the flags layer waits on them)" ||

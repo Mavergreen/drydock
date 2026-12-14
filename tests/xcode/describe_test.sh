@@ -570,18 +570,18 @@ refused "no --build-dir, which the header maps need" "$W" --build-dir -- --sdk-p
 refused "a target the project lacks" "$W" Nope -- $ALL --target Nope "$W/project.xcodeproj"
 
 # One refusal met in two languages is one line naming both: settings-per-file's Lib compiles main.c as c and other.m
-# as objective-c, and ALWAYS_SEARCH_USER_PATHS = NO refuses the header maps of each.
+# as objective-c, and ALWAYS_USE_SEPARATE_HEADERMAPS = YES refuses the header maps of each.
 lay settings-per-file
-project_set "$W" 'ALWAYS_SEARCH_USER_PATHS = NO;' || flunk "settings-per-file: could not set ALWAYS_SEARCH_USER_PATHS"
+project_set "$W" 'ALWAYS_USE_SEPARATE_HEADERMAPS = YES;' || flunk "settings-per-file: could not set ALWAYS_USE_SEPARATE_HEADERMAPS"
 # shellcheck disable=SC2086
 run describe "$W" $ALL --target Lib "$W/project.xcodeproj"
 cp "$T/err" "$T/gplain"
 # shellcheck disable=SC2086
 run describe "$W" --all-refusals $ALL --target Lib "$W/project.xcodeproj"
-_g='drydock-xcode: target Lib, c, objective-c: flags needs the header maps hmap cannot write: ALWAYS_SEARCH_USER_PATHS = NO (project:Release): '
+_g='drydock-xcode: target Lib, c, objective-c: flags needs the header maps hmap cannot write: ALWAYS_USE_SEPARATE_HEADERMAPS = YES (project:Release): '
 case $(cat "$T/gplain") in
-  ("drydock-xcode: target Lib, c: flags needs the header maps hmap cannot write: ALWAYS_SEARCH_USER_PATHS = NO (project:Release): "*) ;;
-  (*) flunk "grouping: the plain run's refusal is not ALWAYS_SEARCH_USER_PATHS's in c: $(cat "$T/gplain")" ;;
+  ("drydock-xcode: target Lib, c: flags needs the header maps hmap cannot write: ALWAYS_USE_SEPARATE_HEADERMAPS = YES (project:Release): "*) ;;
+  (*) flunk "grouping: the plain run's refusal is not ALWAYS_USE_SEPARATE_HEADERMAPS's in c: $(cat "$T/gplain")" ;;
 esac
 case $rc:$(wc -l <"$T/err" | tr -d ' '):$(cat "$T/err") in
   ("1:1:$_g"*) [ ! -s "$T/raw" ] && first_line "$(cat "$T/gplain")" "$(cat "$T/err")" &&
@@ -591,7 +591,7 @@ case $rc:$(wc -l <"$T/err" | tr -d ' '):$(cat "$T/err") in
 esac
 # Every refusal of every target, in order: the settings', each source's, the header maps', the arguments'; past each,
 # the next, and the next target.
-_bad='WARNING_CFLAGS = -Wall;\nALWAYS_SEARCH_USER_PATHS = NO;\nBADOP = "$(TARGET_NAME:frob)";\nUSES_BAD = "$(BADOP)";'
+_bad='WARNING_CFLAGS = -Wall;\nALWAYS_USE_SEPARATE_HEADERMAPS = YES;\nBADOP = "$(TARGET_NAME:frob)";\nUSES_BAD = "$(BADOP)";'
 lay settings-per-file
 project_set "$W" "$_bad" || flunk "settings-per-file: could not set the refused settings"
 sed 's/-DPER_FILE=1/-DPER_FILE=$(SRCROOT)/' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx2" &&
@@ -601,7 +601,7 @@ run describe "$W" --all-refusals $ALL --target Lib "$W/project.xcodeproj"
 cat >"$T/want" <<'EOF'
 drydock-xcode: target Lib: BADOP (project:Release): $(TARGET_NAME:frob): drydock does not know the operator frob (also refused through it: USES_BAD)
 drydock-xcode: target Lib: source main.c: COMPILER_FLAGS = -DPER_FILE=$(SRCROOT) '-DSPACED=a b': no golden pins how Xcode expands a reference to a setting there
-drydock-xcode: target Lib, c, objective-c: flags needs the header maps hmap cannot write: ALWAYS_SEARCH_USER_PATHS = NO (project:Release): no golden pins the header maps or search paths then (YES)
+drydock-xcode: target Lib, c, objective-c: flags needs the header maps hmap cannot write: ALWAYS_USE_SEPARATE_HEADERMAPS = YES (project:Release): no golden pins the header maps or search paths then (NO)
 drydock-xcode: target Lib, c, objective-c: WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go
 EOF
 [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && cmp -s "$T/want" "$T/err" &&
@@ -613,10 +613,10 @@ project_set "$W" "$_bad" || flunk "settings-objc: could not set the refused sett
 run describe "$W" --all-refusals $ALL --target NoArc --target Arc "$W/project.xcodeproj"
 cat >"$T/want" <<'EOF'
 drydock-xcode: target NoArc: BADOP (project:Release): $(TARGET_NAME:frob): drydock does not know the operator frob (also refused through it: USES_BAD)
-drydock-xcode: target NoArc, objective-c: flags needs the header maps hmap cannot write: ALWAYS_SEARCH_USER_PATHS = NO (project:Release): no golden pins the header maps or search paths then (YES)
+drydock-xcode: target NoArc, objective-c: flags needs the header maps hmap cannot write: ALWAYS_USE_SEPARATE_HEADERMAPS = YES (project:Release): no golden pins the header maps or search paths then (NO)
 drydock-xcode: target NoArc, objective-c: WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go
 drydock-xcode: target Arc: BADOP (project:Release): $(TARGET_NAME:frob): drydock does not know the operator frob (also refused through it: USES_BAD)
-drydock-xcode: target Arc, c, objective-c, objective-c++: flags needs the header maps hmap cannot write: ALWAYS_SEARCH_USER_PATHS = NO (project:Release): no golden pins the header maps or search paths then (YES)
+drydock-xcode: target Arc, c, objective-c, objective-c++: flags needs the header maps hmap cannot write: ALWAYS_USE_SEPARATE_HEADERMAPS = YES (project:Release): no golden pins the header maps or search paths then (NO)
 drydock-xcode: target Arc, c, objective-c, objective-c++: WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go
 EOF
 [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && cmp -s "$T/want" "$T/err" &&

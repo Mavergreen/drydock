@@ -409,7 +409,7 @@ run --build-dir "$B" --sdk-path "$S" --target Lib "$W/project.xcodeproj"
 for setting in 'USE_HEADERMAP = NO' 'HEADERMAP_INCLUDES_FLAT_ENTRIES_FOR_TARGET_BEING_BUILT = NO' \
     'HEADERMAP_INCLUDES_PROJECT_HEADERS = NO' 'HEADERMAP_INCLUDES_NONPUBLIC_NONPRIVATE_HEADERS = NO' \
     'HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_ALL_PRODUCT_TYPES = NO' 'HEADERMAP_USES_FRAMEWORK_PREFIX_ENTRIES = NO' \
-    'ALWAYS_SEARCH_USER_PATHS = NO' 'ALWAYS_USE_SEPARATE_HEADERMAPS = YES' 'HEADERMAP_USES_VFS = YES' \
+    'ALWAYS_SEARCH_USER_PATHS = MAYBE' 'ALWAYS_USE_SEPARATE_HEADERMAPS = YES' 'HEADERMAP_USES_VFS = YES' \
     'USE_HEADER_SYMLINKS = YES' 'CPP_HEADERMAP_FILE = x.hmap' 'CPP_HEADERMAP_FILE_FOR_PROJECT_FILES = x.hmap' \
     'HEADERMAP_FILE_FORMAT = traditional' 'DERIVED_FILE_DIR = /tmp/elsewhere' 'TARGET_TEMP_DIR = /tmp/elsewhere'; do
   nm=${setting%% = *} v=${setting#* = }
@@ -485,10 +485,10 @@ lay settings-headermap
 refused "a --build-dir that does not exist" "$T/nowhere" -- --build-dir "$T/nowhere" --target Lib "$W/project.xcodeproj"
 
 # --all-refusals lists every refusal of the header maps: each setting, then the headers, past the first.
-with 'ALWAYS_SEARCH_USER_PATHS = NO;\n\t\t\t\tUSE_HEADER_SYMLINKS = YES;'
+with 'ALWAYS_USE_SEPARATE_HEADERMAPS = YES;\n\t\t\t\tUSE_HEADER_SYMLINKS = YES;'
 sed '/loose\.h \*\/ = {/,/};/ s/sourcecode\.c\.h/sourcecode.cpp.h/' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" &&
   cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj"
-refused "two header-map settings and a header type" ALWAYS_SEARCH_USER_PATHS -- --build-dir "$B" --sdk-path "$S" \
+refused "two header-map settings and a header type" ALWAYS_USE_SEPARATE_HEADERMAPS -- --build-dir "$B" --sdk-path "$S" \
   --target Lib "$W/project.xcodeproj"
 if [ "$(wc -l <"$T/cerr" | tr -d ' ')" = 3 ] && sed -n 2p "$T/cerr" | grep -q '^drydock-xcode: target Lib: USE_HEADER_SYMLINKS = YES' &&
   sed -n 3p "$T/cerr" | grep -q '^drydock-xcode: target Lib: file reference 5E7783C80000000000000007 (loose.h) is a sourcecode.cpp.h'; then

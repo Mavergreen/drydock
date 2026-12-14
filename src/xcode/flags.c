@@ -23,8 +23,8 @@ typedef struct {
 } Cell;
 
 /* A row's kind: its cells, or the rule named. */
-enum { K_CELLS, K_STD, K_TARGET, K_SYSROOT, K_DEFINES, K_HMAPS, K_IPATHS, K_DERIVED, K_FPATHS, K_WORDS, K_CXXWORDS,
-       K_PREFIX, K_EMPTY_ONLY };
+enum { K_CELLS, K_STD, K_TARGET, K_SYSROOT, K_DEFINES, K_HMAPS, K_UPATHS, K_IPATHS, K_DERIVED, K_FPATHS, K_WORDS,
+       K_CXXWORDS, K_PREFIX, K_EMPTY_ONLY };
 typedef struct {
     const char *name;
     int kind, langs;
@@ -121,6 +121,8 @@ static const Row kRows[] = {
     /* The header maps hmap writes, in every golden: -iquote generated-files, -I own-target-headers, -I
      * all-target-headers, -iquote project-headers. */
     {"USE_HEADERMAP", K_HMAPS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
+    /* settings-user-paths': -iquote of each word under ALWAYS_SEARCH_USER_PATHS = NO (NoUser), -I under YES (User). */
+    {"USER_HEADER_SEARCH_PATHS", K_UPATHS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     /* Xcode's default, @BUILD@/Release/include, in every golden; settings-space-in-path's own. */
     {"HEADER_SEARCH_PATHS", K_IPATHS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     /* Xcode's implicit -I of $(DERIVED_FILE_DIR)-$(CURRENT_VARIANT)/$(CURRENT_ARCH), $(DERIVED_FILE_DIR)/$(CURRENT_ARCH)
@@ -135,11 +137,10 @@ static const Row kRows[] = {
     {"GCC_PREFIX_HEADER", K_PREFIX, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     {"GCC_PRECOMPILE_PREFIX_HEADER", K_CELLS, ALL,
      {UNSET(NULL), {W_IS, "YES", NULL, NULL, {NULL, NULL}}, {W_IS, "NO", NULL, NULL, {NULL, NULL}}}},
-    /* No golden sets these, so none shows where their arguments go: empty, or refused. The last three are not in
+    /* No golden sets these, so none shows where their arguments go: empty, or refused. The last two are not in
      * CATALOG.txt, which holds only what -showBuildSettings printed and the clang specification's names, but Xcode
      * reads them. */
     {"WARNING_CFLAGS", K_EMPTY_ONLY, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
-    {"USER_HEADER_SEARCH_PATHS", K_EMPTY_ONLY, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     {"SYSTEM_HEADER_SEARCH_PATHS", K_EMPTY_ONLY, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     {"SYSTEM_FRAMEWORK_SEARCH_PATHS", K_EMPTY_ONLY, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     /* The resolver refuses it for a static library (iterm2-3.0.15's SSKeychain prints none where settings-empty
@@ -649,8 +650,8 @@ static int split(F *f, const char *name, const Val *o, char ***words, size_t *n)
     return fail(f, "%s = %s (%s): no golden pins how Xcode splits a value with %s", name, o->v, o->origin, bad);
 }
 
-/* Each word of NAME's value, after PREFIX. */
-static int words(F *f, const char *name, const char *prefix, int paths) {
+/* Each word of NAME's value, after PREFIX (a search path's FLAG, then the word as an argument of its own, when FLAG). */
+static int words_as(F *f, const char *name, const char *prefix, const char *flag, int paths) {
     Val o;
     char **w;
     size_t n, i;
@@ -662,10 +663,24 @@ static int words(F *f, const char *name, const char *prefix, int paths) {
             fail(f, "%s = %s (%s): no golden pins a recursive search path, %s", name, o.v, o.origin, w[i]);
             break;
         }
-        if (push2(f, prefix, w[i], name)) break;
+        if (flag ? push2(f, "", flag, name) || push2(f, "", w[i], name) : push2(f, prefix, w[i], name)) break;
     }
     xf_free_words(w, n);
     return f->failed ? -1 : 0;
+}
+
+static int words(F *f, const char *name, const char *prefix, int paths) { return words_as(f, name, prefix, NULL, paths); }
+
+/* USER_HEADER_SEARCH_PATHS, as ALWAYS_SEARCH_USER_PATHS has it searched: by #include <...> too (YES), or by #include
+ * "..." alone (NO). */
+static int upaths(F *f) {
+    Val a;
+    val(f->s, "ALWAYS_SEARCH_USER_PATHS", &a);
+    if (a.refused) return refused(f, "ALWAYS_SEARCH_USER_PATHS", &a);
+    if (a.v && strcmp(a.v, "YES") == 0) return words(f, "USER_HEADER_SEARCH_PATHS", "-I", 1);
+    if (a.v && strcmp(a.v, "NO") == 0) return words_as(f, "USER_HEADER_SEARCH_PATHS", "", "-iquote", 1);
+    return fail_at(f, "ALWAYS_SEARCH_USER_PATHS", "ALWAYS_SEARCH_USER_PATHS = %s (%s): no golden pins where "
+                   "USER_HEADER_SEARCH_PATHS go then (YES or NO)", a.v ? a.v : "", a.origin);
 }
 
 static int cell_matches(F *f, const Cell *c, const Val *o) {
@@ -909,6 +924,7 @@ static int translate(F *f, XArg **out, size_t *n) {
         case K_SYSROOT: sysroot(f); break;
         case K_DEFINES: words(f, r->name, "-D", 0); break;
         case K_HMAPS: hmaps(f); break;
+        case K_UPATHS: upaths(f); break;
         case K_IPATHS: words(f, r->name, "-I", 1); break;
         case K_DERIVED: derived(f); break;
         case K_FPATHS: words(f, r->name, "-F", 1); break;

@@ -22,38 +22,39 @@ static const char *const kRoles[XH_NMAPS] = {"generated-files", "own-target-head
 
 const char *xh_role(int map) { return map >= 0 && map < XH_NMAPS ? kRoles[map] : NULL; }
 
-/* The header-map settings and the value each must have, as every settings golden prints it: P_IS VALUE; P_UNSET, as no
- * golden prints it; P_BUILTIN, drydock's built-in (the directories the maps and DerivedSources are in); P_VFS, NO, or
- * refused for a static library, whose golden prints NO where iterm2-3.0.15's SSKeychain prints none. Sorted
- * bytewise: xh_setting reads it for flags' classify. */
+/* The header-map settings and the value each must have, as every settings golden prints it: P_IS VALUE (or ALT, where
+ * a golden pins the maps at it too: settings-user-paths' NoUser, whose maps are User's); P_UNSET, as no golden prints
+ * it; P_BUILTIN, drydock's built-in (the directories the maps and DerivedSources are in); P_VFS, NO, or refused for a
+ * static library, whose golden prints NO where iterm2-3.0.15's SSKeychain prints none. Sorted bytewise: xh_setting
+ * reads it for flags' classify. */
 enum { P_IS, P_UNSET, P_BUILTIN, P_VFS };
 static const struct {
     const char *name;
     int how;
-    const char *value;
+    const char *value, *alt;
 } kPinned[] = {
-    {"ALWAYS_SEARCH_USER_PATHS", P_IS, "YES"},
-    {"ALWAYS_USE_SEPARATE_HEADERMAPS", P_IS, "NO"},
-    {"CPP_HEADERMAP_FILE", P_UNSET, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_ALL_NON_FRAMEWORK_TARGET_HEADERS", P_UNSET, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_ALL_TARGET_HEADERS", P_UNSET, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_GENERATED_FILES", P_UNSET, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_OWN_TARGET_HEADERS", P_UNSET, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_PROJECT_FILES", P_UNSET, NULL},
-    {"CPP_HEADERMAP_PRODUCT_HEADERS_VFS_FILE", P_UNSET, NULL},
-    {"CPP_HEADER_SYMLINKS_DIR", P_UNSET, NULL},
-    {"DERIVED_FILE_DIR", P_BUILTIN, NULL},
-    {"HEADERMAP_FILE_FORMAT", P_UNSET, NULL},
-    {"HEADERMAP_INCLUDES_FLAT_ENTRIES_FOR_TARGET_BEING_BUILT", P_IS, "YES"},
-    {"HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_ALL_PRODUCT_TYPES", P_IS, "YES"},
-    {"HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_TARGETS_NOT_BEING_BUILT", P_IS, "YES"},
-    {"HEADERMAP_INCLUDES_NONPUBLIC_NONPRIVATE_HEADERS", P_IS, "YES"},
-    {"HEADERMAP_INCLUDES_PROJECT_HEADERS", P_IS, "YES"},
-    {"HEADERMAP_USES_FRAMEWORK_PREFIX_ENTRIES", P_IS, "YES"},
-    {"HEADERMAP_USES_VFS", P_VFS, "NO"},
-    {"TARGET_TEMP_DIR", P_BUILTIN, NULL},
-    {"USE_HEADERMAP", P_IS, "YES"},
-    {"USE_HEADER_SYMLINKS", P_IS, "NO"},
+    {"ALWAYS_SEARCH_USER_PATHS", P_IS, "YES", "NO"},
+    {"ALWAYS_USE_SEPARATE_HEADERMAPS", P_IS, "NO", NULL},
+    {"CPP_HEADERMAP_FILE", P_UNSET, NULL, NULL},
+    {"CPP_HEADERMAP_FILE_FOR_ALL_NON_FRAMEWORK_TARGET_HEADERS", P_UNSET, NULL, NULL},
+    {"CPP_HEADERMAP_FILE_FOR_ALL_TARGET_HEADERS", P_UNSET, NULL, NULL},
+    {"CPP_HEADERMAP_FILE_FOR_GENERATED_FILES", P_UNSET, NULL, NULL},
+    {"CPP_HEADERMAP_FILE_FOR_OWN_TARGET_HEADERS", P_UNSET, NULL, NULL},
+    {"CPP_HEADERMAP_FILE_FOR_PROJECT_FILES", P_UNSET, NULL, NULL},
+    {"CPP_HEADERMAP_PRODUCT_HEADERS_VFS_FILE", P_UNSET, NULL, NULL},
+    {"CPP_HEADER_SYMLINKS_DIR", P_UNSET, NULL, NULL},
+    {"DERIVED_FILE_DIR", P_BUILTIN, NULL, NULL},
+    {"HEADERMAP_FILE_FORMAT", P_UNSET, NULL, NULL},
+    {"HEADERMAP_INCLUDES_FLAT_ENTRIES_FOR_TARGET_BEING_BUILT", P_IS, "YES", NULL},
+    {"HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_ALL_PRODUCT_TYPES", P_IS, "YES", NULL},
+    {"HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_TARGETS_NOT_BEING_BUILT", P_IS, "YES", NULL},
+    {"HEADERMAP_INCLUDES_NONPUBLIC_NONPRIVATE_HEADERS", P_IS, "YES", NULL},
+    {"HEADERMAP_INCLUDES_PROJECT_HEADERS", P_IS, "YES", NULL},
+    {"HEADERMAP_USES_FRAMEWORK_PREFIX_ENTRIES", P_IS, "YES", NULL},
+    {"HEADERMAP_USES_VFS", P_VFS, "NO", NULL},
+    {"TARGET_TEMP_DIR", P_BUILTIN, NULL, NULL},
+    {"USE_HEADERMAP", P_IS, "YES", NULL},
+    {"USE_HEADER_SYMLINKS", P_IS, "NO", NULL},
 };
 #define NPINNED (sizeof kPinned / sizeof *kPinned)
 
@@ -102,7 +103,7 @@ static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) 
     v = xs_get(s, name);
     refused = !v && xs_refused(s, name, &reason);
     switch (kPinned[i].how) {
-    case P_IS: ok = v && strcmp(v, kPinned[i].value) == 0; break;
+    case P_IS: ok = v && (strcmp(v, kPinned[i].value) == 0 || (kPinned[i].alt && strcmp(v, kPinned[i].alt) == 0)); break;
     case P_UNSET: ok = !v && !refused; break;
     case P_BUILTIN: ok = v && strcmp(origin_of(s, name), "builtin") == 0; break;
     default:
@@ -115,10 +116,11 @@ static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) 
     if (!v)
         return failf(why, whysz, "%s is unset, and no golden pins the header maps then (Xcode 27.2's is %s)", name,
                      kPinned[i].value ? kPinned[i].value : "its own");
-    return failf(why, whysz, "%s = %s (%s): no golden pins the header maps or search paths then (%s)", name, v,
+    return failf(why, whysz, "%s = %s (%s): no golden pins the header maps or search paths then (%s%s%s)", name, v,
                  origin_of(s, name),
                  kPinned[i].how == P_UNSET ? "Xcode 27.2 leaves it unset"
-                 : kPinned[i].how == P_BUILTIN ? "Xcode 27.2 derives it" : kPinned[i].value);
+                 : kPinned[i].how == P_BUILTIN ? "Xcode 27.2 derives it" : kPinned[i].value,
+                 kPinned[i].alt ? " or " : "", kPinned[i].alt ? kPinned[i].alt : "");
 }
 
 static const char *setting_name(size_t i) { return i == NPINNED ? "PRODUCT_NAME" : kPinned[i].name; }

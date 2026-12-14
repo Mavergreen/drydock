@@ -342,9 +342,9 @@ gen 'WARNING_CFLAGS = "-Wall";'
 # shellcheck disable=SC2086
 refused "WARNING_CFLAGS, whose place no golden shows" "$W" WARNING_CFLAGS -Wall target:Release -- $ALL --language c \
   "$W/project.xcodeproj"
-gen 'USER_HEADER_SEARCH_PATHS = inc;'
+gen 'SYSTEM_HEADER_SEARCH_PATHS = inc;'
 # shellcheck disable=SC2086
-refused "USER_HEADER_SEARCH_PATHS, which CATALOG.txt lacks" "$W" USER_HEADER_SEARCH_PATHS target:Release -- $ALL \
+refused "SYSTEM_HEADER_SEARCH_PATHS, which CATALOG.txt lacks" "$W" SYSTEM_HEADER_SEARCH_PATHS target:Release -- $ALL \
   --language c "$W/project.xcodeproj"
 gen "OTHER_CFLAGS = \"'-DA B'\";"
 # shellcheck disable=SC2086
@@ -440,14 +440,14 @@ census() {  # WHAT LINES LANG: --all-refusals on $W's Lib in LANG gives LINES li
 cline() {  # WHAT N TEXT: line N of $T/cerr holds TEXT
   case $(sed -n "$2p" "$T/cerr") in (*"$3"*) pass "$1" ;; (*) flunk "$1: line $2 is $(sed -n "$2p" "$T/cerr")" ;; esac
 }
-gen 'ALWAYS_SEARCH_USER_PATHS = NO;\nWARNING_CFLAGS = "-Wall";'
+gen 'ALWAYS_USE_SEPARATE_HEADERMAPS = YES;\nWARNING_CFLAGS = "-Wall";'
 census "a header-map setting and an argument no golden places" 2 c
 cline "the header maps' first, worded as without the option" 1 \
-  'drydock-xcode: target Lib, c: flags needs the header maps hmap cannot write: ALWAYS_SEARCH_USER_PATHS = NO (target:Release)'
+  'drydock-xcode: target Lib, c: flags needs the header maps hmap cannot write: ALWAYS_USE_SEPARATE_HEADERMAPS = YES (target:Release)'
 cline "then the arguments'" 2 'drydock-xcode: target Lib, c: WARNING_CFLAGS = -Wall (target:Release)'
-gen 'ALWAYS_SEARCH_USER_PATHS = NO;\nUSE_HEADERMAP = NO;\nGCC_OPTIMIZATION_LEVEL = 7;\nWARNING_CFLAGS = "-Wall";'
+gen 'ALWAYS_USE_SEPARATE_HEADERMAPS = YES;\nUSE_HEADER_SYMLINKS = YES;\nGCC_OPTIMIZATION_LEVEL = 7;\nWARNING_CFLAGS = "-Wall";'
 census "two header-map settings, and two arguments" 4 objective-c
-cline "each header-map setting" 2 'objective-c: flags needs the header maps hmap cannot write: USE_HEADERMAP = NO'
+cline "each header-map setting" 2 'objective-c: flags needs the header maps hmap cannot write: USE_HEADER_SYMLINKS = YES'
 cline "each argument, in the compile line's order" 3 'objective-c: GCC_OPTIMIZATION_LEVEL = 7 (target:Release)'
 # Past a name flags does not know, and past a setting no golden shows set: each listed, in order.
 gen 'GCC_ENABLE_OBJC_GC = supported;\nPER_ARCH_CFLAGS_x86_64 = "-DX";\nCLANG_ENABLE_MODULES = YES;\nCLANG_DEBUG_MODULES = YES;'
