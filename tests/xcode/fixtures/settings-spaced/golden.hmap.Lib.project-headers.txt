@@ -1,0 +1,2 @@
+Lib.h	@PROJECT@/	Lib.h
+inc.h	@PROJECT@/inc/	inc.h

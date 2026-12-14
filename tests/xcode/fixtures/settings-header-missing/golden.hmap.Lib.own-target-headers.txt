@@ -1,0 +1,2 @@
+Lib.h	@PROJECT@/	Lib.h
+Lib/Lib.h	@PROJECT@/	Lib.h

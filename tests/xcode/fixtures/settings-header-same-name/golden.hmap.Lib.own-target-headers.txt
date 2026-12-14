@@ -1,0 +1,4 @@
+Lib/dup.h	@PROJECT@/a/	dup.h
+Lib/twice.h	@PROJECT@/	twice.h
+dup.h	@PROJECT@/a/	dup.h
+twice.h	@PROJECT@/	twice.h
