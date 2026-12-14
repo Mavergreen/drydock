@@ -26,9 +26,10 @@ static const char *const kRoles[XH_NMAPS] = {"generated-files", "own-target-head
 
 const char *xh_role(int map) { return map >= 0 && map < XH_NMAPS ? kRoles[map] : NULL; }
 
-/* The header-map settings and the value each must have, as every settings golden prints it: P_IS VALUE (or ALT, where
- * a golden pins the maps at it too: settings-user-paths' NoUser, whose maps are User's; settings-no-headermap's App,
- * whose build writes none and whose compile passes none); P_UNSET, as no golden prints
+/* The header-map settings and the value each must have, as every settings golden prints it: P_IS VALUE (or ALT for a
+ * target of product type ALT_TYPE, where a golden of that type pins the maps at it too: settings-user-paths' NoUser,
+ * a static library whose maps are User's; settings-no-headermap's App, an application whose build writes none and
+ * whose compile passes none); P_UNSET, as no golden prints
  * it; P_BUILTIN, drydock's built-in (the directories the maps and DerivedSources are in); P_VFS, NO, or refused for a
  * product type whose goldens print Xcode's (check_setting). Sorted bytewise: xh_setting
  * reads it for flags' classify. */
@@ -36,30 +37,30 @@ enum { P_IS, P_UNSET, P_BUILTIN, P_VFS };
 static const struct {
     const char *name;
     int how;
-    const char *value, *alt;
+    const char *value, *alt, *alt_type;
 } kPinned[] = {
-    {"ALWAYS_SEARCH_USER_PATHS", P_IS, "YES", "NO"},
-    {"ALWAYS_USE_SEPARATE_HEADERMAPS", P_IS, "NO", NULL},
-    {"CPP_HEADERMAP_FILE", P_UNSET, NULL, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_ALL_NON_FRAMEWORK_TARGET_HEADERS", P_UNSET, NULL, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_ALL_TARGET_HEADERS", P_UNSET, NULL, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_GENERATED_FILES", P_UNSET, NULL, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_OWN_TARGET_HEADERS", P_UNSET, NULL, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_PROJECT_FILES", P_UNSET, NULL, NULL},
-    {"CPP_HEADERMAP_PRODUCT_HEADERS_VFS_FILE", P_UNSET, NULL, NULL},
-    {"CPP_HEADER_SYMLINKS_DIR", P_UNSET, NULL, NULL},
-    {"DERIVED_FILE_DIR", P_BUILTIN, NULL, NULL},
-    {"HEADERMAP_FILE_FORMAT", P_UNSET, NULL, NULL},
-    {"HEADERMAP_INCLUDES_FLAT_ENTRIES_FOR_TARGET_BEING_BUILT", P_IS, "YES", NULL},
-    {"HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_ALL_PRODUCT_TYPES", P_IS, "YES", NULL},
-    {"HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_TARGETS_NOT_BEING_BUILT", P_IS, "YES", NULL},
-    {"HEADERMAP_INCLUDES_NONPUBLIC_NONPRIVATE_HEADERS", P_IS, "YES", NULL},
-    {"HEADERMAP_INCLUDES_PROJECT_HEADERS", P_IS, "YES", NULL},
-    {"HEADERMAP_USES_FRAMEWORK_PREFIX_ENTRIES", P_IS, "YES", NULL},
-    {"HEADERMAP_USES_VFS", P_VFS, "NO", NULL},
-    {"TARGET_TEMP_DIR", P_BUILTIN, NULL, NULL},
-    {"USE_HEADERMAP", P_IS, "YES", "NO"},
-    {"USE_HEADER_SYMLINKS", P_IS, "NO", NULL},
+    {"ALWAYS_SEARCH_USER_PATHS", P_IS, "YES", "NO", STATIC_LIBRARY},
+    {"ALWAYS_USE_SEPARATE_HEADERMAPS", P_IS, "NO", NULL, NULL},
+    {"CPP_HEADERMAP_FILE", P_UNSET, NULL, NULL, NULL},
+    {"CPP_HEADERMAP_FILE_FOR_ALL_NON_FRAMEWORK_TARGET_HEADERS", P_UNSET, NULL, NULL, NULL},
+    {"CPP_HEADERMAP_FILE_FOR_ALL_TARGET_HEADERS", P_UNSET, NULL, NULL, NULL},
+    {"CPP_HEADERMAP_FILE_FOR_GENERATED_FILES", P_UNSET, NULL, NULL, NULL},
+    {"CPP_HEADERMAP_FILE_FOR_OWN_TARGET_HEADERS", P_UNSET, NULL, NULL, NULL},
+    {"CPP_HEADERMAP_FILE_FOR_PROJECT_FILES", P_UNSET, NULL, NULL, NULL},
+    {"CPP_HEADERMAP_PRODUCT_HEADERS_VFS_FILE", P_UNSET, NULL, NULL, NULL},
+    {"CPP_HEADER_SYMLINKS_DIR", P_UNSET, NULL, NULL, NULL},
+    {"DERIVED_FILE_DIR", P_BUILTIN, NULL, NULL, NULL},
+    {"HEADERMAP_FILE_FORMAT", P_UNSET, NULL, NULL, NULL},
+    {"HEADERMAP_INCLUDES_FLAT_ENTRIES_FOR_TARGET_BEING_BUILT", P_IS, "YES", NULL, NULL},
+    {"HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_ALL_PRODUCT_TYPES", P_IS, "YES", NULL, NULL},
+    {"HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_TARGETS_NOT_BEING_BUILT", P_IS, "YES", NULL, NULL},
+    {"HEADERMAP_INCLUDES_NONPUBLIC_NONPRIVATE_HEADERS", P_IS, "YES", NULL, NULL},
+    {"HEADERMAP_INCLUDES_PROJECT_HEADERS", P_IS, "YES", NULL, NULL},
+    {"HEADERMAP_USES_FRAMEWORK_PREFIX_ENTRIES", P_IS, "YES", NULL, NULL},
+    {"HEADERMAP_USES_VFS", P_VFS, "NO", NULL, NULL},
+    {"TARGET_TEMP_DIR", P_BUILTIN, NULL, NULL, NULL},
+    {"USE_HEADERMAP", P_IS, "YES", "NO", APPLICATION},
+    {"USE_HEADER_SYMLINKS", P_IS, "NO", NULL, NULL},
 };
 #define NPINNED (sizeof kPinned / sizeof *kPinned)
 
@@ -108,7 +109,16 @@ static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) 
     v = xs_get(s, name);
     refused = !v && xs_refused(s, name, &reason);
     switch (kPinned[i].how) {
-    case P_IS: ok = v && (strcmp(v, kPinned[i].value) == 0 || (kPinned[i].alt && strcmp(v, kPinned[i].alt) == 0)); break;
+    case P_IS:
+        ok = v && strcmp(v, kPinned[i].value) == 0;
+        if (v && !ok && kPinned[i].alt && strcmp(v, kPinned[i].alt) == 0) {
+            const char *pt = xs_product_type(s);
+            if (pt && strcmp(pt, kPinned[i].alt_type) == 0) return 0;
+            return failf(why, whysz, "%s = %s (%s) for a %s: no golden pins the header maps or search paths then but "
+                         "for a %s", name, v, origin_of(s, name), pt ? pt : "target with no productType",
+                         kPinned[i].alt_type);
+        }
+        break;
     case P_UNSET: ok = !v && !refused; break;
     case P_BUILTIN: ok = v && strcmp(origin_of(s, name), "builtin") == 0; break;
     default: {
@@ -117,7 +127,10 @@ static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) 
          * -ivfsoverlay and whose maps are a static library's with CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES,
          * as both goldens'. */
         const char *pt = xs_product_type(s), *m = xs_get(s, "CLANG_ENABLE_MODULES"), *d = xs_get(s, "DEFINES_MODULE");
-        int fw = refused && pt && strcmp(pt, FRAMEWORK) == 0;
+        int fw = pt && strcmp(pt, FRAMEWORK) == 0 && (refused || (v && strcmp(v, "YES") == 0));
+        if (v && pt && strcmp(pt, FRAMEWORK) == 0 && strcmp(v, "YES") != 0)
+            return failf(why, whysz, "%s = %s (%s) for a framework: no golden pins the header maps then but with "
+                         "Xcode's YES", name, v, origin_of(s, name));
         ok = (v && strcmp(v, kPinned[i].value) == 0) ||
              (refused && pt &&
               (strcmp(pt, STATIC_LIBRARY) == 0 || strcmp(pt, APPLICATION) == 0 || strcmp(pt, TOOL) == 0));
@@ -423,6 +436,11 @@ static char *abs_path(W *w, const char *id, int gone_ok) {
     return a;
 }
 
+static int is_static(W *w, const char *tid) {
+    const char *t = str_at(xp_object(w->p, tid), "productType");
+    return t && strcmp(t, STATIC_LIBRARY) == 0;
+}
+
 /* Build file BFID of target TID's Headers phase PID: one record. */
 static int record(W *w, const char *tid, const char *tname, const char *pid, const char *bfid) {
     const char *ref, *vis = "project", *t;
@@ -453,12 +471,14 @@ static int record(W *w, const char *tid, const char *tname, const char *pid, con
     if (!t || strcmp(t, "sourcecode.c.h") != 0)
         return fail(w, "target %s's Headers phase holds %s, not a sourcecode.c.h file reference; no golden pins how "
                     "Xcode maps it", tname ? tname : "", ref);
-    /* settings-header-two-phases' shared.h, a project header of Lib's and of Other's: each maps it as its own. */
+    /* settings-header-two-phases' shared.h, a project header of static libraries Lib and Other: each maps it as its
+     * own. */
     for (a = 0; a < w->nr; a++)
         if (strcmp(w->r[a].ref, ref) == 0 &&
-            (strcmp(w->r[a].tid, tid) == 0 || strcmp(w->r[a].vis, "project") != 0 || strcmp(vis, "project") != 0))
+            (strcmp(w->r[a].tid, tid) == 0 || strcmp(w->r[a].vis, "project") != 0 || strcmp(vis, "project") != 0 ||
+             !is_static(w, w->r[a].tid) || !is_static(w, tid)))
             return fail(w, "header %s (%s) is in target %s's Headers phase as a %s header and target %s's as a %s one; "
-                        "no golden pins how Xcode maps it then but as a project header of two targets",
+                        "no golden pins how Xcode maps it then but as a project header of two static libraries",
                         base_of(w->r[a].abs), w->r[a].abs, w->r[a].tname, w->r[a].vis, tname ? tname : "", vis);
     if (w->nr == w->capr) {
         size_t nc = w->capr ? 2 * w->capr : 16;
@@ -516,7 +536,8 @@ static int has_named(W *w, const char *tid) {
 }
 
 /* A target whose headers the maps name as PRODUCT_NAME/NAME (its public and private ones, and the built target's
- * project ones), whose PRODUCT_NAME is its name, as every golden's: a static library; a framework, as
+ * project ones), whose PRODUCT_NAME is its name, as every golden's: a static library, built or beside a built static
+ * library; a framework, as
  * settings-product-types' Fw, built or beside a built application or tool, as App and Tool; and the built
  * application, with project headers only, as App. */
 static int check_named(W *w, const char *tid, const char *tname) {
@@ -537,10 +558,10 @@ static int check_named(W *w, const char *tid, const char *tname) {
         return fail(w, "target %s, whose headers the maps name as %s/NAME, is a framework, and the target built a %s; no "
                     "golden pins a framework's entries but for an application or a tool built", tname, tname,
                     built ? built : "target with no productType");
-    if (!own && built && strcmp(built, FRAMEWORK) == 0)
-        return fail(w, "target %s's headers are named in the header maps of framework %s; no golden pins another "
-                    "target's entries in a framework's all-non-framework-target-headers", tname,
-                    xp_target(w->p, w->target)->name);
+    if (!own && strcmp(type, STATIC_LIBRARY) == 0 && (!built || strcmp(built, STATIC_LIBRARY) != 0))
+        return fail(w, "target %s, whose headers the maps name as %s/NAME, is a static library, and the target built a "
+                    "%s; no golden pins a static library's entries but for a static library built", tname, tname,
+                    built ? built : "target with no productType");
     if (own) {
         pn = xs_get(w->s, "PRODUCT_NAME");
         if (strcmp(pn, tname) == 0) return 0;
@@ -817,8 +838,13 @@ static int check_generators(W *w) {
         const XEntry *e = &t->entries[i];
         const char *ty;
         char sub[256];
+        const char *pt = xs_product_type(w->s);
         if (e->kind == XK_MODEL &&
-            (e->phase != XP_SOURCES ? failf(sub, sizeof sub, "it is in no Sources phase") : model_quiet(w, e, sub, sizeof sub)))
+            (e->phase != XP_SOURCES ? failf(sub, sizeof sub, "it is in no Sources phase")
+             : !pt || strcmp(pt, APPLICATION) != 0
+                 ? failf(sub, sizeof sub, "the target is a %s, and no golden shows a data model but in an application",
+                         pt ? pt : "target with no productType")
+                 : model_quiet(w, e, sub, sizeof sub)))
             fail(w, "target %s compiles data model %s: %s; no golden pins the headers it may generate in the header "
                  "maps", t->name, e->path, sub);
         else if (e->phase == XP_RESOURCES && e->ref_id && (ty = ftype(w, e->ref_id, xp_object(w->p, e->ref_id))) &&

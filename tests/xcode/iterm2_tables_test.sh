@@ -461,19 +461,21 @@ done
 # describe through flag_keys and flags_disagree, as the controls above do, and drop its line.
 HMAP='flags needs the header maps hmap cannot write'
 MODEL="target iTerm2 compiles data model Model.xcdatamodeld: its current version Model.xcdatamodel is not a directory; no golden pins the headers it may generate in the header maps"
-RETURN="GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR (project:Release): no golden pins its clang arguments in objective-c"
+UPATHS="ALWAYS_SEARCH_USER_PATHS = NO (project:Release) for a com.apple.product-type.framework: no golden pins the header maps or search paths then but for a com.apple.product-type.library.static"
+TPATHS="ALWAYS_SEARCH_USER_PATHS = NO (target:Deployment) for a com.apple.product-type.tool: no golden pins the header maps or search paths then but for a com.apple.product-type.library.static"
+TIP="header iTermTip.h (@PROJECT@/sources/iTermTip.h) is in target iTerm2's Headers phase as a project header and target SSKeychain's as a project one; no golden pins how Xcode maps it then but as a project header of two static libraries"
 PROTO="GCC_WARN_PROTOTYPE_CONVERSION = NO (project:Deployment): Xcode 27.2 does not know it as flags does, and its name says it bears on a compile"
 cat >"$T/refusals" <<EOF
 iterm2-3.0.15${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $MODEL
-iterm2-3.0.15${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $PROTO
-iterm2-3.0.15${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $PROTO
-iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $PROTO
+iterm2-3.0.15${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $TIP
+iterm2-3.0.15${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $HMAP: $TIP
+iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $TPATHS
 iterm2-3.2.9${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $PROTO
-iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $PROTO
-iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c: $PROTO
-iterm2-3.2.9${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $PROTO
-iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $PROTO
-colorpicker-3.2.9${TAB}ColorPicker${TAB}drydock-xcode: target ColorPicker, objective-c: $RETURN
+iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $TIP
+iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c: $HMAP: $TIP
+iterm2-3.2.9${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $HMAP: $TIP
+iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $TPATHS
+colorpicker-3.2.9${TAB}ColorPicker${TAB}drydock-xcode: target ColorPicker, objective-c: $HMAP: $UPATHS
 EOF
 nr=0
 for fc in $FIXTURES; do

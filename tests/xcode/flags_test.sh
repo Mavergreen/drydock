@@ -202,14 +202,18 @@ for d in "$FX"/*/; do
       g=$d/golden.flags.$t.$l.txt
       [ -f "$g" ] || { flunk "$name: no golden for $t $l"; continue; }
       if pending_flags "$name/golden.flags.$t.$l.txt"; then
+        # Its standard set as the comparison below sets it, every refusal listed: none of the header maps', and some.
         lay "$name" || { flunk "$name: could not copy it"; continue; }
-        run "$W" --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" --language "$l" \
-          "$W/project.xcodeproj"
-        case $rc:$(cat "$T/err") in
-          (1:*'flags needs the header maps'*) flunk "$name $t $l: pending, refused for its header maps: $(cut -c1-300 "$T/err")" ;;
-          (1:?*) [ -s "$T/raw" ] && flunk "$name $t $l: pending, refused, but printed" || npend=$((npend + 1)) ;;
-          (*) flunk "$name $t $l: PENDING-FLAGS lists it, yet flags exit $rc: take it off once its golden compares" ;;
-        esac
+        grep -q '^-std=' "$g" || std_project "$W" || { flunk "$name: could not set its standards"; continue; }
+        run "$W" --all-refusals --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" \
+          --language "$l" "$W/project.xcodeproj"
+        if grep -q 'flags needs the header maps' "$T/err"; then
+          flunk "$name $t $l: pending, refused for its header maps: $(grep 'flags needs the header maps' "$T/err" | cut -c1-300)"
+        elif [ "$rc" = 0 ]; then
+          flunk "$name $t $l: PENDING-FLAGS lists it, yet flags exits 0: take it off once its golden compares"
+        elif [ "$rc" != 1 ] || [ -s "$T/raw" ] || grep -q 'compiler-default' "$T/err"; then
+          flunk "$name $t $l: pending: exit $rc, $(cut -c1-300 "$T/err")"
+        else npend=$((npend + 1)); fi
         continue
       fi
       n=$((n + 1))
@@ -268,8 +272,8 @@ grep -qF "$(echo "$PER_FILE_SOURCE" | cut -d' ' -f2-)" "$FX/settings-per-file/pr
   flunk "settings-per-file holds no COMPILER_FLAGS the per-file entry names"
 
 # USE_HEADERMAP = NO: settings-no-headermap's App compile is settings-product-types' App's but for the header maps'
-# arguments, none; its own waits on PENDING-FLAGS, so settings-headermap's Lib with USE_HEADERMAP = NO compiles as its
-# golden less those arguments.
+# arguments, none (its own comparison waits on PENDING-FLAGS); pinned for an application alone, so refused for
+# settings-headermap's Lib, a static library.
 awk 'NR == FNR { a[FNR] = $0; na = FNR; next } { b[FNR] = $0; nb = FNR }
   END {
     for (i = 1; i <= na; i++) if (a[i] ~ /\.hmap$/ && a[i - 1] == "-iquote") skip[i - 1] = 1
@@ -284,17 +288,11 @@ awk 'NR == FNR { a[FNR] = $0; na = FNR; next } { b[FNR] = $0; nb = FNR }
 lay settings-headermap
 std_project "$W" && project_set "$W" 'USE_HEADERMAP = NO;' || exit 1
 run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
-expect "$FX/settings-headermap/golden.flags.Lib.c.txt" settings-headermap Lib c | with_std c |
-  awk '{ l[NR] = $0 } END { for (i = 1; i <= NR; i++) if (l[i] ~ /\.hmap$/ && l[i - 1] == "-iquote") s[i - 1] = 1
-    for (i = 1; i <= NR; i++) if (!(i in s) && l[i] !~ /\.hmap$/) print l[i] }' >"$T/want"
-if [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" && [ "$(grep -c '\.hmap$' "$FX/settings-headermap/golden.flags.Lib.c.txt")" = 4 ]; then
-  pass "settings-headermap's Lib with USE_HEADERMAP = NO: its golden's arguments less the four header maps"
-else flunk "settings-headermap's Lib with USE_HEADERMAP = NO: exit $rc, $(cut -c1-300 "$T/err") $(diff "$T/want" "$T/out" | head -10 | tr '\n' ' ')"; fi
-project_set "$W" 'USE_HEADER_SYMLINKS = YES;' || exit 1
-run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
 case $rc:$(cat "$T/err") in
-  (1:*USE_HEADER_SYMLINKS*) pass "USE_HEADERMAP = NO with USE_HEADER_SYMLINKS = YES is still refused" ;;
-  (*) flunk "USE_HEADERMAP = NO with USE_HEADER_SYMLINKS = YES: exit $rc, $(cat "$T/err")" ;;
+  (1:*'USE_HEADERMAP = NO (project:Release) for a com.apple.product-type.library.static'*'but for a com.apple.product-type.application'*)
+    [ -s "$T/raw" ] && flunk "USE_HEADERMAP = NO for a static library: printed" ||
+      pass "flags refuses USE_HEADERMAP = NO for a static library, pinned for an application alone" ;;
+  (*) flunk "USE_HEADERMAP = NO for a static library: exit $rc, $(cat "$T/err")" ;;
 esac
 
 # Positive control: a golden one argument off fails the comparison.
