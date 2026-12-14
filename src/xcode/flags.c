@@ -1102,21 +1102,24 @@ static void unknown_names(F *f) {
 
 /* F's arguments: 0 with *out and *n, or 1 when it met a refusal. */
 static int translate(F *f, XArg **out, size_t *n) {
-    const XSettings *s = f->s;
-    const char *arch = xs_get(s, "CURRENT_ARCH");
+    Val arch, archs;
     int bit = lang_bit(f->lang);
     size_t i;
     *out = NULL;
     *n = 0;
     f->root = "CURRENT_ARCH";
+    val(f->s, "CURRENT_ARCH", &arch);
+    val(f->s, "ARCHS", &archs);
     if (!bit)
         fail_at(f, "(language)", "%s is not a language flags knows: c, objective-c, c++ or objective-c++", f->lang);
-    else if (!arch || strcmp(arch, "x86_64") != 0)
+    else if (arch.refused) refused(f, "CURRENT_ARCH", &arch);
+    else if (!arch.v || strcmp(arch.v, "x86_64") != 0)
         fail(f, "no golden pins a compile for arch %s; Xcode 27.2's goldens are x86_64 compiles",
-             arch ? arch : "(none)");
-    else if (!xs_get(s, "ARCHS") || !has_word(xs_get(s, "ARCHS"), arch))
-        fail(f, "CURRENT_ARCH %s is not in ARCHS (%s); Xcode would not compile for it", arch,
-             xs_get(s, "ARCHS") ? xs_get(s, "ARCHS") : "unset");
+             arch.v ? arch.v : "(none)");
+    else if (archs.refused) refused(f, "ARCHS", &archs);
+    else if (!archs.v || !has_word(archs.v, arch.v))
+        fail(f, "CURRENT_ARCH %s is not in ARCHS (%s); Xcode would not compile for it", arch.v,
+             archs.v ? archs.v : "unset");
     else if (push2(f, "", "-x", "builtin") || push2(f, "", f->lang, "builtin")) {}
     /* No arguments but for the arch flags is given: the rest would be another compile's. */
     if (f->failed) f->fatal = 1;

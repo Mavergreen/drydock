@@ -112,15 +112,26 @@ tokens() {  # W
     { print rep(rep(rep(rep($0, w, "@PROJECT@"), b, "@BUILD@"), s, "@SDK@"), d, "@DEVELOPER@") }'
 }
 
-# The goldens' compiles are x86_64 ones only because the capture built with ARCHS=x86_64 among the build's overrides
+# Most goldens' compiles are x86_64 ones only because the capture built with ARCHS=x86_64 among the build's overrides
 # (TOOLS says BUILD_ARCHS=x86_64), Xcode 27.2's ARCHS being arm64 for them; flags refuses an arch ARCHS lacks, so lay
 # sets ARCHS = x86_64 in the copy's project-level configurations, as that override does, and lay_plain does not.
+# lay_built mirrors the capture: it falls back to ARCHS=x86_64 only where Xcode's ARCHS compiles no x86_64, which is
+# where the built configuration's settings golden prints an ARCHS without x86_64 (settings-debug's Debug, arm64 with
+# ONLY_ACTIVE_ARCH = YES), and builds with none where it names x86_64 (settings-archs' X86 and Both).
 grep -qx 'Xcode .* BUILD_ARCHS=x86_64' "$FX/TOOLS" || { echo "flags_test: TOOLS does not say BUILD_ARCHS=x86_64" >&2; exit 1; }
 lay_plain() {  # NAME: the fixture copied to $T/w/NAME (lay_copy); W its real path, B its build directory
   lay_copy "$1"
 }
 lay() {  # NAME: lay_plain, with ARCHS = x86_64
   lay_plain "$1" && project_set "$W" 'ARCHS = x86_64;'
+}
+# fell_back NAME T C: 0 when the capture built T's configuration C with its ARCHS=x86_64 fallback.
+fell_back() {
+  ! awk '$1 == "ARCHS" && $2 == "=" { for (i = 3; i <= NF; i++) if ($i == "x86_64") x = 1; n++ } END { exit !(n == 1 && x) }' \
+    "$FX/$1/golden.settings.$2.$3.txt"
+}
+lay_built() {  # NAME T C: lay, or lay_plain where the capture built T with Xcode's own ARCHS; counted in plain
+  if fell_back "$@"; then lay "$1"; else plain="$plain $1/$2"; lay_plain "$1"; fi
 }
 run() {  # W ARGS...: rc, $T/out (tokens), $T/err
   _w=$1; shift
@@ -208,7 +219,7 @@ done
 
 # The goldens: every built fixture's targets and languages.
 : >"$T/fired"
-n=0 nstd=0 lines=0 ident=0 npend=0
+n=0 nstd=0 lines=0 ident=0 npend=0 plain=
 : >"$T/stdfx"
 for d in "$FX"/*/; do
   name=$(basename "$d")
@@ -223,7 +234,7 @@ for d in "$FX"/*/; do
       [ -f "$g" ] || { flunk "$name: no golden for $t $l"; continue; }
       if pending_flags "$name/golden.flags.$t.$l.txt"; then
         # Every refusal listed: none of the header maps', none of the standards', and some.
-        lay "$name" || { flunk "$name: could not copy it"; continue; }
+        lay_built "$name" "$t" "$c" || { flunk "$name: could not copy it"; continue; }
         run "$W" --all-refusals --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" \
           --language "$l" "$W/project.xcodeproj"
         if grep -q 'flags needs the header maps' "$T/err"; then
@@ -243,7 +254,7 @@ for d in "$FX"/*/; do
       fi
       n=$((n + 1))
       expect "$g" "$name" "$t" "$l" >"$T/want" || { flunk "$name $t $l: could not read the golden"; continue; }
-      lay "$name" || { flunk "$name: could not copy it"; continue; }
+      lay_built "$name" "$t" "$c" || { flunk "$name: could not copy it"; continue; }
       run "$W" --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" --language "$l" \
         "$W/project.xcodeproj"
       if ! grep -q '^-std=' "$T/want"; then
@@ -262,6 +273,22 @@ for d in "$FX"/*/; do
 done
 [ "$n" -ge 29 ] && pass "$n targets and languages ($nstd with Apple clang 27.2's standard said): $lines arguments equal the goldens'" \
   || flunk "only $n goldens compared (want 29 or more)"
+# Laid with Xcode's own ARCHS: settings-archs' X86 and Both, which set ARCHS, and the deployment targets whose
+# ARCHS_STANDARD holds x86_64; settings-debug's Lib with the fallback. The rule above is exact only while no golden
+# pairs ONLY_ACTIVE_ARCH = YES with more than one arch, whose build compiles the runner's alone.
+case " $plain " in
+  (*" settings-archs/X86 settings-archs/Both "*) case " $plain " in
+    (*" settings-debug/"*) flunk "settings-debug laid with Xcode's own ARCHS: $plain" ;;
+    (*) pass "laid as built: Xcode's own ARCHS for$plain; ARCHS=x86_64 for the rest, settings-debug's Debug among them" ;;
+  esac ;;
+  (*) flunk "settings-archs' X86 and Both not laid with Xcode's own ARCHS: $plain" ;;
+esac
+for g in "$FX"/*/golden.settings.*.txt; do
+  awk '$1 == "ONLY_ACTIVE_ARCH" && $3 == "YES" { y = 1 } $1 == "ARCHS" { n = NF - 2 } END { exit !(y && n > 1) }' "$g" &&
+    echo "$g" >>"$T/oaa"
+done
+[ -s "$T/oaa" ] && flunk "a golden pairs ONLY_ACTIVE_ARCH = YES with several archs: $(cat "$T/oaa")" ||
+  pass "no golden pairs ONLY_ACTIVE_ARCH = YES with more than one arch"
 [ "$npend" = "$(grep -c . "$FX/PENDING-FLAGS" 2>/dev/null)" ] &&
   pass "$npend goldens PENDING-FLAGS lists: flags refuses each, past its header maps" ||
   flunk "$npend of PENDING-FLAGS' goldens refused past their header maps"
@@ -815,6 +842,32 @@ run "$W" $ALL --language c "$W/project.xcodeproj"
 lay_plain settings-inherited-bottom
 # shellcheck disable=SC2086
 refused "an arch ARCHS lacks" "$W" CURRENT_ARCH x86_64 ARCHS arm64 -- $ALL --language c "$W/project.xcodeproj"
+# ONLY_ACTIVE_ARCH = YES (settings-debug's Debug): with one arch, the compile Xcode ran for it with ONLY_ACTIVE_ARCH =
+# NO, as Debug's golden, built with the capture's ARCHS=x86_64 on an arm64 host, is settings-archs' X86 (ARCHS =
+# x86_64, ONLY_ACTIVE_ARCH = NO) but for the configuration's and target's names. With more, ARCHS is refused, and
+# under --all-refusals listed once, as the settings' list has it, flags adding no line calling it unset.
+sed 's|/Debug/Lib\.build/Lib-|/Release/X86.build/X86-|; s|/Debug/Lib\.build/|/Release/X86.build/|; s|@BUILD@/Debug|@BUILD@/Release|; s|/Lib\.c$|/X86.c|' \
+  "$FX/settings-debug/golden.flags.Lib.c.txt" | cmp -s - "$FX/settings-archs/golden.flags.X86.c.txt" &&
+  pass "settings-debug's Debug compiles as settings-archs' X86 but for the names" ||
+  flunk "settings-debug's Debug golden is not settings-archs' X86's but for the names"
+lay_plain settings-debug
+project_set "$W" 'MACOSX_DEPLOYMENT_TARGET = 10.9;' || exit 1
+_dbg="--configuration Debug --build-dir $B --sdk-path $S --developer-dir $D --target Lib --language c $W/project.xcodeproj"
+# shellcheck disable=SC2086
+refused "ONLY_ACTIVE_ARCH = YES with two archs" "$W" 'ARCHS (default:27): ONLY_ACTIVE_ARCH is YES (project:Debug)' \
+  'more than one architecture (arm64 x86_64)' -- $_dbg
+[ "$(wc -l <"$T/cerr" | tr -d ' ')" = 1 ] && ! grep -q 'unset' "$T/cerr" &&
+  pass "ONLY_ACTIVE_ARCH = YES with two archs: one line, the settings', none calling ARCHS unset" ||
+  flunk "ONLY_ACTIVE_ARCH = YES with two archs: $(cat "$T/cerr")"
+lay_plain settings-debug
+project_set "$W" 'CURRENT_ARCH = "$(TARGET_NAME:frob)";' || exit 1
+# shellcheck disable=SC2086
+run "$W" $_dbg
+# shellcheck disable=SC2086
+census_first "CURRENT_ARCH refused" "$W" $_dbg
+[ "$(wc -l <"$T/cerr" | tr -d ' ')" = 1 ] && ! grep -q '(none)' "$T/cerr" &&
+  pass "CURRENT_ARCH refused: one line, the settings', none calling it no arch" ||
+  flunk "CURRENT_ARCH refused: $(cat "$T/cerr")"
 census() {  # WHAT LINES LANG: --all-refusals on $W's Lib in LANG gives LINES lines, the first the plain run's; $T/cerr
   # shellcheck disable=SC2086
   run "$W" $ALL --language "$3" "$W/project.xcodeproj"

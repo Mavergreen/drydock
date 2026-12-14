@@ -7,11 +7,12 @@
 #   goldens. For every fixture, target and configuration with a golden.settings.T.C.txt, every line settings prints
 #   equals the golden's line, with nothing skipped, and every name of the table, of Xcode's rules and of the
 #   built-ins that the golden prints with a value is printed. Xcode 27.2's rules, each pinned by name below:
-#   ARCHS_STANDARD by MACOSX_DEPLOYMENT_TARGET, ARCHS filtered by VALID_ARCHS, an empty GCC_VERSION the default
-#   compiler, and the default search paths before the levels' own. What no golden pins is refused, exit 1 and
-#   nothing printed, naming the setting: another deployment target (by ARCHS_STANDARD, or LLVM_TARGET_TRIPLE_OS_VERSION
-#   when a level sets that), an architecture a level names that
-#   VALID_ARCHS lacks, another compiler, default search paths turned off. IS_UNOPTIMIZED_BUILD by GCC_OPTIMIZATION_LEVEL
+#   ARCHS_STANDARD by MACOSX_DEPLOYMENT_TARGET, ARCHS filtered by VALID_ARCHS (one architecture, kept, under
+#   ONLY_ACTIVE_ARCH = YES), an empty GCC_VERSION the default compiler, and the default search paths before the
+#   levels' own. What no golden pins is refused, exit 1 and nothing printed, naming the setting: another deployment
+#   target (by ARCHS_STANDARD, or LLVM_TARGET_TRIPLE_OS_VERSION when a level sets that), an architecture a level names
+#   that VALID_ARCHS lacks, ONLY_ACTIVE_ARCH = YES with more than one, another compiler, default search paths turned
+#   off. IS_UNOPTIMIZED_BUILD by GCC_OPTIMIZATION_LEVEL
 #   (YES at 0, NO at s, 3 or none), for the product types a golden shows each in; for another level or product type,
 #   or GCC_OPTIMIZATION_LEVEL assigned under any condition, it is left out, a reference to it refused. An era with no table is refused naming
 #   it and the tables drydock has, unless --xcode names one; --xcode naming none is refused.
@@ -249,6 +250,9 @@ arow iterm2-3.0.15 iTerm2 Deployment '--xcode 27' 'MACOSX_DEPLOYMENT_TARGET = 10
 arow iterm2-3.2.9 iTerm2 Deployment '--xcode 27' 'MACOSX_DEPLOYMENT_TARGET = 10.12' \
   'ARCHS_STANDARD = arm64 x86_64' 'VALID_ARCHS = x86_64' 'ARCHS = x86_64'
 arow iterm2-3.2.9 iTerm2SharedARC Deployment '--xcode 27' 'VALID_ARCHS = x86_64 i386' 'ARCHS = x86_64'
+arow settings-archs X86 Release '' 'ARCHS_STANDARD = arm64' 'ARCHS = x86_64'
+arow settings-archs Both Release '' 'ARCHS_STANDARD = arm64' 'ARCHS = arm64 x86_64'
+arow settings-debug Lib Debug '' 'ONLY_ACTIVE_ARCH = YES' 'ARCHS = arm64'
 # IS_UNOPTIMIZED_BUILD: YES for a GCC_OPTIMIZATION_LEVEL of 0 (settings-flipped, with ARC and without), NO for s, 3
 # or none, in the product types a golden shows each for.
 arow settings-flipped O0 Release '' 'GCC_OPTIMIZATION_LEVEL = 0' 'IS_UNOPTIMIZED_BUILD = YES'
@@ -600,11 +604,40 @@ gen 'CONFIGURATION_BUILD_DIR = "$(SRCROOT)/out";'
 run "$W" $DIRS --target Lib "$W/project.xcodeproj"
 has "CONFIGURATION_BUILD_DIR set moves what refers to it" 'BUILT_PRODUCTS_DIR = @PROJECT@/out' \
   'HEADER_SEARCH_PATHS = @PROJECT@/out/include ' 'SHARED_DERIVED_FILE_DIR = @PROJECT@/out/DerivedSources'
-# ARCHS's gates: ONLY_ACTIVE_ARCH NO, ENFORCE_VALID_ARCHS YES and EXCLUDED_ARCHS empty, as in every golden; another
-# value is refused, naming the gate and where it is set. iTerm2's Development configuration sets ONLY_ACTIVE_ARCH.
+# ARCHS's gates: ENFORCE_VALID_ARCHS YES and EXCLUDED_ARCHS empty, as in every golden; another value is refused, naming
+# the gate and where it is set. ONLY_ACTIVE_ARCH NO, or YES as settings-debug's Debug, whose ARCHS prints arm64, its
+# ARCHS_STANDARD, on the arm64 runner, and whose build with the capture's ARCHS=x86_64 compiled x86_64: with one
+# architecture, ARCHS is that one; with more, or one VALID_ARCHS leaves of more (iTerm2's Development: arm64 x86_64
+# less arm64), refused, as no golden shows which Xcode keeps, and another value of it refused.
+grep -qxF 'ONLY_ACTIVE_ARCH = YES' "$FX/settings-debug/golden.settings.Lib.Debug.txt" &&
+  grep -qxF 'ARCHS = arm64' "$FX/settings-debug/golden.settings.Lib.Debug.txt" &&
+  grep -qxF -e '-target' "$FX/settings-debug/golden.flags.Lib.c.txt" && grep -qxF 'x86_64-apple-macos27.2' "$FX/settings-debug/golden.flags.Lib.c.txt" &&
+  pass "settings-debug's Debug prints ARCHS = arm64 with ONLY_ACTIVE_ARCH = YES, and compiled x86_64" ||
+  flunk "settings-debug's Debug goldens are not as the ONLY_ACTIVE_ARCH rule reads them"
+lay settings-debug
+# shellcheck disable=SC2086
+run "$W" --configuration Debug $DIRS --target Lib "$W/project.xcodeproj"
+has "ONLY_ACTIVE_ARCH = YES with ARCHS_STANDARD's one arch" 'ONLY_ACTIVE_ARCH = YES' 'ARCHS = arm64'
+gen 'ONLY_ACTIVE_ARCH = YES;\nARCHS = x86_64;'
+# shellcheck disable=SC2086
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "ONLY_ACTIVE_ARCH = YES with a level's one arch, as settings-debug built with ARCHS=x86_64" 'ARCHS = x86_64'
+gen 'ONLY_ACTIVE_ARCH = YES;\nMACOSX_DEPLOYMENT_TARGET = 10.9;'
+# shellcheck disable=SC2086
+refused "ONLY_ACTIVE_ARCH = YES with ARCHS_STANDARD's two archs" "$W" ARCHS 'ONLY_ACTIVE_ARCH is YES (target:Release)' \
+  'more than one architecture (arm64 x86_64)' -- $DIRS --target Lib "$W/project.xcodeproj"
+gen 'ONLY_ACTIVE_ARCH = YES;\nARCHS = "x86_64 arm64";'
+# shellcheck disable=SC2086
+refused "ONLY_ACTIVE_ARCH = YES with a level's two archs" "$W" ARCHS 'more than one architecture (x86_64 arm64)' -- \
+  $DIRS --target Lib "$W/project.xcodeproj"
+gen 'ONLY_ACTIVE_ARCH = maybe;'
+# shellcheck disable=SC2086
+refused "ONLY_ACTIVE_ARCH another value" "$W" ARCHS 'ONLY_ACTIVE_ARCH is maybe (target:Release)' 'unless it is NO' -- \
+  $DIRS --target Lib "$W/project.xcodeproj"
 lay iterm2-3.2.9
-refused "iTerm2's Development configuration" "$W" ARCHS ONLY_ACTIVE_ARCH 'is YES' -- --xcode 27 \
-  --configuration Development $DIRS --target iTerm2 "$W/project.xcodeproj"
+refused "iTerm2's Development configuration" "$W" ARCHS 'ONLY_ACTIVE_ARCH is YES (project:Development)' \
+  'more than one architecture (arm64 x86_64)' -- --xcode 27 --configuration Development $DIRS --target iTerm2 \
+  "$W/project.xcodeproj"
 gen 'ENFORCE_VALID_ARCHS = NO;'
 # shellcheck disable=SC2086
 refused "ENFORCE_VALID_ARCHS NO" "$W" ARCHS ENFORCE_VALID_ARCHS target:Release -- $DIRS --target Lib "$W/project.xcodeproj"
@@ -646,7 +679,7 @@ done
 # The man page states the rules.
 sed 's/\\-/-/g; s/\\fB//g; s/\\fR//g' "$ROOT/man/drydock-xcode.1" | tr '\n' ' ' >"$T/man"
 for want in 'scripts/xcode-defaults.sh' 'an empty GCC_VERSION is DEFAULT_COMPILER' 'keeps only the architectures VALID_ARCHS names' \
-  'ARCHS_STANDARD is arm64 x86_64' 'compiler-default' 'kept as written, a rule no golden pins' 'or 10.07 among them, is refused' 'LLVM_TARGET_TRIPLE_OS_VERSION_NO, macosV for those' \
+  'ARCHS_STANDARD is arm64 x86_64' 'compiler-default' "kept as written (settings-archs' x86_64 and arm64 x86_64)" 'Under ONLY_ACTIVE_ARCH = YES, ARCHS must be one architecture' 'or 10.07 among them, is refused' 'LLVM_TARGET_TRIPLE_OS_VERSION_NO, macosV for those' \
   'directory chain' 'ONLY_ACTIVE_ARCH' 'unit-test' 'does not model' 'EFFECTIVE_PLATFORM_NAME' 'CONTENTS_FOLDER_PATH' \
   'A name Xcode does not know is the project' 'Only a static library' 'no golden of that type shows its default' \
   'composed over an empty default' 'Some names, a compile or the settings bear on, are typed instead' \

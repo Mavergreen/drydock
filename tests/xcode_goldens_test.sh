@@ -199,7 +199,7 @@ printf 'zzzz\tfields\n' >>"$T/copy/settings-objc/golden.hmap.Arc.own-target-head
 echo 1 >"$T/copy/settings-defines/exit.settings"
 echo 'zzzz_host = /Users/runner/work' >>"$T/copy/settings-per-file/golden.settings.Lib.Release.txt"
 printf 'ZZZ\nAAA\n' >>"$T/copy/CATALOG.txt"
-echo nowhere >>"$T/copy/PENDING"
+printf 'nowhere\nsettings-debug\n' >>"$T/copy/PENDING"
 printf 'settings-objc/golden.flags.Nowhere.c.txt\nsettings-debug/golden.flags.Lib.c.txt\n' >>"$T/copy/PENDING-FLAGS"
 rm "$T/copy/settings-debug/exit.settings"
 echo 'macros __STDC_VERSION__' >>"$T/copy/settings-defines/capture.txt"

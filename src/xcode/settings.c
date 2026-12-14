@@ -760,6 +760,8 @@ static int has_word(const char *s, size_t n, const char *w, size_t wn) {
  *   level, and prints com.apple.compilers.llvm.clang.1_0); any other value than DEFAULT_COMPILER is refused.
  * RULE_VALID_ARCHS: ARCHS keeps only the architectures VALID_ARCHS names (iTerm2's VALID_ARCHS = x86_64 makes
  *   ARCHS_STANDARD's arm64 x86_64 into x86_64); a level's ARCHS that would lose one is refused, as no golden sets one.
+ *   Under ONLY_ACTIVE_ARCH = YES it must be one architecture, kept whole: settings-debug's Debug prints its arm64 on
+ *   the arm64 runner, and its build with ARCHS=x86_64 compiled x86_64; with more, which Xcode keeps is unpinned.
  * RULE_ARCHS_STANDARD: ARCHS_STANDARD by MACOSX_DEPLOYMENT_TARGET, as kDeployment has it; another is refused.
  * RULE_DEPLOYMENT: LLVM_TARGET_TRIPLE_OS_VERSION and its _NO are refused for a MACOSX_DEPLOYMENT_TARGET kDeployment
  *   lacks, as no golden prints them for it.
@@ -821,14 +823,20 @@ static int rules(R *r, Ent *e, int lv, Buf *b) {
     }
     if (a->rule == RULE_VALID_ARCHS) {
         int below = top_level(e, lv + 1), lost = 0;
-        /* The gates on it, each at the value every golden has. */
-        static const struct { const char *name, *want; } gates[] = {
-            {"ONLY_ACTIVE_ARCH", "NO"}, {"ENFORCE_VALID_ARCHS", "YES"}, {"EXCLUDED_ARCHS", ""}};
+        const char *active = NULL;
+        /* The gates on it, each at the value every golden has, and ONLY_ACTIVE_ARCH = YES as settings-debug's Debug. */
+        static const struct { const char *name, *want, *shown; } gates[] = {
+            {"ONLY_ACTIVE_ARCH", "NO", "NO, or YES with one architecture"}, {"ENFORCE_VALID_ARCHS", "YES", "YES"},
+            {"EXCLUDED_ARCHS", "", "empty"}};
         for (i = 0; i < sizeof gates / sizeof *gates; i++) {
             if (setting(r, gates[i].name, &v, &vn, &origin)) return -1;
+            if (i == 0 && vn == 3 && memcmp(v, "YES", 3) == 0) {
+                active = origin;
+                continue;
+            }
             if (vn != strlen(gates[i].want) || memcmp(v, gates[i].want, vn) != 0)
                 return failc(r, "%s is %s (%s); no golden pins ARCHS unless it is %s", gates[i].name, v,
-                             *origin ? origin : "unset", *gates[i].want ? gates[i].want : "empty");
+                             *origin ? origin : "unset", gates[i].shown);
         }
         if (setting(r, "VALID_ARCHS", &v, &vn, &origin)) return -1;
         for (i = 0; i < b->n;) {
@@ -851,6 +859,11 @@ static int rules(R *r, Ent *e, int lv, Buf *b) {
         if (!nb.n) {
             buf_drop(r, &nb);
             return failc(r, "VALID_ARCHS (%s) leaves ARCHS no architecture; no golden pins it", origin);
+        }
+        if (active && (lost || memchr(nb.s, ' ', nb.n))) {
+            buf_drop(r, &nb);
+            return failc(r, "ONLY_ACTIVE_ARCH is YES (%s) and ARCHS names more than one architecture (%s); no golden "
+                         "pins which Xcode keeps then", active, s);
         }
         buf_drop(r, b);
         *b = nb;
