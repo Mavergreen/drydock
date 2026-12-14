@@ -786,7 +786,7 @@ static int prefix(F *f) {
     return push(f, path, "GCC_PREFIX_HEADER");
 }
 
-/* The header maps' arguments, as hmap names the files, each "builtin". */
+/* The header maps' arguments, as hmap names the files, each "builtin"; none with USE_HEADERMAP = NO. */
 static int hmaps(F *f) {
     static const struct { int map; const char *flag; } kArgs[] = {
         {XH_GENERATED_FILES, "-iquote"}, {XH_OWN_TARGET_HEADERS, "-I"}, {XH_ALL_TARGET_HEADERS, "-I"},
@@ -795,6 +795,10 @@ static int hmaps(F *f) {
     char *path;
     for (i = 0; i < COUNT(kArgs); i++) {
         if (xh_path(f->s, kArgs[i].map, &path, f->why, f->whysz)) return no_maps(f);
+        if (!xh_used(f->s)) {
+            free(path);
+            continue;
+        }
         if (kArgs[i].flag[1] == 'i') {
             if (push2(f, "", kArgs[i].flag, "builtin")) { free(path); return -1; }
             if (push(f, path, "builtin")) return -1;

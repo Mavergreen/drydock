@@ -267,6 +267,36 @@ grep -qF "$(echo "$PER_FILE_SOURCE" | cut -d' ' -f2-)" "$FX/settings-per-file/pr
   pass "the per-file arguments taken out are settings-per-file's COMPILER_FLAGS" ||
   flunk "settings-per-file holds no COMPILER_FLAGS the per-file entry names"
 
+# USE_HEADERMAP = NO: settings-no-headermap's App compile is settings-product-types' App's but for the header maps'
+# arguments, none; its own waits on PENDING-FLAGS, so settings-headermap's Lib with USE_HEADERMAP = NO compiles as its
+# golden less those arguments.
+awk 'NR == FNR { a[FNR] = $0; na = FNR; next } { b[FNR] = $0; nb = FNR }
+  END {
+    for (i = 1; i <= na; i++) if (a[i] ~ /\.hmap$/ && a[i - 1] == "-iquote") skip[i - 1] = 1
+    for (i = 1; i <= na; i++) if (!(i in skip) && a[i] !~ /\.hmap$/) out[++no] = a[i]
+    if (no != nb) exit 1
+    for (i = 1; i <= nb; i++) if (out[i] != b[i]) exit 1
+  }' "$FX/settings-product-types/golden.flags.App.objective-c.txt" "$FX/settings-no-headermap/golden.flags.App.objective-c.txt" &&
+  [ "$(grep -c '\.hmap$' "$FX/settings-product-types/golden.flags.App.objective-c.txt")" = 4 ] &&
+  ! grep -q '\.hmap$' "$FX/settings-no-headermap/golden.flags.App.objective-c.txt" &&
+  pass "settings-no-headermap's App compiles as settings-product-types' App less its four header maps" ||
+  flunk "settings-no-headermap's App compile is not settings-product-types' App's less its header maps"
+lay settings-headermap
+std_project "$W" && project_set "$W" 'USE_HEADERMAP = NO;' || exit 1
+run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
+expect "$FX/settings-headermap/golden.flags.Lib.c.txt" settings-headermap Lib c | with_std c |
+  awk '{ l[NR] = $0 } END { for (i = 1; i <= NR; i++) if (l[i] ~ /\.hmap$/ && l[i - 1] == "-iquote") s[i - 1] = 1
+    for (i = 1; i <= NR; i++) if (!(i in s) && l[i] !~ /\.hmap$/) print l[i] }' >"$T/want"
+if [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" && [ "$(grep -c '\.hmap$' "$FX/settings-headermap/golden.flags.Lib.c.txt")" = 4 ]; then
+  pass "settings-headermap's Lib with USE_HEADERMAP = NO: its golden's arguments less the four header maps"
+else flunk "settings-headermap's Lib with USE_HEADERMAP = NO: exit $rc, $(cut -c1-300 "$T/err") $(diff "$T/want" "$T/out" | head -10 | tr '\n' ' ')"; fi
+project_set "$W" 'USE_HEADER_SYMLINKS = YES;' || exit 1
+run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
+case $rc:$(cat "$T/err") in
+  (1:*USE_HEADER_SYMLINKS*) pass "USE_HEADERMAP = NO with USE_HEADER_SYMLINKS = YES is still refused" ;;
+  (*) flunk "USE_HEADERMAP = NO with USE_HEADER_SYMLINKS = YES: exit $rc, $(cat "$T/err")" ;;
+esac
+
 # Positive control: a golden one argument off fails the comparison.
 lay settings-defines
 run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"

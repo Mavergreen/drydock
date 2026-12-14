@@ -66,7 +66,7 @@ written() { (cd "$B" && find . -type f) | sort; }
 sums() { (cd "$B" && find . -type f -exec cksum {} \; >"$T/s") || exit 1; sort "$T/s"; }
 
 # The goldens: every built fixture's targets.
-n=0 nfiles=0 ngold=0 rows=0 nother=0 ident=0
+n=0 nfiles=0 ngold=0 rows=0 nother=0 ident=0 nnone=0
 for d in "$FX"/*/; do
   name=$(basename "$d")
   pending "$name" && continue
@@ -83,7 +83,10 @@ for d in "$FX"/*/; do
     pn=$(sed -n 's/^PRODUCT_NAME = //p' "$d/golden.settings.$t.$c.txt")
     [ "$pn" = "$t" ] || nother=$((nother + 1))
     ls "$d" | sed -n "s/^golden\.hmap\.$t\.\(.*\)\.txt\$/\1/p" | sort >"$T/roles"
-    [ -s "$T/roles" ] || { flunk "$name $t: no header-map goldens"; continue; }
+    # None, where USE_HEADERMAP = NO: Xcode wrote no map (settings-no-headermap), as scripts/xcode-goldens.sh checks.
+    [ -s "$T/roles" ] || grep -qxF 'USE_HEADERMAP = NO' "$d/golden.settings.$t.$c.txt" ||
+      { flunk "$name $t: no header-map goldens"; continue; }
+    [ -s "$T/roles" ] || nnone=$((nnone + 1))
     while read -r role; do
       case $role in
         (traditional) echo "./project.build/$c/$t.build/$pn.hmap" ;;
@@ -114,6 +117,8 @@ done
 [ "$n" -ge 17 ] && [ "$nfiles" = "$ngold" ] && pass "$n targets: $nfiles maps, $rows entries, equal all $ngold goldens" ||
   flunk "$n targets, $nfiles of $ngold goldens matched (want 17 or more targets, every golden)"
 [ "$rows" -ge 20 ] || flunk "only $rows entries compared"
+[ "$nnone" = 1 ] && pass "settings-no-headermap's App, USE_HEADERMAP = NO: no map written, as Xcode wrote none" ||
+  flunk "$nnone targets with USE_HEADERMAP = NO written as Xcode's, want 1"
 [ "$ident" = "$n" ] && pass "$ident targets: --all-refusals writes the same maps, exit 0" ||
   flunk "--all-refusals wrote as the plain run for $ident of $n targets"
 [ "$nother" -ge 1 ] && pass "$nother targets' maps are named by a PRODUCT_NAME other than the target's" ||
@@ -407,7 +412,7 @@ with() {
 with ''
 run --build-dir "$B" --sdk-path "$S" --target Lib "$W/project.xcodeproj"
 [ "$rc" = 0 ] && pass "control: the generated project's maps are written" || flunk "control: exit $rc, $(cat "$T/err")"
-for setting in 'USE_HEADERMAP = NO' 'HEADERMAP_INCLUDES_FLAT_ENTRIES_FOR_TARGET_BEING_BUILT = NO' \
+for setting in 'USE_HEADERMAP = MAYBE' 'HEADERMAP_INCLUDES_FLAT_ENTRIES_FOR_TARGET_BEING_BUILT = NO' \
     'HEADERMAP_INCLUDES_PROJECT_HEADERS = NO' 'HEADERMAP_INCLUDES_NONPUBLIC_NONPRIVATE_HEADERS = NO' \
     'HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_ALL_PRODUCT_TYPES = NO' 'HEADERMAP_USES_FRAMEWORK_PREFIX_ENTRIES = NO' \
     'ALWAYS_SEARCH_USER_PATHS = MAYBE' 'ALWAYS_USE_SEPARATE_HEADERMAPS = YES' 'HEADERMAP_USES_VFS = YES' \
@@ -423,6 +428,26 @@ for setting in 'USE_HEADERMAP = NO' 'HEADERMAP_INCLUDES_FLAT_ENTRIES_FOR_TARGET_
   esac
   census_first "$setting" flags --build-dir "$B" --sdk-path "$S" --target Lib --language c "$W/project.xcodeproj"
 done
+# USE_HEADERMAP = NO: no map, exit 0, the headers unread, as settings-no-headermap's build writes none, here past two
+# headers one key names; the other settings still checked, as with it YES.
+with ''
+: >"$W/GroupB/sub/B.h"
+sed 's/path = c.h;/path = B.h;/' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" && cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj"
+refused "control: two headers keyed B.h, USE_HEADERMAP = YES" 'keys B.h' 'and b.h' -- --build-dir "$B" --sdk-path "$S" --target Lib \
+  "$W/project.xcodeproj"
+with 'USE_HEADERMAP = NO;'
+: >"$W/GroupB/sub/B.h"
+sed 's/path = c.h;/path = B.h;/' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" && cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj"
+run --build-dir "$B" --sdk-path "$S" --target Lib "$W/project.xcodeproj"
+[ "$rc" = 0 ] && [ ! -s "$T/raw" ] && [ ! -s "$T/err" ] && [ -z "$(written)" ] &&
+  pass "USE_HEADERMAP = NO: no map written, exit 0, past two headers keyed B.h" ||
+  flunk "USE_HEADERMAP = NO: exit $rc, $(written | tr '\n' ' ') $(cat "$T/err")"
+run --all-refusals --build-dir "$B" --sdk-path "$S" --target Lib "$W/project.xcodeproj"
+[ "$rc" = 0 ] && [ ! -s "$T/err" ] && [ -z "$(written)" ] && pass "hmap --all-refusals, USE_HEADERMAP = NO: the same" ||
+  flunk "hmap --all-refusals, USE_HEADERMAP = NO: exit $rc, $(cat "$T/err")"
+with 'USE_HEADERMAP = NO;\n\t\t\t\tUSE_HEADER_SYMLINKS = YES;'
+refused "USE_HEADERMAP = NO with USE_HEADER_SYMLINKS = YES" USE_HEADER_SYMLINKS -- --build-dir "$B" --sdk-path "$S" \
+  --target Lib "$W/project.xcodeproj"
 lay settings-headermap
 sed 's/PRODUCT_NAME = "$(TARGET_NAME)";/PRODUCT_NAME = Renamed;/' "$FX/settings-headermap/project.xcodeproj/project.pbxproj" \
   >"$W/project.xcodeproj/project.pbxproj"

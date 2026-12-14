@@ -28,6 +28,9 @@ int xh_path(const XSettings *, int map, char **path, char *why, size_t whysz);
  * what is refused (a setting, a header, a target) and nothing written. */
 int xh_write(const XProject *, size_t target, const XSettings *, char *why, size_t whysz);
 
+/* 0 when USE_HEADERMAP = NO: xh_write writes no map and flags passes none, as settings-no-headermap's build; else 1. */
+int xh_used(const XSettings *);
+
 /* What xh_write refuses, without writing: 0 when it would write the maps, else 1 with why, the same reason. flags
  * passes the maps, so it is refused where they cannot be written. */
 int xh_check(const XProject *, size_t target, const XSettings *, char *why, size_t whysz);

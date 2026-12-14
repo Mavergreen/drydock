@@ -27,7 +27,8 @@ static const char *const kRoles[XH_NMAPS] = {"generated-files", "own-target-head
 const char *xh_role(int map) { return map >= 0 && map < XH_NMAPS ? kRoles[map] : NULL; }
 
 /* The header-map settings and the value each must have, as every settings golden prints it: P_IS VALUE (or ALT, where
- * a golden pins the maps at it too: settings-user-paths' NoUser, whose maps are User's); P_UNSET, as no golden prints
+ * a golden pins the maps at it too: settings-user-paths' NoUser, whose maps are User's; settings-no-headermap's App,
+ * whose build writes none and whose compile passes none); P_UNSET, as no golden prints
  * it; P_BUILTIN, drydock's built-in (the directories the maps and DerivedSources are in); P_VFS, NO, or refused for a
  * product type whose goldens print Xcode's (check_setting). Sorted bytewise: xh_setting
  * reads it for flags' classify. */
@@ -57,7 +58,7 @@ static const struct {
     {"HEADERMAP_USES_FRAMEWORK_PREFIX_ENTRIES", P_IS, "YES", NULL},
     {"HEADERMAP_USES_VFS", P_VFS, "NO", NULL},
     {"TARGET_TEMP_DIR", P_BUILTIN, NULL, NULL},
-    {"USE_HEADERMAP", P_IS, "YES", NULL},
+    {"USE_HEADERMAP", P_IS, "YES", "NO"},
     {"USE_HEADER_SYMLINKS", P_IS, "NO", NULL},
 };
 #define NPINNED (sizeof kPinned / sizeof *kPinned)
@@ -1032,8 +1033,15 @@ out:
     return rc;
 }
 
-/* Everything hmap checks and makes before it writes: the paths and serialized maps, or 1 with why. */
+int xh_used(const XSettings *s) {
+    const char *v = xs_get(s, "USE_HEADERMAP");
+    return !v || strcmp(v, "NO") != 0;
+}
+
+/* Everything hmap checks and makes before it writes: the paths and serialized maps, or 1 with why. With
+ * USE_HEADERMAP = NO, the settings alone, and none to write. */
 typedef struct {
+    int unused;
     W w;
     char *paths[XH_NMAPS];
     uint8_t *bufs[XH_NMAPS];
@@ -1059,6 +1067,7 @@ static int prepare(Prep *pr, const XProject *p, size_t target, const XSettings *
     for (m = 0; m < XH_NMAPS; m++)
         if (xh_path(s, m, &pr->paths[m], why, whysz)) return 1;
     if (!build) return failf(why, whysz, "the header maps are written under --build-dir, which is not given");
+    if ((pr->unused = !xh_used(s))) return 0;
     if (check_dir(&pr->w, build, xs_get(s, "TARGET_TEMP_DIR")) || build_maps(&pr->w) || collisions(&pr->w)) return 1;
     for (m = 0; m < XH_NMAPS; m++) {
         if (serialize(&pr->w.maps[m], &pr->bufs[m], &pr->sizes[m], why, whysz)) return 1;
@@ -1105,7 +1114,7 @@ int xh_check_census(const XProject *p, size_t target, const XSettings *s, XRefus
             if (strcmp(setting_name(i), "TARGET_TEMP_DIR") == 0) dir = 0;
         }
     if (!build) census_add(w, "(--build-dir)", "the header maps are written under --build-dir, which is not given");
-    if (!w->fatal && named) {
+    if (!w->fatal && named && xh_used(s)) {
         if (dir && check_dir(w, build, xs_get(s, "TARGET_TEMP_DIR"))) go_on(w);
         /* Each goes on past its refusals itself: a -1 is memory, which ends the census. */
         if (!w->fatal) (void)build_maps(w);
@@ -1133,6 +1142,10 @@ int xh_write(const XProject *p, size_t target, const XSettings *s, char *why, si
     struct wa_staged st[XH_NMAPS];
     int m, nst = 0, rc = 1;
     if (prepare(&pr, p, target, s, why, whysz)) goto out;
+    if (pr.unused) {
+        rc = 0;
+        goto out;
+    }
     if (make_dir(&pr.w, xs_opts(s)->build_dir, xs_get(s, "TARGET_TEMP_DIR"))) goto out;
     for (m = 0; m < XH_NMAPS; m++) {
         struct stat sb;
