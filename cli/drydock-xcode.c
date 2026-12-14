@@ -15,8 +15,10 @@
  *     invocation of mulle works unchanged. It refuses whatever inputs refuses, and what no golden pins.
  *
  *   drydock-xcode settings [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D] [--sdk-path P]
- *                          [--developer-dir D] --target T PROJECT.xcodeproj
- *     prints target T's build settings, NAME = value, sorted, as Xcode's -showBuildSettings (see src/xcode/settings.h).
+ *                          [--developer-dir D] [--all-refusals] --target T PROJECT.xcodeproj
+ *     prints target T's build settings, NAME = value, sorted, as Xcode's -showBuildSettings (see src/xcode/settings.h);
+ *     with --all-refusals, a refused target lists every refusal, one per root, not only the first (see
+ *     src/xcode/refusals.h).
  *
  *   drydock-xcode flags [settings' options] --target T --language c|objective-c|c++|objective-c++ PROJECT.xcodeproj
  *     prints the clang arguments T's settings give a compile in that language, one per line, in the order of Xcode
@@ -60,6 +62,7 @@
 #include "hmap.h"
 #include "pbxproj.h"
 #include "plist_dump.h"
+#include "refusals.h"
 #include "settings.h"
 #include "write_export.h"
 #include "write_inputs.h"
@@ -70,7 +73,7 @@
 #define INPUTS_USAGE "drydock-xcode inputs --project ABS.xcodeproj --target NAME [--target NAME...] --output FILE.json"
 #define EXPORT_USAGE "drydock-xcode export [-r] -t NAME [-t NAME...] [sexport] PROJECT.xcodeproj"
 #define SETTINGS_USAGE "drydock-xcode settings [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
-    " [--sdk-path P] [--developer-dir D] --target T PROJECT.xcodeproj"
+    " [--sdk-path P] [--developer-dir D] [--all-refusals] --target T PROJECT.xcodeproj"
 #define FLAGS_USAGE "drydock-xcode flags [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
     " [--sdk-path P] [--developer-dir D] --target T --language c|objective-c|c++|objective-c++ PROJECT.xcodeproj"
 #define DESCRIBE_USAGE "drydock-xcode describe [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
@@ -275,11 +278,11 @@ static int settings_args(int argc, char **argv, XSettingsOpts *o, const char **t
     return 0;
 }
 
-/* Takes the test-only --origins out of argv, once: 1 if it was there. */
-static int take_origins(int *argc, char **argv) {
+/* Takes FLAG out of argv, once: 1 if it was there. */
+static int take_flag(int *argc, char **argv, const char *flag) {
     int a;
     for (a = 2; a < *argc; a++) {
-        if (strcmp(argv[a], "--origins")) continue;
+        if (strcmp(argv[a], flag)) continue;
         memmove(&argv[a], &argv[a + 1], (size_t)(*argc - a) * sizeof *argv);
         (*argc)--;
         return 1;
@@ -287,26 +290,61 @@ static int take_origins(int *argc, char **argv) {
     return 0;
 }
 
+/* The census's refusals on stderr, then freed: 1, or 1 with "out of memory" where the census could not keep them. */
+static int census_refused(XRefusals *census, int oom) {
+    if (oom || xr_print(census, stderr))
+        fprintf(stderr, "drydock-xcode: %s\n", oom ? "out of memory" : "cannot write the refusals");
+    xr_free(census);
+    return 1;
+}
+
 /* Target T's settings, NAME = value per line, or NAME<TAB>ORIGIN<TAB>VALUE with --origins; nothing printed on a
- * refusal. */
+ * refusal, and with --all-refusals every refusal printed, one per root. */
 static int settings(int argc, char **argv) {
     XSettingsOpts o;
     const char *target, *project;
     XProject *p;
     XSettings *s;
-    char why[2048];
+    XRefusals *census = NULL;
+    char why[2048], *where = NULL;
     size_t i, total = 0;
-    int origins = take_origins(&argc, argv);
+    int origins = take_flag(&argc, argv, "--origins"), all = take_flag(&argc, argv, "--all-refusals"), rc;
     if (settings_args(argc, argv, &o, &target, &project, NULL, NULL, NULL)) return settings_usage();
-    if (xp_open(project, &target, 1, &p, why, sizeof why)) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
-    if (xs_resolve(p, 0, &o, &s, why, sizeof why)) {
+    if (all && !(census = xr_new())) { fprintf(stderr, "drydock-xcode: out of memory\n"); return 1; }
+    o.census = census;
+    if (xp_open(project, &target, 1, &p, why, sizeof why)) {
+        xr_free(census);
+        fprintf(stderr, "drydock-xcode: %s\n", why);
+        return 1;
+    }
+    rc = xs_resolve(p, 0, &o, &s, why, sizeof why);
+    if (rc && (!census || !s)) {
         xp_close(p);
+        if (census && xr_count(census)) return census_refused(census, 0);
+        xr_free(census);
         fprintf(stderr, "drydock-xcode: target %s: %s\n", target, why);
         return 1;
+    }
+    if (census) {
+        if (!(where = malloc(strlen(target) + 8))) {
+            xs_free(s);
+            xp_close(p);
+            return census_refused(census, 1);
+        }
+        sprintf(where, "target %s", target);
     }
     /* -showBuildSettings prints no setting whose value is empty; one line per setting cannot carry a line break. */
     for (i = 0; i < xs_count(s); i++) {
         if (!*xs_value(s, i)) continue;
+        if (strpbrk(xs_value(s, i), "\n\r") && census) {
+            snprintf(why, sizeof why, "%s (%s) has a value with a line break, which one setting per line cannot carry",
+                     xs_name(s, i), xs_origin(s, i));
+            if (!xr_add(census, where, xs_name(s, i), why)) continue;
+            free(where);
+            xs_free(s);
+            xp_close(p);
+            return census_refused(census, 1);
+        }
         if (strpbrk(xs_value(s, i), "\n\r")) {
             fprintf(stderr, "drydock-xcode: target %s: %s (%s) has a value with a line break, which one setting per line "
                     "cannot carry\n", target, xs_name(s, i), xs_origin(s, i));
@@ -316,13 +354,22 @@ static int settings(int argc, char **argv) {
         }
         total += strlen(xs_name(s, i)) + strlen(xs_value(s, i)) + 4 + (origins ? strlen(xs_origin(s, i)) : 0);
     }
-    if (total > xp_output_cap()) {
+    if (total > xp_output_cap() && !(census && xr_count(census))) {
         fprintf(stderr, "drydock-xcode: target %s: its settings would make more than %lu bytes of output\n", target,
                 (unsigned long)xp_output_cap());
         xs_free(s);
         xp_close(p);
+        free(where);
+        xr_free(census);
         return 1;
     }
+    free(where);
+    if (census && xr_count(census)) {
+        xs_free(s);
+        xp_close(p);
+        return census_refused(census, 0);
+    }
+    xr_free(census);
     for (i = 0; i < xs_count(s); i++)
         if (!*xs_value(s, i)) continue;
         else if (origins) printf("%s\t%s\t%s\n", xs_name(s, i), xs_origin(s, i), xs_value(s, i));
@@ -342,7 +389,7 @@ static int flags(int argc, char **argv) {
     XArg *a;
     char why[2048];
     size_t i, n, total = 0;
-    int rc, origins = take_origins(&argc, argv);
+    int rc, origins = take_flag(&argc, argv, "--origins");
     if (settings_args(argc, argv, &o, &target, &project, &language, NULL, NULL) || !language ||
         (strcmp(language, "c") && strcmp(language, "objective-c") && strcmp(language, "c++") &&
          strcmp(language, "objective-c++")))

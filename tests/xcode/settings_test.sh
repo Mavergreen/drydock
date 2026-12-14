@@ -140,7 +140,7 @@ run() {  # W ARGS...: rc, $T/out (tokens), $T/err
 }
 
 # Goldens: every fixture with one.
-n=0 lines=0
+n=0 lines=0 ident=0
 for d in "$FX"/*/; do
   name=$(basename "$d")
   [ -f "$d/capture.txt" ] || continue
@@ -158,6 +158,15 @@ for d in "$FX"/*/; do
       run "$W" --configuration "$c" $xc --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" \
         "$W/project.xcodeproj"
       if [ "$rc" != 0 ]; then flunk "$name $t $c: exit $rc, $(cat "$T/err")"; continue; fi
+      # A target with no refusal: --all-refusals changes nothing, stdout, stderr or exit.
+      cp "$T/raw" "$T/raw0" && cp "$T/err" "$T/err0" || exit 1
+      # shellcheck disable=SC2086
+      run "$W" --all-refusals --configuration "$c" $xc --build-dir "$B" --sdk-path "$S" --developer-dir "$D" \
+        --target "$t" "$W/project.xcodeproj"
+      if [ "$rc" = 0 ] && cmp -s "$T/raw" "$T/raw0" && cmp -s "$T/err" "$T/err0"; then ident=$((ident + 1))
+      else flunk "$name $t $c: --all-refusals exits $rc or prints otherwise, $(cut -c1-300 "$T/err")"; fi
+      run "$W" --configuration "$c" $xc --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" \
+        "$W/project.xcodeproj"
       if ! level_keys "$W" "$t" "$c"; then flunk "$name $t $c: could not read its levels' keys"; continue; fi
       compare "$T/out" "$g"
       if [ -n "$cmp_bad" ]; then flunk "$name $t $c:$(printf '%s' "$cmp_bad" | cut -c1-600)"
@@ -166,6 +175,8 @@ for d in "$FX"/*/; do
     done <"$d/targets.txt"
   done
 done
+[ "$ident" = "$n" ] && pass "$ident targets and configurations: --all-refusals prints the same, exit 0" ||
+  flunk "--all-refusals matched the plain run for $ident of $n"
 [ "$n" -ge 30 ] && pass "$n targets and configurations: every key their levels set is printed, and $lines lines equal the golden's" \
   || flunk "only $n targets and configurations compared (want 30 or more)"
 
@@ -241,6 +252,22 @@ $1"; shift; done
 $_words
 EOF
   [ "$_ok" = 1 ] && pass "refuses $_what: $(cut -c1-200 "$T/err")" || flunk "$_what: stderr does not name all of$_words: $(cat "$T/err")"
+  census_first "$_what" "$_w" "$@"
+}
+# census_first WHAT W ARGS...: --all-refusals exits 1, prints nothing on stdout, and its first line is the plain run's
+# refusal ($T/err, from the run just made), then the settings refused through it, if any; $T/cerr holds its lines.
+census_first() {
+  _cw=$1 _cwd=$2; shift 2
+  cp "$T/err" "$T/err0" || exit 1
+  run "$_cwd" --all-refusals "$@"
+  cp "$T/err" "$T/cerr" || exit 1
+  _first=$(sed -n 1p "$T/cerr")
+  case $_first in
+    ("$(cat "$T/err0")"' (also refused through it: '*')') _first=$(cat "$T/err0") ;;
+  esac
+  if [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && [ "$_first" = "$(cat "$T/err0")" ]; then
+    pass "--all-refusals, $_cw: line 1 is the plain run's refusal"
+  else flunk "--all-refusals, $_cw: exit $rc, $(wc -c <"$T/raw") bytes printed, line 1 $(sed -n 1p "$T/cerr" | cut -c1-200), not $(cut -c1-200 "$T/err0")"; fi
 }
 lay settings-reference-cycle
 refused "a reference cycle" "$W" CYCLE_A CYCLE_B target:Release cycle -- --build-dir "$B" --target Lib "$W/project.xcodeproj"
@@ -262,6 +289,39 @@ gen 'SELF = "$(SELF)";'
 refused "a setting that refers to itself" "$W" SELF target:Release cycle -- --target Lib "$W/project.xcodeproj"
 gen 'A = "x$(B)";\nB = "$(C)";\nC = "$(A)";'
 refused "a cycle of three" "$W" target:Release cycle A B C -- --target Lib "$W/project.xcodeproj"
+
+# The census: every refusal, one line per root, a setting referring to a refused one named on its root's line.
+census() {  # WHAT LINES: --all-refusals on $W's Lib gives LINES lines, the first the plain run's; $T/cerr
+  run "$W" --target Lib "$W/project.xcodeproj"
+  census_first "$1" "$W" --target Lib "$W/project.xcodeproj"
+  [ "$(wc -l <"$T/cerr" | tr -d ' ')" = "$2" ] || flunk "$1: $(wc -l <"$T/cerr" | tr -d ' ') lines, not $2: $(cat "$T/cerr")"
+}
+cline() {  # WHAT N TEXT: line N of $T/cerr holds TEXT
+  case $(sed -n "$2p" "$T/cerr") in (*"$3"*) pass "$1" ;; (*) flunk "$1: line $2 is $(sed -n "$2p" "$T/cerr")" ;; esac
+}
+gen 'A = "$(TARGET_NAME:frob)";\nB = "$(C)";\nC = "$(B)";'
+census "an unknown operator and a reference cycle" 2
+# In the order the plain run meets them, so that its refusal is the first.
+cline "the cycle, once, met first" 1 'target Lib: a reference cycle: C (target:Release) -> B (target:Release) -> C'
+cline "then the unknown operator" 2 'target Lib: A (target:Release): $(TARGET_NAME:frob): drydock does not know the operator frob'
+gen 'BADOP = "$(TARGET_NAME:frob)";\nX = "$(BADOP)";'
+census "a setting referring to a refused one" 1
+case $(cat "$T/cerr") in
+  (*'BADOP (target:Release): $(TARGET_NAME:frob): drydock does not know the operator frob (also refused through it: X)')
+    pass "it is named on its root's line: $(cat "$T/cerr")" ;;
+  (*) flunk "a dependant: $(cat "$T/cerr")" ;;
+esac
+gen '"C1[foo=bar]" = x;\nY = "$(C1)";\nD1 = "$X";'
+census "a condition refused as the levels are read, and a value refused as it is expanded" 2
+grep -q 'C1\[foo=bar\].*(also refused through it: Y)$' "$T/cerr" && grep -q 'D1 (target:Release)' "$T/cerr" &&
+  pass "both are listed, Y through C1" || flunk "a condition and a value: $(cat "$T/cerr")"
+gen 'NEEDS_BUILD = "$(BUILT_PRODUCTS_DIR)/x";\nNB2 = "$(NEEDS_BUILD)";\nNB3 = "$(SYMROOT)";'
+census "two settings needing --build-dir, and one through the first" 2
+grep -q 'NEEDS_BUILD.*--build-dir.*(also refused through it: NB2)$' "$T/cerr" && grep -q 'NB3 (target:Release).*--build-dir' "$T/cerr" &&
+  ! grep -q -e '^drydock-xcode: target Lib: BUILT_PRODUCTS_DIR' -e 'through it: .*BUILT_PRODUCTS_DIR' "$T/cerr" &&
+  pass "each is its own root; the built-ins they need are left out, not refused" || flunk "settings needing --build-dir: $(cat "$T/cerr")"
+lay settings-include-cycle
+census "an .xcconfig refused stops the census" 1
 
 # Doubling 40 deep: each value twice the one before, 2^40 bytes at the end. Capped, fast, by the output cap.
 dbl='A0 = x;'
@@ -517,6 +577,9 @@ usage "an option without its value" --target Lib "$W/project.xcodeproj" --arch
 usage "two projects" --target Lib "$W/project.xcodeproj" "$W/project.xcodeproj"
 usage "a relative --build-dir" --build-dir rel --target Lib "$W/project.xcodeproj"
 usage "two targets" --target Lib --target Lib "$W/project.xcodeproj"
+usage "--all-refusals twice" --all-refusals --all-refusals --target Lib "$W/project.xcodeproj"
+"$X" settings 2>&1 | grep -q -e '\[--all-refusals\]' && pass "the usage line offers --all-refusals" ||
+  flunk "the usage line does not offer --all-refusals"
 # --origins is for testing: no usage line offers it, while each names its verb.
 : >"$T/usages"
 for _v in '' settings flags describe hmap; do
@@ -534,7 +597,7 @@ rc=0; "$X" settings --target Lib "$W/project.xcodeproj" >&- 2>"$T/err" || rc=$?
 # The man page states the arch rule.
 MAN=$(cd "$HERE/../.." && pwd)/man/drydock-xcode.1
 sed 's/\\-/-/g' "$MAN" | tr '\n' ' ' >"$T/man"
-for want in 'drydock-xcode settings' 'Without --arch, no [arch=...] condition applies' 'CURRENT_ARCH is undefined_arch' 'a rule no golden pins'; do
+for want in 'drydock-xcode settings' '--all-refusals' 'flags, hmap and describe take --all-refusals' 'Without --arch, no [arch=...] condition applies' 'CURRENT_ARCH is undefined_arch' 'a rule no golden pins'; do
   case $(cat "$T/man") in
     (*"$want"*) pass "the man page says $want" ;;
     (*) flunk "the man page does not say $want" ;;

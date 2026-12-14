@@ -369,7 +369,7 @@ endif()
 # drydock-xcode: Xcode projects. Its plist reader lives in src/resources, which drydock-resources will reuse.
 add_executable(drydock-xcode cli/drydock-xcode.c src/xcode/plist_dump.c src/xcode/pbxproj.c src/xcode/write_inputs.c
   src/xcode/write_export.c src/xcode/nsorder.c src/xcode/xcconfig.c src/xcode/settings.c src/xcode/defaults.c src/xcode/flags.c
-  src/xcode/hmap.c src/xcode/describe.c src/atomic_write.c
+  src/xcode/hmap.c src/xcode/describe.c src/xcode/refusals.c src/atomic_write.c
   src/resources/asciiplist.c src/resources/bplist.c)
 target_include_directories(drydock-xcode PRIVATE src src/resources src/xcode)
 set_target_properties(drydock-xcode PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -987,7 +987,7 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS)
     "DRYDOCK_RESOURCES=${DRYDOCK_RESOURCES_EXE};DRYDOCK_RESOURCES_KEYED_DRIVER=$<TARGET_FILE:resources-keyed-asan-driver>;DRYDOCK_RESOURCES_BPLIST_DRIVER=$<TARGET_FILE:resources-bplist-driver>")
   add_executable(drydock-xcode-asan cli/drydock-xcode.c src/xcode/plist_dump.c src/xcode/pbxproj.c src/xcode/write_inputs.c
   src/xcode/write_export.c src/xcode/nsorder.c src/xcode/xcconfig.c src/xcode/settings.c src/xcode/defaults.c src/xcode/flags.c
-  src/xcode/hmap.c src/xcode/describe.c src/atomic_write.c
+  src/xcode/hmap.c src/xcode/describe.c src/xcode/refusals.c src/atomic_write.c
   src/resources/asciiplist.c src/resources/bplist.c)
   target_include_directories(drydock-xcode-asan PRIVATE src src/resources src/xcode)
   set_target_properties(drydock-xcode-asan PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)

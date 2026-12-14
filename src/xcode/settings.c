@@ -40,6 +40,7 @@ typedef struct {
     const char *spliced[NLEVELS];    /* the setting a reference to which put a space or tab in the value, if one did */
     int shown;
     const char *refused;             /* not shown: why, when an option or the product type left it out */
+    const char *croot;               /* the census's: the root of the refusal that refused it */
 } Ent;
 
 struct XSettings {
@@ -64,32 +65,74 @@ typedef struct {
     struct { Ent *e; int lv; } stk[XS_MAX_DEPTH + 1];
     int sp, frames;
     const char **spliced;   /* the value being expanded's Ent.spliced */
+    /* The census: where its lines are, the refusals added, the latest message, the frame a cycle begins at, and
+     * whether a refusal stops the target. */
+    XRefusals *census;
+    const char *where, *msg;
+    size_t nadded;
+    int cycle_at, fatal;
 } R;
 
 typedef struct { char *s; size_t n, cap; } Buf;
 
-static int fail(R *r, const char *fmt, ...) {
-    va_list ap;
-    if (!r->failed) {
-        va_start(ap, fmt);
+/* What a refusal is about: a setting being expanded (the stack says which), a setting named as the levels are read,
+ * or the target as a whole, which stops the resolve. */
+enum { F_EXPAND, F_SETTING, F_FATAL };
+
+static void census(R *r, int kind, const char *key, char *msg);
+
+static int vfail(R *r, int kind, const char *key, const char *fmt, va_list ap) {
+    char *msg;
+    if (r->failed) return -1;
+    r->failed = 1;
+    if (!r->census) {
         vsnprintf(r->why, r->whysz, fmt, ap);
-        va_end(ap);
-        r->failed = 1;
+        return -1;
     }
+    if (!(msg = malloc(r->whysz ? r->whysz : 1))) {
+        census(r, F_FATAL, "(memory)", NULL);
+        return -1;
+    }
+    vsnprintf(msg, r->whysz ? r->whysz : 1, fmt, ap);
+    census(r, kind, key, msg);
     return -1;
 }
 
+static int fail(R *r, const char *fmt, ...) {
+    va_list ap;
+    int rc;
+    va_start(ap, fmt);
+    rc = vfail(r, r->sp ? F_EXPAND : F_FATAL, "(target)", fmt, ap);
+    va_end(ap);
+    return rc;
+}
+
+static int fatal(R *r, const char *key, const char *fmt, ...) {
+    va_list ap;
+    int rc;
+    va_start(ap, fmt);
+    rc = vfail(r, F_FATAL, key, fmt, ap);
+    va_end(ap);
+    return rc;
+}
+
+static int oom(R *r) { return fatal(r, "(memory)", "out of memory"); }
+
 static char *keep(R *r, char *s) {
     XSettings *x = r->s;
-    if (!s) { fail(r, "out of memory"); return NULL; }
+    if (!s) { oom(r); return NULL; }
     if (x->nstrs == x->capstrs) {
         size_t nc = x->capstrs ? x->capstrs * 2 : 64;
         char **m = realloc(x->strs, nc * sizeof *m);
-        if (!m) { free(s); fail(r, "out of memory"); return NULL; }
+        if (!m) { free(s); oom(r); return NULL; }
         x->strs = m;
         x->capstrs = nc;
     }
     return x->strs[x->nstrs++] = s;
+}
+
+static int is_name_char(char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
 }
 
 static char *dup_n(const char *s, size_t n) {
@@ -100,6 +143,91 @@ static char *dup_n(const char *s, size_t n) {
 
 static char *kdup(R *r, const char *s) { return keep(r, dup_n(s, strlen(s))); }
 
+static Ent *ent(R *r, const char *name);
+
+/* A frame's setting is one a level sets, whose refusal is the target's: needing an option not given, it is refused,
+ * where a built-in or default would be left out (a rule stands for the level below it that sets the setting). */
+static int project_set(const Ent *e, int lv) {
+    int set = lv;
+    if (lv == L_RULE)
+        for (set = L_RULE + 1; set < NLEVELS && !e->lv[set]; set++) {}
+    return set < L_DEFAULT && set != L_OPT;
+}
+
+static void mark(R *r, Ent *e, const char *root, const char *why, int dependant) {
+    if (e->croot) return;
+    e->croot = root;
+    e->refused = why;
+    if (dependant && xr_note_dependant(r->census, root, e->name)) r->fatal = 1;
+}
+
+/* The census's refusal MSG (malloc'd, taken; NULL out of memory) of KIND about KEY: added rooted at the setting it is
+ * about, which is refused, with the settings referring to it, while a built-in or default needing an option not given
+ * is left out, as without the census. */
+static void census(R *r, int kind, const char *key, char *msg) {
+    Ent *root = NULL;
+    int k = 0, i;
+    if (!msg || !keep(r, msg)) {
+        r->fatal = 1;
+        if (!r->nadded++) snprintf(r->why, r->whysz, "out of memory");
+        (void)xr_add(r->census, r->where, "(memory)", "out of memory");
+        return;
+    }
+    r->msg = msg;
+    if (kind == F_EXPAND && r->sp) {
+        if (r->need_failed) {
+            if (!project_set(r->stk[0].e, r->stk[0].lv)) return;
+            for (k = r->sp - 1; k > 0 && !project_set(r->stk[k].e, r->stk[k].lv); k--) {}
+        } else k = r->cycle_at >= 0 ? r->cycle_at : r->sp - 1;
+        root = r->stk[k].e;
+        key = root->name;
+    } else if (kind != F_SETTING) r->fatal = 1;
+    if (!r->nadded++) snprintf(r->why, r->whysz, "%s", msg);
+    if (xr_add(r->census, r->where, key, msg)) { r->fatal = 1; return; }
+    if (kind == F_SETTING) {
+        const char *p = key;
+        while (is_name_char(*p)) p++;
+        if (!*p && *key && !(*key >= '0' && *key <= '9')) {
+            if (!(root = ent(r, key))) r->fatal = 1;
+            else mark(r, root, root->name, msg, 0);
+        }
+        return;
+    }
+    if (!root) return;
+    mark(r, root, root->name, msg, 0);
+    if (r->cycle_at >= 0)
+        for (i = k + 1; i < r->sp; i++) mark(r, r->stk[i].e, root->name, msg, 0);
+    for (i = k - 1; i >= 0; i--)
+        if (r->stk[i].e != root) mark(r, r->stk[i].e, root->name, msg, 1);
+}
+
+/* A reference reaching E, which the census refused: the settings referring to it are refused through its root. */
+static int through(R *r, const Ent *e) {
+    int i;
+    if (r->failed) return -1;
+    r->failed = 1;
+    for (i = r->sp - 1; i >= 0; i--) mark(r, r->stk[i].e, e->croot, e->refused, 1);
+    return -1;
+}
+
+/* A refusal about the setting SPELLED names (NAME[cond]...): -1 without the census, or 1, the census having it, the
+ * setting refused and the level's assignment left out. */
+static int refuse_key(R *r, const char *spelled, const char *fmt, ...) {
+    va_list ap;
+    const char *p = spelled;
+    char *name;
+    int rc;
+    while (is_name_char(*p)) p++;
+    if (!r->census) name = NULL;
+    else if (!(name = keep(r, dup_n(spelled, (size_t)(p - spelled)))) || !*name) name = (char *)spelled;
+    va_start(ap, fmt);
+    rc = vfail(r, F_SETTING, name, fmt, ap);
+    va_end(ap);
+    if (!r->census || r->fatal) return rc;
+    r->failed = 0;
+    return 1;
+}
+
 static char *kfmt(R *r, const char *fmt, ...) {
     va_list ap;
     int n;
@@ -107,7 +235,7 @@ static char *kfmt(R *r, const char *fmt, ...) {
     va_start(ap, fmt);
     n = vsnprintf(NULL, 0, fmt, ap);
     va_end(ap);
-    if (n < 0 || !(s = malloc((size_t)n + 1))) { fail(r, "out of memory"); return NULL; }
+    if (n < 0 || !(s = malloc((size_t)n + 1))) { oom(r); return NULL; }
     va_start(ap, fmt);
     vsnprintf(s, (size_t)n + 1, fmt, ap);
     va_end(ap);
@@ -151,7 +279,7 @@ static Ent *ent(R *r, const char *name) {
     if (2 * (x->n + 1) > x->cap) {
         size_t nc = x->cap ? x->cap * 2 : 64, j;
         Ent **m = calloc(nc, sizeof *m);
-        if (!m) { fail(r, "out of memory"); return NULL; }
+        if (!m) { oom(r); return NULL; }
         for (j = 0; j < x->cap; j++)
             if (x->slots[j]) {
                 for (i = hash(x->slots[j]->name) & (nc - 1); m[i]; i = (i + 1) & (nc - 1)) {}
@@ -161,7 +289,7 @@ static Ent *ent(R *r, const char *name) {
         x->slots = m;
         x->cap = nc;
     }
-    if (!(e = calloc(1, sizeof *e))) { fail(r, "out of memory"); return NULL; }
+    if (!(e = calloc(1, sizeof *e))) { oom(r); return NULL; }
     if (!(e->name = kdup(r, name))) { free(e); return NULL; }
     for (i = hash(name) & (x->cap - 1); x->slots[i]; i = (i + 1) & (x->cap - 1)) {}
     x->slots[i] = e;
@@ -170,10 +298,6 @@ static Ent *ent(R *r, const char *name) {
 }
 
 /* ---- conditions ---- */
-
-static int is_name_char(char c) {
-    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-}
 
 /* A condition's value: a word, possibly ending in one *. */
 static int cond_value_ok(const char *v, size_t n) {
@@ -202,7 +326,7 @@ static int pat_match(const char *pat, size_t n, const char *s) {
 }
 
 /* SPELLED is NAME[key=value]...: 0 with the name in *name (kept), *applies, *ncond and the canonical *ckey; -1 refused
- * naming it at ORIGIN. */
+ * naming it at ORIGIN, or 1 the census having the refusal. */
 static int parse_key(R *r, const char *spelled, const char *origin, const char **name, int *applies, int *ncond,
                      const char **ckey) {
     const char *p = spelled, *k[3] = {NULL, NULL, NULL};
@@ -212,25 +336,25 @@ static int parse_key(R *r, const char *spelled, const char *origin, const char *
     while (is_name_char(*p)) p++;
     nl = (size_t)(p - spelled);
     if (!nl || (spelled[0] >= '0' && spelled[0] <= '9'))
-        return fail(r, "%s (%s): not a setting's name", spelled, origin);
+        return refuse_key(r, spelled, "%s (%s): not a setting's name", spelled, origin);
     *ncond = 0;
     *applies = 1;
     while (*p) {
         const char *eqs, *end;
         if (*p != '[' || !(end = strchr(p, ']')) || !(eqs = memchr(p, '=', (size_t)(end - p))))
-            return fail(r, "%s (%s): not NAME[condition=value]...", spelled, origin);
+            return refuse_key(r, spelled, "%s (%s): not NAME[condition=value]...", spelled, origin);
         for (i = 0; i < 3; i++)
             if ((size_t)(eqs - p - 1) == strlen(keys[i]) && strncmp(p + 1, keys[i], strlen(keys[i])) == 0) break;
         if (i == 3)
-            return fail(r, "%s (%s): drydock does not know the condition %.*s; it knows sdk, arch and config", spelled,
-                        origin, (int)(eqs - p - 1), p + 1);
-        if (k[i]) return fail(r, "%s (%s): the condition %s twice", spelled, origin, keys[i]);
+            return refuse_key(r, spelled, "%s (%s): drydock does not know the condition %.*s; it knows sdk, arch and "
+                              "config", spelled, origin, (int)(eqs - p - 1), p + 1);
+        if (k[i]) return refuse_key(r, spelled, "%s (%s): the condition %s twice", spelled, origin, keys[i]);
         if (!cond_value_ok(eqs + 1, (size_t)(end - eqs - 1)))
-            return fail(r, "%s (%s): no golden pins the condition value %.*s; a word, maybe ending in *", spelled,
-                        origin, (int)(end - eqs - 1), eqs + 1);
+            return refuse_key(r, spelled, "%s (%s): no golden pins the condition value %.*s; a word, maybe ending in *",
+                              spelled, origin, (int)(end - eqs - 1), eqs + 1);
         if (i == 2 && !sdk_value_ok(eqs + 1, (size_t)(end - eqs - 1)))
-            return fail(r, "%s (%s): no golden pins the sdk condition value %.*s; a platform's name and *, or *", spelled,
-                        origin, (int)(end - eqs - 1), eqs + 1);
+            return refuse_key(r, spelled, "%s (%s): no golden pins the sdk condition value %.*s; a platform's name and "
+                              "*, or *", spelled, origin, (int)(end - eqs - 1), eqs + 1);
         k[i] = eqs + 1;
         kl[i] = (size_t)(end - eqs - 1);
         ++*ncond;
@@ -257,10 +381,11 @@ static int assign(R *r, int lv, const char *spelled, const char *value, const ch
     int applies, ncond;
     Ent *e;
     Asg *a, *cur;
-    if (parse_key(r, spelled, origin, &name, &applies, &ncond, &ckey)) return -1;
+    int rc = parse_key(r, spelled, origin, &name, &applies, &ncond, &ckey);
+    if (rc) return rc < 0 ? -1 : 0;
     if (!applies) return 0;
     if (!(e = ent(r, name))) return -1;
-    if (!(a = calloc(1, sizeof *a))) return fail(r, "out of memory");
+    if (!(a = calloc(1, sizeof *a))) return oom(r);
     if (!keep(r, (char *)a)) return -1;
     a->value = value;
     a->origin = origin;
@@ -273,12 +398,12 @@ static int assign(R *r, int lv, const char *spelled, const char *value, const ch
     if (ncond > cur->ncond) e->lv[lv] = a;
     else if (ncond == cur->ncond && strcmp(ckey, cur->ckey) == 0) e->lv[lv] = a;
     else if (ncond == cur->ncond)
-        return fail(r, "%s (%s) and %s (%s) both apply in %s; no golden pins which wins", cur->spelled, cur->origin,
-                    spelled, origin, kLevelName[lv]);
+        rc = refuse_key(r, spelled, "%s (%s) and %s (%s) both apply in %s; no golden pins which wins", cur->spelled,
+                        cur->origin, spelled, origin, kLevelName[lv]);
     else if (ordered)
-        return fail(r, "%s (%s) follows %s (%s), which has more conditions; no golden pins which wins", spelled,
-                    origin, cur->spelled, cur->origin);
-    return 0;
+        rc = refuse_key(r, spelled, "%s (%s) follows %s (%s), which has more conditions; no golden pins which wins",
+                        spelled, origin, cur->spelled, cur->origin);
+    return rc < 0 ? -1 : 0;
 }
 
 static int put(R *r, int lv, const char *name, const char *value, int literal, const char *need, const char *origin,
@@ -286,7 +411,7 @@ static int put(R *r, int lv, const char *name, const char *value, int literal, c
     Ent *e = ent(r, name);
     Asg *a;
     if (!e) return -1;
-    if (!(a = calloc(1, sizeof *a))) return fail(r, "out of memory");
+    if (!(a = calloc(1, sizeof *a))) return oom(r);
     if (!keep(r, (char *)a)) return -1;
     a->value = value;
     a->need = need;
@@ -307,13 +432,14 @@ static int builtin(R *r, int lv, const char *name, const char *value, int litera
 
 static int buf_add(R *r, Buf *b, const char *s, size_t n) {
     if (r->bytes + r->live + n > r->cap || r->bytes + r->live + n < n)
-        return fail(r, "%s (%s): the settings would expand to more than %lu bytes", r->stk[r->sp - 1].e->name,
-                    r->stk[r->sp - 1].e->lv[r->stk[r->sp - 1].lv]->origin, (unsigned long)r->cap);
+        return fatal(r, "(output cap)", "%s (%s): the settings would expand to more than %lu bytes",
+                     r->stk[r->sp - 1].e->name, r->stk[r->sp - 1].e->lv[r->stk[r->sp - 1].lv]->origin,
+                     (unsigned long)r->cap);
     if (b->n + n + 1 > b->cap) {
         size_t nc = b->cap ? b->cap : 64;
         char *m;
         while (nc < b->n + n + 1) nc *= 2;
-        if (!(m = realloc(b->s, nc))) return fail(r, "out of memory");
+        if (!(m = realloc(b->s, nc))) return oom(r);
         b->s = m;
         b->cap = nc;
     }
@@ -360,7 +486,7 @@ static int failc(R *r, const char *fmt, ...) {
     if (!ctx || !msg) {
         free(ctx);
         free(msg);
-        return fail(r, "out of memory");
+        return oom(r);
     }
     va_start(ap, fmt);
     vsnprintf(msg, MSG, fmt, ap);
@@ -403,7 +529,7 @@ static int apply_op(R *r, const char *ref, int refn, const char *op, size_t opn,
         if (n && v[0] == '~') return failc(r, "$(%.*s): no golden pins standardizepath on a ~ path", refn, ref);
         if (n && (!(starts = malloc(n * sizeof *starts)) || !(lens = malloc(n * sizeof *lens)))) {
             free(starts);
-            return fail(r, "out of memory");
+            return oom(r);
         }
         while (pos < n) {
             size_t s0 = pos;
@@ -464,6 +590,7 @@ static int reference(R *r, Ent *e, int lv, const char *ref, size_t n, Buf *b, un
         tl = top_level(e, lv + 1);
     } else {
         t = find_n(r->s, ref, nl);
+        if (t && t->croot) return through(r, t);
         tl = t ? top_level(t, 0) : -1;
     }
     if (tl >= 0 && value_at(r, t, tl, &v, &vn, &d)) return -1;
@@ -535,6 +662,7 @@ static int setting(R *r, const char *name, const char **v, size_t *vn, const cha
     Ent *t = find(r->s, name);
     int tl = t ? top_level(t, 0) : -1;
     unsigned d = 0;
+    if (t && t->croot) return through(r, t);
     *v = "";
     *vn = 0;
     *origin = "";
@@ -658,6 +786,7 @@ static int value_body(R *r, Ent *e, int lv, const char **out, size_t *outn, unsi
     unsigned d = 0;
     int i;
     const char **outer = r->spliced;
+    if (e->croot) return through(r, e);
     if (e->state[lv] == 2) {
         *out = e->memo[lv] ? e->memo[lv] : "";
         *outn = e->mlen[lv];
@@ -669,7 +798,8 @@ static int value_body(R *r, Ent *e, int lv, const char **out, size_t *outn, unsi
             if (r->stk[i].e == e && r->stk[i].lv == lv) break;
         {
             char *ctx = chain(r, i);
-            if (!ctx) return fail(r, "out of memory");
+            if (!ctx) return oom(r);
+            r->cycle_at = i;
             fail(r, "a reference cycle: %s -> %s", ctx, e->name);
             free(ctx);
             return -1;
@@ -768,20 +898,29 @@ static int dict_level(R *r, int lv, const BpNode *cfg, const char *cid, const ch
         if (memchr(key, 0, n)) return fail(r, "configuration %s has a setting whose name holds NUL", cid);
         if (bp_type(v) == BP_STRING) {
             const char *s = (const char *)bp_bytes(v, &n);
-            if (memchr(s, 0, n)) return fail(r, "%s (%s) holds NUL", key, origin);
+            if (memchr(s, 0, n)) {
+                if (refuse_key(r, key, "%s (%s) holds NUL", key, origin) < 0) return -1;
+                continue;
+            }
             value = s;
         } else if (bp_type(v) == BP_ARRAY) {
             Buf b = {NULL, 0, 0};
             size_t total = 0;
-            for (j = 0; j < bp_count(v); j++) {
+            int bad = 0;
+            for (j = 0; j < bp_count(v) && !bad; j++) {
                 const BpNode *el = bp_at(v, j);
                 const char *s;
-                if (bp_type(el) != BP_STRING) { free(b.s); return fail(r, "%s (%s) is a list holding a non-string", key, origin); }
+                if (bp_type(el) != BP_STRING) {
+                    bad = refuse_key(r, key, "%s (%s) is a list holding a non-string", key, origin);
+                    continue;
+                }
                 s = (const char *)bp_bytes(el, &n);
-                if (memchr(s, 0, n)) { free(b.s); return fail(r, "%s (%s) holds NUL", key, origin); }
-                total += n + 1;
+                if (memchr(s, 0, n)) bad = refuse_key(r, key, "%s (%s) holds NUL", key, origin);
+                else total += n + 1;
             }
-            if (!(b.s = malloc(total + 1))) return fail(r, "out of memory");
+            if (bad < 0) return -1;
+            if (bad) continue;
+            if (!(b.s = malloc(total + 1))) return oom(r);
             for (j = 0; j < bp_count(v); j++) {
                 const char *s = (const char *)bp_bytes(bp_at(v, j), &n);
                 if (j) b.s[b.n++] = ' ';
@@ -790,7 +929,10 @@ static int dict_level(R *r, int lv, const BpNode *cfg, const char *cid, const ch
             }
             b.s[b.n] = 0;
             if (!(value = keep(r, b.s))) return -1;
-        } else return fail(r, "%s (%s) is neither a string nor a list of strings", key, origin);
+        } else {
+            if (refuse_key(r, key, "%s (%s) is neither a string nor a list of strings", key, origin) < 0) return -1;
+            continue;
+        }
         if (assign(r, lv, key, value, origin, 0)) return -1;
     }
     return 0;
@@ -804,11 +946,11 @@ static int xcconfig_level(R *r, const XProject *p, int lv, const BpNode *cfg, co
     size_t n, i;
     if (!ref) return 0;
     if (xp_ref_path(p, ref, &rel, inner, sizeof inner))
-        return fail(r, "the %s configuration %s's .xcconfig (%s): %s", lv == L_TARGET_XC ? "target's" : "project's",
+        return fatal(r, who, "the %s configuration %s's .xcconfig (%s): %s", lv == L_TARGET_XC ? "target's" : "project's",
                     r->config, who, inner);
     if (!(path = kfmt(r, "%s/%s", xp_dir(p), rel))) return -1;
     if (xc_read(path, xp_dir(p), &a, &n, inner, sizeof inner))
-        return fail(r, "the %s configuration %s's .xcconfig (%s): %s", lv == L_TARGET_XC ? "target's" : "project's",
+        return fatal(r, rel, "the %s configuration %s's .xcconfig (%s): %s", lv == L_TARGET_XC ? "target's" : "project's",
                     r->config, who, inner);
     for (i = 0; i < n; i++) {
         const char *spelled = kfmt(r, "%s%s", a[i].name, a[i].cond), *value = kdup(r, a[i].value),
@@ -972,26 +1114,33 @@ static int resolve(R *r, const XProject *p, size_t target) {
         for (i = 0; (name = xd_chain(r->s->xcode, i)); i++) {
             Ent *e = find(r->s, name);
             int lv = e ? top_level(e, L_OPT + 1) : -1;
-            if (lv >= L_TARGET && lv <= L_PROJECT_XC)
-                return fail(r, "%s (%s): drydock derives Xcode %s's directories without it, so they would not follow "
-                            "it; no golden pins %s set", name, e->lv[lv]->origin, r->s->xcode, name);
+            if (lv >= L_TARGET && lv <= L_PROJECT_XC &&
+                refuse_key(r, name, "%s (%s): drydock derives Xcode %s's directories without it, so they would not follow "
+                            "it; no golden pins %s set", name, e->lv[lv]->origin, r->s->xcode, name) < 0)
+                return -1;
         }
     }
     /* Every setting, expanded; a built-in that needs an option not given is left out, and anything else refused. */
-    if (!(r->s->shown = malloc((r->s->n ? r->s->n : 1) * sizeof *r->s->shown))) return fail(r, "out of memory");
+    if (!(r->s->shown = malloc((r->s->n ? r->s->n : 1) * sizeof *r->s->shown))) return oom(r);
     for (i = 0; i < r->s->cap; i++) {
         Ent *e = r->s->slots[i];
         const char *v;
         size_t vn;
         unsigned d;
         int tl;
-        if (!e || (tl = top_level(e, 0)) < 0) continue;
+        if (!e || e->croot || (tl = top_level(e, 0)) < 0) continue;
         if (value_at(r, e, tl, &v, &vn, &d)) {
-            /* A rule stands for the level below it that sets the setting, if any. */
-            int set = tl == L_RULE ? top_level(e, L_RULE + 1) : tl;
-            if (!r->need_failed || (set >= 0 && set != L_OPT && set < L_DEFAULT)) return -1;
+            /* Needing an option not given, a built-in or default is left out; the census goes on past the rest. */
+            int left_out = r->need_failed && !project_set(e, tl);
+            if (r->census && !r->fatal && !left_out) {
+                r->failed = r->need_failed = 0;
+                r->cycle_at = -1;
+                continue;
+            }
+            if (!left_out) return -1;
             r->failed = r->need_failed = 0;
-            if (!(e->refused = kdup(r, r->why))) return -1;
+            r->cycle_at = -1;
+            if (!(e->refused = kdup(r, r->census ? r->msg : r->why))) return -1;
             continue;
         }
         e->shown = 1;
@@ -1014,13 +1163,22 @@ int xs_resolve(const XProject *p, size_t target, const XSettingsOpts *o, XSettin
     r.why = why;
     r.whysz = whysz;
     r.cap = xp_output_cap();
+    r.cycle_at = -1;
+    if (r.o->census) {
+        const XTarget *t = xp_target(p, target);
+        if (!(r.where = t ? kfmt(&r, "target %s", t->name) : kfmt(&r, "target %lu", (unsigned long)target))) {
+            xs_free(r.s);
+            return 1;
+        }
+        r.census = r.o->census;
+    }
     if (resolve(&r, p, target) || r.failed) {
         if (!r.failed) snprintf(why, whysz, "out of memory");
         xs_free(r.s);
         return 1;
     }
     *out = r.s;
-    return 0;
+    return r.nadded != 0;
 }
 
 size_t xs_count(const XSettings *s) { return s->nshown; }

@@ -6,13 +6,16 @@
 #include <stddef.h>
 
 #include "pbxproj.h"
+#include "refusals.h"
 
 /* NULL = the default: configuration, the project's defaultConfigurationName; sdk, macosx; arch, none, so no
  * [arch=...] condition applies and CURRENT_ARCH is undefined_arch, as -showBuildSettings has it; xcode, the era the
  * project's LastUpgradeCheck names. build_dir is SYMROOT and OBJROOT, sdk_path SDKROOT, developer_dir DEVELOPER_DIR:
- * without one, the built-ins that need it are left out, and a setting that refers to one is refused. */
+ * without one, the built-ins that need it are left out, and a setting that refers to one is refused. census, the
+ * refusal census: each refusal is added to it, at "target T", and the resolve goes on (see xs_resolve). */
 typedef struct {
     const char *configuration, *sdk, *arch, *xcode, *build_dir, *sdk_path, *developer_dir;
+    XRefusals *census;
 } XSettingsOpts;
 typedef struct XSettings XSettings;
 
@@ -24,6 +27,11 @@ typedef struct XSettings XSettings;
  * most conditions; $(inherited) is the next level's value. References expand with a visited set, at most 256 deep, and all the
  * values together are at most xp_output_cap() bytes. 0 with *out, or 1 with why naming the setting and where it
  * was set: a cycle, an unknown operator or condition, an .xcconfig refused, a construct no golden pins. */
+/* With a census, each refusal is added, rooted at the setting it is about, and the resolve goes on: that setting is
+ * refused (as xs_refused reports), and a setting whose value refers to it is too, named as its dependant. 1 when one
+ * was added, why holding the first, which is the refusal it gives without the census; *out is set, unless the first
+ * refusal stops the target (the target, its configuration or era, an .xcconfig, memory, the cap), the census then
+ * holding it alone. */
 int xs_resolve(const XProject *, size_t target, const XSettingsOpts *, XSettings **out, char *why, size_t whysz);
 size_t xs_count(const XSettings *);                   /* sorted bytewise by name */
 const char *xs_name(const XSettings *, size_t i);
