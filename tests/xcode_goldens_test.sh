@@ -156,7 +156,7 @@ settings_problems() {  # ROOT: what each settings fixture under ROOT lacks or ho
           echo "$n: missing golden.hmap.$t.*.txt"
       done <"$d/targets.txt"
     fi
-    for g in "$d"/golden.settings.* "$d"/golden.flags.* "$d"/golden.hmap.*; do
+    for g in "$d"/golden.settings.* "$d"/golden.flags.* "$d"/golden.hmap.* "$d"/golden.macros.*; do
       [ -e "$g" ] || continue
       grep -qxF "$(basename "$g")" "$T/want" || echo "$n: holds $(basename "$g"), which its kind $kind, targets and capture.txt do not imply"
       grep -ohE "$HOST_PATH" "$g" | sort -u >"$T/hosts"
@@ -192,6 +192,7 @@ echo nowhere >>"$T/copy/PENDING"
 echo 'macros __STDC_VERSION__' >>"$T/copy/settings-defines/capture.txt"
 echo 'macros __STDC_VERSION__ __cplusplus' >>"$T/copy/settings-conditions/capture.txt"
 printf '#define __STDC_VERSION__ 201710L\n' >"$T/copy/settings-conditions/golden.macros.Lib.c.txt"
+printf '#define __STDC_VERSION__ 201710L\n' >"$T/copy/settings-objc/golden.macros.Arc.c.txt"
 sed 's/^USE_HEADERMAP = YES$/USE_HEADERMAP = NO/' "$FX/settings-references/golden.settings.Lib.Release.txt" \
   >"$T/copy/settings-references/golden.settings.Lib.Release.txt" && rm "$T/copy/settings-references"/golden.hmap.*
 { problems "$T/copy"; settings_problems "$T/copy"; } >"$T/said"
@@ -205,10 +206,11 @@ for want in 'mulle-lone-target: missing golden.export.txt' 'mulle-two-targets: e
   'settings-per-file: golden.settings.Lib.Release.txt holds the host path /Users/runner' \
   'PENDING: nowhere is not a settings fixture' 'settings-spaced: uncaptured, yet it holds goldens' \
   'settings-defines: missing golden.macros.Lib.c.txt' \
-  'settings-conditions: golden.macros.Lib.c.txt is not a #define or #undef line per name'; do
+  'settings-conditions: golden.macros.Lib.c.txt is not a #define or #undef line per name' \
+  'settings-objc: holds golden.macros.Arc.c.txt, which its kind build'; do
   grep -qF "$want" "$T/said" && pass "the check names '$want'" || flunk "the check misses '$want'; it said: $(cat "$T/said")"
 done
-[ "$(wc -l <"$T/said" | tr -d ' ')" = 16 ] && pass "and names nothing else, settings-references' missing maps under USE_HEADERMAP = NO" || flunk "it said more: $(cat "$T/said")"
+[ "$(wc -l <"$T/said" | tr -d ' ')" = 17 ] && pass "and names nothing else, settings-references' missing maps under USE_HEADERMAP = NO" || flunk "it said more: $(cat "$T/said")"
 
 # Every skeleton lays out, and lay_skeleton refuses a path that leaves its destination.
 laid=0 skeletons=0

@@ -423,7 +423,7 @@ done
 # The census: tests/xcode/census.txt is exactly what scripts/xcode-census.sh prints of the 10 targets, and each
 # target's first census line is describe's plain refusal, as first_line has it.
 rc=0
-sh "$HERE/../../scripts/xcode-census.sh" "$X" "$FX" >"$T/census" 2>"$T/cerr" || rc=$?
+limit 60 env DRYDOCK_XCODE_LIMIT_SCALE="${DRYDOCK_XCODE_LIMIT_SCALE:-1}" sh "$HERE/../../scripts/xcode-census.sh" "$X" "$FX" >"$T/census" 2>"$T/cerr" || rc=$?
 if [ "$rc" != 0 ]; then flunk "scripts/xcode-census.sh: exit $rc, $(cat "$T/cerr")"
 elif cmp -s "$T/census" "$HERE/census.txt"; then pass "tests/xcode/census.txt is what scripts/xcode-census.sh prints"
 else flunk "tests/xcode/census.txt differs from what scripts/xcode-census.sh prints: $(diff "$HERE/census.txt" "$T/census" | head -3)"; fi
@@ -432,7 +432,7 @@ mkdir -p "$T/fxc" && for f in colorpicker-3.2.9 iterm2-3.0.15 iterm2-3.2.9; do c
 sed 's/ALWAYS_SEARCH_USER_PATHS = NO;/ALWAYS_SEARCH_USER_PATHS = YES;/' "$FX/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" \
   >"$T/fxc/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" || exit 1
 rc=0
-sh "$HERE/../../scripts/xcode-census.sh" "$X" "$T/fxc" >"$T/census2" 2>"$T/cerr" || rc=$?
+limit 60 env DRYDOCK_XCODE_LIMIT_SCALE="${DRYDOCK_XCODE_LIMIT_SCALE:-1}" sh "$HERE/../../scripts/xcode-census.sh" "$X" "$T/fxc" >"$T/census2" 2>"$T/cerr" || rc=$?
 if [ "$rc" = 0 ] && ! cmp -s "$T/census2" "$HERE/census.txt" &&
   [ "$(grep -v '^colorpicker-3.2.9	' "$T/census2")" = "$(grep -v '^colorpicker-3.2.9	' "$HERE/census.txt")" ]; then
   pass "control: ColorPicker searching user paths changes its census lines and no others"

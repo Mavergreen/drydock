@@ -15,14 +15,6 @@
 			isa = PBXBuildFile;
 			fileRef = B2A600000000000000000007 /* Lib.c */;
 		};
-		B2A60000000000000000000F /* gone.h in Headers */ = {
-			isa = PBXBuildFile;
-			fileRef = B2A60000000000000000000E /* gone.h */;
-		};
-		B2A600000000000000000011 /* gone.pch in Headers */ = {
-			isa = PBXBuildFile;
-			fileRef = B2A600000000000000000010 /* gone.pch */;
-		};
 		B2A600000000000000000014 /* Other.c in Sources */ = {
 			isa = PBXBuildFile;
 			fileRef = B2A600000000000000000013 /* Other.c */;
@@ -113,8 +105,6 @@
 			isa = PBXHeadersBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				B2A60000000000000000000F /* gone.h in Headers */,
-				B2A600000000000000000011 /* gone.pch in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

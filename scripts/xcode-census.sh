@@ -10,7 +10,8 @@
 #        @PROJECT@, @BUILD@, @SDK@ and @DEVELOPER@. Run when a lift changes what describe refuses, and the output
 #        committed; iterm2_tables_test.sh fails if the committed file is not what it prints.
 #        Exit 1 on any other outcome (an exit but 0 or 1, output with a refusal, a refusal with none on stderr),
-#        naming it; 2 on a usage error.
+#        naming it, a describe running past 60 seconds (times DRYDOCK_XCODE_LIMIT_SCALE) among them; 2 on a usage
+#        error.
 set -eu
 [ $# -eq 2 ] || { echo "usage: xcode-census.sh DRYDOCK_XCODE FIXTURES_DIR" >&2; exit 2; }
 X=$1 FX=$2
@@ -30,7 +31,8 @@ for fc in colorpicker-3.2.9:Release iterm2-3.0.15:Deployment iterm2-3.2.9:Deploy
   [ -s "$T/targets" ] || die "$f: its table names no target"
   while IFS= read -r tg; do
     rc=0
-    "$X" describe --all-refusals --configuration "$c" --xcode 27 --build-dir "$B" --sdk-path "$S" --developer-dir "$D" \
+    perl -e 'alarm shift; exec @ARGV or exit 127' $((60 * ${DRYDOCK_XCODE_LIMIT_SCALE:-1})) \
+      "$X" describe --all-refusals --configuration "$c" --xcode 27 --build-dir "$B" --sdk-path "$S" --developer-dir "$D" \
       --target "$tg" "$W/project.xcodeproj" >"$T/out" 2>"$T/err" </dev/null || rc=$?
     case $rc in
       (0) [ ! -s "$T/err" ] || die "$f $tg: exit 0, yet stderr: $(head -1 "$T/err")"
