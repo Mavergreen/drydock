@@ -30,7 +30,7 @@ fails=0
 pass() { echo "PASS $1"; }
 flunk() { echo "FAIL $1"; fails=$((fails + 1)); }
 
-B=$T/b S=$T/s D=$T/d
+B=$T/b S=$T/s D=$T/d B0=$T/b
 BUILTINS='PROJECT_DIR SRCROOT SOURCE_ROOT PROJECT_NAME PROJECT_FILE_PATH TARGET_NAME TARGETNAME PRODUCT_NAME
 CONFIGURATION PLATFORM_NAME CURRENT_ARCH ARCHS SDKROOT SDK_DIR SYMROOT OBJROOT BUILT_PRODUCTS_DIR
 CONFIGURATION_BUILD_DIR TARGET_BUILD_DIR PROJECT_TEMP_DIR TARGET_TEMP_DIR DERIVED_FILE_DIR DERIVED_FILES_DIR
@@ -127,11 +127,10 @@ compare() {
 
 # lay NAME: the fixture copied (or laid out as its skeleton) to $T/w/NAME; W its real path.
 lay() {
-  rm -rf "$T/w/$1"
-  mkdir -p "$T/w" || return 1
-  if [ -f "$FX/$1/skeleton.txt" ]; then lay_skeleton "$FX/$1" "$T/w/$1" || return 1
-  else cp -R "$FX/$1" "$T/w/$1" || return 1; fi
-  W=$(cd -P "$T/w/$1" && pwd)
+  if [ -f "$FX/$1/skeleton.txt" ]; then
+    rm -rf "$T/w/$1" && mkdir -p "$T/w" && lay_skeleton "$FX/$1" "$T/w/$1" || return 1
+    B=$B0 W=$(cd -P "$T/w/$1" && pwd)
+  else lay_copy "$1"; fi
 }
 run() {  # W ARGS...: rc, $T/out (tokens), $T/err
   _w=$1; shift

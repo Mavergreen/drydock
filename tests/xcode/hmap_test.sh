@@ -35,7 +35,7 @@ fails=0
 pass() { echo "PASS $1"; }
 flunk() { echo "FAIL $1"; fails=$((fails + 1)); }
 
-B=$T/b S=$T/s D=$T/d H=$T/h
+B=$T/b S=$T/s D=$T/d H=$T/h B0=$T/b
 mkdir "$H" || exit 1
 
 # A line with the host paths made tokens again, longest first.
@@ -48,11 +48,9 @@ tokens() {  # W
     }
     { print rep(rep(rep(rep($0, w, "@PROJECT@"), b, "@BUILD@"), s, "@SDK@"), d, "@DEVELOPER@") }'
 }
-lay() {  # NAME: the fixture copied to $T/w/NAME; W its real path; B emptied
-  rm -rf "$T/w/$1" "$B"
-  mkdir -p "$T/w" "$B" || return 1
-  cp -R "$FX/$1" "$T/w/$1" || return 1
-  W=$(cd -P "$T/w/$1" && pwd)
+lay() {  # NAME: the fixture copied to $T/w/NAME (lay_copy); W its real path; B its build directory, emptied
+  lay_copy "$1" || return 1
+  rm -rf "$B" && mkdir -p "$B"
 }
 run() {  # ARGS...: rc, $T/raw, $T/err
   rc=0

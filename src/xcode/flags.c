@@ -627,49 +627,69 @@ static int unpinned(F *f, const char *name, const Val *o) {
     return fail(f, "%s = %s (%s): no golden pins its clang arguments in %s", name, o->v, o->origin, f->lang);
 }
 
-int xf_split(const char *p, int single_quotes, char ***words, size_t *n, const char **bad_out) {
-    size_t len = strlen(p), cap = len / 2 + 1, k = 0, cn = 0;
+int xf_split(const char *v, const unsigned char *kept, int mode, char ***words, size_t *n, const char **bad_out) {
+    size_t len = strlen(v), cap = len / 2 + 1, k = 0, cn = 0, part = 0, i;
     char **w = malloc(cap * sizeof *w), *cur = malloc(len + 1);
-    char q = 0;   /* the quote open, or 0 */
-    int any = 0;
+    char q = 0;       /* the quote open, or 0 */
+    int any = 0;      /* the word has begun */
+    int quoted = 0;   /* the word holds a quoted part: 1 opening it, 2 within it */
+    int esc = 0;      /* the word holds a \" */
     const char *bad = NULL;
     *words = NULL;
     *n = 0;
     if (!w || !cur) { free(w); free(cur); *bad_out = "out of memory"; return 1; }
-    for (;; p++) {
-        if (*p == 0 || (*p == ' ' && !q)) {
+    for (i = 0;; i++) {
+        char c = v[i];
+        int kc = kept && c && kept[i];
+        if (c == 0 || (c == ' ' && !q && !kc)) {
             if (q) { bad = q == '"' ? "an unterminated double quote" : "an unterminated single quote"; break; }
             if (any) {
-                if (!cn) { bad = "an empty quoted word"; break; }
                 if (!(w[k] = malloc(cn + 1))) { bad = "out of memory"; break; }
                 memcpy(w[k], cur, cn);
                 w[k++][cn] = 0;
             }
             cn = 0;
-            any = 0;
-            if (*p == 0) break;
+            any = quoted = esc = 0;
+            if (c == 0) break;
             continue;
         }
         any = 1;
-        if (*p == '\t' || *p == '\n' || *p == '\r') { bad = "a tab or line break"; break; }
-        if (q == '\'') {
-            if (*p == '\'') {
-                if (p[1] != ' ' && p[1] != 0) { bad = "a single quote closing within a word"; break; }
+        if (c == '\t' || c == '\n' || c == '\r') { bad = "a tab or line break"; break; }
+        if (c == '$') { bad = "a $ left after expanding"; break; }
+        if (kc) {
+            if (c == '"' || c == '\'' || c == '\\') { bad = "a quote or backslash a reference put in it"; break; }
+            cur[cn++] = c;
+        } else if (q) {
+            if (c == q) {
+                int end = v[i + 1] == 0 || (v[i + 1] == ' ' && !(kept && kept[i + 1]));
+                if (cn == part) { bad = quoted == 1 ? "an empty quoted word" : "an empty quoted part"; break; }
+                if (quoted == 1 && !end) {
+                    bad = q == '"' ? "a double quote closing within a word" : "a single quote closing within a word";
+                    break;
+                }
                 q = 0;
-            } else if (*p == '"' || *p == '\\') { bad = "a double quote or backslash within single quotes"; break; }
-            else cur[cn++] = *p;
-        } else if (*p == '"') {
-            if (!q && cn) { bad = "a double quote opening within a word"; break; }
-            if (q && p[1] != ' ' && p[1] != 0) { bad = "a double quote closing within a word"; break; }
-            q = q ? 0 : '"';
-        } else if (*p == '\\') {
-            if (p[1] != '"') { bad = "a backslash before other than a double quote"; break; }
-            cur[cn++] = *++p;
-        } else if (*p == '\'') {
-            if (!single_quotes || q) { bad = "a single quote"; break; }
-            if (cn) { bad = "a single quote opening within a word"; break; }
-            q = '\'';
-        } else cur[cn++] = *p;
+            } else if (c == '\\') { bad = "a backslash within quotes"; break; }
+            else if (c == '"' || c == '\'') {
+                bad = q == '"' ? "a single quote within double quotes" : "a double quote within single quotes";
+                break;
+            } else cur[cn++] = c;
+        } else if (c == '"' || c == '\'') {
+            if (quoted) { bad = "a second quoted part within a word"; break; }
+            if (!cn && c == '\'' && !(mode & XF_SINGLE_WORDS)) { bad = "a single quote opening a word"; break; }
+            if (cn && !(mode & XF_WITHIN_WORDS)) {
+                bad = c == '"' ? "a double quote opening within a word" : "a single quote opening within a word";
+                break;
+            }
+            if (esc) { bad = "a quote opening in a word holding a backslash"; break; }
+            quoted = cn ? 2 : 1;
+            part = cn;
+            q = c;
+        } else if (c == '\\') {
+            if (v[i + 1] != '"') { bad = "a backslash before other than a double quote"; break; }
+            if (quoted) { bad = "a backslash in a word holding a quoted part"; break; }
+            esc = 1;
+            cur[cn++] = v[++i];
+        } else cur[cn++] = c;
     }
     free(cur);
     if (bad) {
@@ -687,18 +707,37 @@ void xf_free_words(char **w, size_t n) {
     free(w);
 }
 
-/* The words of O's value, split by xf_split; a space a reference put in it is refused too. 0 with *words (free with
- * xf_free_words) and *n. */
+/* The settings whose values settings-spaced's goldens show split with a kept reference's space in a word (xs_kept):
+ * GCC_PREPROCESSOR_DEFINITIONS' DIR=$(PROJECT_DIR), HEADER_SEARCH_PATHS' $(SRCROOT)/inc and Xcode's
+ * $(BUILT_PRODUCTS_DIR)/include, and FRAMEWORK_SEARCH_PATHS' $(BUILT_PRODUCTS_DIR), each one argument. */
+static const char *const kKeepsSpaces[] = {"FRAMEWORK_SEARCH_PATHS", "GCC_PREPROCESSOR_DEFINITIONS",
+                                           "HEADER_SEARCH_PATHS"};
+
+/* The words of O's value, split by xf_split; the bytes a kept reference put in it, each a byte of its word; quotes
+ * opening within a word in GCC_PREPROCESSOR_DEFINITIONS alone, as settings-quotes' golden shows them. Refused too: a
+ * space, tab, quote or backslash another reference put in it, and a kept reference's space in a setting
+ * kKeepsSpaces lacks. 0 with *words (free with xf_free_words) and *n. */
 static int split(F *f, const char *name, const Val *o, char ***words, size_t *n) {
-    const char *from = xs_spliced(f->s, name), *bad;
+    const char *from = xs_spliced(f->s, name), *kfrom, *bad;
+    const unsigned char *kept = xs_kept(f->s, name, &kfrom);
+    size_t i;
     *words = NULL;
     *n = 0;
     if (from) {
         const char *fv = xs_get(f->s, from);
-        return fail(f, "%s = %s (%s): %s, which it refers to, puts a space in it (%s), and no golden pins how Xcode "
-                    "splits a value after expanding it", name, o->v, o->origin, from, fv ? fv : "");
+        return fail(f, "%s = %s (%s): %s, which it refers to, puts a space, tab, quote or backslash in it (%s), and no "
+                    "golden pins how Xcode splits a value after expanding it", name, o->v, o->origin, from,
+                    fv ? fv : "");
     }
-    if (!xf_split(o->v ? o->v : "", 0, words, n, &bad)) return 0;
+    for (i = 0; kfrom && i < COUNT(kKeepsSpaces) && strcmp(name, kKeepsSpaces[i]) != 0; i++) {}
+    if (kfrom && i == COUNT(kKeepsSpaces)) {
+        const char *fv = xs_get(f->s, kfrom);
+        return fail(f, "%s = %s (%s): %s, which it refers to, puts a space in it (%s), and no golden pins how Xcode "
+                    "splits %s then", name, o->v, o->origin, kfrom, fv ? fv : "", name);
+    }
+    if (!xf_split(o->v ? o->v : "", kept,
+                  strcmp(name, "GCC_PREPROCESSOR_DEFINITIONS") == 0 ? XF_WITHIN_WORDS : 0, words, n, &bad))
+        return 0;
     if (strcmp(bad, "out of memory") == 0) return fail(f, "out of memory");
     return fail(f, "%s = %s (%s): no golden pins how Xcode splits a value with %s", name, o->v, o->origin, bad);
 }

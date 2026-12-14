@@ -30,14 +30,21 @@ int xf_flags(const XSettings *, const char *language, XArg **out, size_t *n, cha
 int xf_flags_census(const XSettings *, const char *language, XRefusals *, XArg **out, size_t *n);
 void xf_free(XArg *, size_t);
 
+/* MODE's bits for xf_split. XF_SINGLE_WORDS: '...' one word without its quotes too, as Xcode splits a source's
+ * COMPILER_FLAGS (settings-per-file's '-DSPACED=a b'). XF_WITHIN_WORDS: a quoted part, "..." or '...', opening within
+ * a word, and closing at its end or within it, without its quotes, as Xcode splits GCC_PREPROCESSOR_DEFINITIONS
+ * (settings-quotes' NAME="Foo" A="x y" E"C"D S='q r' X'T'U makes NAME=Foo, A=x y, ECD, S=q r and XTU). */
+enum { XF_SINGLE_WORDS = 1, XF_WITHIN_WORDS = 2 };
 /* The words of VALUE, split as Xcode 27.2 splits a list setting: at spaces, "..." one word without its quotes
- * (settings-space-in-path), \" a quote (settings-defines' QUOTED=\"a b\" makes QUOTED="a and b"); with
- * SINGLE_QUOTES, '...' one word without its quotes too, as Xcode splits a source's COMPILER_FLAGS (settings-per-file's
- * '-DSPACED=a b'). What no golden pins is refused: a single quote otherwise, a double quote or backslash within
- * single quotes, a backslash before other than a double quote, a quote opening or closing within a word, a tab or
- * line break, an unterminated quote, an empty quoted word. 0 with *words (xf_free_words them) and *n, or 1 with *bad
- * naming what ("out of memory" when it is that). */
-int xf_split(const char *value, int single_quotes, char ***words, size_t *n, const char **bad);
+ * (settings-space-in-path), \" a quote (settings-defines' QUOTED=\"a b\" makes QUOTED="a and b"), and quoted parts
+ * as MODE says. A byte KEPT (NULL, or one per byte of VALUE) marks 1 is a byte of its word, a space too, as
+ * settings-spaced's goldens keep a reference to a path whole (xs_kept). What no golden pins is refused: a single
+ * quote otherwise, a quote opening a word that does not close at its end, a quote opening within a word otherwise, a
+ * second quoted part in a word, an empty quoted word or part, a quote or backslash within quotes, a backslash
+ * before other than a double quote or in a word holding a quoted part, a quote or backslash KEPT marks, a $, a tab
+ * or line break, an unterminated quote. 0 with *words (xf_free_words them) and *n, or 1 with *bad naming what ("out
+ * of memory" when it is that). */
+int xf_split(const char *value, const unsigned char *kept, int mode, char ***words, size_t *n, const char **bad);
 void xf_free_words(char **words, size_t n);
 
 enum { XF_UNKNOWN, XF_TRANSLATED, XF_NO_EFFECT };

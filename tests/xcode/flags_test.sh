@@ -41,7 +41,7 @@ fails=0
 pass() { echo "PASS $1"; }
 flunk() { echo "FAIL $1"; fails=$((fails + 1)); }
 
-B=$T/b S=$T/s D=$T/d
+B=$T/b S=$T/s D=$T/d B0=$T/b
 
 # What the test takes out of a golden before comparing it. A golden is the whole compile line Xcode ran; flags gives
 # the arguments a target's settings make, so these go, each for the reason given:
@@ -115,11 +115,8 @@ tokens() {  # W
 # (TOOLS says BUILD_ARCHS=x86_64), Xcode 27.2's ARCHS being arm64 for them; flags refuses an arch ARCHS lacks, so lay
 # sets ARCHS = x86_64 in the copy's project-level configurations, as that override does, and lay_plain does not.
 grep -qx 'Xcode .* BUILD_ARCHS=x86_64' "$FX/TOOLS" || { echo "flags_test: TOOLS does not say BUILD_ARCHS=x86_64" >&2; exit 1; }
-lay_plain() {  # NAME: the fixture copied to $T/w/NAME; W its real path
-  rm -rf "$T/w/$1"
-  mkdir -p "$T/w" || return 1
-  cp -R "$FX/$1" "$T/w/$1" || return 1
-  W=$(cd -P "$T/w/$1" && pwd)
+lay_plain() {  # NAME: the fixture copied to $T/w/NAME (lay_copy); W its real path, B its build directory
+  lay_copy "$1"
 }
 lay() {  # NAME: lay_plain, with ARCHS = x86_64
   lay_plain "$1" && project_set "$W" 'ARCHS = x86_64;'
@@ -335,6 +332,52 @@ has "a quoted search path with a space is one -I argument, an unquoted one two" 
 lay settings-defines
 run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
 has "a definition's backslash-escaped quote is kept, and its space splits it" '-DQUOTED="a' '-Db"' '-DEMPTY='
+# settings-spaced is laid out as its capture.txt's `under with space` had Xcode build it, the project and the build
+# directory each in a directory with a space, so its golden compares a compile with a space in each path.
+lay settings-spaced
+case $W:$B in
+  (*"/settings-spaced/with space:$T/b/with space") pass "settings-spaced laid out under 'with space', its --build-dir too" ;;
+  (*) flunk "settings-spaced laid out at $W, built in $B, not under 'with space'" ;;
+esac
+# The arguments go to a consumer one a line, a line break refused: read back into an argument vector, each spaced
+# or quoted argument reaches a C compiler whole, its -D defining the macro and its -I finding the header.
+# rt_compile W SOURCE-LINES: rc, $T/rt (cc -E -P of the source, given the -D and -I lines of $T/raw).
+rt_compile() {
+  printf '#define RT_STR(x) #x\n#define XS(x) RT_STR(x)\n%s\n' "$2" >"$T/rt.c" || exit 1
+  set --
+  while IFS= read -r _a; do
+    case $_a in (-D* | -I*) set -- "$@" "$_a" ;; esac
+  done <"$T/raw"
+  rc=0
+  limit 20 cc -E -P "$@" "$T/rt.c" >"$T/rt" 2>"$T/rterr" || rc=$?
+}
+# shellcheck disable=SC2086
+run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
+[ "$rc" = 0 ] && grep -qxF -e "-DDIR=$W" "$T/raw" && grep -qxF -e "-I$W/inc" "$T/raw" &&
+  grep -qxF -e "-I$B/Release/include" "$T/raw" && grep -qxF -e "-F$B/Release" "$T/raw" &&
+  pass "settings-spaced: each path with a space one argument, one line" ||
+  flunk "settings-spaced: exit $rc, $(grep -e '^-[DIF]' "$T/raw" | tr '\n' ' ' | cut -c1-400)"
+# A host with no working cc (the 10.9 guest's /usr/bin/cc is a shim with no tools behind it) says so and goes on.
+echo 'int x;' >"$T/probe.c" || exit 1
+if limit 20 cc -E -P "$T/probe.c" >/dev/null 2>&1; then
+  echo 'inc_h_found' >>"$W/inc/inc.h" || exit 1
+  rt_compile "$W" '#include "inc.h"
+XS(DIR)'
+  [ "$rc" = 0 ] && [ ! -s "$T/rterr" ] && grep -qxF 'inc_h_found' "$T/rt" && grep -qxF "\"$W\"" "$T/rt" &&
+    pass "settings-spaced's arguments, read back one a line, reach cc whole: DIR is the spaced path, inc.h found" ||
+    flunk "settings-spaced's arguments through cc: exit $rc, $(cat "$T/rt" "$T/rterr" | tr '\n' ' ' | cut -c1-300)"
+  lay settings-quotes
+  run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
+  rt_compile "$W" 'XS(NAME) XS(A) XS(S)
+#if defined(ECD) && defined(XTU)
+both
+#endif'
+  [ "$rc" = 0 ] && [ ! -s "$T/rterr" ] && grep -qxF '"Foo" "x y" "q r"' "$T/rt" && grep -qxF both "$T/rt" &&
+    pass "settings-quotes' arguments, read back one a line, reach cc whole: NAME Foo, A x y, S q r, ECD and XTU" ||
+    flunk "settings-quotes' arguments through cc: exit $rc, $(cat "$T/rt" "$T/rterr" | tr '\n' ' ' | cut -c1-300)"
+else
+  echo "NOTE no working cc here: the spaced and quoted arguments are not compiled"
+fi
 
 # Refusals: exit 1, nothing printed, stderr naming each WORD.
 refused() {  # WHAT W WORDS... -- ARGS...
@@ -578,30 +621,145 @@ refused "OTHER_CFLAGS in C++, OTHER_CPLUSPLUSFLAGS no golden shows" "$W" OTHER_C
 gen 'GCC_PREFIX_HEADER = "a\\"b.h";'
 # shellcheck disable=SC2086
 refused "a prefix header with a quote" "$W" GCC_PREFIX_HEADER target:Release -- $ALL --language c "$W/project.xcodeproj"
-# Spaces a reference brings into a value split into words: no golden pins splitting after expanding, so refused,
-# while spaces written in the value split as settings-space-in-path pins.
-gen 'HEADER_SEARCH_PATHS = "$(SRCROOT)/include";'
-rm -rf "$T/my proj" && mkdir "$T/my proj" && cp -R "$W" "$T/my proj/p" && W2=$(cd -P "$T/my proj/p" && pwd)
+# Spaces a reference brings into a value split into words: one to $(PROJECT_DIR), $(SRCROOT) or $(BUILT_PRODUCTS_DIR),
+# as Xcode derives them, stays within its word in GCC_PREPROCESSOR_DEFINITIONS, HEADER_SEARCH_PATHS and
+# FRAMEWORK_SEARCH_PATHS, as settings-spaced's goldens show; anywhere else no golden pins, so it is refused, as is a
+# space, quote or backslash another reference brings in. Spaces written in the value split as settings-space-in-path
+# pins.
+spaced() {  # DIR: W copied to $T/DIR/p, W2 its real path
+  rm -rf "$T/$1" && mkdir "$T/$1" && cp -R "$W" "$T/$1/p" && W2=$(cd -P "$T/$1/p" && pwd)
+}
+gen 'HEADER_SEARCH_PATHS = "$(SRCROOT)/include";\nGCC_PREPROCESSOR_DEFINITIONS = "P=$(PROJECT_DIR)";'
+spaced 'my proj'
 # shellcheck disable=SC2086
-refused "a project path's space spliced into a search path" "$W2" HEADER_SEARCH_PATHS SRCROOT "$W2" -- $ALL \
-  --language c "$W2/project.xcodeproj"
+run "$W2" $ALL --language c "$W2/project.xcodeproj"
+has "a project path's space kept within its word, in a search path and a definition" '-I@PROJECT@/include' '-DP=@PROJECT@'
+gen 'HEADER_SEARCH_PATHS = "$(inherited) tinc";'
+project_set "$W" 'HEADER_SEARCH_PATHS = "$(SRCROOT)/pinc";' || exit 1
+spaced 'my proj'
+# shellcheck disable=SC2086
+run "$W2" $ALL --language c "$W2/project.xcodeproj"
+has "a project path's space kept within its word through \$(inherited)" '-I@PROJECT@/pinc' '-Itinc'
+gen 'HEADER_SEARCH_PATHS = "$(inherited:lower)";'
+project_set "$W" 'HEADER_SEARCH_PATHS = "$(SRCROOT)/pinc";' || exit 1
+spaced 'my proj'
+# shellcheck disable=SC2086
+refused "a project path's space through \$(inherited) with an operator" "$W2" \
+  'HEADER_SEARCH_PATHS, which it refers to, puts a space, tab, quote or backslash in it' -- $ALL --language c \
+  "$W2/project.xcodeproj"
+gen 'OTHER_CFLAGS = "$(inherited) -DY";'
+project_set "$W" 'OTHER_CFLAGS = "-I$(SRCROOT)/x";' || exit 1
+spaced 'my proj'
+# shellcheck disable=SC2086
+refused "a project path's space in OTHER_CFLAGS through \$(inherited)" "$W2" \
+  'SRCROOT, which it refers to, puts a space in it' 'splits OTHER_CFLAGS then' -- $ALL --language c \
+  "$W2/project.xcodeproj"
 mkdir -p "$T/b x"
 gen 'OTHER_CFLAGS = "";'
-refused "a --build-dir with a space, spliced into Xcode's default search paths" "$W" HEADER_SEARCH_PATHS \
-  BUILT_PRODUCTS_DIR "$T/b x" -- --build-dir "$T/b x" --sdk-path "$S" --target Lib --language c "$W/project.xcodeproj"
-# A double quote opens a word and closes it; within one, as in NAME="Foo", no golden pins it.
-gen 'GCC_PREPROCESSOR_DEFINITIONS = "NAME=\\"Foo\\"";'
+run "$W" --build-dir "$T/b x" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
+[ "$rc" = 0 ] && grep -qxF -e "-I$T/b x/Release/include" "$T/raw" && grep -qxF -e "-F$T/b x/Release" "$T/raw" &&
+  pass "a --build-dir with a space kept within its word in Xcode's default search paths" ||
+  flunk "a --build-dir with a space: exit $rc, $(grep -e '^-[IF]' "$T/raw" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+gen 'OTHER_CFLAGS = "-I$(SRCROOT)/include";'
+spaced 'my proj'
 # shellcheck disable=SC2086
-refused "a double quote opening within a word, NAME=\"Foo\"" "$W" GCC_PREPROCESSOR_DEFINITIONS 'NAME="Foo"' \
-  'within a word' -- $ALL --language c "$W/project.xcodeproj"
-gen 'GCC_PREPROCESSOR_DEFINITIONS = "A=\\"x y\\"";'
+refused "a project path's space in OTHER_CFLAGS, which no golden splits so" "$W2" \
+  "OTHER_CFLAGS = -I$W2/include (target:Release): SRCROOT, which it refers to, puts a space in it ($W2), and no golden pins how Xcode splits OTHER_CFLAGS then" \
+  -- $ALL --language c "$W2/project.xcodeproj"
+gen 'OTHER_CFLAGS = "";\nUSER_HEADER_SEARCH_PATHS = "$(SRCROOT)/u";'
+spaced 'my proj'
 # shellcheck disable=SC2086
-refused "a double quote opening within a word, A=\"x y\"" "$W" GCC_PREPROCESSOR_DEFINITIONS 'A="x y"' \
-  'within a word' -- $ALL --language c "$W/project.xcodeproj"
-gen 'GCC_PREPROCESSOR_DEFINITIONS = "\\"A\\"B";'
+refused "a project path's space in USER_HEADER_SEARCH_PATHS, which no golden splits so" "$W2" \
+  'USER_HEADER_SEARCH_PATHS' 'SRCROOT, which it refers to, puts a space in it' 'splits USER_HEADER_SEARCH_PATHS then' \
+  -- $ALL --language c "$W2/project.xcodeproj"
+gen 'MY_DIR = "a b";\nGCC_PREPROCESSOR_DEFINITIONS = "D=$(MY_DIR)";'
 # shellcheck disable=SC2086
-refused "a double quote closing within a word" "$W" GCC_PREPROCESSOR_DEFINITIONS 'closing within a word' -- $ALL \
-  --language c "$W/project.xcodeproj"
+refused "another setting's space, put in a definition by a reference" "$W" \
+  'GCC_PREPROCESSOR_DEFINITIONS = D=a b (target:Release): MY_DIR, which it refers to, puts a space, tab, quote or backslash in it (a b)' \
+  -- $ALL --language c "$W/project.xcodeproj"
+gen 'MY_Q = "a\\"b";\nGCC_PREPROCESSOR_DEFINITIONS = "D=$(MY_Q)";'
+# shellcheck disable=SC2086
+refused "another setting's quote, put in a definition by a reference" "$W" \
+  'MY_Q, which it refers to, puts a space, tab, quote or backslash in it (a"b)' -- $ALL --language c "$W/project.xcodeproj"
+gen 'MY_DIR = "$(PROJECT_DIR)";\nGCC_PREPROCESSOR_DEFINITIONS = "D=$(MY_DIR)";'
+spaced 'my proj'
+# shellcheck disable=SC2086
+refused "a project path's space through another setting" "$W2" GCC_PREPROCESSOR_DEFINITIONS \
+  "MY_DIR, which it refers to, puts a space, tab, quote or backslash in it ($W2)" -- $ALL --language c \
+  "$W2/project.xcodeproj"
+gen 'GCC_PREPROCESSOR_DEFINITIONS = "D=$(PROJECT_DIR:lower)";'
+spaced 'my proj'
+# shellcheck disable=SC2086
+refused "a project path's space through an operator" "$W2" GCC_PREPROCESSOR_DEFINITIONS \
+  'PROJECT_DIR, which it refers to, puts a space, tab, quote or backslash in it' -- $ALL --language c \
+  "$W2/project.xcodeproj"
+gen 'PROJECT_DIR = "/x y";\nGCC_PREPROCESSOR_DEFINITIONS = "D=$(PROJECT_DIR)";'
+# shellcheck disable=SC2086
+refused "a space through PROJECT_DIR set by a level, not as Xcode derives it" "$W" GCC_PREPROCESSOR_DEFINITIONS \
+  'PROJECT_DIR, which it refers to, puts a space, tab, quote or backslash in it (/x y)' -- $ALL --language c \
+  "$W/project.xcodeproj"
+# A project path's quote, backslash or $ within a definition: no golden pins one, so it is refused.
+gen 'GCC_PREPROCESSOR_DEFINITIONS = "D=$(PROJECT_DIR)";'
+for dn in 'q"d' "q'd" 'q\d' 'd$x'; do
+  spaced "$dn"
+  case $dn in (*'$'*) why='a $ left after expanding' ;; (*) why='a quote or backslash a reference put in it' ;; esac
+  # shellcheck disable=SC2086
+  refused "a project path holding $dn, in a definition" "$W2" GCC_PREPROCESSOR_DEFINITIONS "$why" -- $ALL --language c \
+    "$W2/project.xcodeproj"
+done
+# Quotes in GCC_PREPROCESSOR_DEFINITIONS as settings-quotes' golden shows them, opening within a word (NAME="Foo",
+# E"C"D, S='q r'); any other shape no golden pins is refused, and so are quotes within a word in other settings.
+setv() {  # NAME VALUE: gen with NAME = VALUE, escaped for the pbxproj and for awk -v
+  gen "$1 = \"$(printf '%s' "$2" | sed 's/[\\"]/\\&/g; s/\\/\\\\/g')\";"
+}
+setv GCC_PREPROCESSOR_DEFINITIONS "NAME=\"Foo\" A=\"x y\" E\"C\"D S='q r' X'T'U"
+# shellcheck disable=SC2086
+run "$W" $ALL --language c "$W/project.xcodeproj"
+has "quotes opening within a definition's word, as settings-quotes' golden" '-DNAME=Foo' '-DA=x y' '-DECD' '-DS=q r' \
+  '-DXTU'
+while IFS='|' read -r v why <&3; do
+  setv GCC_PREPROCESSOR_DEFINITIONS "$v"
+  # shellcheck disable=SC2086
+  refused "a definition $v, which no golden pins" "$W" GCC_PREPROCESSOR_DEFINITIONS "$why" -- $ALL --language c \
+    "$W/project.xcodeproj"
+done 3<<'EOF'
+"A"B|a double quote closing within a word
+'q r'|a single quote opening a word
+'A'B|a single quote opening a word
+A="x"'y'|a second quoted part within a word
+A="x"B"y"|a second quoted part within a word
+A=""|an empty quoted part
+A=''|an empty quoted part
+""|an empty quoted word
+A="x\"y"|a backslash within quotes
+A="x'y"|a single quote within double quotes
+A='x"y'|a double quote within single quotes
+A=\"x"y z"|a quote opening in a word holding a backslash
+A="y z"\"|a backslash in a word holding a quoted part
+A="x y|an unterminated double quote
+A='x y|an unterminated single quote
+A=x\y|a backslash before other than a double quote
+EOF
+gen 'GCC_PREPROCESSOR_DEFINITIONS = "A=x\\ty";'
+# shellcheck disable=SC2086
+refused "a definition with a tab" "$W" GCC_PREPROCESSOR_DEFINITIONS 'a tab or line break' -- $ALL --language c \
+  "$W/project.xcodeproj"
+gen 'GCC_PREPROCESSOR_DEFINITIONS = "A=$x";'
+# shellcheck disable=SC2086
+refused "a definition with a \$ not before a bracket" "$W" GCC_PREPROCESSOR_DEFINITIONS 'a $ not before ( or {' -- \
+  $ALL --language c "$W/project.xcodeproj"
+setv OTHER_CFLAGS '-DNAME="Foo"'
+# shellcheck disable=SC2086
+refused "a double quote opening within a word of OTHER_CFLAGS, which no golden shows" "$W" OTHER_CFLAGS \
+  'a double quote opening within a word' -- $ALL --language c "$W/project.xcodeproj"
+setv OTHER_CFLAGS "-DS='q r'"
+# shellcheck disable=SC2086
+refused "a single quote within a word of OTHER_CFLAGS, which no golden shows" "$W" OTHER_CFLAGS 'a single quote' -- \
+  $ALL --language c "$W/project.xcodeproj"
+setv HEADER_SEARCH_PATHS 'inc"x y"'
+# shellcheck disable=SC2086
+refused "a double quote opening within a search path's word, which no golden shows" "$W" HEADER_SEARCH_PATHS \
+  'a double quote opening within a word' -- $ALL --language c "$W/project.xcodeproj"
 gen 'GCC_PREFIX_HEADER = "a\\nb.h";'
 # shellcheck disable=SC2086
 refused "an argument with a line break" "$W" GCC_PREFIX_HEADER 'line break' -- $ALL --language c "$W/project.xcodeproj"
@@ -819,7 +977,8 @@ MAN=$(cd "$HERE/../.." && pwd)/man/drydock-xcode.1
 sed 's/\\-/-/g' "$MAN" | tr '\n' ' ' >"$T/man"
 for want in 'drydock-xcode flags' 'compiler-default' 'refused for the target' 'x86_64' 'header maps' \
   'In flags, a header map hmap refuses does not end the list' \
-  'relative to PROJECT_DIR, the directory Xcode compiles in'; do
+  'relative to PROJECT_DIR, the directory Xcode compiles in' 'In \fBGCC_PREPROCESSOR_DEFINITIONS\fR alone, a quoted part' \
+  'as Xcode compiled \fBsettings-spaced\fR under a directory with a space' 'a consumer takes each line as one argument'; do
   case $(cat "$T/man") in
     (*"$want"*) pass "the man page says $want" ;;
     (*) flunk "the man page does not say $want" ;;

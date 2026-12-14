@@ -37,7 +37,10 @@ typedef struct {
     size_t mlen[NLEVELS];
     unsigned depth[NLEVELS];
     unsigned char state[NLEVELS];    /* 0, 1 expanding, 2 done */
-    const char *spliced[NLEVELS];    /* the setting a reference to which put a space or tab in the value, if one did */
+    const char *spliced[NLEVELS];    /* the setting a reference to which put a space, tab, quote or backslash in the
+                                      * value, if one did; a kept reference (kKept) aside */
+    unsigned char *kept[NLEVELS];    /* per byte of memo, 1 where a kept reference put it; NULL when none did */
+    const char *kept_from[NLEVELS];  /* the kept reference that put a space or tab in the value, if one did */
     int shown;
     int touched;                     /* a reference in the target's own levels names it */
     const char *refused;             /* not shown: why, when an option or the product type left it out */
@@ -77,7 +80,7 @@ typedef struct {
     int cycle_at, fatal;
 } R;
 
-typedef struct { char *s; size_t n, cap; } Buf;
+typedef struct { char *s; size_t n, cap; unsigned char *m; /* per byte, kept; NULL when none is */ } Buf;
 
 /* What a refusal is about: a setting being expanded (the stack says which), a setting named as the levels are read,
  * or the target as a whole, which stops the resolve. */
@@ -452,9 +455,15 @@ static int buf_add(R *r, Buf *b, const char *s, size_t n) {
         while (nc < b->n + n + 1) nc *= 2;
         if (!(m = realloc(b->s, nc))) return oom(r);
         b->s = m;
+        if (b->m) {
+            unsigned char *k = realloc(b->m, nc);
+            if (!k) return oom(r);
+            b->m = k;
+        }
         b->cap = nc;
     }
     memcpy(b->s + b->n, s, n);
+    if (b->m) memset(b->m + b->n, 0, n);
     b->n += n;
     b->s[b->n] = 0;
     r->live += n;
@@ -464,8 +473,19 @@ static int buf_add(R *r, Buf *b, const char *s, size_t n) {
 static void buf_drop(R *r, Buf *b) {
     r->live -= b->n;
     free(b->s);
+    free(b->m);
     b->s = NULL;
+    b->m = NULL;
     b->n = b->cap = 0;
+}
+
+/* B's bytes from AT on marked kept: each as KEEP has it, or every one when KEEP is NULL. */
+static int buf_keep(R *r, Buf *b, size_t at, const unsigned char *keep) {
+    if (at >= b->n) return 0;
+    if (!b->m && !(b->m = calloc(b->cap, 1))) return oom(r);
+    if (keep) memcpy(b->m + at, keep, b->n - at);
+    else memset(b->m + at, 1, b->n - at);
+    return 0;
 }
 
 #define MSG 1024
@@ -579,6 +599,28 @@ static int apply_op(R *r, const char *ref, int refn, const char *op, size_t opn,
 
 static int expand(R *r, Ent *e, int lv, const char *s, size_t n, Buf *b, unsigned *depth);
 
+/* The settings a reference to keeps whole in a split value, as settings-spaced's goldens show Xcode 27.2 keeping a
+ * space in each: GCC_PREPROCESSOR_DEFINITIONS DIR=$(PROJECT_DIR) is one -D, HEADER_SEARCH_PATHS $(SRCROOT)/inc one -I,
+ * and Xcode's $(BUILT_PRODUCTS_DIR) one -I and one -F, under a directory with a space. Each is a path Xcode derives
+ * (L_BUILTIN), and its value is kept with no operator applied. */
+static const char *const kKept[] = {"BUILT_PRODUCTS_DIR", "PROJECT_DIR", "SRCROOT"};
+
+static int is_kept(const Ent *t, int tl, const char *colon) {
+    size_t i;
+    if (colon || tl != L_BUILTIN) return 0;
+    for (i = 0; i < sizeof kKept / sizeof *kKept; i++)
+        if (strcmp(t->name, kKept[i]) == 0) return 1;
+    return 0;
+}
+
+/* Does S (N bytes) hold a byte that splits a value, or quotes or escapes in it? */
+static int splits(const char *s, size_t n) {
+    size_t i;
+    for (i = 0; i < n; i++)
+        if (s[i] == ' ' || s[i] == '\t' || s[i] == '"' || s[i] == '\'' || s[i] == '\\') return 1;
+    return 0;
+}
+
 /* The reference REF (N bytes, already expanded), NAME or NAME:OP, made in E's assignment at LV, into B. */
 static int reference(R *r, Ent *e, int lv, const char *ref, size_t n, Buf *b, unsigned *depth) {
     const char *colon = memchr(ref, ':', n), *v = "";
@@ -608,11 +650,19 @@ static int reference(R *r, Ent *e, int lv, const char *ref, size_t n, Buf *b, un
     if (tl >= 0 && value_at(r, t, tl, &v, &vn, &d)) return -1;
     if (d > *depth) *depth = d;
     if (colon ? apply_op(r, ref, shown, colon + 1, n - nl - 1, v, vn, b) : buf_add(r, b, v, vn)) return -1;
-    /* What the reference put in the value: its spaces and tabs, $(inherited)'s aside, are the referred-to setting's. */
-    if (r->spliced && !*r->spliced && tl >= 0) {
-        if (t == e) *r->spliced = t->spliced[tl];
-        else if (b->n > at && (memchr(b->s + at, ' ', b->n - at) || memchr(b->s + at, '\t', b->n - at)))
-            *r->spliced = t->name;
+    /* What the reference put in the value: $(inherited) passes on what its value holds; a kept reference's bytes are
+     * marked kept; another's spaces, tabs, quotes and backslashes are the referred-to setting's. */
+    if (r->spliced && tl >= 0) {
+        if (t == e && !colon) {
+            if (!*r->spliced) *r->spliced = t->spliced[tl];
+            if (!e->kept_from[lv]) e->kept_from[lv] = t->kept_from[tl];
+            if (t->kept[tl] && buf_keep(r, b, at, t->kept[tl])) return -1;
+        } else if (is_kept(t, tl, colon)) {
+            if (buf_keep(r, b, at, NULL)) return -1;
+            if (!e->kept_from[lv] && (memchr(b->s + at, ' ', b->n - at) || memchr(b->s + at, '\t', b->n - at)))
+                e->kept_from[lv] = t->name;
+        } else if (!*r->spliced && (t == e ? t->spliced[tl] || t->kept[tl] : splits(b->s + at, b->n - at)))
+            *r->spliced = t == e && t->spliced[tl] ? t->spliced[tl] : t->name;
     }
     return 0;
 }
@@ -641,7 +691,7 @@ static int expand_body(R *r, Ent *e, int lv, const char *s, size_t n, Buf *b, un
         size_t j, run = i;
         char stack[64];
         int sp = 0;
-        Buf inner = {NULL, 0, 0};
+        Buf inner = {NULL, 0, 0, NULL};
         int rc;
         while (run < n && s[run] != '$') run++;
         if (run > i && buf_add(r, b, s + i, run - i)) return -1;
@@ -725,7 +775,7 @@ static int rules(R *r, Ent *e, int lv, Buf *b) {
     Asg *a = e->lv[lv];
     const char *v, *origin, *s = b->s ? b->s : "";
     size_t vn, i;
-    Buf nb = {NULL, 0, 0};
+    Buf nb = {NULL, 0, 0, NULL};
     if (a->rule == RULE_SEARCH_PATHS) {
         const char *gate = strcmp(e->name, "HEADER_SEARCH_PATHS") == 0 ? "ENABLE_DEFAULT_HEADER_SEARCH_PATHS"
                                                                        : "ENABLE_DEFAULT_SEARCH_PATHS";
@@ -825,7 +875,7 @@ static int value_at(R *r, Ent *e, int lv, const char **out, size_t *outn, unsign
 
 static int value_body(R *r, Ent *e, int lv, const char **out, size_t *outn, unsigned *depth) {
     Asg *a = e->lv[lv];
-    Buf b = {NULL, 0, 0};
+    Buf b = {NULL, 0, 0, NULL};
     unsigned d = 0;
     int i;
     const char **outer = r->spliced;
@@ -854,6 +904,7 @@ static int value_body(R *r, Ent *e, int lv, const char **out, size_t *outn, unsi
     r->sp++;
     e->state[lv] = 1;
     e->spliced[lv] = NULL;
+    e->kept_from[lv] = NULL;
     r->spliced = &e->spliced[lv];
     if (!a->value) {
         r->need_failed = 1;
@@ -879,6 +930,7 @@ static int value_body(R *r, Ent *e, int lv, const char **out, size_t *outn, unsi
     r->live -= b.n;
     r->bytes += b.n;
     e->memo[lv] = b.s;
+    e->kept[lv] = b.m;
     e->mlen[lv] = b.n;
     e->depth[lv] = d + 1;
     e->state[lv] = 2;
@@ -947,7 +999,7 @@ static int dict_level(R *r, int lv, const BpNode *cfg, const char *cid, const ch
             }
             value = s;
         } else if (bp_type(v) == BP_ARRAY) {
-            Buf b = {NULL, 0, 0};
+            Buf b = {NULL, 0, 0, NULL};
             size_t total = 0;
             int bad = 0;
             for (j = 0; j < bp_count(v) && !bad; j++) {
@@ -1278,6 +1330,12 @@ const char *xs_spliced(const XSettings *s, const char *name) {
     return e && e->shown ? e->spliced[shown_level(e)] : NULL;
 }
 
+const unsigned char *xs_kept(const XSettings *s, const char *name, const char **from) {
+    const Ent *e = find(s, name);
+    *from = e && e->shown ? e->kept_from[shown_level(e)] : NULL;
+    return e && e->shown ? e->kept[shown_level(e)] : NULL;
+}
+
 int xs_unresolved(const XSettings *s, size_t i, const char **name, const char **reason) {
     if (i >= s->nunresolved) return 0;
     *name = s->unresolved[i]->name;
@@ -1303,7 +1361,10 @@ void xs_free(XSettings *s) {
     if (!s) return;
     for (i = 0; i < s->cap; i++)
         if (s->slots[i]) {
-            for (lv = 0; lv < NLEVELS; lv++) free(s->slots[i]->memo[lv]);
+            for (lv = 0; lv < NLEVELS; lv++) {
+                free(s->slots[i]->memo[lv]);
+                free(s->slots[i]->kept[lv]);
+            }
             free(s->slots[i]);
         }
     free(s->slots);

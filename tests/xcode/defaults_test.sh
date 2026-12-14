@@ -120,7 +120,7 @@ printf '%s\n' ARCHS_STANDARD ARCHS GCC_VERSION HEADER_SEARCH_PATHS FRAMEWORK_SEA
 sort -u "$T/names" -o "$T/names"
 
 # A line with the four host paths made tokens again, longest first.
-B=$T/b S=$T/s D=$T/d
+B=$T/b S=$T/s D=$T/d B0=$T/b
 tokens() {  # W
   awk -v w="$1" -v b="$B" -v s="$S" -v d="$D" '
     function rep(str, from, to,   out, i) {
@@ -131,11 +131,10 @@ tokens() {  # W
     { print rep(rep(rep(rep($0, w, "@PROJECT@"), b, "@BUILD@"), s, "@SDK@"), d, "@DEVELOPER@") }'
 }
 lay() {
-  rm -rf "$T/w/$1"
-  mkdir -p "$T/w" || return 1
-  if [ -f "$FX/$1/skeleton.txt" ]; then lay_skeleton "$FX/$1" "$T/w/$1" || return 1
-  else cp -R "$FX/$1" "$T/w/$1" || return 1; fi
-  W=$(cd -P "$T/w/$1" && pwd)
+  if [ -f "$FX/$1/skeleton.txt" ]; then
+    rm -rf "$T/w/$1" && mkdir -p "$T/w" && lay_skeleton "$FX/$1" "$T/w/$1" || return 1
+    B=$B0 W=$(cd -P "$T/w/$1" && pwd)
+  else lay_copy "$1"; fi
 }
 run() {  # W ARGS...: rc, $T/out (tokens), $T/err
   _w=$1; shift

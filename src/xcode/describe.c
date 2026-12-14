@@ -176,7 +176,7 @@ static int per_file(D *d, const XEntry *e, char ***w, size_t *n) {
                "setting there", e->path, e->compiler_flags);
         return -1;
     }
-    if (!xf_split(e->compiler_flags, 1, w, n, &bad)) return 0;
+    if (!xf_split(e->compiler_flags, NULL, XF_SINGLE_WORDS, w, n, &bad)) return 0;
     if (strcmp(bad, "out of memory") == 0) return oom(d);
     refuse(d, NULL, NULL, "source %s: COMPILER_FLAGS = %s: no golden pins how Xcode splits a value with %s", e->path,
            e->compiler_flags, bad);

@@ -40,7 +40,7 @@ fails=0
 pass() { echo "PASS $1"; }
 flunk() { echo "FAIL $1"; fails=$((fails + 1)); }
 
-B=$T/b S=$T/s D=$T/d
+B=$T/b S=$T/s D=$T/d B0=$T/b
 
 # The JSON reader itself: what it accepts and refuses.
 jc_ok() { printf '%s\n' "$1" | sh "$JC" >"$T/jc" 2>&1; }
@@ -104,11 +104,10 @@ project_set() {
 # configurations are given the capture's ARCHS = x86_64 and C and C++ standards, as flags_test.sh lays them, while
 # the real projects, which set them, are laid out as they are.
 lay_plain() {
-  rm -rf "$T/w/$1"
-  mkdir -p "$T/w" || return 1
-  if [ -f "$FX/$1/skeleton.txt" ]; then lay_skeleton "$FX/$1" "$T/w/$1" || return 1
-  else cp -R "$FX/$1" "$T/w/$1" || return 1; fi
-  W=$(cd -P "$T/w/$1" && pwd)
+  if [ -f "$FX/$1/skeleton.txt" ]; then
+    rm -rf "$T/w/$1" && mkdir -p "$T/w" && lay_skeleton "$FX/$1" "$T/w/$1" || return 1
+    B=$B0 W=$(cd -P "$T/w/$1" && pwd)
+  else lay_copy "$1"; fi
 }
 lay() {
   lay_plain "$1" || return 1
@@ -368,6 +367,20 @@ done <"$T/allpt"
 grep -qx 'settings-per-file Lib' "$T/described" && grep -qx 'settings-objc Arc' "$T/described" &&
   grep -qx 'settings-empty Lib' "$T/described" && pass "settings-per-file, settings-objc and settings-empty among them" ||
   flunk "settings-per-file, settings-objc or settings-empty not described"
+# A spaced or quoted argument is one JSON string, as flags prints it on one line: settings-spaced's, laid out under
+# 'with space' as its capture.txt says, and settings-quotes'.
+while read -r f t a; do
+  [ -f "$T/flat.$f.$t" ] && awk -F'\t' -v a="$a" '$1 ~ /^targets\/0\/flags\/c\/[0-9]+\/arg$/ && $2 == a { found = 1 }
+      END { exit !found }' "$T/flat.$f.$t" && pass "$f $t: $a one argument in describe's flags" ||
+    flunk "$f $t: $a not one argument in describe's flags"
+done <<'EOF'
+settings-spaced Lib "-DDIR=@PROJECT@"
+settings-spaced Lib "-I@PROJECT@/inc"
+settings-spaced Lib "-I@BUILD@/Release/include"
+settings-spaced Lib "-F@BUILD@/Release"
+settings-quotes Lib "-DA=x y"
+settings-quotes Lib "-DS=q r"
+EOF
 # The fixtures holding COMPILER_FLAGS are those PER_FILE names, or hold them in no Sources phase.
 for f in $(grep -l '[^_]COMPILER_FLAGS = ' "$FX"/*/project.xcodeproj/project.pbxproj); do
   f=${f#"$FX/"}; f=${f%%/*}

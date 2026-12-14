@@ -45,8 +45,14 @@ const char *xs_get(const XSettings *, const char *name);   /* NULL if unset, or 
  * REASON) is why, naming the setting, the product type or the option. 0 when xs_get's NULL means unset. */
 int xs_refused(const XSettings *, const char *name, const char **reason);
 /* The setting whose value, put in NAME's by a reference ($(inherited) aside, which passes on its own), brought a
- * space or tab into it; NULL when every space and tab in NAME's value is written in it or the levels it inherits. */
+ * space, tab, quote or backslash into it; NULL when every one in NAME's value is written in it or the levels it
+ * inherits, or a kept reference (xs_kept) put it there. */
 const char *xs_spliced(const XSettings *, const char *name);
+/* The bytes of NAME's value a kept reference put there: one of $(BUILT_PRODUCTS_DIR), $(PROJECT_DIR) and $(SRCROOT)
+ * as Xcode derives them, with no operator ($(inherited) passes on its own). 1 for each such byte, 0 for another, as
+ * many as the value has; NULL when there is none. *FROM is the first such reference that put a space or tab there,
+ * or NULL. */
+const unsigned char *xs_kept(const XSettings *, const char *name, const char **from);
 /* The I-th name, bytewise, that drydock leaves unvalued though no refusal is about it, with *reason, why (naming the
  * option, the setting or the product type): a built-in needing --build-dir, --sdk-path or --developer-dir when it is
  * not given, and a name the target's own levels set or refer to; not a name only Xcode's defaults or rules give. 1, or
