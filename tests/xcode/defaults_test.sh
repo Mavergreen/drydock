@@ -278,17 +278,20 @@ for k in CONTENTS_FOLDER_PATH WRAPPER_NAME WRAPPER_EXTENSION INFOPLIST_PATH EXEC
   refuses "$TABLE" application $k || flunk "$k is not refused for an application"
   refuses "$TABLE" framework $k set || flunk "$k is not refused for a framework, set"
 done
-# iTerm2 assigns WRAPPER_EXTENSION = app, so no golden shows an application's default for it.
-refuses "$TABLE" application WRAPPER_EXTENSION unseen || flunk "WRAPPER_EXTENSION is not unseen for an application"
+# iTerm2 assigns WRAPPER_EXTENSION = app; settings-product-types' App leaves it unassigned and prints app, so it is set.
+refuses "$TABLE" application WRAPPER_EXTENSION set || flunk "WRAPPER_EXTENSION is not refused for an application, set"
+# Both assign PRODUCT_BUNDLE_IDENTIFIER, so no golden shows an application's default for it.
+refuses "$TABLE" application PRODUCT_BUNDLE_IDENTIFIER unseen ||
+  flunk "PRODUCT_BUNDLE_IDENTIFIER is not unseen for an application"
 # The reviewer's: GCC_SYMBOLS_PRIVATE_EXTERN and GCC_DYNAMIC_NO_PIC, unassigned in iTerm2's application and printed.
 for k in GCC_SYMBOLS_PRIVATE_EXTERN GCC_DYNAMIC_NO_PIC; do
   grep -q "^$k = " "$FX/iterm2-3.2.9/golden.settings.iTerm2.Deployment.txt" || flunk "iTerm2's application does not print $k"
   refuses "$TABLE" application $k set || flunk "$k is not refused for an application"
 done
 refuses "$TABLE" tool GCC_SYMBOLS_PRIVATE_EXTERN set || flunk "GCC_SYMBOLS_PRIVATE_EXTERN is not refused for a tool"
-# iTerm2's application assigns LD_RUNPATH_SEARCH_PATHS outright, so no golden shows an application's default;
-# ColorPicker's $(inherited) of it shows a framework's empty.
-refuses "$TABLE" application LD_RUNPATH_SEARCH_PATHS unseen || flunk "LD_RUNPATH_SEARCH_PATHS is not unseen for an application"
+# iTerm2's application assigns LD_RUNPATH_SEARCH_PATHS outright; settings-product-types' App leaves it unassigned and
+# prints none, an application's empty; ColorPicker's $(inherited) of it shows a framework's empty.
+! refuses "$TABLE" application LD_RUNPATH_SEARCH_PATHS || flunk "LD_RUNPATH_SEARCH_PATHS is refused for an application"
 ! refuses "$TABLE" framework LD_RUNPATH_SEARCH_PATHS || flunk "LD_RUNPATH_SEARCH_PATHS is refused for a framework"
 refuses "$TABLE" library_static OTHER_CPLUSPLUSFLAGS set || flunk "OTHER_CPLUSPLUSFLAGS is not refused for a static library"
 # A static library's CONTENTS_FOLDER_PATH is empty: no static library golden prints it.
@@ -421,10 +424,15 @@ gen_as application 'VIS = "-DV=$(GCC_SYMBOLS_PRIVATE_EXTERN)";'
 # shellcheck disable=SC2086
 refused "an application's \$(GCC_SYMBOLS_PRIVATE_EXTERN)" "$W" VIS GCC_SYMBOLS_PRIVATE_EXTERN 'does not model' -- \
   $DIRS --target Lib "$W/project.xcodeproj"
+gen_as application 'PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).x";'
+# shellcheck disable=SC2086
+refused "an application's \$(inherited) of PRODUCT_BUNDLE_IDENTIFIER" "$W" PRODUCT_BUNDLE_IDENTIFIER \
+  'no golden of one shows its default' 'for a com.apple.product-type.application' -- $DIRS --target Lib "$W/project.xcodeproj"
 gen_as application 'LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/x";'
 # shellcheck disable=SC2086
-refused "an application's \$(inherited) of LD_RUNPATH_SEARCH_PATHS" "$W" LD_RUNPATH_SEARCH_PATHS 'no golden of one shows its default' \
-  'for a com.apple.product-type.application' -- $DIRS --target Lib "$W/project.xcodeproj"
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "an application's \$(inherited) of LD_RUNPATH_SEARCH_PATHS is empty, as settings-product-types' App" \
+  'LD_RUNPATH_SEARCH_PATHS =  @executable_path/x'
 gen_as framework 'LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/x";'
 # shellcheck disable=SC2086
 run "$W" $DIRS --target Lib "$W/project.xcodeproj"

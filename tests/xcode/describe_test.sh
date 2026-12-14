@@ -383,6 +383,7 @@ ng=0
 for g in "$FX"/settings-*/golden.flags.*.txt; do
   f=${g#"$FX/"}; f=${f%%/*}
   pending "$f" && continue
+  pending_flags "$f/${g##*/}" && continue
   tl=${g##*/golden.flags.}; tl=${tl%.txt}; t=${tl%%.*} l=${tl#*.}
   src=$(tail -1 "$g"); src=${src#@PROJECT@/}
   [ "$(sed -n 2p "$g")" = -x ] && [ "$(sed -n 3p "$g")" = "$l" ] || { flunk "$g: not a compile with -x $l"; continue; }

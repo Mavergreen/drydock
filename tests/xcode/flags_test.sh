@@ -5,7 +5,8 @@
 # spec: drydock-xcode flags [settings options] --target T --language L PROJECT.xcodeproj prints the clang arguments
 #   target T's settings give a compile in language L, one per line, in the order of the compile line Xcode 27.2 ran:
 #   for every built fixture, target and language with a golden.flags.T.L.txt, the output equals the golden less the
-#   lines the lists below take out, each with its reason, the host paths given for @PROJECT@, @BUILD@, @SDK@ and
+#   lines the lists below take out, each with its reason (one PENDING-FLAGS lists, its compile waiting on a later lift,
+#   refused past its header maps instead), the host paths given for @PROJECT@, @BUILD@, @SDK@ and
 #   @DEVELOPER@. --arch is x86_64 by default, as the goldens' compiles; another is refused. A target that leaves its
 #   C or C++ standard to the compiler (compiler-default) is refused naming the setting, as no golden pins the
 #   standard Apple clang 27.2 then uses; its golden is compared with the standard set at the project level, the
@@ -188,7 +189,7 @@ std_setting() {
 
 # The goldens: every built fixture's targets and languages.
 : >"$T/fired"
-n=0 nstd=0 lines=0 ident=0 nfirst=0
+n=0 nstd=0 lines=0 ident=0 nfirst=0 npend=0
 for d in "$FX"/*/; do
   name=$(basename "$d")
   pending "$name" && continue
@@ -200,6 +201,17 @@ for d in "$FX"/*/; do
     for l in $langs; do
       g=$d/golden.flags.$t.$l.txt
       [ -f "$g" ] || { flunk "$name: no golden for $t $l"; continue; }
+      if pending_flags "$name/golden.flags.$t.$l.txt"; then
+        lay "$name" || { flunk "$name: could not copy it"; continue; }
+        run "$W" --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" --language "$l" \
+          "$W/project.xcodeproj"
+        case $rc:$(cat "$T/err") in
+          (1:*'flags needs the header maps'*) flunk "$name $t $l: pending, refused for its header maps: $(cut -c1-300 "$T/err")" ;;
+          (1:?*) [ -s "$T/raw" ] && flunk "$name $t $l: pending, refused, but printed" || npend=$((npend + 1)) ;;
+          (*) flunk "$name $t $l: PENDING-FLAGS lists it, yet flags exit $rc: take it off once its golden compares" ;;
+        esac
+        continue
+      fi
       n=$((n + 1))
       expect "$g" "$name" "$t" "$l" >"$T/want" || { flunk "$name $t $l: could not read the golden"; continue; }
       lay "$name" || { flunk "$name: could not copy it"; continue; }
@@ -231,6 +243,9 @@ for d in "$FX"/*/; do
 done
 [ "$n" -ge 29 ] && pass "$n targets and languages ($nstd with their standard set): $lines arguments equal the goldens'" \
   || flunk "only $n goldens compared (want 29 or more)"
+[ "$npend" = "$(grep -c . "$FX/PENDING-FLAGS" 2>/dev/null)" ] &&
+  pass "$npend goldens PENDING-FLAGS lists: flags refuses each, past its header maps" ||
+  flunk "$npend of PENDING-FLAGS' goldens refused past their header maps"
 [ "$ident" = "$n" ] && pass "$ident targets and languages: --all-refusals prints the same, exit 0" ||
   flunk "--all-refusals matched the plain run for $ident of $n"
 [ "$nfirst" = "$nstd" ] && [ "$nstd" -ge 1 ] && pass "$nfirst refused for their standard: --all-refusals' line 1 is the plain run's" ||

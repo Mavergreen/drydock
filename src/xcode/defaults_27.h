@@ -411,12 +411,9 @@ static const XdEntry kRefused27_application[] = {
     {"ALTERNATE_GROUP", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"ALTERNATE_OWNER", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"ARCHS_BASE", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"ASSETCATALOG_COMPILER_APPICON_NAME", "unseen"},
     {"CACHE_ROOT", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"CCHROOT", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"CLANG_ENABLE_CODE_COVERAGE", "unseen"},
     {"CLANG_MODULES_BUILD_SESSION_FILE", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"CLANG_WARN_INT_CONVERSION", "unseen"},
     {"CODESIGNING_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"CODE_SIGNING_ALLOWED", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"CODE_SIGNING_REQUIRED", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
@@ -425,7 +422,6 @@ static const XdEntry kRefused27_application[] = {
     {"CONTENTS_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"CONTENTS_FOLDER_PATH_SHALLOW_BUNDLE_YES", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"DEVELOPMENT_LANGUAGE", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"DEVELOPMENT_TEAM", "unseen"},
     {"DOCUMENTATION_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"DWARF_DSYM_FILE_NAME", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"ENABLE_DEBUG_DYLIB", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
@@ -440,32 +436,15 @@ static const XdEntry kRefused27_application[] = {
     {"EXTENSIONS_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"FRAMEWORKS_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"FULL_PRODUCT_NAME", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"GCC_C_LANGUAGE_STANDARD", "unseen"},
     {"GCC_DYNAMIC_NO_PIC", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"GCC_GENERATE_DEBUGGING_SYMBOLS", "unseen"},
     {"GCC_INLINES_ARE_PRIVATE_EXTERN", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"GCC_OPTIMIZATION_LEVEL", "unseen"},
     {"GCC_SYMBOLS_PRIVATE_EXTERN", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"GCC_WARN_ABOUT_MISSING_PROTOTYPES", "unseen"},
-    {"GCC_WARN_FOUR_CHARACTER_CONSTANTS", "unseen"},
-    {"GCC_WARN_MISSING_PARENTHESES", "unseen"},
-    {"GCC_WARN_SHADOW", "unseen"},
-    {"GCC_WARN_SIGN_COMPARE", "unseen"},
-    {"GCC_WARN_TYPECHECK_CALLS_TO_PRINTF", "unseen"},
-    {"GCC_WARN_UNINITIALIZED_AUTOS", "unseen"},
-    {"GCC_WARN_UNKNOWN_PRAGMAS", "unseen"},
-    {"GCC_WARN_UNUSED_FUNCTION", "unseen"},
-    {"GCC_WARN_UNUSED_LABEL", "unseen"},
-    {"GCC_WARN_UNUSED_PARAMETER", "unseen"},
-    {"GCC_WARN_UNUSED_VALUE", "unseen"},
-    {"GCC_WARN_UNUSED_VARIABLE", "unseen"},
     {"GENERATE_PKGINFO_FILE", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"GID", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"GROUP", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"HEADERMAP_USES_VFS", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"HOME", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"HOST_ARCH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"INFOPLIST_FILE", "unseen"},
     {"INFOPLIST_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"INFOSTRINGS_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"INSTALL_DIR", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
@@ -473,9 +452,10 @@ static const XdEntry kRefused27_application[] = {
     {"INSTALL_OWNER", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"INSTALL_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"JAVA_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"LD_RUNPATH_SEARCH_PATHS", "unseen"},
     {"LD_RUNPATH_SEARCH_PATHS_YES", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
+    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-product-types App Release */
     {"LINK_FILE_LIST_normal_x86_64", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
+    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-product-types App Release */
     {"LM_AUX_CONST_METADATA_LIST_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"LOCALIZED_RESOURCES_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"MACH_O_TYPE", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
@@ -490,9 +470,6 @@ static const XdEntry kRefused27_application[] = {
     {"NATIVE_ARCH_64_BIT", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"NATIVE_ARCH_ACTUAL", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"ONLY_ARCH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"OTHER_CFLAGS", "unseen"},
-    {"OTHER_CODE_SIGN_FLAGS", "unseen"},
-    {"OTHER_LDFLAGS", "unseen"},
     {"PACKAGE_TYPE", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"PBDEVELOPMENTPLIST_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
@@ -520,6 +497,7 @@ static const XdEntry kRefused27_application[] = {
     {"STRIP_STYLE", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"SUPPORTS_MACCATALYST", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"SUPPORTS_ON_DEMAND_RESOURCES", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
+    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-product-types App Release */
     {"SWIFT_RESPONSE_FILE_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"SYSTEM_EXTENSIONS_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"SYSTEM_EXTENSIONS_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
@@ -533,8 +511,7 @@ static const XdEntry kRefused27_application[] = {
     {"USER_LIBRARY_DIR", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"VERSIONPLIST_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"VERSION_INFO_BUILDER", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
-    {"WARNING_CFLAGS", "unseen"},
-    {"WRAPPER_EXTENSION", "unseen"},
+    {"WRAPPER_EXTENSION", "set"},  /* settings-product-types App Release */
     {"WRAPPER_NAME", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"WRAPPER_SUFFIX", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
     {"XPCSERVICES_FOLDER_PATH", "set"},  /* iterm2-3.0.15 iTerm2 Deployment */
@@ -559,28 +536,8 @@ static const XdEntry kRefused27_framework[] = {
     {"ARCHS_BASE", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"CACHE_ROOT", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"CCHROOT", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"CLANG_CXX_LANGUAGE_STANDARD", "unseen"},
-    {"CLANG_CXX_LIBRARY", "unseen"},
     {"CLANG_ENABLE_MODULES", "unseen"},
-    {"CLANG_ENABLE_OBJC_ARC", "unseen"},
     {"CLANG_MODULES_BUILD_SESSION_FILE", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING", "unseen"},
-    {"CLANG_WARN_BOOL_CONVERSION", "unseen"},
-    {"CLANG_WARN_COMMA", "unseen"},
-    {"CLANG_WARN_CONSTANT_CONVERSION", "unseen"},
-    {"CLANG_WARN_DIRECT_OBJC_ISA_USAGE", "unseen"},
-    {"CLANG_WARN_EMPTY_BODY", "unseen"},
-    {"CLANG_WARN_ENUM_CONVERSION", "unseen"},
-    {"CLANG_WARN_INFINITE_RECURSION", "unseen"},
-    {"CLANG_WARN_INT_CONVERSION", "unseen"},
-    {"CLANG_WARN_NON_LITERAL_NULL_CONVERSION", "unseen"},
-    {"CLANG_WARN_OBJC_LITERAL_CONVERSION", "unseen"},
-    {"CLANG_WARN_OBJC_ROOT_CLASS", "unseen"},
-    {"CLANG_WARN_RANGE_LOOP_ANALYSIS", "unseen"},
-    {"CLANG_WARN_STRICT_PROTOTYPES", "unseen"},
-    {"CLANG_WARN_SUSPICIOUS_MOVE", "unseen"},
-    {"CLANG_WARN_UNREACHABLE_CODE", "unseen"},
-    {"CLANG_WARN__DUPLICATE_METHOD_MATCH", "unseen"},
     {"CODESIGNING_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"CODE_SIGNING_ALLOWED", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"CODE_SIGNING_REQUIRED", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
@@ -589,16 +546,11 @@ static const XdEntry kRefused27_framework[] = {
     {"CONTENTS_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"CONTENTS_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"CONTENTS_FOLDER_PATH_SHALLOW_BUNDLE_YES", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"CURRENT_PROJECT_VERSION", "unseen"},
     {"CURRENT_VERSION", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"DEVELOPMENT_LANGUAGE", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"DOCUMENTATION_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"DWARF_DSYM_FILE_NAME", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"DYLIB_COMPATIBILITY_VERSION", "unseen"},
-    {"DYLIB_CURRENT_VERSION", "unseen"},
-    {"DYLIB_INSTALL_NAME_BASE", "unseen"},
-    {"ENABLE_NS_ASSERTIONS", "unseen"},
-    {"ENABLE_STRICT_OBJC_MSGSEND", "unseen"},
+    {"DYLIB_INSTALL_NAME_BASE", "set"},  /* settings-product-types Fw Release */
     {"ENTITLEMENTS_REQUIRED", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"EXECUTABLES_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"EXECUTABLE_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
@@ -609,27 +561,19 @@ static const XdEntry kRefused27_framework[] = {
     {"EXTENSIONS_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"FRAMEWORKS_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"FULL_PRODUCT_NAME", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"GCC_C_LANGUAGE_STANDARD", "unseen"},
     {"GCC_INLINES_ARE_PRIVATE_EXTERN", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"GCC_NO_COMMON_BLOCKS", "unseen"},
-    {"GCC_WARN_ABOUT_RETURN_TYPE", "unseen"},
-    {"GCC_WARN_UNDECLARED_SELECTOR", "unseen"},
-    {"GCC_WARN_UNINITIALIZED_AUTOS", "unseen"},
-    {"GCC_WARN_UNUSED_FUNCTION", "unseen"},
-    {"GCC_WARN_UNUSED_VARIABLE", "unseen"},
     {"GENERATE_PKGINFO_FILE", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"GID", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"GROUP", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"HEADERMAP_USES_VFS", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"HOME", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"HOST_ARCH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"INFOPLIST_FILE", "unseen"},
     {"INFOPLIST_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"INFOSTRINGS_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"INSTALL_DIR", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"INSTALL_GROUP", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"INSTALL_OWNER", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"INSTALL_PATH", "unseen"},
+    {"INSTALL_PATH", "set"},  /* settings-product-types Fw Release */
     {"JAVA_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"LD_DYLIB_INSTALL_NAME", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"LINK_FILE_LIST_normal_arm64", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
@@ -644,7 +588,6 @@ static const XdEntry kRefused27_framework[] = {
     {"MAC_OS_X_VERSION_MINOR", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"METAL_LIBRARY_OUTPUT_DIR", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"MODULES_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"MTL_ENABLE_DEBUG_INFO", "unseen"},
     {"NATIVE_ARCH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"NATIVE_ARCH_32_BIT", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"NATIVE_ARCH_64_BIT", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
@@ -685,7 +628,6 @@ static const XdEntry kRefused27_framework[] = {
     {"USER", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"USER_APPS_DIR", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"USER_LIBRARY_DIR", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
-    {"VERSIONING_SYSTEM", "unseen"},
     {"VERSIONPLIST_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"VERSIONS_FOLDER_PATH", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
     {"VERSIONS_FOLDER_PATH_SHALLOW_BUNDLE_NO", "set"},  /* colorpicker-3.2.9 ColorPicker Release */
@@ -781,48 +723,22 @@ static const XdEntry kRefused27_tool[] = {
     {"ALTERNATE_GROUP", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"ALTERNATE_OWNER", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"ARCHS_BASE", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"ASSETCATALOG_COMPILER_APPICON_NAME", "unseen"},
     {"CACHE_ROOT", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"CCHROOT", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"CLANG_ANALYZER_NONNULL", "unseen"},
-    {"CLANG_CXX_LANGUAGE_STANDARD", "unseen"},
-    {"CLANG_CXX_LIBRARY", "unseen"},
-    {"CLANG_ENABLE_CODE_COVERAGE", "unseen"},
-    {"CLANG_ENABLE_MODULES", "unseen"},
-    {"CLANG_ENABLE_OBJC_ARC", "unseen"},
     {"CLANG_MODULES_BUILD_SESSION_FILE", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"CLANG_WARN_BOOL_CONVERSION", "unseen"},
-    {"CLANG_WARN_CONSTANT_CONVERSION", "unseen"},
-    {"CLANG_WARN_DIRECT_OBJC_ISA_USAGE", "unseen"},
-    {"CLANG_WARN_EMPTY_BODY", "unseen"},
-    {"CLANG_WARN_ENUM_CONVERSION", "unseen"},
-    {"CLANG_WARN_INT_CONVERSION", "unseen"},
-    {"CLANG_WARN_OBJC_ROOT_CLASS", "unseen"},
-    {"CLANG_WARN_UNREACHABLE_CODE", "unseen"},
-    {"CLANG_WARN__DUPLICATE_METHOD_MATCH", "unseen"},
     {"CODESIGNING_FOLDER_PATH", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"CODE_SIGNING_ALLOWED", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"CODE_SIGNING_REQUIRED", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"COMPILATION_CACHE_CAS_PATH", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"DEVELOPMENT_LANGUAGE", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"DWARF_DSYM_FILE_NAME", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"ENABLE_NS_ASSERTIONS", "unseen"},
-    {"ENABLE_STRICT_OBJC_MSGSEND", "unseen"},
     {"ENTITLEMENTS_ALLOWED", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"ENTITLEMENTS_REQUIRED", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"EXECUTABLE_NAME", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"EXECUTABLE_PATH", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"FULL_PRODUCT_NAME", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"GCC_C_LANGUAGE_STANDARD", "unseen"},
     {"GCC_INLINES_ARE_PRIVATE_EXTERN", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"GCC_NO_COMMON_BLOCKS", "unseen"},
     {"GCC_SYMBOLS_PRIVATE_EXTERN", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"GCC_WARN_ABOUT_RETURN_TYPE", "unseen"},
-    {"GCC_WARN_SIGN_COMPARE", "unseen"},
-    {"GCC_WARN_UNDECLARED_SELECTOR", "unseen"},
-    {"GCC_WARN_UNINITIALIZED_AUTOS", "unseen"},
-    {"GCC_WARN_UNUSED_FUNCTION", "unseen"},
-    {"GCC_WARN_UNUSED_VARIABLE", "unseen"},
     {"GENERATE_PKGINFO_FILE", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"GID", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"GROUP", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
@@ -833,7 +749,9 @@ static const XdEntry kRefused27_tool[] = {
     {"INSTALL_GROUP", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"INSTALL_OWNER", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"INSTALL_PATH", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
+    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-product-types Tool Release */
     {"LINK_FILE_LIST_normal_x86_64", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
+    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-product-types Tool Release */
     {"LM_AUX_CONST_METADATA_LIST_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"MACH_O_TYPE", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"MAC_OS_X_PRODUCT_BUILD_VERSION", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
@@ -841,7 +759,6 @@ static const XdEntry kRefused27_tool[] = {
     {"MAC_OS_X_VERSION_MAJOR", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"MAC_OS_X_VERSION_MINOR", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"METAL_LIBRARY_OUTPUT_DIR", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"MTL_ENABLE_DEBUG_INFO", "unseen"},
     {"NATIVE_ARCH", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"NATIVE_ARCH_32_BIT", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"NATIVE_ARCH_64_BIT", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
@@ -855,13 +772,13 @@ static const XdEntry kRefused27_tool[] = {
     {"SDK_STAT_CACHE_DIR", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"SDK_STAT_CACHE_PATH", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"STRIP_STYLE", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
+    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-product-types Tool Release */
     {"SWIFT_RESPONSE_FILE_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"UID", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"USER", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"USER_APPS_DIR", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"USER_LIBRARY_DIR", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"VERSION_INFO_BUILDER", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
-    {"WARNING_CFLAGS", "unseen"},
     {"XPCSERVICES_FOLDER_PATH", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"_DEVELOPMENT_TEAM_IS_EMPTY", "set"},  /* iterm2-3.0.15 image_decoder Deployment */
     {"__ARCHS__", "set"},  /* iterm2-3.0.15 image_decoder Deployment */

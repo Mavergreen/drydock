@@ -88,6 +88,18 @@ settings_problems() {  # ROOT: what each settings fixture under ROOT lacks or ho
       echo "PENDING: $p is not a settings fixture holding a capture.txt"
     done <"$1/PENDING"
   fi
+  if [ -f "$1/PENDING-FLAGS" ]; then
+    [ -z "$(sort "$1/PENDING-FLAGS" | uniq -d)" ] || echo "PENDING-FLAGS: a golden twice"
+    while IFS= read -r p; do
+      case $p in
+        (settings-*/golden.flags.*.txt)
+          if grep -qxF -e "${p%%/*}" "$1/PENDING" 2>/dev/null; then echo "PENDING-FLAGS: $p is of a fixture PENDING lists"; continue
+          elif [ -f "$1/$p" ]; then continue
+          fi ;;
+      esac
+      echo "PENDING-FLAGS: $p is not a settings fixture's golden.flags file"
+    done <"$1/PENDING-FLAGS"
+  fi
   if [ ! -f "$1/CATALOG.txt" ]; then echo "CATALOG.txt: missing"
   else
     [ -s "$1/CATALOG.txt" ] || echo "CATALOG.txt: empty"
@@ -188,6 +200,7 @@ echo 1 >"$T/copy/settings-defines/exit.settings"
 echo 'zzzz_host = /Users/runner/work' >>"$T/copy/settings-per-file/golden.settings.Lib.Release.txt"
 printf 'ZZZ\nAAA\n' >>"$T/copy/CATALOG.txt"
 echo nowhere >>"$T/copy/PENDING"
+printf 'settings-objc/golden.flags.Nowhere.c.txt\nsettings-warnings/golden.flags.Lib.c.txt\n' >>"$T/copy/PENDING-FLAGS"
 rm "$T/copy/settings-spaced/exit.settings"
 echo 'macros __STDC_VERSION__' >>"$T/copy/settings-defines/capture.txt"
 echo 'macros __STDC_VERSION__ __cplusplus' >>"$T/copy/settings-conditions/capture.txt"
@@ -205,12 +218,14 @@ for want in 'mulle-lone-target: missing golden.export.txt' 'mulle-two-targets: e
   'settings-defines: exit.settings is not 0 for kind build' \
   'settings-per-file: golden.settings.Lib.Release.txt holds the host path /Users/runner' \
   'PENDING: nowhere is not a settings fixture' 'settings-spaced: uncaptured, yet it holds goldens' \
+  'PENDING-FLAGS: settings-objc/golden.flags.Nowhere.c.txt is not a settings fixture' \
+  'PENDING-FLAGS: settings-warnings/golden.flags.Lib.c.txt is of a fixture PENDING lists' \
   'settings-defines: missing golden.macros.Lib.c.txt' \
   'settings-conditions: golden.macros.Lib.c.txt is not a #define or #undef line per name' \
   'settings-objc: holds golden.macros.Arc.c.txt, which its kind build'; do
   grep -qF "$want" "$T/said" && pass "the check names '$want'" || flunk "the check misses '$want'; it said: $(cat "$T/said")"
 done
-[ "$(wc -l <"$T/said" | tr -d ' ')" = 17 ] && pass "and names nothing else, settings-references' missing maps under USE_HEADERMAP = NO" || flunk "it said more: $(cat "$T/said")"
+[ "$(wc -l <"$T/said" | tr -d ' ')" = 19 ] && pass "and names nothing else, settings-references' missing maps under USE_HEADERMAP = NO" || flunk "it said more: $(cat "$T/said")"
 
 # Every skeleton lays out, and lay_skeleton refuses a path that leaves its destination.
 laid=0 skeletons=0

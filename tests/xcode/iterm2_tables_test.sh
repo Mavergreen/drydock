@@ -145,11 +145,11 @@ judge() {
 # clang's gnu++0x, and an iterm2 row agreeing and disagreeing.
 [ -z "$(judge f t OPTIMIZATION s xcode w com.apple.product-type.tool GCC_OPTIMIZATION_LEVEL '')" ] &&
   [ -n "$(judge f t OPTIMIZATION 3 xcode w com.apple.product-type.tool GCC_OPTIMIZATION_LEVEL s)" ] &&
-  [ -n "$(judge f t OPTIMIZATION s xcode w com.apple.product-type.application GCC_OPTIMIZATION_LEVEL '')" ] &&
-  [ -z "$(judge f t OPTIMIZATION s xcode 'refused for com.apple.product-type.application' \
-    com.apple.product-type.application GCC_OPTIMIZATION_LEVEL '')" ] &&
-  [ -n "$(judge f t OPTIMIZATION s xcode 'refused for com.apple.product-type.application' \
-    com.apple.product-type.application GCC_OPTIMIZATION_LEVEL 3)" ] &&
+  [ -n "$(judge f t DYNAMIC_NO_PIC ON xcode w com.apple.product-type.application GCC_DYNAMIC_NO_PIC '')" ] &&
+  [ -z "$(judge f t DYNAMIC_NO_PIC ON xcode 'refused for com.apple.product-type.application' \
+    com.apple.product-type.application GCC_DYNAMIC_NO_PIC '')" ] &&
+  [ -n "$(judge f t DYNAMIC_NO_PIC ON xcode 'refused for com.apple.product-type.application' \
+    com.apple.product-type.application GCC_DYNAMIC_NO_PIC NO)" ] &&
   [ -n "$(judge f t CXX_STANDARD gnu++11 xcode w com.apple.product-type.tool CLANG_CXX_LANGUAGE_STANDARD c++14)" ] &&
   [ -z "$(judge f t CXX_STANDARD gnu++11 xcode w com.apple.product-type.tool CLANG_CXX_LANGUAGE_STANDARD gnu++0x)" ] &&
   [ -n "$(judge f t ARC OFF iterm2 w com.apple.product-type.tool CLANG_ENABLE_OBJC_ARC NO)" ] &&
@@ -460,19 +460,21 @@ done
 # each refusal is pinned here byte for byte. When a capture lifts one, its line fails: then compare that target's
 # describe through flag_keys and flags_disagree, as the controls above do, and drop its line.
 HMAP='flags needs the header maps hmap cannot write'
-vfs() { echo "HEADERMAP_USES_VFS, which the header maps read, has no value drydock can give it: HEADERMAP_USES_VFS (default:27): drydock does not model Xcode 27's HEADERMAP_USES_VFS for a com.apple.product-type.$1, which the product type, the host or the project gives"; }
+MODEL="target iTerm2 compiles data model Model.xcdatamodeld, whose generated headers no golden pins in the header maps"
+NOMAP="USE_HEADERMAP = NO (target:Deployment): no golden pins the header maps or search paths then (YES)"
+RETURN="GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR (project:Release): no golden pins its clang arguments in objective-c"
 PROTO="GCC_WARN_PROTOTYPE_CONVERSION = NO (project:Deployment): Xcode 27.2 does not know it as flags does, and its name says it bears on a compile"
 cat >"$T/refusals" <<EOF
-iterm2-3.0.15${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $(vfs application)
+iterm2-3.0.15${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $MODEL
 iterm2-3.0.15${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $PROTO
 iterm2-3.0.15${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $PROTO
-iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $(vfs tool)
-iterm2-3.2.9${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $(vfs application)
+iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $PROTO
+iterm2-3.2.9${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $NOMAP
 iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $PROTO
 iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c: $PROTO
 iterm2-3.2.9${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $PROTO
-iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $(vfs tool)
-colorpicker-3.2.9${TAB}ColorPicker${TAB}drydock-xcode: target ColorPicker, objective-c: $HMAP: $(vfs framework)
+iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $PROTO
+colorpicker-3.2.9${TAB}ColorPicker${TAB}drydock-xcode: target ColorPicker, objective-c: $RETURN
 EOF
 nr=0
 for fc in $FIXTURES; do

@@ -14,6 +14,9 @@
 #include "bplist.h"
 
 #define STATIC_LIBRARY "com.apple.product-type.library.static"
+#define FRAMEWORK "com.apple.product-type.framework"
+#define APPLICATION "com.apple.product-type.application"
+#define TOOL "com.apple.product-type.tool"
 /* A census line's room: drydock-xcode's, so that it is cut where the refusal without the census is. */
 #define XH_WHY 2048
 
@@ -25,7 +28,7 @@ const char *xh_role(int map) { return map >= 0 && map < XH_NMAPS ? kRoles[map] :
 /* The header-map settings and the value each must have, as every settings golden prints it: P_IS VALUE (or ALT, where
  * a golden pins the maps at it too: settings-user-paths' NoUser, whose maps are User's); P_UNSET, as no golden prints
  * it; P_BUILTIN, drydock's built-in (the directories the maps and DerivedSources are in); P_VFS, NO, or refused for a
- * static library, whose golden prints NO where iterm2-3.0.15's SSKeychain prints none. Sorted bytewise: xh_setting
+ * product type whose goldens print Xcode's (check_setting). Sorted bytewise: xh_setting
  * reads it for flags' classify. */
 enum { P_IS, P_UNSET, P_BUILTIN, P_VFS };
 static const struct {
@@ -106,9 +109,22 @@ static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) 
     case P_IS: ok = v && (strcmp(v, kPinned[i].value) == 0 || (kPinned[i].alt && strcmp(v, kPinned[i].alt) == 0)); break;
     case P_UNSET: ok = !v && !refused; break;
     case P_BUILTIN: ok = v && strcmp(origin_of(s, name), "builtin") == 0; break;
-    default:
+    default: {
+        /* Refused for these types, Xcode's value is every golden's: NO for a static library, an application and a
+         * tool; YES for a framework (settings-product-types' Fw, ColorPicker), whose compile then has no
+         * -ivfsoverlay and whose maps are a static library's with CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES,
+         * as both goldens'. */
+        const char *pt = xs_product_type(s), *m = xs_get(s, "CLANG_ENABLE_MODULES"), *d = xs_get(s, "DEFINES_MODULE");
+        int fw = refused && pt && strcmp(pt, FRAMEWORK) == 0;
         ok = (v && strcmp(v, kPinned[i].value) == 0) ||
-             (refused && xs_product_type(s) && strcmp(xs_product_type(s), STATIC_LIBRARY) == 0);
+             (refused && pt &&
+              (strcmp(pt, STATIC_LIBRARY) == 0 || strcmp(pt, APPLICATION) == 0 || strcmp(pt, TOOL) == 0));
+        if (fw && m && strcmp(m, "NO") == 0 && d && strcmp(d, "YES") == 0) ok = 1;
+        else if (fw)
+            return failf(why, whysz, "%s is YES for a framework, and no golden pins the header maps then but with "
+                         "CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES, not %s and %s", name, m ? m : "unset",
+                         d ? d : "unset");
+    }
     }
     if (ok) return 0;
     if (refused)
@@ -487,21 +503,43 @@ static int records(W *w) {
     return 0;
 }
 
+static const char *type_of(W *w, const char *tid) { return str_at(xp_object(w->p, tid), "productType"); }
+
+/* Target TID has a public or private header. */
+static int has_named(W *w, const char *tid) {
+    size_t i;
+    for (i = 0; i < w->nr; i++)
+        if (strcmp(w->r[i].tid, tid) == 0 && strcmp(w->r[i].vis, "project") != 0) return 1;
+    return 0;
+}
+
 /* A target whose headers the maps name as PRODUCT_NAME/NAME (its public and private ones, and the built target's
- * project ones): a static library whose PRODUCT_NAME is its name, as every golden's. */
+ * project ones), whose PRODUCT_NAME is its name, as every golden's: a static library; a framework, as
+ * settings-product-types' Fw, built or beside a built application or tool, as App and Tool; and the built
+ * application, with project headers only, as App. */
 static int check_named(W *w, const char *tid, const char *tname) {
-    const BpNode *t = xp_object(w->p, tid);
-    const char *type = str_at(t, "productType");
+    const char *type = type_of(w, tid), *built = type_of(w, xp_target_id(w->p, w->target));
+    int own = strcmp(tid, xp_target_id(w->p, w->target)) == 0;
     XProject *q;
     XSettings *s;
     XSettingsOpts o = *xs_opts(w->s);
     char sub[1024];
     const char *pn;
     int bad;
-    if (!type || strcmp(type, STATIC_LIBRARY) != 0)
-        return fail(w, "target %s, whose headers the maps name as %s/NAME, is a %s; no golden pins its headers' "
-                    "entries in the header maps", tname, tname, type ? type : "target with no productType");
-    if (strcmp(tid, xp_target_id(w->p, w->target)) == 0) {
+    if (!type || (strcmp(type, STATIC_LIBRARY) != 0 && strcmp(type, FRAMEWORK) != 0 &&
+                  !(own && strcmp(type, APPLICATION) == 0 && !has_named(w, tid))))
+        return fail(w, "target %s, whose headers the maps name as %s/NAME, is a %s%s; no golden pins its headers' "
+                    "entries in the header maps", tname, tname, type ? type : "target with no productType",
+                    type && strcmp(type, APPLICATION) == 0 ? " with public or private headers, or not the one built" : "");
+    if (!own && strcmp(type, FRAMEWORK) == 0 && (!built || (strcmp(built, APPLICATION) != 0 && strcmp(built, TOOL) != 0)))
+        return fail(w, "target %s, whose headers the maps name as %s/NAME, is a framework, and the target built a %s; no "
+                    "golden pins a framework's entries but for an application or a tool built", tname, tname,
+                    built ? built : "target with no productType");
+    if (!own && built && strcmp(built, FRAMEWORK) == 0)
+        return fail(w, "target %s's headers are named in the header maps of framework %s; no golden pins another "
+                    "target's entries in a framework's all-non-framework-target-headers", tname,
+                    xp_target(w->p, w->target)->name);
+    if (own) {
         pn = xs_get(w->s, "PRODUCT_NAME");
         if (strcmp(pn, tname) == 0) return 0;
         return fail(w, "PRODUCT_NAME = %s (%s) is not the target's name, %s; no golden pins the header maps' entries for "
@@ -753,7 +791,8 @@ static int needs_check(W *w, size_t i) {
 }
 
 static int build_maps(W *w) {
-    const char *own = xp_target_id(w->p, w->target), *pn = xs_get(w->s, "PRODUCT_NAME");
+    const char *own = xp_target_id(w->p, w->target), *pn = xs_get(w->s, "PRODUCT_NAME"), *bt = type_of(w, own);
+    int fw = bt && strcmp(bt, FRAMEWORK) == 0;
     size_t i, j;
     if (check_generators(w) || records(w)) return -1;   /* in a census, each goes on past its refusals itself */
     for (i = 0; i < w->nr; i++) {
@@ -772,8 +811,10 @@ static int build_maps(W *w) {
                 !go_on(w))
                 return -1;
         }
+        /* A built framework's all-non-framework-target-headers leaves its own out (settings-product-types' Fw). */
         if (named && (add_abs(w, XH_ALL_TARGET_HEADERS, r->tname, base, r->abs) ||
-                      add_abs(w, XH_ALL_NON_FRAMEWORK_TARGET_HEADERS, r->tname, base, r->abs)) && !go_on(w))
+                      (!fw && add_abs(w, XH_ALL_NON_FRAMEWORK_TARGET_HEADERS, r->tname, base, r->abs))) &&
+            !go_on(w))
             return -1;
     }
     return project_headers(w);
@@ -816,10 +857,9 @@ static int own_path(const Ent *e) {
 }
 
 /* Run E[0..N) of keys clang reads as one: 1 when Xcode's choice is pinned, the first kept. The same entry, each time
- * (same_entry); or, in own-target-headers and
- * project-headers, one key naming headers each at its own path (a/dup.h and b/dup.h), the first in the phase's or the
- * groups' order kept, as Xcode keeps a/dup.h, where that one is also the first by file reference id, the order the
- * golden does not tell from those. */
+ * (same_entry); or, in own-target-headers and project-headers, one key naming headers each at its own path (a/dup.h
+ * and b/dup.h), the first in the phase's or the groups' order kept, as Xcode keeps a/dup.h, where that one is also
+ * the first by file reference id, the order the golden does not tell from those. */
 static int pinned_run(int map, const Ent *e, size_t n) {
     size_t i;
     int same = 1, own = map == XH_OWN_TARGET_HEADERS || map == XH_PROJECT_HEADERS;
