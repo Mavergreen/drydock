@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  capture:
+  on-mavericks-loads-floor:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
