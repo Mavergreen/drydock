@@ -931,15 +931,14 @@ grep -q 'DEFINES_MODULE = YES (target:Release): no golden pins' "$T/err" &&
   pass "DEFINES_MODULE = YES for a framework with CLANG_ENABLE_MODULES = YES: both refused" ||
   flunk "DEFINES_MODULE = YES with modules YES: exit $rc, $(cut -c1-300 "$T/err")"
 # A unit test's testing search paths: -iframework, in Objective-C alone, with no OTHER_CFLAGS beside them.
-# Its type and refusal checks guard a later capture: today the table gives no product type but a unit test a
-# SYSTEM_FRAMEWORK_SEARCH_PATHS of its own, and refuses it for none, so neither can yet be reached.
+# Its product-type check guards a later capture: today the table gives no product type but a unit test a
+# SYSTEM_FRAMEWORK_SEARCH_PATHS of its own, so no input reaches it.
 tab=$HERE/../../src/xcode/defaults_27.h
 [ "$(sed -n '/^static const XdEntry kTyped27_/h; /"SYSTEM_FRAMEWORK_SEARCH_PATHS"/{x;p;}' "$tab")" = \
   'static const XdEntry kTyped27_bundle_unit_test[] = {' ] &&
-  ! sed -n '/^static const XdEntry kRefused27_/,/^};/p' "$tab" | grep -q '"SYSTEM_FRAMEWORK_SEARCH_PATHS"' &&
   ! sed -n '/^static const XdEntry kDefaults27\[\]/,/^};/p' "$tab" | grep -q '"SYSTEM_FRAMEWORK_SEARCH_PATHS", "[^"]' &&
-  pass "only a unit test has Xcode's SYSTEM_FRAMEWORK_SEARCH_PATHS, and no type refuses it" ||
-  flunk "SYSTEM_FRAMEWORK_SEARCH_PATHS in the table: another type has or refuses it; pin sysfpaths' type and refusal checks"
+  pass "only a unit test has Xcode's SYSTEM_FRAMEWORK_SEARCH_PATHS" ||
+  flunk "SYSTEM_FRAMEWORK_SEARCH_PATHS in the table: another product type has one; pin sysfpaths' product-type check"
 as_type 'OTHER_CFLAGS = "";' bundle.unit-test
 # shellcheck disable=SC2086
 run "$W" $ALL --language objective-c "$W/project.xcodeproj"
@@ -948,6 +947,9 @@ has "a unit test's Objective-C compile: Xcode's testing framework path, -iframew
 # shellcheck disable=SC2086
 refused "a unit test's C compile, where no golden shows the testing search paths" "$W" \
   'SYSTEM_FRAMEWORK_SEARCH_PATHS =   ' 'no golden shows where its arguments go but for a unit test' -- $ALL --language c \
+  "$W/project.xcodeproj"
+refused "a unit test's Objective-C compile without --developer-dir, which its testing search paths refer to" "$W" \
+  SYSTEM_FRAMEWORK_SEARCH_PATHS --developer-dir -- --build-dir "$B" --sdk-path "$S" --target Lib --language objective-c \
   "$W/project.xcodeproj"
 as_type 'OTHER_CFLAGS = "-DX";' bundle.unit-test
 # shellcheck disable=SC2086

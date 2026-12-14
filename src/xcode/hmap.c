@@ -126,9 +126,10 @@ static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) 
     case P_BUILTIN: ok = v && strcmp(origin_of(s, name), "builtin") == 0; break;
     default: {
         /* Refused for these types, Xcode's value is every golden's: NO for a static library, an application, a
-         * tool, a bundle, a unit test and a dynamic library (settings-more-products', settings-unit-test's); YES for a framework (settings-product-types' Fw, ColorPicker), whose compile then has no
-         * -ivfsoverlay and whose maps are a static library's with CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES,
-         * as both goldens'. */
+         * tool, a bundle, a unit test and a dynamic library (settings-more-products', settings-unit-test's); YES
+         * for a framework (settings-product-types' Fw, ColorPicker), whose compile then has no -ivfsoverlay and
+         * whose maps are a static library's with CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES, as both
+         * goldens'. */
         const char *pt = xs_product_type(s), *m = xs_get(s, "CLANG_ENABLE_MODULES"), *d = xs_get(s, "DEFINES_MODULE");
         int fw = pt && strcmp(pt, FRAMEWORK) == 0 && (refused || (v && strcmp(v, "YES") == 0));
         if (v && pt && strcmp(pt, FRAMEWORK) == 0 && strcmp(v, "YES") != 0)
