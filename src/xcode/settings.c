@@ -50,7 +50,7 @@ struct XSettings {
     size_t nshown;
     char **strs;
     size_t nstrs, capstrs;
-    const char *xcode, *kind;
+    const char *xcode, *kind, *target;
     XSettingsOpts opts;
 };
 
@@ -170,7 +170,7 @@ static void census(R *r, int kind, const char *key, char *msg) {
     if (!msg || !keep(r, msg)) {
         r->fatal = 1;
         if (!r->nadded++) snprintf(r->why, r->whysz, "out of memory");
-        (void)xr_add(r->census, r->where, "(memory)", "out of memory");
+        (void)xr_add(r->census, r->where, NULL, "(memory)", "out of memory");
         return;
     }
     r->msg = msg;
@@ -183,7 +183,7 @@ static void census(R *r, int kind, const char *key, char *msg) {
         key = root->name;
     } else if (kind != F_SETTING) r->fatal = 1;
     if (!r->nadded++) snprintf(r->why, r->whysz, "%s", msg);
-    if (xr_add(r->census, r->where, key, msg)) { r->fatal = 1; return; }
+    if (xr_add(r->census, r->where, NULL, key, msg)) { r->fatal = 1; return; }
     if (kind == F_SETTING) {
         const char *p = key;
         while (is_name_char(*p)) p++;
@@ -1164,6 +1164,10 @@ int xs_resolve(const XProject *p, size_t target, const XSettingsOpts *o, XSettin
     r.whysz = whysz;
     r.cap = xp_output_cap();
     r.cycle_at = -1;
+    if (xp_target(p, target) && !(r.s->target = kdup(&r, xp_target(p, target)->name))) {
+        xs_free(r.s);
+        return 1;
+    }
     if (r.o->census) {
         const XTarget *t = xp_target(p, target);
         if (!(r.where = t ? kfmt(&r, "target %s", t->name) : kfmt(&r, "target %lu", (unsigned long)target))) {
@@ -1219,6 +1223,7 @@ const char *xs_spliced(const XSettings *s, const char *name) {
     return e && e->shown ? e->spliced[shown_level(e)] : NULL;
 }
 
+const char *xs_target(const XSettings *s) { return s->target ? s->target : ""; }
 const char *xs_xcode(const XSettings *s) { return s->xcode; }
 const char *xs_product_type(const XSettings *s) { return s->kind; }
 const XSettingsOpts *xs_opts(const XSettings *s) { return &s->opts; }

@@ -58,6 +58,7 @@ drydock\-xcode \- read Xcode projects without Xcode
 .IR P ]
 .RB [ \-\-developer\-dir
 .IR D ]
+.RB [ \-\-all\-refusals ]
 .B \-\-target
 .I T
 .B \-\-language
@@ -100,6 +101,7 @@ drydock\-xcode \- read Xcode projects without Xcode
 .IR P ]
 .RB [ \-\-developer\-dir
 .IR D ]
+.RB [ \-\-all\-refusals ]
 .B \-\-target
 .I T
 .I PROJECT.xcodeproj
@@ -290,6 +292,8 @@ A built\-in or default left out for want of an option is no refusal, with it or 
 A refusal of the whole target ends the list: a target, configuration, era or SDK drydock cannot resolve, an \fB.xcconfig\fR refused, values past the 256 MB, and memory.
 It is for judging a project: everything that blocks a target, seen at once.
 flags, hmap and describe take \-\-all\-refusals too, listing their own refusals with those of the settings, a refusal that recurs across a target's languages once, naming each language.
+In flags, a header map hmap refuses does not end the list either: flags goes on to the arguments, and each refusal of the header maps is worded as without the option.
+A refusal flags or hmap meets at a setting the settings' list holds already, at its root or through it, is not listed again.
 .SS flags
 \fBdrydock\-xcode flags \-\-target T \-\-language L PROJECT.xcodeproj\fR prints the clang arguments target \fBT\fR's settings, resolved as \fBsettings\fR resolves them, give a compile in language \fBL\fR (\fBc\fR, \fBobjective\-c\fR, \fBc++\fR or \fBobjective\-c++\fR), one argument per line, in the order of the compile line Xcode 27.2 runs.
 It takes \fBsettings\fR' options; \fB\-\-arch\fR is \fBx86_64\fR by default, the arch of every compile line the goldens hold, and another is refused, as no golden pins a compile for it.

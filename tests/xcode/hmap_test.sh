@@ -12,7 +12,9 @@
 #   output cap, exit 1, nothing printed, in time linear in its size and rows; it reads both byte orders. Refused, exit 1, nothing written, naming the setting, its value and where it
 #   is set: a header-map setting at a value no golden pins (hmap and flags alike); and, naming the headers, two
 #   headers one key names (case-insensitively, as clang looks keys up), a header in two Headers phases, a script
-#   phase's outputs (which Xcode may map), a target whose temporary directory leaves --build-dir. Usage errors exit 2.
+#   phase's outputs (which Xcode may map), a target whose temporary directory leaves --build-dir. With --all-refusals,
+#   a target with no refusal is written the same, exit 0; one with refusals writes nothing and lists every one, the
+#   plain run's first, exit 1, as flags --all-refusals lists them too. Usage errors exit 2.
 set -u
 : "${DRYDOCK_XCODE:?names the built drydock-xcode (CTest sets it)}"
 X=$DRYDOCK_XCODE
@@ -58,9 +60,10 @@ dump() {  # FILE: rc, $T/raw, $T/err
   limit 20 "$X" hmap-dump "$1" >"$T/raw" 2>"$T/err" || rc=$?
 }
 written() { (cd "$B" && find . -type f) | sort; }
+sums() { (cd "$B" && find . -type f -exec cksum {} \; >"$T/s") || exit 1; sort "$T/s"; }
 
 # The goldens: every built fixture's targets.
-n=0 nfiles=0 ngold=0 rows=0 nother=0
+n=0 nfiles=0 ngold=0 rows=0 nother=0 ident=0
 for d in "$FX"/*/; do
   name=$(basename "$d")
   [ -f "$d/capture.txt" ] || continue
@@ -85,6 +88,14 @@ for d in "$FX"/*/; do
     done <"$T/roles" | sort >"$T/want"
     written >"$T/got"
     cmp -s "$T/want" "$T/got" || { flunk "$name $t: wrote $(tr '\n' ' ' <"$T/got"), not $(tr '\n' ' ' <"$T/want")"; continue; }
+    # A target with no refusal: --all-refusals writes the same maps, prints nothing, exit 0.
+    sums >"$T/sums0"
+    rm -rf "$B" && mkdir -p "$B" || exit 1
+    run --all-refusals --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" \
+      "$W/project.xcodeproj"
+    sums >"$T/sums"
+    if [ "$rc" = 0 ] && [ ! -s "$T/raw" ] && [ ! -s "$T/err" ] && cmp -s "$T/sums" "$T/sums0"; then ident=$((ident + 1))
+    else flunk "$name $t: --all-refusals exits $rc or writes otherwise, $(cut -c1-300 "$T/err")"; fi
     while read -r role; do
       case $role in (traditional) f=$B/project.build/$c/$t.build/$pn.hmap ;; (*) f=$B/project.build/$c/$t.build/$pn-$role.hmap ;; esac
       dump "$f"
@@ -99,6 +110,8 @@ done
 [ "$n" -ge 17 ] && [ "$nfiles" = "$ngold" ] && pass "$n targets: $nfiles maps, $rows entries, equal all $ngold goldens" ||
   flunk "$n targets, $nfiles of $ngold goldens matched (want 17 or more targets, every golden)"
 [ "$rows" -ge 20 ] || flunk "only $rows entries compared"
+[ "$ident" = "$n" ] && pass "$ident targets: --all-refusals writes the same maps, exit 0" ||
+  flunk "--all-refusals wrote as the plain run for $ident of $n targets"
 [ "$nother" -ge 1 ] && pass "$nother targets' maps are named by a PRODUCT_NAME other than the target's" ||
   flunk "no golden names its maps by a PRODUCT_NAME other than the target's"
 
@@ -362,6 +375,24 @@ $1"; shift; done
 $_words
 EOF
   [ "$_ok" = 1 ] && pass "refuses $_what: $(cut -c1-240 "$T/err")" || flunk "$_what: stderr does not name all of$_words: $(cat "$T/err")"
+  census_first "$_what" hmap "$@"
+}
+# census_first WHAT VERB ARGS...: after a plain run of VERB that refused ($T/err), --all-refusals exits 1, prints nothing
+# on stdout, writes no map, and its first line is the plain run's refusal, then the settings refused through it, if
+# any; $T/cerr its lines.
+census_first() {
+  _cw=$1 _cv=$2; shift 2
+  cp "$T/err" "$T/err0" || exit 1
+  rm -rf "$B" && mkdir -p "$B"
+  rc=0
+  limit 20 "$X" "$_cv" --all-refusals "$@" >"$T/raw" 2>"$T/cerr" || rc=$?
+  _first=$(sed -n 1p "$T/cerr")
+  case $_first in
+    ("$(cat "$T/err0")"' (also refused through it: '*')') _first=$(cat "$T/err0") ;;
+  esac
+  if [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && [ -z "$(maps_outside)" ] && [ "$_first" = "$(cat "$T/err0")" ]; then
+    pass "$_cv --all-refusals, $_cw: line 1 is the plain run's refusal"
+  else flunk "$_cv --all-refusals, $_cw: exit $rc, $(wc -c <"$T/raw") bytes printed, $(maps_outside | wc -l | tr -d ' ') maps, line 1 $(sed -n 1p "$T/cerr" | cut -c1-200), not $(cut -c1-200 "$T/err0")"; fi
 }
 # with LINES: settings-headermap with LINES (\n-separated) in both targets' configurations.
 with() {
@@ -386,6 +417,7 @@ for setting in 'USE_HEADERMAP = NO' 'HEADERMAP_INCLUDES_FLAT_ENTRIES_FOR_TARGET_
     (1:*"$nm"*"$v"*target:Release*) [ -s "$T/raw" ] && flunk "flags, $setting: printed" || pass "flags refuses $setting" ;;
     (*) flunk "flags, $setting: exit $rc, $(cut -c1-300 "$T/err")" ;;
   esac
+  census_first "$setting" flags --build-dir "$B" --sdk-path "$S" --target Lib --language c "$W/project.xcodeproj"
 done
 lay settings-headermap
 sed 's/PRODUCT_NAME = "$(TARGET_NAME)";/PRODUCT_NAME = Renamed;/' "$FX/settings-headermap/project.xcodeproj/project.pbxproj" \
@@ -428,6 +460,23 @@ refused "a temporary directory leaving --build-dir" TARGET_TEMP_DIR -- --build-d
   "$W/project.xcodeproj"
 lay settings-headermap
 refused "a --build-dir that does not exist" "$T/nowhere" -- --build-dir "$T/nowhere" --target Lib "$W/project.xcodeproj"
+
+# --all-refusals lists every refusal of the header maps: each setting, then the headers, past the first.
+with 'ALWAYS_SEARCH_USER_PATHS = NO;\n\t\t\t\tUSE_HEADER_SYMLINKS = YES;'
+sed '/loose\.h \*\/ = {/,/};/ s/sourcecode\.c\.h/sourcecode.cpp.h/' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" &&
+  cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj"
+refused "two header-map settings and a header type" ALWAYS_SEARCH_USER_PATHS -- --build-dir "$B" --sdk-path "$S" \
+  --target Lib "$W/project.xcodeproj"
+if [ "$(wc -l <"$T/cerr" | tr -d ' ')" = 3 ] && sed -n 2p "$T/cerr" | grep -q '^drydock-xcode: target Lib: USE_HEADER_SYMLINKS = YES' &&
+  sed -n 3p "$T/cerr" | grep -q '^drydock-xcode: target Lib: file reference 5E7783C80000000000000007 (loose.h) is a sourcecode.cpp.h'; then
+  pass "hmap --all-refusals lists all three, in the plain run's order"
+else flunk "hmap --all-refusals: $(cat "$T/cerr")"; fi
+rm -rf "$B" && mkdir -p "$B"
+rc=0; limit 20 "$X" flags --all-refusals --build-dir "$B" --sdk-path "$S" --target Lib --language c++ "$W/project.xcodeproj" \
+  >"$T/raw" 2>"$T/cerr" || rc=$?
+if [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && [ "$(grep -c '^drydock-xcode: target Lib, c++: flags needs the header maps hmap cannot write: ' "$T/cerr")" = 3 ]; then
+  pass "flags --all-refusals lists the three, each worded as flags words it"
+else flunk "flags --all-refusals: exit $rc, $(cat "$T/cerr")"; fi
 
 # A symbolic link under --build-dir, leading out of it: refused before any directory is made, and nothing made.
 lay settings-headermap
@@ -564,6 +613,9 @@ usage "hmap without --build-dir" hmap --target Lib "$W/project.xcodeproj"
 usage "hmap without a target" hmap --build-dir "$B" "$W/project.xcodeproj"
 usage "hmap with a language" hmap --build-dir "$B" --target Lib --language c "$W/project.xcodeproj"
 usage "hmap with a relative --build-dir" hmap --build-dir b --target Lib "$W/project.xcodeproj"
+usage "hmap --all-refusals twice" hmap --all-refusals --all-refusals --build-dir "$B" --target Lib "$W/project.xcodeproj"
+"$X" hmap 2>&1 | grep -q -e '\[--all-refusals\]' && pass "the usage line offers --all-refusals" ||
+  flunk "the usage line does not offer --all-refusals"
 usage "hmap-dump without a file" hmap-dump
 usage "hmap-dump with two files" hmap-dump "$M" "$M"
 

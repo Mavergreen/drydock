@@ -29,9 +29,9 @@ typedef struct XSettings XSettings;
  * was set: a cycle, an unknown operator or condition, an .xcconfig refused, a construct no golden pins. */
 /* With a census, each refusal is added, rooted at the setting it is about, and the resolve goes on: that setting is
  * refused (as xs_refused reports), and a setting whose value refers to it is too, named as its dependant. 1 when one
- * was added, why holding the first, which is the refusal it gives without the census; *out is set, unless the first
- * refusal stops the target (the target, its configuration or era, an .xcconfig, memory, the cap), the census then
- * holding it alone. */
+ * was added, why holding the first, which is the refusal it gives without the census; *out is set, unless a refusal
+ * stops the target (the target, its configuration or era, an .xcconfig, memory, the cap): *out is then NULL, though
+ * the census may hold the lines added before it as well as its own. */
 int xs_resolve(const XProject *, size_t target, const XSettingsOpts *, XSettings **out, char *why, size_t whysz);
 size_t xs_count(const XSettings *);                   /* sorted bytewise by name */
 const char *xs_name(const XSettings *, size_t i);
@@ -47,6 +47,7 @@ int xs_refused(const XSettings *, const char *name, const char **reason);
 /* The setting whose value, put in NAME's by a reference ($(inherited) aside, which passes on its own), brought a
  * space or tab into it; NULL when every space and tab in NAME's value is written in it or the levels it inherits. */
 const char *xs_spliced(const XSettings *, const char *name);
+const char *xs_target(const XSettings *);                  /* the target's name */
 const char *xs_xcode(const XSettings *);                   /* the defaults table used */
 const char *xs_product_type(const XSettings *);            /* the target's productType */
 const XSettingsOpts *xs_opts(const XSettings *);           /* the options it was resolved with */

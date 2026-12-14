@@ -14,8 +14,6 @@ struct XRefusals {
     size_t n, cap;
 };
 
-static const char *const kLanguages[] = {"c", "objective-c", "c++", "objective-c++"};
-
 static char *dup_n(const char *s, size_t n) {
     char *d = malloc(n + 1);
     if (d) { memcpy(d, s, n); d[n] = 0; }
@@ -54,36 +52,73 @@ void xr_free(XRefusals *x) {
     free(x);
 }
 
-int xr_add(XRefusals *x, const char *where, const char *root, const char *why) {
-    const char *comma = strrchr(where, ','), *lang = NULL;
-    size_t wn = strlen(where), i;
+/* The line (WHERE, ROOT) is, made if need be; *skip when ROOT is a dependant of another line at WHERE. NULL out of
+ * memory, or with *skip. */
+static Line *line(XRefusals *x, const char *where, const char *root, const char *why, int *skip) {
+    size_t i, j;
     Line *l;
-    if (comma && comma[1] == ' ')
-        for (i = 0; i < sizeof kLanguages / sizeof *kLanguages; i++)
-            if (strcmp(comma + 2, kLanguages[i]) == 0) { lang = kLanguages[i]; wn = (size_t)(comma - where); }
-    for (i = 0; i < x->n; i++) {
-        l = &x->lines[i];
-        if (strlen(l->where) == wn && strncmp(l->where, where, wn) == 0 && strcmp(l->root, root) == 0)
-            return lang ? add_once(&l->langs, &l->nlangs, lang) : 0;
-    }
+    *skip = 0;
+    for (i = 0; i < x->n; i++)
+        if (strcmp(x->lines[i].where, where) == 0 && strcmp(x->lines[i].root, root) == 0) return &x->lines[i];
+    for (i = 0; i < x->n; i++)
+        for (j = 0; strcmp(x->lines[i].where, where) == 0 && j < x->lines[i].ndeps; j++)
+            if (strcmp(x->lines[i].deps[j], root) == 0) { *skip = 1; return NULL; }
     if (x->n == x->cap) {
         size_t nc = x->cap ? x->cap * 2 : 8;
         Line *m = realloc(x->lines, nc * sizeof *m);
-        if (!m) return -1;
+        if (!m) return NULL;
         x->lines = m;
         x->cap = nc;
     }
     l = &x->lines[x->n];
     memset(l, 0, sizeof *l);
-    if (!(l->where = dup_n(where, wn)) || !(l->root = dup_n(root, strlen(root))) ||
-        !(l->why = dup_n(why, strlen(why))) || (lang && add_once(&l->langs, &l->nlangs, lang))) {
+    if (!(l->where = dup_n(where, strlen(where))) || !(l->root = dup_n(root, strlen(root))) ||
+        !(l->why = dup_n(why, strlen(why)))) {
         free(l->where);
         free(l->root);
         free(l->why);
-        free(l->langs);
-        return -1;
+        return NULL;
     }
     x->n++;
+    return l;
+}
+
+/* LANGUAGE joins L's languages, unless L names none and was made before: it blocks every compile already. */
+static int join(Line *l, int made, const char *language) {
+    if (!language || (!made && !l->nlangs)) return 0;
+    return add_once(&l->langs, &l->nlangs, language);
+}
+
+int xr_add(XRefusals *x, const char *where, const char *language, const char *root, const char *why) {
+    size_t n = x->n;
+    int skip;
+    Line *l = line(x, where, root, why, &skip);
+    if (!l) return skip ? 0 : -1;
+    return join(l, x->n > n, language);
+}
+
+int xr_add_all(XRefusals *to, const XRefusals *from, const char *language, const char *prefix) {
+    size_t i, j, n;
+    int skip;
+    for (i = 0; i < from->n; i++) {
+        const Line *f = &from->lines[i];
+        char *why = malloc(strlen(prefix) + strlen(f->why) + 1);
+        Line *l;
+        if (!why) return -1;
+        sprintf(why, "%s%s", prefix, f->why);
+        n = to->n;
+        l = line(to, f->where, f->root, why, &skip);
+        free(why);
+        if (!l) {
+            if (skip) continue;
+            return -1;
+        }
+        if (join(l, to->n > n, language)) return -1;
+        for (j = 0; j < f->nlangs; j++)
+            if (join(l, to->n > n, f->langs[j])) return -1;
+        for (j = 0; j < f->ndeps; j++)
+            if (add_once(&l->deps, &l->ndeps, f->deps[j])) return -1;
+    }
     return 0;
 }
 

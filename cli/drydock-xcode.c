@@ -22,7 +22,8 @@
  *
  *   drydock-xcode flags [settings' options] --target T --language c|objective-c|c++|objective-c++ PROJECT.xcodeproj
  *     prints the clang arguments T's settings give a compile in that language, one per line, in the order of Xcode
- *     27.2's compile line (see src/xcode/flags.h); --arch is x86_64 by default.
+ *     27.2's compile line (see src/xcode/flags.h); --arch is x86_64 by default. With --all-refusals, every refusal of
+ *     the settings, the header maps and the arguments, as settings lists them.
  *
  *   --origins, for testing, makes settings print NAME<TAB>ORIGIN<TAB>VALUE and flags ARG<TAB>SETTING, as describe
  *   pairs them.
@@ -34,7 +35,8 @@
  *
  *   drydock-xcode hmap [settings' options] --build-dir D --target T PROJECT.xcodeproj
  *     writes the header maps Xcode 27.2 writes for T, at its paths under D (see src/xcode/hmap.h); prints nothing;
- *     --arch is x86_64 by default, as for flags, whose arguments name these maps.
+ *     --arch is x86_64 by default, as for flags, whose arguments name these maps. With --all-refusals, every refusal
+ *     of the settings and the header maps, as settings lists them.
  *
  *   drydock-xcode hmap-dump FILE
  *     prints the header map FILE as key<TAB>prefix<TAB>suffix lines, sorted bytewise.
@@ -75,11 +77,12 @@
 #define SETTINGS_USAGE "drydock-xcode settings [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
     " [--sdk-path P] [--developer-dir D] [--all-refusals] --target T PROJECT.xcodeproj"
 #define FLAGS_USAGE "drydock-xcode flags [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
-    " [--sdk-path P] [--developer-dir D] --target T --language c|objective-c|c++|objective-c++ PROJECT.xcodeproj"
+    " [--sdk-path P] [--developer-dir D] [--all-refusals] --target T --language c|objective-c|c++|objective-c++" \
+    " PROJECT.xcodeproj"
 #define DESCRIBE_USAGE "drydock-xcode describe [--configuration C] [--sdk S] [--arch A] [--xcode N] [--build-dir D]" \
     " [--sdk-path P] [--developer-dir D] --target T [--target T...] PROJECT.xcodeproj"
 #define HMAP_USAGE "drydock-xcode hmap [--configuration C] [--sdk S] [--arch A] [--xcode N] --build-dir D" \
-    " [--sdk-path P] [--developer-dir D] --target T PROJECT.xcodeproj"
+    " [--sdk-path P] [--developer-dir D] [--all-refusals] --target T PROJECT.xcodeproj"
 #define HMAP_DUMP_USAGE "drydock-xcode hmap-dump FILE"
 #define CLASSIFY_USAGE "drydock-xcode classify NAME..."
 #define XCCONFIG_USAGE "drydock-xcode xcconfig-dump FILE --root DIR"
@@ -339,7 +342,7 @@ static int settings(int argc, char **argv) {
         if (strpbrk(xs_value(s, i), "\n\r") && census) {
             snprintf(why, sizeof why, "%s (%s) has a value with a line break, which one setting per line cannot carry",
                      xs_name(s, i), xs_origin(s, i));
-            if (!xr_add(census, where, xs_name(s, i), why)) continue;
+            if (!xr_add(census, where, NULL, xs_name(s, i), why)) continue;
             free(where);
             xs_free(s);
             xp_close(p);
@@ -380,39 +383,76 @@ static int settings(int argc, char **argv) {
     return 0;
 }
 
-/* Target T's clang arguments for one language, one per line; nothing printed on a refusal. */
+/* TARGET's settings with a census: 0 with *s, or 1 having printed every refusal (as settings does) and freed it. */
+static int census_resolve(const XProject *p, const char *target, XSettingsOpts *o, XRefusals *census, XSettings **s) {
+    char why[2048];
+    o->census = census;
+    if (!xs_resolve(p, 0, o, s, why, sizeof why) || *s) return 0;
+    if (xr_count(census)) return census_refused(census, 0);
+    xr_free(census);
+    fprintf(stderr, "drydock-xcode: target %s: %s\n", target, why);
+    return 1;
+}
+
+/* Target T's clang arguments for one language, one per line; nothing printed on a refusal, and with --all-refusals
+ * every refusal printed, one per root: the settings', the header maps', the arguments'. */
 static int flags(int argc, char **argv) {
     XSettingsOpts o;
     const char *target, *project, *language = NULL;
     XProject *p;
     XSettings *s;
+    XRefusals *census = NULL, *maps = NULL;
     XArg *a;
     char why[2048];
     size_t i, n, total = 0;
-    int rc, origins = take_flag(&argc, argv, "--origins");
+    int rc, origins = take_flag(&argc, argv, "--origins"), all = take_flag(&argc, argv, "--all-refusals");
     if (settings_args(argc, argv, &o, &target, &project, &language, NULL, NULL) || !language ||
         (strcmp(language, "c") && strcmp(language, "objective-c") && strcmp(language, "c++") &&
          strcmp(language, "objective-c++")))
         return flags_usage();
     if (!o.arch) o.arch = "x86_64";
-    if (xp_open(project, &target, 1, &p, why, sizeof why)) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
-    if (xs_resolve(p, 0, &o, &s, why, sizeof why)) {
-        xp_close(p);
-        fprintf(stderr, "drydock-xcode: target %s: %s\n", target, why);
+    if (all && !(census = xr_new())) { fprintf(stderr, "drydock-xcode: out of memory\n"); return 1; }
+    if (xp_open(project, &target, 1, &p, why, sizeof why)) {
+        xr_free(census);
+        fprintf(stderr, "drydock-xcode: %s\n", why);
         return 1;
     }
-    /* The arguments pass the header maps; where hmap would not write them, a compile would go on without them. */
-    if (xh_check(p, 0, s, why, sizeof why)) {
+    if (census) {
+        if (census_resolve(p, target, &o, census, &s)) { xp_close(p); return 1; }
+        /* The header maps' refusals, as the plain run words them, then the arguments' past them. */
+        rc = !(maps = xr_new());
+        if (!rc) {
+            xh_check_census(p, 0, s, maps);
+            rc = xr_add_all(census, maps, language, "flags needs the header maps hmap cannot write: ");
+            xr_free(maps);
+        }
+        if (!rc) {
+            xf_flags_census(s, language, census, &a, &n);
+            if (xr_count(census)) xf_free(a, n), a = NULL, n = 0;
+        }
         xs_free(s);
         xp_close(p);
-        fprintf(stderr, "drydock-xcode: target %s, %s: flags needs the header maps hmap cannot write: %s\n", target,
-                language, why);
-        return 1;
+        if (rc || xr_count(census)) return census_refused(census, rc);
+        xr_free(census);
+    } else {
+        if (xs_resolve(p, 0, &o, &s, why, sizeof why)) {
+            xp_close(p);
+            fprintf(stderr, "drydock-xcode: target %s: %s\n", target, why);
+            return 1;
+        }
+        /* The arguments pass the header maps; where hmap would not write them, a compile would go on without them. */
+        if (xh_check(p, 0, s, why, sizeof why)) {
+            xs_free(s);
+            xp_close(p);
+            fprintf(stderr, "drydock-xcode: target %s, %s: flags needs the header maps hmap cannot write: %s\n", target,
+                    language, why);
+            return 1;
+        }
+        rc = xf_flags(s, language, &a, &n, why, sizeof why);
+        xs_free(s);
+        xp_close(p);
+        if (rc) { fprintf(stderr, "drydock-xcode: target %s, %s: %s\n", target, language, why); return 1; }
     }
-    rc = xf_flags(s, language, &a, &n, why, sizeof why);
-    xs_free(s);
-    xp_close(p);
-    if (rc) { fprintf(stderr, "drydock-xcode: target %s, %s: %s\n", target, language, why); return 1; }
     for (i = 0; i < n; i++) total += strlen(a[i].arg) + 1 + (origins ? strlen(a[i].setting) + 1 : 0);
     if (total > xp_output_cap()) {
         fprintf(stderr, "drydock-xcode: target %s, %s: its arguments would make more than %lu bytes of output\n",
@@ -456,21 +496,37 @@ static int describe(int argc, char **argv) {
     return 0;
 }
 
-/* Target T's header maps, written under --build-dir; nothing printed. */
+/* Target T's header maps, written under --build-dir; nothing printed, and with --all-refusals every refusal printed,
+ * one per root: the settings', the header maps'. */
 static int hmap(int argc, char **argv) {
     XSettingsOpts o;
     const char *target, *project;
     XProject *p;
     XSettings *s;
+    XRefusals *census = NULL;
     char why[2048];
-    int rc;
+    int rc, all = take_flag(&argc, argv, "--all-refusals");
     if (settings_args(argc, argv, &o, &target, &project, NULL, NULL, NULL) || !o.build_dir) {
         fprintf(stderr, "usage: " HMAP_USAGE "\n");
         return 2;
     }
     if (!o.arch) o.arch = "x86_64";
-    if (xp_open(project, &target, 1, &p, why, sizeof why)) { fprintf(stderr, "drydock-xcode: %s\n", why); return 1; }
-    if (xs_resolve(p, 0, &o, &s, why, sizeof why)) {
+    if (all && !(census = xr_new())) { fprintf(stderr, "drydock-xcode: out of memory\n"); return 1; }
+    if (xp_open(project, &target, 1, &p, why, sizeof why)) {
+        xr_free(census);
+        fprintf(stderr, "drydock-xcode: %s\n", why);
+        return 1;
+    }
+    if (census) {
+        if (census_resolve(p, target, &o, census, &s)) { xp_close(p); return 1; }
+        xh_check_census(p, 0, s, census);
+        if (xr_count(census)) {
+            xs_free(s);
+            xp_close(p);
+            return census_refused(census, 0);
+        }
+        xr_free(census);
+    } else if (xs_resolve(p, 0, &o, &s, why, sizeof why)) {
         xp_close(p);
         fprintf(stderr, "drydock-xcode: target %s: %s\n", target, why);
         return 1;

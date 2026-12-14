@@ -14,6 +14,8 @@
 #include "bplist.h"
 
 #define STATIC_LIBRARY "com.apple.product-type.library.static"
+/* A census line's room: drydock-xcode's, so that it is cut where the refusal without the census is. */
+#define XH_WHY 2048
 
 static const char *const kRoles[XH_NMAPS] = {"generated-files", "own-target-headers", "all-target-headers",
                                              "project-headers", "all-non-framework-target-headers", "traditional"};
@@ -83,36 +85,57 @@ static const char *origin_of(const XSettings *s, const char *name) {
     return "unset";
 }
 
+/* Header-map setting I (NPINNED: PRODUCT_NAME, which names the maps) against the value the goldens pin: 0, or 1 with
+ * why. */
+static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) {
+    const char *name, *v, *pn, *reason = NULL;
+    int refused, ok;
+    if (i == NPINNED) {
+        /* The maps are named by PRODUCT_NAME (settings-operators' Hello, World! 2.0 (beta)-x_y). */
+        pn = xs_get(s, "PRODUCT_NAME");
+        if (!pn || !*pn || strchr(pn, '/'))
+            return failf(why, whysz, "PRODUCT_NAME = %s (%s): no golden pins the header maps' names when it is empty "
+                         "or holds a slash", pn ? pn : "", origin_of(s, "PRODUCT_NAME"));
+        return 0;
+    }
+    name = kPinned[i].name;
+    v = xs_get(s, name);
+    refused = !v && xs_refused(s, name, &reason);
+    switch (kPinned[i].how) {
+    case P_IS: ok = v && strcmp(v, kPinned[i].value) == 0; break;
+    case P_UNSET: ok = !v && !refused; break;
+    case P_BUILTIN: ok = v && strcmp(origin_of(s, name), "builtin") == 0; break;
+    default:
+        ok = (v && strcmp(v, kPinned[i].value) == 0) ||
+             (refused && xs_product_type(s) && strcmp(xs_product_type(s), STATIC_LIBRARY) == 0);
+    }
+    if (ok) return 0;
+    if (refused)
+        return failf(why, whysz, "%s, which the header maps read, has no value drydock can give it: %s", name, reason);
+    if (!v)
+        return failf(why, whysz, "%s is unset, and no golden pins the header maps then (Xcode 27.2's is %s)", name,
+                     kPinned[i].value ? kPinned[i].value : "its own");
+    return failf(why, whysz, "%s = %s (%s): no golden pins the header maps or search paths then (%s)", name, v,
+                 origin_of(s, name),
+                 kPinned[i].how == P_UNSET ? "Xcode 27.2 leaves it unset"
+                 : kPinned[i].how == P_BUILTIN ? "Xcode 27.2 derives it" : kPinned[i].value);
+}
+
+static const char *setting_name(size_t i) { return i == NPINNED ? "PRODUCT_NAME" : kPinned[i].name; }
+
 static int check_settings(const XSettings *s, char *why, size_t whysz) {
     size_t i;
-    const char *pn, *reason = NULL;
-    for (i = 0; i < NPINNED; i++) {
-        const char *name = kPinned[i].name, *v = xs_get(s, name);
-        int refused = !v && xs_refused(s, name, &reason), ok;
-        switch (kPinned[i].how) {
-        case P_IS: ok = v && strcmp(v, kPinned[i].value) == 0; break;
-        case P_UNSET: ok = !v && !refused; break;
-        case P_BUILTIN: ok = v && strcmp(origin_of(s, name), "builtin") == 0; break;
-        default:
-            ok = (v && strcmp(v, kPinned[i].value) == 0) ||
-                 (refused && xs_product_type(s) && strcmp(xs_product_type(s), STATIC_LIBRARY) == 0);
-        }
-        if (ok) continue;
-        if (refused) return failf(why, whysz, "%s, which the header maps read, has no value drydock can give it: %s", name, reason);
-        if (!v)
-            return failf(why, whysz, "%s is unset, and no golden pins the header maps then (Xcode 27.2's is %s)", name,
-                         kPinned[i].value ? kPinned[i].value : "its own");
-        return failf(why, whysz, "%s = %s (%s): no golden pins the header maps or search paths then (%s)", name, v,
-                     origin_of(s, name),
-                     kPinned[i].how == P_UNSET ? "Xcode 27.2 leaves it unset"
-                     : kPinned[i].how == P_BUILTIN ? "Xcode 27.2 derives it" : kPinned[i].value);
-    }
-    /* The maps are named by PRODUCT_NAME (settings-operators' Hello, World! 2.0 (beta)-x_y). */
-    pn = xs_get(s, "PRODUCT_NAME");
-    if (!pn || !*pn || strchr(pn, '/'))
-        return failf(why, whysz, "PRODUCT_NAME = %s (%s): no golden pins the header maps' names when it is empty or "
-                     "holds a slash", pn ? pn : "", origin_of(s, "PRODUCT_NAME"));
+    for (i = 0; i <= NPINNED; i++)
+        if (check_setting(s, i, why, whysz)) return 1;
     return 0;
+}
+
+const char *xh_refused_setting(const XSettings *s) {
+    char why[16];
+    size_t i;
+    for (i = 0; i <= NPINNED; i++)
+        if (check_setting(s, i, why, sizeof why)) return setting_name(i);
+    return NULL;
 }
 
 int xh_path(const XSettings *s, int map, char **path, char *why, size_t whysz) {
@@ -239,17 +262,43 @@ typedef struct {
     Map maps[XH_NMAPS];
     const char **seen;   /* group walk: the ids visited, open addressing */
     size_t capseen, nseen;
+    /* The census: each refusal added at WHERE, rooted at itself, and the walk goes on past it (go_on), unless FATAL. */
+    XRefusals *census;
+    const char *where;
+    size_t nmet;
+    int fatal;
 } W;
+
+/* REASON, a refusal of W's census: out of memory stops it. */
+static void census_add(W *w, const char *root, const char *reason) {
+    w->nmet++;
+    if (strcmp(reason, "out of memory") == 0) w->fatal = 1, root = "(memory)";
+    if (xr_add(w->census, w->where, NULL, root, reason)) w->fatal = 1;
+}
 
 static int fail(W *w, const char *fmt, ...) {
     va_list ap;
-    if (!w->failed) {
+    if (w->census && !w->failed) {
+        char reason[XH_WHY];
+        va_start(ap, fmt);
+        vsnprintf(reason, sizeof reason, fmt, ap);
+        va_end(ap);
+        w->failed = 1;
+        census_add(w, reason, reason);
+    } else if (!w->failed) {
         va_start(ap, fmt);
         vsnprintf(w->why, w->whysz, fmt, ap);
         va_end(ap);
         w->failed = 1;
     }
     return -1;
+}
+
+/* After a refusal: 1 when the census goes on past it, else 0. */
+static int go_on(W *w) {
+    if (!w->census || w->fatal) return 0;
+    w->failed = 0;
+    return 1;
 }
 
 static const char *str_at(const BpNode *d, const char *key) {
@@ -341,68 +390,80 @@ static char *abs_path(W *w, const char *id) {
     return a;
 }
 
+/* Build file BFID of target TID's Headers phase PID: one record. */
+static int record(W *w, const char *tid, const char *tname, const char *pid, const char *bfid) {
+    const char *ref, *vis = "project", *t;
+    const BpNode *bf = xp_object(w->p, bfid), *st = bf ? bp_get(bf, "settings") : NULL, *attrs, *ro;
+    size_t a;
+    if (!bf || !(ref = str_at(bf, "fileRef")) || !(ro = xp_object(w->p, ref)))
+        return fail(w, "target %s's Headers phase %s lists %s, which names no file", tname ? tname : "", pid,
+                    bfid ? bfid : "(none)");
+    /* settings-headermap's Public, Private and none: any other ATTRIBUTES no golden pins in a map. */
+    attrs = st && bp_type(st) == BP_DICT ? list_at(st, "ATTRIBUTES") : NULL;
+    if (cnt(attrs) == 1 && elem(attrs, 0) && strcmp(elem(attrs, 0), "Public") == 0) vis = "public";
+    else if (cnt(attrs) == 1 && elem(attrs, 0) && strcmp(elem(attrs, 0), "Private") == 0) vis = "private";
+    else if (cnt(attrs) || (st && bp_type(st) == BP_DICT && bp_get(st, "ATTRIBUTES") && !attrs)) {
+        char list[256];
+        size_t used = 0;
+        list[0] = 0;
+        for (a = 0; a < cnt(attrs) && used < sizeof list; a++) {
+            int k = snprintf(list + used, sizeof list - used, "%s%s", a ? ", " : "",
+                             elem(attrs, a) ? elem(attrs, a) : "(not a string)");
+            if (k < 0) break;
+            used += (size_t)k;
+        }
+        return fail(w, "build file %s of target %s's Headers phase has ATTRIBUTES (%s); no golden pins a header's map "
+                    "entries but for Public, Private or none", bfid, tname ? tname : "", list);
+    }
+    t = str_at(ro, "isa") && strcmp(str_at(ro, "isa"), "PBXFileReference") == 0 ? ftype(w, ref, ro) : NULL;
+    if (w->failed) return -1;
+    if (!t || strcmp(t, "sourcecode.c.h") != 0)
+        return fail(w, "target %s's Headers phase holds %s, not a sourcecode.c.h file reference; no golden pins how "
+                    "Xcode maps it", tname ? tname : "", ref);
+    for (a = 0; a < w->nr; a++)
+        if (strcmp(w->r[a].ref, ref) == 0)
+            return fail(w, "header %s (%s) is in target %s's Headers phase and target %s's; no golden pins how Xcode "
+                        "maps it then", base_of(w->r[a].abs), w->r[a].abs, w->r[a].tname, tname ? tname : "");
+    if (w->nr == w->capr) {
+        size_t nc = w->capr ? 2 * w->capr : 16;
+        Rec *m = realloc(w->r, nc * sizeof *m);
+        if (!m) return fail(w, "out of memory");
+        w->r = m;
+        w->capr = nc;
+    }
+    w->r[w->nr].ref = ref;
+    w->r[w->nr].tid = tid;
+    w->r[w->nr].tname = tname ? tname : "";
+    w->r[w->nr].vis = vis;
+    if (!(w->r[w->nr].abs = abs_path(w, ref))) return -1;
+    w->nr++;
+    return 0;
+}
+
 /* Every target's Headers phases: one record per header. */
 static int records(W *w) {
     const BpNode *root = xp_object(w->p, xp_root_id(w->p)), *targets = list_at(root, "targets"), *refs;
-    size_t i, j, k, a;
-    if ((refs = list_at(root, "projectReferences")) && cnt(refs))
-        return fail(w, "the project refers to other projects, whose targets' headers no golden pins in the header maps");
+    size_t i, j, k;
+    if ((refs = list_at(root, "projectReferences")) && cnt(refs)) {
+        fail(w, "the project refers to other projects, whose targets' headers no golden pins in the header maps");
+        if (!go_on(w)) return -1;
+    }
     for (i = 0; i < cnt(targets); i++) {
         const char *tid = elem(targets, i), *tname;
         const BpNode *t = xp_object(w->p, tid), *phases = list_at(t, "buildPhases");
-        if (!t) return fail(w, "the project names target %s, which it does not define", tid ? tid : "(none)");
+        if (!t) {
+            fail(w, "the project names target %s, which it does not define", tid ? tid : "(none)");
+            if (go_on(w)) continue;
+            return -1;
+        }
         tname = str_at(t, "name");
         for (j = 0; j < cnt(phases); j++) {
             const char *pid = elem(phases, j);
             const BpNode *ph = xp_object(w->p, pid), *files = list_at(ph, "files");
             const char *isa = str_at(ph, "isa");
             if (!isa || strcmp(isa, "PBXHeadersBuildPhase") != 0) continue;
-            for (k = 0; k < cnt(files); k++) {
-                const char *bfid = elem(files, k), *ref, *vis = "project";
-                const BpNode *bf = xp_object(w->p, bfid), *st = bf ? bp_get(bf, "settings") : NULL, *attrs, *ro;
-                if (!bf || !(ref = str_at(bf, "fileRef")) || !(ro = xp_object(w->p, ref)))
-                    return fail(w, "target %s's Headers phase %s lists %s, which names no file", tname ? tname : "",
-                                pid, bfid ? bfid : "(none)");
-                /* settings-headermap's Public, Private and none: any other ATTRIBUTES no golden pins in a map. */
-                attrs = st && bp_type(st) == BP_DICT ? list_at(st, "ATTRIBUTES") : NULL;
-                if (cnt(attrs) == 1 && elem(attrs, 0) && strcmp(elem(attrs, 0), "Public") == 0) vis = "public";
-                else if (cnt(attrs) == 1 && elem(attrs, 0) && strcmp(elem(attrs, 0), "Private") == 0) vis = "private";
-                else if (cnt(attrs) || (st && bp_type(st) == BP_DICT && bp_get(st, "ATTRIBUTES") && !attrs)) {
-                    char list[256];
-                    size_t used = 0;
-                    list[0] = 0;
-                    for (a = 0; a < cnt(attrs) && used < sizeof list; a++) {
-                        int k = snprintf(list + used, sizeof list - used, "%s%s", a ? ", " : "",
-                                         elem(attrs, a) ? elem(attrs, a) : "(not a string)");
-                        if (k < 0) break;
-                        used += (size_t)k;
-                    }
-                    return fail(w, "build file %s of target %s's Headers phase has ATTRIBUTES (%s); no golden pins a "
-                                "header's map entries but for Public, Private or none", bfid, tname ? tname : "", list);
-                }
-                if (!str_at(ro, "isa") || strcmp(str_at(ro, "isa"), "PBXFileReference") != 0 || !ftype(w, ref, ro) ||
-                    strcmp(ftype(w, ref, ro), "sourcecode.c.h") != 0)
-                    return fail(w, "target %s's Headers phase holds %s, not a sourcecode.c.h file reference; no golden "
-                                "pins how Xcode maps it", tname ? tname : "", ref);
-                for (a = 0; a < w->nr; a++)
-                    if (strcmp(w->r[a].ref, ref) == 0)
-                        return fail(w, "header %s (%s) is in target %s's Headers phase and target %s's; no golden pins "
-                                    "how Xcode maps it then", base_of(w->r[a].abs), w->r[a].abs, w->r[a].tname,
-                                    tname ? tname : "");
-                if (w->nr == w->capr) {
-                    size_t nc = w->capr ? 2 * w->capr : 16;
-                    Rec *m = realloc(w->r, nc * sizeof *m);
-                    if (!m) return fail(w, "out of memory");
-                    w->r = m;
-                    w->capr = nc;
-                }
-                w->r[w->nr].ref = ref;
-                w->r[w->nr].tid = tid;
-                w->r[w->nr].tname = tname ? tname : "";
-                w->r[w->nr].vis = vis;
-                if (!(w->r[w->nr].abs = abs_path(w, ref))) return -1;
-                w->nr++;
-            }
+            for (k = 0; k < cnt(files); k++)
+                if (record(w, tid, tname, pid, elem(files, k)) && !go_on(w)) return -1;
         }
     }
     return 0;
@@ -415,6 +476,7 @@ static int check_named(W *w, const char *tid, const char *tname) {
     const char *type = str_at(t, "productType");
     XProject *q;
     XSettings *s;
+    XSettingsOpts o = *xs_opts(w->s);
     char sub[1024];
     const char *pn;
     int bad;
@@ -432,7 +494,8 @@ static int check_named(W *w, const char *tid, const char *tname) {
         xp_close(q);
         return fail(w, "two targets are named %s; no golden pins which the header maps name", tname);
     }
-    if (xs_resolve(q, 0, xs_opts(w->s), &s, sub, sizeof sub)) {
+    o.census = NULL;   /* that target's refusals are this one's as one, as without the census */
+    if (xs_resolve(q, 0, &o, &s, sub, sizeof sub)) {
         xp_close(q);
         return fail(w, "target %s: %s", tname, sub);
     }
@@ -550,11 +613,15 @@ static void unreached(W *w) {
         const BpNode *o, *ro;
         if (!id || !(o = xp_object(w->p, id)) || !(isa = str_at(o, "isa")) || strcmp(isa, "PBXBuildFile") != 0) continue;
         if (!(ref = str_at(o, "fileRef")) || !(ro = xp_object(w->p, ref)) || !(isa = str_at(ro, "isa")) ||
-            strcmp(isa, "PBXFileReference") != 0 || !(t = ftype(w, ref, ro)) || strcmp(t, "sourcecode.c.h") != 0)
+            strcmp(isa, "PBXFileReference") != 0 || !(t = ftype(w, ref, ro)) || strcmp(t, "sourcecode.c.h") != 0) {
+            if (w->failed && !go_on(w)) return;
             continue;
-        if (!was_seen(w, ref))
+        }
+        if (!was_seen(w, ref) &&
             fail(w, "header %s (%s), which build file %s names, is in no group under the project's mainGroup; no "
-                 "golden pins whether Xcode maps it", ref, str_at(ro, "path") ? str_at(ro, "path") : "", id);
+                 "golden pins whether Xcode maps it", ref, str_at(ro, "path") ? str_at(ro, "path") : "", id) &&
+            !go_on(w))
+            return;
     }
 }
 
@@ -575,18 +642,27 @@ static int project_headers(W *w) {
             if (r < 0) break;
             continue;
         }
-        if (!o) { fail(w, "the project names object %s, which it does not define", id); break; }
+        if (!o) {
+            fail(w, "the project names object %s, which it does not define", id);
+            if (go_on(w)) continue;
+            break;
+        }
         isa = str_at(o, "isa");
         if (isa && (strcmp(isa, "PBXGroup") == 0 || strcmp(isa, "PBXVariantGroup") == 0)) {
             const BpNode *kids = list_at(o, "children");
             for (i = 0; i < cnt(kids); i++) {
                 const char *k = elem(kids, i);
-                if (!k) { fail(w, "group %s lists a child that is not an object id", id); break; }
+                if (!k) {
+                    fail(w, "group %s lists a child that is not an object id", id);
+                    if (go_on(w)) continue;
+                    break;
+                }
                 if (strcmp(isa, "PBXVariantGroup") == 0) {
                     const BpNode *ko = xp_object(w->p, k);
                     if (ko && (r = is_header(w, k, ko)) != 0) {
                         if (r > 0) fail(w, "variant group %s holds header %s; no golden pins a localized header in the "
                                         "header maps", id, k);
+                        if (go_on(w)) continue;
                         break;
                     }
                     continue;
@@ -602,14 +678,18 @@ static int project_headers(W *w) {
         } else if (isa && strcmp(isa, "PBXFileReference") == 0) {
             const Rec *rec;
             char *abs;
-            if ((r = is_header(w, id, o)) <= 0) continue;
-            if (!(abs = abs_path(w, id))) break;
+            if ((r = is_header(w, id, o)) < 0 && !go_on(w)) break;
+            if (r <= 0) continue;
+            if (!(abs = abs_path(w, id))) {
+                if (go_on(w)) continue;
+                break;
+            }
             rec = rec_of(w, id);
             if (rec && strcmp(rec->vis, "project") != 0)
                 r = add(w, XH_PROJECT_HEADERS, base_of(abs), "", rec->tname, "/", base_of(abs), abs);
             else r = add_abs(w, XH_PROJECT_HEADERS, NULL, base_of(abs), abs);
             free(abs);
-            if (r) break;
+            if (r && !go_on(w)) break;
         }
     }
     free(stack);
@@ -626,20 +706,21 @@ static int check_generators(W *w) {
         const XEntry *e = &t->entries[i];
         const char *ty;
         if (e->kind == XK_MODEL)
-            return fail(w, "target %s compiles data model %s, whose generated headers no golden pins in the header maps",
-                        t->name, e->path);
-        if (e->phase == XP_RESOURCES && e->ref_id && (ty = ftype(w, e->ref_id, xp_object(w->p, e->ref_id))) &&
-            strcmp(ty, "sourcecode.c.h") == 0)
-            return fail(w, "target %s copies header %s as a resource; no golden pins it in the header maps", t->name,
-                        e->path);
+            fail(w, "target %s compiles data model %s, whose generated headers no golden pins in the header maps",
+                 t->name, e->path);
+        else if (e->phase == XP_RESOURCES && e->ref_id && (ty = ftype(w, e->ref_id, xp_object(w->p, e->ref_id))) &&
+                 strcmp(ty, "sourcecode.c.h") == 0)
+            fail(w, "target %s copies header %s as a resource; no golden pins it in the header maps", t->name, e->path);
+        if (w->failed && !go_on(w)) return -1;
     }
     for (i = 0; i < cnt(phases); i++) {
         const char *pid = elem(phases, i), *isa;
         const BpNode *ph = xp_object(w->p, pid), *o1 = list_at(ph, "outputPaths"), *o2 = list_at(ph, "outputFileListPaths");
         if (!(isa = str_at(ph, "isa")) || strcmp(isa, "PBXShellScriptBuildPhase") != 0) continue;
-        if (cnt(o1) || cnt(o2))
-            return fail(w, "target %s's script phase %s has outputs (%s); no golden pins whether Xcode maps what it "
-                        "makes", t->name, pid, cnt(o1) ? elem(o1, 0) ? elem(o1, 0) : "" : "a file list");
+        if ((cnt(o1) || cnt(o2)) &&
+            fail(w, "target %s's script phase %s has outputs (%s); no golden pins whether Xcode maps what it makes",
+                 t->name, pid, cnt(o1) ? elem(o1, 0) ? elem(o1, 0) : "" : "a file list") && !go_on(w))
+            return -1;
     }
     return 0;
 }
@@ -652,23 +733,24 @@ static int needs_check(W *w, size_t i) {
 static int build_maps(W *w) {
     const char *own = xp_target_id(w->p, w->target), *pn = xs_get(w->s, "PRODUCT_NAME");
     size_t i, j;
-    if (check_generators(w) || records(w)) return -1;
+    if ((check_generators(w) && !go_on(w)) || (records(w) && !go_on(w))) return -1;
     for (i = 0; i < w->nr; i++) {
         const Rec *r = &w->r[i];
         const char *base = base_of(r->abs);
         int named = strcmp(r->vis, "project") != 0, done = 0;
         if (needs_check(w, i)) {
             for (j = 0; j < i && !done; j++) done = strcmp(w->r[j].tid, r->tid) == 0 && needs_check(w, j);
-            if (!done && check_named(w, r->tid, r->tname)) return -1;
+            if (!done && check_named(w, r->tid, r->tname) && !go_on(w)) return -1;
         }
         if (strcmp(r->tid, own) == 0) {
-            if (named ? add(w, XH_OWN_TARGET_HEADERS, base, "", pn, "/", base, r->abs)
-                      : add_abs(w, XH_OWN_TARGET_HEADERS, NULL, base, r->abs) ||
-                            add_abs(w, XH_OWN_TARGET_HEADERS, pn, base, r->abs))
+            if ((named ? add(w, XH_OWN_TARGET_HEADERS, base, "", pn, "/", base, r->abs)
+                       : add_abs(w, XH_OWN_TARGET_HEADERS, NULL, base, r->abs) ||
+                             add_abs(w, XH_OWN_TARGET_HEADERS, pn, base, r->abs)) &&
+                !go_on(w))
                 return -1;
         }
         if (named && (add_abs(w, XH_ALL_TARGET_HEADERS, r->tname, base, r->abs) ||
-                      add_abs(w, XH_ALL_NON_FRAMEWORK_TARGET_HEADERS, r->tname, base, r->abs)))
+                      add_abs(w, XH_ALL_NON_FRAMEWORK_TARGET_HEADERS, r->tname, base, r->abs)) && !go_on(w))
             return -1;
     }
     return project_headers(w);
@@ -699,11 +781,13 @@ static int collisions(W *w) {
         Map *mp = &w->maps[m];
         qsort(mp->e, mp->n, sizeof *mp->e, by_key);
         for (i = 1; i < mp->n; i++)
-            if (casecmp(mp->e[i - 1].key, mp->e[i].key) == 0)
-                return fail(w, "header map %s: keys %s (%s%s, header %s) and %s (%s%s, header %s) are one to clang, which "
+            if (casecmp(mp->e[i - 1].key, mp->e[i].key) == 0 &&
+                fail(w, "header map %s: keys %s (%s%s, header %s) and %s (%s%s, header %s) are one to clang, which "
                             "looks keys up case-insensitively; no golden pins which Xcode keeps", kRoles[m],
                             mp->e[i - 1].key, mp->e[i - 1].prefix, mp->e[i - 1].suffix, mp->e[i - 1].what, mp->e[i].key,
-                            mp->e[i].prefix, mp->e[i].suffix, mp->e[i].what);
+                            mp->e[i].prefix, mp->e[i].suffix, mp->e[i].what) &&
+                !go_on(w))
+                return -1;
     }
     return 0;
 }
@@ -826,6 +910,56 @@ int xh_check(const XProject *p, size_t target, const XSettings *s, char *why, si
     int rc = prepare(&pr, p, target, s, why, whysz);
     unprepare(&pr);
     return rc;
+}
+
+int xh_check_census(const XProject *p, size_t target, const XSettings *s, XRefusals *census) {
+    Prep pr;
+    W *w = &pr.w;
+    const char *build = xs_opts(s)->build_dir, *name = xp_target(p, target)->name;
+    char why[XH_WHY], *where = malloc(strlen(name) + 8);
+    size_t i, total = 0;
+    int m, named = 1, dir = build != NULL;
+    memset(&pr, 0, sizeof pr);
+    if (!where) {
+        (void)xr_add(census, name, NULL, "(memory)", "out of memory");
+        return 1;
+    }
+    sprintf(where, "target %s", name);
+    w->p = p;
+    w->s = s;
+    w->target = target;
+    w->why = why;
+    w->whysz = sizeof why;
+    w->census = census;
+    w->where = where;
+    /* Every setting; past them only where PRODUCT_NAME names the maps, and TARGET_TEMP_DIR is where they go. */
+    for (i = 0; i <= NPINNED; i++)
+        if (check_setting(s, i, why, sizeof why)) {
+            census_add(w, setting_name(i), why);
+            if (i == NPINNED) named = 0;
+            if (strcmp(setting_name(i), "TARGET_TEMP_DIR") == 0) dir = 0;
+        }
+    if (!build) census_add(w, "(--build-dir)", "the header maps are written under --build-dir, which is not given");
+    if (!w->fatal && named) {
+        if (dir && check_dir(w, build, xs_get(s, "TARGET_TEMP_DIR"))) go_on(w);
+        if (!w->fatal && build_maps(w)) go_on(w);
+        if (!w->fatal && collisions(w)) go_on(w);
+        for (m = 0; !w->fatal && m < XH_NMAPS; m++) {
+            if (serialize(&w->maps[m], &pr.bufs[m], &pr.sizes[m], why, sizeof why)) {
+                census_add(w, why, why);
+                break;
+            }
+            total += pr.sizes[m];
+        }
+        if (m == XH_NMAPS && total > xp_output_cap()) {
+            snprintf(why, sizeof why, "target %s's header maps would make more than %lu bytes", name,
+                     (unsigned long)xp_output_cap());
+            census_add(w, why, why);
+        }
+    }
+    unprepare(&pr);
+    free(where);
+    return w->nmet != 0;
 }
 
 int xh_write(const XProject *p, size_t target, const XSettings *s, char *why, size_t whysz) {

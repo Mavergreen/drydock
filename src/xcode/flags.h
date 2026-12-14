@@ -6,6 +6,7 @@
 
 #include <stddef.h>
 
+#include "refusals.h"
 #include "settings.h"
 
 typedef struct {
@@ -20,6 +21,13 @@ typedef struct {
  * x86_64, the goldens' compiles'. The header maps (hmap.h) and Xcode's implicit DerivedSources paths are among them,
  * "builtin", their settings checked as xh_path checks them. */
 int xf_flags(const XSettings *, const char *language, XArg **out, size_t *n, char *why, size_t whysz);
+/* xf_flags, each refusal added to CENSUS at "target T" in LANGUAGE, rooted at the setting it is about (CENSUS then
+ * drops one the resolver's census holds, at its root or through it), and the translation going on to the rest: a
+ * header map xh_path refuses, as "flags needs the header maps hmap cannot write: WHY", rooted at the setting
+ * xh_refused_setting names. Only an arch or language flags does not compile for, or memory, stops it. 0 with *out
+ * and *n as xf_flags gives them, or 1 when it met any refusal (in xf_flags's order, so the first is xf_flags's),
+ * *out NULL. */
+int xf_flags_census(const XSettings *, const char *language, XRefusals *, XArg **out, size_t *n);
 void xf_free(XArg *, size_t);
 
 /* The words of VALUE, split as Xcode 27.2 splits a list setting: at spaces, "..." one word without its quotes

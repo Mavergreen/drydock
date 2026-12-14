@@ -12,7 +12,10 @@
 #   -std= argument where settings-standards' goldens put it. Every name in CATALOG.txt classifies (classify, for
 #   testing) as translated or as having no compile effect. Refused, exit 1 and nothing printed, naming the setting,
 #   its value and where it is set: a value no golden pins the arguments of (GCC_OPTIMIZATION_LEVEL = 7), a setting
-#   the resolver refuses for the target's product type, a word split no golden pins. Usage errors exit 2.
+#   the resolver refuses for the target's product type, a word split no golden pins. With --all-refusals, a target
+#   with no refusal prints the same, exit 0; one with refusals prints nothing on stdout and lists them, the plain
+#   run's first, exit 1: the header maps' (worded as flags words them) and then the arguments', a refusal the
+#   settings' list holds already (a setting refused, or refused through another) not again. Usage errors exit 2.
 set -u
 : "${DRYDOCK_XCODE:?names the built drydock-xcode (CTest sets it)}"
 X=$DRYDOCK_XCODE
@@ -118,6 +121,31 @@ run() {  # W ARGS...: rc, $T/out (tokens), $T/err
   limit 20 "$X" flags "$@" >"$T/raw" 2>"$T/err" || rc=$?
   tokens "$_w" <"$T/raw" >"$T/out"
 }
+# census_first WHAT W ARGS...: after a plain run that refused ($T/err), --all-refusals exits 1, prints nothing on stdout,
+# and its first line is the plain run's refusal, then the settings refused through it, if any; $T/cerr its lines.
+census_first() {
+  _cw=$1 _cwd=$2; shift 2
+  cp "$T/err" "$T/err0" || exit 1
+  run "$_cwd" --all-refusals "$@"
+  cp "$T/err" "$T/cerr" || exit 1
+  _first=$(sed -n 1p "$T/cerr")
+  case $_first in
+    ("$(cat "$T/err0")"' (also refused through it: '*')') _first=$(cat "$T/err0") ;;
+  esac
+  if [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && [ "$_first" = "$(cat "$T/err0")" ]; then
+    pass "--all-refusals, $_cw: line 1 is the plain run's refusal"
+  else flunk "--all-refusals, $_cw: exit $rc, $(wc -c <"$T/raw") bytes printed, line 1 $(sed -n 1p "$T/cerr" | cut -c1-200), not $(cut -c1-200 "$T/err0")"; fi
+}
+# census_same W ARGS...: after a plain run that printed, --all-refusals prints the same, stdout and stderr, exit 0;
+# counted in ident.
+census_same() {
+  _cwd=$1; shift
+  cp "$T/raw" "$T/raw0" && cp "$T/err" "$T/err0" && cp "$T/out" "$T/out0" || exit 1
+  run "$_cwd" --all-refusals "$@"
+  if [ "$rc" = 0 ] && cmp -s "$T/raw" "$T/raw0" && cmp -s "$T/err" "$T/err0"; then ident=$((ident + 1))
+  else flunk "--all-refusals $*: exit $rc or printed otherwise, $(cut -c1-300 "$T/err")"; fi
+  cp "$T/out0" "$T/out" || exit 1
+}
 
 # project_set W LINES: the project-level configurations of W's project set LINES (pbxproj text, \n-separated, which
 # awk -v makes newlines).
@@ -159,7 +187,7 @@ std_setting() {
 
 # The goldens: every built fixture's targets and languages.
 : >"$T/fired"
-n=0 nstd=0 lines=0
+n=0 nstd=0 lines=0 ident=0 nfirst=0
 for d in "$FX"/*/; do
   name=$(basename "$d")
   [ -f "$d/capture.txt" ] || continue
@@ -182,6 +210,9 @@ for d in "$FX"/*/; do
           (1:*"$s"*compiler-default*) [ -s "$T/raw" ] && flunk "$name $t $l: refused, but printed" ;;
           (*) flunk "$name $t $l: leaves $s to the compiler, but exit $rc, $(cut -c1-300 "$T/err")"; continue ;;
         esac
+        census_first "$name $t $l" "$W" --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" \
+          --target "$t" --language "$l" "$W/project.xcodeproj" >"$T/cf"
+        grep -q '^FAIL' "$T/cf" && cat "$T/cf" || nfirst=$((nfirst + 1))
         std_project "$W" || { flunk "$name: could not set its standards"; continue; }
         with_std "$l" <"$T/want" >"$T/want2" && mv "$T/want2" "$T/want"
         run "$W" --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" \
@@ -189,6 +220,8 @@ for d in "$FX"/*/; do
         nstd=$((nstd + 1))
       fi
       if [ "$rc" != 0 ]; then flunk "$name $t $l: exit $rc, $(cut -c1-400 "$T/err")"; continue; fi
+      census_same "$W" --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" \
+        --language "$l" "$W/project.xcodeproj"
       if cmp -s "$T/out" "$T/want"; then lines=$((lines + $(wc -l <"$T/want")))
       else flunk "$name $t $l: not the golden's arguments: $(diff "$T/want" "$T/out" | head -20 | tr '\n' ' ')"; fi
     done
@@ -196,6 +229,10 @@ for d in "$FX"/*/; do
 done
 [ "$n" -ge 29 ] && pass "$n targets and languages ($nstd with their standard set): $lines arguments equal the goldens'" \
   || flunk "only $n goldens compared (want 29 or more)"
+[ "$ident" = "$n" ] && pass "$ident targets and languages: --all-refusals prints the same, exit 0" ||
+  flunk "--all-refusals matched the plain run for $ident of $n"
+[ "$nfirst" = "$nstd" ] && [ "$nstd" -ge 1 ] && pass "$nfirst refused for their standard: --all-refusals' line 1 is the plain run's" ||
+  flunk "--all-refusals' line 1 was the plain run's for $nfirst of $nstd standards refused"
 # Each list took out what it says, somewhere: none of them is dead but the cache list.
 for k in c perfile pch; do
   grep -q "^n $k [1-9]" "$T/fired" && pass "the list '$k' took out or rewrote lines" || flunk "the list '$k' fired nowhere"
@@ -259,6 +296,7 @@ $1"; shift; done
 $_words
 EOF
   [ "$_ok" = 1 ] && pass "refuses $_what: $(cut -c1-240 "$T/err")" || flunk "$_what: stderr does not name all of$_words: $(cat "$T/err")"
+  census_first "$_what" "$_w" "$@"
 }
 
 # Projects generated from settings-inherited-bottom: its target's OTHER_CFLAGS line replaced by LINES, the standards
@@ -388,6 +426,39 @@ refused "no --build-dir, which the header maps' directory needs" "$W" TARGET_TEM
   "$W/project.xcodeproj"
 refused "no --sdk-path" "$W" SDKROOT --sdk-path -- --build-dir "$B" --target Lib --language c "$W/project.xcodeproj"
 
+# The census: past a header map hmap refuses, flags goes on to the arguments; a refusal the settings' list holds is
+# not listed again, at its root or through it.
+census() {  # WHAT LINES LANG: --all-refusals on $W's Lib in LANG gives LINES lines, the first the plain run's; $T/cerr
+  # shellcheck disable=SC2086
+  run "$W" $ALL --language "$3" "$W/project.xcodeproj"
+  # shellcheck disable=SC2086
+  census_first "$1" "$W" $ALL --language "$3" "$W/project.xcodeproj"
+  [ "$(wc -l <"$T/cerr" | tr -d ' ')" = "$2" ] || flunk "$1: $(wc -l <"$T/cerr" | tr -d ' ') lines, not $2: $(cat "$T/cerr")"
+}
+cline() {  # WHAT N TEXT: line N of $T/cerr holds TEXT
+  case $(sed -n "$2p" "$T/cerr") in (*"$3"*) pass "$1" ;; (*) flunk "$1: line $2 is $(sed -n "$2p" "$T/cerr")" ;; esac
+}
+gen 'ALWAYS_SEARCH_USER_PATHS = NO;\nWARNING_CFLAGS = "-Wall";'
+census "a header-map setting and an argument no golden places" 2 c
+cline "the header maps' first, worded as without the option" 1 \
+  'drydock-xcode: target Lib, c: flags needs the header maps hmap cannot write: ALWAYS_SEARCH_USER_PATHS = NO (target:Release)'
+cline "then the arguments'" 2 'drydock-xcode: target Lib, c: WARNING_CFLAGS = -Wall (target:Release)'
+gen 'ALWAYS_SEARCH_USER_PATHS = NO;\nUSE_HEADERMAP = NO;\nGCC_OPTIMIZATION_LEVEL = 7;\nWARNING_CFLAGS = "-Wall";'
+census "two header-map settings, and two arguments" 4 objective-c
+cline "each header-map setting" 2 'objective-c: flags needs the header maps hmap cannot write: USE_HEADERMAP = NO'
+cline "each argument, in the compile line's order" 3 'objective-c: GCC_OPTIMIZATION_LEVEL = 7 (target:Release)'
+gen 'GCC_OPTIMIZATION_LEVEL = "$(TARGET_NAME:frob)";\nWARNING_CFLAGS = "-Wall";'
+census "a setting the settings refuse, which flags translates" 2 c
+cline "it is the settings' line, naming no language" 1 'drydock-xcode: target Lib: GCC_OPTIMIZATION_LEVEL (target:Release)'
+grep -q 'which flags translates' "$T/cerr" && flunk "the refused setting is listed again by flags: $(cat "$T/cerr")" ||
+  pass "flags does not list it again"
+gen 'BADOP = "$(TARGET_NAME:frob)";\nGCC_OPTIMIZATION_LEVEL = "$(BADOP)";'
+census "a setting flags translates, refused through another" 1 c
+case $(cat "$T/cerr") in
+  (*'drydock does not know the operator frob (also refused through it: GCC_OPTIMIZATION_LEVEL)') pass "it is named on its root's line only" ;;
+  (*) flunk "a dependant: $(cat "$T/cerr")" ;;
+esac
+
 # Hostile values, generated: each exits 0 or 1 under the time limit, never crashes, and prints at most the cap
 # (CAP; empty, the real one), nothing when it refuses. WANT is the exit and stderr, as a case pattern.
 hostile() {  # WHAT CAP WANT ARGS...
@@ -514,6 +585,9 @@ usage "no target" --language c "$W/project.xcodeproj"
 usage "no project" --target Lib --language c
 usage "an unknown option" --frob x --target Lib --language c "$W/project.xcodeproj"
 usage "a relative --sdk-path" --sdk-path rel --target Lib --language c "$W/project.xcodeproj"
+usage "--all-refusals twice" --all-refusals --all-refusals --target Lib --language c "$W/project.xcodeproj"
+"$X" flags 2>&1 | grep -q -e '\[--all-refusals\]' && pass "the usage line offers --all-refusals" ||
+  flunk "the usage line does not offer --all-refusals"
 rc=0; "$X" classify >"$T/raw" 2>"$T/err" || rc=$?
 [ "$rc" = 2 ] && pass "usage: classify without a name exits 2" || flunk "classify without a name: exit $rc"
 gen 'OTHER_CFLAGS = "";'
@@ -525,6 +599,7 @@ rc=0; "$X" flags $ALL --language c "$W/project.xcodeproj" >&- 2>"$T/err" || rc=$
 MAN=$(cd "$HERE/../.." && pwd)/man/drydock-xcode.1
 sed 's/\\-/-/g' "$MAN" | tr '\n' ' ' >"$T/man"
 for want in 'drydock-xcode flags' 'compiler-default' 'refused for the target' 'x86_64' 'header maps' \
+  'In flags, a header map hmap refuses does not end the list' \
   'relative to PROJECT_DIR, the directory Xcode compiles in'; do
   case $(cat "$T/man") in
     (*"$want"*) pass "the man page says $want" ;;

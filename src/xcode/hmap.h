@@ -6,6 +6,7 @@
 #include <stdio.h>
 
 #include "pbxproj.h"
+#include "refusals.h"
 #include "settings.h"
 
 /* The maps, by the role Xcode's file names give them, in the order of its compile line where it passes them. */
@@ -30,6 +31,16 @@ int xh_write(const XProject *, size_t target, const XSettings *, char *why, size
 /* What xh_write refuses, without writing: 0 when it would write the maps, else 1 with why, the same reason. flags
  * passes the maps, so it is refused where they cannot be written. */
 int xh_check(const XProject *, size_t target, const XSettings *, char *why, size_t whysz);
+
+/* What xh_check refuses, each refusal added to CENSUS at "target T", rooted at the setting for a header-map setting's
+ * (CENSUS then drops one the resolver's census holds), else at the refusal itself; past one, the check goes on to the
+ * rest: every header-map setting, then, where PRODUCT_NAME names the maps, the directory (where TARGET_TEMP_DIR is
+ * Xcode's), the headers and the maps. 1 when it met any refusal (in xh_check's order, so the first is xh_check's),
+ * else 0. */
+int xh_check_census(const XProject *, size_t target, const XSettings *, XRefusals *);
+
+/* The header-map setting xh_path refuses (the one its why names), or NULL when it refuses none. */
+const char *xh_refused_setting(const XSettings *);
 
 /* Prints header map HMAP_PATH as key<TAB>prefix<TAB>suffix lines, sorted bytewise: 0, or 1 with why, printing
  * nothing, for a file that is not one clang reads (truncated, a bad magic, version or reserved field, a bucket count

@@ -436,6 +436,12 @@ typedef struct {
     char *why;
     size_t whysz;
     int failed;
+    /* The census: each refusal added at WHERE, in LANG, rooted at ROOT (the row's setting, unless it names another),
+     * the rows going on past it, unless FATAL. */
+    XRefusals *census;
+    const char *where, *root;
+    size_t met;
+    int fatal;
 } F;
 
 /* A setting as flags sees it: its value (NULL: none), where it is set, and whether the resolver refused it. */
@@ -444,14 +450,58 @@ typedef struct {
     int refused;
 } Val;
 
+/* A census line's room: drydock-xcode's, so that it is cut where the refusal without the census is. */
+#define XF_WHY 2048
+
+static void census_add(F *f, const char *root, const char *reason) {
+    f->met++;
+    if (strcmp(reason, "out of memory") == 0) f->fatal = 1, root = "(memory)";
+    if (xr_add(f->census, f->where, f->lang, root, reason)) f->fatal = 1;
+}
+
+static int vfail(F *f, const char *root, const char *fmt, va_list ap) {
+    char reason[XF_WHY];
+    if (f->failed) return -1;
+    f->failed = 1;
+    if (!f->census) {
+        vsnprintf(f->why, f->whysz, fmt, ap);
+        return -1;
+    }
+    vsnprintf(reason, sizeof reason, fmt, ap);
+    census_add(f, root, reason);
+    return -1;
+}
+
 static int fail(F *f, const char *fmt, ...) {
     va_list ap;
-    if (!f->failed) {
-        va_start(ap, fmt);
-        vsnprintf(f->why, f->whysz, fmt, ap);
-        va_end(ap);
-        f->failed = 1;
+    va_start(ap, fmt);
+    vfail(f, f->root, fmt, ap);
+    va_end(ap);
+    return -1;
+}
+
+/* A refusal about NAME, not the row's setting. */
+static int fail_at(F *f, const char *name, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vfail(f, name, fmt, ap);
+    va_end(ap);
+    return -1;
+}
+
+/* xh_path's refusal, in f->why: the header maps flags passes cannot be written. */
+static int no_maps(F *f) {
+    const char *root = xh_refused_setting(f->s);
+    char *reason;
+    f->failed = 1;
+    if (!f->census) return -1;
+    if (!(reason = malloc(strlen(f->why) + 64))) {
+        census_add(f, "(memory)", "out of memory");
+        return -1;
     }
+    sprintf(reason, "flags needs the header maps hmap cannot write: %s", f->why);
+    census_add(f, root ? root : f->root, reason);
+    free(reason);
     return -1;
 }
 
@@ -505,7 +555,7 @@ static char *cat(const char *a, const char *b) {
 static int push2(F *f, const char *a, const char *b, const char *setting) { return push(f, cat(a, b), setting); }
 
 static int refused(F *f, const char *name, const Val *o) {
-    return fail(f, "%s, which flags translates, has no value drydock can give it: %s", name, o->reason);
+    return fail_at(f, name, "%s, which flags translates, has no value drydock can give it: %s", name, o->reason);
 }
 
 static int unpinned(F *f, const char *name, const Val *o) {
@@ -722,7 +772,7 @@ static int hmaps(F *f) {
     size_t i;
     char *path;
     for (i = 0; i < COUNT(kArgs); i++) {
-        if (xh_path(f->s, kArgs[i].map, &path, f->why, f->whysz)) { f->failed = 1; return -1; }
+        if (xh_path(f->s, kArgs[i].map, &path, f->why, f->whysz)) return no_maps(f);
         if (kArgs[i].flag[1] == 'i') {
             if (push2(f, "", kArgs[i].flag, "builtin")) { free(path); return -1; }
             if (push(f, path, "builtin")) return -1;
@@ -737,7 +787,7 @@ static int derived(F *f) {
     const char *dir = xs_get(f->s, "DERIVED_FILE_DIR"), *variant = xs_get(f->s, "CURRENT_VARIANT"),
                *arch = xs_get(f->s, "CURRENT_ARCH");
     char *path, *a;
-    if (xh_path(f->s, XH_GENERATED_FILES, &path, f->why, f->whysz)) { f->failed = 1; return -1; }
+    if (xh_path(f->s, XH_GENERATED_FILES, &path, f->why, f->whysz)) return no_maps(f);
     free(path);
     if (!variant || !*variant) return fail(f, "CURRENT_VARIANT has no value");
     if (!(a = malloc(strlen(dir) + strlen(variant) + strlen(arch) + 3))) return fail(f, "out of memory");
@@ -767,8 +817,8 @@ static int checked(F *f, const char *name) {
     if (o.refused) return refused(f, name, &o);
     if (!o.v || from_xcode(&o)) return 0;
     if ((d = xd_default(xs_xcode(f->s), name)) && !strchr(d, '$') && strcmp(d, o.v) == 0) return 0;
-    return fail(f, "%s = %s (%s): no golden shows a compile with it set, so flags cannot say what it gives", name, o.v,
-                o.origin);
+    return fail_at(f, name, "%s = %s (%s): no golden shows a compile with it set, so flags cannot say what it gives",
+                   name, o.v, o.origin);
 }
 
 static int lang_bit(const char *l) {
@@ -801,66 +851,111 @@ static int unknown_compile_name(const char *name) {
            strstr(name, "CFLAGS") != NULL || (n >= 13 && strcmp(name + n - 13, "_SEARCH_PATHS") == 0);
 }
 
+/* After a refusal: 1 when the census goes on past it, else 0. */
+static int go_on(F *f) {
+    if (!f->census || f->fatal) return 0;
+    f->failed = 0;
+    return 1;
+}
+
 static void unknown_names(F *f) {
     size_t i;
     for (i = 0; !f->failed && i < xs_count(f->s); i++) {
         const char *name = xs_name(f->s, i), *origin = xs_origin(f->s, i);
         if ((strncmp(origin, "target", 6) == 0 || strncmp(origin, "project", 7) == 0) && unknown_compile_name(name) &&
             xf_classify(name) == XF_UNKNOWN)
-            fail(f, "%s = %s (%s): Xcode 27.2 does not know it as flags does, and its name says it bears on a "
-                 "compile", name, xs_value(f->s, i), origin);
+            fail_at(f, name, "%s = %s (%s): Xcode 27.2 does not know it as flags does, and its name says it bears on a "
+                    "compile", name, xs_value(f->s, i), origin);
+        if (f->failed) go_on(f);
     }
+}
+
+/* F's arguments: 0 with *out and *n, or 1 when it met a refusal. */
+static int translate(F *f, XArg **out, size_t *n) {
+    const XSettings *s = f->s;
+    const char *arch = xs_get(s, "CURRENT_ARCH");
+    int bit = lang_bit(f->lang);
+    size_t i;
+    *out = NULL;
+    *n = 0;
+    f->root = "CURRENT_ARCH";
+    if (!bit)
+        fail_at(f, "(language)", "%s is not a language flags knows: c, objective-c, c++ or objective-c++", f->lang);
+    else if (!arch || strcmp(arch, "x86_64") != 0)
+        fail(f, "no golden pins a compile for arch %s; Xcode 27.2's goldens are x86_64 compiles",
+             arch ? arch : "(none)");
+    else if (!xs_get(s, "ARCHS") || !has_word(xs_get(s, "ARCHS"), arch))
+        fail(f, "CURRENT_ARCH %s is not in ARCHS (%s); Xcode would not compile for it", arch,
+             xs_get(s, "ARCHS") ? xs_get(s, "ARCHS") : "unset");
+    else if (push2(f, "", "-x", "builtin") || push2(f, "", f->lang, "builtin")) {}
+    /* No arguments but for the arch flags is given: the rest would be another compile's. */
+    if (f->failed) f->fatal = 1;
+    if (!f->failed) unknown_names(f);
+    for (i = 0; !f->failed && !f->fatal && i < COUNT(kRows); i++) {
+        const Row *r = &kRows[i];
+        if (!(r->langs & bit)) continue;
+        f->root = r->name;
+        switch (r->kind) {
+        case K_CELLS:
+        case K_STD: cells(f, r); break;
+        case K_TARGET: target(f); break;
+        case K_SYSROOT: sysroot(f); break;
+        case K_DEFINES: words(f, r->name, "-D", 0); break;
+        case K_HMAPS: hmaps(f); break;
+        case K_IPATHS: words(f, r->name, "-I", 1); break;
+        case K_DERIVED: derived(f); break;
+        case K_FPATHS: words(f, r->name, "-F", 1); break;
+        case K_WORDS: words(f, r->name, "", 0); break;
+        case K_CXXWORDS: cxxwords(f); break;
+        case K_PREFIX: prefix(f); break;
+        case K_EMPTY_ONLY: empty_only(f, r); break;
+        }
+        if (f->failed) go_on(f);
+    }
+    for (i = 0; !f->failed && !f->fatal && i < COUNT(kChecked); i++) {
+        f->root = kChecked[i];
+        if (checked(f, kChecked[i])) go_on(f);
+    }
+    if (f->failed || f->met) {
+        xf_free(f->a, f->n);
+        return 1;
+    }
+    *out = f->a;
+    *n = f->n;
+    return 0;
 }
 
 int xf_flags(const XSettings *s, const char *language, XArg **out, size_t *n, char *why, size_t whysz) {
     F f;
-    const char *arch = xs_get(s, "CURRENT_ARCH");
-    int bit = lang_bit(language), rc = 0;
-    size_t i;
     memset(&f, 0, sizeof f);
     f.s = s;
     f.lang = language;
     f.why = why;
     f.whysz = whysz;
+    return translate(&f, out, n);
+}
+
+int xf_flags_census(const XSettings *s, const char *language, XRefusals *census, XArg **out, size_t *n) {
+    F f;
+    char why[XF_WHY], *where = malloc(strlen(xs_target(s)) + 8);
+    int rc;
+    memset(&f, 0, sizeof f);
     *out = NULL;
     *n = 0;
-    if (!bit) fail(&f, "%s is not a language flags knows: c, objective-c, c++ or objective-c++", language);
-    else if (!arch || strcmp(arch, "x86_64") != 0)
-        fail(&f, "no golden pins a compile for arch %s; Xcode 27.2's goldens are x86_64 compiles",
-             arch ? arch : "(none)");
-    else if (!xs_get(s, "ARCHS") || !has_word(xs_get(s, "ARCHS"), arch))
-        fail(&f, "CURRENT_ARCH %s is not in ARCHS (%s); Xcode would not compile for it", arch,
-             xs_get(s, "ARCHS") ? xs_get(s, "ARCHS") : "unset");
-    else if (push2(&f, "", "-x", "builtin") || push2(&f, "", language, "builtin")) {}
-    if (!f.failed) unknown_names(&f);
-    for (i = 0; !f.failed && i < COUNT(kRows); i++) {
-        const Row *r = &kRows[i];
-        if (!(r->langs & bit)) continue;
-        switch (r->kind) {
-        case K_CELLS:
-        case K_STD: rc = cells(&f, r); break;
-        case K_TARGET: rc = target(&f); break;
-        case K_SYSROOT: rc = sysroot(&f); break;
-        case K_DEFINES: rc = words(&f, r->name, "-D", 0); break;
-        case K_HMAPS: rc = hmaps(&f); break;
-        case K_IPATHS: rc = words(&f, r->name, "-I", 1); break;
-        case K_DERIVED: rc = derived(&f); break;
-        case K_FPATHS: rc = words(&f, r->name, "-F", 1); break;
-        case K_WORDS: rc = words(&f, r->name, "", 0); break;
-        case K_CXXWORDS: rc = cxxwords(&f); break;
-        case K_PREFIX: rc = prefix(&f); break;
-        case K_EMPTY_ONLY: rc = empty_only(&f, r); break;
-        }
-        (void)rc;
-    }
-    for (i = 0; !f.failed && i < COUNT(kChecked); i++) checked(&f, kChecked[i]);
-    if (f.failed) {
-        xf_free(f.a, f.n);
+    if (!where) {
+        (void)xr_add(census, xs_target(s), language, "(memory)", "out of memory");
         return 1;
     }
-    *out = f.a;
-    *n = f.n;
-    return 0;
+    sprintf(where, "target %s", xs_target(s));
+    f.s = s;
+    f.lang = language;
+    f.why = why;
+    f.whysz = sizeof why;
+    f.census = census;
+    f.where = where;
+    rc = translate(&f, out, n);
+    free(where);
+    return rc;
 }
 
 void xf_free(XArg *a, size_t n) {
