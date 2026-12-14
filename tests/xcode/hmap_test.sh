@@ -500,6 +500,23 @@ dump "$B/project.build/Release/Lib.build/Lib-project-headers.hmap"
   pass "a group's file whose explicitFileType is sourcecode.c.objc is not mapped as a header" ||
   flunk "loose.h with explicitFileType sourcecode.c.objc: exit $rc, $(cat "$T/err") $(cut -f1 "$T/raw" | tr '\n' ' ')"
 
+# A present explicitFileType that is no string is refused, not skipped for lastKnownFileType: a list, on a group's header
+# in no phase; and the same header with a string one writes the maps.
+lay settings-headermap
+sed '/loose\.h \*\/ = {/,/};/ s/lastKnownFileType = sourcecode\.c\.h;/explicitFileType = (a, b); &/' \
+  "$FX/settings-headermap/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
+grep -q 'explicitFileType = (a, b); lastKnownFileType = sourcecode.c.h;' "$W/project.xcodeproj/project.pbxproj" ||
+  flunk "loose.h was not given a list explicitFileType"
+refused "a header whose explicitFileType is a list" 5E7783C80000000000000007 explicitFileType -- --build-dir "$B" \
+  --target Lib "$W/project.xcodeproj"
+lay settings-headermap
+sed '/loose\.h \*\/ = {/,/};/ s/lastKnownFileType = sourcecode\.c\.h;/explicitFileType = sourcecode.c.h; &/' \
+  "$FX/settings-headermap/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
+run --build-dir "$B" --target Lib "$W/project.xcodeproj"
+[ "$rc" = 0 ] && [ -s "$B/project.build/Release/Lib.build/Lib-project-headers.hmap" ] &&
+  pass "a header whose explicitFileType is the string sourcecode.c.h writes the maps" ||
+  flunk "loose.h with explicitFileType sourcecode.c.h: exit $rc, $(cat "$T/err")"
+
 # flags passes the maps, so where hmap refuses a target, flags does too, with hmap's reason: every target of the three
 # real projects (Xcode 27's defaults), and copies taking them past their first refusal to the header maps' own.
 same() {  # WHAT T W ARGS...: hmap refused, and flags with the same reason

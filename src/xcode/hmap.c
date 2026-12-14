@@ -289,8 +289,16 @@ static const char *base_of(const char *path) {
     return b ? b + 1 : path;
 }
 
-static const char *ftype(const BpNode *ref) {
+/* REF's file type, explicitFileType before lastKnownFileType; NULL for none. An explicitFileType that is present but
+ * no string (or holds a NUL) is refused, not passed over for lastKnownFileType: NULL with W failed. */
+static const char *ftype(W *w, const char *id, const BpNode *ref) {
     const char *t = str_at(ref, "explicitFileType");
+    if (!t && ref && bp_type(ref) == BP_DICT && bp_get(ref, "explicitFileType")) {
+        const char *path = str_at(ref, "path");
+        fail(w, "file reference %s (%s) has an explicitFileType that is not a string, or holds a NUL", id,
+             path ? path : "");
+        return NULL;
+    }
     return t ? t : str_at(ref, "lastKnownFileType");
 }
 
@@ -298,8 +306,9 @@ static const char *ftype(const BpNode *ref) {
  * but no golden pins (another header type, or no type and a header's extension). */
 static int is_header(W *w, const char *id, const BpNode *ref) {
     static const char *const exts[] = {"h", "hh", "hpp", "hxx", "h++", "H", "pch", "ipp", "tcc", "inl"};
-    const char *t = ftype(ref), *path = str_at(ref, "path"), *dot;
+    const char *t = ftype(w, id, ref), *path = str_at(ref, "path"), *dot;
     size_t i, n;
+    if (w->failed) return -1;
     if (t && strcmp(t, "sourcecode.c.h") == 0) return 1;
     if (t) {
         n = strlen(t);
@@ -371,8 +380,8 @@ static int records(W *w) {
                     return fail(w, "build file %s of target %s's Headers phase has ATTRIBUTES (%s); no golden pins a "
                                 "header's map entries but for Public, Private or none", bfid, tname ? tname : "", list);
                 }
-                if (!str_at(ro, "isa") || strcmp(str_at(ro, "isa"), "PBXFileReference") != 0 || !ftype(ro) ||
-                    strcmp(ftype(ro), "sourcecode.c.h") != 0)
+                if (!str_at(ro, "isa") || strcmp(str_at(ro, "isa"), "PBXFileReference") != 0 || !ftype(w, ref, ro) ||
+                    strcmp(ftype(w, ref, ro), "sourcecode.c.h") != 0)
                     return fail(w, "target %s's Headers phase holds %s, not a sourcecode.c.h file reference; no golden "
                                 "pins how Xcode maps it", tname ? tname : "", ref);
                 for (a = 0; a < w->nr; a++)
@@ -541,7 +550,7 @@ static void unreached(W *w) {
         const BpNode *o, *ro;
         if (!id || !(o = xp_object(w->p, id)) || !(isa = str_at(o, "isa")) || strcmp(isa, "PBXBuildFile") != 0) continue;
         if (!(ref = str_at(o, "fileRef")) || !(ro = xp_object(w->p, ref)) || !(isa = str_at(ro, "isa")) ||
-            strcmp(isa, "PBXFileReference") != 0 || !(t = ftype(ro)) || strcmp(t, "sourcecode.c.h") != 0)
+            strcmp(isa, "PBXFileReference") != 0 || !(t = ftype(w, ref, ro)) || strcmp(t, "sourcecode.c.h") != 0)
             continue;
         if (!was_seen(w, ref))
             fail(w, "header %s (%s), which build file %s names, is in no group under the project's mainGroup; no "
@@ -619,7 +628,7 @@ static int check_generators(W *w) {
         if (e->kind == XK_MODEL)
             return fail(w, "target %s compiles data model %s, whose generated headers no golden pins in the header maps",
                         t->name, e->path);
-        if (e->phase == XP_RESOURCES && e->ref_id && (ty = ftype(xp_object(w->p, e->ref_id))) &&
+        if (e->phase == XP_RESOURCES && e->ref_id && (ty = ftype(w, e->ref_id, xp_object(w->p, e->ref_id))) &&
             strcmp(ty, "sourcecode.c.h") == 0)
             return fail(w, "target %s copies header %s as a resource; no golden pins it in the header maps", t->name,
                         e->path);
