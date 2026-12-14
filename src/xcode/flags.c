@@ -43,16 +43,16 @@ typedef struct {
 #define DEFAULT_IS(value, arg) {W_DEFAULT_IS, value, NULL, NULL, {arg, NULL}, NULL}
 /* Xcode's VALUE for a TYPE, whose golden shows its argument. */
 #define TYPED_DEFAULT_IS(value, arg, type) {W_DEFAULT_IS, value, NULL, NULL, {arg, NULL}, type}
-/* The product types whose goldens compile settings-compile's On values alike: a static library (On), an application
- * (settings-compile-app's AppOn) and a tool (settings-compile-tool's ToolOn); space-separated, as a cell's type may
- * be. A framework's On (settings-compile-framework-on's FwOn) stays pending on its VFS overlay. */
-#define ON_TYPES STATIC_LIBRARY " " APPLICATION " " TOOL
-/* Those whose goldens compile the Off values alike: the same (Off, AppOff, ToolOff) and a framework
- * (settings-compile-framework-off's FwOff). */
-#define OFF_TYPES ON_TYPES " " FRAMEWORK
+/* The product types whose goldens compile settings-compile's CLANG_ENABLE_MODULES = YES alike: a static library
+ * (On), an application (settings-compile-app's AppOn) and a tool (settings-compile-tool's ToolOn); space-separated, as
+ * a cell's type may be. A framework's (settings-compile-framework-on's FwOn) adds -fmodule-name= and a VFS overlay at
+ * a path no golden pins. */
+#define MODULES_TYPES STATIC_LIBRARY " " APPLICATION " " TOOL
+/* Those whose goldens compile the rest of the On values and the Off values alike: the same (On, Off, AppOn, AppOff,
+ * ToolOn, ToolOff) and a framework (FwOn, settings-compile-framework-off's FwOff). */
+#define COMPILED_TYPES MODULES_TYPES " " FRAMEWORK
 /* VALUE, an On or an Off value, in those, whose argument no golden of another product type shows. */
-#define ON_IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}, ON_TYPES}
-#define OFF_IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}, OFF_TYPES}
+#define COMPILED_IS(value, arg) {W_IS, value, NULL, NULL, {arg, NULL}, COMPILED_TYPES}
 /* VALUE with CLANG_ENABLE_MODULES at MODULES (NULL: unset). */
 #define MODULES_IS(value, modules, arg) {W_IS, value, "CLANG_ENABLE_MODULES", modules, {arg, NULL}, NULL}
 /* A warning settings-warnings sets: unset (settings-empty), YES and NO (its Census and Flipped). */
@@ -176,8 +176,8 @@ static const Row kRows[] = {
       {W_IS, "gnu++0x", NULL, NULL, {"-std=gnu++11", NULL}, NULL},
       {W_IS, "gnu++14", NULL, NULL, {"-std=gnu++14", NULL}, NULL}}},
     /* settings-compile's On (libc++): -stdlib=libc++ in C++ and Objective-C++, nothing in C and Objective-C. */
-    {"CLANG_CXX_LIBRARY", K_CELLS, CXXFAM, {UNSET(NULL), ON_IS("libc++", "-stdlib=libc++")}},
-    {"CLANG_CXX_LIBRARY", K_CELLS, CFAM, {UNSET(NULL), ON_IS("libc++", NULL)}},
+    {"CLANG_CXX_LIBRARY", K_CELLS, CXXFAM, {UNSET(NULL), COMPILED_IS("libc++", "-stdlib=libc++")}},
+    {"CLANG_CXX_LIBRARY", K_CELLS, CFAM, {UNSET(NULL), COMPILED_IS("libc++", NULL)}},
     /* settings-objc's Arc (YES) and NoArc (NO); in C (Arc's C golden) it gives nothing. */
     {"CLANG_ENABLE_OBJC_ARC", K_CELLS, OBJ,
      {UNSET(NULL), {W_IS, "YES", NULL, NULL, {"-fobjc-arc", NULL}, NULL}, {W_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}}},
@@ -187,13 +187,13 @@ static const Row kRows[] = {
      {UNSET(NULL), {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", "YES", {"-fobjc-weak", NULL}, NULL},
       {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", "NO", {"-fobjc-weak", NULL}, NULL},
       {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", "NO", {NULL, NULL}, NULL},
-      {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", NULL, {"-fobjc-weak", NULL}, ON_TYPES},
-      {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", NULL, {NULL, NULL}, OFF_TYPES}}},
+      {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", NULL, {"-fobjc-weak", NULL}, COMPILED_TYPES},
+      {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", NULL, {NULL, NULL}, COMPILED_TYPES}}},
     /* NO gives nothing: settings-compile's Off, a static library, in all four; settings-product-types' Fw, a
      * framework, in Objective-C. YES gives -fmodules in a static library, an application and a tool
      * (settings-compile's On, AppOn, ToolOn, in all four). */
     {"CLANG_ENABLE_MODULES", K_CELLS, ALL,
-     {UNSET(NULL), IS("NO", NULL), {W_IS, "YES", NULL, NULL, {"-fmodules", NULL}, ON_TYPES}}},
+     {UNSET(NULL), IS("NO", NULL), {W_IS, "YES", NULL, NULL, {"-fmodules", NULL}, MODULES_TYPES}}},
     /* -fno-cxx-modules, as the standard and CLANG_ENABLE_MODULES give it together: the standard unset with YES, after
      * -fmodules (settings-warnings-beside's Modules), and nothing with modules unset (settings-empty); gnu++11 with
      * modules unset,
@@ -229,19 +229,19 @@ static const Row kRows[] = {
      {UNSET("-Os"), {W_IS, "s", NULL, NULL, {"-Os", NULL}, NULL}, {W_IS, "3", NULL, NULL, {"-O3", NULL}, NULL},
       {W_IS, "0", NULL, NULL, {"-O0", NULL}, NULL}}},
     /* settings-compile's On (YES) and Off (NO), here and in the next three settings' rows. */
-    {"GCC_NO_COMMON_BLOCKS", K_CELLS, ALL, {UNSET(NULL), ON_IS("YES", "-fno-common"), OFF_IS("NO", NULL)}},
+    {"GCC_NO_COMMON_BLOCKS", K_CELLS, ALL, {UNSET(NULL), COMPILED_IS("YES", "-fno-common"), COMPILED_IS("NO", NULL)}},
     {"ENABLE_NS_ASSERTIONS", K_CELLS, OBJ,
-     {UNSET(NULL), ON_IS("NO", "-DNS_BLOCK_ASSERTIONS=1"), OFF_IS("YES", NULL)}},
-    {"ENABLE_NS_ASSERTIONS", K_CELLS, LC | LCXX, {UNSET(NULL), ON_IS("NO", NULL), OFF_IS("YES", NULL)}},
+     {UNSET(NULL), COMPILED_IS("NO", "-DNS_BLOCK_ASSERTIONS=1"), COMPILED_IS("YES", NULL)}},
+    {"ENABLE_NS_ASSERTIONS", K_CELLS, LC | LCXX, {UNSET(NULL), COMPILED_IS("NO", NULL), COMPILED_IS("YES", NULL)}},
     /* settings-defines', settings-conditions' and settings-inherited-chain's, in C. */
     {"GCC_PREPROCESSOR_DEFINITIONS", K_DEFINES, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     {"ENABLE_STRICT_OBJC_MSGSEND", K_CELLS, OBJ,
-     {UNSET("-DOBJC_OLD_DISPATCH_PROTOTYPES=1"), ON_IS("YES", "-DOBJC_OLD_DISPATCH_PROTOTYPES=0"),
-      OFF_IS("NO", "-DOBJC_OLD_DISPATCH_PROTOTYPES=1")}},
-    {"ENABLE_STRICT_OBJC_MSGSEND", K_CELLS, LC | LCXX, {UNSET(NULL), ON_IS("YES", NULL), OFF_IS("NO", NULL)}},
+     {UNSET("-DOBJC_OLD_DISPATCH_PROTOTYPES=1"), COMPILED_IS("YES", "-DOBJC_OLD_DISPATCH_PROTOTYPES=0"),
+      COMPILED_IS("NO", "-DOBJC_OLD_DISPATCH_PROTOTYPES=1")}},
+    {"ENABLE_STRICT_OBJC_MSGSEND", K_CELLS, LC | LCXX, {UNSET(NULL), COMPILED_IS("YES", NULL), COMPILED_IS("NO", NULL)}},
     {"GCC_ENABLE_OBJC_EXCEPTIONS", K_CELLS, OBJ,
-     {UNSET(NULL), OFF_IS("NO", "-fno-objc-exceptions"), ON_IS("YES", NULL)}},
-    {"GCC_ENABLE_OBJC_EXCEPTIONS", K_CELLS, LC | LCXX, {UNSET(NULL), OFF_IS("NO", NULL), ON_IS("YES", NULL)}},
+     {UNSET(NULL), COMPILED_IS("NO", "-fno-objc-exceptions"), COMPILED_IS("YES", NULL)}},
+    {"GCC_ENABLE_OBJC_EXCEPTIONS", K_CELLS, LC | LCXX, {UNSET(NULL), COMPILED_IS("NO", NULL), COMPILED_IS("YES", NULL)}},
     ROW1("GCC_CW_ASM_SYNTAX", ALL, "-fasm-blocks"),
     /* With DEBUG_INFORMATION_FORMAT: settings-empty's (unset, dwarf), Census' (YES, dwarf-with-dsym), Flipped's (NO,
      * dwarf). */
@@ -296,7 +296,7 @@ static const Row kRows[] = {
     {"GCC_PRECOMPILE_PREFIX_HEADER", K_CELLS, ALL,
      {UNSET(NULL), {W_IS, "YES", NULL, NULL, {NULL, NULL}, NULL}, {W_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}}},
     /* settings-compile's On (YES) and Off (NO): no argument. */
-    {"CLANG_ENABLE_CODE_COVERAGE", K_CELLS, ALL, {UNSET(NULL), ON_IS("YES", NULL), OFF_IS("NO", NULL)}},
+    {"CLANG_ENABLE_CODE_COVERAGE", K_CELLS, ALL, {UNSET(NULL), COMPILED_IS("YES", NULL), COMPILED_IS("NO", NULL)}},
     /* Xcode's DEFAULT_COMPILER, the only value settings gives it (an empty one is it, another refused): every golden
      * of every product type is compiled so, and none shows an argument for it. */
     {"GCC_VERSION", K_CELLS, ALL, {IS("com.apple.compilers.llvm.clang.1_0", NULL)}},

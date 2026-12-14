@@ -1055,13 +1055,8 @@ for nv in GCC_NO_COMMON_BLOCKS=YES GCC_NO_COMMON_BLOCKS=NO ENABLE_NS_ASSERTIONS=
   CLANG_CXX_LIBRARY=libc++ CLANG_ENABLE_OBJC_WEAK=YES CLANG_ENABLE_OBJC_WEAK=NO CLANG_ENABLE_CODE_COVERAGE=YES \
   CLANG_ENABLE_CODE_COVERAGE=NO; do
   _why="${nv%=*} = ${nv#*=} (target:Release): no golden pins its clang arguments in"
-  # The On values (settings-compile's On, AppOn, ToolOn) and the Off values (Off, AppOff, ToolOff, FwOff).
-  case $nv in
-    (GCC_NO_COMMON_BLOCKS=YES | ENABLE_NS_ASSERTIONS=NO | ENABLE_STRICT_OBJC_MSGSEND=YES | GCC_ENABLE_OBJC_EXCEPTIONS=YES | \
-      CLANG_CXX_LIBRARY=libc++ | CLANG_ENABLE_OBJC_WEAK=YES | CLANG_ENABLE_CODE_COVERAGE=YES)
-      _ty="for a com.apple.product-type.bundle, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool" ;;
-    (*) _ty="for a com.apple.product-type.bundle, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool, a com.apple.product-type.framework" ;;
-  esac
+  # The On values (settings-compile's On, AppOn, ToolOn, FwOn) and the Off values (Off, AppOff, ToolOff, FwOff).
+  _ty="for a com.apple.product-type.bundle, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool, a com.apple.product-type.framework"
   as_type "OTHER_CFLAGS = \"\";\\n${nv%=*} = ${nv#*=};" bundle
   # shellcheck disable=SC2086
   run "$W" --all-refusals $ALL --language objective-c "$W/project.xcodeproj"
@@ -1084,6 +1079,23 @@ for nv in GCC_NO_COMMON_BLOCKS=maybe ENABLE_NS_ASSERTIONS=maybe ENABLE_STRICT_OB
       -- $ALL --language "$l" "$W/project.xcodeproj"
   done
 done
+# A framework's On values, as settings-compile-framework-on's FwOn shows them: its goldens are ToolOn's but for the
+# module name, the VFS overlay and the header map it reads (which modules YES brings, refused for a framework) and a
+# tool's -fvisibility=hidden. With modules NO, as ColorPicker, they compile there.
+_ev=1
+for l in c objective-c c++ objective-c++; do
+  grep -v -e '^-fmodule-name=' -e '^-ivfsoverlay$' -e 'VFS/all-product-headers\.yaml$' -e 'all-non-framework-target-headers\.hmap$' \
+    "$FX/settings-compile-framework-on/golden.flags.FwOn.$l.txt" | sed 's/FwOn/X/g' >"$T/fwon"
+  grep -v -e '^-fvisibility=hidden$' -e 'all-target-headers\.hmap$' "$FX/settings-compile-tool/golden.flags.ToolOn.$l.txt" |
+    sed 's/ToolOn/X/g' | cmp -s - "$T/fwon" || _ev=0
+done
+[ "$_ev" = 1 ] && pass "settings-compile-framework-on's FwOn compiles the On values as ToolOn, in each language" ||
+  flunk "FwOn's goldens are not ToolOn's but for its modules and visibility"
+as_type 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = NO;\nGCC_NO_COMMON_BLOCKS = YES;\nENABLE_NS_ASSERTIONS = NO;\nENABLE_STRICT_OBJC_MSGSEND = YES;\nCLANG_CXX_LIBRARY = libc++;\nGCC_ENABLE_OBJC_EXCEPTIONS = YES;\nCLANG_ENABLE_CODE_COVERAGE = YES;' framework
+# shellcheck disable=SC2086
+run "$W" $ALL --language objective-c++ "$W/project.xcodeproj"
+has "a framework's On values, modules NO, in Objective-C++, as FwOn" -fno-common -DNS_BLOCK_ASSERTIONS=1 \
+  -DOBJC_OLD_DISPATCH_PROTOTYPES=0 -stdlib=libc++
 # CLANG_ENABLE_OBJC_WEAK = YES with ARC unset, in a static library: -fobjc-weak after the standard's -std=, as On.
 gen 'OTHER_CFLAGS = "";\nCLANG_ENABLE_OBJC_WEAK = YES;'
 # shellcheck disable=SC2086

@@ -1,7 +1,4 @@
-colorpicker-3.2.9	ColorPicker	drydock-xcode: target ColorPicker, objective-c: CLANG_CXX_LIBRARY = libc++ (project:Release): no golden pins its clang arguments in objective-c for a com.apple.product-type.framework, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool
-colorpicker-3.2.9	ColorPicker	drydock-xcode: target ColorPicker, objective-c: GCC_NO_COMMON_BLOCKS = YES (project:Release): no golden pins its clang arguments in objective-c for a com.apple.product-type.framework, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool
-colorpicker-3.2.9	ColorPicker	drydock-xcode: target ColorPicker, objective-c: ENABLE_NS_ASSERTIONS = NO (project:Release): no golden pins its clang arguments in objective-c for a com.apple.product-type.framework, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool
-colorpicker-3.2.9	ColorPicker	drydock-xcode: target ColorPicker, objective-c: ENABLE_STRICT_OBJC_MSGSEND = YES (project:Release): no golden pins its clang arguments in objective-c for a com.apple.product-type.framework, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool
+colorpicker-3.2.9	ColorPicker	(described)
 iterm2-3.0.15	SSKeychain	(described)
 iterm2-3.0.15	iTerm2	drydock-xcode: target iTerm2, objective-c: flags needs the header maps hmap cannot write: target iTerm2 compiles data model Model.xcdatamodeld: its current version Model.xcdatamodel is not a directory; no golden pins the headers it may generate in the header maps
 iterm2-3.0.15	iTerm2Shared	(described)
