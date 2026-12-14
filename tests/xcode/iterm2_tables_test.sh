@@ -462,16 +462,15 @@ done
 HMAP='flags needs the header maps hmap cannot write'
 vfs() { echo "HEADERMAP_USES_VFS, which the header maps read, has no value drydock can give it: HEADERMAP_USES_VFS (default:27): drydock does not model Xcode 27's HEADERMAP_USES_VFS for a com.apple.product-type.$1, which the product type, the host or the project gives"; }
 PROTO="GCC_WARN_PROTOTYPE_CONVERSION = NO (project:Deployment): Xcode 27.2 does not know it as flags does, and its name says it bears on a compile"
-CPP="file reference A6C1FD491FC2A0B0006B9A69 (cpp-lru-cache/include/lrucache.hpp) is a sourcecode.cpp.h; no golden pins how Xcode maps a header of that type"
 cat >"$T/refusals" <<EOF
 iterm2-3.0.15${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $(vfs application)
 iterm2-3.0.15${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $PROTO
 iterm2-3.0.15${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $PROTO
 iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $(vfs tool)
 iterm2-3.2.9${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $(vfs application)
-iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $CPP
-iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c: $HMAP: $CPP
-iterm2-3.2.9${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $HMAP: $CPP
+iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $PROTO
+iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c: $PROTO
+iterm2-3.2.9${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $PROTO
 iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $(vfs tool)
 colorpicker-3.2.9${TAB}ColorPicker${TAB}drydock-xcode: target ColorPicker, objective-c: $HMAP: $(vfs framework)
 EOF

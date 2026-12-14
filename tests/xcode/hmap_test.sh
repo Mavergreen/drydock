@@ -11,7 +11,8 @@
 #   unterminated string, a key clang's lookup does not reach), one with a string not UTF-8 and one whose rows pass the
 #   output cap, exit 1, nothing printed, in time linear in its size and rows; it reads both byte orders. Refused, exit 1, nothing written, naming the setting, its value and where it
 #   is set: a header-map setting at a value no golden pins (hmap and flags alike); and, naming the headers, two
-#   headers one key names (case-insensitively, as clang looks keys up), a header in two Headers phases but as two targets' project header, a script
+#   headers one key names (case-insensitively, as clang looks keys up) but for project headers at their own paths in
+#   the order of their ids, the first kept, or one header twice, a header in two Headers phases but as two targets' project header, a script
 #   phase's outputs (which Xcode may map), a target whose temporary directory leaves --build-dir. With --all-refusals,
 #   a target with no refusal is written the same, exit 0; one with refusals writes nothing and lists every one, the
 #   plain run's first, exit 1, as flags --all-refusals lists them too; one key's headers in the order drydock
@@ -435,26 +436,50 @@ for h in B.h a.h; do
   lower=$(echo "$h" | tr 'B' 'b')
   refused "two headers keyed $h" "$h" "GroupB/sub/$h" "$lower" -- --build-dir "$B" --target Other "$W/project.xcodeproj"
 done
-# Many headers one key names: each map's refusals name them in the order drydock reaches them, whatever order the
-# host's qsort leaves equal keys in: own-target-headers the phase's (d00 first), project-headers the group walk's,
-# which takes a group's children last first (d23 first).
-lay settings-header-two-phases
-i=0
-while [ "$i" -lt 24 ]; do mkdir -p "$W/d$((i / 10))$((i % 10))" && : >"$W/d$((i / 10))$((i % 10))/dup.h" || exit 1; i=$((i + 1)); done
-awk 'function each(fmt,   i, n) { for (i = 0; i < 24; i++) { n = sprintf("%02d", i); printf fmt, n, n, n } }
-  { print }
-  /Begin PBXBuildFile section/ { each("\t\tD0D2000000000000000000%s /* dup.h in Headers */ = {\n\t\t\tisa = PBXBuildFile;\n\t\t\tfileRef = D0D1000000000000000000%s /* d%s/dup.h */;\n\t\t};\n") }
-  /Begin PBXFileReference section/ { each("\t\tD0D1000000000000000000%s /* d%s/dup.h */ = {\n\t\t\tisa = PBXFileReference;\n\t\t\tlastKnownFileType = sourcecode.c.h;\n\t\t\tpath = d%s/dup.h;\n\t\t\tsourceTree = \"<group>\";\n\t\t};\n") }
-  /^\t\t\t\tB2A400000000000000000004 \/\* shared\.h \*\/,$/ { each("\t\t\t\tD0D1000000000000000000%s /* d%s/dup.h%.0s */,\n") }
-  /^\t\t\t\tB2A400000000000000000007 \/\* Lib\.h in Headers \*\/,$/ { each("\t\t\t\tD0D2000000000000000000%s /* dup.h in Headers%.0s%.0s */,\n") }' \
-  "$FX/settings-header-two-phases/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj" || exit 1
+# Many headers one key names (settings-header-same-name's dup.h, 24 times): each a project header at its own path, the
+# first in the phase's and the groups' order, which is the first by id, is kept in own-target-headers and
+# project-headers; public, each map's refusals name them in the order drydock reaches them, whatever order the host's
+# qsort leaves equal keys in: the phase's in own-target-headers, the groups' in project-headers, d00 first in each.
+dups() {  # ATTRIBUTES: settings-header-two-phases with d00/dup.h to d23/dup.h in Lib's phase and its group
+  lay settings-header-two-phases
+  i=0
+  while [ "$i" -lt 24 ]; do mkdir -p "$W/d$((i / 10))$((i % 10))" && : >"$W/d$((i / 10))$((i % 10))/dup.h" || exit 1; i=$((i + 1)); done
+  awk -v a="$1" 'function each(fmt,   i, n) { for (i = 0; i < 24; i++) { n = sprintf("%02d", i); printf fmt, n, n, n } }
+    { print }
+    /Begin PBXBuildFile section/ { each("\t\tD0D2000000000000000000%s /* dup.h in Headers */ = {\n\t\t\tisa = PBXBuildFile;\n\t\t\tfileRef = D0D1000000000000000000%s /* d%s/dup.h */;\n" a "\t\t};\n") }
+    /Begin PBXFileReference section/ { each("\t\tD0D1000000000000000000%s /* d%s/dup.h */ = {\n\t\t\tisa = PBXFileReference;\n\t\t\tlastKnownFileType = sourcecode.c.h;\n\t\t\tpath = d%s/dup.h;\n\t\t\tsourceTree = \"<group>\";\n\t\t};\n") }
+    /^\t\t\t\tB2A400000000000000000004 \/\* shared\.h \*\/,$/ { each("\t\t\t\tD0D1000000000000000000%s /* d%s/dup.h%.0s */,\n") }
+    /^\t\t\t\tB2A400000000000000000007 \/\* Lib\.h in Headers \*\/,$/ { each("\t\t\t\tD0D2000000000000000000%s /* dup.h in Headers%.0s%.0s */,\n") }' \
+    "$FX/settings-header-two-phases/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj" || exit 1
+}
+dups ''
+run --build-dir "$B" --target Lib "$W/project.xcodeproj"
+dump "$B/project.build/Release/Lib.build/Lib-own-target-headers.hmap"
+cp "$T/raw" "$T/own"
+dump "$B/project.build/Release/Lib.build/Lib-project-headers.hmap"
+[ "$rc" = 0 ] && [ "$(grep -c 'dup\.h' "$T/own")" = 2 ] && grep -q "^dup\.h	$W/d00/	dup\.h\$" "$T/own" &&
+  grep -q "^Lib/dup\.h	$W/d00/	dup\.h\$" "$T/own" && [ "$(grep -c 'dup\.h' "$T/raw")" = 1 ] &&
+  grep -q "^dup\.h	$W/d00/	dup\.h\$" "$T/raw" &&
+  pass "one key's 24 project headers: d00, first in the phase, the groups and by id, kept in both maps" ||
+  flunk "one key's 24 project headers: exit $rc, $(cat "$T/err") $(cat "$T/own" "$T/raw" | tr '\n' ' ')"
+dups '\t\t\tsettings = {ATTRIBUTES = (Public, ); };\n'
 run --all-refusals --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib "$W/project.xcodeproj"
-grep 'keys dup\.h' "$T/err" | sed -E 's/.*header map ([a-z-]+): keys dup\.h \([^,]*\/d([0-9]+)\/[^)]*\) and dup\.h \([^,]*\/d([0-9]+)\/.*/\1 \2 \3/' >"$T/pairs"
-want=$(i=0; while [ "$i" -lt 23 ]; do printf 'own-target-headers %02d %02d\n' "$i" $((i + 1)); i=$((i + 1)); done
-  i=23; while [ "$i" -gt 0 ]; do printf 'project-headers %02d %02d\n' "$i" $((i - 1)); i=$((i - 1)); done)
+grep 'keys \(Lib/\)*dup\.h' "$T/err" |
+  sed -E 's/.*header map ([a-z-]+): keys [^ ]* \([^)]*\/d([0-9]+)\/dup\.h\) and [^ ]* \([^)]*\/d([0-9]+)\/dup\.h\).*/\1 \2 \3/' >"$T/pairs"
+want=$(for m in own-target-headers all-target-headers project-headers all-non-framework-target-headers; do
+  i=0; while [ "$i" -lt 23 ]; do printf '%s %02d %02d\n' "$m" "$i" $((i + 1)); i=$((i + 1)); done
+done)
 if [ "$rc" = 1 ] && [ "$(cat "$T/pairs")" = "$want" ]; then
-  pass "one key's 24 headers: own-target-headers refused d00 to d23, project-headers d23 to d00"
-else flunk "one key's 24 headers: exit $rc, refused in this order: $(tr "\n" ";" <"$T/pairs")"; fi
+  pass "one key's 24 public headers: each map refused d00 to d23"
+else flunk "one key's 24 public headers: exit $rc, refused in this order: $(tr "\n" ";" <"$T/pairs")"; fi
+# One key for two project headers at their own paths, the first in the phase's order not the first by id: no golden
+# pins which Xcode keeps then.
+lay settings-header-same-name
+sed -e 's/B2A500000000000000000006/B2A50000000000000000000X/g' -e 's/B2A500000000000000000008/B2A500000000000000000006/g' \
+  -e 's/B2A50000000000000000000X/B2A500000000000000000008/g' \
+  "$FX/settings-header-same-name/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
+refused "one key for two project headers whose ids are in the other order" 'keys dup.h' b/dup.h a/dup.h -- \
+  --build-dir "$B" --target Lib "$W/project.xcodeproj"
 # A header in two targets' Headers phases.
 lay settings-headermap
 awk '{ print } /^\t*5E7783C80000000000000021 \/\* other\.h in Headers \*\/,$/ { print "\t\t\t\t5E7783C80000000000000017 /* a.h in Headers */," }' \
@@ -486,12 +511,12 @@ refused "a --build-dir that does not exist" "$T/nowhere" -- --build-dir "$T/nowh
 
 # --all-refusals lists every refusal of the header maps: each setting, then the headers, past the first.
 with 'ALWAYS_USE_SEPARATE_HEADERMAPS = YES;\n\t\t\t\tUSE_HEADER_SYMLINKS = YES;'
-sed '/loose\.h \*\/ = {/,/};/ s/sourcecode\.c\.h/sourcecode.cpp.h/' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" &&
+sed '/loose\.h \*\/ = {/,/};/ s/sourcecode\.c\.h/sourcecode.objcpp.h/' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" &&
   cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj"
 refused "two header-map settings and a header type" ALWAYS_USE_SEPARATE_HEADERMAPS -- --build-dir "$B" --sdk-path "$S" \
   --target Lib "$W/project.xcodeproj"
 if [ "$(wc -l <"$T/cerr" | tr -d ' ')" = 3 ] && sed -n 2p "$T/cerr" | grep -q '^drydock-xcode: target Lib: USE_HEADER_SYMLINKS = YES' &&
-  sed -n 3p "$T/cerr" | grep -q '^drydock-xcode: target Lib: file reference 5E7783C80000000000000007 (loose.h) is a sourcecode.cpp.h'; then
+  sed -n 3p "$T/cerr" | grep -q '^drydock-xcode: target Lib: file reference 5E7783C80000000000000007 (loose.h) is a sourcecode.objcpp.h'; then
   pass "hmap --all-refusals lists all three, in the plain run's order"
 else flunk "hmap --all-refusals: $(cat "$T/cerr")"; fi
 rm -rf "$B" && mkdir -p "$B"
@@ -544,7 +569,7 @@ walk() {
       -e '/5E7783C80000000000000006 \/\* other\.h \*\/ = {/,/};/ s|path = other\.h;|path = GroupB/other.h;|' \
       -e '/5E7783C80000000000000006 \/\* other\.h \*\/ = {/,/};/ s|sourceTree = "<group>";|sourceTree = SOURCE_ROOT;|' \
       -e '/5E7783C80000000000000003 \/\* b\.h \*\/ = {/,/};/ s|path = b\.h;|path = "b'"$_e"'.h";|' \
-      -e '/loose\.h \*\/ = {/,/};/ s/sourcecode\.c\.h/sourcecode.cpp.h/' \
+      -e '/loose\.h \*\/ = {/,/};/ s/sourcecode\.c\.h/sourcecode.objcpp.h/' \
     >"$W/project.xcodeproj/project.pbxproj"
 }
 # lines PREFIX TEXT...: $T/cerr is one line per TEXT, in order, each PREFIX then TEXT.
@@ -568,8 +593,8 @@ set -- "target Lib copies header GroupA/res.h as a resource" "target Lib copies 
   "build file 5E7783C80000000000000017 of target Lib's Headers phase has ATTRIBUTES (Public, Private)" \
   "PRODUCT_NAME = Renamed (target:Release) is not the target's name" \
   "header $W/GroupB/b$_e.h's key b$_e.h is not ASCII" "header $W/GroupB/b$_e.h's key Lib/b$_e.h is not ASCII" \
+  "file reference 5E7783C80000000000000007 (loose.h) is a sourcecode.objcpp.h" \
   "variant group 5E7783C8000000000000F0F2 holds header 5E7783C8000000000000F0F3" \
-  "file reference 5E7783C80000000000000007 (loose.h) is a sourcecode.cpp.h" \
   "header 5E7783C80000000000000006 (GroupB/other.h), which build file 5E7783C80000000000000021 names, is in no group" \
   "header 5E7783C80000000000000004 (GroupB/sub/c.h), which build file 5E7783C80000000000000019 names, is in no group" \
   "header map project-headers: keys X.h" "header map project-headers: keys Y.h"
@@ -622,12 +647,12 @@ awk '
     /^\t*5E7783C80000000000000007 \/\* loose\.h \*\/,$/ { print "\t\t\t\t5E7783C800000000000000F7," }' \
   "$FX/settings-headermap/project.xcodeproj/project.pbxproj" |
   sed -e 's/name = Lib;/name = "..\/..\/..\/x";/' -e 's/PRODUCT_NAME = "$(TARGET_NAME)";/PRODUCT_NAME = Lib;/' \
-    -e '/loose\.h \*\/ = {/,/};/ s/sourcecode\.c\.h/sourcecode.cpp.h/' >"$W/project.xcodeproj/project.pbxproj"
+    -e '/loose\.h \*\/ = {/,/};/ s/sourcecode\.c\.h/sourcecode.objcpp.h/' >"$W/project.xcodeproj/project.pbxproj"
 refused "a temporary directory leaving --build-dir, and a header type" TARGET_TEMP_DIR -- --build-dir "$B" \
   --target ../../../x "$W/project.xcodeproj"
 lines 'drydock-xcode: target ../../../x: ' 'TARGET_TEMP_DIR = ' 'target ../../../x copies header GroupA/res.h as a resource' \
   "PRODUCT_NAME = Lib (target:Release) is not the target's name" \
-  'file reference 5E7783C80000000000000007 (loose.h) is a sourcecode.cpp.h' &&
+  'file reference 5E7783C80000000000000007 (loose.h) is a sourcecode.objcpp.h' &&
   pass "hmap --all-refusals goes on past the directory" || flunk "hmap --all-refusals, the directory:$_bad $(cat "$T/cerr")"
 
 # A header that is not there: in a group and no phase it is mapped to its path (settings-header-missing's gone.h); in a
@@ -694,11 +719,25 @@ awk '!done && /PRODUCT_NAME = "\$\(TARGET_NAME\)";/ { sub(/"\$\(TARGET_NAME\)"/,
   "$FX/settings-headermap/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
 refused "another target's PRODUCT_NAME other than its name" "target Lib's PRODUCT_NAME is Renamed" -- \
   --build-dir "$B" --target Other "$W/project.xcodeproj"
-# Header types no golden pins: another header type, and a header's extension without a type.
+# A sourcecode.cpp.h header in a group is mapped as a C header is (settings-header-same-name's lru.hpp); in a Headers
+# phase it is refused. Header types no golden pins: another header type, and a header's extension without a type.
 lay settings-headermap
 sed '/loose\.h \*\/ = {/,/};/ s/sourcecode\.c\.h/sourcecode.cpp.h/' "$FX/settings-headermap/project.xcodeproj/project.pbxproj" \
   >"$W/project.xcodeproj/project.pbxproj"
-refused "a sourcecode.cpp.h header" 5E7783C80000000000000007 loose.h sourcecode.cpp.h -- --build-dir "$B" --target Lib \
+run --build-dir "$B" --target Lib "$W/project.xcodeproj"
+dump "$B/project.build/Release/Lib.build/Lib-project-headers.hmap"
+[ "$rc" = 0 ] && grep -q "^loose\.h	$W/GroupA/	loose\.h\$" "$T/raw" &&
+  pass "a sourcecode.cpp.h header in a group is mapped to its path" ||
+  flunk "loose.h a sourcecode.cpp.h: exit $rc, $(cat "$T/err") $(cat "$T/raw")"
+lay settings-headermap
+sed '/c\.h \*\/ = {/,/};/ s/sourcecode\.c\.h/sourcecode.cpp.h/' "$FX/settings-headermap/project.xcodeproj/project.pbxproj" \
+  >"$W/project.xcodeproj/project.pbxproj"
+refused "a sourcecode.cpp.h header in a Headers phase" 5E7783C80000000000000004 sourcecode.cpp.h 'headers phase' -- \
+  --build-dir "$B" --target Lib "$W/project.xcodeproj"
+lay settings-headermap
+sed '/loose\.h \*\/ = {/,/};/ s/sourcecode\.c\.h/sourcecode.objcpp.h/' "$FX/settings-headermap/project.xcodeproj/project.pbxproj" \
+  >"$W/project.xcodeproj/project.pbxproj"
+refused "another header type" 5E7783C80000000000000007 loose.h sourcecode.objcpp.h -- --build-dir "$B" --target Lib \
   "$W/project.xcodeproj"
 lay settings-headermap
 sed '/loose\.h \*\/ = {/,/};/ { /lastKnownFileType/d; }' "$FX/settings-headermap/project.xcodeproj/project.pbxproj" \

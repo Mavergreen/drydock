@@ -189,8 +189,9 @@ static void put32(uint8_t *p, uint32_t v) {
 
 typedef struct {
     char *key, *prefix, *suffix;
-    char *what;   /* the header it maps, for a refusal */
-    size_t seq;   /* its place in the order added, so equal keys sort the same on every host */
+    char *what;        /* the header it maps, for a refusal */
+    const char *ref;   /* its file reference */
+    size_t seq;        /* its place in the order added, so equal keys sort the same on every host */
 } Ent;
 typedef struct {
     Ent *e;
@@ -264,6 +265,7 @@ typedef struct {
     Rec *r;
     size_t nr, capr;
     Map maps[XH_NMAPS];
+    const char *ref_now;   /* the file reference of the entries add() adds */
     const char **seen;   /* group walk: the ids visited, open addressing */
     size_t capseen, nseen;
     /* The census: each refusal added at WHERE, rooted at itself, and the walk goes on past it (go_on), unless FATAL. */
@@ -355,14 +357,18 @@ static const char *ftype(W *w, const char *id, const BpNode *ref) {
     return t ? t : str_at(ref, "lastKnownFileType");
 }
 
-/* A file reference that is a header: 1 for sourcecode.c.h, 0 for what is not one; -1 refused, for what may be one
- * but no golden pins (another header type, or no type and a header's extension). */
+/* A header type the maps hold: sourcecode.c.h, and sourcecode.cpp.h in a group and no phase (settings-header-same-name's
+ * lru.hpp, mapped as a C header is). */
+static int mapped_type(const char *t) { return strcmp(t, "sourcecode.c.h") == 0 || strcmp(t, "sourcecode.cpp.h") == 0; }
+
+/* A file reference that is a header: 1 for a type mapped_type names, 0 for what is not one; -1 refused, for what may
+ * be one but no golden pins (another header type, or no type and a header's extension). */
 static int is_header(W *w, const char *id, const BpNode *ref) {
     static const char *const exts[] = {"h", "hh", "hpp", "hxx", "h++", "H", "pch", "ipp", "tcc", "inl"};
     const char *t = ftype(w, id, ref), *path = str_at(ref, "path"), *dot;
     size_t i, n;
     if (w->failed) return -1;
-    if (t && strcmp(t, "sourcecode.c.h") == 0) return 1;
+    if (t && mapped_type(t)) return 1;
     if (t) {
         n = strlen(t);
         if ((n > 2 && strcmp(t + n - 2, ".h") == 0) || strstr(t, ".h."))
@@ -532,6 +538,7 @@ static int add(W *w, int map, const char *key0, const char *key1, const char *pr
         m->cap = nc;
     }
     m->e[m->n].seq = m->n;
+    m->e[m->n].ref = w->ref_now;
     if (!(m->e[m->n].key = dup2s(key0, key1))) return fail(w, "out of memory");
     if (!(m->e[m->n].prefix = dup2s(prefix0, prefix1))) { free(m->e[m->n].key); return fail(w, "out of memory"); }
     if (!(m->e[m->n].suffix = dup2s(suffix, ""))) {
@@ -663,7 +670,8 @@ static int project_headers(W *w) {
         isa = str_at(o, "isa");
         if (isa && (strcmp(isa, "PBXGroup") == 0 || strcmp(isa, "PBXVariantGroup") == 0)) {
             const BpNode *kids = list_at(o, "children");
-            for (i = 0; i < cnt(kids); i++) {
+            /* Pushed last first, so the walk reaches a group's children in its order, as Xcode lists them. */
+            for (i = cnt(kids); i-- > 0;) {
                 const char *k = elem(kids, i);
                 if (!k) {
                     fail(w, "group %s lists a child that is not an object id", id);
@@ -693,6 +701,7 @@ static int project_headers(W *w) {
             char *abs;
             if ((r = is_header(w, id, o)) < 0 && !go_on(w)) break;
             if (r <= 0) continue;
+            w->ref_now = id;
             if (!(abs = abs_path(w, id, 1))) {
                 if (go_on(w)) continue;
                 break;
@@ -722,7 +731,7 @@ static int check_generators(W *w) {
             fail(w, "target %s compiles data model %s, whose generated headers no golden pins in the header maps",
                  t->name, e->path);
         else if (e->phase == XP_RESOURCES && e->ref_id && (ty = ftype(w, e->ref_id, xp_object(w->p, e->ref_id))) &&
-                 strcmp(ty, "sourcecode.c.h") == 0)
+                 mapped_type(ty))
             fail(w, "target %s copies header %s as a resource; no golden pins it in the header maps", t->name, e->path);
         if (w->failed && !go_on(w)) return -1;
     }
@@ -751,6 +760,7 @@ static int build_maps(W *w) {
         const Rec *r = &w->r[i];
         const char *base = base_of(r->abs);
         int named = strcmp(r->vis, "project") != 0, done = 0;
+        w->ref_now = r->ref;
         if (needs_check(w, i)) {
             for (j = 0; j < i && !done; j++) done = strcmp(w->r[j].tid, r->tid) == 0 && needs_check(w, j);
             if (!done && check_named(w, r->tid, r->tname) && !go_on(w)) return -1;
@@ -786,21 +796,71 @@ static void free_maps(W *w) {
     free(w->seen);
 }
 
-/* Two keys clang reads as one: refused. */
+static void free_ent(Ent *e) {
+    free(e->key);
+    free(e->prefix);
+    free(e->suffix);
+    free(e->what);
+}
+
+/* A and B are one entry for one header (settings-header-same-name's twice.h, two file references to one file). */
+static int same_entry(const Ent *a, const Ent *b) {
+    return strcmp(a->key, b->key) == 0 && strcmp(a->prefix, b->prefix) == 0 && strcmp(a->suffix, b->suffix) == 0 &&
+           strcmp(a->what, b->what) == 0;
+}
+
+/* Entry E maps its header to the header's own path (not TARGET/NAME). */
+static int own_path(const Ent *e) {
+    size_t n = strlen(e->prefix);
+    return strncmp(e->what, e->prefix, n) == 0 && strcmp(e->what + n, e->suffix) == 0;
+}
+
+/* Run E[0..N) of keys clang reads as one: 1 when Xcode's choice is pinned, the first kept. The same entry, each time
+ * (same_entry); or, in own-target-headers and
+ * project-headers, one key naming headers each at its own path (a/dup.h and b/dup.h), the first in the phase's or the
+ * groups' order kept, as Xcode keeps a/dup.h, where that one is also the first by file reference id, the order the
+ * golden does not tell from those. */
+static int pinned_run(int map, const Ent *e, size_t n) {
+    size_t i;
+    int same = 1, own = map == XH_OWN_TARGET_HEADERS || map == XH_PROJECT_HEADERS;
+    for (i = 1; i < n; i++) {
+        if (!same_entry(&e[0], &e[i])) same = 0;
+        if (strcmp(e[0].key, e[i].key) != 0 || !own_path(&e[i]) || !e[i].ref || !e[0].ref ||
+            strcmp(e[0].ref, e[i].ref) >= 0)
+            own = 0;
+    }
+    return same || (own && own_path(&e[0]));
+}
+
+/* Two keys clang reads as one: the first kept where pinned_run says Xcode's choice is pinned, else refused. */
 static int collisions(W *w) {
     int m;
-    size_t i;
+    size_t i, j, k, out;
     for (m = 0; m < XH_NMAPS; m++) {
         Map *mp = &w->maps[m];
         qsort(mp->e, mp->n, sizeof *mp->e, by_key);
-        for (i = 1; i < mp->n; i++)
-            if (casecmp(mp->e[i - 1].key, mp->e[i].key) == 0 &&
-                fail(w, "header map %s: keys %s (%s%s, header %s) and %s (%s%s, header %s) are one to clang, which "
+        for (i = 0, out = 0; i < mp->n; i = j) {
+            for (j = i + 1; j < mp->n && casecmp(mp->e[i].key, mp->e[j].key) == 0; j++) {}
+            if (j - i > 1 && pinned_run(m, &mp->e[i], j - i)) {
+                for (k = i + 1; k < j; k++) free_ent(&mp->e[k]);
+                mp->e[out++] = mp->e[i];
+                continue;
+            }
+            for (k = i; k < j; k++) {
+                if (k > i &&
+                    fail(w, "header map %s: keys %s (%s%s, header %s) and %s (%s%s, header %s) are one to clang, which "
                             "looks keys up case-insensitively; no golden pins which Xcode keeps", kRoles[m],
-                            mp->e[i - 1].key, mp->e[i - 1].prefix, mp->e[i - 1].suffix, mp->e[i - 1].what, mp->e[i].key,
-                            mp->e[i].prefix, mp->e[i].suffix, mp->e[i].what) &&
-                !go_on(w))
-                return -1;
+                            mp->e[k - 1].key, mp->e[k - 1].prefix, mp->e[k - 1].suffix, mp->e[k - 1].what, mp->e[k].key,
+                            mp->e[k].prefix, mp->e[k].suffix, mp->e[k].what) &&
+                    !go_on(w)) {
+                    for (; k < mp->n; k++) mp->e[out++] = mp->e[k];
+                    mp->n = out;
+                    return -1;
+                }
+                mp->e[out++] = mp->e[k];
+            }
+        }
+        mp->n = out;
     }
     return 0;
 }
