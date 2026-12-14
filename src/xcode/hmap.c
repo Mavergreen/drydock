@@ -188,6 +188,7 @@ static void put32(uint8_t *p, uint32_t v) {
 typedef struct {
     char *key, *prefix, *suffix;
     char *what;   /* the header it maps, for a refusal */
+    size_t seq;   /* its place in the order added, so equal keys sort the same on every host */
 } Ent;
 typedef struct {
     Ent *e;
@@ -197,7 +198,8 @@ typedef struct {
 static int by_key(const void *a, const void *b) {
     const Ent *x = a, *y = b;
     int c = casecmp(x->key, y->key);
-    return c ? c : strcmp(x->key, y->key);
+    if (!c) c = strcmp(x->key, y->key);
+    return c ? c : x->seq < y->seq ? -1 : x->seq > y->seq;
 }
 
 /* The map as clang reads it, little-endian; *buf malloc'd. */
@@ -519,6 +521,7 @@ static int add(W *w, int map, const char *key0, const char *key1, const char *pr
         m->e = e;
         m->cap = nc;
     }
+    m->e[m->n].seq = m->n;
     if (!(m->e[m->n].key = dup2s(key0, key1))) return fail(w, "out of memory");
     if (!(m->e[m->n].prefix = dup2s(prefix0, prefix1))) { free(m->e[m->n].key); return fail(w, "out of memory"); }
     if (!(m->e[m->n].suffix = dup2s(suffix, ""))) {

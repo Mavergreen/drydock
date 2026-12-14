@@ -14,7 +14,8 @@
 #   headers one key names (case-insensitively, as clang looks keys up), a header in two Headers phases, a script
 #   phase's outputs (which Xcode may map), a target whose temporary directory leaves --build-dir. With --all-refusals,
 #   a target with no refusal is written the same, exit 0; one with refusals writes nothing and lists every one, the
-#   plain run's first, exit 1, as flags --all-refusals lists them too. Usage errors exit 2.
+#   plain run's first, exit 1, as flags --all-refusals lists them too; one key's headers in the order drydock
+#   reaches them, on every host. Usage errors exit 2.
 set -u
 : "${DRYDOCK_XCODE:?names the built drydock-xcode (CTest sets it)}"
 X=$DRYDOCK_XCODE
@@ -434,6 +435,26 @@ for h in B.h a.h; do
   lower=$(echo "$h" | tr 'B' 'b')
   refused "two headers keyed $h" "$h" "GroupB/sub/$h" "$lower" -- --build-dir "$B" --target Other "$W/project.xcodeproj"
 done
+# Many headers one key names: each map's refusals name them in the order drydock reaches them, whatever order the
+# host's qsort leaves equal keys in: own-target-headers the phase's (d00 first), project-headers the group walk's,
+# which takes a group's children last first (d23 first).
+lay settings-header-two-phases
+i=0
+while [ "$i" -lt 24 ]; do mkdir -p "$W/d$((i / 10))$((i % 10))" && : >"$W/d$((i / 10))$((i % 10))/dup.h" || exit 1; i=$((i + 1)); done
+awk 'function each(fmt,   i, n) { for (i = 0; i < 24; i++) { n = sprintf("%02d", i); printf fmt, n, n, n } }
+  { print }
+  /Begin PBXBuildFile section/ { each("\t\tD0D2000000000000000000%s /* dup.h in Headers */ = {\n\t\t\tisa = PBXBuildFile;\n\t\t\tfileRef = D0D1000000000000000000%s /* d%s/dup.h */;\n\t\t};\n") }
+  /Begin PBXFileReference section/ { each("\t\tD0D1000000000000000000%s /* d%s/dup.h */ = {\n\t\t\tisa = PBXFileReference;\n\t\t\tlastKnownFileType = sourcecode.c.h;\n\t\t\tpath = d%s/dup.h;\n\t\t\tsourceTree = \"<group>\";\n\t\t};\n") }
+  /^\t\t\t\tB2A400000000000000000004 \/\* shared\.h \*\/,$/ { each("\t\t\t\tD0D1000000000000000000%s /* d%s/dup.h%.0s */,\n") }
+  /^\t\t\t\tB2A400000000000000000007 \/\* Lib\.h in Headers \*\/,$/ { each("\t\t\t\tD0D2000000000000000000%s /* dup.h in Headers%.0s%.0s */,\n") }' \
+  "$FX/settings-header-two-phases/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj" || exit 1
+run --all-refusals --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib "$W/project.xcodeproj"
+grep 'keys dup\.h' "$T/err" | sed -E 's/.*header map ([a-z-]+): keys dup\.h \([^,]*\/d([0-9]+)\/[^)]*\) and dup\.h \([^,]*\/d([0-9]+)\/.*/\1 \2 \3/' >"$T/pairs"
+want=$(i=0; while [ "$i" -lt 23 ]; do printf 'own-target-headers %02d %02d\n' "$i" $((i + 1)); i=$((i + 1)); done
+  i=23; while [ "$i" -gt 0 ]; do printf 'project-headers %02d %02d\n' "$i" $((i - 1)); i=$((i - 1)); done)
+if [ "$rc" = 1 ] && [ "$(cat "$T/pairs")" = "$want" ]; then
+  pass "one key's 24 headers: own-target-headers refused d00 to d23, project-headers d23 to d00"
+else flunk "one key's 24 headers: exit $rc, refused in this order: $(tr "\n" ";" <"$T/pairs")"; fi
 # A header in two targets' Headers phases.
 lay settings-headermap
 awk '{ print } /^\t*5E7783C80000000000000021 \/\* other\.h in Headers \*\/,$/ { print "\t\t\t\t5E7783C80000000000000017 /* a.h in Headers */," }' \
