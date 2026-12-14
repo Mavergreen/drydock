@@ -1136,9 +1136,10 @@ static int defaults(R *r) {
             RULE_SEARCH_PATHS))
         return -1;
     for (i = 0; i < 2; i++) {
-        Ent *e = find(r->s, i ? "LLVM_TARGET_TRIPLE_OS_VERSION_NO" : "LLVM_TARGET_TRIPLE_OS_VERSION");
-        if (!e || !e->lv[L_DEFAULT])
-            return fail(r, "drydock's Xcode %s defaults table has no LLVM_TARGET_TRIPLE_OS_VERSION", r->s->xcode);
+        Ent *e;
+        name = i ? "LLVM_TARGET_TRIPLE_OS_VERSION_NO" : "LLVM_TARGET_TRIPLE_OS_VERSION";
+        e = find(r->s, name);
+        if (!e || !e->lv[L_DEFAULT]) return fail(r, "drydock's Xcode %s defaults table has no %s", r->s->xcode, name);
         e->lv[L_DEFAULT]->rule = RULE_DEPLOYMENT;
     }
     return 0;

@@ -823,6 +823,8 @@ static int target(F *f) {
     val(f->s, "LLVM_TARGET_TRIPLE_VENDOR", &vendor);
     val(f->s, "LLVM_TARGET_TRIPLE_OS_VERSION", &os);
     if (dt.refused) return refused(f, "MACOSX_DEPLOYMENT_TARGET", &dt);
+    if (vendor.refused) return refused(f, "LLVM_TARGET_TRIPLE_VENDOR", &vendor);
+    if (os.refused) return refused(f, "LLVM_TARGET_TRIPLE_OS_VERSION", &os);
     if (!dt.v || !*dt.v) return fail(f, "MACOSX_DEPLOYMENT_TARGET is empty; no golden pins -target then");
     if (!vendor.v || strcmp(vendor.v, "apple") != 0)
         return fail(f, "LLVM_TARGET_TRIPLE_VENDOR = %s (%s): no golden pins -target but for apple",

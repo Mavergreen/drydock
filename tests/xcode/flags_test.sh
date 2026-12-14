@@ -883,6 +883,14 @@ census() {  # WHAT LINES LANG: --all-refusals on $W's Lib in LANG gives LINES li
 cline() {  # WHAT N TEXT: line N of $T/cerr holds TEXT
   case $(sed -n "$2p" "$T/cerr") in (*"$3"*) pass "$1" ;; (*) flunk "$1: line $2 is $(sed -n "$2p" "$T/cerr")" ;; esac
 }
+# With --all-refusals, -target's settings refused are listed once, by the settings' list, -target adding none.
+dep_set 'MACOSX_DEPLOYMENT_TARGET = 10.13;'
+census "deployment target 10.13: the three settings following it, once each" 3 c
+! grep -q '(unset)' "$T/cerr" && pass "deployment target 10.13: no line calls a refused setting unset" ||
+  flunk "deployment target 10.13: $(grep '(unset)' "$T/cerr")"
+dep_set 'MACOSX_DEPLOYMENT_TARGET = 12.0; LLVM_TARGET_TRIPLE_VENDOR = "$(TARGET_NAME:frob)";'
+census "LLVM_TARGET_TRIPLE_VENDOR refused: listed once" 1 c
+cline "LLVM_TARGET_TRIPLE_VENDOR refused: the settings' line" 1 'LLVM_TARGET_TRIPLE_VENDOR (target:Release): $(TARGET_NAME:frob)'
 gen 'ALWAYS_USE_SEPARATE_HEADERMAPS = YES;\nWARNING_CFLAGS = "-Wall";'
 census "a header-map setting and an argument no golden places" 2 c
 cline "the header maps' first, worded as without the option" 1 \

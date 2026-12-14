@@ -623,6 +623,21 @@ EOF
 [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && cmp -s "$T/want" "$T/err" &&
   pass "a setting, a source, the header maps and an argument refused: four lines, in order, nothing printed" ||
   flunk "four refusals: exit $rc, $(wc -c <"$T/raw") bytes, $(diff "$T/want" "$T/err" | tr '\n' ' ')"
+# An unpinned deployment target: the three settings following it, once each; -target, refused through them, adds none.
+lay settings-deployment-12
+sed 's/MACOSX_DEPLOYMENT_TARGET = 12\.0;/MACOSX_DEPLOYMENT_TARGET = 10.13;/' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx2" &&
+  cp "$T/pbx2" "$W/project.xcodeproj/project.pbxproj"
+# shellcheck disable=SC2086
+run describe "$W" --all-refusals $ALL --target Lib "$W/project.xcodeproj"
+_dl="only for 10.7 to 10.12, 11.0, 12.0, 13.0, 14.0, 15.0, 26.0 and 27.2"
+cat >"$T/want" <<EOF
+drydock-xcode: target Lib: LLVM_TARGET_TRIPLE_OS_VERSION_NO (default:27): MACOSX_DEPLOYMENT_TARGET is 10.13 (target:Release); no golden pins Xcode 27.2's LLVM_TARGET_TRIPLE_OS_VERSION_NO for it, $_dl
+drydock-xcode: target Lib: ARCHS_STANDARD (default:27): MACOSX_DEPLOYMENT_TARGET is 10.13 (target:Release); no golden pins Xcode 27.2's ARCHS_STANDARD for it, $_dl
+drydock-xcode: target Lib: LLVM_TARGET_TRIPLE_OS_VERSION (default:27): MACOSX_DEPLOYMENT_TARGET is 10.13 (target:Release); no golden pins Xcode 27.2's LLVM_TARGET_TRIPLE_OS_VERSION for it, $_dl
+EOF
+[ "$rc" = 1 ] && [ ! -s "$T/raw" ] && cmp -s "$T/want" "$T/err" && ! grep -q '(unset)' "$T/err" &&
+  pass "deployment target 10.13: three lines, its settings', none unset, nothing printed" ||
+  flunk "deployment target 10.13: exit $rc, $(wc -c <"$T/raw") bytes, $(diff "$T/want" "$T/err" | tr '\n' ' ')"
 lay settings-objc
 project_set "$W" "$_bad" || flunk "settings-objc: could not set the refused settings"
 # shellcheck disable=SC2086
