@@ -265,11 +265,14 @@ static const Row kRows[] = {
      * (settings-product-languages' App). */
     {"GCC_DYNAMIC_NO_PIC", K_CELLS, LOBJC, {UNSET(NULL), DEFAULT_IS("NO", NULL)}},
     {"GCC_DYNAMIC_NO_PIC", K_CELLS, LC | CXXFAM, {UNSET(NULL), TYPED_DEFAULT_IS("NO", NULL, APPLICATION)}},
-    /* Xcode's NO, and a level's, gives nothing (settings-empty); YES gives nothing for a framework with
-     * CLANG_ENABLE_MODULES = NO, in Objective-C (Fw, as ColorPicker). */
-    {"DEFINES_MODULE", K_CELLS, LOBJC,
-     {UNSET(NULL), IS("NO", NULL), {W_IS, "YES", "CLANG_ENABLE_MODULES", "NO", {NULL, NULL}, FRAMEWORK}}},
-    {"DEFINES_MODULE", K_CELLS, LC | CXXFAM, {UNSET(NULL), IS("NO", NULL)}},
+    /* Xcode's NO, and a level's, gives nothing (settings-empty); YES gives nothing in C and Objective-C for a framework
+     * with CLANG_ENABLE_MODULES = NO (settings-user-paths-types' Fw, as ColorPicker) or unset
+     * (settings-framework-defines-module's FwDefines), and for a static library with it unset (settings-defines-module's
+     * Lib). */
+    {"DEFINES_MODULE", K_CELLS, CFAM,
+     {UNSET(NULL), IS("NO", NULL), {W_IS, "YES", "CLANG_ENABLE_MODULES", "NO", {NULL, NULL}, FRAMEWORK},
+      {W_IS, "YES", "CLANG_ENABLE_MODULES", NULL, {NULL, NULL}, FRAMEWORK " " STATIC_LIBRARY}}},
+    {"DEFINES_MODULE", K_CELLS, CXXFAM, {UNSET(NULL), IS("NO", NULL)}},
     /* The header maps hmap writes, in every golden: -iquote generated-files, -I own-target-headers, -I
      * all-target-headers, -iquote project-headers. */
     {"USE_HEADERMAP", K_HMAPS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
@@ -282,8 +285,8 @@ static const Row kRows[] = {
     {"DERIVED_FILE_DIR", K_DERIVED, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     /* Xcode's default, @BUILD@/Release, in every golden. */
     {"FRAMEWORK_SEARCH_PATHS", K_FPATHS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
-    /* Empty but for a unit test's, Xcode's testing search paths: -iframework each, after -F (settings-unit-test's
-     * Tests, in Objective-C). */
+    /* Empty but for a unit test's, Xcode's testing search paths: -iframework each, after -F and before OTHER_CFLAGS
+     * (settings-unit-test's Tests, in Objective-C; settings-unit-test-more's, in C and Objective-C, with -DUT_FLAG). */
     {"SYSTEM_FRAMEWORK_SEARCH_PATHS", K_SYSFPATHS, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
     /* settings-references', settings-xcconfig's, settings-inherited-*'s, settings-conditions', in C. */
     {"OTHER_CFLAGS", K_WORDS, CFAM, {{0, NULL, NULL, NULL, {NULL, NULL}, NULL}}},
@@ -777,7 +780,7 @@ int xf_split(const char *v, const unsigned char *kept, int mode, char ***words, 
         } else if (c == '"' || c == '\'') {
             if (quoted) { bad = "a second quoted part within a word"; break; }
             if (!cn && c == '\'' && !(mode & XF_SINGLE_WORDS)) { bad = "a single quote opening a word"; break; }
-            if (cn && !(mode & XF_WITHIN_WORDS)) {
+            if (cn && !(mode & XF_WITHIN_WORDS) && !(c == '"' && (mode & XF_WITHIN_DOUBLE))) {
                 bad = c == '"' ? "a double quote opening within a word" : "a single quote opening within a word";
                 break;
             }
@@ -813,20 +816,47 @@ void xf_free_words(char **w, size_t n) {
 
 /* The settings whose values settings-spaced's goldens show split with a kept reference's space in a word (xs_kept):
  * GCC_PREPROCESSOR_DEFINITIONS' DIR=$(PROJECT_DIR), HEADER_SEARCH_PATHS' $(SRCROOT)/inc and Xcode's
- * $(BUILT_PRODUCTS_DIR)/include, and FRAMEWORK_SEARCH_PATHS' $(BUILT_PRODUCTS_DIR), each one argument. */
+ * $(BUILT_PRODUCTS_DIR)/include, and FRAMEWORK_SEARCH_PATHS' $(BUILT_PRODUCTS_DIR), each one argument; and
+ * settings-spaced-flags' OTHER_CFLAGS -DOC=$(SRCROOT)/o, USER_HEADER_SEARCH_PATHS $(SRCROOT)/uinc and WARNING_CFLAGS
+ * -DWC=$(SRCROOT)/w, each one argument (where the last goes, warning_cflags refuses). */
 static const char *const kKeepsSpaces[] = {"FRAMEWORK_SEARCH_PATHS", "GCC_PREPROCESSOR_DEFINITIONS",
-                                           "HEADER_SEARCH_PATHS"};
+                                           "HEADER_SEARCH_PATHS",    "OTHER_CFLAGS",
+                                           "USER_HEADER_SEARCH_PATHS", "WARNING_CFLAGS"};
+
+/* The settings whose quoted parts may open within a word, and which: settings-quotes' GCC_PREPROCESSOR_DEFINITIONS
+ * and settings-quotes-cflags' OTHER_CFLAGS (-DQ=x"y -Dz"w and -DR=x'y -Dv'u make -DQ=xy -Dzw and -DR=xy -Dvu) either
+ * quote; settings-quotes-paths' search paths (f"a b"c, q"a b"c and u"a b"c) a double quote. */
+static const struct {
+    const char *name;
+    int mode;
+} kWithinWords[] = {{"FRAMEWORK_SEARCH_PATHS", XF_WITHIN_DOUBLE},
+                    {"GCC_PREPROCESSOR_DEFINITIONS", XF_WITHIN_WORDS},
+                    {"HEADER_SEARCH_PATHS", XF_WITHIN_DOUBLE},
+                    {"OTHER_CFLAGS", XF_WITHIN_WORDS},
+                    {"USER_HEADER_SEARCH_PATHS", XF_WITHIN_DOUBLE}};
+
+/* The settings settings-quotes-paths' Multi shows split at the spaces a reference, a whole word, put in them, as at
+ * their own: GCC_PREPROCESSOR_DEFINITIONS = "$(MULTI) M3" with MULTI = "M1 M2=two" makes -DM1 -DM2=two -DM3, and
+ * OTHER_CFLAGS likewise. */
+static const char *const kSplitsSpliced[] = {"GCC_PREPROCESSOR_DEFINITIONS", "OTHER_CFLAGS"};
 
 /* The words of O's value, split by xf_split; the bytes a kept reference put in it, each a byte of its word; quotes
- * opening within a word in GCC_PREPROCESSOR_DEFINITIONS alone, as settings-quotes' golden shows them. Refused too: a
- * space, tab, quote or backslash another reference put in it, and a kept reference's space in a setting
+ * opening within a word as kWithinWords has them; the spaces another reference put in it split as kSplitsSpliced
+ * has them, when each such reference is whole words of spaces-separated text (xs_split_in) and the value holds no
+ * tab, quote or backslash and no kept reference's space. Refused too: a space,
+ * tab, quote or backslash another reference put in it otherwise, and a kept reference's space in a setting
  * kKeepsSpaces lacks. 0 with *words (free with xf_free_words) and *n. */
 static int split(F *f, const char *name, const Val *o, char ***words, size_t *n) {
     const char *from = xs_spliced(f->s, name), *kfrom, *bad;
     const unsigned char *kept = xs_kept(f->s, name, &kfrom);
     size_t i;
+    int mode = 0;
     *words = NULL;
     *n = 0;
+    for (i = 0; from && !kfrom && i < COUNT(kSplitsSpliced) && strcmp(name, kSplitsSpliced[i]) != 0; i++) {}
+    if (from && !kfrom && i < COUNT(kSplitsSpliced) && !xs_split_in(f->s, name) &&
+        !strpbrk(o->v ? o->v : "", "\t\"'\\"))
+        from = NULL;
     if (from) {
         const char *fv = xs_get(f->s, from);
         return fail(f, "%s = %s (%s): %s, which it refers to, puts a space, tab, quote or backslash in it (%s), and no "
@@ -839,9 +869,9 @@ static int split(F *f, const char *name, const Val *o, char ***words, size_t *n)
         return fail(f, "%s = %s (%s): %s, which it refers to, puts a space in it (%s), and no golden pins how Xcode "
                     "splits %s then", name, o->v, o->origin, kfrom, fv ? fv : "", name);
     }
-    if (!xf_split(o->v ? o->v : "", kept,
-                  strcmp(name, "GCC_PREPROCESSOR_DEFINITIONS") == 0 ? XF_WITHIN_WORDS : 0, words, n, &bad))
-        return 0;
+    for (i = 0; i < COUNT(kWithinWords); i++)
+        if (strcmp(name, kWithinWords[i].name) == 0) mode = kWithinWords[i].mode;
+    if (!xf_split(o->v ? o->v : "", kept, mode, words, n, &bad)) return 0;
     if (strcmp(bad, "out of memory") == 0) return fail(f, "out of memory");
     return fail(f, "%s = %s (%s): no golden pins how Xcode splits a value with %s", name, o->v, o->origin, bad);
 }
@@ -1108,7 +1138,9 @@ static int after_warnings(const XArg *a) {
 /* WARNING_CFLAGS' words, where settings-warnings' and settings-warnings-beside's goldens put them: straight after
  * -Wno-semicolon-before-method-body, before what Xcode passes there of the standard, ARC, weak references and modules
  * (after_warnings). The -std= drydock says for a standard left unset or compiler-default is no argument of Xcode's,
- * and stays before them. No golden holds them beside another argument of that place, so one there refuses them. */
+ * and stays before them. No golden holds them beside another argument of that place, so one there refuses them. A
+ * word not starting -W is refused: settings-spaced-flags' -DWC=$(SRCROOT)/w goes after Xcode's implicit search paths
+ * instead, and that one golden does not tell whether its -D or its space moves it. */
 static int warning_cflags(F *f, const Row *r) {
     Val o, v;
     char **w;
@@ -1116,6 +1148,13 @@ static int warning_cflags(F *f, const Row *r) {
     val(f->s, r->name, &o);
     if (o.refused) return refused(f, r->name, &o);
     if (split(f, r->name, &o, &w, &n)) return -1;
+    for (i = 0; i < n && strncmp(w[i], "-W", 2) == 0; i++) {}
+    if (i < n) {
+        fail(f, "%s = %s (%s): no golden pins where Xcode puts %s, a word not starting -W", r->name, o.v, o.origin,
+             w[i]);
+        xf_free_words(w, n);
+        return -1;
+    }
     xf_free_words(w, n);
     if (!n) return 0;
     for (i = f->n; i > 0 && strcmp(f->a[i - 1].setting, "CLANG_WARN_SEMICOLON_BEFORE_METHOD_BODY") != 0; i--) {}
@@ -1180,11 +1219,12 @@ static int debug(F *f, const Row *r) {
                 r->name, g.v, g.origin, d.v ? d.v : "", d.origin, f->lang);
 }
 
-/* SYSTEM_FRAMEWORK_SEARCH_PATHS: none, or a unit test's Objective-C compile with Xcode's testing search paths
- * (ENABLE_TESTING_SEARCH_PATHS Xcode's YES), no level setting them, and nothing of OTHER_CFLAGS or a prefix header,
- * which no golden shows beside them: -iframework and each word, as settings-unit-test's Tests. */
+/* SYSTEM_FRAMEWORK_SEARCH_PATHS: none, or a unit test's C or Objective-C compile with Xcode's testing search paths
+ * (ENABLE_TESTING_SEARCH_PATHS Xcode's YES), no level setting them, and no prefix header, which no golden shows
+ * beside them: -iframework and each word, as settings-unit-test's Tests and settings-unit-test-more's, whose
+ * OTHER_CFLAGS follow them. */
 static int sysfpaths(F *f, const Row *r) {
-    Val o, c, h;
+    Val o, h;
     char **w;
     size_t n;
     val(f->s, r->name, &o);
@@ -1192,14 +1232,14 @@ static int sysfpaths(F *f, const Row *r) {
     if (split(f, r->name, &o, &w, &n)) return -1;
     xf_free_words(w, n);
     if (!n) return 0;
-    val(f->s, "OTHER_CFLAGS", &c);
     val(f->s, "GCC_PREFIX_HEADER", &h);
-    if (!from_xcode(&o) || strcmp(xs_product_type(f->s), UNIT_TEST) != 0 || strcmp(f->lang, "objective-c") != 0)
+    if (!from_xcode(&o) || strcmp(xs_product_type(f->s), UNIT_TEST) != 0 ||
+        (strcmp(f->lang, "c") != 0 && strcmp(f->lang, "objective-c") != 0))
         return fail(f, "%s = %s (%s): no golden shows where its arguments go but for a unit test's testing search paths, "
-                    "in objective-c", r->name, o.v, o.origin);
-    if ((!c.refused && c.v && strspn(c.v, " ") != strlen(c.v)) || (!h.refused && h.v && *h.v))
-        return fail(f, "%s = %s (%s): no golden shows where its arguments go beside OTHER_CFLAGS or a prefix header",
-                    r->name, o.v, o.origin);
+                    "in c or objective-c", r->name, o.v, o.origin);
+    if (h.refused || (h.v && *h.v))
+        return fail(f, "%s = %s (%s): no golden shows where its arguments go beside a prefix header", r->name, o.v,
+                    o.origin);
     return words_as(f, r->name, "", "-iframework", 1);
 }
 

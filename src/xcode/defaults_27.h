@@ -702,6 +702,7 @@ static const XdEntry kRefused27_bundle_unit_test[] = {
     {"NATIVE_ARCH_64_BIT", "set"},  /* settings-unit-test Tests Release */
     {"NATIVE_ARCH_ACTUAL", "set"},  /* settings-unit-test Tests Release */
     {"ONLY_ARCH", "set"},  /* settings-unit-test Tests Release */
+    {"OTHER_CPLUSPLUSFLAGS", "set"},  /* settings-unit-test-more Tests Release */
     {"OTHER_SWIFT_FLAGS", "set"},  /* settings-unit-test Tests Release */
     {"PACKAGE_TYPE", "set"},  /* settings-unit-test Tests Release */
     {"PATH", "set"},  /* settings-unit-test Tests Release */

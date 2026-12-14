@@ -48,6 +48,10 @@ int xs_refused(const XSettings *, const char *name, const char **reason);
  * space, tab, quote or backslash into it; NULL when every one in NAME's value is written in it or the levels it
  * inherits, or a kept reference (xs_kept) put it there. */
 const char *xs_spliced(const XSettings *, const char *name);
+/* Of those, the first whose value was more than spaces, a word's part, through an operator or holding a kept
+ * reference's space (or its own value's first such, through $(inherited)); NULL when each put in whole words of
+ * spaces-separated text alone, as settings-quotes-paths' Multi shows Xcode splitting. */
+const char *xs_split_in(const XSettings *, const char *name);
 /* The bytes of NAME's value a kept reference put there: one of $(BUILT_PRODUCTS_DIR), $(PROJECT_DIR) and $(SRCROOT)
  * as Xcode derives them, with no operator ($(inherited) passes on its own). 1 for each such byte, 0 for another, as
  * many as the value has; NULL when there is none. *FROM is the first such reference that put a space or tab there,

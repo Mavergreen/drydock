@@ -136,7 +136,7 @@ static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) 
          * tool, a bundle, a unit test and a dynamic library (settings-more-products', settings-unit-test's); YES
          * for a framework (settings-product-types' Fw, ColorPicker), whose compile then has no -ivfsoverlay and
          * whose maps are a static library's with CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES, as both
-         * goldens'; NO for a framework with DEFINES_MODULE = NO, CLANG_ENABLE_MODULES NO (settings-compile-framework-off's
+         * goldens', or CLANG_ENABLE_MODULES unset (settings-framework-defines-module's FwDefines); NO for a framework with DEFINES_MODULE = NO, CLANG_ENABLE_MODULES NO (settings-compile-framework-off's
          * FwOff) or unset (settings-framework-modules' Fw), whose maps are a static library's too. */
         const char *pt = xs_product_type(s), *m = xs_get(s, "CLANG_ENABLE_MODULES"), *d = xs_get(s, "DEFINES_MODULE");
         int fw = pt && strcmp(pt, FRAMEWORK) == 0 && (refused || (v && strcmp(v, "YES") == 0));
@@ -147,11 +147,11 @@ static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) 
              (refused && pt &&
               (strcmp(pt, STATIC_LIBRARY) == 0 || strcmp(pt, APPLICATION) == 0 || strcmp(pt, TOOL) == 0 ||
                strcmp(pt, BUNDLE) == 0 || strcmp(pt, UNIT_TEST) == 0 || strcmp(pt, DYNAMIC_LIBRARY) == 0));
-        if (fw && m && strcmp(m, "NO") == 0 && d && strcmp(d, "YES") == 0) ok = 1;
+        if (fw && (!m || strcmp(m, "NO") == 0) && d && strcmp(d, "YES") == 0) ok = 1;
         else if (fw && (!m || strcmp(m, "NO") == 0) && d && strcmp(d, "NO") == 0) ok = 1;
         else if (fw)
             return failf(why, whysz, "%s is YES for a framework, and no golden pins the header maps then but with "
-                         "CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES, or NO or unset and NO, not %s and %s", name, m ? m : "unset",
+                         "CLANG_ENABLE_MODULES NO or unset and DEFINES_MODULE YES or NO, not %s and %s", name, m ? m : "unset",
                          d ? d : "unset");
     }
     }

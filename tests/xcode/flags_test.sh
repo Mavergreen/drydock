@@ -117,7 +117,9 @@ tokens() {  # W
 # sets ARCHS = x86_64 in the copy's project-level configurations, as that override does, and lay_plain does not.
 # lay_built mirrors the capture: it falls back to ARCHS=x86_64 only where Xcode's ARCHS compiles no x86_64, which is
 # where the built configuration's settings golden prints an ARCHS without x86_64 (settings-debug's Debug, arm64 with
-# ONLY_ACTIVE_ARCH = YES), and builds with none where it names x86_64 (settings-archs' X86 and Both).
+# ONLY_ACTIVE_ARCH = YES) or prints ONLY_ACTIVE_ARCH = YES with more than one, whose build compiles the arm64
+# runner's alone (settings-debug-archs' Both, x86_64 arm64), and builds with none where it names x86_64 otherwise
+# (settings-archs' X86 and Both, settings-debug-archs' X86, whose one is x86_64).
 grep -qx 'Xcode .* BUILD_ARCHS=x86_64' "$FX/TOOLS" || { echo "flags_test: TOOLS does not say BUILD_ARCHS=x86_64" >&2; exit 1; }
 lay_plain() {  # NAME: the fixture copied to $T/w/NAME (lay_copy); W its real path, B its build directory
   lay_copy "$1"
@@ -127,8 +129,9 @@ lay() {  # NAME: lay_plain, with ARCHS = x86_64
 }
 # fell_back NAME T C: 0 when the capture built T's configuration C with its ARCHS=x86_64 fallback.
 fell_back() {
-  ! awk '$1 == "ARCHS" && $2 == "=" { for (i = 3; i <= NF; i++) if ($i == "x86_64") x = 1; n++ } END { exit !(n == 1 && x) }' \
-    "$FX/$1/golden.settings.$2.$3.txt"
+  ! awk '$1 == "ONLY_ACTIVE_ARCH" && $3 == "YES" { y = 1 }
+    $1 == "ARCHS" && $2 == "=" { for (i = 3; i <= NF; i++) if ($i == "x86_64") x = 1; a = NF - 2; n++ }
+    END { exit !(n == 1 && x && !(y && a > 1)) }' "$FX/$1/golden.settings.$2.$3.txt"
 }
 lay_built() {  # NAME T C: lay, or lay_plain where the capture built T with Xcode's own ARCHS; counted in plain
   if fell_back "$@"; then lay "$1"; else plain="$plain $1/$2"; lay_plain "$1"; fi
@@ -223,7 +226,8 @@ for d in "$FX"/*/; do
           flunk "$name $t $l: pending, refused for modules: $(grep 'CLANG_ENABLE_MODULES' "$T/err" | cut -c1-300)"
         elif grep -q 'GCC_OPTIMIZATION_LEVEL' "$T/err"; then
           flunk "$name $t $l: pending, refused for its optimization level: $(grep 'GCC_OPTIMIZATION_LEVEL' "$T/err" | cut -c1-300)"
-        elif grep -qE '(CLANG|GCC)_WARN|WARNING_CFLAGS|DEBUG_INFORMATION_FORMAT|GCC_GENERATE_DEBUGGING_SYMBOLS' "$T/err"; then
+        elif grep -qE '(CLANG|GCC)_WARN|WARNING_CFLAGS|DEBUG_INFORMATION_FORMAT|GCC_GENERATE_DEBUGGING_SYMBOLS' "$T/err" &&
+          ! grep -q 'WARNING_CFLAGS = .*: no golden pins where Xcode puts .*, a word not starting -W$' "$T/err"; then
           flunk "$name $t $l: pending, refused for a warning or debug information: $(grep -E '_WARN|WARNING_CFLAGS|DEBUG' "$T/err" | cut -c1-300)"
         elif [ "$rc" != 1 ] || [ -s "$T/raw" ] || grep -q 'compiler-default' "$T/err"; then
           flunk "$name $t $l: pending: exit $rc, $(cut -c1-300 "$T/err")"
@@ -252,33 +256,33 @@ done
 [ "$n" -ge 29 ] && pass "$n targets and languages ($nstd with Apple clang 27.2's standard said): $lines arguments equal the goldens'" \
   || flunk "only $n goldens compared (want 29 or more)"
 # Laid with Xcode's own ARCHS: settings-archs' X86 and Both, which set ARCHS, and the deployment targets whose
-# ARCHS_STANDARD holds x86_64; settings-debug's Lib with the fallback. The rule above is exact only while no golden
-# pairs ONLY_ACTIVE_ARCH = YES with more than one arch, whose build compiles the runner's alone.
+# ARCHS_STANDARD holds x86_64; settings-debug's Lib and settings-debug-archs' Both with the fallback.
 case " $plain " in
-  (*" settings-archs/X86 settings-archs/Both "*) case " $plain " in
-    (*" settings-debug/"*) flunk "settings-debug laid with Xcode's own ARCHS: $plain" ;;
-    (*) pass "laid as built: Xcode's own ARCHS for$plain; ARCHS=x86_64 for the rest, settings-debug's Debug among them" ;;
+  (*" settings-archs/X86 settings-archs/Both settings-debug-archs/X86 "*) case " $plain " in
+    (*" settings-debug/"* | *" settings-debug-archs/Both "*) flunk "a fallback's build laid with Xcode's own ARCHS: $plain" ;;
+    (*) pass "laid as built: Xcode's own ARCHS for$plain; ARCHS=x86_64 for the rest, settings-debug's Debug and settings-debug-archs' Both among them" ;;
   esac ;;
-  (*) flunk "settings-archs' X86 and Both not laid with Xcode's own ARCHS: $plain" ;;
+  (*) flunk "settings-archs' X86 and Both, settings-debug-archs' X86, not laid with Xcode's own ARCHS: $plain" ;;
 esac
-# A golden that pairs them is a PENDING fixture's, which settings still refuses: for ONLY_ACTIVE_ARCH, or first for
-# its deployment target.
+# A golden that pairs them (settings-debug-archs' Both, settings-debug-old's Std) is compared: off PENDING, settings
+# printing its ARCHS whole.
 noaa=0
 for g in "$FX"/*/golden.settings.*.txt; do
   awk '$1 == "ONLY_ACTIVE_ARCH" && $3 == "YES" { y = 1 } $1 == "ARCHS" { n = NF - 2 } END { exit !(y && n > 1) }' "$g" ||
     continue
   f=${g#"$FX/"}; f=${f%%/*} tc=${g##*/golden.settings.}; tc=${tc%.txt}
   noaa=$((noaa + 1))
-  pending "$f" || { echo "$g" >>"$T/oaa"; continue; }
+  pending "$f" && { echo "$g (PENDING)" >>"$T/oaa"; continue; }
   lay_plain "$f" || { echo "$g (could not copy it)" >>"$T/oaa"; continue; }
   rc=0
   limit 20 "$X" settings --configuration "${tc##*.}" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" \
     --target "${tc%.*}" "$W/project.xcodeproj" >"$T/raw" 2>"$T/err" || rc=$?
-  [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && grep -qE 'ONLY_ACTIVE_ARCH is YES|MACOSX_DEPLOYMENT_TARGET is 10.13' "$T/err" ||
+  [ "$rc" = 0 ] && grep -qxF "$(grep '^ARCHS = ' "$g")" "$T/raw" ||
     echo "$g (settings: exit $rc, $(cut -c1-200 "$T/err"))" >>"$T/oaa"
 done
-[ -s "$T/oaa" ] && flunk "a golden pairs ONLY_ACTIVE_ARCH = YES with several archs: $(cat "$T/oaa")" ||
-  pass "$noaa goldens pairing ONLY_ACTIVE_ARCH = YES with more than one arch, each PENDING and refused"
+[ ! -s "$T/oaa" ] && [ "$noaa" -ge 2 ] &&
+  pass "$noaa goldens pairing ONLY_ACTIVE_ARCH = YES with more than one arch, each compared, its ARCHS whole" ||
+  flunk "goldens pairing ONLY_ACTIVE_ARCH = YES with several archs ($noaa): $(cat "$T/oaa" 2>/dev/null)"
 [ "$npend" = "$(grep -c . "$FX/PENDING-FLAGS" 2>/dev/null)" ] &&
   pass "$npend goldens PENDING-FLAGS lists: flags refuses each, past its header maps" ||
   flunk "$npend of PENDING-FLAGS' goldens refused past their header maps"
@@ -660,27 +664,63 @@ gen 'OTHER_CFLAGS = "$(inherited) -DY";'
 project_set "$W" 'OTHER_CFLAGS = "-I$(SRCROOT)/x";' || exit 1
 spaced 'my proj'
 # shellcheck disable=SC2086
-refused "a project path's space in OTHER_CFLAGS through \$(inherited)" "$W2" \
-  'SRCROOT, which it refers to, puts a space in it' 'splits OTHER_CFLAGS then' -- $ALL --language c \
-  "$W2/project.xcodeproj"
+run "$W2" $ALL --language c "$W2/project.xcodeproj"
+has "a project path's space kept within its word in OTHER_CFLAGS through \$(inherited)" '-I@PROJECT@/x' '-DY'
 mkdir -p "$T/b x"
 gen 'OTHER_CFLAGS = "";'
 run "$W" --build-dir "$T/b x" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
 [ "$rc" = 0 ] && grep -qxF -e "-I$T/b x/Release/include" "$T/raw" && grep -qxF -e "-F$T/b x/Release" "$T/raw" &&
   pass "a --build-dir with a space kept within its word in Xcode's default search paths" ||
   flunk "a --build-dir with a space: exit $rc, $(grep -e '^-[IF]' "$T/raw" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
-gen 'OTHER_CFLAGS = "-I$(SRCROOT)/include";'
+# settings-spaced-flags: a project path's space kept within its word in OTHER_CFLAGS and USER_HEADER_SEARCH_PATHS;
+# in OTHER_CPLUSPLUSFLAGS, which no golden splits so, refused. Its WARNING_CFLAGS' -DWC=$(SRCROOT)/w, which Xcode puts
+# after the implicit search paths, refused as any word not starting -W, as one golden does not tell why.
+gen 'OTHER_CFLAGS = "-I$(SRCROOT)/include";\nUSER_HEADER_SEARCH_PATHS = "$(SRCROOT)/u";'
 spaced 'my proj'
 # shellcheck disable=SC2086
-refused "a project path's space in OTHER_CFLAGS, which no golden splits so" "$W2" \
-  "OTHER_CFLAGS = -I$W2/include (target:Release): SRCROOT, which it refers to, puts a space in it ($W2), and no golden pins how Xcode splits OTHER_CFLAGS then" \
-  -- $ALL --language c "$W2/project.xcodeproj"
-gen 'OTHER_CFLAGS = "";\nUSER_HEADER_SEARCH_PATHS = "$(SRCROOT)/u";'
+run "$W2" $ALL --language c "$W2/project.xcodeproj"
+has "a project path's space kept within its word in OTHER_CFLAGS and USER_HEADER_SEARCH_PATHS" \
+  '-I@PROJECT@/include' '-I@PROJECT@/u'
+for wc in '-Wall -DWC=$(SRCROOT)/w' '-Wall -DWC=1' '-Wall -fno-common'; do
+  gen "WARNING_CFLAGS = \"$wc\";"
+  spaced 'my proj'
+  # shellcheck disable=SC2086
+  refused "WARNING_CFLAGS = $wc, a word not starting -W" "$W2" WARNING_CFLAGS 'a word not starting -W' -- \
+    $ALL --language c "$W2/project.xcodeproj"
+done
+gen 'OTHER_CPLUSPLUSFLAGS = "-I$(SRCROOT)/include";'
 spaced 'my proj'
 # shellcheck disable=SC2086
-refused "a project path's space in USER_HEADER_SEARCH_PATHS, which no golden splits so" "$W2" \
-  'USER_HEADER_SEARCH_PATHS' 'SRCROOT, which it refers to, puts a space in it' 'splits USER_HEADER_SEARCH_PATHS then' \
-  -- $ALL --language c "$W2/project.xcodeproj"
+refused "a project path's space in OTHER_CPLUSPLUSFLAGS, which no golden splits so" "$W2" \
+  "OTHER_CPLUSPLUSFLAGS = -I$W2/include (target:Release): SRCROOT, which it refers to, puts a space in it ($W2), and no golden pins how Xcode splits OTHER_CPLUSPLUSFLAGS then" \
+  -- $ALL --language c++ "$W2/project.xcodeproj"
+# settings-quotes-paths' Multi: another setting's spaces, put in GCC_PREPROCESSOR_DEFINITIONS and OTHER_CFLAGS by a
+# reference that is a whole word, split there. Within a word, through an operator, beside a quote, holding a quote
+# or a kept reference's space, or in another setting, no golden pins it: refused.
+gen 'MULTI = "M1 M2=two";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI) M3";\nOTHER_CFLAGS = "-DMF0 $(MULTIFLAGS)";\nMULTIFLAGS = "-DMF1 -DMF2=two";'
+# shellcheck disable=SC2086
+run "$W" $ALL --language c "$W/project.xcodeproj"
+has "another setting's spaces, a whole word's, split in a definition and in OTHER_CFLAGS" '-DM1' '-DM2=two' '-DM3' \
+  '-DMF0' '-DMF1' '-DMF2=two'
+while IFS='|' read -r v why <&3; do
+  gen "$v"
+  # shellcheck disable=SC2086
+  refused "a splice $v, which no golden pins" "$W" "$why" 'puts a space, tab, quote or backslash in it' -- \
+    $ALL --language c "$W/project.xcodeproj"
+done 3<<'EOF'
+MULTI = "M1 M2";\nGCC_PREPROCESSOR_DEFINITIONS = "X$(MULTI)";|GCC_PREPROCESSOR_DEFINITIONS
+MULTI = "M1 M2";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI)X";|GCC_PREPROCESSOR_DEFINITIONS
+MULTI = "M1 M2";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI:lower)";|GCC_PREPROCESSOR_DEFINITIONS
+MULTI = "M1 M2";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI) Q=\\"a\\"";|GCC_PREPROCESSOR_DEFINITIONS
+MULTI = "M1 Q=\\"a\\"";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI)";|GCC_PREPROCESSOR_DEFINITIONS
+INNER = "M1 M2";\nMULTI = "X$(INNER)";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI)";|GCC_PREPROCESSOR_DEFINITIONS
+MULTI = "M1 M2";\nHEADER_SEARCH_PATHS = "$(MULTI)";|HEADER_SEARCH_PATHS
+EOF
+gen 'MULTI = "$(SRCROOT)/a M2";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI)";'
+spaced 'my proj'
+# shellcheck disable=SC2086
+refused "a splice holding a project path's space, which no golden pins" "$W2" GCC_PREPROCESSOR_DEFINITIONS \
+  'MULTI, which it refers to, puts a space, tab, quote or backslash in it' -- $ALL --language c "$W2/project.xcodeproj"
 gen 'MY_DIR = "a b";\nGCC_PREPROCESSOR_DEFINITIONS = "D=$(MY_DIR)";'
 # shellcheck disable=SC2086
 refused "another setting's space, put in a definition by a reference" "$W" \
@@ -743,7 +783,8 @@ for dn in 'q"d' "q'd" 'q\d' 'd$x'; do
     "$W2/project.xcodeproj"
 done
 # Quotes in GCC_PREPROCESSOR_DEFINITIONS as settings-quotes' golden shows them, opening within a word (NAME="Foo",
-# E"C"D, S='q r'); any other shape no golden pins is refused, and so are quotes within a word in other settings.
+# E"C"D, S='q r'); any other shape no golden pins is refused, and so are quotes within a word in settings no golden
+# shows them in.
 setv GCC_PREPROCESSOR_DEFINITIONS "NAME=\"Foo\" A=\"x y\" E\"C\"D S='q r' X'T'U"
 # shellcheck disable=SC2086
 run "$W" $ALL --language c "$W/project.xcodeproj"
@@ -780,18 +821,28 @@ gen 'GCC_PREPROCESSOR_DEFINITIONS = "A=$x";'
 # shellcheck disable=SC2086
 refused "a definition with a \$ not before a bracket" "$W" GCC_PREPROCESSOR_DEFINITIONS 'a $ not before ( or {' -- \
   $ALL --language c "$W/project.xcodeproj"
-setv OTHER_CFLAGS '-DNAME="Foo"'
+# settings-quotes-cflags: either quote within OTHER_CFLAGS' words; settings-quotes-paths: a double quote within a
+# search path's.
+setv OTHER_CFLAGS "-DQ=x\"y -Dz\"w -DR=x'y -Dv'u -DNAME=\"Foo\""
 # shellcheck disable=SC2086
-refused "a double quote opening within a word of OTHER_CFLAGS, which no golden shows" "$W" OTHER_CFLAGS \
-  'a double quote opening within a word' -- $ALL --language c "$W/project.xcodeproj"
-setv OTHER_CFLAGS "-DS='q r'"
+run "$W" $ALL --language c "$W/project.xcodeproj"
+has "quotes opening within OTHER_CFLAGS' words, as settings-quotes-cflags' goldens" '-DQ=xy -Dzw' '-DR=xy -Dvu' \
+  '-DNAME=Foo'
+gen 'HEADER_SEARCH_PATHS = "q\\"a b\\"c";\nUSER_HEADER_SEARCH_PATHS = "u\\"a b\\"c";\nFRAMEWORK_SEARCH_PATHS = "f\\"a b\\"c";'
 # shellcheck disable=SC2086
-refused "a single quote within a word of OTHER_CFLAGS, which no golden shows" "$W" OTHER_CFLAGS 'a single quote' -- \
-  $ALL --language c "$W/project.xcodeproj"
-setv HEADER_SEARCH_PATHS 'inc"x y"'
+run "$W" $ALL --language c "$W/project.xcodeproj"
+has "a double quote opening within a search path's word, as settings-quotes-paths' golden" '-Iqa bc' '-Iua bc' \
+  '-Ffa bc'
+for sp in HEADER_SEARCH_PATHS USER_HEADER_SEARCH_PATHS FRAMEWORK_SEARCH_PATHS; do
+  setv $sp "inc'x y'"
+  # shellcheck disable=SC2086
+  refused "a single quote opening within a word of $sp, which no golden shows" "$W" $sp \
+    'a single quote opening within a word' -- $ALL --language c "$W/project.xcodeproj"
+done
+setv OTHER_CPLUSPLUSFLAGS '-DNAME="Foo"'
 # shellcheck disable=SC2086
-refused "a double quote opening within a search path's word, which no golden shows" "$W" HEADER_SEARCH_PATHS \
-  'a double quote opening within a word' -- $ALL --language c "$W/project.xcodeproj"
+refused "a double quote opening within a word of OTHER_CPLUSPLUSFLAGS, which no golden shows" "$W" \
+  OTHER_CPLUSPLUSFLAGS 'a double quote opening within a word' -- $ALL --language c++ "$W/project.xcodeproj"
 gen 'GCC_PREFIX_HEADER = "a\\nb.h";'
 # shellcheck disable=SC2086
 refused "an argument with a line break" "$W" GCC_PREFIX_HEADER 'line break' -- $ALL --language c "$W/project.xcodeproj"
@@ -815,8 +866,8 @@ lay_plain settings-inherited-bottom
 refused "an arch ARCHS lacks" "$W" CURRENT_ARCH x86_64 ARCHS arm64 -- $ALL --language c "$W/project.xcodeproj"
 # ONLY_ACTIVE_ARCH = YES (settings-debug's Debug): with one arch, the compile Xcode ran for it with ONLY_ACTIVE_ARCH =
 # NO, as Debug's golden, built with the capture's ARCHS=x86_64 on an arm64 host, is settings-archs' X86 (ARCHS =
-# x86_64, ONLY_ACTIVE_ARCH = NO) but for the configuration's and target's names. With more, ARCHS is refused, and
-# under --all-refusals listed once, as the settings' list has it, flags adding no line calling it unset.
+# x86_64, ONLY_ACTIVE_ARCH = NO) but for the configuration's and target's names. With more, the same: the compile
+# for the arch asked, as settings-debug-archs' Both, x86_64 arm64, built with the fallback, compiled x86_64.
 sed 's|/Debug/Lib\.build/Lib-|/Release/X86.build/X86-|; s|/Debug/Lib\.build/|/Release/X86.build/|; s|@BUILD@/Debug|@BUILD@/Release|; s|/Lib\.c$|/X86.c|' \
   "$FX/settings-debug/golden.flags.Lib.c.txt" | cmp -s - "$FX/settings-archs/golden.flags.X86.c.txt" &&
   pass "settings-debug's Debug compiles as settings-archs' X86 but for the names" ||
@@ -825,11 +876,10 @@ lay_plain settings-debug
 project_set "$W" 'MACOSX_DEPLOYMENT_TARGET = 10.9;' || exit 1
 _dbg="--configuration Debug --build-dir $B --sdk-path $S --developer-dir $D --target Lib --language c $W/project.xcodeproj"
 # shellcheck disable=SC2086
-refused "ONLY_ACTIVE_ARCH = YES with two archs" "$W" 'ARCHS (default:27): ONLY_ACTIVE_ARCH is YES (project:Debug)' \
-  'more than one architecture (arm64 x86_64)' -- $_dbg
-[ "$(wc -l <"$T/cerr" | tr -d ' ')" = 1 ] && ! grep -q 'unset' "$T/cerr" &&
-  pass "ONLY_ACTIVE_ARCH = YES with two archs: one line, the settings', none calling ARCHS unset" ||
-  flunk "ONLY_ACTIVE_ARCH = YES with two archs: $(cat "$T/cerr")"
+run "$W" --arch x86_64 $_dbg
+[ "$rc" = 0 ] && [ ! -s "$T/err" ] && grep -qxF 'x86_64-apple-macos10.9' "$T/out" &&
+  pass "ONLY_ACTIVE_ARCH = YES with two archs: x86_64's compile, as settings-debug-archs' Both" ||
+  flunk "ONLY_ACTIVE_ARCH = YES with two archs: exit $rc, $(cut -c1-200 "$T/err")"
 lay_plain settings-debug
 project_set "$W" 'CURRENT_ARCH = "$(TARGET_NAME:frob)";' || exit 1
 # shellcheck disable=SC2086
@@ -1140,8 +1190,8 @@ refused "DEFINES_MODULE = YES for a static library, which no golden shows" "$W" 
   --language objective-c "$W/project.xcodeproj"
 as_type 'CLANG_ENABLE_MODULES = NO;\nDEFINES_MODULE = YES;' framework
 # shellcheck disable=SC2086
-refused "DEFINES_MODULE = YES for a framework, in C, which no golden shows" "$W" \
-  'DEFINES_MODULE = YES (target:Release): no golden pins its clang arguments in c' -- $ALL --language c \
+refused "DEFINES_MODULE = YES for a framework, in C++, which no golden shows" "$W" \
+  'DEFINES_MODULE = YES (target:Release): no golden pins its clang arguments in c++' -- $ALL --language c++ \
   "$W/project.xcodeproj"
 as_type 'CLANG_ENABLE_MODULES = YES;\nDEFINES_MODULE = YES;' framework
 # shellcheck disable=SC2086
@@ -1150,7 +1200,7 @@ grep -q 'DEFINES_MODULE = YES (target:Release): no golden pins' "$T/err" &&
   grep -q 'CLANG_ENABLE_MODULES = YES (target:Release): no golden pins' "$T/err" &&
   pass "DEFINES_MODULE = YES for a framework with CLANG_ENABLE_MODULES = YES: both refused" ||
   flunk "DEFINES_MODULE = YES with modules YES: exit $rc, $(cut -c1-300 "$T/err")"
-# A unit test's testing search paths: -iframework, in Objective-C alone, with no OTHER_CFLAGS beside them.
+# A unit test's testing search paths: -iframework, in C and Objective-C, before OTHER_CFLAGS (settings-unit-test-more).
 # Its product-type check guards a later capture: today the table gives no product type but a unit test a
 # SYSTEM_FRAMEWORK_SEARCH_PATHS of its own, so no input reaches it.
 tab=$HERE/../../src/xcode/defaults_27.h
@@ -1165,20 +1215,31 @@ run "$W" $ALL --language objective-c "$W/project.xcodeproj"
 has "a unit test's Objective-C compile: Xcode's testing framework path, -iframework" -iframework \
   "@DEVELOPER@/Platforms/MacOSX.platform/Developer/Library/Frameworks"
 # shellcheck disable=SC2086
-refused "a unit test's C compile, where no golden shows the testing search paths" "$W" \
-  'SYSTEM_FRAMEWORK_SEARCH_PATHS =   ' 'no golden shows where its arguments go but for a unit test' -- $ALL --language c \
-  "$W/project.xcodeproj"
+run "$W" $ALL --language c "$W/project.xcodeproj"
+has "a unit test's C compile: Xcode's testing framework path, -iframework" -iframework \
+  "@DEVELOPER@/Platforms/MacOSX.platform/Developer/Library/Frameworks"
+# shellcheck disable=SC2086
+run "$W" --all-refusals $ALL --language c++ "$W/project.xcodeproj"
+[ "$rc" = 1 ] && [ ! -s "$T/raw" ] &&
+  grep -q 'SYSTEM_FRAMEWORK_SEARCH_PATHS =   .*no golden shows where its arguments go but for a unit test.*, in c or objective-c$' "$T/err" &&
+  pass "a unit test's C++ compile, where no golden shows the testing search paths: refused" ||
+  flunk "a unit test's C++ compile: exit $rc, $(cut -c1-300 "$T/err")"
 refused "a unit test's Objective-C compile without --developer-dir, which its testing search paths refer to" "$W" \
   SYSTEM_FRAMEWORK_SEARCH_PATHS --developer-dir -- --build-dir "$B" --sdk-path "$S" --target Lib --language objective-c \
   "$W/project.xcodeproj"
 as_type 'OTHER_CFLAGS = "-DX";' bundle.unit-test
-# shellcheck disable=SC2086
-refused "a unit test's testing search paths beside OTHER_CFLAGS" "$W" 'beside OTHER_CFLAGS or a prefix header' -- $ALL \
-  --language objective-c "$W/project.xcodeproj"
+for l in c objective-c; do
+  # shellcheck disable=SC2086
+  run "$W" $ALL --language $l "$W/project.xcodeproj"
+  [ "$rc" = 0 ] && grep -A2 -x -e -iframework "$T/out" | tr '\n' ' ' |
+    grep -qxF -e '-iframework @DEVELOPER@/Platforms/MacOSX.platform/Developer/Library/Frameworks -DX ' &&
+    pass "a unit test's testing search paths before OTHER_CFLAGS in $l, as settings-unit-test-more's" ||
+    flunk "a unit test's testing search paths beside OTHER_CFLAGS in $l: exit $rc, $(cut -c1-200 "$T/err")"
+done
 as_type 'OTHER_CFLAGS = "";\nGCC_PREFIX_HEADER = pch.h;' bundle.unit-test
 : >"$W/pch.h"
 # shellcheck disable=SC2086
-refused "a unit test's testing search paths beside a prefix header" "$W" 'beside OTHER_CFLAGS or a prefix header' -- $ALL \
+refused "a unit test's testing search paths beside a prefix header" "$W" 'beside a prefix header' -- $ALL \
   --language objective-c "$W/project.xcodeproj"
 for nv in ENABLE_TESTING_SEARCH_PATHS=NO ENABLE_TESTING_SEARCH_PATHS=YES TEST_FRAMEWORK_SEARCH_PATHS=/x; do
   as_type "OTHER_CFLAGS = \"\";\\n${nv%=*} = ${nv#*=};" bundle.unit-test
@@ -1430,8 +1491,8 @@ MAN=$(cd "$HERE/../.." && pwd)/man/drydock-xcode.1
 sed 's/\\-/-/g' "$MAN" | tr '\n' ' ' >"$T/man"
 for want in 'drydock-xcode flags' 'compiler-default' 'refused for the target' 'x86_64' 'header maps' \
   'In flags, a header map hmap refuses does not end the list' \
-  'relative to PROJECT_DIR, the directory Xcode compiles in' 'In \fBGCC_PREPROCESSOR_DEFINITIONS\fR alone, a quoted part' \
-  'as Xcode compiled \fBsettings-spaced\fR under a directory with a space' 'a consumer takes each line as one argument' \
+  'relative to PROJECT_DIR, the directory Xcode compiles in' 'In \fBGCC_PREPROCESSOR_DEFINITIONS\fR and \fBOTHER_CFLAGS\fR, a quoted part' \
+  'as Xcode compiled \fBsettings-spaced\fR and \fBsettings-spaced-flags\fR under a directory with a space' 'a consumer takes each line as one argument' \
   'drydock infers that word likewise for the rest'; do
   case $(cat "$T/man") in
     (*"$want"*) pass "the man page says $want" ;;

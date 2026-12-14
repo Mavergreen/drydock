@@ -300,7 +300,7 @@ for d in "$FX"/*/; do
     c=${tc##*.} t=${tc%.*}
     # shellcheck disable=SC2086
     check_target "$name" "$t" $x --configuration "$c" --arch x86_64 --build-dir "$B" --sdk-path "$S" --developer-dir "$D"
-    echo "$name $t $c $x" >>"$T/targets"
+    printf '%s\t%s\t%s\t%s\n' "$name" "$t" "$c" "$x" >>"$T/targets"
     case $ok in
       (1) n=$((n + 1)); cp "$T/flat" "$T/flat.$name.$t"; echo "$name $t" >>"$T/described" ;;
       (2) nref=$((nref + 1)); echo "refused as its tools refuse: $name $t: $(cut -c1-160 "$T/derr")" ;;
@@ -699,11 +699,11 @@ drydock-xcode: target A bc: BAR = 1 (project:Release): no
 EOF
 _cn=$(census_names 'A b' <"$T/cn" | tr '\n' ' ')
 [ "$_cn" = 'X1 Y_2 TARGET_TEMP_DIR FOO ' ] && pass "census_names reads roots and dependants" || flunk "census_names' own cases: $_cn"
-{ cat "$T/targets"; echo 'mulle-header-visibility Lib - --xcode 27'; echo 'mulle-lproj-two-languages App - --xcode 27'; } >"$T/xtargets"
+{ cat "$T/targets"; printf 'mulle-header-visibility\tLib\t-\t--xcode 27\nmulle-lproj-two-languages\tApp\t-\t--xcode 27\n'; } \
+  >"$T/xtargets"
 nu=0 nc=0 nx=0 last=
-while read -r fx t c x; do
+while IFS='	' read -r fx t c x; do
   [ "$fx" = "$last" ] || { lay "$fx" || { flunk "$fx: could not lay it out"; continue; }; last=$fx; }
-  _cfg=; [ "$c" = - ] || _cfg="--configuration $c"
   : >"$T/U" ; : >"$T/C"
   for v in none --build-dir --sdk-path --developer-dir; do
     set -- --arch x86_64
@@ -711,7 +711,8 @@ while read -r fx t c x; do
     [ "$v" = --sdk-path ] || set -- "$@" --sdk-path "$S"
     [ "$v" = --developer-dir ] || set -- "$@" --developer-dir "$D"
     # shellcheck disable=SC2086
-    run describe "$W" --all-refusals $x $_cfg "$@" --target "$t" "$W/project.xcodeproj"
+    [ "$c" = - ] || set -- "$@" --configuration "$c"
+    run describe "$W" --all-refusals $x "$@" --target "$t" "$W/project.xcodeproj"
     if [ "$rc" = 0 ] && flat; then section targets/0/unresolved name <"$T/flat" | cut -f2 | tr -d '"' >>"$T/U"
     elif [ "$rc" = 1 ]; then census_names "$t" <"$T/err" >>"$T/C"
     else flunk "$fx $t without $v: exit $rc, $(cut -c1-200 "$T/err")"; fi

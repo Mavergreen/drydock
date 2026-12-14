@@ -866,7 +866,7 @@ for m in 'CLANG_ENABLE_MODULES = YES;:DEFINES_MODULE = YES;' 'CLANG_ENABLE_MODUL
     "$FX/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
   grep -qF "${m#*:}" "$W/project.xcodeproj/project.pbxproj" && grep -qF 'CLANG_ENABLE_MODULES = YES;' "$W/project.xcodeproj/project.pbxproj" ||
     flunk "ColorPicker was not set $m"
-  refused "ColorPicker with $m" HEADERMAP_USES_VFS 'CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES, or NO or unset and NO' -- \
+  refused "ColorPicker with $m" HEADERMAP_USES_VFS 'CLANG_ENABLE_MODULES NO or unset and DEFINES_MODULE YES or NO, not YES and' -- \
     --xcode 27 --build-dir "$B" --sdk-path "$S" --target ColorPicker "$W/project.xcodeproj"
 done
 

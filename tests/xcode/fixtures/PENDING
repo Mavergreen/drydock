@@ -1,12 +1,1 @@
 settings-compile-framework-on
-settings-config-space
-settings-debug-archs
-settings-debug-old
-settings-debug-override
-settings-defines-module
-settings-framework-defines-module
-settings-quotes-cflags
-settings-quotes-paths
-settings-spaced-flags
-settings-spaced-refs
-settings-unit-test-more

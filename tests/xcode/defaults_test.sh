@@ -633,20 +633,28 @@ run "$W" $DIRS --target Lib "$W/project.xcodeproj"
 has "ONLY_ACTIVE_ARCH = YES with a level's one arch, as settings-debug built with ARCHS=x86_64" 'ARCHS = x86_64'
 gen 'ONLY_ACTIVE_ARCH = YES;\nMACOSX_DEPLOYMENT_TARGET = 10.9;'
 # shellcheck disable=SC2086
-refused "ONLY_ACTIVE_ARCH = YES with ARCHS_STANDARD's two archs" "$W" ARCHS 'ONLY_ACTIVE_ARCH is YES (target:Release)' \
-  'more than one architecture (arm64 x86_64)' -- $DIRS --target Lib "$W/project.xcodeproj"
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "ONLY_ACTIVE_ARCH = YES with ARCHS_STANDARD's two archs, whole, as settings-debug-old's Std" 'ARCHS = arm64 x86_64'
 gen 'ONLY_ACTIVE_ARCH = YES;\nARCHS = "x86_64 arm64";'
 # shellcheck disable=SC2086
-refused "ONLY_ACTIVE_ARCH = YES with a level's two archs" "$W" ARCHS 'more than one architecture (x86_64 arm64)' -- \
-  $DIRS --target Lib "$W/project.xcodeproj"
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "ONLY_ACTIVE_ARCH = YES with a level's two archs, whole, as settings-debug-archs' Both" 'ARCHS = x86_64 arm64'
+gen 'ONLY_ACTIVE_ARCH = YES;\nVALID_ARCHS = x86_64;\nMACOSX_DEPLOYMENT_TARGET = 10.9;'
+# shellcheck disable=SC2086
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "ONLY_ACTIVE_ARCH = YES with VALID_ARCHS = x86_64, as settings-debug-old's Valid" 'ARCHS = x86_64'
+gen 'ONLY_ACTIVE_ARCH = YES;\nVALID_ARCHS = x86_64;\nARCHS = "x86_64 arm64";'
+# shellcheck disable=SC2086
+refused "ONLY_ACTIVE_ARCH = YES with a level's ARCHS losing one to VALID_ARCHS" "$W" ARCHS \
+  'names an architecture VALID_ARCHS (target:Release) lacks' -- $DIRS --target Lib "$W/project.xcodeproj"
 gen 'ONLY_ACTIVE_ARCH = maybe;'
 # shellcheck disable=SC2086
 refused "ONLY_ACTIVE_ARCH another value" "$W" ARCHS 'ONLY_ACTIVE_ARCH is maybe (target:Release)' 'unless it is NO' -- \
   $DIRS --target Lib "$W/project.xcodeproj"
 lay iterm2-3.2.9
-refused "iTerm2's Development configuration" "$W" ARCHS 'ONLY_ACTIVE_ARCH is YES (project:Development)' \
-  'more than one architecture (arm64 x86_64)' -- --xcode 27 --configuration Development $DIRS --target iTerm2 \
-  "$W/project.xcodeproj"
+run "$W" --xcode 27 --configuration Development $DIRS --target iTerm2 "$W/project.xcodeproj"
+has "iTerm2's Development configuration, ONLY_ACTIVE_ARCH = YES, keeps VALID_ARCHS' x86_64" 'ONLY_ACTIVE_ARCH = YES' \
+  'ARCHS = x86_64'
 gen 'ENFORCE_VALID_ARCHS = NO;'
 # shellcheck disable=SC2086
 refused "ENFORCE_VALID_ARCHS NO" "$W" ARCHS ENFORCE_VALID_ARCHS target:Release -- $DIRS --target Lib "$W/project.xcodeproj"
@@ -688,7 +696,7 @@ done
 # The man page states the rules.
 sed 's/\\-/-/g; s/\\fB//g; s/\\fR//g' "$ROOT/man/drydock-xcode.1" | tr '\n' ' ' >"$T/man"
 for want in 'scripts/xcode-defaults.sh' 'an empty GCC_VERSION is DEFAULT_COMPILER' 'keeps only the architectures VALID_ARCHS names' \
-  'ARCHS_STANDARD is arm64 x86_64' 'compiler-default' "kept as written (settings-archs' x86_64 and arm64 x86_64)" 'Under ONLY_ACTIVE_ARCH = YES, ARCHS must be one architecture' 'or 10.07 among them, is refused' 'LLVM_TARGET_TRIPLE_OS_VERSION_NO, macosV for those' \
+  'ARCHS_STANDARD is arm64 x86_64' 'compiler-default' "kept as written (settings-archs' x86_64 and arm64 x86_64)" 'ONLY_ACTIVE_ARCH = YES changes none of it' 'or 10.07 among them, is refused' 'LLVM_TARGET_TRIPLE_OS_VERSION_NO, macosV for those' \
   'directory chain' 'ONLY_ACTIVE_ARCH' 'unit-test' 'does not model' 'EFFECTIVE_PLATFORM_NAME' 'CONTENTS_FOLDER_PATH' \
   'A name Xcode does not know is the project' 'Only a static library' 'no golden of that type shows its default' \
   'composed over an empty default' 'Some names, a compile or the settings bear on, are typed instead' \
