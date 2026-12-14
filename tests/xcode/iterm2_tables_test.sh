@@ -473,7 +473,7 @@ iterm2-3.0.15${TAB}iTerm2Shared${TAB}(described)
 iterm2-3.0.15${TAB}SSKeychain${TAB}(described)
 iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $GMOD
 iterm2-3.2.9${TAB}iTerm2${TAB}(described)
-iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, objective-c: CLANG_ENABLE_OBJC_WEAK = YES (target:Deployment): no golden pins its clang arguments in objective-c
+iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, objective-c++: WARNING_CFLAGS = -Wall -Wpartial-availability (target:Deployment): no golden shows where its arguments go beside CLANG_CXX_LIBRARY's -stdlib=libc++
 iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c++: $WALL
 iterm2-3.2.9${TAB}SSKeychain${TAB}(described)
 iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $GMOD

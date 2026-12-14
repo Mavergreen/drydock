@@ -181,15 +181,17 @@ static const Row kRows[] = {
     /* settings-objc's Arc (YES) and NoArc (NO); in C (Arc's C golden) it gives nothing. */
     {"CLANG_ENABLE_OBJC_ARC", K_CELLS, OBJ,
      {UNSET(NULL), {W_IS, "YES", NULL, NULL, {"-fobjc-arc", NULL}, NULL}, {W_IS, "NO", NULL, NULL, {NULL, NULL}, NULL}}},
-    /* settings-objc's Arc (YES with ARC), NoArc (NO without) and ArcWeakUnset (unset with ARC); settings-compile's On
-     * (YES, ARC unset) and Off (NO, ARC unset). */
+    /* settings-objc's Arc (YES with ARC), NoArc (NO without) and ArcWeakUnset (unset with ARC); settings-objc-weak's
+     * WeakNoArc (YES without); settings-compile's On (YES, ARC unset) and Off (NO, ARC unset). */
     {"CLANG_ENABLE_OBJC_WEAK", K_CELLS, OBJ,
      {UNSET(NULL), {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", "YES", {"-fobjc-weak", NULL}, NULL},
+      {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", "NO", {"-fobjc-weak", NULL}, NULL},
       {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", "NO", {NULL, NULL}, NULL},
       {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", NULL, {"-fobjc-weak", NULL}, ON_TYPES},
       {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", NULL, {NULL, NULL}, OFF_TYPES}}},
     /* NO gives nothing: settings-compile's Off, a static library, in all four; settings-product-types' Fw, a
-     * framework, in Objective-C. YES gives -fmodules in a static library (settings-compile's On, in all four). */
+     * framework, in Objective-C. YES gives -fmodules in a static library, an application and a tool
+     * (settings-compile's On, AppOn, ToolOn, in all four). */
     {"CLANG_ENABLE_MODULES", K_CELLS, ALL,
      {UNSET(NULL), IS("NO", NULL), {W_IS, "YES", NULL, NULL, {"-fmodules", NULL}, ON_TYPES}}},
     /* -fno-cxx-modules, as the standard and CLANG_ENABLE_MODULES give it together: the standard unset with YES, after

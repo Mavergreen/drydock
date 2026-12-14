@@ -7,7 +7,6 @@ settings-defines-module
 settings-deployment-builds
 settings-deployment-range-more
 settings-framework-defines-module
-settings-objc-weak
 settings-quotes-cflags
 settings-quotes-paths
 settings-spaced-flags

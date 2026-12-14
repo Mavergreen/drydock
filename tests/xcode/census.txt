@@ -8,7 +8,6 @@ iterm2-3.0.15	iTerm2Shared	(described)
 iterm2-3.0.15	image_decoder	drydock-xcode: target image_decoder, objective-c: WARNING_CFLAGS = -Wall (project:Deployment): no golden shows where its arguments go beside CLANG_ENABLE_MODULE_DEBUGGING's -gmodules
 iterm2-3.2.9	SSKeychain	(described)
 iterm2-3.2.9	iTerm2	(described)
-iterm2-3.2.9	iTerm2Shared	drydock-xcode: target iTerm2Shared, objective-c, objective-c++: CLANG_ENABLE_OBJC_WEAK = YES (target:Deployment): no golden pins its clang arguments in objective-c
 iterm2-3.2.9	iTerm2Shared	drydock-xcode: target iTerm2Shared, objective-c++: WARNING_CFLAGS = -Wall -Wpartial-availability (target:Deployment): no golden shows where its arguments go beside CLANG_CXX_LIBRARY's -stdlib=libc++
 iterm2-3.2.9	iTerm2SharedARC	drydock-xcode: target iTerm2SharedARC, objective-c++: WARNING_CFLAGS = -Wall (project:Deployment): no golden shows where its arguments go beside CLANG_CXX_LIBRARY's -stdlib=libc++
 iterm2-3.2.9	image_decoder	drydock-xcode: target image_decoder, objective-c: WARNING_CFLAGS = -Wall (project:Deployment): no golden shows where its arguments go beside CLANG_ENABLE_MODULE_DEBUGGING's -gmodules
