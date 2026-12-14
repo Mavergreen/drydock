@@ -1101,7 +1101,8 @@ static int sysfpaths(F *f, const Row *r) {
 /* CLANG_ENABLE_MODULES = YES: Xcode's module arguments after -target, as settings-compile's On, a static library,
  * shows them in all four languages, with Xcode's own CLANG_MODULES_BUILD_SESSION_FILE (a path in the host's module
  * cache, refused) and the prune intervals left to Xcode (checked); the module cache's and session file's arguments
- * the capture drops, and flags gives none. NO and unset give none. */
+ * the capture drops, and flags gives none. Any other value, and YES for another product type, the setting's later
+ * row refuses, so no compile is printed with these (a refused value has none). */
 static int modules(F *f, const Row *r) {
     static const char *const kArgs[] = {"-fmodules-prune-interval=86400", "-fmodules-prune-after=345600",
                                         "-fmodules-validate-once-per-build-session",
@@ -1110,12 +1111,7 @@ static int modules(F *f, const Row *r) {
     Val o, sess;
     size_t i;
     val(f->s, r->name, &o);
-    if (o.refused) return refused(f, r->name, &o);
-    if (!o.v || strcmp(o.v, "NO") == 0) return 0;
-    if (strcmp(o.v, "YES") != 0) return unpinned(f, r->name, &o);
-    if (strcmp(xs_product_type(f->s), STATIC_LIBRARY) != 0)
-        return fail(f, "%s = YES (%s): no golden pins its clang arguments in %s for a %s, only for a " STATIC_LIBRARY,
-                    r->name, o.origin, f->lang, xs_product_type(f->s));
+    if (!o.v || strcmp(o.v, "YES") != 0) return 0;
     val(f->s, "CLANG_MODULES_BUILD_SESSION_FILE", &sess);
     if (!sess.refused)
         return fail_at(f, "CLANG_MODULES_BUILD_SESSION_FILE", "CLANG_MODULES_BUILD_SESSION_FILE = %s (%s) with %s = YES: "

@@ -1090,6 +1090,14 @@ gen 'OTHER_CFLAGS = "";\nGCC_VERSION = "";'
 run "$W" $ALL --language objective-c "$W/project.xcodeproj"
 [ "$rc" = 0 ] && cmp -s "$T/out" "$T/nover" && pass "GCC_VERSION set empty compiles as unset" ||
   flunk "GCC_VERSION set empty: exit $rc, $(diff "$T/nover" "$T/out" | head -4 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+# A level's DEFAULT_COMPILER, which GCC_VERSION follows: refused in each language, as no golden shows another.
+gen 'DEFAULT_COMPILER = com.apple.compilers.llvmgcc42;'
+for l in c objective-c c++ objective-c++; do
+  # shellcheck disable=SC2086
+  refused "a level's DEFAULT_COMPILER, in $l" "$W" \
+    "GCC_VERSION = com.apple.compilers.llvmgcc42 (default:27): no golden pins its clang arguments in $l" -- $ALL \
+    --language "$l" "$W/project.xcodeproj"
+done
 [ "$(cat "$FX"/*/golden.settings.*.txt | grep -c '^GCC_VERSION = ')" = "$(ls "$FX"/*/golden.settings.*.txt | wc -l | tr -d ' ')" ] &&
   [ "$(cat "$FX"/*/golden.settings.*.txt | sed -n 's/^GCC_VERSION = //p' | sort -u)" = com.apple.compilers.llvm.clang.1_0 ] &&
   pass "every settings golden prints GCC_VERSION = com.apple.compilers.llvm.clang.1_0" ||
