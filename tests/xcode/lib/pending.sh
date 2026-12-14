@@ -54,7 +54,9 @@ project_set() {
 # is above every level, so the project's level stands for it only where no level of the fixture assigns NAME (its
 # project.pbxproj and .xcconfig files): 1 otherwise, as the copy could not be built as the capture built it.
 lay_overrides() {
-  for _o in $(overrides "$1"); do
+  overrides "$1" >"$T/povr" || return 1
+  while IFS= read -r _o; do
+    [ -n "$_o" ] || continue
     _on=${_o%%=*}
     if grep -qE "(^|[^A-Za-z0-9_])$_on( |\\[|\")" "$W/project.xcodeproj/project.pbxproj" ||
       [ -n "$(find "$W" -name '*.xcconfig' -exec grep -lE "^[[:space:]]*$_on[[:space:]]*(=|\\[)" {} +)" ]; then
@@ -62,5 +64,5 @@ lay_overrides() {
       return 1
     fi
     project_set "$W" "$_on = ${_o#*=};" || return 1
-  done
+  done <"$T/povr"
 }

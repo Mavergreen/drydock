@@ -119,7 +119,9 @@ tokens() {  # W
 # where the built configuration's settings golden prints an ARCHS without x86_64 (settings-debug's Debug, arm64 with
 # ONLY_ACTIVE_ARCH = YES) or prints ONLY_ACTIVE_ARCH = YES with more than one, whose build compiles the arm64
 # runner's alone (settings-debug-archs' Both, x86_64 arm64), and builds with none where it names x86_64 otherwise
-# (settings-archs' X86 and Both, settings-debug-archs' X86, whose one is x86_64).
+# (settings-archs' X86 and Both, settings-debug-archs' X86, whose one is x86_64). The project-level ARCHS lay sets
+# stands only where no target level sets one: Both's target sets x86_64 arm64, so its copy keeps that, and its
+# x86_64 compile is the one flags gives for --arch x86_64 from it, which is the golden's as the fallback built it.
 grep -qx 'Xcode .* BUILD_ARCHS=x86_64' "$FX/TOOLS" || { echo "flags_test: TOOLS does not say BUILD_ARCHS=x86_64" >&2; exit 1; }
 lay_plain() {  # NAME: the fixture copied to $T/w/NAME (lay_copy); W its real path, B its build directory
   lay_copy "$1"
@@ -227,7 +229,8 @@ for d in "$FX"/*/; do
         elif grep -q 'GCC_OPTIMIZATION_LEVEL' "$T/err"; then
           flunk "$name $t $l: pending, refused for its optimization level: $(grep 'GCC_OPTIMIZATION_LEVEL' "$T/err" | cut -c1-300)"
         elif grep -qE '(CLANG|GCC)_WARN|WARNING_CFLAGS|DEBUG_INFORMATION_FORMAT|GCC_GENERATE_DEBUGGING_SYMBOLS' "$T/err" &&
-          ! grep -q 'WARNING_CFLAGS = .*: no golden pins where Xcode puts .*, a word not starting -W$' "$T/err"; then
+          ! grep -q 'WARNING_CFLAGS = .*: no golden pins where Xcode puts .*, a word not starting -W$' "$T/err" &&
+          ! grep -q "WARNING_CFLAGS = .*: SRCROOT, which it refers to, puts a space in it (.*), and no golden pins how Xcode splits WARNING_CFLAGS then$" "$T/err"; then
           flunk "$name $t $l: pending, refused for a warning or debug information: $(grep -E '_WARN|WARNING_CFLAGS|DEBUG' "$T/err" | cut -c1-300)"
         elif [ "$rc" != 1 ] || [ -s "$T/raw" ] || grep -q 'compiler-default' "$T/err"; then
           flunk "$name $t $l: pending: exit $rc, $(cut -c1-300 "$T/err")"
@@ -674,14 +677,22 @@ run "$W" --build-dir "$T/b x" --sdk-path "$S" --developer-dir "$D" --target Lib 
   flunk "a --build-dir with a space: exit $rc, $(grep -e '^-[IF]' "$T/raw" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
 # settings-spaced-flags: a project path's space kept within its word in OTHER_CFLAGS and USER_HEADER_SEARCH_PATHS;
 # in OTHER_CPLUSPLUSFLAGS, which no golden splits so, refused. Its WARNING_CFLAGS' -DWC=$(SRCROOT)/w, which Xcode puts
-# after the implicit search paths, refused as any word not starting -W, as one golden does not tell why.
+# after the implicit search paths, is refused for the kept space, as is a -W word's, which no golden shows; a word
+# not starting -W is refused anyway, as one golden does not tell why it moved.
 gen 'OTHER_CFLAGS = "-I$(SRCROOT)/include";\nUSER_HEADER_SEARCH_PATHS = "$(SRCROOT)/u";'
 spaced 'my proj'
 # shellcheck disable=SC2086
 run "$W2" $ALL --language c "$W2/project.xcodeproj"
 has "a project path's space kept within its word in OTHER_CFLAGS and USER_HEADER_SEARCH_PATHS" \
   '-I@PROJECT@/include' '-I@PROJECT@/u'
-for wc in '-Wall -DWC=$(SRCROOT)/w' '-Wall -DWC=1' '-Wall -fno-common'; do
+for wc in '-Wall -DWC=$(SRCROOT)/w' '-Wall -Wfoo=$(SRCROOT)/w'; do
+  gen "WARNING_CFLAGS = \"$wc\";"
+  spaced 'my proj'
+  # shellcheck disable=SC2086
+  refused "WARNING_CFLAGS = $wc, a project path's space in a word" "$W2" WARNING_CFLAGS \
+    'SRCROOT, which it refers to, puts a space in it' 'splits WARNING_CFLAGS then' -- $ALL --language c "$W2/project.xcodeproj"
+done
+for wc in '-Wall -DWC=1' '-Wall -fno-common'; do
   gen "WARNING_CFLAGS = \"$wc\";"
   spaced 'my proj'
   # shellcheck disable=SC2086
@@ -1195,11 +1206,13 @@ for l in c objective-c c++ objective-c++; do
   gen 'OTHER_CFLAGS = "";'
 done
 gen 'CLANG_ENABLE_MODULES = NO;\nDEFINES_MODULE = YES;'
-# shellcheck disable=SC2086
-refused "DEFINES_MODULE = YES for a static library, which no golden shows" "$W" \
-  'DEFINES_MODULE = YES (target:Release): no golden pins its clang arguments in objective-c' \
-  'for a com.apple.product-type.library.static, only for a com.apple.product-type.framework' -- $ALL \
-  --language objective-c "$W/project.xcodeproj"
+for l in c objective-c; do
+  # shellcheck disable=SC2086
+  refused "DEFINES_MODULE = YES for a static library with modules NO, in $l, which no golden shows" "$W" \
+    "DEFINES_MODULE = YES (target:Release): no golden pins its clang arguments in $l" \
+    'for a com.apple.product-type.library.static, only for a com.apple.product-type.framework' -- $ALL \
+    --language $l "$W/project.xcodeproj"
+done
 as_type 'CLANG_ENABLE_MODULES = NO;\nDEFINES_MODULE = YES;' framework
 # shellcheck disable=SC2086
 refused "DEFINES_MODULE = YES for a framework, in C++, which no golden shows" "$W" \

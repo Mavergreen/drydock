@@ -817,11 +817,12 @@ void xf_free_words(char **w, size_t n) {
 /* The settings whose values settings-spaced's goldens show split with a kept reference's space in a word (xs_kept):
  * GCC_PREPROCESSOR_DEFINITIONS' DIR=$(PROJECT_DIR), HEADER_SEARCH_PATHS' $(SRCROOT)/inc and Xcode's
  * $(BUILT_PRODUCTS_DIR)/include, and FRAMEWORK_SEARCH_PATHS' $(BUILT_PRODUCTS_DIR), each one argument; and
- * settings-spaced-flags' OTHER_CFLAGS -DOC=$(SRCROOT)/o, USER_HEADER_SEARCH_PATHS $(SRCROOT)/uinc and WARNING_CFLAGS
- * -DWC=$(SRCROOT)/w, each one argument (where the last goes, warning_cflags refuses). */
+ * settings-spaced-flags' OTHER_CFLAGS -DOC=$(SRCROOT)/o and USER_HEADER_SEARCH_PATHS $(SRCROOT)/uinc, each one
+ * argument. Its WARNING_CFLAGS -DWC=$(SRCROOT)/w goes elsewhere (warning_cflags), and no golden keeps a -W word's
+ * space, so WARNING_CFLAGS is not here. */
 static const char *const kKeepsSpaces[] = {"FRAMEWORK_SEARCH_PATHS", "GCC_PREPROCESSOR_DEFINITIONS",
                                            "HEADER_SEARCH_PATHS",    "OTHER_CFLAGS",
-                                           "USER_HEADER_SEARCH_PATHS", "WARNING_CFLAGS"};
+                                           "USER_HEADER_SEARCH_PATHS"};
 
 /* The settings whose quoted parts may open within a word, and which: settings-quotes' GCC_PREPROCESSOR_DEFINITIONS
  * and settings-quotes-cflags' OTHER_CFLAGS (-DQ=x"y -Dz"w and -DR=x'y -Dv'u make -DQ=xy -Dzw and -DR=xy -Dvu) either
@@ -842,8 +843,8 @@ static const char *const kSplitsSpliced[] = {"GCC_PREPROCESSOR_DEFINITIONS", "OT
 
 /* The words of O's value, split by xf_split; the bytes a kept reference put in it, each a byte of its word; quotes
  * opening within a word as kWithinWords has them; the spaces another reference put in it split as kSplitsSpliced
- * has them, when each such reference is whole words of spaces-separated text (xs_split_in) and the value holds no
- * tab, quote or backslash and no kept reference's space. Refused too: a space,
+ * has them, when each such reference is a whole word (xs_split_in) and the value holds no tab, quote or backslash
+ * and no kept reference's space. Refused too: a space,
  * tab, quote or backslash another reference put in it otherwise, and a kept reference's space in a setting
  * kKeepsSpaces lacks. 0 with *words (free with xf_free_words) and *n. */
 static int split(F *f, const char *name, const Val *o, char ***words, size_t *n) {

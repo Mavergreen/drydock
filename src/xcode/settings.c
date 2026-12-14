@@ -40,8 +40,8 @@ typedef struct {
     unsigned char state[NLEVELS];    /* 0, 1 expanding, 2 done */
     const char *spliced[NLEVELS];    /* the setting a reference to which put a space, tab, quote or backslash in the
                                       * value, if one did; a kept reference (kKept) aside */
-    const char *split_in[NLEVELS];   /* the first such reference that put more than spaces in, or not a whole word,
-                                      * through an operator, or with a kept reference's space */
+    const char *split_in[NLEVELS];   /* the first such reference not a whole word, through an operator, or with a
+                                      * kept reference's space, or such a reference within its referent */
     unsigned char *kept[NLEVELS];    /* per byte of memo, 1 where a kept reference put it; NULL when none did */
     const char *kept_from[NLEVELS];  /* the kept reference that put a space or tab in the value, if one did */
     unsigned char own[NLEVELS];      /* the value is Xcode's own: a built-in, default or option, referring to such alone */
@@ -626,14 +626,6 @@ static int splits(const char *s, size_t n) {
     return 0;
 }
 
-/* Do S's N bytes hold no tab, quote or backslash? */
-static int unquoted(const char *s, size_t n) {
-    size_t i;
-    for (i = 0; i < n; i++)
-        if (s[i] == '\t' || s[i] == '"' || s[i] == '\'' || s[i] == '\\') return 0;
-    return 1;
-}
-
 /* The reference REF (N bytes, already expanded), NAME or NAME:OP, made in E's assignment at LV, into B; WHOLE when
  * a space or the value's start is before it and a space or its end after. */
 static int reference(R *r, Ent *e, int lv, const char *ref, size_t n, Buf *b, unsigned *depth, int whole) {
@@ -679,8 +671,7 @@ static int reference(R *r, Ent *e, int lv, const char *ref, size_t n, Buf *b, un
                 e->kept_from[lv] = t->name;
         } else if (t == e ? t->spliced[tl] || t->kept[tl] : splits(b->s + at, b->n - at)) {
             if (!*r->spliced) *r->spliced = t == e && t->spliced[tl] ? t->spliced[tl] : t->name;
-            if (!e->split_in[lv] && (t == e || colon || !whole || t->split_in[tl] || t->kept_from[tl] ||
-                                     !unquoted(b->s + at, b->n - at)))
+            if (!e->split_in[lv] && (t == e || colon || !whole || t->split_in[tl] || t->kept_from[tl]))
                 e->split_in[lv] = t == e && t->spliced[tl] ? t->spliced[tl] : t->name;
         }
     }
