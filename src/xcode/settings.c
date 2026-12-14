@@ -41,6 +41,7 @@ typedef struct {
                                       * value, if one did; a kept reference (kKept) aside */
     unsigned char *kept[NLEVELS];    /* per byte of memo, 1 where a kept reference put it; NULL when none did */
     const char *kept_from[NLEVELS];  /* the kept reference that put a space or tab in the value, if one did */
+    unsigned char own[NLEVELS];      /* the value is Xcode's own: a built-in, default or option, referring to such alone */
     int shown;
     int touched;                     /* a reference in the target's own levels names it */
     const char *refused;             /* not shown: why, when an option or the product type left it out */
@@ -601,13 +602,14 @@ static int expand(R *r, Ent *e, int lv, const char *s, size_t n, Buf *b, unsigne
 
 /* The settings a reference to keeps whole in a split value, as settings-spaced's goldens show Xcode 27.2 keeping a
  * space in each: GCC_PREPROCESSOR_DEFINITIONS DIR=$(PROJECT_DIR) is one -D, HEADER_SEARCH_PATHS $(SRCROOT)/inc one -I,
- * and Xcode's $(BUILT_PRODUCTS_DIR) one -I and one -F, under a directory with a space. Each is a path Xcode derives
- * (L_BUILTIN), and its value is kept with no operator applied. */
+ * and Xcode's $(BUILT_PRODUCTS_DIR) one -I and one -F, under a directory with a space. Each is kept only as Xcode
+ * derives it (L_BUILTIN, and Ent.own: its value refers only to built-ins, defaults and the options, no level setting any of
+ * them, so its space is the project's location or --build-dir's, as the capture's command-line SYMROOT), with no operator applied. */
 static const char *const kKept[] = {"BUILT_PRODUCTS_DIR", "PROJECT_DIR", "SRCROOT"};
 
 static int is_kept(const Ent *t, int tl, const char *colon) {
     size_t i;
-    if (colon || tl != L_BUILTIN) return 0;
+    if (colon || tl != L_BUILTIN || !t->own[tl]) return 0;
     for (i = 0; i < sizeof kKept / sizeof *kKept; i++)
         if (strcmp(t->name, kKept[i]) == 0) return 1;
     return 0;
@@ -650,6 +652,7 @@ static int reference(R *r, Ent *e, int lv, const char *ref, size_t n, Buf *b, un
     if (tl >= 0 && value_at(r, t, tl, &v, &vn, &d)) return -1;
     if (d > *depth) *depth = d;
     if (colon ? apply_op(r, ref, shown, colon + 1, n - nl - 1, v, vn, b) : buf_add(r, b, v, vn)) return -1;
+    if (tl >= 0 && !t->own[tl]) e->own[lv] = 0;
     /* What the reference put in the value: $(inherited) passes on what its value holds; a kept reference's bytes are
      * marked kept; another's spaces, tabs, quotes and backslashes are the referred-to setting's. */
     if (r->spliced && tl >= 0) {
@@ -905,6 +908,7 @@ static int value_body(R *r, Ent *e, int lv, const char **out, size_t *outn, unsi
     e->state[lv] = 1;
     e->spliced[lv] = NULL;
     e->kept_from[lv] = NULL;
+    e->own[lv] = lv == L_OPT || lv == L_DEFAULT || lv == L_BUILTIN;
     r->spliced = &e->spliced[lv];
     if (!a->value) {
         r->need_failed = 1;

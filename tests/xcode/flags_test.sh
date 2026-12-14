@@ -357,9 +357,17 @@ run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --la
   grep -qxF -e "-I$B/Release/include" "$T/raw" && grep -qxF -e "-F$B/Release" "$T/raw" &&
   pass "settings-spaced: each path with a space one argument, one line" ||
   flunk "settings-spaced: exit $rc, $(grep -e '^-[DIF]' "$T/raw" | tr '\n' ' ' | cut -c1-400)"
-# A host with no working cc (the 10.9 guest's /usr/bin/cc is a shim with no tools behind it) says so and goes on.
+# The 10.9 guest alone has no working cc (its /usr/bin/cc a shim with no developer tools behind it, as
+# rebase_oracle_test says): there it is said and not compiled; on any other host a cc that does not work fails.
 echo 'int x;' >"$T/probe.c" || exit 1
-if limit 20 cc -E -P "$T/probe.c" >/dev/null 2>&1; then
+no_tools_10_9() {
+  [ "$(uname -s)" = Darwin ] && case $(uname -r) in (13.*) ! xcode-select -p >/dev/null 2>&1 ;; (*) false ;; esac
+}
+if ! limit 20 cc -E -P "$T/probe.c" >/dev/null 2>&1; then
+  if no_tools_10_9; then echo "NOTE 10.9 with no developer tools, the guest: the spaced and quoted arguments are not compiled"
+  else flunk "no working cc here, and this is not 10.9 without developer tools: the spaced and quoted arguments are not compiled"
+  fi
+else
   echo 'inc_h_found' >>"$W/inc/inc.h" || exit 1
   rt_compile "$W" '#include "inc.h"
 XS(DIR)'
@@ -375,9 +383,8 @@ both
   [ "$rc" = 0 ] && [ ! -s "$T/rterr" ] && grep -qxF '"Foo" "x y" "q r"' "$T/rt" && grep -qxF both "$T/rt" &&
     pass "settings-quotes' arguments, read back one a line, reach cc whole: NAME Foo, A x y, S q r, ECD and XTU" ||
     flunk "settings-quotes' arguments through cc: exit $rc, $(cat "$T/rt" "$T/rterr" | tr '\n' ' ' | cut -c1-300)"
-else
-  echo "NOTE no working cc here: the spaced and quoted arguments are not compiled"
 fi
+B=$B0  # settings-spaced's, with a space, is not the build directory of what follows
 
 # Refusals: exit 1, nothing printed, stderr naming each WORD.
 refused() {  # WHAT W WORDS... -- ARGS...
@@ -629,6 +636,9 @@ refused "a prefix header with a quote" "$W" GCC_PREFIX_HEADER target:Release -- 
 spaced() {  # DIR: W copied to $T/DIR/p, W2 its real path
   rm -rf "$T/$1" && mkdir "$T/$1" && cp -R "$W" "$T/$1/p" && W2=$(cd -P "$T/$1/p" && pwd)
 }
+setv() {  # NAME VALUE: gen with NAME = VALUE, escaped for the pbxproj and for awk -v
+  gen "$1 = \"$(printf '%s' "$2" | sed 's/[\\"]/\\&/g; s/\\/\\\\/g')\";"
+}
 gen 'HEADER_SEARCH_PATHS = "$(SRCROOT)/include";\nGCC_PREPROCESSOR_DEFINITIONS = "P=$(PROJECT_DIR)";'
 spaced 'my proj'
 # shellcheck disable=SC2086
@@ -698,6 +708,32 @@ gen 'PROJECT_DIR = "/x y";\nGCC_PREPROCESSOR_DEFINITIONS = "D=$(PROJECT_DIR)";'
 refused "a space through PROJECT_DIR set by a level, not as Xcode derives it" "$W" GCC_PREPROCESSOR_DEFINITIONS \
   'PROJECT_DIR, which it refers to, puts a space, tab, quote or backslash in it (/x y)' -- $ALL --language c \
   "$W/project.xcodeproj"
+# Kept only when the referent's whole chain is Xcode's own derivation: a level setting PROJECT_DIR or
+# CONFIGURATION_BUILD_DIR, under SRCROOT and BUILT_PRODUCTS_DIR, makes its space a splice, refused.
+gen 'PROJECT_DIR = "/x y";\nHEADER_SEARCH_PATHS = "$(SRCROOT)/inc";'
+# shellcheck disable=SC2086
+refused "a space through SRCROOT from PROJECT_DIR set by a level" "$W" HEADER_SEARCH_PATHS \
+  'SRCROOT, which it refers to, puts a space, tab, quote or backslash in it (/x y)' -- $ALL --language c \
+  "$W/project.xcodeproj"
+gen 'PROJECT_DIR = "/x -DEVIL=1 y";\nGCC_PREPROCESSOR_DEFINITIONS = "D=$(SRCROOT)";'
+# shellcheck disable=SC2086
+refused "a definition through SRCROOT smuggling -DEVIL=1 from PROJECT_DIR set by a level" "$W" \
+  GCC_PREPROCESSOR_DEFINITIONS 'SRCROOT, which it refers to, puts a space, tab, quote or backslash in it (/x -DEVIL=1 y)' \
+  -- $ALL --language c "$W/project.xcodeproj"
+gen 'CONFIGURATION_BUILD_DIR = "/cb x";'
+# shellcheck disable=SC2086
+refused "a space through BUILT_PRODUCTS_DIR from CONFIGURATION_BUILD_DIR set by a level" "$W" \
+  'BUILT_PRODUCTS_DIR, which it refers to, puts a space, tab, quote or backslash in it (/cb x)' -- $ALL --language c \
+  "$W/project.xcodeproj"
+gen 'PROJECT_DIR = "\\"x y";\nGCC_PREPROCESSOR_DEFINITIONS = "D=\\\\$(SRCROOT)";'
+# shellcheck disable=SC2086
+refused "a backslash before a quote a level's PROJECT_DIR brings in through SRCROOT" "$W" GCC_PREPROCESSOR_DEFINITIONS \
+  'SRCROOT, which it refers to, puts a space, tab, quote or backslash in it' -- $ALL --language c \
+  "$W/project.xcodeproj"
+setv OTHER_CFLAGS '"a\"b"'
+# shellcheck disable=SC2086
+refused "a whole-word double quote holding a backslash in OTHER_CFLAGS" "$W" OTHER_CFLAGS 'a backslash within quotes' -- \
+  $ALL --language c "$W/project.xcodeproj"
 # A project path's quote, backslash or $ within a definition: no golden pins one, so it is refused.
 gen 'GCC_PREPROCESSOR_DEFINITIONS = "D=$(PROJECT_DIR)";'
 for dn in 'q"d' "q'd" 'q\d' 'd$x'; do
@@ -709,9 +745,6 @@ for dn in 'q"d' "q'd" 'q\d' 'd$x'; do
 done
 # Quotes in GCC_PREPROCESSOR_DEFINITIONS as settings-quotes' golden shows them, opening within a word (NAME="Foo",
 # E"C"D, S='q r'); any other shape no golden pins is refused, and so are quotes within a word in other settings.
-setv() {  # NAME VALUE: gen with NAME = VALUE, escaped for the pbxproj and for awk -v
-  gen "$1 = \"$(printf '%s' "$2" | sed 's/[\\"]/\\&/g; s/\\/\\\\/g')\";"
-}
 setv GCC_PREPROCESSOR_DEFINITIONS "NAME=\"Foo\" A=\"x y\" E\"C\"D S='q r' X'T'U"
 # shellcheck disable=SC2086
 run "$W" $ALL --language c "$W/project.xcodeproj"

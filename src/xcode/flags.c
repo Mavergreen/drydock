@@ -685,7 +685,10 @@ int xf_split(const char *v, const unsigned char *kept, int mode, char ***words, 
             part = cn;
             q = c;
         } else if (c == '\\') {
-            if (v[i + 1] != '"') { bad = "a backslash before other than a double quote"; break; }
+            if (v[i + 1] != '"' || (kept && kept[i + 1])) {
+                bad = "a backslash before other than a double quote";
+                break;
+            }
             if (quoted) { bad = "a backslash in a word holding a quoted part"; break; }
             esc = 1;
             cur[cn++] = v[++i];
