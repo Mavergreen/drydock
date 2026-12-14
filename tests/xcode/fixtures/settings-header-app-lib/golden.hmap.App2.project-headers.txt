@@ -1,0 +1,4 @@
+App.h	@PROJECT@/	App.h
+App2.h	@PROJECT@/	App2.h
+Lib.h	@PROJECT@/	Lib.h
+shared.h	@PROJECT@/	shared.h

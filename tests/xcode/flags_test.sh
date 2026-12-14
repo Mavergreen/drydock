@@ -285,12 +285,24 @@ case " $plain " in
   esac ;;
   (*) flunk "settings-archs' X86 and Both not laid with Xcode's own ARCHS: $plain" ;;
 esac
+# A golden that pairs them is a PENDING fixture's, which settings still refuses: for ONLY_ACTIVE_ARCH, or first for
+# its deployment target.
+noaa=0
 for g in "$FX"/*/golden.settings.*.txt; do
-  awk '$1 == "ONLY_ACTIVE_ARCH" && $3 == "YES" { y = 1 } $1 == "ARCHS" { n = NF - 2 } END { exit !(y && n > 1) }' "$g" &&
-    echo "$g" >>"$T/oaa"
+  awk '$1 == "ONLY_ACTIVE_ARCH" && $3 == "YES" { y = 1 } $1 == "ARCHS" { n = NF - 2 } END { exit !(y && n > 1) }' "$g" ||
+    continue
+  f=${g#"$FX/"}; f=${f%%/*} tc=${g##*/golden.settings.}; tc=${tc%.txt}
+  noaa=$((noaa + 1))
+  pending "$f" || { echo "$g" >>"$T/oaa"; continue; }
+  lay_plain "$f" || { echo "$g (could not copy it)" >>"$T/oaa"; continue; }
+  rc=0
+  limit 20 "$X" settings --configuration "${tc##*.}" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" \
+    --target "${tc%.*}" "$W/project.xcodeproj" >"$T/raw" 2>"$T/err" || rc=$?
+  [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && grep -qE 'ONLY_ACTIVE_ARCH is YES|MACOSX_DEPLOYMENT_TARGET is 10.13' "$T/err" ||
+    echo "$g (settings: exit $rc, $(cut -c1-200 "$T/err"))" >>"$T/oaa"
 done
 [ -s "$T/oaa" ] && flunk "a golden pairs ONLY_ACTIVE_ARCH = YES with several archs: $(cat "$T/oaa")" ||
-  pass "no golden pairs ONLY_ACTIVE_ARCH = YES with more than one arch"
+  pass "$noaa goldens pairing ONLY_ACTIVE_ARCH = YES with more than one arch, each PENDING and refused"
 [ "$npend" = "$(grep -c . "$FX/PENDING-FLAGS" 2>/dev/null)" ] &&
   pass "$npend goldens PENDING-FLAGS lists: flags refuses each, past its header maps" ||
   flunk "$npend of PENDING-FLAGS' goldens refused past their header maps"

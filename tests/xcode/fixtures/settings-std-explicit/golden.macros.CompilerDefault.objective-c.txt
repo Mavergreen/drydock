@@ -1,0 +1,3 @@
+#define __STDC_VERSION__ 201112L
+#undef __cplusplus
+#undef __STRICT_ANSI__
