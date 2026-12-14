@@ -42,6 +42,7 @@ typedef struct {
     int touched;                     /* a reference in the target's own levels names it */
     const char *refused;             /* not shown: why, when an option or the product type left it out */
     const char *croot;               /* the census's: the root of the refusal that refused it */
+    const char *cond, *cond_origin;  /* the first assignment of it with a condition, applying or not, and where */
 } Ent;
 
 struct XSettings {
@@ -386,6 +387,13 @@ static int assign(R *r, int lv, const char *spelled, const char *value, const ch
     Asg *a, *cur;
     int rc = parse_key(r, spelled, origin, &name, &applies, &ncond, &ckey);
     if (rc) return rc < 0 ? -1 : 0;
+    if (ncond) {
+        if (!(e = ent(r, name))) return -1;
+        if (!e->cond) {
+            e->cond = spelled;
+            e->cond_origin = origin;
+        }
+    }
     if (!applies) return 0;
     if (!(e = ent(r, name))) return -1;
     if (!(a = calloc(1, sizeof *a))) return oom(r);
@@ -702,7 +710,8 @@ static int has_word(const char *s, size_t n, const char *w, size_t wn) {
  *   ColorPicker's, settings-deployment's) and arm64 for 27.2 (Xcode's default); another is refused.
  * RULE_UNOPTIMIZED: IS_UNOPTIMIZED_BUILD is YES for a GCC_OPTIMIZATION_LEVEL of 0 and NO for s, 3 or none, in the
  *   product types kUnoptimized names for each (settings-flipped's, settings-compile's and every golden leaving it
- *   unset); for another level or product type it is left out, as a default no golden shows is. */
+ *   unset); for another level or product type, or a GCC_OPTIMIZATION_LEVEL assigned under a condition anywhere in
+ *   the configuration, applying or not, it is left out, as a default no golden shows is. */
 static const struct {
     const char *level, *type, *value;
 } kUnoptimized[] = {
@@ -769,6 +778,12 @@ static int rules(R *r, Ent *e, int lv, Buf *b) {
         return 0;
     }
     if (a->rule == RULE_UNOPTIMIZED) {
+        const Ent *gl = find(r->s, "GCC_OPTIMIZATION_LEVEL");
+        if (gl && gl->cond) {
+            r->need_failed = 1;
+            return failc(r, "drydock does not model Xcode %s's IS_UNOPTIMIZED_BUILD for %s (%s): no golden shows "
+                         "whether Xcode derives it per condition", r->s->xcode, gl->cond, gl->cond_origin);
+        }
         if (setting(r, "GCC_OPTIMIZATION_LEVEL", &v, &vn, &origin)) return -1;
         for (i = 0; i < sizeof kUnoptimized / sizeof *kUnoptimized; i++)
             if (strcmp(kUnoptimized[i].type, r->kind) == 0 && (*origin != 0) == (*kUnoptimized[i].level != 0) &&

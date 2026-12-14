@@ -11,8 +11,8 @@
 #   compiler, and the default search paths before the levels' own. What no golden pins is refused, exit 1 and
 #   nothing printed, naming the setting: another deployment target, an architecture a level names that
 #   VALID_ARCHS lacks, another compiler, default search paths turned off. IS_UNOPTIMIZED_BUILD by GCC_OPTIMIZATION_LEVEL
-#   (YES at 0, NO at s, 3 or none), for the product types a golden shows each in; for another level or product type
-#   it is left out, a reference to it refused. An era with no table is refused naming
+#   (YES at 0, NO at s, 3 or none), for the product types a golden shows each in; for another level or product type,
+#   or GCC_OPTIMIZATION_LEVEL assigned under any condition, it is left out, a reference to it refused. An era with no table is refused naming
 #   it and the tables drydock has, unless --xcode names one; --xcode naming none is refused.
 set -u
 : "${DRYDOCK_XCODE:?names the built drydock-xcode (CTest sets it)}"
@@ -394,7 +394,9 @@ for row in '2 library.static' '"" library.static' '0 application'; do
   # shellcheck disable=SC2086
   run "$W" $DIRS --target Lib "$W/project.xcodeproj"
   lacks "IS_UNOPTIMIZED_BUILD for GCC_OPTIMIZATION_LEVEL = $1 ($2) is left out" IS_UNOPTIMIZED_BUILD
-  [ "$rc" = 0 ] && { [ "$1" = '""' ] || grep -qxF "GCC_OPTIMIZATION_LEVEL = $1" "$T/out"; } &&
+  # Set empty, it is not printed, as -showBuildSettings prints no empty setting.
+  [ "$rc" = 0 ] && grep -qF "GCC_OPTIMIZATION_LEVEL = $1;" "$W/project.xcodeproj/project.pbxproj" &&
+    if [ "$1" = '""' ]; then ! grep -q '^GCC_OPTIMIZATION_LEVEL =' "$T/out"; else grep -qxF "GCC_OPTIMIZATION_LEVEL = $1" "$T/out"; fi &&
     grep -qF "productType = \"com.apple.product-type.$2\";" "$W/project.xcodeproj/project.pbxproj" ||
     flunk "GCC_OPTIMIZATION_LEVEL = $1 ($2): not printed as set: exit $rc, $(cut -c1-200 "$T/err")"
   gen "GCC_OPTIMIZATION_LEVEL = $1;\nREF = \"\$(IS_UNOPTIMIZED_BUILD)\";"
@@ -405,6 +407,23 @@ for row in '2 library.static' '"" library.static' '0 application'; do
   refused "a reference to IS_UNOPTIMIZED_BUILD for GCC_OPTIMIZATION_LEVEL = $1 ($2)" "$W" 'REF (target:Release)' \
     "drydock does not model Xcode 27's IS_UNOPTIMIZED_BUILD for GCC_OPTIMIZATION_LEVEL = $_l (target:Release) in a com.apple.product-type.$2: no golden shows it" \
     -- $DIRS --target Lib "$W/project.xcodeproj"
+done
+# GCC_OPTIMIZATION_LEVEL assigned under a condition, applying or not: no golden shows whether Xcode derives
+# IS_UNOPTIMIZED_BUILD per arch, so it is left out, and a reference to it refused naming the conditioned assignment.
+# iTerm2 3.2.9's Nightly sets [arch=*] beside an unconditioned 3; the arch=x86_64 one applies only with --arch.
+for row in '"GCC_OPTIMIZATION_LEVEL[arch=x86_64]" = 0;|GCC_OPTIMIZATION_LEVEL[arch=x86_64]|' \
+  '"GCC_OPTIMIZATION_LEVEL[arch=x86_64]" = 0;|GCC_OPTIMIZATION_LEVEL[arch=x86_64]|--arch x86_64' \
+  'GCC_OPTIMIZATION_LEVEL = 3;\n"GCC_OPTIMIZATION_LEVEL[arch=*]" = 3;|GCC_OPTIMIZATION_LEVEL[arch=*]|'; do
+  _set=${row%%|*} _rest=${row#*|}; _key=${_rest%%|*} _arch=${_rest#*|}
+  gen "$_set"
+  # shellcheck disable=SC2086
+  run "$W" $DIRS $_arch --target Lib "$W/project.xcodeproj"
+  lacks "IS_UNOPTIMIZED_BUILD for $_key ${_arch:-(no --arch)} is left out" IS_UNOPTIMIZED_BUILD
+  gen "$_set\nOTHER_CFLAGS = \"-DU=\$(IS_UNOPTIMIZED_BUILD)\";"
+  # shellcheck disable=SC2086
+  refused "a reference to IS_UNOPTIMIZED_BUILD for $_key ${_arch:-(no --arch)}" "$W" 'OTHER_CFLAGS (target:Release)' \
+    "drydock does not model Xcode 27's IS_UNOPTIMIZED_BUILD for $_key (target:Release): no golden shows whether Xcode derives it per condition" \
+    -- $DIRS $_arch --target Lib "$W/project.xcodeproj"
 done
 # Without --build-dir, a default needing it is not printed, but a level's search path, which the rule puts the
 # build directory before, is refused.
