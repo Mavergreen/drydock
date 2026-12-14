@@ -1,0 +1,4 @@
+kind build
+configurations Debug Release
+languages Lib c
+override ARCHS=x86_64

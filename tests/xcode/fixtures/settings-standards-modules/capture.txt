@@ -1,0 +1,4 @@
+kind build
+configurations Release
+languages Unset c objective-c c++ objective-c++
+languages No c objective-c c++ objective-c++

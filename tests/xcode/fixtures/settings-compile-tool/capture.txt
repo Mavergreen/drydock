@@ -1,0 +1,4 @@
+kind build
+configurations Release
+languages ToolOn c objective-c c++ objective-c++
+languages ToolOff c objective-c c++ objective-c++

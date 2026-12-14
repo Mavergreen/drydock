@@ -1,0 +1,6 @@
+kind build
+configurations Release
+languages Modules c objective-c c++ objective-c++
+languages Arc c objective-c c++ objective-c++
+languages ArcWeak c objective-c c++ objective-c++
+languages Std c objective-c c++ objective-c++

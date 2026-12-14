@@ -1,0 +1,5 @@
+kind build
+configurations Release
+languages Fw c objective-c
+languages Tool c objective-c
+languages App c objective-c

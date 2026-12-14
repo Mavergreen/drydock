@@ -11,7 +11,12 @@
 #   A built fixture's goldens: its compile line, its header map, and with `macros NAME...` golden.macros.T.LANG.txt,
 #   clang's #define of each NAME, run from the copy, or #undef NAME; with USE_HEADERMAP = NO no map, and a build
 #   writing none without it fails; with `under DIR` the copy and the build directory are NAME/DIR, here with a space.
-#   Refused before any xcodebuild, naming the fixture: macros for a kind but build, an under line holding a /.
+#   `override NAME=VALUE` lines go, in order, after SYMROOT and OBJROOT on that fixture's -showBuildSettings and build
+#   alike, and on no other fixture's; `configuration C` lines name configurations holding a space, the first built,
+#   each its golden.settings.T.C.txt.
+#   Refused before any xcodebuild, naming the fixture: macros for a kind but build, an under line holding a /, an
+#   override of SYMROOT, an override value of two words, both configurations and configuration lines, a configuration
+#   holding a /.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT=$HERE/../scripts/xcode-goldens.sh
@@ -29,7 +34,8 @@ command -v python3 >/dev/null 2>&1 || { echo "FAIL no python3, which the capture
 # The fake Xcode 27.2 (build 27B52, as TOOLS names it): -showBuildSettings prints seven settings, USE_HEADERMAP NO
 # where the project says so; a build fails (exit 65) for settings-levels, and otherwise prints one x86_64 C compile of
 # main.c by the fake clang and writes an empty header map, none where the project says USE_HEADERMAP = NO or
-# FAKE_NO_MAP. Each call's action, -project and SYMROOT go to calls.log here. The fake clang, given -E -dM and no -c,
+# FAKE_NO_MAP. Each call's action, -project and SYMROOT go to calls.log here, and its action, -configuration and
+# NAME=VALUE arguments, in order, to args.log. The fake clang, given -E -dM and no -c,
 # predefines __STDC_VERSION__ and FAKE_CWD, the directory it runs in. xcrun names an SDK beside it, and one clang
 # .xcspec names FAKE_CLANG_OPTION. The fake plutil gives that .xcspec's JSON, and every project's as no objects, so no
 # name is a fixture's own; the fake getconf names two directories here.
@@ -41,19 +47,21 @@ cat >"$DEV/usr/bin/xcodebuild" <<'EOF'
 #!/bin/sh
 dev=$(cd "$(dirname "$0")/../.." && pwd -P)
 [ "${1:-}" = -version ] && { echo "Xcode 27.2"; echo "Build version 27B52"; exit 0; }
-t= c= act= p= sym=
+t= c= act= p= sym= ovs=
 while [ $# -gt 0 ]; do
   case $1 in
     (-target) t=$2; shift 2 ;;
     (-configuration) c=$2; shift 2 ;;
     (-project) p=$2; shift 2 ;;
-    (SYMROOT=*) sym=${1#SYMROOT=}; shift ;;
+    (SYMROOT=*) sym=${1#SYMROOT=}; ovs="$ovs ${1%%=*}"; shift ;;
+    (*=*) ovs="$ovs $1"; shift ;;
     (-showBuildSettings) act=show; shift ;;
     (build) act=build; shift ;;
     (*) shift ;;
   esac
 done
 printf '%s|%s|%s\n' "$act" "$p" "$sym" >>"$dev/../../../calls.log"
+printf '%s|%s|%s|%s\n' "${p%/project.xcodeproj}" "$act" "$c" "$ovs" >>"$dev/../../../args.log"
 d=${p%/project.xcodeproj} ttd=$sym/project.build/$c/$t.build
 grep -q 'USE_HEADERMAP = NO;' "$p/project.pbxproj" && uh=NO || uh=YES
 esc() { printf '%s' "$1" | sed 's/ /\\ /g'; }
@@ -175,14 +183,21 @@ built() {  # NAME CAPTURE PBXPROJ
 B='kind build
 configurations Release
 languages Lib c'
-setup && rm -f "$T/calls.log" &&
+setup && rm -f "$T/calls.log" "$T/args.log" &&
   built settings-fakebuilt "$B
 macros __STDC_VERSION__ __cplusplus FAKE_CWD" '// fake' &&
   built settings-fakenomap "$B" '// USE_HEADERMAP = NO;' &&
   built settings-fakespaced "$B
 under with space
-macros FAKE_CWD" '// fake' || { echo "FAIL could not make the built fixtures"; exit 1; }
-capture settings-empty settings-fakebuilt settings-fakenomap settings-fakespaced
+macros FAKE_CWD" '// fake' &&
+  built settings-fakeoverride "$B
+override ARCHS=x86_64
+override FAKE_TWO=2" '// fake' &&
+  built settings-fakeconfig 'kind build
+configuration R -DEVIL=1
+configuration Other
+languages Lib c' '// fake' || { echo "FAIL could not make the built fixtures"; exit 1; }
+capture settings-empty settings-fakebuilt settings-fakenomap settings-fakespaced settings-fakeoverride settings-fakeconfig
 G=$T/fx/settings-fakebuilt
 [ "$rc" = 0 ] && pass "built fixtures: the run exits 0" || flunk "built fixtures: exit $rc, $(tail -5 "$T/err" | tr '\n' ' ')"
 printf '%s\n' @DEVELOPER@/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -x c -target x86_64-apple-macos27.2 -c \
@@ -208,6 +223,20 @@ if [ "$(wc -l <"$T/spaced.calls" | tr -d ' ')" = 2 ] &&
   pass "under with space: the copy and SYMROOT in NAME/with space, both @PROJECT@ and @BUILD@"
 else flunk "under with space: $(tr '\n' ' ' <"$T/spaced.calls")"; fi
 
+grep '/settings-fakeoverride|' "$T/args.log" >"$T/override.args"
+if [ "$(wc -l <"$T/override.args" | tr -d ' ')" = 2 ] && grep -q '|show|Release| SYMROOT OBJROOT=[^ ]* ARCHS=x86_64 FAKE_TWO=2$' "$T/override.args" &&
+  grep -q '|build|Release| SYMROOT OBJROOT=[^ ]* ARCHS=x86_64 FAKE_TWO=2$' "$T/override.args" &&
+  ! grep -v '/settings-fakeoverride|' "$T/args.log" | grep -qE 'ARCHS|FAKE_TWO'; then
+  pass "override lines: after SYMROOT and OBJROOT, in order, on -showBuildSettings and the build, and that fixture's alone"
+else flunk "override lines: $(tr '\n' ' ' <"$T/args.log")"; fi
+C=$T/fx/settings-fakeconfig
+if grep -qx 'CONFIGURATION = R -DEVIL=1' "$C/golden.settings.Lib.R -DEVIL=1.txt" 2>/dev/null &&
+  grep -qx 'CONFIGURATION = Other' "$C/golden.settings.Lib.Other.txt" 2>/dev/null &&
+  [ "$(grep -c '/settings-fakeconfig|' "$T/args.log")" = 3 ] && grep -q '/settings-fakeconfig|build|R -DEVIL=1|' "$T/args.log" &&
+  [ -f "$C/golden.flags.Lib.c.txt" ]; then
+  pass "configuration lines: one -configuration each, its golden named for it, the first built"
+else flunk "configuration lines: $(ls "$C" | tr '\n' ' '); $(grep fakeconfig "$T/args.log" | tr '\n' ' ')"; fi
+
 # Refused: a build that writes no map without USE_HEADERMAP = NO; macros for kind show; an under line with a /.
 setup && rm -f "$T/calls.log" && built settings-fakemapless "$B" '// FAKE_NO_MAP' &&
   built settings-fakeshowmacros 'kind show
@@ -215,16 +244,33 @@ configurations Release
 macros FAKE_CWD' '// fake' &&
   built settings-fakeslash 'kind show
 configurations Release
-under a/b' '// fake' || { echo "FAIL could not make the refused fixtures"; exit 1; }
-capture settings-empty settings-fakemapless settings-fakeshowmacros settings-fakeslash
+under a/b' '// fake' &&
+  built settings-fakesymroot 'kind show
+configurations Release
+override SYMROOT=elsewhere' '// fake' &&
+  built settings-faketwowords 'kind show
+configurations Release
+override ARCHS=x86_64 arm64' '// fake' &&
+  built settings-fakebothconfigs 'kind show
+configurations Release
+configuration R S' '// fake' &&
+  built settings-fakeconfigslash 'kind show
+configuration R/S' '// fake' || { echo "FAIL could not make the refused fixtures"; exit 1; }
+capture settings-empty settings-fakemapless settings-fakeshowmacros settings-fakeslash settings-fakesymroot \
+  settings-faketwowords settings-fakebothconfigs settings-fakeconfigslash
 F=$T/root/settings/logs/failures
 [ "$rc" = 1 ] && grep -q '^settings-fakemapless: the build of Lib wrote no .hmap in ' "$F" &&
   grep -q '^settings-fakeshowmacros: capture.txt names macros, but its kind is show, not build ' "$F" &&
   grep -q "^settings-fakeslash: capture.txt's under line is not one directory name " "$F" &&
-  pass "refused: no map without USE_HEADERMAP = NO, macros for kind show, under a/b" ||
+  grep -q "^settings-fakesymroot: capture.txt overrides SYMROOT, which the capture sets " "$F" &&
+  grep -q "^settings-faketwowords: capture.txt's override line is not NAME=VALUE, VALUE one word " "$F" &&
+  grep -q "^settings-fakebothconfigs: capture.txt has both configurations and configuration lines " "$F" &&
+  grep -q "^settings-fakeconfigslash: configuration 'R/S' does not make a golden's file name " "$F" &&
+  pass "refused: no map without USE_HEADERMAP = NO, macros for kind show, under a/b, override SYMROOT or of two words, both configuration forms, a configuration with a /" ||
   flunk "refusals: exit $rc, $(tr '\n' '|' <"$F" 2>/dev/null)"
-[ "$(grep -cE '/settings-fake(showmacros|slash)/' "$T/calls.log")" = 0 ] && pass "and no xcodebuild ran for the two capture.txt refusals" ||
-  flunk "xcodebuild ran for a refused capture.txt: $(grep -E 'showmacros|slash' "$T/calls.log" | head -2 | tr '\n' ' ')"
+[ "$(grep -cE '/settings-fake(showmacros|slash|symroot|twowords|bothconfigs|configslash)/' "$T/calls.log")" = 0 ] &&
+  pass "and no xcodebuild ran for the six capture.txt refusals" ||
+  flunk "xcodebuild ran for a refused capture.txt: $(grep -E 'showmacros|slash|symroot|twowords|bothconfigs' "$T/calls.log" | head -2 | tr '\n' ' ')"
 
 echo "xcode_goldens_capture_test: $fails failed"
 [ "$fails" -eq 0 ] || exit 1

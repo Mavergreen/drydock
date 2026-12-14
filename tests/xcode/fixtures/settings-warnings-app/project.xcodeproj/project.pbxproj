@@ -1,0 +1,220 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2D070000000000000000005 /* CensusApp.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D070000000000000000004 /* CensusApp.c */;
+		};
+		B2D070000000000000000007 /* CensusApp.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D070000000000000000006 /* CensusApp.m */;
+		};
+		B2D070000000000000000009 /* CensusApp.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D070000000000000000008 /* CensusApp.cpp */;
+		};
+		B2D07000000000000000000B /* CensusApp.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D07000000000000000000A /* CensusApp.mm */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2D070000000000000000002 /* CensusApp.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = CensusApp.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D070000000000000000004 /* CensusApp.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = CensusApp.c;
+			sourceTree = "<group>";
+		};
+		B2D070000000000000000006 /* CensusApp.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = CensusApp.m;
+			sourceTree = "<group>";
+		};
+		B2D070000000000000000008 /* CensusApp.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = CensusApp.cpp;
+			sourceTree = "<group>";
+		};
+		B2D07000000000000000000A /* CensusApp.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = CensusApp.mm;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2D07000000000000000000E = {
+			isa = PBXGroup;
+			children = (
+				B2D070000000000000000004 /* CensusApp.c */,
+				B2D070000000000000000006 /* CensusApp.m */,
+				B2D070000000000000000008 /* CensusApp.cpp */,
+				B2D07000000000000000000A /* CensusApp.mm */,
+				B2D07000000000000000000F /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2D07000000000000000000F /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2D070000000000000000002 /* CensusApp.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B2D070000000000000000001 /* CensusApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D07000000000000000000D /* Build configuration list for PBXNativeTarget "CensusApp" */;
+			buildPhases = (
+				B2D070000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CensusApp;
+			productName = CensusApp;
+			productReference = B2D070000000000000000002 /* CensusApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2D070000000000000000010 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2D070000000000000000012 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2D07000000000000000000E;
+			productRefGroup = B2D07000000000000000000F /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2D070000000000000000001 /* CensusApp */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2D070000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D070000000000000000005 /* CensusApp.c in Sources */,
+				B2D070000000000000000007 /* CensusApp.m in Sources */,
+				B2D070000000000000000009 /* CensusApp.cpp in Sources */,
+				B2D07000000000000000000B /* CensusApp.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2D07000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				GCC_GENERATE_DEBUGGING_SYMBOLS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = NO;
+				GCC_WARN_ABOUT_MISSING_PROTOTYPES = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_FOUR_CHARACTER_CONSTANTS = NO;
+				GCC_WARN_MISSING_PARENTHESES = YES;
+				GCC_WARN_PROTOTYPE_CONVERSION = NO;
+				GCC_WARN_SHADOW = YES;
+				GCC_WARN_SIGN_COMPARE = NO;
+				GCC_WARN_TYPECHECK_CALLS_TO_PRINTF = YES;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNKNOWN_PRAGMAS = NO;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_LABEL = YES;
+				GCC_WARN_UNUSED_PARAMETER = NO;
+				GCC_WARN_UNUSED_VALUE = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.drydock.CensusApp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				WARNING_CFLAGS = "-Wextra -Wall -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wundeclared-selector";
+			};
+			name = Release;
+		};
+		B2D070000000000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2D07000000000000000000D /* Build configuration list for PBXNativeTarget "CensusApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D07000000000000000000C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D070000000000000000012 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D070000000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B2D070000000000000000010 /* Project object */;
+}

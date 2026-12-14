@@ -11,7 +11,8 @@
 #   The settings fixtures (every settings-* fixture, which has none of the files above but its project, targets.txt
 #   and real sources, and the three real projects in CAPTURED) hold what scripts/xcode-goldens.sh --settings
 #   recorded of them with Xcode, on a macOS runner (xcode-settings-goldens.yml): capture.txt (`kind build|show|refuse`,
-#   `configurations C...`, for kind build a `languages T LANG...` line per target); exit.settings (0, or for kind
+#   `configurations C...` or a `configuration C` line each, for kind build a `languages T LANG...` line per target);
+#   exit.settings (0, or for kind
 #   refuse Xcode's -showBuildSettings status); for kinds build and show, golden.settings.T.C.txt for each target and
 #   configuration (`NAME = value` lines, sorted bytewise, the runner's paths as @PROJECT@, @BUILD@, @SDK@,
 #   @DEVELOPER@ (the Xcode's Contents above it as @DEVELOPER@/..), @USERCACHE@, @USERTEMP@ and @USERHOME@); for kind build, golden.flags.T.LANG.txt for each language capture.txt names, and at least one
@@ -37,6 +38,8 @@ NO_TARGETS='mulle-no-target-named'
 CAPTURED='colorpicker-3.2.9 iterm2-3.0.15 iterm2-3.2.9'
 LANGS='c objective-c c++ objective-c++'
 HOST_PATH='/(Users|private|var/folders|Volumes)/[^/ ]*|/Applications/Xcode[^/ ]*'
+NL='
+' SP_IFS=$IFS
 
 is_status() {  # FILE: one integer and a newline
   [ -f "$1" ] && [ "$(wc -l <"$1" | tr -d ' ')" = 1 ] && grep -qxE '[0-9]+' "$1"
@@ -113,7 +116,8 @@ settings_problems() {  # ROOT: what each settings fixture under ROOT lacks or ho
     [ -f "$d/project.xcodeproj/project.pbxproj" ] || echo "$n: missing project.xcodeproj/project.pbxproj"
     [ -s "$d/targets.txt" ] || { echo "$n: missing targets.txt, or it is empty"; continue; }
     [ -f "$c" ] || { echo "$n: missing capture.txt"; continue; }
-    kind=$(sed -n 's/^kind //p' "$c") configs=$(sed -n 's/^configurations //p' "$c")
+    kind=$(sed -n 's/^kind //p' "$c")
+    configs=$(sed -n 's/^configurations //p' "$c" | tr ' ' '\n'; sed -n 's/^configuration //p' "$c")
     case $kind in build | show | refuse) ;; *) echo "$n: capture.txt's kind is not build, show or refuse"; continue ;; esac
     [ -n "$configs" ] || { echo "$n: capture.txt names no configurations"; continue; }
     if [ ! -e "$d/exit.settings" ] && grep -qxF -e "$n" "$1/PENDING" 2>/dev/null; then
@@ -126,11 +130,13 @@ settings_problems() {  # ROOT: what each settings fixture under ROOT lacks or ho
     fi
     : >"$T/want"
     if [ "$kind" = refuse ]; then
-      [ "$(wc -l <"$d/targets.txt" | tr -d ' ')" = 1 ] && [ "$configs" = "${configs%% *}" ] ||
+      [ "$(wc -l <"$d/targets.txt" | tr -d ' ')" = 1 ] && [ "$configs" = "${configs%%"$NL"*}" ] ||
         echo "$n: a refusal fixture has more than one target or configuration"
     else
       while IFS= read -r t || [ -n "$t" ]; do
+        set -f; IFS=$NL
         for cf in $configs; do
+          IFS=$SP_IFS; set +f
           g=golden.settings.$t.$cf.txt
           echo "$g" >>"$T/want"
           if [ ! -s "$d/$g" ]; then echo "$n: missing $g"; continue; fi
@@ -141,6 +147,7 @@ settings_problems() {  # ROOT: what each settings fixture under ROOT lacks or ho
             grep -qxF "$want" "$d/$g" || echo "$n: $g lacks '$want'"
           done
         done
+        IFS=$SP_IFS; set +f
         [ "$kind" = build ] || continue
         langs=$(sed -n "s/^languages $t //p" "$c")
         [ -n "$langs" ] || echo "$n: capture.txt names no languages for $t"
@@ -164,7 +171,7 @@ settings_problems() {  # ROOT: what each settings fixture under ROOT lacks or ho
           LC_ALL=C sort -c "$h" 2>/dev/null || echo "$n: $(basename "$h") is not sorted bytewise"
           awk -F '\t' 'NF != 3 { bad = 1 } END { exit bad }' "$h" || echo "$n: $(basename "$h") has a line that is not key, prefix, suffix"
         done
-        [ "$nh" -gt 0 ] || grep -qx 'USE_HEADERMAP = NO' "$d/golden.settings.$t.${configs%% *}.txt" 2>/dev/null ||
+        [ "$nh" -gt 0 ] || grep -qx 'USE_HEADERMAP = NO' "$d/golden.settings.$t.${configs%%"$NL"*}.txt" 2>/dev/null ||
           echo "$n: missing golden.hmap.$t.*.txt"
       done <"$d/targets.txt"
     fi
@@ -206,6 +213,9 @@ echo 'macros __STDC_VERSION__' >>"$T/copy/settings-defines/capture.txt"
 echo 'macros __STDC_VERSION__ __cplusplus' >>"$T/copy/settings-conditions/capture.txt"
 printf '#define __STDC_VERSION__ 201710L\n' >"$T/copy/settings-conditions/golden.macros.Lib.c.txt"
 printf '#define __STDC_VERSION__ 201710L\n' >"$T/copy/settings-objc/golden.macros.Arc.c.txt"
+# A configuration named with a space, by a `configuration` line: its golden is read whole, so nothing is said of it.
+sed 's/^configurations Release$/configuration R S/' "$FX/settings-inherited-chain/capture.txt" >"$T/copy/settings-inherited-chain/capture.txt"
+mv "$T/copy/settings-inherited-chain/golden.settings.Lib.Release.txt" "$T/copy/settings-inherited-chain/golden.settings.Lib.R S.txt"
 sed 's/^USE_HEADERMAP = YES$/USE_HEADERMAP = NO/' "$FX/settings-references/golden.settings.Lib.Release.txt" \
   >"$T/copy/settings-references/golden.settings.Lib.Release.txt" && rm "$T/copy/settings-references"/golden.hmap.*
 { problems "$T/copy"; settings_problems "$T/copy"; } >"$T/said"

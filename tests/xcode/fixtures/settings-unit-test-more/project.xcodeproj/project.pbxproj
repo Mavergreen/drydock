@@ -1,0 +1,158 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2D110000000000000000005 /* Tests.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D110000000000000000004 /* Tests.c */;
+		};
+		B2D110000000000000000007 /* Tests.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D110000000000000000006 /* Tests.m */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2D110000000000000000002 /* Tests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = Tests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D110000000000000000004 /* Tests.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Tests.c;
+			sourceTree = "<group>";
+		};
+		B2D110000000000000000006 /* Tests.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = Tests.m;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2D11000000000000000000A = {
+			isa = PBXGroup;
+			children = (
+				B2D110000000000000000004 /* Tests.c */,
+				B2D110000000000000000006 /* Tests.m */,
+				B2D11000000000000000000B /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2D11000000000000000000B /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2D110000000000000000002 /* Tests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B2D110000000000000000001 /* Tests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D110000000000000000009 /* Build configuration list for PBXNativeTarget "Tests" */;
+			buildPhases = (
+				B2D110000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Tests;
+			productName = Tests;
+			productReference = B2D110000000000000000002 /* Tests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2D11000000000000000000C /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2D11000000000000000000E /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2D11000000000000000000A;
+			productRefGroup = B2D11000000000000000000B /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2D110000000000000000001 /* Tests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2D110000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D110000000000000000005 /* Tests.c in Sources */,
+				B2D110000000000000000007 /* Tests.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2D110000000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				OTHER_CFLAGS = "-DUT_FLAG";
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.drydock.Tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2D11000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2D110000000000000000009 /* Build configuration list for PBXNativeTarget "Tests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D110000000000000000008 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D11000000000000000000E /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D11000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B2D11000000000000000000C /* Project object */;
+}

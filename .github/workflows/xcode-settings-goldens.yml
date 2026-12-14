@@ -31,7 +31,8 @@ jobs:
       - name: Every capture.txt says what the capture needs, of a project that has it
         run: |
           set -eu
-          bad=0 n=0
+          bad=0 n=0 oifs=$IFS tab=$(printf '\t') nl=$(printf '\nx')
+          nl=${nl%x}
           flunk() { echo "::error::$1"; bad=1; }
           for d in tests/xcode/fixtures/*/; do
             d=${d%/}
@@ -42,12 +43,21 @@ jobs:
             [ -s "$d/targets.txt" ] || flunk "$d: no targets.txt, or an empty one"
             kind=$(sed -n 's/^kind //p' "$d/capture.txt")
             case $kind in build | show | refuse) ;; *) flunk "$d: kind is '$kind', not build, show or refuse" ;; esac
-            configs=$(sed -n 's/^configurations //p' "$d/capture.txt")
+            configs=$(sed -n 's/^configurations //p' "$d/capture.txt" | tr ' ' '\n'; sed -n 's/^configuration //p' "$d/capture.txt")
             [ -n "$configs" ] || flunk "$d: capture.txt names no configurations"
+            ! { grep -q '^configurations ' "$d/capture.txt" && grep -q '^configuration ' "$d/capture.txt"; } ||
+              flunk "$d: both configurations and configuration lines"
+            set -f; IFS=$nl
             for c in $configs; do
+              IFS=$oifs; set +f
+              case $c in ' '* | *' ' | */* | *[*?[]* | *"$tab"*) flunk "$d: configuration '$c' does not make a golden's file name" ;; esac
               grep -qF "name = $c;" "$p" 2>/dev/null || grep -qF "name = \"$c\";" "$p" 2>/dev/null ||
                 flunk "$d: its project has no configuration $c"
             done
+            IFS=$oifs; set +f
+            ! grep '^override' "$d/capture.txt" | grep -qvE '^override [A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_.+-]+$' ||
+              flunk "$d: its override line is not NAME=VALUE, VALUE one word"
+            ! grep -qE '^override (SYMROOT|OBJROOT)=' "$d/capture.txt" || flunk "$d: it overrides SYMROOT or OBJROOT"
             ! grep '^macros' "$d/capture.txt" | grep -qvE '^macros( [A-Za-z_][A-Za-z0-9_]*)+$' ||
               flunk "$d: its macros line is not macro names"
             ! grep -q '^macros' "$d/capture.txt" || [ "$kind" = build ] || flunk "$d: macros, but kind $kind, not build"

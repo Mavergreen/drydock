@@ -1,0 +1,274 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2D080000000000000000005 /* DebugDsym.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D080000000000000000004 /* DebugDsym.c */;
+		};
+		B2D080000000000000000007 /* DebugDsym.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D080000000000000000006 /* DebugDsym.m */;
+		};
+		B2D080000000000000000009 /* DebugDsym.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D080000000000000000008 /* DebugDsym.cpp */;
+		};
+		B2D08000000000000000000B /* DebugDsym.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D08000000000000000000A /* DebugDsym.mm */;
+		};
+		B2D080000000000000000012 /* GenDwarf.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D080000000000000000011 /* GenDwarf.c */;
+		};
+		B2D080000000000000000014 /* GenDwarf.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D080000000000000000013 /* GenDwarf.m */;
+		};
+		B2D080000000000000000016 /* GenDwarf.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D080000000000000000015 /* GenDwarf.cpp */;
+		};
+		B2D080000000000000000018 /* GenDwarf.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D080000000000000000017 /* GenDwarf.mm */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2D080000000000000000002 /* libDebugDsym.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libDebugDsym.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D080000000000000000004 /* DebugDsym.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = DebugDsym.c;
+			sourceTree = "<group>";
+		};
+		B2D080000000000000000006 /* DebugDsym.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = DebugDsym.m;
+			sourceTree = "<group>";
+		};
+		B2D080000000000000000008 /* DebugDsym.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = DebugDsym.cpp;
+			sourceTree = "<group>";
+		};
+		B2D08000000000000000000A /* DebugDsym.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = DebugDsym.mm;
+			sourceTree = "<group>";
+		};
+		B2D08000000000000000000F /* libGenDwarf.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libGenDwarf.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D080000000000000000011 /* GenDwarf.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = GenDwarf.c;
+			sourceTree = "<group>";
+		};
+		B2D080000000000000000013 /* GenDwarf.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = GenDwarf.m;
+			sourceTree = "<group>";
+		};
+		B2D080000000000000000015 /* GenDwarf.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = GenDwarf.cpp;
+			sourceTree = "<group>";
+		};
+		B2D080000000000000000017 /* GenDwarf.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = GenDwarf.mm;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2D08000000000000000001B = {
+			isa = PBXGroup;
+			children = (
+				B2D080000000000000000004 /* DebugDsym.c */,
+				B2D080000000000000000006 /* DebugDsym.m */,
+				B2D080000000000000000008 /* DebugDsym.cpp */,
+				B2D08000000000000000000A /* DebugDsym.mm */,
+				B2D080000000000000000011 /* GenDwarf.c */,
+				B2D080000000000000000013 /* GenDwarf.m */,
+				B2D080000000000000000015 /* GenDwarf.cpp */,
+				B2D080000000000000000017 /* GenDwarf.mm */,
+				B2D08000000000000000001C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2D08000000000000000001C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2D080000000000000000002 /* libDebugDsym.a */,
+				B2D08000000000000000000F /* libGenDwarf.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B2D080000000000000000001 /* DebugDsym */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D08000000000000000000D /* Build configuration list for PBXNativeTarget "DebugDsym" */;
+			buildPhases = (
+				B2D080000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DebugDsym;
+			productName = DebugDsym;
+			productReference = B2D080000000000000000002 /* libDebugDsym.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2D08000000000000000000E /* GenDwarf */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D08000000000000000001A /* Build configuration list for PBXNativeTarget "GenDwarf" */;
+			buildPhases = (
+				B2D080000000000000000010 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = GenDwarf;
+			productName = GenDwarf;
+			productReference = B2D08000000000000000000F /* libGenDwarf.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2D08000000000000000001D /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2D08000000000000000001F /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2D08000000000000000001B;
+			productRefGroup = B2D08000000000000000001C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2D080000000000000000001 /* DebugDsym */,
+				B2D08000000000000000000E /* GenDwarf */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2D080000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D080000000000000000005 /* DebugDsym.c in Sources */,
+				B2D080000000000000000007 /* DebugDsym.m in Sources */,
+				B2D080000000000000000009 /* DebugDsym.cpp in Sources */,
+				B2D08000000000000000000B /* DebugDsym.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2D080000000000000000010 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D080000000000000000012 /* GenDwarf.c in Sources */,
+				B2D080000000000000000014 /* GenDwarf.m in Sources */,
+				B2D080000000000000000016 /* GenDwarf.cpp in Sources */,
+				B2D080000000000000000018 /* GenDwarf.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2D08000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2D080000000000000000019 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				GCC_GENERATE_DEBUGGING_SYMBOLS = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2D08000000000000000001E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2D08000000000000000000D /* Build configuration list for PBXNativeTarget "DebugDsym" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D08000000000000000000C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D08000000000000000001A /* Build configuration list for PBXNativeTarget "GenDwarf" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D080000000000000000019 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D08000000000000000001F /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D08000000000000000001E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B2D08000000000000000001D /* Project object */;
+}

@@ -1,0 +1,5 @@
+kind build
+configurations Release
+languages Mac12_0 objective-c c++ objective-c++
+languages Mac13_0 c
+languages Mac26_0 c

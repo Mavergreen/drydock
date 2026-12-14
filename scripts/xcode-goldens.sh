@@ -22,9 +22,11 @@
 #        and CMAKE (default shipyard-cmake) choose the tools. Exit 1 on any failure, 2 on a usage error.
 #
 #        --settings records what Xcode itself says of each named fixture, which must hold a capture.txt:
-#        `kind build|show|refuse`, `configurations C...` (the first is the one built) and, for kind build, one
-#        `languages T LANG...` line per target of targets.txt naming the languages its x86_64 compiles are in; and
-#        optionally, for kind build, `macros NAME...` and, for any kind, `under DIR` (both below).
+#        `kind build|show|refuse`, `configurations C...` (the first is the one built) or instead one `configuration C`
+#        line per configuration, in that order, for names holding a space (none empty, with a leading or trailing
+#        space, a tab, / or a glob character) and, for kind build, one `languages T LANG...` line per target of
+#        targets.txt naming the languages its x86_64 compiles are in; and optionally, for kind build,
+#        `macros NAME...` and, for any kind, `under DIR` and `override NAME=VALUE` lines (all below).
 #        The Xcode is DEVELOPER_DIR's, else xcode-select's. Test hooks: XCODEBUILD, XCRUN, PLUTIL and GETCONF
 #        (default xcodebuild, xcrun, plutil and getconf, found on the PATH below) name the tools run in their place,
 #        so tests/xcode_goldens_capture_test.sh runs fakes on any host. Each fixture is copied (or, holding a skeleton.txt,
@@ -35,6 +37,9 @@
 #        highest settings level and so part of every golden, are exactly these, @BUILD@ being
 #        XCODE_GOLDENS_ROOT/settings/build/NAME (NAME/DIR with `under DIR`):
 #          SYMROOT=@BUILD@ OBJROOT=@BUILD@
+#        and after them each NAME=VALUE of the fixture's `override` lines, in order, on its -showBuildSettings and
+#        every build alike (NAME a setting name but SYMROOT and OBJROOT, VALUE one word of letters, digits and _.+-),
+#        as settings-debug-override's ARCHS=x86_64.
 #        For each target T and configuration C, `xcodebuild -project P -target T -configuration C
 #        -showBuildSettings OVERRIDES`: its body (the lines under "Build settings for action build and target
 #        T:") becomes golden.settings.T.C.txt, `NAME = value` lines (the value possibly empty), sorted bytewise.
@@ -108,6 +113,8 @@
 #        NUL-terminated. Exit 1 on anything else, naming what.
 set -eu
 SELF=$(cd "$(dirname "$0")" && pwd)
+NL='
+' TAB=$(printf '\t') SP_IFS=$IFS
 . "$SELF/../tests/xcode/lib/skeleton.sh"
 die() { echo "xcode-goldens: $*" >&2; [ -z "${FAILNOTE:-}" ] || echo "$*" >>"$FAILNOTE"; exit 1; }
 usage() {
@@ -486,9 +493,23 @@ PY
     set -e
     FAILNOTE=$ROOT/settings/note
     kind=$(sed -n 's/^kind //p' "$fx/capture.txt")
-    configs=$(sed -n 's/^configurations //p' "$fx/capture.txt")
+    configs=$(sed -n 's/^configurations //p' "$fx/capture.txt" | tr ' ' '\n'; sed -n 's/^configuration //p' "$fx/capture.txt")
     case $kind in build | show | refuse) ;; *) die "$n: capture.txt's kind is '$kind', not build, show or refuse" ;; esac
     [ -n "$configs" ] || die "$n: capture.txt names no configurations"
+    ! { grep -q '^configurations ' "$fx/capture.txt" && grep -q '^configuration ' "$fx/capture.txt"; } ||
+      die "$n: capture.txt has both configurations and configuration lines"
+    set -f; IFS=$NL
+    for c in $configs; do
+      case $c in ' '* | *' ' | */* | *[*?[]* | *"$TAB"*) IFS=$SP_IFS; die "$n: configuration '$c' does not make a golden's file name" ;; esac
+    done
+    IFS=$SP_IFS; set +f
+    ! grep -qE '^configuration ?$' "$fx/capture.txt" || die "$n: capture.txt has an empty configuration line"
+    ! grep '^override' "$fx/capture.txt" | grep -qvE '^override [A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_.+-]+$' ||
+      die "$n: capture.txt's override line is not NAME=VALUE, VALUE one word"
+    ovr=$(sed -n 's/^override //p' "$fx/capture.txt")
+    for o in $ovr; do
+      case ${o%%=*} in SYMROOT | OBJROOT) die "$n: capture.txt overrides ${o%%=*}, which the capture sets" ;; esac
+    done
     ! grep '^macros' "$fx/capture.txt" | grep -qvE '^macros( [A-Za-z_][A-Za-z0-9_]*)+$' ||
       die "$n: capture.txt's macros line is not macro names"
     macros=$(sed -n 's/^macros //p' "$fx/capture.txt")
@@ -513,11 +534,14 @@ PY
     for o in $OVERRIDES; do
       case $o in *=*) set -- "$@" "$o" ;; *) set -- "$@" "$o=$BLD" ;; esac
     done
-    first=${configs%% *} status= SDKS=$O/sdks
+    for o in $ovr; do set -- "$@" "$o"; done
+    first=${configs%%"$NL"*} status= SDKS=$O/sdks
     printf '%s\n' "$SDKX" >"$SDKS"
     while IFS= read -r t || [ -n "$t" ]; do
       case $t in '' | *[!A-Za-z0-9_-]*) die "$n: target name '$t' does not make a golden's file name" ;; esac
+      set -f; IFS=$NL
       for c in $configs; do
+        IFS=$SP_IFS; set +f
         rc=0
         (cd "$PROJ" && xrun 300 "$XCODEBUILD" -project "$PROJ/project.xcodeproj" -target "$t" -configuration "$c" \
           -showBuildSettings "$@" </dev/null) >"$L/settings.$t.$c.out" 2>"$L/settings.$t.$c.err" || rc=$?
@@ -531,6 +555,7 @@ PY
         settings_body "$L/settings.$t.$c.out" "$t" "$O/settings.$t.$c.raw" || die "$n: no settings for $t $c"
         setting_of "$O/settings.$t.$c.raw" SDKROOT >>"$SDKS"
       done
+      IFS=$SP_IFS; set +f
       [ "$kind" = build ] || continue
       langs=$(sed -n "s/^languages $t //p" "$fx/capture.txt")
       [ -n "$langs" ] || die "$n: capture.txt names no languages for $t"

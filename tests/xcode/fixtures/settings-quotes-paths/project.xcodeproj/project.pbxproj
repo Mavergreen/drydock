@@ -1,0 +1,206 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2D0C0000000000000000005 /* Paths.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D0C0000000000000000004 /* Paths.c */;
+		};
+		B2D0C000000000000000000C /* Multi.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D0C000000000000000000B /* Multi.c */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2D0C0000000000000000002 /* libPaths.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libPaths.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D0C0000000000000000004 /* Paths.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Paths.c;
+			sourceTree = "<group>";
+		};
+		B2D0C0000000000000000009 /* libMulti.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libMulti.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D0C000000000000000000B /* Multi.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Multi.c;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2D0C000000000000000000F = {
+			isa = PBXGroup;
+			children = (
+				B2D0C0000000000000000004 /* Paths.c */,
+				B2D0C000000000000000000B /* Multi.c */,
+				B2D0C0000000000000000010 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2D0C0000000000000000010 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2D0C0000000000000000002 /* libPaths.a */,
+				B2D0C0000000000000000009 /* libMulti.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B2D0C0000000000000000001 /* Paths */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D0C0000000000000000007 /* Build configuration list for PBXNativeTarget "Paths" */;
+			buildPhases = (
+				B2D0C0000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Paths;
+			productName = Paths;
+			productReference = B2D0C0000000000000000002 /* libPaths.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2D0C0000000000000000008 /* Multi */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D0C000000000000000000E /* Build configuration list for PBXNativeTarget "Multi" */;
+			buildPhases = (
+				B2D0C000000000000000000A /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Multi;
+			productName = Multi;
+			productReference = B2D0C0000000000000000009 /* libMulti.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2D0C0000000000000000011 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2D0C0000000000000000013 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2D0C000000000000000000F;
+			productRefGroup = B2D0C0000000000000000010 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2D0C0000000000000000001 /* Paths */,
+				B2D0C0000000000000000008 /* Multi */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2D0C0000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D0C0000000000000000005 /* Paths.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2D0C000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D0C000000000000000000C /* Multi.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2D0C0000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				FRAMEWORK_SEARCH_PATHS = "f\"a b\"c";
+				HEADER_SEARCH_PATHS = "q\"a b\"c";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				USER_HEADER_SEARCH_PATHS = "u\"a b\"c";
+			};
+			name = Release;
+		};
+		B2D0C000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GCC_PREPROCESSOR_DEFINITIONS = "$(MULTI) M3";
+				OTHER_CFLAGS = "$(MULTIFLAGS) -DMF3";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2D0C0000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MULTI = "M1 M2=two";
+				MULTIFLAGS = "-DMF1 -DMF2=two";
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2D0C0000000000000000007 /* Build configuration list for PBXNativeTarget "Paths" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D0C0000000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D0C000000000000000000E /* Build configuration list for PBXNativeTarget "Multi" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D0C000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D0C0000000000000000013 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D0C0000000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B2D0C0000000000000000011 /* Project object */;
+}

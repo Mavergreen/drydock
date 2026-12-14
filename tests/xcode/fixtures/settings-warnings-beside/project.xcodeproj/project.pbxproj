@@ -1,0 +1,621 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2D060000000000000000005 /* Modules.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D060000000000000000004 /* Modules.c */;
+		};
+		B2D060000000000000000007 /* Modules.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D060000000000000000006 /* Modules.m */;
+		};
+		B2D060000000000000000009 /* Modules.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D060000000000000000008 /* Modules.cpp */;
+		};
+		B2D06000000000000000000B /* Modules.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D06000000000000000000A /* Modules.mm */;
+		};
+		B2D060000000000000000012 /* Arc.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D060000000000000000011 /* Arc.c */;
+		};
+		B2D060000000000000000014 /* Arc.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D060000000000000000013 /* Arc.m */;
+		};
+		B2D060000000000000000016 /* Arc.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D060000000000000000015 /* Arc.cpp */;
+		};
+		B2D060000000000000000018 /* Arc.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D060000000000000000017 /* Arc.mm */;
+		};
+		B2D06000000000000000001F /* ArcWeak.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D06000000000000000001E /* ArcWeak.c */;
+		};
+		B2D060000000000000000021 /* ArcWeak.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D060000000000000000020 /* ArcWeak.m */;
+		};
+		B2D060000000000000000023 /* ArcWeak.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D060000000000000000022 /* ArcWeak.cpp */;
+		};
+		B2D060000000000000000025 /* ArcWeak.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D060000000000000000024 /* ArcWeak.mm */;
+		};
+		B2D06000000000000000002C /* Std.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D06000000000000000002B /* Std.c */;
+		};
+		B2D06000000000000000002E /* Std.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D06000000000000000002D /* Std.m */;
+		};
+		B2D060000000000000000030 /* Std.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D06000000000000000002F /* Std.cpp */;
+		};
+		B2D060000000000000000032 /* Std.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D060000000000000000031 /* Std.mm */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2D060000000000000000002 /* libModules.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libModules.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D060000000000000000004 /* Modules.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Modules.c;
+			sourceTree = "<group>";
+		};
+		B2D060000000000000000006 /* Modules.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = Modules.m;
+			sourceTree = "<group>";
+		};
+		B2D060000000000000000008 /* Modules.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = Modules.cpp;
+			sourceTree = "<group>";
+		};
+		B2D06000000000000000000A /* Modules.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = Modules.mm;
+			sourceTree = "<group>";
+		};
+		B2D06000000000000000000F /* libArc.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libArc.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D060000000000000000011 /* Arc.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Arc.c;
+			sourceTree = "<group>";
+		};
+		B2D060000000000000000013 /* Arc.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = Arc.m;
+			sourceTree = "<group>";
+		};
+		B2D060000000000000000015 /* Arc.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = Arc.cpp;
+			sourceTree = "<group>";
+		};
+		B2D060000000000000000017 /* Arc.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = Arc.mm;
+			sourceTree = "<group>";
+		};
+		B2D06000000000000000001C /* libArcWeak.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libArcWeak.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D06000000000000000001E /* ArcWeak.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = ArcWeak.c;
+			sourceTree = "<group>";
+		};
+		B2D060000000000000000020 /* ArcWeak.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = ArcWeak.m;
+			sourceTree = "<group>";
+		};
+		B2D060000000000000000022 /* ArcWeak.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = ArcWeak.cpp;
+			sourceTree = "<group>";
+		};
+		B2D060000000000000000024 /* ArcWeak.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = ArcWeak.mm;
+			sourceTree = "<group>";
+		};
+		B2D060000000000000000029 /* libStd.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libStd.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D06000000000000000002B /* Std.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Std.c;
+			sourceTree = "<group>";
+		};
+		B2D06000000000000000002D /* Std.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = Std.m;
+			sourceTree = "<group>";
+		};
+		B2D06000000000000000002F /* Std.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = Std.cpp;
+			sourceTree = "<group>";
+		};
+		B2D060000000000000000031 /* Std.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = Std.mm;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2D060000000000000000035 = {
+			isa = PBXGroup;
+			children = (
+				B2D060000000000000000004 /* Modules.c */,
+				B2D060000000000000000006 /* Modules.m */,
+				B2D060000000000000000008 /* Modules.cpp */,
+				B2D06000000000000000000A /* Modules.mm */,
+				B2D060000000000000000011 /* Arc.c */,
+				B2D060000000000000000013 /* Arc.m */,
+				B2D060000000000000000015 /* Arc.cpp */,
+				B2D060000000000000000017 /* Arc.mm */,
+				B2D06000000000000000001E /* ArcWeak.c */,
+				B2D060000000000000000020 /* ArcWeak.m */,
+				B2D060000000000000000022 /* ArcWeak.cpp */,
+				B2D060000000000000000024 /* ArcWeak.mm */,
+				B2D06000000000000000002B /* Std.c */,
+				B2D06000000000000000002D /* Std.m */,
+				B2D06000000000000000002F /* Std.cpp */,
+				B2D060000000000000000031 /* Std.mm */,
+				B2D060000000000000000036 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2D060000000000000000036 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2D060000000000000000002 /* libModules.a */,
+				B2D06000000000000000000F /* libArc.a */,
+				B2D06000000000000000001C /* libArcWeak.a */,
+				B2D060000000000000000029 /* libStd.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B2D060000000000000000001 /* Modules */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D06000000000000000000D /* Build configuration list for PBXNativeTarget "Modules" */;
+			buildPhases = (
+				B2D060000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Modules;
+			productName = Modules;
+			productReference = B2D060000000000000000002 /* libModules.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2D06000000000000000000E /* Arc */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D06000000000000000001A /* Build configuration list for PBXNativeTarget "Arc" */;
+			buildPhases = (
+				B2D060000000000000000010 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Arc;
+			productName = Arc;
+			productReference = B2D06000000000000000000F /* libArc.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2D06000000000000000001B /* ArcWeak */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D060000000000000000027 /* Build configuration list for PBXNativeTarget "ArcWeak" */;
+			buildPhases = (
+				B2D06000000000000000001D /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ArcWeak;
+			productName = ArcWeak;
+			productReference = B2D06000000000000000001C /* libArcWeak.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2D060000000000000000028 /* Std */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D060000000000000000034 /* Build configuration list for PBXNativeTarget "Std" */;
+			buildPhases = (
+				B2D06000000000000000002A /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Std;
+			productName = Std;
+			productReference = B2D060000000000000000029 /* libStd.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2D060000000000000000037 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2D060000000000000000039 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2D060000000000000000035;
+			productRefGroup = B2D060000000000000000036 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2D060000000000000000001 /* Modules */,
+				B2D06000000000000000000E /* Arc */,
+				B2D06000000000000000001B /* ArcWeak */,
+				B2D060000000000000000028 /* Std */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2D060000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D060000000000000000005 /* Modules.c in Sources */,
+				B2D060000000000000000007 /* Modules.m in Sources */,
+				B2D060000000000000000009 /* Modules.cpp in Sources */,
+				B2D06000000000000000000B /* Modules.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2D060000000000000000010 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D060000000000000000012 /* Arc.c in Sources */,
+				B2D060000000000000000014 /* Arc.m in Sources */,
+				B2D060000000000000000016 /* Arc.cpp in Sources */,
+				B2D060000000000000000018 /* Arc.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2D06000000000000000001D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D06000000000000000001F /* ArcWeak.c in Sources */,
+				B2D060000000000000000021 /* ArcWeak.m in Sources */,
+				B2D060000000000000000023 /* ArcWeak.cpp in Sources */,
+				B2D060000000000000000025 /* ArcWeak.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2D06000000000000000002A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D06000000000000000002C /* Std.c in Sources */,
+				B2D06000000000000000002E /* Std.m in Sources */,
+				B2D060000000000000000030 /* Std.cpp in Sources */,
+				B2D060000000000000000032 /* Std.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2D06000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				GCC_GENERATE_DEBUGGING_SYMBOLS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = NO;
+				GCC_WARN_ABOUT_MISSING_PROTOTYPES = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_FOUR_CHARACTER_CONSTANTS = NO;
+				GCC_WARN_MISSING_PARENTHESES = YES;
+				GCC_WARN_PROTOTYPE_CONVERSION = NO;
+				GCC_WARN_SHADOW = YES;
+				GCC_WARN_SIGN_COMPARE = NO;
+				GCC_WARN_TYPECHECK_CALLS_TO_PRINTF = YES;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNKNOWN_PRAGMAS = NO;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_LABEL = YES;
+				GCC_WARN_UNUSED_PARAMETER = NO;
+				GCC_WARN_UNUSED_VALUE = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				WARNING_CFLAGS = "-Wextra -Wall -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wundeclared-selector";
+			};
+			name = Release;
+		};
+		B2D060000000000000000019 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				GCC_GENERATE_DEBUGGING_SYMBOLS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = NO;
+				GCC_WARN_ABOUT_MISSING_PROTOTYPES = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_FOUR_CHARACTER_CONSTANTS = NO;
+				GCC_WARN_MISSING_PARENTHESES = YES;
+				GCC_WARN_PROTOTYPE_CONVERSION = NO;
+				GCC_WARN_SHADOW = YES;
+				GCC_WARN_SIGN_COMPARE = NO;
+				GCC_WARN_TYPECHECK_CALLS_TO_PRINTF = YES;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNKNOWN_PRAGMAS = NO;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_LABEL = YES;
+				GCC_WARN_UNUSED_PARAMETER = NO;
+				GCC_WARN_UNUSED_VALUE = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				WARNING_CFLAGS = "-Wextra -Wall -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wundeclared-selector";
+			};
+			name = Release;
+		};
+		B2D060000000000000000026 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				GCC_GENERATE_DEBUGGING_SYMBOLS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = NO;
+				GCC_WARN_ABOUT_MISSING_PROTOTYPES = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_FOUR_CHARACTER_CONSTANTS = NO;
+				GCC_WARN_MISSING_PARENTHESES = YES;
+				GCC_WARN_PROTOTYPE_CONVERSION = NO;
+				GCC_WARN_SHADOW = YES;
+				GCC_WARN_SIGN_COMPARE = NO;
+				GCC_WARN_TYPECHECK_CALLS_TO_PRINTF = YES;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNKNOWN_PRAGMAS = NO;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_LABEL = YES;
+				GCC_WARN_UNUSED_PARAMETER = NO;
+				GCC_WARN_UNUSED_VALUE = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				WARNING_CFLAGS = "-Wextra -Wall -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wundeclared-selector";
+			};
+			name = Release;
+		};
+		B2D060000000000000000033 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++11";
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				GCC_C_LANGUAGE_STANDARD = gnu99;
+				GCC_GENERATE_DEBUGGING_SYMBOLS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = NO;
+				GCC_WARN_ABOUT_MISSING_PROTOTYPES = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_FOUR_CHARACTER_CONSTANTS = NO;
+				GCC_WARN_MISSING_PARENTHESES = YES;
+				GCC_WARN_PROTOTYPE_CONVERSION = NO;
+				GCC_WARN_SHADOW = YES;
+				GCC_WARN_SIGN_COMPARE = NO;
+				GCC_WARN_TYPECHECK_CALLS_TO_PRINTF = YES;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNKNOWN_PRAGMAS = NO;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_LABEL = YES;
+				GCC_WARN_UNUSED_PARAMETER = NO;
+				GCC_WARN_UNUSED_VALUE = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				WARNING_CFLAGS = "-Wextra -Wall -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wundeclared-selector";
+			};
+			name = Release;
+		};
+		B2D060000000000000000038 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2D06000000000000000000D /* Build configuration list for PBXNativeTarget "Modules" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D06000000000000000000C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D06000000000000000001A /* Build configuration list for PBXNativeTarget "Arc" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D060000000000000000019 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D060000000000000000027 /* Build configuration list for PBXNativeTarget "ArcWeak" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D060000000000000000026 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D060000000000000000034 /* Build configuration list for PBXNativeTarget "Std" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D060000000000000000033 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D060000000000000000039 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D060000000000000000038 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B2D060000000000000000037 /* Project object */;
+}

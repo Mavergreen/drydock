@@ -1,0 +1,4 @@
+kind build
+configurations Release
+languages DebugDsym c objective-c c++ objective-c++
+languages GenDwarf c objective-c c++ objective-c++

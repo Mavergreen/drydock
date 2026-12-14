@@ -1,0 +1,352 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2D050000000000000000005 /* App3.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D050000000000000000004 /* App3.c */;
+		};
+		B2D050000000000000000007 /* App3.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D050000000000000000006 /* App3.m */;
+		};
+		B2D050000000000000000009 /* App3.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D050000000000000000008 /* App3.cpp */;
+		};
+		B2D05000000000000000000B /* App3.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D05000000000000000000A /* App3.mm */;
+		};
+		B2D050000000000000000012 /* App0.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D050000000000000000011 /* App0.c */;
+		};
+		B2D050000000000000000014 /* App0.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D050000000000000000013 /* App0.m */;
+		};
+		B2D050000000000000000016 /* App0.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D050000000000000000015 /* App0.cpp */;
+		};
+		B2D050000000000000000018 /* App0.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D050000000000000000017 /* App0.mm */;
+		};
+		B2D05000000000000000001F /* Lib0.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D05000000000000000001E /* Lib0.cpp */;
+		};
+		B2D050000000000000000021 /* Lib0.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D050000000000000000020 /* Lib0.mm */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2D050000000000000000002 /* App3.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = App3.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D050000000000000000004 /* App3.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = App3.c;
+			sourceTree = "<group>";
+		};
+		B2D050000000000000000006 /* App3.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = App3.m;
+			sourceTree = "<group>";
+		};
+		B2D050000000000000000008 /* App3.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = App3.cpp;
+			sourceTree = "<group>";
+		};
+		B2D05000000000000000000A /* App3.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = App3.mm;
+			sourceTree = "<group>";
+		};
+		B2D05000000000000000000F /* App0.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = App0.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D050000000000000000011 /* App0.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = App0.c;
+			sourceTree = "<group>";
+		};
+		B2D050000000000000000013 /* App0.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = App0.m;
+			sourceTree = "<group>";
+		};
+		B2D050000000000000000015 /* App0.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = App0.cpp;
+			sourceTree = "<group>";
+		};
+		B2D050000000000000000017 /* App0.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = App0.mm;
+			sourceTree = "<group>";
+		};
+		B2D05000000000000000001C /* libLib0.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libLib0.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D05000000000000000001E /* Lib0.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = Lib0.cpp;
+			sourceTree = "<group>";
+		};
+		B2D050000000000000000020 /* Lib0.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = Lib0.mm;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2D050000000000000000024 = {
+			isa = PBXGroup;
+			children = (
+				B2D050000000000000000004 /* App3.c */,
+				B2D050000000000000000006 /* App3.m */,
+				B2D050000000000000000008 /* App3.cpp */,
+				B2D05000000000000000000A /* App3.mm */,
+				B2D050000000000000000011 /* App0.c */,
+				B2D050000000000000000013 /* App0.m */,
+				B2D050000000000000000015 /* App0.cpp */,
+				B2D050000000000000000017 /* App0.mm */,
+				B2D05000000000000000001E /* Lib0.cpp */,
+				B2D050000000000000000020 /* Lib0.mm */,
+				B2D050000000000000000025 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2D050000000000000000025 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2D050000000000000000002 /* App3.app */,
+				B2D05000000000000000000F /* App0.app */,
+				B2D05000000000000000001C /* libLib0.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B2D050000000000000000001 /* App3 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D05000000000000000000D /* Build configuration list for PBXNativeTarget "App3" */;
+			buildPhases = (
+				B2D050000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = App3;
+			productName = App3;
+			productReference = B2D050000000000000000002 /* App3.app */;
+			productType = "com.apple.product-type.application";
+		};
+		B2D05000000000000000000E /* App0 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D05000000000000000001A /* Build configuration list for PBXNativeTarget "App0" */;
+			buildPhases = (
+				B2D050000000000000000010 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = App0;
+			productName = App0;
+			productReference = B2D05000000000000000000F /* App0.app */;
+			productType = "com.apple.product-type.application";
+		};
+		B2D05000000000000000001B /* Lib0 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D050000000000000000023 /* Build configuration list for PBXNativeTarget "Lib0" */;
+			buildPhases = (
+				B2D05000000000000000001D /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Lib0;
+			productName = Lib0;
+			productReference = B2D05000000000000000001C /* libLib0.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2D050000000000000000026 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2D050000000000000000028 /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2D050000000000000000024;
+			productRefGroup = B2D050000000000000000025 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2D050000000000000000001 /* App3 */,
+				B2D05000000000000000000E /* App0 */,
+				B2D05000000000000000001B /* Lib0 */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2D050000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D050000000000000000005 /* App3.c in Sources */,
+				B2D050000000000000000007 /* App3.m in Sources */,
+				B2D050000000000000000009 /* App3.cpp in Sources */,
+				B2D05000000000000000000B /* App3.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2D050000000000000000010 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D050000000000000000012 /* App0.c in Sources */,
+				B2D050000000000000000014 /* App0.m in Sources */,
+				B2D050000000000000000016 /* App0.cpp in Sources */,
+				B2D050000000000000000018 /* App0.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2D05000000000000000001D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D05000000000000000001F /* Lib0.cpp in Sources */,
+				B2D050000000000000000021 /* Lib0.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2D05000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GCC_OPTIMIZATION_LEVEL = 3;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.drydock.App3;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2D050000000000000000019 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.drydock.App0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2D050000000000000000022 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GCC_OPTIMIZATION_LEVEL = 0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2D050000000000000000027 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2D05000000000000000000D /* Build configuration list for PBXNativeTarget "App3" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D05000000000000000000C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D05000000000000000001A /* Build configuration list for PBXNativeTarget "App0" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D050000000000000000019 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D050000000000000000023 /* Build configuration list for PBXNativeTarget "Lib0" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D050000000000000000022 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D050000000000000000028 /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D050000000000000000027 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B2D050000000000000000026 /* Project object */;
+}

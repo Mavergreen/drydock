@@ -1,0 +1,276 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B2D040000000000000000005 /* Unset.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D040000000000000000004 /* Unset.c */;
+		};
+		B2D040000000000000000007 /* Unset.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D040000000000000000006 /* Unset.m */;
+		};
+		B2D040000000000000000009 /* Unset.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D040000000000000000008 /* Unset.cpp */;
+		};
+		B2D04000000000000000000B /* Unset.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D04000000000000000000A /* Unset.mm */;
+		};
+		B2D040000000000000000012 /* No.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D040000000000000000011 /* No.c */;
+		};
+		B2D040000000000000000014 /* No.m in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D040000000000000000013 /* No.m */;
+		};
+		B2D040000000000000000016 /* No.cpp in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D040000000000000000015 /* No.cpp */;
+		};
+		B2D040000000000000000018 /* No.mm in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B2D040000000000000000017 /* No.mm */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B2D040000000000000000002 /* libUnset.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libUnset.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D040000000000000000004 /* Unset.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = Unset.c;
+			sourceTree = "<group>";
+		};
+		B2D040000000000000000006 /* Unset.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = Unset.m;
+			sourceTree = "<group>";
+		};
+		B2D040000000000000000008 /* Unset.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = Unset.cpp;
+			sourceTree = "<group>";
+		};
+		B2D04000000000000000000A /* Unset.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = Unset.mm;
+			sourceTree = "<group>";
+		};
+		B2D04000000000000000000F /* libNo.a */ = {
+			isa = PBXFileReference;
+			explicitFileType = archive.ar;
+			includeInIndex = 0;
+			path = libNo.a;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B2D040000000000000000011 /* No.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = No.c;
+			sourceTree = "<group>";
+		};
+		B2D040000000000000000013 /* No.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = No.m;
+			sourceTree = "<group>";
+		};
+		B2D040000000000000000015 /* No.cpp */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = No.cpp;
+			sourceTree = "<group>";
+		};
+		B2D040000000000000000017 /* No.mm */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = No.mm;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		B2D04000000000000000001B = {
+			isa = PBXGroup;
+			children = (
+				B2D040000000000000000004 /* Unset.c */,
+				B2D040000000000000000006 /* Unset.m */,
+				B2D040000000000000000008 /* Unset.cpp */,
+				B2D04000000000000000000A /* Unset.mm */,
+				B2D040000000000000000011 /* No.c */,
+				B2D040000000000000000013 /* No.m */,
+				B2D040000000000000000015 /* No.cpp */,
+				B2D040000000000000000017 /* No.mm */,
+				B2D04000000000000000001C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2D04000000000000000001C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B2D040000000000000000002 /* libUnset.a */,
+				B2D04000000000000000000F /* libNo.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B2D040000000000000000001 /* Unset */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D04000000000000000000D /* Build configuration list for PBXNativeTarget "Unset" */;
+			buildPhases = (
+				B2D040000000000000000003 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Unset;
+			productName = Unset;
+			productReference = B2D040000000000000000002 /* libUnset.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B2D04000000000000000000E /* No */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D04000000000000000001A /* Build configuration list for PBXNativeTarget "No" */;
+			buildPhases = (
+				B2D040000000000000000010 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = No;
+			productName = No;
+			productReference = B2D04000000000000000000F /* libNo.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B2D04000000000000000001D /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = B2D04000000000000000001F /* Build configuration list for PBXProject "project" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B2D04000000000000000001B;
+			productRefGroup = B2D04000000000000000001C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B2D040000000000000000001 /* Unset */,
+				B2D04000000000000000000E /* No */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2D040000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D040000000000000000005 /* Unset.c in Sources */,
+				B2D040000000000000000007 /* Unset.m in Sources */,
+				B2D040000000000000000009 /* Unset.cpp in Sources */,
+				B2D04000000000000000000B /* Unset.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2D040000000000000000010 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2D040000000000000000012 /* No.c in Sources */,
+				B2D040000000000000000014 /* No.m in Sources */,
+				B2D040000000000000000016 /* No.cpp in Sources */,
+				B2D040000000000000000018 /* No.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2D04000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++0x";
+				GCC_C_LANGUAGE_STANDARD = c99;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2D040000000000000000019 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++0x";
+				CLANG_ENABLE_MODULES = NO;
+				GCC_C_LANGUAGE_STANDARD = c99;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		B2D04000000000000000001E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2D04000000000000000000D /* Build configuration list for PBXNativeTarget "Unset" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D04000000000000000000C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D04000000000000000001A /* Build configuration list for PBXNativeTarget "No" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D040000000000000000019 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D04000000000000000001F /* Build configuration list for PBXProject "project" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2D04000000000000000001E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B2D04000000000000000001D /* Project object */;
+}

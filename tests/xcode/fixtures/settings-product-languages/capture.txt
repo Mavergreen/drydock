@@ -1,0 +1,4 @@
+kind build
+configurations Release
+languages App c objective-c c++ objective-c++
+languages Tool c objective-c c++ objective-c++

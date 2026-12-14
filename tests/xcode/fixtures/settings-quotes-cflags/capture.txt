@@ -1,0 +1,4 @@
+kind build
+configurations Release
+languages Dq c
+languages Sq c
