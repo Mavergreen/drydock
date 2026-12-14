@@ -113,7 +113,12 @@ static const Row kRows[] = {
      {UNSET(NULL), {W_IS, "YES", "CLANG_ENABLE_OBJC_ARC", "YES", {"-fobjc-weak", NULL}},
       {W_IS, "NO", "CLANG_ENABLE_OBJC_ARC", "NO", {NULL, NULL}}}},
     ROW1("GCC_ENABLE_PASCAL_STRINGS", ALL, "-fpascal-strings"),
-    ROW1("GCC_OPTIMIZATION_LEVEL", ALL, "-Os"),
+    /* settings-compile's On (3) and Off (s), in all four; settings-flipped's O0 and O0Arc (0), in C and Objective-C. */
+    {"GCC_OPTIMIZATION_LEVEL", K_CELLS, CFAM,
+     {UNSET("-Os"), {W_IS, "s", NULL, NULL, {"-Os", NULL}}, {W_IS, "3", NULL, NULL, {"-O3", NULL}},
+      {W_IS, "0", NULL, NULL, {"-O0", NULL}}}},
+    {"GCC_OPTIMIZATION_LEVEL", K_CELLS, CXXFAM,
+     {UNSET("-Os"), {W_IS, "s", NULL, NULL, {"-Os", NULL}}, {W_IS, "3", NULL, NULL, {"-O3", NULL}}}},
     /* settings-defines', settings-conditions' and settings-inherited-chain's, in C. */
     {"GCC_PREPROCESSOR_DEFINITIONS", K_DEFINES, ALL, {{0, NULL, NULL, NULL, {NULL, NULL}}}},
     ROW1("ENABLE_STRICT_OBJC_MSGSEND", OBJ, "-DOBJC_OLD_DISPATCH_PROTOTYPES=1"),

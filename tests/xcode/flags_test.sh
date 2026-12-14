@@ -10,7 +10,9 @@
 #   @DEVELOPER@. --arch is x86_64 by default, as the goldens' compiles; another is refused. A target that leaves its
 #   C or C++ standard unset, where Xcode passes no -std=, gets the -std= of the standard Apple clang 27.2 then uses,
 #   as settings-std-default's macros goldens show it in each language, where settings-standards' goldens put a
-#   -std=; set to compiler-default it is refused, as no golden shows it so. Every name in CATALOG.txt classifies (classify, for
+#   -std=; set to compiler-default it is refused, as no golden shows it so. GCC_OPTIMIZATION_LEVEL 3 and s give
+#   settings-compile's -O3 and -Os in every language; 0 gives settings-flipped's -O0 in C and Objective-C and is
+#   refused in C++ and Objective-C++. Every name in CATALOG.txt classifies (classify, for
 #   testing) as translated or as having no compile effect. Refused, exit 1 and nothing printed, naming the setting,
 #   its value and where it is set: a value no golden pins the arguments of (GCC_OPTIMIZATION_LEVEL = 7), a setting
 #   the resolver refuses for the target's product type, a word split no golden pins. With --all-refusals, a target
@@ -227,6 +229,8 @@ for d in "$FX"/*/; do
           flunk "$name $t $l: PENDING-FLAGS lists it, yet flags exits 0: take it off once its golden compares"
         elif grep -q '_LANGUAGE_STANDARD' "$T/err"; then
           flunk "$name $t $l: pending, refused for its standard: $(grep '_LANGUAGE_STANDARD' "$T/err" | cut -c1-300)"
+        elif grep -q 'GCC_OPTIMIZATION_LEVEL' "$T/err"; then
+          flunk "$name $t $l: pending, refused for its optimization level: $(grep 'GCC_OPTIMIZATION_LEVEL' "$T/err" | cut -c1-300)"
         elif [ "$rc" != 1 ] || [ -s "$T/raw" ] || grep -q 'compiler-default' "$T/err"; then
           flunk "$name $t $l: pending: exit $rc, $(cut -c1-300 "$T/err")"
         else npend=$((npend + 1)); fi
@@ -411,6 +415,33 @@ for l in objective-c objective-c++; do
     pass "c99 and gnu++0x give settings-compile On's $on in $l" ||
     flunk "c99 and gnu++0x, in $l: exit $rc, $(grep '^-std=' "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
 done
+# GCC_OPTIMIZATION_LEVEL 3 and s: settings-empty set to each compiles as its golden but for the -O line, which is
+# settings-compile On's (3) or Off's (s) in each language. 0, which settings-flipped's goldens pin in C and
+# Objective-C, is refused in C++ and Objective-C++.
+for row in 'On 3' 'Off s'; do
+  set -- $row
+  lay settings-empty
+  project_set "$W" "GCC_OPTIMIZATION_LEVEL = $2;" || exit 1
+  for l in c objective-c c++ objective-c++; do
+    o=$(grep '^-O' "$FX/settings-compile/golden.flags.$1.$l.txt")
+    [ "$(grep -c '^-O' "$FX/settings-compile/golden.flags.$1.$l.txt")" = 1 ] && [ "$o" = "-O$2" ] ||
+      flunk "settings-compile $1's $l compile holds not one -O$2: $o"
+    expect "$FX/settings-empty/golden.flags.Lib.$l.txt" settings-empty Lib "$l" | with_std "$(default_std "$l")" |
+      awk -v o="$o" '$0 == "-Os" { print o; n++; next } { print } END { exit n != 1 }' >"$T/want" ||
+      flunk "settings-empty's $l golden holds not one -Os"
+    run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language "$l" "$W/project.xcodeproj"
+    [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" &&
+      pass "settings-empty at GCC_OPTIMIZATION_LEVEL = $2 compiles $l as its golden, with settings-compile $1's $o" ||
+      flunk "settings-empty at GCC_OPTIMIZATION_LEVEL = $2, in $l: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+  done
+done
+for l in c++ objective-c++; do
+  gen 'GCC_OPTIMIZATION_LEVEL = 0;'
+  # shellcheck disable=SC2086
+  refused "GCC_OPTIMIZATION_LEVEL = 0 in $l, which no golden pins" "$W" \
+    "GCC_OPTIMIZATION_LEVEL = 0 (target:Release): no golden pins its clang arguments in $l" -- $ALL --language "$l" \
+    "$W/project.xcodeproj"
+done
 gen 'CLANG_ENABLE_MODULES = YES;'
 # shellcheck disable=SC2086
 refused "a compile setting no golden shows set, CLANG_ENABLE_MODULES" "$W" CLANG_ENABLE_MODULES YES target:Release -- \
@@ -540,7 +571,8 @@ grep -q 'which flags translates' "$T/cerr" && flunk "the refused setting is list
 gen 'BADOP = "$(TARGET_NAME:frob)";\nGCC_OPTIMIZATION_LEVEL = "$(BADOP)";'
 census "a setting flags translates, refused through another" 1 c
 case $(cat "$T/cerr") in
-  (*'drydock does not know the operator frob (also refused through it: GCC_OPTIMIZATION_LEVEL)') pass "it is named on its root's line only" ;;
+  (*'drydock does not know the operator frob (also refused through it: GCC_OPTIMIZATION_LEVEL, IS_UNOPTIMIZED_BUILD)')
+    pass "it is named on its root's line only, with IS_UNOPTIMIZED_BUILD, which refers to it" ;;
   (*) flunk "a dependant: $(cat "$T/cerr")" ;;
 esac
 

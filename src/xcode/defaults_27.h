@@ -175,7 +175,6 @@ static const XdEntry kDefaults27[] = {
     {"IOS_UNZIPPERED_TWIN_PREFIX_PATH", "/System/iOSSupport"},
     {"IPHONEOS_DEPLOYMENT_TARGET", "27.2"},
     {"IS_MACCATALYST", "NO"},
-    {"IS_UNOPTIMIZED_BUILD", "NO"},
     {"JAVAC_DEFAULT_FLAGS", "-J-Xms64m -J-XX:NewSize=4M -J-Dfile.encoding=UTF8"},
     {"JAVA_APP_STUB", "/System/Library/Frameworks/JavaVM.framework/Resources/MacOS/JavaApplicationStub"},
     {"JAVA_ARCHIVE_CLASSES", "YES"},

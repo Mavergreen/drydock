@@ -38,7 +38,7 @@ DEVELOPER_DIR'
 
 # The names Xcode's defaults table and rules give, which settings prints with no level setting them.
 sed -n '/^static const XdEntry kDefaults27\[\]/,/^};/s/^    {"\([A-Za-z0-9_]*\)", .*/\1/p' "$HERE/../../src/xcode/defaults_27.h" >"$T/defaults"
-printf '%s\n' ARCHS_STANDARD GCC_VERSION HEADER_SEARCH_PATHS FRAMEWORK_SEARCH_PATHS LIBRARY_SEARCH_PATHS >>"$T/defaults"
+printf '%s\n' ARCHS_STANDARD GCC_VERSION HEADER_SEARCH_PATHS FRAMEWORK_SEARCH_PATHS LIBRARY_SEARCH_PATHS IS_UNOPTIMIZED_BUILD >>"$T/defaults"
 [ "$(wc -l <"$T/defaults")" -ge 300 ] || { echo "FAIL src/xcode/defaults_27.h names too few defaults"; exit 1; }
 
 # A line with the four host paths made tokens again, longest first.

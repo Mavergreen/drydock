@@ -91,6 +91,8 @@ function leave_out(k, v) {
   # Rules in settings.c, standing above the levels: the default search paths before the levels value, and an
   # empty GCC_VERSION meaning the default compiler.
   if (k ~ /^(HEADER_SEARCH_PATHS|FRAMEWORK_SEARCH_PATHS|LIBRARY_SEARCH_PATHS|GCC_VERSION)$/) return "rule"
+  # IS_UNOPTIMIZED_BUILD by GCC_OPTIMIZATION_LEVEL, a rule in settings.c (settings-flipped prints YES at 0).
+  if (k == "IS_UNOPTIMIZED_BUILD") return "rule"
   if (k in builtin) return "builtin"
   return ""
 }
@@ -350,7 +352,7 @@ BEGIN {
   for (i = 1; i <= nbf; i++) if (!(bfn[i] in bform)) die(settings_c ": no built-in formula read for " bfn[i])
   for (k in bform) { m = 0; for (i = 1; i <= nbf; i++) if (bfn[i] == k) m = 1; if (!m) die(settings_c ": a built-in formula for " k ", which this script does not expect") }
   # Rules of settings.c: each has a value of its own, read over the levels.
-  split("ARCHS_STANDARD FRAMEWORK_SEARCH_PATHS GCC_VERSION HEADER_SEARCH_PATHS LIBRARY_SEARCH_PATHS", rl, " ")
+  split("ARCHS_STANDARD FRAMEWORK_SEARCH_PATHS GCC_VERSION HEADER_SEARCH_PATHS IS_UNOPTIMIZED_BUILD LIBRARY_SEARCH_PATHS", rl, " ")
   for (i in rl) rule[rl[i]] = 1
   # Named in the directory formulas of Xcode, empty or absent on macOS (see the usage).
   chain["EFFECTIVE_PLATFORM_NAME"] = "the CONFIGURATION_BUILD_DIR of Xcode, empty on macOS"

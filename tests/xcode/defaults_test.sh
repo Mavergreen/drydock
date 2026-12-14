@@ -10,7 +10,9 @@
 #   ARCHS_STANDARD by MACOSX_DEPLOYMENT_TARGET, ARCHS filtered by VALID_ARCHS, an empty GCC_VERSION the default
 #   compiler, and the default search paths before the levels' own. What no golden pins is refused, exit 1 and
 #   nothing printed, naming the setting: another deployment target, an architecture a level names that
-#   VALID_ARCHS lacks, another compiler, default search paths turned off. An era with no table is refused naming
+#   VALID_ARCHS lacks, another compiler, default search paths turned off. IS_UNOPTIMIZED_BUILD by GCC_OPTIMIZATION_LEVEL
+#   (YES at 0, NO at s, 3 or none), for the product types a golden shows each in; for another level or product type
+#   it is left out, a reference to it refused. An era with no table is refused naming
 #   it and the tables drydock has, unless --xcode names one; --xcode naming none is refused.
 set -u
 : "${DRYDOCK_XCODE:?names the built drydock-xcode (CTest sets it)}"
@@ -111,7 +113,7 @@ rm -rf "$T/root"
 sed -n '/^static const XdEntry kDefaults27\[\]/,/^};/s/^    {"\([A-Za-z0-9_]*\)", .*/\1/p' "$TABLE" >"$T/names"
 [ "$(wc -l <"$T/names")" -ge 300 ] && pass "the table holds $(wc -l <"$T/names" | tr -d ' ') names" \
   || flunk "the table holds $(wc -l <"$T/names" | tr -d ' ') names (want 300 or more)"
-printf '%s\n' ARCHS_STANDARD ARCHS GCC_VERSION HEADER_SEARCH_PATHS FRAMEWORK_SEARCH_PATHS LIBRARY_SEARCH_PATHS \
+printf '%s\n' ARCHS_STANDARD ARCHS GCC_VERSION HEADER_SEARCH_PATHS FRAMEWORK_SEARCH_PATHS LIBRARY_SEARCH_PATHS IS_UNOPTIMIZED_BUILD \
   PROJECT_DIR SRCROOT SOURCE_ROOT PROJECT_NAME PROJECT_FILE_PATH TARGET_NAME TARGETNAME CONFIGURATION PLATFORM_NAME \
   CURRENT_ARCH SDKROOT SDK_DIR SYMROOT OBJROOT BUILT_PRODUCTS_DIR CONFIGURATION_BUILD_DIR TARGET_BUILD_DIR \
   PROJECT_TEMP_DIR TARGET_TEMP_DIR DERIVED_FILE_DIR DERIVED_FILES_DIR DEVELOPER_DIR >>"$T/names"
@@ -227,6 +229,17 @@ arow iterm2-3.0.15 iTerm2 Deployment '--xcode 27' 'MACOSX_DEPLOYMENT_TARGET = 10
 arow iterm2-3.2.9 iTerm2 Deployment '--xcode 27' 'MACOSX_DEPLOYMENT_TARGET = 10.12' \
   'ARCHS_STANDARD = arm64 x86_64' 'VALID_ARCHS = x86_64' 'ARCHS = x86_64'
 arow iterm2-3.2.9 iTerm2SharedARC Deployment '--xcode 27' 'VALID_ARCHS = x86_64 i386' 'ARCHS = x86_64'
+# IS_UNOPTIMIZED_BUILD: YES for a GCC_OPTIMIZATION_LEVEL of 0 (settings-flipped, with ARC and without), NO for s, 3
+# or none, in the product types a golden shows each for.
+arow settings-flipped O0 Release '' 'GCC_OPTIMIZATION_LEVEL = 0' 'IS_UNOPTIMIZED_BUILD = YES'
+arow settings-flipped O0Arc Release '' 'CLANG_ENABLE_OBJC_ARC = YES' 'GCC_OPTIMIZATION_LEVEL = 0' 'IS_UNOPTIMIZED_BUILD = YES'
+arow settings-compile On Release '' 'GCC_OPTIMIZATION_LEVEL = 3' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-compile Off Release '' 'GCC_OPTIMIZATION_LEVEL = s' 'IS_UNOPTIMIZED_BUILD = NO'
+arow iterm2-3.0.15 iTerm2 Deployment '--xcode 27' 'GCC_OPTIMIZATION_LEVEL = 3' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-product-types App Release '' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-product-types Fw Release '' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-product-types Tool Release '' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-empty Lib Release '' 'IS_UNOPTIMIZED_BUILD = NO'
 # GCC_VERSION: every iTerm2 target sets GCC_VERSION = "" at the target level, which outranks the defaults, yet
 # prints the default compiler (iterm2-3.2.9/golden.settings.iTerm2.Deployment.txt), where any other key set to ""
 # prints empty: an empty GCC_VERSION is DEFAULT_COMPILER.
@@ -371,6 +384,28 @@ refused "default header search paths turned off" "$W" HEADER_SEARCH_PATHS ENABLE
 gen 'ENABLE_DEFAULT_SEARCH_PATHS = NO;'
 # shellcheck disable=SC2086
 refused "default search paths turned off" "$W" ENABLE_DEFAULT_SEARCH_PATHS target:Release -- $DIRS --target Lib "$W/project.xcodeproj"
+# IS_UNOPTIMIZED_BUILD where no golden shows it, another level or 0 in another product type: left out, as a default
+# no golden shows is, and a reference to it refused, naming the level and the product type.
+for row in '2 library.static' '"" library.static' '0 application'; do
+  set -- $row
+  gen "GCC_OPTIMIZATION_LEVEL = $1;"
+  sed "s/com\.apple\.product-type\.library\.static/com.apple.product-type.$2/" "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" &&
+    cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj" || exit 1
+  # shellcheck disable=SC2086
+  run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+  lacks "IS_UNOPTIMIZED_BUILD for GCC_OPTIMIZATION_LEVEL = $1 ($2) is left out" IS_UNOPTIMIZED_BUILD
+  [ "$rc" = 0 ] && { [ "$1" = '""' ] || grep -qxF "GCC_OPTIMIZATION_LEVEL = $1" "$T/out"; } &&
+    grep -qF "productType = \"com.apple.product-type.$2\";" "$W/project.xcodeproj/project.pbxproj" ||
+    flunk "GCC_OPTIMIZATION_LEVEL = $1 ($2): not printed as set: exit $rc, $(cut -c1-200 "$T/err")"
+  gen "GCC_OPTIMIZATION_LEVEL = $1;\nREF = \"\$(IS_UNOPTIMIZED_BUILD)\";"
+  sed "s/com\.apple\.product-type\.library\.static/com.apple.product-type.$2/" "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" &&
+    cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj" || exit 1
+  _l=$1; [ "$_l" = '""' ] && _l=
+  # shellcheck disable=SC2086
+  refused "a reference to IS_UNOPTIMIZED_BUILD for GCC_OPTIMIZATION_LEVEL = $1 ($2)" "$W" 'REF (target:Release)' \
+    "drydock does not model Xcode 27's IS_UNOPTIMIZED_BUILD for GCC_OPTIMIZATION_LEVEL = $_l (target:Release) in a com.apple.product-type.$2: no golden shows it" \
+    -- $DIRS --target Lib "$W/project.xcodeproj"
+done
 # Without --build-dir, a default needing it is not printed, but a level's search path, which the rule puts the
 # build directory before, is refused.
 lay settings-empty

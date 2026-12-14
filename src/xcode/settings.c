@@ -18,7 +18,7 @@
 enum { L_RULE, L_OPT, L_TARGET, L_TARGET_XC, L_PROJECT, L_PROJECT_XC, L_DEFAULT, L_BUILTIN, NLEVELS };
 
 /* A rule applied to an assignment's expanded value (see rules()). */
-enum { RULE_NONE, RULE_SEARCH_PATHS, RULE_COMPILER, RULE_VALID_ARCHS, RULE_ARCHS_STANDARD };
+enum { RULE_NONE, RULE_SEARCH_PATHS, RULE_COMPILER, RULE_VALID_ARCHS, RULE_ARCHS_STANDARD, RULE_UNOPTIMIZED };
 
 typedef struct {
     const char *value;   /* NULL: needs the option `need` */
@@ -699,7 +699,19 @@ static int has_word(const char *s, size_t n, const char *w, size_t wn) {
  * RULE_VALID_ARCHS: ARCHS keeps only the architectures VALID_ARCHS names (iTerm2's VALID_ARCHS = x86_64 makes
  *   ARCHS_STANDARD's arm64 x86_64 into x86_64); a level's ARCHS that would lose one is refused, as no golden sets one.
  * RULE_ARCHS_STANDARD: ARCHS_STANDARD is arm64 x86_64 for a MACOSX_DEPLOYMENT_TARGET of 10.7 to 10.12 (iTerm2's,
- *   ColorPicker's, settings-deployment's) and arm64 for 27.2 (Xcode's default); another is refused. */
+ *   ColorPicker's, settings-deployment's) and arm64 for 27.2 (Xcode's default); another is refused.
+ * RULE_UNOPTIMIZED: IS_UNOPTIMIZED_BUILD is YES for a GCC_OPTIMIZATION_LEVEL of 0 and NO for s, 3 or none, in the
+ *   product types kUnoptimized names for each (settings-flipped's, settings-compile's and every golden leaving it
+ *   unset); for another level or product type it is left out, as a default no golden shows is. */
+static const struct {
+    const char *level, *type, *value;
+} kUnoptimized[] = {
+    {"", "com.apple.product-type.application", "NO"},     {"", "com.apple.product-type.framework", "NO"},
+    {"", "com.apple.product-type.library.static", "NO"},  {"", "com.apple.product-type.tool", "NO"},
+    {"0", "com.apple.product-type.library.static", "YES"}, {"3", "com.apple.product-type.application", "NO"},
+    {"3", "com.apple.product-type.library.static", "NO"}, {"s", "com.apple.product-type.library.static", "NO"},
+};
+
 static int rules(R *r, Ent *e, int lv, Buf *b) {
     Asg *a = e->lv[lv];
     const char *v, *origin, *s = b->s ? b->s : "";
@@ -755,6 +767,18 @@ static int rules(R *r, Ent *e, int lv, Buf *b) {
         buf_drop(r, b);
         *b = nb;
         return 0;
+    }
+    if (a->rule == RULE_UNOPTIMIZED) {
+        if (setting(r, "GCC_OPTIMIZATION_LEVEL", &v, &vn, &origin)) return -1;
+        for (i = 0; i < sizeof kUnoptimized / sizeof *kUnoptimized; i++)
+            if (strcmp(kUnoptimized[i].type, r->kind) == 0 && (*origin != 0) == (*kUnoptimized[i].level != 0) &&
+                vn == strlen(kUnoptimized[i].level) && memcmp(v, kUnoptimized[i].level, vn) == 0) {
+                buf_drop(r, b);
+                return buf_add(r, b, kUnoptimized[i].value, strlen(kUnoptimized[i].value));
+            }
+        r->need_failed = 1;
+        return failc(r, "drydock does not model Xcode %s's IS_UNOPTIMIZED_BUILD for GCC_OPTIMIZATION_LEVEL = %.*s "
+                     "(%s) in a %s: no golden shows it", r->s->xcode, (int)vn, v, origin, r->kind);
     }
     if (a->rule == RULE_ARCHS_STANDARD) {
         const char *archs = NULL;
@@ -1008,6 +1032,7 @@ static int defaults(R *r) {
         e->lv[L_DEFAULT]->unmodelled = unseen ? 2 : 1;
     }
     if (put(r, L_DEFAULT, "ARCHS_STANDARD", "$(MACOSX_DEPLOYMENT_TARGET)", 0, NULL, origin, RULE_ARCHS_STANDARD) ||
+        put(r, L_DEFAULT, "IS_UNOPTIMIZED_BUILD", "$(GCC_OPTIMIZATION_LEVEL)", 0, NULL, origin, RULE_UNOPTIMIZED) ||
         put(r, L_RULE, "ARCHS", "$(inherited)", 0, NULL, origin, RULE_VALID_ARCHS) ||
         put(r, L_RULE, "GCC_VERSION", "$(inherited)", 0, NULL, origin, RULE_COMPILER) ||
         put(r, L_RULE, "HEADER_SEARCH_PATHS", "$(BUILT_PRODUCTS_DIR)/include $(inherited)", 0, NULL, origin,
