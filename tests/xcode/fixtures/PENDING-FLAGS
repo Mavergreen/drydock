@@ -3,3 +3,11 @@ settings-product-types/golden.flags.Fw.objective-c.txt
 settings-product-types/golden.flags.Tool.objective-c.txt
 settings-data-model/golden.flags.App.objective-c.txt
 settings-no-headermap/golden.flags.App.objective-c.txt
+settings-compile/golden.flags.On.c.txt
+settings-compile/golden.flags.On.objective-c.txt
+settings-compile/golden.flags.On.c++.txt
+settings-compile/golden.flags.On.objective-c++.txt
+settings-compile/golden.flags.Off.c.txt
+settings-compile/golden.flags.Off.objective-c.txt
+settings-compile/golden.flags.Off.c++.txt
+settings-compile/golden.flags.Off.objective-c++.txt

@@ -324,8 +324,8 @@ project_set() {
     END { if (done != n) exit 1 }' "$1/project.xcodeproj/project.pbxproj" >"$T/pbx" || return 1
   cp "$T/pbx" "$1/project.xcodeproj/project.pbxproj"
 }
-# lay NAME: the settings fixture copied to $T/w/NAME, W its real path, with the capture's ARCHS = x86_64 and C and
-# C++ standards at the project level, as flags_test.sh and describe_test.sh lay them.
+# lay NAME: the settings fixture copied to $T/w/NAME, W its real path, with the capture's ARCHS = x86_64, and the C
+# and C++ standards the control rows below name at the project level.
 lay() {
   rm -rf "$T/w/$1"; mkdir -p "$T/w" && cp -R "$FX/$1" "$T/w/$1" || return 1
   W=$(cd -P "$T/w/$1" && pwd)

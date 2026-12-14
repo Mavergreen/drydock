@@ -506,7 +506,7 @@ refused "iTerm2 3.2.9's LastUpgradeCheck 1000 without --xcode" "$W" 'LastUpgrade
 
 # compiler-default: -showBuildSettings prints no GCC_C_LANGUAGE_STANDARD or CLANG_CXX_LANGUAGE_STANDARD when none is
 # set, so the table has none, and Xcode 27.2 passes no -std= for them (settings-standards' Default target), where an
-# explicit standard is passed as -std=. Which standard Apple clang then uses no golden shows.
+# explicit standard is passed as -std=. Which standard Apple clang then uses flags says (flags_test.sh).
 lay settings-standards
 run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Default "$W/project.xcodeproj"
 lacks "the standards' compiler-default has no table value" GCC_C_LANGUAGE_STANDARD CLANG_CXX_LANGUAGE_STANDARD

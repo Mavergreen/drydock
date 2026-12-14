@@ -679,9 +679,9 @@ static const XdEntry kRefused27_library_static[] = {
     {"INSTALL_GROUP", "set"},  /* iterm2-3.0.15 SSKeychain Deployment */
     {"INSTALL_OWNER", "set"},  /* iterm2-3.0.15 SSKeychain Deployment */
     {"INSTALL_PATH", "set"},  /* iterm2-3.0.15 SSKeychain Deployment */
-    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-conditions Lib Debug */
+    {"LINK_FILE_LIST_normal_arm64", "set"},  /* settings-compile Off Release */
     {"LINK_FILE_LIST_normal_x86_64", "set"},  /* iterm2-3.0.15 SSKeychain Deployment */
-    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-conditions Lib Debug */
+    {"LM_AUX_CONST_METADATA_LIST_PATH_normal_arm64", "set"},  /* settings-compile Off Release */
     {"LM_AUX_CONST_METADATA_LIST_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 SSKeychain Deployment */
     {"MACH_O_TYPE", "set"},  /* iterm2-3.0.15 SSKeychain Deployment */
     {"MAC_OS_X_PRODUCT_BUILD_VERSION", "set"},  /* iterm2-3.0.15 SSKeychain Deployment */
@@ -706,7 +706,7 @@ static const XdEntry kRefused27_library_static[] = {
     {"SDK_STAT_CACHE_PATH", "set"},  /* iterm2-3.0.15 SSKeychain Deployment */
     {"STRIP_STYLE", "set"},  /* iterm2-3.0.15 SSKeychain Deployment */
     {"SWIFT_COMPILE_FOR_STATIC_LINKING", "set"},  /* iterm2-3.0.15 SSKeychain Deployment */
-    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-conditions Lib Debug */
+    {"SWIFT_RESPONSE_FILE_PATH_normal_arm64", "set"},  /* settings-compile Off Release */
     {"SWIFT_RESPONSE_FILE_PATH_normal_x86_64", "set"},  /* iterm2-3.0.15 SSKeychain Deployment */
     {"UID", "set"},  /* iterm2-3.0.15 SSKeychain Deployment */
     {"USER", "set"},  /* iterm2-3.0.15 SSKeychain Deployment */

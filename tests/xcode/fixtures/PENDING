@@ -1,5 +1,4 @@
 settings-archs
-settings-compile
 settings-debug
 settings-deployment-12
 settings-deployment-range
@@ -7,6 +6,5 @@ settings-flipped
 settings-more-products
 settings-quotes
 settings-spaced
-settings-std-default
 settings-unit-test
 settings-warnings

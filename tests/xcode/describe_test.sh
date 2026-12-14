@@ -113,7 +113,7 @@ lay_plain() {
 lay() {
   lay_plain "$1" || return 1
   [ -f "$FX/$1/skeleton.txt" ] ||
-    project_set "$W" 'ARCHS = x86_64;\nGCC_C_LANGUAGE_STANDARD = gnu11;\nCLANG_CXX_LANGUAGE_STANDARD = "c++14";'
+    project_set "$W" 'ARCHS = x86_64;'
 }
 
 # run VERB W ARGS...: rc, $T/raw, $T/out (tokens), $T/err.
@@ -421,6 +421,7 @@ pin settings-levels Lib targets/0/settings/TARGET_NAME/origin '"builtin"'
 pin settings-empty Lib targets/0/flags/c/0/arg '"-x"'
 pin settings-empty Lib targets/0/flags/c/0/setting '"builtin"'
 pin_arg settings-empty Lib c -Os GCC_OPTIMIZATION_LEVEL
+pin_arg settings-empty Lib c -std=gnu17 GCC_C_LANGUAGE_STANDARD
 pin_arg settings-defines Lib c -DPLAIN GCC_PREPROCESSOR_DEFINITIONS
 # A pinned argument's setting with a value is a key of the same target's settings; -Os's, unset, is not.
 grep -q '^targets/0/settings/GCC_PREPROCESSOR_DEFINITIONS/value	".*PLAIN' "$T/flat.settings-defines.Lib" 2>/dev/null &&
@@ -547,22 +548,23 @@ gen '' 'COMPILER_FLAGS = (a, b);'
 refused "COMPILER_FLAGS not a string" "$W" main.c COMPILER_FLAGS 'not a string' -- $ALL --target Lib "$W/project.xcodeproj"
 rc=0; limit 60 "$X" inputs --project "$W/project.xcodeproj" --target Lib --output "$T/in.json" 2>"$T/err" || rc=$?
 [ "$rc" = 0 ] && pass "inputs reads the project with COMPILER_FLAGS not a string" || flunk "inputs: exit $rc, $(cat "$T/err")"
-# Ruling: flags only for the languages sources use. A C-only target leaving its C++ standard to the compiler is
-# described, while flags refuses c++ for it; leaving its C standard to the compiler, it is refused as flags is.
+# Ruling: flags only for the languages sources use. A C-only target is described, while flags refuses c++ for it
+# (its OTHER_CFLAGS, which no golden shows in C++).
 lay_plain settings-inherited-bottom
-project_set "$W" 'ARCHS = x86_64;\nGCC_C_LANGUAGE_STANDARD = gnu11;\nPRODUCT_NAME = Lib;'
+project_set "$W" 'ARCHS = x86_64;\nPRODUCT_NAME = Lib;'
 # shellcheck disable=SC2086
 run flags "$W" $ALL --target Lib --language c++ "$W/project.xcodeproj"; frc=$rc
+grep -q 'OTHER_CPLUSPLUSFLAGS' "$T/err" || frc="$rc, not for OTHER_CPLUSPLUSFLAGS"
 # shellcheck disable=SC2086
 run describe "$W" $ALL --target Lib "$W/project.xcodeproj"
 [ "$frc" = 1 ] && [ "$rc" = 0 ] && flat && [ "$(grep '^targets/0/flags/' "$T/flat" | cut -d/ -f4 | sort -u)" = c ] &&
   pass "a C-only target is described with c's flags alone, though flags refuses c++ for it" ||
   flunk "C-only target: flags c++ exit $frc, describe exit $rc, $(cat "$T/err")"
 lay_plain settings-inherited-bottom
-project_set "$W" 'ARCHS = x86_64;'
+project_set "$W" 'ARCHS = x86_64;\nGCC_C_LANGUAGE_STANDARD = "compiler-default";'
 # shellcheck disable=SC2086
-refused "a C standard left to the compiler, as flags refuses it" "$W" 'target Lib, c:' GCC_C_LANGUAGE_STANDARD \
-  compiler-default -- $ALL --target Lib "$W/project.xcodeproj"
+refused "a C standard set to compiler-default, as flags refuses it" "$W" 'target Lib, c:' \
+  'GCC_C_LANGUAGE_STANDARD = compiler-default (project:Release)' -- $ALL --target Lib "$W/project.xcodeproj"
 lay settings-inherited-bottom
 # shellcheck disable=SC2086
 refused "an arch no golden compiled, as flags refuses it" "$W" arm64 -- $ALL --arch arm64 --target Lib "$W/project.xcodeproj"

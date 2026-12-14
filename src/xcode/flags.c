@@ -97,13 +97,14 @@ static const Row kRows[] = {
     ROW1("CLANG_WARN_STRICT_PROTOTYPES", ALL, "-Wno-strict-prototypes"),
     ROW1("CLANG_WARN_RANGE_LOOP_ANALYSIS", CXXFAM, "-Wno-range-loop-analysis"),
     ROW1("CLANG_WARN_SEMICOLON_BEFORE_METHOD_BODY", ALL, "-Wno-semicolon-before-method-body"),
-    /* settings-standards' Gnu99, C11 and Gnu11, in C. */
+    /* settings-standards' Gnu99, C11 and Gnu11, in C; settings-compile's On (c99). */
     {"GCC_C_LANGUAGE_STANDARD", K_STD, CFAM,
      {{W_IS, "gnu99", NULL, NULL, {"-std=gnu99", NULL}}, {W_IS, "c11", NULL, NULL, {"-std=c11", NULL}},
-      {W_IS, "gnu11", NULL, NULL, {"-std=gnu11", NULL}}}},
-    /* settings-standards' Gnu99 and C11, in C++. */
+      {W_IS, "gnu11", NULL, NULL, {"-std=gnu11", NULL}}, {W_IS, "c99", NULL, NULL, {"-std=c99", NULL}}}},
+    /* settings-standards' Gnu99 and C11, in C++; settings-compile's On (gnu++0x). */
     {"CLANG_CXX_LANGUAGE_STANDARD", K_STD, CXXFAM,
-     {{W_IS, "gnu++11", NULL, NULL, {"-std=gnu++11", "-fno-cxx-modules"}}, {W_IS, "c++14", NULL, NULL, {"-std=c++14", NULL}}}},
+     {{W_IS, "gnu++11", NULL, NULL, {"-std=gnu++11", "-fno-cxx-modules"}}, {W_IS, "c++14", NULL, NULL, {"-std=c++14", NULL}},
+      {W_IS, "gnu++0x", NULL, NULL, {"-std=gnu++11", "-fno-cxx-modules"}}}},
     /* settings-objc's Arc (YES) and NoArc (NO); in C (Arc's C golden) it gives nothing. */
     {"CLANG_ENABLE_OBJC_ARC", K_CELLS, OBJ,
      {UNSET(NULL), {W_IS, "YES", NULL, NULL, {"-fobjc-arc", NULL}}, {W_IS, "NO", NULL, NULL, {NULL, NULL}}}},
@@ -700,9 +701,15 @@ static int cells(F *f, const Row *r) {
     Val o;
     size_t i, j;
     val(f->s, r->name, &o);
-    if (r->kind == K_STD && ((!o.v && !o.refused) || (o.v && strcmp(o.v, "compiler-default") == 0)))
-        return fail(f, "%s is compiler-default (%s): Xcode then passes no -std=, leaving the standard to Apple clang "
-                    "27.2's default, which no golden shows; set it", r->name, o.v ? o.origin : "unset, Xcode's default");
+    /* A standard left unset, where Xcode passes no -std=: the one Apple clang 27.2 then takes, as settings-std-default's
+     * golden.macros.Default.LANGUAGE.txt give it (__STDC_VERSION__ or __cplusplus, no __STRICT_ANSI__). The C row
+     * reaches only C and Objective-C, the C++ row only C++ and Objective-C++. */
+    if (r->kind == K_STD && !o.v && !o.refused)
+        return push2(f, "", strcmp(f->lang, "c") == 0 ? "-std=gnu17"
+                            : strcmp(f->lang, "objective-c") == 0 ? "-std=gnu11" : "-std=gnu++14", r->name);
+    if (r->kind == K_STD && strcmp(o.v ? o.v : "", "compiler-default") == 0)
+        return fail(f, "%s = compiler-default (%s): no golden shows a compile with it so; leave it unset for Apple "
+                    "clang 27.2's default", r->name, o.origin);
     for (i = 0; i < COUNT(r->c) && r->c[i].when; i++)
         if (cell_matches(f, &r->c[i], &o)) {
             for (j = 0; j < COUNT(r->c[i].a) && r->c[i].a[j]; j++)

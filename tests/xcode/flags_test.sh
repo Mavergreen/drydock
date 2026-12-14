@@ -8,9 +8,9 @@
 #   lines the lists below take out, each with its reason (one PENDING-FLAGS lists, its compile waiting on a later lift,
 #   refused past its header maps instead), the host paths given for @PROJECT@, @BUILD@, @SDK@ and
 #   @DEVELOPER@. --arch is x86_64 by default, as the goldens' compiles; another is refused. A target that leaves its
-#   C or C++ standard to the compiler (compiler-default) is refused naming the setting, as no golden pins the
-#   standard Apple clang 27.2 then uses; its golden is compared with the standard set at the project level, the
-#   -std= argument where settings-standards' goldens put it. Every name in CATALOG.txt classifies (classify, for
+#   C or C++ standard unset, where Xcode passes no -std=, gets the -std= of the standard Apple clang 27.2 then uses,
+#   as settings-std-default's macros goldens show it in each language, where settings-standards' goldens put a
+#   -std=; set to compiler-default it is refused, as no golden shows it so. Every name in CATALOG.txt classifies (classify, for
 #   testing) as translated or as having no compile effect. Refused, exit 1 and nothing printed, naming the setting,
 #   its value and where it is set: a value no golden pins the arguments of (GCC_OPTIMIZATION_LEVEL = 7), a setting
 #   the resolver refuses for the target's product type, a word split no golden pins. With --all-refusals, a target
@@ -173,23 +173,38 @@ project_set() {
     END { if (done != n) exit 1 }' "$1/project.xcodeproj/project.pbxproj" >"$T/pbx" || return 1
   cp "$T/pbx" "$1/project.xcodeproj/project.pbxproj"
 }
-# std_project W: the project-level configurations of W's project set the C standard gnu11 and the C++ c++14.
-std_project() {
-  project_set "$1" 'GCC_C_LANGUAGE_STANDARD = gnu11;\nCLANG_CXX_LANGUAGE_STANDARD = "c++14";'
+# default_std LANG: the -std= of the standard Apple clang 27.2 takes in LANG when Xcode passes none, read off
+# settings-std-default's golden.macros.Default.LANG.txt (clang -E -dM under Xcode's own arguments) by the values
+# ISO C and C++ give __STDC_VERSION__ and __cplusplus, gnu when __STRICT_ANSI__ is undefined; nothing for another.
+default_std() {
+  awk '
+    $1 == "#define" && $2 == "__STDC_VERSION__" { v = $3 }
+    $1 == "#define" && $2 == "__cplusplus" { p = $3 }
+    $1 == "#define" && $2 == "__STRICT_ANSI__" { strict = 1 }
+    END {
+      if (v == "199901L") s = "99"; else if (v == "201112L") s = "11"; else if (v == "201710L") s = "17"
+      if (p == "201103L") s2 = "11"; else if (p == "201402L") s2 = "14"; else if (p == "201703L") s2 = "17"
+      if (s != "" && p == "") print "-std=" (strict ? "c" : "gnu") s
+      else if (s2 != "" && v == "") print "-std=" (strict ? "c++" : "gnu++") s2
+    }' "$FX/settings-std-default/golden.macros.Default.$1.txt"
 }
-# with_std LANG < golden-less-lists: the -std= line inserted where settings-standards' goldens put it, after
+# with_std STD < golden-less-lists: the -std= line STD inserted where settings-standards' goldens put it, after
 # -Wno-semicolon-before-method-body, in C and in C++.
 with_std() {
-  case $1 in (c|objective-c) _std=-std=gnu11 ;; (*) _std=-std=c++14 ;; esac
-  awk -v std="$_std" '{ print } $0 == "-Wno-semicolon-before-method-body" { print std }'
+  awk -v std="$1" '{ print } $0 == "-Wno-semicolon-before-method-body" { print std; n++ } END { exit n != 1 }'
 }
-std_setting() {
-  case $1 in (c|objective-c) echo GCC_C_LANGUAGE_STANDARD ;; (*) echo CLANG_CXX_LANGUAGE_STANDARD ;; esac
-}
+for l in c objective-c c++ objective-c++; do
+  [ -n "$(default_std "$l")" ] || { echo "flags_test: settings-std-default's $l macros name no standard" >&2; exit 1; }
+done
+[ "$(default_std c)" = -std=gnu17 ] && [ "$(default_std objective-c)" = -std=gnu11 ] &&
+  [ "$(default_std c++)" = -std=gnu++14 ] && [ "$(default_std objective-c++)" = -std=gnu++14 ] &&
+  pass "settings-std-default's macros: Apple clang 27.2 defaults to gnu17 in C, gnu11 in Objective-C, gnu++14 in C++ and Objective-C++" ||
+  flunk "settings-std-default's macros give $(default_std c) $(default_std objective-c) $(default_std c++) $(default_std objective-c++)"
 
 # The goldens: every built fixture's targets and languages.
 : >"$T/fired"
-n=0 nstd=0 lines=0 ident=0 nfirst=0 npend=0
+n=0 nstd=0 lines=0 ident=0 npend=0
+: >"$T/stdfx"
 for d in "$FX"/*/; do
   name=$(basename "$d")
   pending "$name" && continue
@@ -202,15 +217,16 @@ for d in "$FX"/*/; do
       g=$d/golden.flags.$t.$l.txt
       [ -f "$g" ] || { flunk "$name: no golden for $t $l"; continue; }
       if pending_flags "$name/golden.flags.$t.$l.txt"; then
-        # Its standard set as the comparison below sets it, every refusal listed: none of the header maps', and some.
+        # Every refusal listed: none of the header maps', none of the standards', and some.
         lay "$name" || { flunk "$name: could not copy it"; continue; }
-        grep -q '^-std=' "$g" || std_project "$W" || { flunk "$name: could not set its standards"; continue; }
         run "$W" --all-refusals --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" \
           --language "$l" "$W/project.xcodeproj"
         if grep -q 'flags needs the header maps' "$T/err"; then
           flunk "$name $t $l: pending, refused for its header maps: $(grep 'flags needs the header maps' "$T/err" | cut -c1-300)"
         elif [ "$rc" = 0 ]; then
           flunk "$name $t $l: PENDING-FLAGS lists it, yet flags exits 0: take it off once its golden compares"
+        elif grep -q '_LANGUAGE_STANDARD' "$T/err"; then
+          flunk "$name $t $l: pending, refused for its standard: $(grep '_LANGUAGE_STANDARD' "$T/err" | cut -c1-300)"
         elif [ "$rc" != 1 ] || [ -s "$T/raw" ] || grep -q 'compiler-default' "$T/err"; then
           flunk "$name $t $l: pending: exit $rc, $(cut -c1-300 "$T/err")"
         else npend=$((npend + 1)); fi
@@ -222,20 +238,10 @@ for d in "$FX"/*/; do
       run "$W" --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" --language "$l" \
         "$W/project.xcodeproj"
       if ! grep -q '^-std=' "$T/want"; then
-        # The golden's target leaves the standard to the compiler: refused, then compared with it set.
-        s=$(std_setting "$l")
-        case $rc:$(cat "$T/err") in
-          (1:*"$s"*compiler-default*) [ -s "$T/raw" ] && flunk "$name $t $l: refused, but printed" ;;
-          (*) flunk "$name $t $l: leaves $s to the compiler, but exit $rc, $(cut -c1-300 "$T/err")"; continue ;;
-        esac
-        census_first "$name $t $l" "$W" --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" \
-          --target "$t" --language "$l" "$W/project.xcodeproj" >"$T/cf"
-        grep -q '^FAIL' "$T/cf" && cat "$T/cf" || nfirst=$((nfirst + 1))
-        std_project "$W" || { flunk "$name: could not set its standards"; continue; }
-        with_std "$l" <"$T/want" >"$T/want2" && mv "$T/want2" "$T/want"
-        run "$W" --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" \
-          --language "$l" "$W/project.xcodeproj"
-        nstd=$((nstd + 1))
+        # The golden's target leaves the standard to the compiler: Apple clang 27.2's, said.
+        with_std "$(default_std "$l")" <"$T/want" >"$T/want2" && mv "$T/want2" "$T/want" ||
+          { flunk "$name $t $l: no place for a -std= in its golden"; continue; }
+        nstd=$((nstd + 1)); echo "$name" >>"$T/stdfx"
       fi
       if [ "$rc" != 0 ]; then flunk "$name $t $l: exit $rc, $(cut -c1-400 "$T/err")"; continue; fi
       census_same "$W" --configuration "$c" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target "$t" \
@@ -245,15 +251,16 @@ for d in "$FX"/*/; do
     done
   done <"$T/langs"
 done
-[ "$n" -ge 29 ] && pass "$n targets and languages ($nstd with their standard set): $lines arguments equal the goldens'" \
+[ "$n" -ge 29 ] && pass "$n targets and languages ($nstd with Apple clang 27.2's standard said): $lines arguments equal the goldens'" \
   || flunk "only $n goldens compared (want 29 or more)"
 [ "$npend" = "$(grep -c . "$FX/PENDING-FLAGS" 2>/dev/null)" ] &&
   pass "$npend goldens PENDING-FLAGS lists: flags refuses each, past its header maps" ||
   flunk "$npend of PENDING-FLAGS' goldens refused past their header maps"
 [ "$ident" = "$n" ] && pass "$ident targets and languages: --all-refusals prints the same, exit 0" ||
   flunk "--all-refusals matched the plain run for $ident of $n"
-[ "$nfirst" = "$nstd" ] && [ "$nstd" -ge 1 ] && pass "$nfirst refused for their standard: --all-refusals' line 1 is the plain run's" ||
-  flunk "--all-refusals' line 1 was the plain run's for $nfirst of $nstd standards refused"
+[ "$nstd" -ge 4 ] && grep -qx 'settings-std-default' "$T/stdfx" &&
+  pass "$nstd goldens leaving the standard to the compiler, settings-std-default's among them, compared with its -std= said" ||
+  flunk "$nstd goldens compared leaving the standard to the compiler (want settings-std-default's four and more)"
 # Each list took out what it says, somewhere: none of them is dead but the cache list.
 for k in c perfile pch; do
   grep -q "^n $k [1-9]" "$T/fired" && pass "the list '$k' took out or rewrote lines" || flunk "the list '$k' fired nowhere"
@@ -286,7 +293,7 @@ awk 'NR == FNR { a[FNR] = $0; na = FNR; next } { b[FNR] = $0; nb = FNR }
   pass "settings-no-headermap's App compiles as settings-product-types' App less its four header maps" ||
   flunk "settings-no-headermap's App compile is not settings-product-types' App's less its header maps"
 lay settings-headermap
-std_project "$W" && project_set "$W" 'USE_HEADERMAP = NO;' || exit 1
+project_set "$W" 'USE_HEADERMAP = NO;' || exit 1
 run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
 case $rc:$(cat "$T/err") in
   (1:*'USE_HEADERMAP = NO (project:Release) for a com.apple.product-type.library.static'*'but for a com.apple.product-type.application'*)
@@ -297,12 +304,8 @@ esac
 
 # Positive control: a golden one argument off fails the comparison.
 lay settings-defines
-run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
-rc0=$rc
-expect "$FX/settings-defines/golden.flags.Lib.c.txt" settings-defines Lib c | sed 's/^-DPLAIN$/-DPLAINER/' >"$T/off"
-[ "$rc0" = 1 ] && pass "settings-defines leaves its C standard to the compiler, refused" ||
-  flunk "settings-defines: exit $rc0, $(cat "$T/err")"
-std_project "$W" && with_std c <"$T/off" >"$T/off2"
+expect "$FX/settings-defines/golden.flags.Lib.c.txt" settings-defines Lib c | sed 's/^-DPLAIN$/-DPLAINER/' |
+  with_std "$(default_std c)" >"$T/off2" || exit 1
 run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
 [ "$rc" = 0 ] && ! cmp -s "$T/out" "$T/off2" && pass "a golden one argument off is seen" ||
   flunk "a golden one argument off still matches (exit $rc)"
@@ -315,12 +318,10 @@ has() {  # WHAT LINE...: each LINE is in $T/out
   pass "$_what"
 }
 lay settings-space-in-path
-std_project "$W"
 run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
 has "a quoted search path with a space is one -I argument, an unquoted one two" '-I@PROJECT@/My Dir' \
   '-I@PROJECT@/Split' '-IDir' '-Iother'
 lay settings-defines
-std_project "$W"
 run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
 has "a definition's backslash-escaped quote is kept, and its space splits it" '-DQUOTED="a' '-Db"' '-DEMPTY='
 
@@ -364,19 +365,52 @@ gen 'GCC_OPTIMIZATION_LEVEL = 7;'
 # shellcheck disable=SC2086
 refused "a value no golden pins, GCC_OPTIMIZATION_LEVEL = 7" "$W" GCC_OPTIMIZATION_LEVEL 7 target:Release -- $ALL \
   --language c "$W/project.xcodeproj"
-lay settings-inherited-bottom
-# shellcheck disable=SC2086
-refused "a C standard left to the compiler" "$W" GCC_C_LANGUAGE_STANDARD compiler-default -- $ALL --language c \
-  "$W/project.xcodeproj"
-awk '/OTHER_CFLAGS = / { print "\t\t\t\tGCC_C_LANGUAGE_STANDARD = \"compiler-default\";" } { print }' \
+# A standard left unset: Apple clang 27.2's, said, one -std= in each language.
+lay settings-empty
+for l in c objective-c c++ objective-c++; do
+  # shellcheck disable=SC2086
+  run "$W" $ALL --language "$l" "$W/project.xcodeproj"
+  [ "$rc" = 0 ] && [ "$(grep -c '^-std=' "$T/out")" = 1 ] && grep -qxF -e "$(default_std "$l")" "$T/out" &&
+    pass "a standard left unset gives $(default_std "$l") in $l" ||
+    flunk "a standard left unset, in $l: exit $rc, $(grep '^-std=' "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+done
+awk '/OTHER_CFLAGS = / { print "\t\t\t\tGCC_C_LANGUAGE_STANDARD = \"compiler-default\";\n\t\t\t\tCLANG_CXX_LANGUAGE_STANDARD = \"compiler-default\";" } { print }' \
   "$FX/settings-inherited-bottom/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
 project_set "$W" 'ARCHS = x86_64;'
 # shellcheck disable=SC2086
-refused "a C standard set to compiler-default" "$W" GCC_C_LANGUAGE_STANDARD compiler-default target:Release -- $ALL \
-  --language c "$W/project.xcodeproj"
+refused "a C standard set to compiler-default" "$W" 'GCC_C_LANGUAGE_STANDARD = compiler-default (target:Release)' \
+  'no golden shows a compile with it so' -- $ALL --language c "$W/project.xcodeproj"
 # shellcheck disable=SC2086
-refused "a C++ standard left to the compiler" "$W" CLANG_CXX_LANGUAGE_STANDARD compiler-default -- $ALL \
-  --language c++ "$W/project.xcodeproj"
+refused "a C++ standard set to compiler-default" "$W" 'CLANG_CXX_LANGUAGE_STANDARD = compiler-default (target:Release)' \
+  'no golden shows a compile with it so' -- $ALL --language objective-c++ "$W/project.xcodeproj"
+# c99 and gnu++0x: settings-standards' Gnu99 set to them compiles as its golden but for the -std= line, which is
+# settings-compile On's in each language, gnu++0x's -std=gnu++11 with gnu++11's -fno-cxx-modules.
+lay settings-standards
+sed -e 's/GCC_C_LANGUAGE_STANDARD = gnu99;/GCC_C_LANGUAGE_STANDARD = c99;/' \
+  -e 's/CLANG_CXX_LANGUAGE_STANDARD = "gnu++11";/CLANG_CXX_LANGUAGE_STANDARD = "gnu++0x";/' \
+  "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" && cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj" || exit 1
+[ "$(grep -c -e '= c99;' -e '"gnu++0x";' "$W/project.xcodeproj/project.pbxproj")" = 2 ] ||
+  flunk "settings-standards' Gnu99 was not set to c99 and gnu++0x"
+grep -qxF -- -fno-cxx-modules "$FX/settings-compile/golden.flags.On.c++.txt" &&
+  grep -qxF -- -fno-cxx-modules "$FX/settings-compile/golden.flags.On.objective-c++.txt" ||
+  flunk "settings-compile On's C++ compiles hold no -fno-cxx-modules"
+for l in c c++; do
+  on=$(grep '^-std=' "$FX/settings-compile/golden.flags.On.$l.txt")
+  expect "$FX/settings-standards/golden.flags.Gnu99.$l.txt" settings-standards Gnu99 "$l" |
+    awk -v on="$on" '/^-std=/ { print on; next } { print }' >"$T/want"
+  run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Gnu99 --language "$l" "$W/project.xcodeproj"
+  [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" &&
+    pass "settings-standards' Gnu99 at c99 and gnu++0x compiles $l as its golden, with settings-compile On's $on" ||
+    flunk "settings-standards' Gnu99 at c99 and gnu++0x, in $l: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+done
+for l in objective-c objective-c++; do
+  on=$(grep '^-std=' "$FX/settings-compile/golden.flags.On.$l.txt")
+  run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Gnu99 --language "$l" "$W/project.xcodeproj"
+  [ "$rc" = 0 ] && [ "$(grep -c '^-std=' "$T/out")" = 1 ] && grep -qxF -e "$on" "$T/out" &&
+    { [ "$l" = objective-c ] || grep -qxF -- -fno-cxx-modules "$T/out"; } &&
+    pass "c99 and gnu++0x give settings-compile On's $on in $l" ||
+    flunk "c99 and gnu++0x, in $l: exit $rc, $(grep '^-std=' "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+done
 gen 'CLANG_ENABLE_MODULES = YES;'
 # shellcheck disable=SC2086
 refused "a compile setting no golden shows set, CLANG_ENABLE_MODULES" "$W" CLANG_ENABLE_MODULES YES target:Release -- \
@@ -455,7 +489,6 @@ run "$W" $ALL --language c "$W/project.xcodeproj"
   flunk "a project's own setting: exit $rc, $(cat "$T/err")"
 # The arch must be one ARCHS names: without the capture's override, Xcode 27.2's arm64.
 lay_plain settings-inherited-bottom
-std_project "$W"
 # shellcheck disable=SC2086
 refused "an arch ARCHS lacks" "$W" CURRENT_ARCH x86_64 ARCHS arm64 -- $ALL --language c "$W/project.xcodeproj"
 gen 'OTHER_CFLAGS = "";'
