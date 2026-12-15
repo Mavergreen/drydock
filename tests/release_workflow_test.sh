@@ -46,24 +46,24 @@ needs() { job "$1" | sed -n 's/^    needs: *\[\(.*\)\] *$/\1/p' | tr -d ' ' | tr
 has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1" ;; esac; }
 lacks() { case "$2" in *"$3"*) bad "$1" ;; *) ok "$1" ;; esac; }
 
-g=$(job on-target)
-has "the on-target job runs on ubuntu-latest" "$g" "runs-on: ubuntu-latest"
-has "on-target reads contents" "$g" "contents: read"
-has "on-target may write packages, mavericks-vm's image cache" "$g" "packages: write"
-has "on-target boots Mavergreen/mavericks-vm@v1" "$g" "uses: Mavergreen/mavericks-vm@v1"
-has "on-target passes the image key" "$g" 'image-key: ${{ secrets.MAVERICKS_VM_KEY }}'
-has "on-target asks for 4 CPUs" "$g" "cpu: '4'"
-has "on-target asks for 8192 MiB" "$g" "mem: '8192'"
-needs on-target | grep -qx build && ok "on-target needs build" || bad "on-target does not need build"
+g=$(job on-mavericks)
+has "the on-mavericks job runs on ubuntu-latest" "$g" "runs-on: ubuntu-latest"
+has "on-mavericks reads contents" "$g" "contents: read"
+has "on-mavericks may write packages, mavericks-vm's image cache" "$g" "packages: write"
+has "on-mavericks boots Mavergreen/mavericks-vm@v1" "$g" "uses: Mavergreen/mavericks-vm@v1"
+has "on-mavericks passes the image key" "$g" 'image-key: ${{ secrets.MAVERICKS_VM_KEY }}'
+has "on-mavericks asks for 4 CPUs" "$g" "cpu: '4'"
+has "on-mavericks asks for 8192 MiB" "$g" "mem: '8192'"
+needs on-mavericks | grep -qx build && ok "on-mavericks needs build" || bad "on-mavericks does not need build"
 for j in publish required equivalence; do
-  needs "$j" | grep -qx on-target && ok "$j needs on-target" || bad "$j does not need on-target"
+  needs "$j" | grep -qx on-mavericks && ok "$j needs on-mavericks" || bad "$j does not need on-mavericks"
 done
 
 above() { awk -v job="$1" '/^  #/ { c = c $0 "\n"; next } $1 == job ":" && /^  [^ ]/ { printf "%s", c; exit } { c = "" }' "$W"; }
-gc=$(above on-target)
+gc=$(above on-mavericks)
 NOT_IN_GUEST="exec_arch_sweep_test family_conventions jansson_pin_test jfx_natives_test linux_pin_test mantle_raise_test no_superpowers_citations_test objc_attest_codex objc_iterm2_acceptance objc_reference_rebuild objc_reference_set resources_instantiate resources_macfuse_pane rosetta_free_test xcode_goldens_capture_test"
 for t in $NOT_IN_GUEST; do
-  has "on-target's comment says why $t is not-in-guest" "$gc" "$t"
+  has "on-mavericks's comment says why $t is not-in-guest" "$gc" "$t"
 done
 if [ -n "${DRYDOCK_BUILD_DIR:-}" ]; then
   got=$("${DRYDOCK_CTEST:-ctest}" --test-dir "$DRYDOCK_BUILD_DIR" -N -L not-in-guest | sed -n 's/^ *Test *#[0-9]*: //p' | LC_ALL=C sort | tr '\n' ' ')
@@ -73,7 +73,7 @@ else
   echo "N/A ctest's not-in-guest set: no DRYDOCK_BUILD_DIR (ctest passes it)"
 fi
 
-vm=$(step on-target "Mavergreen/mavericks-vm@v1")
+vm=$(step on-mavericks "Mavergreen/mavericks-vm@v1")
 has "the guest makes a skip (77) fail" "$vm" 'must() { status=0; "$@" || status=$?;'
 has "the guest installs this run's pkg" "$vm" 'sudo installer -pkg "dist/drydock-$V.pkg" -target /'
 has "the guest asserts the installed manifest's version" "$vm" "Print :version"
@@ -117,7 +117,7 @@ done
 lacks "legacysupport_rename_test must run in the guest" "$vm" "legacysupport_rename_test)"
 has "the guest hands legacysupport_rename_test MacPorts' library" "$vm" \
   'export LEGACYSUPPORT_A="$mls/usr/local/mavergreen/legacysupport/lib/libMacportsLegacySupport.a"'
-has "the runner fetches the pinned legacy-support pkg from Mavergreen/recaulk" "$(step on-target fetch-release-pkg.sh)" \
+has "the runner fetches the pinned legacy-support pkg from Mavergreen/recaulk" "$(step on-mavericks fetch-release-pkg.sh)" \
   'fetch recaulk "$mls" "macports-legacy-support-$mls.pkg"'
 [ -s "$HERE/../components/macports-legacy-support/version" ] && ok "components/macports-legacy-support/version pins it" \
   || bad "no components/macports-legacy-support/version"
@@ -145,14 +145,14 @@ else
     && ok "the guest runs no updater, and INGREDIENTS.md declares that gap with when to reconsider it" \
     || bad "the guest runs no updater, and INGREDIENTS.md has no '- on-target:updater:' line saying why and when to reconsider"
 fi
-lacks "the job claims no more than the guest enforces" "$(above on-target)" "A 77 from any of these fails the job"
+lacks "the job claims no more than the guest enforces" "$(above on-mavericks)" "A 77 from any of these fails the job"
 has "the guest characterizes the native build" "$vm" 'must sh tests/characterize.sh "$NATIVE" check'
 has "the guest characterizes the installed tools" "$vm" 'must sh tests/characterize.sh "$INSTALLED" check'
 has "the installed tools produce equivalence's macos-x86_64 outputs" "$vm" \
   'must sh tests/equivalence.sh produce "$INSTALLED" eq/inputs out/macos-x86_64'
 lacks "the guest never falls back to fetching clang22" "$vm" "fetch_clang22"
-has "on-target uploads the macos-x86_64 outputs" "$(step on-target upload-artifact)" "name: drydock-equivalence-x86_64"
-has "equivalence downloads on-target's macos-x86_64 outputs" "$(step equivalence download-artifact)" \
+has "on-mavericks uploads the macos-x86_64 outputs" "$(step on-mavericks upload-artifact)" "name: drydock-equivalence-x86_64"
+has "equivalence downloads on-mavericks's macos-x86_64 outputs" "$(step equivalence download-artifact)" \
   "name: drydock-equivalence-x86_64"
 e=$(step equivalence "equivalence.sh compare")
 has "equivalence compares macos-x86_64 with macos-arm64" "$e" 'compare "$EQ/macos-x86_64" "$EQ/macos-arm64"'
@@ -184,7 +184,7 @@ has "linux builds at the derived version" "$(step linux 'Out of tree')" 'FULL: $
 for j in build linux; do
   has "$j writes VERSION, which CMake reads" "$(job "$j")" "printf '%s\\n' \"\$FULL\" > VERSION"
 done
-has "on-target hands the guest VERSION" "$(step on-target fetch-release-pkg.sh)" \
+has "on-mavericks hands the guest VERSION" "$(step on-mavericks fetch-release-pkg.sh)" \
   "printf '%s\\n' '\${{ needs.build.outputs.version }}' > VERSION"
 has "modern-smoke configures at the derived version" "$(step modern-smoke 'shipyard-cmake --preset arm64')" \
   "printf '%s\\n' '\${{ needs.build.outputs.version }}' > VERSION"
@@ -220,8 +220,8 @@ for x in build-pkg.sh build-standalone.sh pkg_payload_test.sh standalone_archive
          stand-in-feeds.sh sign_and_appcast.sh check-artifact-conformance.sh assert_appcast_upgradeable.sh; do
   has "build runs $x" "$b" "$x"
 done
-needs on-target | grep -qx modern-smoke && bad "on-target needs modern-smoke, so it waits on macOS" \
-  || ok "on-target does not need modern-smoke"
+needs on-mavericks | grep -qx modern-smoke && bad "on-mavericks needs modern-smoke, so it waits on macOS" \
+  || ok "on-mavericks does not need modern-smoke"
 
 m=$(job modern-smoke)
 has "modern-smoke runs on Apple Silicon (macos-26)" "$m" "runs-on: macos-26"
@@ -362,7 +362,7 @@ has "the row parse leaves out the tests that did not run, whose own SKIP lines t
 has "the row parse has a positive control: an x86_64 row of symbol_rename_test, which no arm64 Mac runs" "$su" \
   "grep -qxF 'symbol_rename_test: SKIP forwarding: links and prints 43: cannot execute x86_64 on this host (Apple Silicon, no Rosetta by policy)' \"\$RUNNER_TEMP/rows\""
 lacks "libgmalloc rows must run: macos-26 has /usr/lib/libgmalloc.dylib (the resources_*_gmalloc tests pass there)" "$su" libgmalloc
-has "x86_64 rows may skip: on-target runs them" "$su" \
+has "x86_64 rows may skip: on-mavericks runs them" "$su" \
   '*": SKIP "*": cannot execute x86_64 on this host (Apple Silicon, no Rosetta by policy)") ;;'
 has "the suite runs with the fetched macFUSE tarball" "$(step modern-smoke 'for macfuse_golden_test')" 'MACFUSE_DEBUG_TBZ='
 

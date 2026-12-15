@@ -3,7 +3,7 @@ name: release
 # Cross-builds the tools twice on Linux with clang22, x86_64 at a 10.9 floor and arm64
 # at 11.0, and ships them merged into one universal .pkg. The modern-smoke job installs
 # the .pkg on Apple Silicon and runs arm64 only; x86_64 runs natively on Mac OS X 10.9,
-# in the on-target job, which installs the .pkg there and builds and tests the native
+# in the on-mavericks job, which installs the .pkg there and builds and tests the native
 # preset. Entry points:
 #   - push to main / PR to main: build + gate, never publish (the PR build is the
 #     status check Renovate automerge waits on)
@@ -87,7 +87,7 @@ jobs:
   build:
     name: build
     needs: [version-check]
-    runs-on: ubuntu-latest   # cross-builds both slices with clang22 and packages them; modern-smoke and on-target run them
+    runs-on: ubuntu-latest   # cross-builds both slices with clang22 and packages them; modern-smoke and on-mavericks run them
     outputs:
       version: ${{ steps.ver.outputs.full }}
       tag: ${{ steps.ver.outputs.tag }}
@@ -192,7 +192,7 @@ jobs:
             "$X86_64_BUILD_DIR/dist/drydock-${{ steps.ver.outputs.full }}-macos-universal.tar.gz" \
             "$X86_64_BUILD_DIR/dist/drydock-${{ steps.ver.outputs.full }}.pkg"
 
-      # The inputs need a clang22 that builds arm64, which the 10.9 guest lacks: on-target and modern-smoke
+      # The inputs need a clang22 that builds arm64, which the 10.9 guest lacks: on-mavericks and modern-smoke
       # make their outputs from these same inputs, and the equivalence job compares the three.
       # platform: drydock's objc-receipt-clang pin ships no llvm-libtool-darwin for Linux; shipyard's clang22 does.
       - name: Equivalence inputs
@@ -420,7 +420,7 @@ jobs:
   # run on 10.9 by hand); and resources_macfuse_pane, whose input is macFUSE's pane nib, which a maintainer names in
   # DRYDOCK_RESOURCES_MACFUSE_NIB; and xcode_goldens_capture_test, which runs the capture script, and so python3, which
   # 10.9 lacks, against a fake Xcode (every other host runs it).
-  on-target:
+  on-mavericks:
     needs: [build]
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -453,22 +453,16 @@ jobs:
           set -eu
           printf '%s\n' '${{ needs.build.outputs.version }}' > VERSION
           cp -R "$SHIPYARD_SCRIPTS" .shipyard-scripts
-          fetch() { sh "$SHIPYARD_SCRIPTS/fetch-release-pkg.sh" "$@" deps; }
-          lb="$(tr -d '[:space:]' < components/longboat/version)"
-          fetch longboat "$lb" "longboat-$lb.pkg"
-          mk="$(tr -d '[:space:]' < components/make/version)"
-          fetch make "$mk" "make-$mk.pkg"
+          pin() { tr -d '[:space:]' < "components/$1/version"; }
           cm="$(tr -d '[:space:]' < "$SHIPYARD_SCRIPTS/../components/cmake/version")"
-          fetch cmake "$cm" "cmake-$cm.pkg"
           sv="${SHIPYARD_VERSION:?install@v1 named no shipyard release}"
-          fetch shipyard "v$sv" "mavericks-shipyard-$sv.pkg"
-          c="$(tr -d '[:space:]' < components/objc-receipt-clang/version)"
-          fetch clang-22 "$c" "mavericks-clang-22-native-$c.pkg"
-          fetch clang-22 "$c" "libcxx22-$c.pkg"
-          mls="$(tr -d '[:space:]' < components/macports-legacy-support/version)"
+          c="$(pin objc-receipt-clang)"
+          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "cmake@$cm" \
+            "longboat@$(pin longboat)" "clang22@$c" "libcxx22@$c" "make@$(pin make)" "shipyard@v$sv" "mandoc@$(pin mandoc)"
+          # spec: INGREDIENTS.md macports-legacy-support -- a retired pkg the guest unpacks for a test, never installs
+          fetch() { sh "$SHIPYARD_SCRIPTS/fetch-release-pkg.sh" "$@" deps; }
+          mls="$(pin macports-legacy-support)"
           fetch recaulk "$mls" "macports-legacy-support-$mls.pkg"
-          md="$(tr -d '[:space:]' < components/mandoc/version)"
-          fetch mandoc "$md" "mandoc-$md.pkg"
           MAVERICKS_SDK_CACHE="$PWD/deps/mavericks-sdk" sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64
           ls dist deps eq
 
@@ -481,11 +475,7 @@ jobs:
           run: |
             sw_vers
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
-            for p in deps/longboat-*.pkg; do sudo installer -pkg "$p" -target /; done
-            sudo /usr/local/mavergreen/longboat/bin/longboat sdk install 10.9
-            for p in deps/mavericks-clang-22-native-*.pkg deps/libcxx22-*.pkg deps/make-*.pkg deps/cmake-*.pkg deps/mavericks-shipyard-*.pkg deps/mandoc-*.pkg; do
-              sudo installer -pkg "$p" -target /
-            done
+            sh deps/install.sh || exit 1
             must() { status=0; "$@" || status=$?; [ "$status" -eq 0 ] || { echo "$* exited $status (77, a skip, is a failure here)"; exit 1; }; }
             I=/usr/local/mavergreen
             export PATH="$I/bin:$PATH" SHIPYARD_SCRIPTS="$PWD/.shipyard-scripts" MAVERICKS_SDK_CACHE="$PWD/deps/mavericks-sdk"
@@ -723,7 +713,7 @@ jobs:
           set -eu
           ARM64="${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/$(basename "$PWD")-arm64"
           # Allowed not to run here, each only for the reason its last SKIP line must give (a glob):
-          #   resources_instantiate: it instantiates nibs with 10.9's AppKit; on-target's maintainer runs it
+          #   resources_instantiate: it instantiates nibs with 10.9's AppKit; on-mavericks's maintainer runs it
           #   resources_macfuse_pane: a maintainer test; macFUSE's pane nib is never committed, and nothing here names one
           #   objc_attest_codex: its input is codex's kept repro in one maintainer's ~/Library/Caches
           #   objc_reference_set: a maintainer test; this runner refuses its arm64 dylib in an arm64e process
@@ -732,13 +722,13 @@ jobs:
           #   codesign_order_test: its oracle is cctools-862's codesign_allocate, which Xcode 26 does not ship
           #   raise_corpus_test: its corpus is 10.9's /usr/lib, which macOS 26 keeps in the shared cache
           #   raise_oracle_counts_test: the same corpus
-          #   hdrref_table_rule_test: the same corpus, x86_64 slices; on-target runs all three
+          #   hdrref_table_rule_test: the same corpus, x86_64 slices; on-mavericks runs all three
           #   raise_runs_test: it raises and runs 10.9's own libraries and programs
           #   weak_def_runs_test: it runs a program under 10.9's dyld2, whose weak-definition coalescing it pins
           #   import_weaken_runs_test: it runs a program under 10.9's dyld, whose lazy binder ignores weak imports
           #   mantle_raise_test: its subject is an app in one maintainer's ~/Downloads
           #   jfx_natives_test: a maintainer test; JavaFX's natives are never committed, and nothing here names them
-          #   legacysupport_rename_test: MacPorts' library is x86_64 for 10.9; on-target hands it over and runs it
+          #   legacysupport_rename_test: MacPorts' library is x86_64 for 10.9; on-mavericks hands it over and runs it
           #   x86len_oracle_test: its oracle is cctools' otool, not Xcode's llvm-otool, over 10.9's images
           #   rebase_oracle_test: its oracle is dyldinfo, which Xcode no longer ships, over 10.9's corpus
           why() {
@@ -767,7 +757,7 @@ jobs:
             esac
           }
           # Rows of tests that ran, allowed to say SKIP here, by their whole line, for the reason given:
-          #   any x86_64 row: no Rosetta by policy; on-target runs them all
+          #   any x86_64 row: no Rosetta by policy; on-mavericks runs them all
           #   grown_binary_runs_test's system: /usr/bin/printf is fat with chained fixups here; 10.9's qualifies
           #   wrapper_test's rename_segment LC_LAZY_LOAD_DYLIB: ld64.lld writes none, so no host runs it
           row_allowed() {
@@ -881,7 +871,7 @@ jobs:
 
   equivalence:
     name: equivalence (linux-x86_64 against macOS)
-    needs: [build, linux, on-target, modern-smoke]
+    needs: [build, linux, on-mavericks, modern-smoke]
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -1000,7 +990,7 @@ jobs:
   # The shared workflow regenerates SHA256SUMS, uses RELEASE_NOTES.md from the artifact as the
   # Release body, and fails if those notes are missing or empty.
   publish:
-    needs: [version-check, build, linux, on-target, modern-smoke, equivalence, assemble, scan]
+    needs: [version-check, build, linux, on-mavericks, modern-smoke, equivalence, assemble, scan]
     if: needs.build.outputs.publish == 'yes'
     permissions:
       contents: write
@@ -1014,7 +1004,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [version-check, build, linux, on-target, modern-smoke, equivalence, assemble, scan, publish]
+    needs: [version-check, build, linux, on-mavericks, modern-smoke, equivalence, assemble, scan, publish]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1
