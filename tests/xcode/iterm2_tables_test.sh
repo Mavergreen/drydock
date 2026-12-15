@@ -388,19 +388,28 @@ flag_keys() {
     esac
   done
 }
-# flags_disagree ROWS KEYS: each xcode row of ROWS (the table's format) that KEYS (flag_keys') lacks, and each
-# INCLUDES or DEFINES of KEYS no xcode row holds; nothing when they agree.
+# flags_disagree ROWS KEYS: each xcode row of ROWS (the table's format) that KEYS (flag_keys') lacks, each INCLUDES or
+# DEFINES of KEYS no xcode row holds, and each other key KEYS gives that no xcode row names, but ARC or OBJC_WEAK OFF
+# and an empty PREFIX_HEADER (what a table leaving the key out means); nothing when they agree.
 flags_disagree() {
   awk -F'\t' '
-    FNR == NR { got[$1 "\t" $2] = 1; if ($1 == "INCLUDES" || $1 == "DEFINES") list[$1 "\t" $2] = 1; next }
-    $4 == "xcode" { want[$2 "\t" $3] = 1; if (!(($2 "\t" $3) in got)) print "the table'"'"'s " $2 " " $3 " is not in the flags" }
-    END { for (k in list) if (!(k in want)) print "the flags give " k ", which has no xcode row" }' "$2" "$1"
+    FNR == NR { got[$1 "\t" $2] = 1; if ($1 == "INCLUDES" || $1 == "DEFINES") list[$1 "\t" $2] = 1; else scalar[$1] = $2; next }
+    $4 == "xcode" { named[$2] = 1; want[$2 "\t" $3] = 1; if (!(($2 "\t" $3) in got)) print "the table'"'"'s " $2 " " $3 " is not in the flags" }
+    END {
+      for (k in list) if (!(k in want)) print "the flags give " k ", which has no xcode row"
+      for (k in scalar) {
+        if (k in named) continue
+        if ((k == "ARC" || k == "OBJC_WEAK") && scalar[k] == "OFF") continue
+        if (k == "PREFIX_HEADER" && scalar[k] == "") continue
+        print "the flags give " k " " scalar[k] ", which has no xcode row"
+      }
+    }' "$2" "$1"
 }
 # The flags layer's key map, on a target describe gives today: settings-objc's Arc and NoArc, against rows written
 # here; a row one value off is seen.
 lay settings-objc || flunk "could not lay out settings-objc"
 for case in "Arc:ARC ON|OBJC_WEAK ON|C_STANDARD 11|C_EXTENSIONS ON|CXX_STANDARD c++14|OPTIMIZATION s|PREFIX_HEADER prefix.h" \
-  "NoArc:ARC OFF|OBJC_WEAK OFF|C_STANDARD 11|C_EXTENSIONS ON|OPTIMIZATION s"; do
+  "NoArc:ARC OFF|OBJC_WEAK OFF|C_STANDARD 11|C_EXTENSIONS ON|OPTIMIZATION s|PREFIX_HEADER prefix.h"; do
   tg=${case%%:*}
   echo "${case#*:}" | tr '|' '\n' | awk -v t="$tg" '{ print t "\t" $1 "\t" $2 "\txcode\tcontrol" }' >"$T/crows"
   rc=0
@@ -496,6 +505,19 @@ flags_controls() {
   done <"$T/fmutations"
   [ "$_n" = "$_m" ] && pass "flags layer: $_n mutations of $f $tg's rows are each seen"
 }
+# Control on a described target's flags, iTerm2 3.2.9's SSKeychain, whose table has no OBJC_WEAK row: describe giving
+# it -fobjc-weak in Objective-C as well is seen, a key the flags give with no xcode row.
+weak_control() {
+  { cat "$T/flat"; printf 'targets/0/flags/objective-c/9999/arg\t"-fobjc-weak"\n'
+    printf 'targets/0/flags/objective-c/9999/setting\t"CLANG_ENABLE_OBJC_WEAK"\n'; } >"$T/mflat"
+  flag_keys "$T/mflat" "$W" >"$T/mkeys"
+  _off=$(flags_disagree "$T/trows" "$T/mkeys")
+  if ! grep -q "^$tg${TAB}OBJC_WEAK${TAB}" "$T/trows" && grep -qxF "OBJC_WEAK${TAB}OFF" "$T/keys" &&
+    [ "$_off" = "the flags give OBJC_WEAK ON, which has no xcode row" ]; then
+    pass "flags layer: -fobjc-weak added to $f $tg's flags, which its table leaves out, is seen"
+  else flunk "flags layer: -fobjc-weak added to $f $tg's flags is not seen alone: '$_off'"; fi
+}
+ND=5
 nr=0 nd=0
 for fc in $FIXTURES; do
   f=${fc%%:*} c=${fc#*:}
@@ -527,14 +549,16 @@ for fc in $FIXTURES; do
         pass "flags layer: $f $tg, described, agrees with its table ($(grep -c xcode "$T/trows") xcode rows)"
       else flunk "flags layer: $f $tg: $off"; fi
       [ "$f $tg" != "iterm2-3.2.9 iTerm2" ] || flags_controls
+      [ "$f $tg" != "iterm2-3.2.9 SSKeychain" ] || weak_control
       continue
     fi
     if [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && [ "$got" = "$want" ]; then nr=$((nr + 1))
     else flunk "$f $tg: describe exit $rc, $(wc -c <"$T/raw" | tr -d ' ') bytes, '$got', not the pinned refusal"; fi
   done
 done
-[ "$nr" = 10 ] && pass "describe refuses or describes all 10 targets as pinned: $nd compared with their tables by the flags layer, $((nr - nd)) stay refused" ||
-  flunk "$nr of 10 targets as pinned ($nd compared with their tables, $((nr - nd)) refused)"
+[ "$nr" = 10 ] && [ "$nd" = "$ND" ] &&
+  pass "describe refuses or describes all 10 targets as pinned: $nd compared with their tables by the flags layer, $((nr - nd)) stay refused" ||
+  flunk "$nr of 10 targets as pinned ($nd compared with their tables, $ND wanted; $((nr - nd)) refused)"
 
 echo "iterm2_tables_test: $fails failed"
 [ "$fails" -eq 0 ] || exit 1
