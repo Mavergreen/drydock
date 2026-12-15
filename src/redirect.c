@@ -154,8 +154,9 @@ static int mrd_rewrite_bind(const uint8_t *in, uint32_t size, const mrd_events *
     return 0;
 }
 
-/* `same_place` is the lazy stream's invariant: the stub helpers address each
- * program by offset (tests/import_redirect_test.sh "verification"). */
+/* `same_place`: every bind's program is where it was, which holds when no
+ * lazy opcode changed width; when one did, respell.c moved the programs,
+ * re-pointed their stub-helper entries and checked both itself. */
 static int mrd_same(const char *what, const mrd_events *before, const uint8_t *b0,
                     const mrd_events *after, const uint8_t *a0, const mrd_sel *sel,
                     int to, int same_place) {
@@ -208,10 +209,10 @@ int mrd_lazy_patchable(const char *who, const char *verb, const char *verbing,
         uint8_t probe[16];
         if (to != MO_ORD_FLAT || mrd_encode_width(probe, to, b->ord_len)) continue;
         fprintf(stderr, "%s: the lazy bind of %s sets its library ordinal with a "
-                        "%u-byte opcode, and flat lookup takes a 1-byte one; a lazy "
-                        "program cannot change size, because the stub helpers "
-                        "address each one by its offset; refusing\n",
-                who, sel->symbol, b->ord_len);
+                        "%u-byte opcode, and flat lookup takes a 1-byte one; import %s "
+                        "rewrites a lazy ordinal opcode only in place, at its own "
+                        "width; refusing\n",
+                who, sel->symbol, b->ord_len, verb);
         return MR_REFUSED;
     }
     return 0;

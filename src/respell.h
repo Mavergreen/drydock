@@ -19,8 +19,10 @@
  *
  * Before it hands the image back it walks the stream again and requires every
  * bind to be what it was, with the ordinals the opcodes now set, each lazy
- * program where the edits put it and its stub-helper entry naming it, and the
- * other two streams unchanged; any difference refuses.
+ * program where the edits put it, and the other two streams unchanged. For
+ * each program that moved it follows the slot its bind names afresh, and
+ * requires the entry there to push the offset at which that walk found the
+ * program. Any difference refuses.
  */
 #include <stddef.h>
 #include <stdint.h>

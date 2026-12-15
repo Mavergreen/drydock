@@ -80,9 +80,12 @@ int mrd_walk(const char *who, const uint8_t *buf, uint32_t off, uint32_t size,
              const char *what, mrd_events *e);
 
 /* Can every lazy bind of the selection have its own ordinal opcode rewritten
- * to name `to` (an ordinal, at any width, or MO_ORD_FLAT, in its own)? 0, or
- * MR_REFUSED with the reason on stderr; `verb` and `verbing` name the
- * statement's action. mrd_lazy_patch then rewrites them in `nb`, a copy of
+ * to name `to`? 0, or MR_REFUSED with the reason on stderr; `verb` and
+ * `verbing` name the statement's action. An ordinal passes at any width:
+ * redirect re-spells the stream through respell.h, which moves programs and
+ * re-points their stub-helper entries when an opcode grows. MO_ORD_FLAT must
+ * fit each opcode's own width, because flatten rewrites in place only:
+ * mrd_lazy_patch, which flatten alone calls, writes them into `nb`, a copy of
  * `buf`, whose lazy stream is where the events found it. */
 int mrd_lazy_patchable(const char *who, const char *verb, const char *verbing,
                        const mrd_events *lazy, const mrd_sel *sel, int to);

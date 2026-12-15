@@ -162,13 +162,15 @@ KIND is one of \fBuuid\fR, \fBcodesig\fR, \fBsource-version\fR,
 \fBsegment rename OLD NEW\fR renames every segment named OLD, and the copy of
 that name in each of its sections.
 NEW may be at most 16 bytes, which is all a segment name holds.
-A bind names its segment by the index of its load command, which a rename
-leaves alone, so the bind streams come out byte for byte as they were, and
-10.9\[aq]s dyld binds into both of two adjacent segments that now share a
-name.
+A bind or a rebase names its segment by the index of its segment among the
+segment load commands, which a rename leaves alone, so the bind and rebase
+streams come out byte for byte as they were, and 10.9\[aq]s dyld binds and
+rebases into both of two adjacent segments that now share a name.
 \fBllvm-objdump\fR 22 numbers segments by where consecutive sections\[aq]
-segment names change instead, so it counts two such segments as one and
-rejects a bind into the second with \fBbad segIndex (too large)\fR.
+segment names change instead, so it counts two such segments as one, and
+for a bind or rebase into the second its \fB--bind\fR, \fB--lazy-bind\fR,
+\fB--weak-bind\fR and \fB--rebase\fR report \fBtruncated or malformed
+object\fR, for \fBbad segIndex (too large)\fR.
 .PP
 \fBswift-abi set legacy\fR retags the image\[aq]s Swift class records.
 It reports how many it retagged, or \fBnothing to retag\fR.
@@ -214,7 +216,8 @@ the end of \fB__LINKEDIT\fR, which grows to cover it, and a run in which it
 cannot is refused.
 Before it writes anything, the statement reads both streams again and
 refuses unless every redirected bind names TO-LIB, every other bind is
-what it was, and every stub-helper entry it re-pointed names its program.
+what it was, and, for every lazy program that moved, the stub-helper entry
+its pointer leads to pushes the offset at which that reading found it.
 .PP
 It also refuses an image that:
 .IP \[bu] 2
@@ -271,9 +274,10 @@ The symbol table\[aq]s undefined SYMBOL gets library ordinal
 \fBDYNAMIC_LOOKUP_ORDINAL\fR.
 .PP
 The bind stream is rewritten as for \fBimport weaken\fR.
-The lazy-bind stream is patched in place as for \fBimport redirect\fR: each
-lazy bind\[aq]s ordinal opcode becomes the one-byte flat-lookup opcode, so one
-that is longer, or that also serves another symbol, is refused, naming why.
+The lazy-bind stream is patched in place: each lazy bind\[aq]s ordinal
+opcode becomes the one-byte flat-lookup opcode, and no program moves, so an
+opcode that is longer, or that also serves another symbol, is refused, naming
+why.
 A weak bind names no library, so one of SYMBOL is left alone and counted.
 Before it writes anything, the statement reads the bind and lazy-bind streams
 again and refuses unless they are the ones intended and the weak-bind stream

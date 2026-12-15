@@ -84,19 +84,20 @@ static uint32_t mrs_program(const mo_bind_state *b, const uint8_t *base) {
 }
 
 /* The stub-helper entry pushing lazy program `program`, found through the
- * slot its bind `b` names: its file offset, or 0 with the reason on stderr. */
+ * slot its bind `b` names: the file offset of its operand, or 0, with the
+ * reason on stderr unless `what` is NULL. */
 static size_t mrs_helper(const char *what, const uint8_t *buf, size_t size, const mrs_layout *l,
                          const mo_bind_state *b, uint32_t program) {
     const char *sym = b->symbol ? b->symbol : "a bind with no symbol";
     if (b->seg < 0 || b->seg >= l->nseg || b->seg >= MRS_SEGS || !l->helper) {
-        fprintf(stderr, "%s: the lazy bind of %s names no slot a stub helper can be found "
+        if (what) fprintf(stderr, "%s: the lazy bind of %s names no slot a stub helper can be found "
                         "through; refusing\n", what, sym);
         return 0;
     }
     const struct segment_command_64 *sc = l->seg[b->seg];
     if (b->offset > sc->filesize || sc->filesize - b->offset < 8 ||
         !mo_fits(sc->fileoff + b->offset, 8, size)) {
-        fprintf(stderr, "%s: the lazy bind of %s names a slot outside its segment's file "
+        if (what) fprintf(stderr, "%s: the lazy bind of %s names a slot outside its segment's file "
                         "contents; refusing\n", what, sym);
         return 0;
     }
@@ -108,7 +109,7 @@ static size_t mrs_helper(const char *what, const uint8_t *buf, size_t size, cons
         !mo_fits((uint64_t)h->offset + (v - h->addr), 5, size) ||
         buf[h->offset + (v - h->addr)] != 0x68 /* pushq $imm32 */ ||
         (memcpy(&imm, buf + h->offset + (v - h->addr) + 1, 4), imm != program)) {
-        fprintf(stderr, "%s: the slot %s's lazy program binds does not lead to a stub-helper "
+        if (what) fprintf(stderr, "%s: the slot %s's lazy program binds does not lead to a stub-helper "
                         "entry pushing that program's offset (%u), so moving the program would "
                         "strand it; refusing\n", what, sym, program);
         return 0;
@@ -132,7 +133,7 @@ int mrs_respell(const char *what, uint8_t **pbuf, size_t *psize, int which,
     size_t size = *psize;
     const char *name = which == MBD_BIND ? "bind" : which == MBD_WEAK ? "weak bind" : "lazy bind";
     mrs_layout l, nl;
-    uint32_t cputype, ncpu, off, ssize, noff, nssize, k, len = 0, cur = 0;
+    uint32_t cputype, ncpu, off, ssize, noff, nssize, len = 0, cur = 0;
     size_t nsize = size;
     int rc = 0;
 
@@ -266,11 +267,13 @@ int mrs_respell(const char *what, uint8_t **pbuf, size_t *psize, int which,
              mrs_program(y, nb + noff) != mrs_moved(ops, newlen, n, mrs_program(x, buf + off))))
             rc = MR_REFUSED;
     }
-    for (size_t j = 0; j < npatch && !rc; j++) {
-        uint32_t imm;
-        memcpy(&imm, nb + patch[j].at, 4);
-        for (k = 0; k < now.n && mrs_program(&now.v[k], nb + noff) != imm; k++) ;
-        if (k == now.n) rc = MR_REFUSED;
+    /* Each bind whose program moved, read afresh: its slot leads to an entry
+     * pushing the offset at which this walk found its own program. */
+    for (size_t q = 0; q < was.n && !rc && npatch; q++) {
+        uint32_t p = mrs_program(&was.v[q], buf + off);
+        if (mrs_moved(ops, newlen, n, p) != p &&
+            !mrs_helper(NULL, nb, nsize, &nl, &now.v[q], mrs_program(&now.v[q], nb + noff)))
+            rc = MR_REFUSED;
     }
     if (rc) fprintf(stderr, "%s: verification failed: the %s stream is not what re-spelling "
                             "its ordinals meant it to be; refusing\n", what, name);
