@@ -61,7 +61,7 @@ done
 
 above() { awk -v job="$1" '/^  #/ { c = c $0 "\n"; next } $1 == job ":" && /^  [^ ]/ { printf "%s", c; exit } { c = "" }' "$W"; }
 gc=$(above on-target)
-NOT_IN_GUEST="exec_arch_sweep_test family_conventions jansson_pin_test linux_pin_test mantle_raise_test no_superpowers_citations_test objc_attest_codex objc_iterm2_acceptance objc_reference_rebuild objc_reference_set resources_instantiate resources_macfuse_pane rosetta_free_test xcode_goldens_capture_test"
+NOT_IN_GUEST="exec_arch_sweep_test family_conventions jansson_pin_test jfx_natives_test linux_pin_test mantle_raise_test no_superpowers_citations_test objc_attest_codex objc_iterm2_acceptance objc_reference_rebuild objc_reference_set resources_instantiate resources_macfuse_pane rosetta_free_test xcode_goldens_capture_test"
 for t in $NOT_IN_GUEST; do
   has "on-target's comment says why $t is not-in-guest" "$gc" "$t"
 done
@@ -331,6 +331,7 @@ raise_runs_test: SKIP: these are 10.9's libraries and programs; this is not 10.9
 weak_def_runs_test: SKIP: dyld2's weak-definition coalescing is 10.9's; this is not 10.9
 import_weaken_runs_test: SKIP: a lazy bind's weak-import handling is 10.9's dyld; this is not 10.9
 mantle_raise_test: SKIP: */Downloads/OpenCode.app/Contents/Frameworks/Mantle.framework/Versions/A/Mantle is absent
+jfx_natives_test: SKIP: jfx_natives_test: set DRYDOCK_JFX_EVIDENCE to jdk-25's JavaFX evidence directory
 legacysupport_rename_test: SKIP: legacysupport_rename_test: no libMacportsLegacySupport.a (set LEGACYSUPPORT_A)"
 [ "$allowed" = "$want_allowed" ] && ok "the runner allows exactly these tests not to run, each for one reason" \
   || bad "the runner's allow-list is '$allowed'"
@@ -341,7 +342,7 @@ has "rebase_oracle_test may not run, for want of dyldinfo" "$two" "SKIP: no dyld
 has "... or of 10.9's corpus" "$two" "SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own"
 for t in resources_instantiate resources_macfuse_pane objc_attest_codex objc_reference_set objc_reference_rebuild objc_iterm2_acceptance codesign_order_test \
          raise_corpus_test raise_oracle_counts_test hdrref_table_rule_test raise_runs_test weak_def_runs_test import_weaken_runs_test mantle_raise_test \
-         legacysupport_rename_test x86len_oracle_test rebase_oracle_test; do
+         jfx_natives_test legacysupport_rename_test x86len_oracle_test rebase_oracle_test; do
   has "the runner says why $t may not run" "$su" "#   $t: "
 done
 for t in apple_silicon_signing_test macfuse_golden_test installed_bin_test tool_dir_test; do

@@ -1274,6 +1274,13 @@ drydock_macos_test(import_weaken_test "Mach-O fixtures built with clang22 and ld
 drydock_macos_test(same_name_segments_test "Mach-O fixtures built with clang22 and ld64.lld, llvm-objdump"
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/same_name_segments_test.sh" "${DRYDOCK_BIN}")
 
+# jdk-25's scripts over upstream JavaFX 25.0.5.1's Mac natives, where that
+# evidence is on this host; 77 elsewhere.
+drydock_macos_test(jfx_natives_test "runs jdk-25's scripts over JavaFX natives kept on the maintainer's Mac"
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/jfx_natives_test.sh" "${DRYDOCK_BIN}")
+set_tests_properties(jfx_natives_test PROPERTIES SKIP_RETURN_CODE 77)
+set_property(TEST jfx_natives_test APPEND PROPERTY LABELS not-in-guest)
+
 # `weak-def announce`, against fixtures linked here and weak-bind streams
 # tests/mkbindstream.c writes by hand into them.
 drydock_macos_test(weak_def_test "Mach-O fixtures built with clang22 and ld64.lld, mkbindstream"
