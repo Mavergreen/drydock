@@ -1,0 +1,4 @@
+kind build
+configurations Release
+languages Shared c++ objective-c++
+languages SharedArc c++ objective-c++

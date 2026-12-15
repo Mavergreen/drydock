@@ -1,1 +1,3 @@
 settings-compile-framework-on
+settings-warnings-tool
+settings-warnings-libcxx
