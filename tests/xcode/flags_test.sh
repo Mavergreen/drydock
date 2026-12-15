@@ -912,7 +912,9 @@ cline() {  # WHAT N TEXT: line N of $T/cerr holds TEXT
 }
 # Product types: Xcode's defaults for each, as its goldens show them (settings-product-types' App, Tool and Fw,
 # settings-more-products' Bundle and Dylib, settings-unit-test's Tests), give the goldens' arguments in the goldens'
-# languages; elsewhere they are refused.
+# languages, and in C and Objective-C, whose rows name no product type, for the rest (a bundle's C and a dynamic
+# library's Objective-C, which no golden compiles, inferred); in C++ and Objective-C++, a type no golden shows there is
+# refused.
 as_type() {  # LINES TYPE: gen LINES, its Lib a com.apple.product-type.TYPE
   gen "$1"
   sed "s/com\.apple\.product-type\.library\.static/com.apple.product-type.$2/" "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" &&
@@ -1518,7 +1520,7 @@ for want in 'drydock-xcode flags' 'compiler-default' 'refused for the target' 'x
   'In flags, a header map hmap refuses does not end the list' \
   'relative to PROJECT_DIR, the directory Xcode compiles in' 'In \fBGCC_PREPROCESSOR_DEFINITIONS\fR and \fBOTHER_CFLAGS\fR, a quoted part' \
   'as Xcode compiled \fBsettings-spaced\fR and \fBsettings-spaced-flags\fR under a directory with a space' 'a consumer takes each line as one argument' \
-  'drydock infers that word likewise for the rest'; do
+  'drydock infers the whole compile line there'; do
   case $(cat "$T/man") in
     (*"$want"*) pass "the man page says $want" ;;
     (*) flunk "the man page does not say $want" ;;
