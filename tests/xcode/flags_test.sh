@@ -16,7 +16,8 @@
 #   YES_AGGRESSIVE as it sets them), in each language as its goldens show, for every product type and with ARC, as
 #   the goldens of both show the warnings alike; another value is refused. WARNING_CFLAGS' words follow
 #   -Wno-semicolon-before-method-body and a -std= drydock says, before a -std= Xcode passes, -fno-cxx-modules,
-#   -fobjc-arc, -fobjc-weak and -fmodules (settings-warnings-beside), and are refused beside another argument there; -g is pinned for GCC_GENERATE_DEBUGGING_SYMBOLS and DEBUG_INFORMATION_FORMAT unset and dwarf,
+#   -fobjc-arc, -fobjc-weak and -fmodules (settings-warnings-beside), and a tool's -gmodules in C and Objective-C
+#   (settings-warnings-tool), and are refused beside another argument there; -g is pinned for GCC_GENERATE_DEBUGGING_SYMBOLS and DEBUG_INFORMATION_FORMAT unset and dwarf,
 #   YES and dwarf-with-dsym, NO and dwarf, unset and dwarf-with-dsym, YES and dwarf, any other pair refused. -target is x86_64-apple-macosV for a deployment
 #   target V a settings golden shows, inferred but for 12.0 and 27.2 (below), another refused. Every name in CATALOG.txt classifies (classify, for
 #   testing) as translated or as having no compile effect. Refused, exit 1 and nothing printed, naming the setting,
@@ -571,6 +572,17 @@ refused "WARNING_CFLAGS beside -stdlib=, which no golden shows" "$W" \
 # shellcheck disable=SC2086
 run "$W" $WA --target Plain --language c "$W/project.xcodeproj"
 [ "$rc" = 0 ] && pass "control: a C++ library leaves Plain's C compile alone" || flunk "control: Plain in c: exit $rc, $(cat "$T/err")"
+# settings-warnings-tool's Decoder puts them before -gmodules, a tool's in C and Objective-C; an application's, and a
+# tool's in C++ (its -stdlib=libc++ taken out), no golden shows.
+GMOD="WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go beside CLANG_ENABLE_MODULE_DEBUGGING's -gmodules"
+lay settings-compile-app
+project_set "$W" 'WARNING_CFLAGS = -Wall;' || exit 1
+# shellcheck disable=SC2086
+refused "WARNING_CFLAGS beside an application's -gmodules" "$W" "$GMOD" -- $WA --target AppOn --language c "$W/project.xcodeproj"
+lay settings-warnings-tool
+sed '/CLANG_CXX_LIBRARY = /d' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" && cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj" || exit 1
+# shellcheck disable=SC2086
+refused "WARNING_CFLAGS beside a tool's -gmodules in C++" "$W" "$GMOD" -- $WA --target Decoder --language c++ "$W/project.xcodeproj"
 # compiler-default compiles as a standard left unset (settings-std-explicit), so beside WARNING_CFLAGS too.
 lay settings-warnings
 # shellcheck disable=SC2086

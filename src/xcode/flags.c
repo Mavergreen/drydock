@@ -208,8 +208,8 @@ static const Row kRows[] = {
     /* -gmodules after -fmodules (and -fno-cxx-modules) for an application and a tool with CLANG_ENABLE_MODULES = YES and
      * this unset, as Xcode leaves it for them (settings-compile-app's AppOn, settings-compile-tool's ToolOn); a static
      * library's is Xcode's NO, which gives nothing (settings-compile's On). The resolver refuses it for a static library
-     * (iterm2-3.0.15's SSKeychain prints none where settings-empty prints NO). Before WARNING_CFLAGS' row, which no
-     * golden shows beside it, so that one refuses them together. */
+     * (iterm2-3.0.15's SSKeychain prints none where settings-empty prints NO). Before WARNING_CFLAGS' row, whose words
+     * settings-warnings-tool's Decoder puts before it, a tool's in C and Objective-C; elsewhere that row refuses them. */
     {"CLANG_ENABLE_MODULE_DEBUGGING", K_CELLS, ALL,
      {{W_UNSET, NULL, "CLANG_ENABLE_MODULES", "YES", {"-gmodules", NULL}, APPLICATION " " TOOL},
       {W_UNSET, NULL, "CLANG_ENABLE_MODULES", "NO", {NULL, NULL}, NULL},
@@ -933,6 +933,7 @@ static int upaths(F *f) {
 }
 
 static int has_word(const char *list, const char *w);
+static int lang_bit(const char *l);
 
 /* Does C match O, the product type aside when ANY_TYPE? A cell's type may name several, space-separated. */
 static int cell_matches(F *f, const Cell *c, const Val *o, int any_type) {
@@ -1122,26 +1123,32 @@ static int empty_only(F *f, const Row *r) {
     return n ? fail(f, "%s = %s (%s): no golden shows where its arguments go", r->name, o.v, o.origin) : 0;
 }
 
-/* Is A an argument Xcode passes from a setting that settings-warnings-beside's goldens put after WARNING_CFLAGS'
- * words: a -std= of a standard set (Std), the -fno-cxx-modules beside it or beside -fmodules (Std, Modules),
- * -fobjc-arc (Arc), -fobjc-weak (ArcWeak) or -fmodules (Modules)? */
-static int after_warnings(const XArg *a) {
-    static const char *const kAfter[][2] = {
-        {"CLANG_CXX_LANGUAGE_STANDARD", "-fno-cxx-modules"}, {"CLANG_ENABLE_OBJC_ARC", "-fobjc-arc"},
-        {"CLANG_ENABLE_OBJC_WEAK", "-fobjc-weak"}, {"CLANG_ENABLE_MODULES", "-fmodules"}};
+/* Is A an argument Xcode passes from a setting that a golden puts after WARNING_CFLAGS' words in F's language and
+ * product type: settings-warnings-beside's a -std= of a standard set (Std), the -fno-cxx-modules beside it or beside
+ * -fmodules (Std, Modules), -fobjc-arc (Arc), -fobjc-weak (ArcWeak) or -fmodules (Modules), in any; or
+ * settings-warnings-tool's -gmodules, a tool's in C and Objective-C (Decoder)? */
+static int after_warnings(const F *f, const XArg *a) {
+    static const struct { const char *setting, *arg; int langs; const char *type; } kAfter[] = {
+        {"CLANG_CXX_LANGUAGE_STANDARD", "-fno-cxx-modules", ALL, NULL}, {"CLANG_ENABLE_OBJC_ARC", "-fobjc-arc", ALL, NULL},
+        {"CLANG_ENABLE_OBJC_WEAK", "-fobjc-weak", ALL, NULL}, {"CLANG_ENABLE_MODULES", "-fmodules", ALL, NULL},
+        {"CLANG_ENABLE_MODULE_DEBUGGING", "-gmodules", CFAM, TOOL}};
     size_t i;
     if (strstr(a->setting, "_LANGUAGE_STANDARD") && strncmp(a->arg, "-std=", 5) == 0) return 1;
     for (i = 0; i < COUNT(kAfter); i++)
-        if (strcmp(a->setting, kAfter[i][0]) == 0 && strcmp(a->arg, kAfter[i][1]) == 0) return 1;
+        if (strcmp(a->setting, kAfter[i].setting) == 0 && strcmp(a->arg, kAfter[i].arg) == 0 &&
+            (lang_bit(f->lang) & kAfter[i].langs) &&
+            (!kAfter[i].type || strcmp(xs_product_type(f->s), kAfter[i].type) == 0))
+            return 1;
     return 0;
 }
 
-/* WARNING_CFLAGS' words, where settings-warnings' and settings-warnings-beside's goldens put them: straight after
- * -Wno-semicolon-before-method-body, before what Xcode passes there of the standard, ARC, weak references and modules
- * (after_warnings). The -std= drydock says for a standard left unset or compiler-default is no argument of Xcode's,
- * and stays before them. No golden holds them beside another argument of that place, so one there refuses them. A
- * word not starting -W is refused: settings-spaced-flags' -DWC=$(SRCROOT)/w goes after Xcode's implicit search paths
- * instead, and that one golden does not tell whether its -D or its space moves it. */
+/* WARNING_CFLAGS' words, where settings-warnings', settings-warnings-beside's and settings-warnings-tool's goldens put
+ * them: straight after -Wno-semicolon-before-method-body, before what Xcode passes there of the standard, ARC, weak
+ * references, modules and module debugging (after_warnings). The -std= drydock says for a standard left unset or
+ * compiler-default is no argument of Xcode's, and stays before them. No golden holds them beside another argument of
+ * that place, or beside one of those in another language or product type, so one there refuses them. A word not
+ * starting -W is refused: settings-spaced-flags' -DWC=$(SRCROOT)/w goes after Xcode's implicit search paths instead,
+ * and that one golden does not tell whether its -D or its space moves it. */
 static int warning_cflags(F *f, const Row *r) {
     Val o, v;
     char **w;
@@ -1167,7 +1174,7 @@ static int warning_cflags(F *f, const Row *r) {
         if (!v.refused && (!v.v || strcmp(v.v, "compiler-default") == 0)) at++;
     }
     for (k = at; k < f->n; k++)
-        if (!after_warnings(&f->a[k]))
+        if (!after_warnings(f, &f->a[k]))
             return fail(f, "%s = %s (%s): no golden shows where its arguments go beside %s's %s", r->name, o.v,
                         o.origin, f->a[k].setting, f->a[k].arg);
     was = f->n;

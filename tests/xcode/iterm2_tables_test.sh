@@ -474,17 +474,16 @@ done
 HMAP='flags needs the header maps hmap cannot write'
 MODEL="target iTerm2 compiles data model Model.xcdatamodeld: its current version Model.xcdatamodel is not a directory; no golden pins the headers it may generate in the header maps"
 WALL="WARNING_CFLAGS = -Wall (project:Deployment): no golden shows where its arguments go beside CLANG_CXX_LIBRARY's -stdlib=libc++"
-GMOD="WARNING_CFLAGS = -Wall (project:Deployment): no golden shows where its arguments go beside CLANG_ENABLE_MODULE_DEBUGGING's -gmodules"
 cat >"$T/refusals" <<EOF
 iterm2-3.0.15${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $MODEL
 iterm2-3.0.15${TAB}iTerm2Shared${TAB}(described)
 iterm2-3.0.15${TAB}SSKeychain${TAB}(described)
-iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $GMOD
+iterm2-3.0.15${TAB}image_decoder${TAB}(described)
 iterm2-3.2.9${TAB}iTerm2${TAB}(described)
 iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, objective-c++: WARNING_CFLAGS = -Wall -Wpartial-availability (target:Deployment): no golden shows where its arguments go beside CLANG_CXX_LIBRARY's -stdlib=libc++
 iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c++: $WALL
 iterm2-3.2.9${TAB}SSKeychain${TAB}(described)
-iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $GMOD
+iterm2-3.2.9${TAB}image_decoder${TAB}(described)
 colorpicker-3.2.9${TAB}ColorPicker${TAB}(described)
 EOF
 # Controls on a described target's own rows, iTerm2 3.2.9's iTerm2 (a sed command, then what the disagreement must
@@ -517,7 +516,7 @@ weak_control() {
     pass "flags layer: -fobjc-weak added to $f $tg's flags, which its table leaves out, is seen"
   else flunk "flags layer: -fobjc-weak added to $f $tg's flags is not seen alone: '$_off'"; fi
 }
-ND=5
+ND=7
 nr=0 nd=0
 for fc in $FIXTURES; do
   f=${fc%%:*} c=${fc#*:}
