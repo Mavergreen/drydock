@@ -1,1 +1,0 @@
-A build step that fails partway through a loop now stops the build on every macOS version instead of carrying on.

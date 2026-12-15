@@ -1,0 +1,1 @@
+drydock-xcode settings, flags, hmap and describe take --all-refusals, listing every refusal that blocks a target at once, each reported at its root.

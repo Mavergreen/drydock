@@ -1,1 +1,0 @@
-drydock-xcode describe writes each target's directory, files, settings and flags, with their origins, as one JSON document.

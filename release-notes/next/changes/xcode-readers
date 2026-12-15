@@ -1,1 +1,0 @@
-The new drydock-xcode tool reads Xcode projects without Xcode: plist-dump, inputs and export replace mavericks-xcode-inputs and mulle-xcode-to-cmake sexport.

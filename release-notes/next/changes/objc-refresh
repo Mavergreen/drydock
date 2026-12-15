@@ -1,1 +1,0 @@
-drydock-objc refresh carries reviewed evidence across a crate bump whose cited files are byte-identical, and otherwise lists each change for review, with --report writing it as JSON.

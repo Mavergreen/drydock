@@ -1,1 +1,0 @@
-drydock-xcode settings resolves a target's build settings as Xcode does, with .xcconfig files and Xcode 27's defaults chosen by the project's era or --xcode.
