@@ -208,6 +208,20 @@ typedef struct {
 int mo_map_apply(uint8_t *buf, size_t size, const mo_map *map, int verbose,
                  mo_counts *counts);
 
+/* One library-ordinal opcode to set to `ord`: the `len` bytes at offset `at`
+ * within its stream. src/respell.h writes them. */
+typedef struct { uint32_t at, len; int ord; } mo_respell;
+typedef struct { mo_respell *v; size_t n, cap; } mo_respells;
+/* 0, or -1 out of memory. Free r->v. */
+int mo_respells_add(mo_respells *r, uint32_t at, uint32_t len, int ord);
+
+/* mo_map_apply, except that an opcode whose new ordinal does not fit its
+ * width is left as it is and listed in wide[0] (bind), wide[1] (weak) or
+ * wide[2] (lazy), for src/respell.h, instead of refused. Counted as changed.
+ * A ULEB ordinal that shrinks is padded to its width in place. */
+int mo_map_apply_wide(uint8_t *buf, size_t size, const mo_map *map, int verbose,
+                      mo_counts *counts, mo_respells wide[3]);
+
 /* One walk of a bind opcode stream, shared by the renumberer (mo_map_apply)
  * and a second consumer that only wants to OBSERVE which ordinal/symbol
  * each DO_BIND-family opcode binds against, without touching the buffer --

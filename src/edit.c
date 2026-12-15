@@ -116,6 +116,27 @@ static const char *me_lc(char out[16], uint32_t cmd) {
     return out;
 }
 
+/* A stream some of whose ordinal opcodes took a longer form
+ * (src/respell.h): how many, where the stream now lives, and how many
+ * stub-helper entries were re-pointed at the lazy programs that moved. */
+static void me_log_respelled(FILE *log, const mrs_report *r, const char *stream,
+                             const char *indent) {
+    char c1[32], c2[32];
+    if (r->widened == 0) return;
+    me_say(log, "%s%s ordinal opcode%s took a longer form, so the %s stream ", indent,
+           me_count(c1, r->widened), r->widened == 1 ? "" : "s", stream);
+    if (r->off_after != r->off_before)
+        me_say(log, "grew from %s to %s bytes and now lives at file offset 0x%x",
+               me_count(c1, (long)r->size_before), me_count(c2, (long)r->size_after),
+               r->off_after);
+    else
+        me_say(log, "was rewritten in place (%s bytes)", me_count(c1, (long)r->size_after));
+    if (r->repointed)
+        me_say(log, "; %s stub-helper entr%s re-pointed at the lazy programs that moved",
+               me_count(c1, r->repointed), r->repointed == 1 ? "y" : "ies");
+    me_say(log, "\n");
+}
+
 /* The follow-up a dylib insert or delete carries: the library-ordinal
  * renumbering, as the rewrite's own map and mo_map_apply's own counts
  * describe it (rewrite.h's mr_renumbering). Indented under the statement
@@ -170,6 +191,9 @@ static void me_log_renumbering(FILE *log, const mr_renumbering *r) {
     me_say(log, "          %s SET_DYLIB_ORDINAL opcode%s updated (bind %s, weak %s, lazy %s)\n",
            me_count(c1, ops), ops == 1 ? "" : "s", me_count(c2, r->counts.bind),
            me_count(c3, r->counts.weak), me_count(c4, r->counts.lazy));
+    static const char *const stream[3] = { "bind", "weak-bind", "lazy-bind" };
+    for (int w = 0; w < 3; w++)
+        me_log_respelled(log, &r->wide[w], stream[w], "          ");
 }
 
 /* The follow-up `fixups set classic` carries when it converts: __LINKEDIT's
@@ -222,6 +246,7 @@ static void me_log_redirect(FILE *log, const mrd_report *r, const char *symbol) 
     else if (r->bind)
         me_say(log, "      bind stream rewritten in place (%s bytes)\n",
                me_count(c1, (long)r->bind_after));
+    me_log_respelled(log, &r->lazy_respelled, "lazy-bind", "      ");
     if (r->weak)
         me_say(stderr, "WARNING: %s appears in the weak-bind table %s time%s; weak binds "
                        "name no library, so %s not redirected\n", symbol,
@@ -231,15 +256,17 @@ static void me_log_redirect(FILE *log, const mrd_report *r, const char *symbol) 
 
 static void me_log_weaken(FILE *log, const mwk_report *r, const char *symbol, int flat) {
     char c1[32], c2[32], c3[32], c4[32];
-    long lazy = flat ? r->lazy_flat : r->lazy_moved, n = r->bind + lazy;
+    long lazy = flat ? r->lazy_flat : r->lazy_flagged, n = r->bind + lazy;
     if (n == 0 && r->nlist == 0) {
         me_say(log, "      no bind of %s names that library here\n", symbol);
     } else {
-        me_say(log, "      %s %s bind%s of %s (bind %s, lazy %s%s) and %s nlist "
+        char c5[32];
+        me_say(log, "      %s %s bind%s of %s (bind %s, lazy %s%s%s%s) and %s nlist "
                     "entr%s, of ordinal %d\n", flat ? "flattened" : "weakened",
                me_count(c1, n), n == 1 ? "" : "s", symbol, me_count(c2, r->bind),
-               me_count(c3, lazy), flat ? "" : " copied", me_count(c4, r->nlist),
-               r->nlist == 1 ? "y" : "ies", r->lib);
+               me_count(c3, lazy), flat ? "" : " flagged, ",
+               flat ? "" : me_count(c5, r->lazy_moved), flat ? "" : " copied",
+               me_count(c4, r->nlist), r->nlist == 1 ? "y" : "ies", r->lib);
     }
     if (r->linkedit_after != r->linkedit_before)
         me_say(log, "      bind stream grew from %s to %s bytes; it now lives at the end of "
@@ -638,7 +665,7 @@ static int me_apply(uint8_t **pbuf, size_t *psize, const char *path,
                           : mwk_weaken(pbuf, psize, st->a, st->b, &w);
             if (rc != 0) return rc;
             me_log_weaken(log, &w, st->a, flat);
-            *v->renamed += (int)(w.bind + w.lazy_moved + w.lazy_flat + w.nlist);
+            *v->renamed += (int)(w.bind + w.lazy_moved + w.lazy_flagged + w.lazy_flat + w.nlist);
             if (!v->decide || *v->renamed > 0) return 0;
             me_say(stderr, "drydock-macho-rewrite: import %s %s %s matched nothing\n",
                    flat ? "flatten" : "weaken", st->a, st->b);

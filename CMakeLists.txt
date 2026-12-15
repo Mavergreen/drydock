@@ -74,7 +74,7 @@ set(CMAKE_C_STANDARD_REQUIRED OFF)
 # the `drydock-macho-rewrite` CLI executable's target. It is deliberately NOT linked
 # into every tool: only what actually includes a header from src/ links it, so
 # a tool that gains a dependency does so visibly, in this file.
-add_library(drydockcore STATIC src/uleb.c src/image.c src/ordinals.c src/fat.c src/trie.c src/lc_kinds.c src/atomic_write.c src/linkedit.c src/grow.c src/rewrite.c src/version_min.c src/segname.c src/swift_retag.c src/declassify.c src/script.c src/edit.c src/arch_names.c src/relations.c src/imports.c src/redirect.c src/exports.c src/objc_meth.c src/hdrref.c src/x86len.c src/rebase.c src/objc_abs.c src/linkedit_order.c src/linkedit_pack.c src/symrename.c src/vnodeop.c src/archive.c src/uuid.c src/binddata.c src/weakdef.c src/loads.c src/weaken.c)
+add_library(drydockcore STATIC src/uleb.c src/image.c src/ordinals.c src/fat.c src/trie.c src/lc_kinds.c src/atomic_write.c src/linkedit.c src/grow.c src/rewrite.c src/version_min.c src/segname.c src/swift_retag.c src/declassify.c src/script.c src/edit.c src/arch_names.c src/relations.c src/imports.c src/redirect.c src/exports.c src/objc_meth.c src/hdrref.c src/x86len.c src/rebase.c src/objc_abs.c src/linkedit_order.c src/linkedit_pack.c src/respell.c src/symrename.c src/vnodeop.c src/archive.c src/uuid.c src/binddata.c src/weakdef.c src/loads.c src/weaken.c)
 # The version `uuid set stamped` writes into bytes 2 and 3 of the UUID (src/uuid.h).
 target_compile_definitions(drydockcore PRIVATE
   DRYDOCK_VERSION_MAJOR=${PROJECT_VERSION_MAJOR} DRYDOCK_VERSION_MINOR=${PROJECT_VERSION_MINOR})
@@ -1268,6 +1268,18 @@ drydock_macos_test(import_redirect_test "Mach-O fixtures built with clang22 and 
 # tests/mkbindstream.c writes by hand into them.
 drydock_macos_test(import_weaken_test "Mach-O fixtures built with clang22 and ld64.lld, mkbindstream"
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_weaken_test.sh" "${DRYDOCK_BIN}")
+
+# Two adjacent segments named __DATA after a rename: bind indices as dyld reads
+# them, which llvm-objdump miscounts.
+drydock_macos_test(same_name_segments_test "Mach-O fixtures built with clang22 and ld64.lld, llvm-objdump"
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/same_name_segments_test.sh" "${DRYDOCK_BIN}")
+
+# jdk-25's scripts over upstream JavaFX 25.0.5.1's Mac natives, where that
+# evidence is on this host; 77 elsewhere.
+drydock_macos_test(jfx_natives_test "runs jdk-25's scripts over JavaFX natives kept on the maintainer's Mac"
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/jfx_natives_test.sh" "${DRYDOCK_BIN}")
+set_tests_properties(jfx_natives_test PROPERTIES SKIP_RETURN_CODE 77)
+set_property(TEST jfx_natives_test APPEND PROPERTY LABELS not-in-guest)
 
 # `weak-def announce`, against fixtures linked here and weak-bind streams
 # tests/mkbindstream.c writes by hand into them.

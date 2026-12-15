@@ -4,8 +4,9 @@
 # moved into the non-lazy bind stream as a weak import, at launch, so a program
 # whose library lacks the symbol still launches. Its lazy binder ignores the
 # weak-import flag, which is why the bind has to move. `import weaken` makes
-# the move. And `import flatten` makes a bind flat-lookup, so dyld takes it
-# from whichever loaded image defines it.
+# the move, and flags the lazy bind weak as well, which is what dlopen with
+# RTLD_NOW reads. And `import flatten` makes a bind flat-lookup, so dyld takes
+# it from whichever loaded image defines it.
 set -u
 BIN="${1:?usage: import_weaken_runs_test.sh <bindir>}"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,6 +28,8 @@ bad() { echo "FAIL $1: $2"; fails=$((fails + 1)); }
 "$HOST_CC" -O2 -o "$T/mkbindstream" "$HERE/mkbindstream.c" || exit 1
 MKB="$T/mkbindstream"
 OBJDUMP=${OBJDUMP:-$(dirname "$NM")/llvm-objdump}
+# rows_bind FILE -- the non-lazy bind table's _fw rows.
+rows_bind() { "$OBJDUMP" --macho --bind "$1" | grep '_fw'; }
 
 mkdir -p "$T/build/lib" "$T/run/lib" "$T/absent"
 echo 'int fw(void) { return 42; }' >"$T/w.c"
@@ -52,10 +55,11 @@ echo 'import weaken _fw @rpath/libw.dylib' | "$BIN/drydock-macho-rewrite" "$P" "
 
 "$OBJDUMP" --macho --lazy-bind "$T/build/prog.moved" | grep -q '_fw$' \
     && ok "prog.moved: fw is still in the lazy stream" || bad "prog.moved lazy" "no lazy _fw"
-"$MKB" dump "$T/build/prog.moved" lazy >"$T/moved.lazy"
-"$MKB" dump "$P" lazy >"$T/orig.lazy"
-cmp -s "$T/moved.lazy" "$T/orig.lazy" \
-    && ok "prog.moved: the lazy stream is untouched" || bad "lazy stream" "differs"
+"$BIN/drydock-macho-rewrite" imports "$T/build/prog.moved" | awk -F'\t' '
+    NR==1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
+    $c["symbol"] == "_fw" && $c["stream"] == "lazy" { n++; if ($c["weak"] == 1) w++ }
+    END { exit !(n > 0 && n == w) }' \
+    && ok "prog.moved: ... flagged weak there too" || bad "prog.moved lazy weak" "$("$BIN/drydock-macho-rewrite" imports "$T/build/prog.moved")"
 [ "$("$MKB" dump "$T/build/prog.moved" bind)" != "$("$MKB" dump "$P" bind)" ] \
     && ok "prog.moved: the bind stream was rewritten" || bad "bind stream" "unchanged"
 
@@ -82,6 +86,37 @@ runs "absent lib, prog.moved: launches, no guarded line" 0 "launched" "$T/run/pr
 runs "absent lib, prog.moved unguarded: launched, then SIGSEGV" 139 "launched" "$T/run/prog.moved" unguarded
 ! grep -q 'Symbol not found' "$T/err" && ok "absent lib, prog.moved unguarded: killed by the call, not by dyld" \
     || bad "unguarded stderr" "$(cat "$T/err")"
+
+# --- dlopen(RTLD_NOW): a library whose lazily bound fw is absent ---------------
+# RTLD_NOW binds every lazy pointer before dlopen returns, reading the lazy
+# stream's own weak-import flag.
+echo 'extern int fw(void); int call_fw(void) { return fw(); }' >"$T/user.c"
+cat >"$T/dl.c" <<'C'
+#include <dlfcn.h>
+#include <stdio.h>
+int main(int argc, char **argv) {
+    void *h = dlopen(argv[1], argv[2][0] == 'n' ? RTLD_NOW : RTLD_LAZY);
+    if (!h) { printf("dlopen failed\n"); return 1; }
+    printf("loaded, fw %s\n", dlsym(h, "fw") ? "found" : "NULL");
+    return 0;
+}
+C
+mkdir -p "$T/dl"
+"$CC" -dynamiclib -install_name "$T/dl/libw.dylib" -o "$T/build/libw_dl.dylib" "$T/w.c" || exit 1
+"$CC" -dynamiclib -install_name "$T/dl/libw.dylib" -o "$T/absent/libw_dl.dylib" "$T/o.c" || exit 1
+"$CC" -dynamiclib -o "$T/build/libuser.dylib" "$T/user.c" "$T/build/libw_dl.dylib" || exit 1
+"$CC" -o "$T/dl/dl" "$T/dl.c" || exit 1
+[ -z "$(rows_bind "$T/build/libuser.dylib")" ] && "$OBJDUMP" --macho --lazy-bind "$T/build/libuser.dylib" | grep -q '_fw$' \
+    || bad "dlopen: precondition" "libuser does not bind fw lazily only"
+echo "import weaken _fw $T/dl/libw.dylib" | "$BIN/drydock-macho-rewrite" "$T/build/libuser.dylib" "$T/dl/libuser.dylib" \
+    || { echo "import_weaken_runs_test: import weaken refused libuser" >&2; exit 1; }
+cp "$T/build/libuser.dylib" "$T/dl/libuser.orig.dylib"
+cp "$T/absent/libw_dl.dylib" "$T/dl/libw.dylib"
+runs "dlopen RTLD_NOW, fw absent, libuser: refused" 1 "dlopen failed" "$T/dl/dl" "$T/dl/libuser.orig.dylib" now
+runs "dlopen RTLD_NOW, fw absent, weakened libuser: loads, fw NULL" 0 "loaded, fw NULL" "$T/dl/dl" "$T/dl/libuser.dylib" now
+runs "dlopen RTLD_LAZY, fw absent, weakened libuser: loads, fw NULL" 0 "loaded, fw NULL" "$T/dl/dl" "$T/dl/libuser.dylib" lazy
+cp "$T/build/libw_dl.dylib" "$T/dl/libw.dylib"
+runs "dlopen RTLD_NOW, fw present, weakened libuser: loads, fw found" 0 "loaded, fw found" "$T/dl/dl" "$T/dl/libuser.dylib" now
 
 # --- import flatten: fw from a second loaded library -------------------------
 echo 'int x(void) { return 0; }' >"$T/x.c"

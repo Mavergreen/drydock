@@ -5,17 +5,22 @@
  *
  *   - Every BIND-stream entry of SYMBOL whose ordinal names LIB gets
  *     BIND_SYMBOL_FLAGS_WEAK_IMPORT.
- *   - Every LAZY entry of SYMBOL from LIB is copied into the bind stream as a
- *     weak bind of the same slot, so dyld binds it at launch: 10.9's lazy
- *     binder ignores the weak flag. The lazy stream itself is left byte for
- *     byte as it was (the stub helpers address each program by offset).
+ *   - Every LAZY entry of SYMBOL from LIB gets BIND_SYMBOL_FLAGS_WEAK_IMPORT
+ *     on its SET_SYMBOL_TRAILING_FLAGS_IMM, the one byte changed in the lazy
+ *     stream: dyld reads it when it binds lazy pointers up front, for
+ *     dlopen(RTLD_NOW) and DYLD_BIND_AT_LAUNCH. A symbol opcode that also
+ *     serves a bind that stays is refused.
+ *   - Each is also copied into the bind stream as a weak bind of the same
+ *     slot, so dyld binds it at launch: 10.9's lazy binder, run when a stub is
+ *     first called, ignores the weak flag.
  *   - Undefined symbol-table entries of SYMBOL from LIB gain N_WEAK_REF.
  *   - The WEAK-bind stream names no library; its entries of SYMBOL are counted.
  *
  * The bind stream is decoded, edited as a list, re-encoded and placed by
  * src/binddata.h, in place when it fits and at the end of __LINKEDIT when it
  * does not. Before it hands the image back it decodes the stream again and
- * requires the list it meant, and the lazy and weak-bind streams unchanged.
+ * requires the list it meant, the lazy stream changed only by those flags, and
+ * the weak-bind stream unchanged.
  *
  * mwk_flatten -- `import flatten SYMBOL LIB`: one import any loaded image can
  * supply, by flat lookup.
@@ -33,7 +38,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef struct { int lib; long bind, lazy_moved, lazy_flat, nlist, weak;
+typedef struct { int lib; long bind, lazy_moved, lazy_flagged, lazy_flat, nlist, weak;
                  uint32_t bind_before, bind_after; uint64_t linkedit_before, linkedit_after; } mwk_report;
 
 /* As mrd_redirect (src/redirect.h): 0 with *rep filled -- nothing matched is

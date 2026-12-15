@@ -41,6 +41,7 @@
 #include "segname.h"
 #include "grow.h"
 #include "ordinals.h"
+#include "binddata.h"
 #include "fat.h"
 #include "atomic_write.h"
 #include "mach_compat.h"
@@ -780,11 +781,32 @@ static int mr_process_thin(uint8_t **pbuf, size_t *pfsize, const char *label,
     /* Ordinals last, against the committed table — and before any write, so a
      * refusal leaves the input untouched rather than half-rewritten. */
     mo_counts ord_counts;
+    mo_respells wide[3];
+    mrs_report wide_rep[3];
     memset(&ord_counts, 0, sizeof ord_counts);
-    if (needs_renumber && mo_map_apply(buf, fsize, &omap, 1, &ord_counts) != 0) {
+    memset(wide, 0, sizeof wide);
+    memset(wide_rep, 0, sizeof wide_rep);
+    if (needs_renumber && mo_map_apply_wide(buf, fsize, &omap, 1, &ord_counts, wide) != 0) {
+        for (int w = 0; w < 3; w++) free(wide[w].v);
         fprintf(stderr, "ERROR: %s left unmodified\n", label);
         return MR_ERROR;
     }
+    /* An opcode the new ordinal does not fit is re-spelled longer, which can
+     * move its stream to the end of __LINKEDIT, so the image is re-read. */
+    static const int wide_stream[3] = { MBD_BIND, MBD_WEAK, MBD_LAZY };
+    int wide_rc = 0;
+    for (int w = 0; w < 3; w++) {
+        if (!wide_rc && wide[w].n)
+            wide_rc = mrs_respell("ERROR: renumbering", &buf, &fsize, wide_stream[w],
+                                  wide[w].v, wide[w].n, &wide_rep[w]);
+        free(wide[w].v);
+    }
+    *pbuf = buf; *pfsize = fsize;
+    if (wide_rc || mi_wrap(buf, fsize, &im) != 0) {
+        fprintf(stderr, "ERROR: %s left unmodified\n", label);
+        return MR_ERROR;
+    }
+    hdr = im.hdr;
 
     /* The last gate before the bytes reach disk, on the runs it still covers.
      *
@@ -879,6 +901,7 @@ static int mr_process_thin(uint8_t **pbuf, size_t *pfsize, const char *label,
         memcpy(r->old_to_new, ord_map, sizeof r->old_to_new);
         memcpy(r->old_cmd, ord_cmd, sizeof r->old_cmd);
         r->counts = ord_counts;
+        memcpy(r->wide, wide_rep, sizeof r->wide);
         r->done = 1;
     }
 
