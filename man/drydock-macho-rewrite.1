@@ -162,6 +162,13 @@ KIND is one of \fBuuid\fR, \fBcodesig\fR, \fBsource-version\fR,
 \fBsegment rename OLD NEW\fR renames every segment named OLD, and the copy of
 that name in each of its sections.
 NEW may be at most 16 bytes, which is all a segment name holds.
+A bind names its segment by the index of its load command, which a rename
+leaves alone, so the bind streams come out byte for byte as they were, and
+10.9\[aq]s dyld binds into both of two adjacent segments that now share a
+name.
+\fBllvm-objdump\fR 22 numbers segments by where consecutive sections\[aq]
+segment names change instead, so it counts two such segments as one and
+rejects a bind into the second with \fBbad segIndex (too large)\fR.
 .PP
 \fBswift-abi set legacy\fR retags the image\[aq]s Swift class records.
 It reports how many it retagged, or \fBnothing to retag\fR.

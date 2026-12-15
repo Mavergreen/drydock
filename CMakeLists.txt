@@ -1269,6 +1269,11 @@ drydock_macos_test(import_redirect_test "Mach-O fixtures built with clang22 and 
 drydock_macos_test(import_weaken_test "Mach-O fixtures built with clang22 and ld64.lld, mkbindstream"
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_weaken_test.sh" "${DRYDOCK_BIN}")
 
+# Two adjacent segments named __DATA after a rename: bind indices as dyld reads
+# them, which llvm-objdump miscounts.
+drydock_macos_test(same_name_segments_test "Mach-O fixtures built with clang22 and ld64.lld, llvm-objdump"
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/same_name_segments_test.sh" "${DRYDOCK_BIN}")
+
 # `weak-def announce`, against fixtures linked here and weak-bind streams
 # tests/mkbindstream.c writes by hand into them.
 drydock_macos_test(weak_def_test "Mach-O fixtures built with clang22 and ld64.lld, mkbindstream"

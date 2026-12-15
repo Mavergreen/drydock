@@ -10,6 +10,7 @@
  *   mkbindstream clearflag IN OUT HEX
  *   mkbindstream indr IN OUT SYMBOL
  *   mkbindstream stubs FILE
+ *   mkbindstream renameseg IN OUT INDEX NAME
  *
  * `set` writes the stream the tokens spell at the end of IN (8-aligned),
  * points LC_DYLD_INFO's offset and size at exactly it -- no padding after, so
@@ -44,7 +45,8 @@
  * the stub-helper entry its initial value points at, and prints
  * `PROGRAM SYMBOL HELPER-OPERAND` for each, then `stubs N ok`, or exits 1 when
  * an entry's operand (x86_64's pushq, arm64's literal) is not its program's
- * offset in the lazy stream. Self-contained on
+ * offset in the lazy stream. `renameseg` renames the INDEXth LC_SEGMENT_64
+ * (from 0) and its sections, and no other. Self-contained on
  * purpose: a fixture builder that shared the code under test could not catch
  * its mistakes. */
 #include <stdio.h>
@@ -196,6 +198,27 @@ int main(int argc, char **argv) {
                ((struct mach_header_64 *)b)->flags);
         return 0;
     }
+    if (argc == 6 && strcmp(argv[1], "renameseg") == 0) {
+        uint8_t *b = slurp(argv[2], &n);
+        struct mach_header_64 *h = (struct mach_header_64 *)b;
+        uint8_t *p = b + sizeof *h;
+        int want = atoi(argv[4]), seg = 0, done = 0;
+        char name[16];
+        memset(name, 0, sizeof name);
+        strncpy(name, argv[5], sizeof name);
+        for (uint32_t i = 0; i < h->ncmds && !done; i++, p += ((struct load_command *)p)->cmdsize) {
+            struct segment_command_64 *sc = (struct segment_command_64 *)p;
+            if (sc->cmd != LC_SEGMENT_64 || seg++ != want) continue;
+            struct section_64 *sect = (struct section_64 *)(sc + 1);
+            memcpy(sc->segname, name, 16);
+            for (uint32_t k = 0; k < sc->nsects; k++) memcpy(sect[k].segname, name, 16);
+            done = 1;
+        }
+        if (!done) { fprintf(stderr, "no segment %d\n", want); return 1; }
+        FILE *f = fopen(argv[3], "wb");
+        if (!f || fwrite(b, 1, n, f) != n || fclose(f) != 0) { perror(argv[3]); return 2; }
+        return 0;
+    }
     if (argc == 3 && strcmp(argv[1], "stubs") == 0) {
         uint8_t *b = slurp(argv[2], &n);
         return stubs(b, n);
@@ -282,7 +305,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc < 5 || strcmp(argv[1], "set") != 0) {
-        fprintf(stderr, "usage: mkbindstream set IN OUT bind|weak|lazy TOKEN... | info FILE | noexports IN OUT | nlist FILE SYMBOL | desc FILE SYMBOL | alias IN OUT | dump FILE bind|weak|lazy | clearflag IN OUT HEX | indr IN OUT SYMBOL | stubs FILE\n");
+        fprintf(stderr, "usage: mkbindstream set IN OUT bind|weak|lazy TOKEN... | info FILE | noexports IN OUT | nlist FILE SYMBOL | desc FILE SYMBOL | alias IN OUT | dump FILE bind|weak|lazy | clearflag IN OUT HEX | indr IN OUT SYMBOL | stubs FILE | renameseg IN OUT INDEX NAME\n");
         return 2;
     }
     uint8_t *b = slurp(argv[2], &n);
