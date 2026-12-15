@@ -12,7 +12,7 @@
 #   output cap, exit 1, nothing printed, in time linear in its size and rows; it reads both byte orders. Refused, exit 1, nothing written, naming the setting, its value and where it
 #   is set: a header-map setting at a value no golden pins (hmap and flags alike); and, naming the headers, two
 #   headers one key names (case-insensitively, as clang looks keys up) but for project headers at their own paths in
-#   the order of their ids, the first kept, or one header twice, a header in two Headers phases but as two static libraries' project header, a script
+#   the order of their ids, the first kept, or one header twice, a header in two Headers phases but as a project header of static libraries and applications, a script
 #   phase's outputs (which Xcode may map), a target whose temporary directory leaves --build-dir. With --all-refusals,
 #   a target with no refusal is written the same, exit 0; one with refusals writes nothing and lists every one, the
 #   plain run's first, exit 1, as flags --all-refusals lists them too; one key's headers in the order drydock
@@ -70,7 +70,7 @@ for d in "$FX"/*/; do
   pending "$name" && continue
   [ -f "$d/capture.txt" ] || continue
   [ "$(sed -n 's/^kind //p' "$d/capture.txt")" = build ] || continue
-  c=$(sed -n 's/^configurations \([^ ]*\).*/\1/p' "$d/capture.txt")
+  c=$(configs "$name" | sed -n 1p)
   ngold=$((ngold + $(ls "$d" | grep -c '^golden\.hmap\.')))
   while read -r t; do
     n=$((n + 1))
@@ -569,7 +569,7 @@ walk() {
     }
     /mainGroup = / { print "\t\t\tprojectReferences = ({ProductGroup = 5E7783C8000000000000000C; ProjectRef = 5E7783C80000000000000013;});" }
     { print }
-    /PRODUCT_NAME = "\$\(TARGET_NAME\)";/ { print "\t\t\t\tARCHS = x86_64;\n\t\t\t\tGCC_C_LANGUAGE_STANDARD = gnu11;\n\t\t\t\tWARNING_CFLAGS = -Wall;" }
+    /PRODUCT_NAME = "\$\(TARGET_NAME\)";/ { print "\t\t\t\tARCHS = x86_64;\n\t\t\t\tGCC_C_LANGUAGE_STANDARD = gnu11;\n\t\t\t\tGCC_ENABLE_PASCAL_STRINGS = NO;" }
     /^\t*5E7783C80000000000000015 \/\* Headers \*\/,$/ { print "\t\t\t\t5E7783C800000000000000F1,\n\t\t\t\t5E7783C800000000000000F2,\n\t\t\t\t5E7783C800000000000000F5," }
     /^\t*Public,$/ { print "\t\t\t\t\tPrivate," }
     /^\t*5E7783C80000000000000007 \/\* loose\.h \*\/,$/ {
@@ -621,7 +621,7 @@ rc=0; limit 20 "$X" flags --all-refusals --build-dir "$B" --sdk-path "$S" --targ
 cp "$T/cerr" "$T/walk" || exit 1
 head -n "$#" "$T/walk" >"$T/cerr"
 lines 'drydock-xcode: target Lib, c: flags needs the header maps hmap cannot write: ' "$@" && [ "$rc" = 1 ] &&
-  [ ! -s "$T/raw" ] && [ "$(sed -n "$(($# + 1))p" "$T/walk")" = "drydock-xcode: target Lib, c: WARNING_CFLAGS = -Wall (target:Release): no golden shows where its arguments go beside GCC_C_LANGUAGE_STANDARD's -std=gnu11" ] &&
+  [ ! -s "$T/raw" ] && [ "$(sed -n "$(($# + 1))p" "$T/walk")" = "drydock-xcode: target Lib, c: GCC_ENABLE_PASCAL_STRINGS = NO (target:Release): no golden pins its clang arguments in c" ] &&
   [ "$(wc -l <"$T/walk" | tr -d ' ')" = $(($# + 1)) ] &&
   pass "flags --all-refusals lists them all, worded as flags words them, then the arguments'" ||
   flunk "flags --all-refusals, the walk: exit $rc,$_bad $(cat "$T/walk")"
@@ -828,23 +828,20 @@ for f in iterm2-3.2.9 iterm2-3.0.15 colorpicker-3.2.9; do
     same "$f $t" "$t" "$W"
   done <"$FX/$f/targets.txt"
 done
+# iTerm2 3.2.9's SSKeychain, a static library, holds iTermTip.h as a project header, as iTerm2, an application, does:
+# mapped as settings-header-app-lib's shared.h, each its own.
 real iterm2-3.2.9
-grep -v 'ALWAYS_SEARCH_USER_PATHS = NO;' "$FX/iterm2-3.2.9/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
-same "iTerm2 3.2.9's SSKeychain, a project header in an application's and its Headers phases" SSKeychain "$W" \
-  --configuration Deployment
-grep -q 'iTermTip.h .* no golden pins how Xcode maps it then but as a project header of two static libraries' "$T/hwhy" &&
-  pass "iTerm2's SSKeychain is refused for iTermTip.h, in iTerm2's and its Headers phases" ||
-  flunk "iTerm2's SSKeychain: $(cat "$T/hwhy")"
-# ColorPicker, a framework with public headers, HEADERMAP_USES_VFS YES as its golden's: refused for its
-# ALWAYS_SEARCH_USER_PATHS = NO, pinned for a static library alone; without it (YES, as Fw's golden), mapped as
-# settings-product-types' Fw is. With CLANG_ENABLE_MODULES = YES, or DEFINES_MODULE = NO, which no golden of a
-# framework shows, refused.
+rm -rf "$B" && mkdir -p "$B"
+run --xcode 27 --configuration Deployment --build-dir "$B" --sdk-path "$S" --target SSKeychain "$W/project.xcodeproj"
+dump "$B/project.build/Deployment/SSKeychain.build/SSKeychain-project-headers.hmap"
+[ "$rc" = 0 ] && grep -q '^iTermTip\.h	' "$T/raw" &&
+  pass "iTerm2's SSKeychain maps iTermTip.h, in iTerm2's and its Headers phases" ||
+  flunk "iTerm2's SSKeychain: exit $rc, $(cut -c1-300 "$T/err")"
+# ColorPicker, a framework with public headers, HEADERMAP_USES_VFS YES and ALWAYS_SEARCH_USER_PATHS = NO, as
+# settings-user-paths-types' Fw: mapped as it is, and with DEFINES_MODULE = NO, where Xcode's HEADERMAP_USES_VFS is
+# NO (settings-compile-framework-off's FwOff). With CLANG_ENABLE_MODULES = YES, DEFINES_MODULE YES or NO, which no
+# golden of a framework compared shows, refused.
 real colorpicker-3.2.9
-refused "ColorPicker, a framework with ALWAYS_SEARCH_USER_PATHS = NO" 'ALWAYS_SEARCH_USER_PATHS = NO' \
-  'for a com.apple.product-type.framework' -- --xcode 27 --build-dir "$B" --sdk-path "$S" --target ColorPicker \
-  "$W/project.xcodeproj"
-grep -v 'ALWAYS_SEARCH_USER_PATHS = NO;' "$FX/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" \
-  >"$W/project.xcodeproj/project.pbxproj"
 rm -rf "$B" && mkdir -p "$B"
 run --xcode 27 --build-dir "$B" --sdk-path "$S" --target ColorPicker "$W/project.xcodeproj"
 dump "$B/project.build/Release/ColorPicker.build/ColorPicker-own-target-headers.hmap"
@@ -854,12 +851,22 @@ dump "$B/project.build/Release/ColorPicker.build/ColorPicker-own-target-headers.
 dump "$B/project.build/Release/ColorPicker.build/ColorPicker-all-non-framework-target-headers.hmap"
 [ "$rc" = 0 ] && [ ! -s "$T/raw" ] && pass "ColorPicker's all-non-framework-target-headers is empty, as Fw's" ||
   flunk "ColorPicker's all-non-framework-target-headers: exit $rc, $(head -3 "$T/raw" | tr '\n' ' ')"
-for m in 'CLANG_ENABLE_MODULES = NO;:CLANG_ENABLE_MODULES = YES;' 'DEFINES_MODULE = YES;:DEFINES_MODULE = NO;'; do
+real colorpicker-3.2.9
+sed 's/DEFINES_MODULE = YES;/DEFINES_MODULE = NO;/' "$FX/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" \
+  >"$W/project.xcodeproj/project.pbxproj"
+grep -qF 'DEFINES_MODULE = NO;' "$W/project.xcodeproj/project.pbxproj" || flunk "ColorPicker does not set DEFINES_MODULE"
+rm -rf "$B" && mkdir -p "$B"
+run --xcode 27 --build-dir "$B" --sdk-path "$S" --target ColorPicker "$W/project.xcodeproj"
+dump "$B/project.build/Release/ColorPicker.build/ColorPicker-own-target-headers.hmap"
+[ "$rc" = 0 ] && grep -q '	ColorPicker/	' "$T/raw" && pass "ColorPicker with DEFINES_MODULE = NO is mapped as FwOff" ||
+  flunk "ColorPicker with DEFINES_MODULE = NO: exit $rc, $(cat "$T/err")"
+for m in 'CLANG_ENABLE_MODULES = YES;:DEFINES_MODULE = YES;' 'CLANG_ENABLE_MODULES = YES;:DEFINES_MODULE = NO;'; do
   real colorpicker-3.2.9
-  grep -v 'ALWAYS_SEARCH_USER_PATHS = NO;' "$FX/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" |
-    sed "s/${m%%:*}/${m#*:}/" >"$W/project.xcodeproj/project.pbxproj"
-  grep -qF "${m#*:}" "$W/project.xcodeproj/project.pbxproj" || flunk "ColorPicker does not set ${m%%:*}"
-  refused "ColorPicker with ${m#*:}" HEADERMAP_USES_VFS 'CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES' -- \
+  sed -e "s/CLANG_ENABLE_MODULES = NO;/${m%%:*}/" -e "s/DEFINES_MODULE = YES;/${m#*:}/" \
+    "$FX/colorpicker-3.2.9/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
+  grep -qF "${m#*:}" "$W/project.xcodeproj/project.pbxproj" && grep -qF 'CLANG_ENABLE_MODULES = YES;' "$W/project.xcodeproj/project.pbxproj" ||
+    flunk "ColorPicker was not set $m"
+  refused "ColorPicker with $m" HEADERMAP_USES_VFS 'CLANG_ENABLE_MODULES NO or unset and DEFINES_MODULE YES or NO, not YES and' -- \
     --xcode 27 --build-dir "$B" --sdk-path "$S" --target ColorPicker "$W/project.xcodeproj"
 done
 
@@ -912,7 +919,8 @@ refused "a static library's named headers beside a built application" 'target Fw
   'com.apple.product-type.application' 'but for a static library built' -- --xcode 27 --build-dir "$B" --sdk-path "$S" \
   --target App "$W/project.xcodeproj"
 pt '{ print } /B2A200000000000000000005 \/\* App\.h in Headers \*\/,/ { print "\t\t\t\tB2A20000000000000000001A /* FwProject.h in Headers */," }'
-refused "a project header in an application's and a framework's Headers phases" FwProject.h 'two static libraries' -- \
+refused "a project header in an application's and a framework's Headers phases" FwProject.h \
+  'static libraries and applications' -- \
   --xcode 27 --build-dir "$B" --sdk-path "$S" --target App "$W/project.xcodeproj"
 pt '{ sub(/com\.apple\.product-type\.application/, "com.apple.product-type.tool"); print }'
 refused "a tool's own headers" 'target App' 'is a com.apple.product-type.tool' -- --xcode 27 --build-dir "$B" \
@@ -928,17 +936,21 @@ refused "an application with a public header beside a built tool" 'target App' \
 refused "an application's named headers in a built framework's maps" 'target App' \
   'with public or private headers, or not the one built' -- --xcode 27 --build-dir "$B" --sdk-path "$S" --target Fw \
   "$W/project.xcodeproj"
-# Settings pinned for one product type alone: ALWAYS_SEARCH_USER_PATHS = NO for a static library (NoUser), and
-# USE_HEADERMAP = NO for an application (settings-no-headermap's App).
-for c in 'ALWAYS_SEARCH_USER_PATHS = NO;:Fw:framework:static' 'ALWAYS_SEARCH_USER_PATHS = NO;:App:application:static' \
-    'ALWAYS_SEARCH_USER_PATHS = NO;:Tool:tool:static' 'USE_HEADERMAP = NO;:Fw:framework:application' \
-    'USE_HEADERMAP = NO;:Tool:tool:application'; do
+# Settings pinned for some product types alone: ALWAYS_SEARCH_USER_PATHS = NO for a static library (NoUser), a
+# framework, a tool and an application (settings-user-paths-types'), not a bundle; USE_HEADERMAP = NO for an
+# application (settings-no-headermap's App).
+for c in 'USE_HEADERMAP = NO;:Fw:framework:application' 'USE_HEADERMAP = NO;:Tool:tool:application'; do
   l=${c%%:*} r=${c#*:}; tg=${r%%:*} r=${r#*:}; ty=${r%%:*} only=${r#*:}
   pt '{ print } /PRODUCT_NAME = "\$\(TARGET_NAME\)";/ { print "\t\t\t\t'"$l"'" }'
   [ "$only" = static ] && only=library.static
   refused "$l for a $ty" "${l%;}" "for a com.apple.product-type.$ty" "but for a com.apple.product-type.$only" -- \
     --xcode 27 --build-dir "$B" --sdk-path "$S" --target "$tg" "$W/project.xcodeproj"
 done
+lay settings-more-products
+project_set "$W" 'ALWAYS_SEARCH_USER_PATHS = NO;' || exit 1
+refused "ALWAYS_SEARCH_USER_PATHS = NO for a bundle" 'ALWAYS_SEARCH_USER_PATHS = NO' 'for a com.apple.product-type.bundle' \
+  'but for a com.apple.product-type.library.static, a com.apple.product-type.framework, a com.apple.product-type.tool, a com.apple.product-type.application' \
+  -- --build-dir "$B" --sdk-path "$S" --target Bundle "$W/project.xcodeproj"
 with 'USE_HEADERMAP = NO;'
 refused "USE_HEADERMAP = NO for a static library" 'USE_HEADERMAP = NO' 'for a com.apple.product-type.library.static' \
   'but for a com.apple.product-type.application' -- --build-dir "$B" --sdk-path "$S" --target Lib "$W/project.xcodeproj"

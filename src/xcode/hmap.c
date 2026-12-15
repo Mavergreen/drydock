@@ -30,9 +30,10 @@ static const char *const kRoles[XH_NMAPS] = {"generated-files", "own-target-head
 const char *xh_role(int map) { return map >= 0 && map < XH_NMAPS ? kRoles[map] : NULL; }
 
 /* The header-map settings and the value each must have, as every settings golden prints it: P_IS VALUE (or ALT for a
- * target of product type ALT_TYPE, where a golden of that type pins the maps at it too: settings-user-paths' NoUser,
- * a static library whose maps are User's; settings-no-headermap's App, an application whose build writes none and
- * whose compile passes none); P_UNSET, as no golden prints
+ * target of a product type ALT_TYPES names, where a golden of that type pins the maps at it too: settings-user-paths'
+ * NoUser, a static library whose maps are User's, and settings-user-paths-types' Fw, Tool and App, a framework, a
+ * tool and an application; settings-no-headermap's App, an application whose build writes none and whose compile
+ * passes none); P_UNSET, as no golden prints
  * it; P_BUILTIN, drydock's built-in (the directories the maps and DerivedSources are in); P_VFS, NO, or refused for a
  * product type whose goldens print Xcode's (check_setting). Sorted bytewise: xh_setting
  * reads it for flags' classify. */
@@ -40,30 +41,30 @@ enum { P_IS, P_UNSET, P_BUILTIN, P_VFS };
 static const struct {
     const char *name;
     int how;
-    const char *value, *alt, *alt_type;
+    const char *value, *alt, *alt_types[4];
 } kPinned[] = {
-    {"ALWAYS_SEARCH_USER_PATHS", P_IS, "YES", "NO", STATIC_LIBRARY},
-    {"ALWAYS_USE_SEPARATE_HEADERMAPS", P_IS, "NO", NULL, NULL},
-    {"CPP_HEADERMAP_FILE", P_UNSET, NULL, NULL, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_ALL_NON_FRAMEWORK_TARGET_HEADERS", P_UNSET, NULL, NULL, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_ALL_TARGET_HEADERS", P_UNSET, NULL, NULL, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_GENERATED_FILES", P_UNSET, NULL, NULL, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_OWN_TARGET_HEADERS", P_UNSET, NULL, NULL, NULL},
-    {"CPP_HEADERMAP_FILE_FOR_PROJECT_FILES", P_UNSET, NULL, NULL, NULL},
-    {"CPP_HEADERMAP_PRODUCT_HEADERS_VFS_FILE", P_UNSET, NULL, NULL, NULL},
-    {"CPP_HEADER_SYMLINKS_DIR", P_UNSET, NULL, NULL, NULL},
-    {"DERIVED_FILE_DIR", P_BUILTIN, NULL, NULL, NULL},
-    {"HEADERMAP_FILE_FORMAT", P_UNSET, NULL, NULL, NULL},
-    {"HEADERMAP_INCLUDES_FLAT_ENTRIES_FOR_TARGET_BEING_BUILT", P_IS, "YES", NULL, NULL},
-    {"HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_ALL_PRODUCT_TYPES", P_IS, "YES", NULL, NULL},
-    {"HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_TARGETS_NOT_BEING_BUILT", P_IS, "YES", NULL, NULL},
-    {"HEADERMAP_INCLUDES_NONPUBLIC_NONPRIVATE_HEADERS", P_IS, "YES", NULL, NULL},
-    {"HEADERMAP_INCLUDES_PROJECT_HEADERS", P_IS, "YES", NULL, NULL},
-    {"HEADERMAP_USES_FRAMEWORK_PREFIX_ENTRIES", P_IS, "YES", NULL, NULL},
-    {"HEADERMAP_USES_VFS", P_VFS, "NO", NULL, NULL},
-    {"TARGET_TEMP_DIR", P_BUILTIN, NULL, NULL, NULL},
-    {"USE_HEADERMAP", P_IS, "YES", "NO", APPLICATION},
-    {"USE_HEADER_SYMLINKS", P_IS, "NO", NULL, NULL},
+    {"ALWAYS_SEARCH_USER_PATHS", P_IS, "YES", "NO", {STATIC_LIBRARY, FRAMEWORK, TOOL, APPLICATION}},
+    {"ALWAYS_USE_SEPARATE_HEADERMAPS", P_IS, "NO", NULL, {NULL}},
+    {"CPP_HEADERMAP_FILE", P_UNSET, NULL, NULL, {NULL}},
+    {"CPP_HEADERMAP_FILE_FOR_ALL_NON_FRAMEWORK_TARGET_HEADERS", P_UNSET, NULL, NULL, {NULL}},
+    {"CPP_HEADERMAP_FILE_FOR_ALL_TARGET_HEADERS", P_UNSET, NULL, NULL, {NULL}},
+    {"CPP_HEADERMAP_FILE_FOR_GENERATED_FILES", P_UNSET, NULL, NULL, {NULL}},
+    {"CPP_HEADERMAP_FILE_FOR_OWN_TARGET_HEADERS", P_UNSET, NULL, NULL, {NULL}},
+    {"CPP_HEADERMAP_FILE_FOR_PROJECT_FILES", P_UNSET, NULL, NULL, {NULL}},
+    {"CPP_HEADERMAP_PRODUCT_HEADERS_VFS_FILE", P_UNSET, NULL, NULL, {NULL}},
+    {"CPP_HEADER_SYMLINKS_DIR", P_UNSET, NULL, NULL, {NULL}},
+    {"DERIVED_FILE_DIR", P_BUILTIN, NULL, NULL, {NULL}},
+    {"HEADERMAP_FILE_FORMAT", P_UNSET, NULL, NULL, {NULL}},
+    {"HEADERMAP_INCLUDES_FLAT_ENTRIES_FOR_TARGET_BEING_BUILT", P_IS, "YES", NULL, {NULL}},
+    {"HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_ALL_PRODUCT_TYPES", P_IS, "YES", NULL, {NULL}},
+    {"HEADERMAP_INCLUDES_FRAMEWORK_ENTRIES_FOR_TARGETS_NOT_BEING_BUILT", P_IS, "YES", NULL, {NULL}},
+    {"HEADERMAP_INCLUDES_NONPUBLIC_NONPRIVATE_HEADERS", P_IS, "YES", NULL, {NULL}},
+    {"HEADERMAP_INCLUDES_PROJECT_HEADERS", P_IS, "YES", NULL, {NULL}},
+    {"HEADERMAP_USES_FRAMEWORK_PREFIX_ENTRIES", P_IS, "YES", NULL, {NULL}},
+    {"HEADERMAP_USES_VFS", P_VFS, "NO", NULL, {NULL}},
+    {"TARGET_TEMP_DIR", P_BUILTIN, NULL, NULL, {NULL}},
+    {"USE_HEADERMAP", P_IS, "YES", "NO", {APPLICATION}},
+    {"USE_HEADER_SYMLINKS", P_IS, "NO", NULL, {NULL}},
 };
 #define NPINNED (sizeof kPinned / sizeof *kPinned)
 
@@ -116,10 +117,16 @@ static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) 
         ok = v && strcmp(v, kPinned[i].value) == 0;
         if (v && !ok && kPinned[i].alt && strcmp(v, kPinned[i].alt) == 0) {
             const char *pt = xs_product_type(s);
-            if (pt && strcmp(pt, kPinned[i].alt_type) == 0) return 0;
+            char types[256];
+            size_t j, used = 0;
+            types[0] = 0;
+            for (j = 0; j < sizeof kPinned[i].alt_types / sizeof *kPinned[i].alt_types && kPinned[i].alt_types[j]; j++) {
+                if (pt && strcmp(pt, kPinned[i].alt_types[j]) == 0) return 0;
+                used += (size_t)snprintf(types + used, sizeof types - used, "%s%s", j ? ", a " : "",
+                                         kPinned[i].alt_types[j]);
+            }
             return failf(why, whysz, "%s = %s (%s) for a %s: no golden pins the header maps or search paths then but "
-                         "for a %s", name, v, origin_of(s, name), pt ? pt : "target with no productType",
-                         kPinned[i].alt_type);
+                         "for a %s", name, v, origin_of(s, name), pt ? pt : "target with no productType", types);
         }
         break;
     case P_UNSET: ok = !v && !refused; break;
@@ -129,7 +136,8 @@ static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) 
          * tool, a bundle, a unit test and a dynamic library (settings-more-products', settings-unit-test's); YES
          * for a framework (settings-product-types' Fw, ColorPicker), whose compile then has no -ivfsoverlay and
          * whose maps are a static library's with CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES, as both
-         * goldens'. */
+         * goldens', or CLANG_ENABLE_MODULES unset (settings-framework-defines-module's FwDefines); NO for a framework with DEFINES_MODULE = NO, CLANG_ENABLE_MODULES NO (settings-compile-framework-off's
+         * FwOff) or unset (settings-framework-modules' Fw), whose maps are a static library's too. */
         const char *pt = xs_product_type(s), *m = xs_get(s, "CLANG_ENABLE_MODULES"), *d = xs_get(s, "DEFINES_MODULE");
         int fw = pt && strcmp(pt, FRAMEWORK) == 0 && (refused || (v && strcmp(v, "YES") == 0));
         if (v && pt && strcmp(pt, FRAMEWORK) == 0 && strcmp(v, "YES") != 0)
@@ -139,10 +147,11 @@ static int check_setting(const XSettings *s, size_t i, char *why, size_t whysz) 
              (refused && pt &&
               (strcmp(pt, STATIC_LIBRARY) == 0 || strcmp(pt, APPLICATION) == 0 || strcmp(pt, TOOL) == 0 ||
                strcmp(pt, BUNDLE) == 0 || strcmp(pt, UNIT_TEST) == 0 || strcmp(pt, DYNAMIC_LIBRARY) == 0));
-        if (fw && m && strcmp(m, "NO") == 0 && d && strcmp(d, "YES") == 0) ok = 1;
+        if (fw && (!m || strcmp(m, "NO") == 0) && d && strcmp(d, "YES") == 0) ok = 1;
+        else if (fw && (!m || strcmp(m, "NO") == 0) && d && strcmp(d, "NO") == 0) ok = 1;
         else if (fw)
             return failf(why, whysz, "%s is YES for a framework, and no golden pins the header maps then but with "
-                         "CLANG_ENABLE_MODULES = NO and DEFINES_MODULE = YES, not %s and %s", name, m ? m : "unset",
+                         "CLANG_ENABLE_MODULES NO or unset and DEFINES_MODULE YES or NO, not %s and %s", name, m ? m : "unset",
                          d ? d : "unset");
     }
     }
@@ -441,9 +450,11 @@ static char *abs_path(W *w, const char *id, int gone_ok) {
     return a;
 }
 
-static int is_static(W *w, const char *tid) {
+/* A static library or an application: the types whose Headers phases settings-header-two-phases and
+ * settings-header-app-lib show sharing a project header. */
+static int shares_headers(W *w, const char *tid) {
     const char *t = str_at(xp_object(w->p, tid), "productType");
-    return t && strcmp(t, STATIC_LIBRARY) == 0;
+    return t && (strcmp(t, STATIC_LIBRARY) == 0 || strcmp(t, APPLICATION) == 0);
 }
 
 /* Build file BFID of target TID's Headers phase PID: one record. */
@@ -476,14 +487,14 @@ static int record(W *w, const char *tid, const char *tname, const char *pid, con
     if (!t || strcmp(t, "sourcecode.c.h") != 0)
         return fail(w, "target %s's Headers phase holds %s, not a sourcecode.c.h file reference; no golden pins how "
                     "Xcode maps it", tname ? tname : "", ref);
-    /* settings-header-two-phases' shared.h, a project header of static libraries Lib and Other: each maps it as its
-     * own. */
+    /* settings-header-two-phases' shared.h, a project header of static libraries Lib and Other, and
+     * settings-header-app-lib's, of applications App and App2 and static library Lib: each maps it as its own. */
     for (a = 0; a < w->nr; a++)
         if (strcmp(w->r[a].ref, ref) == 0 &&
             (strcmp(w->r[a].tid, tid) == 0 || strcmp(w->r[a].vis, "project") != 0 || strcmp(vis, "project") != 0 ||
-             !is_static(w, w->r[a].tid) || !is_static(w, tid)))
+             !shares_headers(w, w->r[a].tid) || !shares_headers(w, tid)))
             return fail(w, "header %s (%s) is in target %s's Headers phase as a %s header and target %s's as a %s one; "
-                        "no golden pins how Xcode maps it then but as a project header of two static libraries",
+                        "no golden pins how Xcode maps it then but as a project header of static libraries and applications",
                         base_of(w->r[a].abs), w->r[a].abs, w->r[a].tname, w->r[a].vis, tname ? tname : "", vis);
     if (w->nr == w->capr) {
         size_t nc = w->capr ? 2 * w->capr : 16;

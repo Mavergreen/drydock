@@ -12,6 +12,11 @@
 # holding a capture.txt. They add 56 -showBuildSettings and 48 built targets (most built twice, as above), about 150
 # invocations. Two capture.txt forms are new: `configuration C` lines for a configuration name with a space, and
 # `override NAME=VALUE` lines, given after SYMROOT and OBJROOT to that fixture's -showBuildSettings and builds alike.
+# Repair capture 2 (rows with root "repair-2 CLASS: ..."): the roots the census still gives for the 4 real targets
+# repair 1's goldens left refused, image_decoder in both iTerm2s and iTerm2 3.2.9's iTerm2Shared and iTerm2SharedARC;
+# describe --all-refusals on each with WARNING_CFLAGS taken out refuses nothing more, so these 2 rows are all of them.
+# 2 more fixtures, in PENDING, for 72 holding a capture.txt: 3 -showBuildSettings and 3 built targets, about 9 more
+# invocations.
 # root	fixture	what the capture records
 ALWAYS_SEARCH_USER_PATHS = NO: no golden pins the header maps or search paths then (YES)	settings-user-paths	NoUser, NO from the project level as ColorPicker's, and User, YES at its own, each with HEADER_SEARCH_PATHS and USER_HEADER_SEARCH_PATHS: settings, c and objective-c compile lines, header maps
 CLANG_CXX_LANGUAGE_STANDARD = gnu++0x: no golden pins its clang arguments in objective-c++	settings-compile	On sets c99 and gnu++0x, Off gnu11 and c++14: the c, objective-c, c++ and objective-c++ compile lines
@@ -132,3 +137,5 @@ repair-1 objc: CLANG_ENABLE_OBJC_WEAK = YES with CLANG_ENABLE_OBJC_ARC = NO (iTe
 repair-1 archs: ONLY_ACTIVE_ARCH = YES with a level's one arch and with two	settings-debug-archs	configuration Debug, the project's ONLY_ACTIVE_ARCH = YES: X86 (ARCHS = x86_64, built as is) and Both (ARCHS = x86_64 arm64, built again with ARCHS=x86_64 as Xcode's own keeps arm64): settings (ARCHS) and c compile lines
 repair-1 archs: ONLY_ACTIVE_ARCH = YES with ARCHS_STANDARD's two archs, at 10.13, and with VALID_ARCHS = x86_64 (iTerm2's Development)	settings-debug-old	kind show, configuration Debug: Std and Valid at MACOSX_DEPLOYMENT_TARGET = 10.13: which arch ARCHS keeps on the arm64 runner
 repair-1 archs: settings-debug's Debug -showBuildSettings with the build's ARCHS=x86_64	settings-debug-override	settings-debug's project with capture.txt's `override ARCHS=x86_64`, on -showBuildSettings and the build: Debug's and Release's settings and Debug's c compile line
+repair-2 warnings: WARNING_CFLAGS beside CLANG_ENABLE_MODULE_DEBUGGING's -gmodules (image_decoder in iTerm2 3.0.15 and 3.2.9)	settings-warnings-tool	Decoder, a tool with image_decoder's target settings and iTerm2 3.2.9's project ones (WARNING_CFLAGS -Wall from the project; gnu99, ARC, modules, module debugging unset) but for the deployment target: the c and objective-c compile lines
+repair-2 warnings: WARNING_CFLAGS beside CLANG_CXX_LIBRARY's -stdlib=libc++ in Objective-C++ (iTerm2Shared and iTerm2SharedARC, iTerm2 3.2.9)	settings-warnings-libcxx	static libraries with iTerm2 3.2.9's project settings and gnu99, gnu++0x, libc++, modules: Shared as iTerm2Shared (ARC NO, weak YES, its own WARNING_CFLAGS -Wall -Wpartial-availability) and SharedArc as iTerm2SharedARC (ARC YES, the project's -Wall): the c++ and objective-c++ compile lines

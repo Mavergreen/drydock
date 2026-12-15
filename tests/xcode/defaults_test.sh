@@ -180,7 +180,8 @@ for d in "$FX"/*/; do
   lay "$name" || { flunk "$name: could not lay it out"; continue; }
   xc=
   case $name in (settings-*) ;; (*) xc='--xcode 27' ;; esac
-  for c in $(sed -n 's/^configurations //p' "$d/capture.txt"); do
+  configs "$name" >"$T/configs"
+  while IFS= read -r c; do
     while IFS= read -r t || [ -n "$t" ]; do
       g=$d/golden.settings.$t.$c.txt
       [ -f "$g" ] || { flunk "$name: no golden for $t $c"; continue; }
@@ -192,7 +193,7 @@ for d in "$FX"/*/; do
       compare "$T/out" "$g"
       if [ -n "$cmp_bad" ]; then flunk "$name $t $c:$cmp_bad"; else lines=$((lines + cmp_n)); fi
     done <"$d/targets.txt"
-  done
+  done <"$T/configs"
 done
 [ "$n" -ge 30 ] && [ "$lines" -ge 12000 ] \
   && pass "$n targets and configurations: all $lines lines printed equal the golden's, none skipped" \
@@ -253,12 +254,20 @@ arow iterm2-3.2.9 iTerm2SharedARC Deployment '--xcode 27' 'VALID_ARCHS = x86_64 
 arow settings-archs X86 Release '' 'ARCHS_STANDARD = arm64' 'ARCHS = x86_64'
 arow settings-archs Both Release '' 'ARCHS_STANDARD = arm64' 'ARCHS = arm64 x86_64'
 arow settings-debug Lib Debug '' 'ONLY_ACTIVE_ARCH = YES' 'ARCHS = arm64'
-# IS_UNOPTIMIZED_BUILD: YES for a GCC_OPTIMIZATION_LEVEL of 0 (settings-flipped, with ARC and without), NO for s, 3
-# or none, in the product types a golden shows each for.
+# IS_UNOPTIMIZED_BUILD: YES for a GCC_OPTIMIZATION_LEVEL of 0 (settings-flipped, with ARC and without, and
+# settings-optimization-types' application and static library), NO for s, 3 or none, in the product types a golden
+# shows each for.
 arow settings-flipped O0 Release '' 'GCC_OPTIMIZATION_LEVEL = 0' 'IS_UNOPTIMIZED_BUILD = YES'
 arow settings-flipped O0Arc Release '' 'CLANG_ENABLE_OBJC_ARC = YES' 'GCC_OPTIMIZATION_LEVEL = 0' 'IS_UNOPTIMIZED_BUILD = YES'
 arow settings-compile On Release '' 'GCC_OPTIMIZATION_LEVEL = 3' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-optimization-types App0 Release '' 'GCC_OPTIMIZATION_LEVEL = 0' 'IS_UNOPTIMIZED_BUILD = YES'
+arow settings-optimization-types App3 Release '' 'GCC_OPTIMIZATION_LEVEL = 3' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-optimization-types Lib0 Release '' 'GCC_OPTIMIZATION_LEVEL = 0' 'IS_UNOPTIMIZED_BUILD = YES'
 arow settings-compile Off Release '' 'GCC_OPTIMIZATION_LEVEL = s' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-compile-app AppOff Release '' 'GCC_OPTIMIZATION_LEVEL = s' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-compile-tool ToolOn Release '' 'GCC_OPTIMIZATION_LEVEL = 3' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-compile-tool ToolOff Release '' 'GCC_OPTIMIZATION_LEVEL = s' 'IS_UNOPTIMIZED_BUILD = NO'
+arow settings-compile-framework-off FwOff Release '' 'GCC_OPTIMIZATION_LEVEL = s' 'IS_UNOPTIMIZED_BUILD = NO'
 arow iterm2-3.0.15 iTerm2 Deployment '--xcode 27' 'GCC_OPTIMIZATION_LEVEL = 3' 'IS_UNOPTIMIZED_BUILD = NO'
 arow settings-product-types App Release '' 'IS_UNOPTIMIZED_BUILD = NO'
 arow settings-product-types Fw Release '' 'IS_UNOPTIMIZED_BUILD = NO'
@@ -399,26 +408,26 @@ gen 'MACOSX_DEPLOYMENT_TARGET = 10.9;'
 # shellcheck disable=SC2086
 run "$W" $DIRS --target Lib "$W/project.xcodeproj"
 has "the generated project takes its lines (10.9: arm64 x86_64)" 'ARCHS = arm64 x86_64'
-for v in 10.13 12.3 27.0 10.07 12.0.1; do
+for v in 10.6 12.4 27.1 10.07 12.0.1; do
   gen "MACOSX_DEPLOYMENT_TARGET = $v;"
   # shellcheck disable=SC2086
   refused "deployment target $v, which no golden shows" "$W" default:27 "MACOSX_DEPLOYMENT_TARGET is $v (target:Release)" \
-    'only for 10.7 to 10.12, 11.0, 12.0, 13.0, 14.0, 15.0, 26.0 and 27.2' -- $DIRS --target Lib "$W/project.xcodeproj"
+    'only for 10.7 to 10.15, 11.0, 12.0, 12.3, 13.0, 14.0, 15.0, 26.0, 27.0 and 27.2' -- $DIRS --target Lib "$W/project.xcodeproj"
 done
 # Each setting that follows the deployment target is refused for one no golden shows, the others set by a level.
-gen 'MACOSX_DEPLOYMENT_TARGET = 10.13;\nLLVM_TARGET_TRIPLE_OS_VERSION = macos10.13;\nLLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.13;'
+gen 'MACOSX_DEPLOYMENT_TARGET = 10.6;\nLLVM_TARGET_TRIPLE_OS_VERSION = macos10.6;\nLLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.6;'
 # shellcheck disable=SC2086
-refused "deployment target 10.13 with LLVM_TARGET_TRIPLE_OS_VERSION and its _NO a level's" "$W" 'ARCHS_STANDARD (default:27)' \
-  'is 10.13 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
-gen 'MACOSX_DEPLOYMENT_TARGET = 10.13;\nARCHS_STANDARD = x86_64;\nLLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.13;'
+refused "deployment target 10.6 with LLVM_TARGET_TRIPLE_OS_VERSION and its _NO a level's" "$W" 'ARCHS_STANDARD (default:27)' \
+  'is 10.6 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
+gen 'MACOSX_DEPLOYMENT_TARGET = 10.6;\nARCHS_STANDARD = x86_64;\nLLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.6;'
 # shellcheck disable=SC2086
-refused "deployment target 10.13 with ARCHS_STANDARD and LLVM_TARGET_TRIPLE_OS_VERSION_NO a level's" "$W" \
+refused "deployment target 10.6 with ARCHS_STANDARD and LLVM_TARGET_TRIPLE_OS_VERSION_NO a level's" "$W" \
   'LLVM_TARGET_TRIPLE_OS_VERSION (default:27)' \
-  'is 10.13 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
-gen 'MACOSX_DEPLOYMENT_TARGET = 10.13;\nARCHS_STANDARD = x86_64;\nLLVM_TARGET_TRIPLE_OS_VERSION = macos10.13;'
+  'is 10.6 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
+gen 'MACOSX_DEPLOYMENT_TARGET = 10.6;\nARCHS_STANDARD = x86_64;\nLLVM_TARGET_TRIPLE_OS_VERSION = macos10.6;'
 # shellcheck disable=SC2086
-refused "deployment target 10.13 with ARCHS_STANDARD and LLVM_TARGET_TRIPLE_OS_VERSION a level's" "$W" \
-  'LLVM_TARGET_TRIPLE_OS_VERSION_NO (default:27)' 'is 10.13 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
+refused "deployment target 10.6 with ARCHS_STANDARD and LLVM_TARGET_TRIPLE_OS_VERSION a level's" "$W" \
+  'LLVM_TARGET_TRIPLE_OS_VERSION_NO (default:27)' 'is 10.6 (target:Release)' -- $DIRS --target Lib "$W/project.xcodeproj"
 gen 'MACOSX_DEPLOYMENT_TARGET = 11.0;'
 # shellcheck disable=SC2086
 run "$W" $DIRS --target Lib "$W/project.xcodeproj"
@@ -450,7 +459,7 @@ gen 'ENABLE_DEFAULT_SEARCH_PATHS = NO;'
 refused "default search paths turned off" "$W" ENABLE_DEFAULT_SEARCH_PATHS target:Release -- $DIRS --target Lib "$W/project.xcodeproj"
 # IS_UNOPTIMIZED_BUILD where no golden shows it, another level or 0 in another product type: left out, as a default
 # no golden shows is, and a reference to it refused, naming the level and the product type.
-for row in '2 library.static' '"" library.static' '0 application'; do
+for row in '2 library.static' '"" library.static' '0 tool'; do
   set -- $row
   gen "GCC_OPTIMIZATION_LEVEL = $1;"
   sed "s/com\.apple\.product-type\.library\.static/com.apple.product-type.$2/" "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" &&
@@ -624,20 +633,28 @@ run "$W" $DIRS --target Lib "$W/project.xcodeproj"
 has "ONLY_ACTIVE_ARCH = YES with a level's one arch, as settings-debug built with ARCHS=x86_64" 'ARCHS = x86_64'
 gen 'ONLY_ACTIVE_ARCH = YES;\nMACOSX_DEPLOYMENT_TARGET = 10.9;'
 # shellcheck disable=SC2086
-refused "ONLY_ACTIVE_ARCH = YES with ARCHS_STANDARD's two archs" "$W" ARCHS 'ONLY_ACTIVE_ARCH is YES (target:Release)' \
-  'more than one architecture (arm64 x86_64)' -- $DIRS --target Lib "$W/project.xcodeproj"
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "ONLY_ACTIVE_ARCH = YES with ARCHS_STANDARD's two archs, whole, as settings-debug-old's Std" 'ARCHS = arm64 x86_64'
 gen 'ONLY_ACTIVE_ARCH = YES;\nARCHS = "x86_64 arm64";'
 # shellcheck disable=SC2086
-refused "ONLY_ACTIVE_ARCH = YES with a level's two archs" "$W" ARCHS 'more than one architecture (x86_64 arm64)' -- \
-  $DIRS --target Lib "$W/project.xcodeproj"
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "ONLY_ACTIVE_ARCH = YES with a level's two archs, whole, as settings-debug-archs' Both" 'ARCHS = x86_64 arm64'
+gen 'ONLY_ACTIVE_ARCH = YES;\nVALID_ARCHS = x86_64;\nMACOSX_DEPLOYMENT_TARGET = 10.9;'
+# shellcheck disable=SC2086
+run "$W" $DIRS --target Lib "$W/project.xcodeproj"
+has "ONLY_ACTIVE_ARCH = YES with VALID_ARCHS = x86_64, as settings-debug-old's Valid" 'ARCHS = x86_64'
+gen 'ONLY_ACTIVE_ARCH = YES;\nVALID_ARCHS = x86_64;\nARCHS = "x86_64 arm64";'
+# shellcheck disable=SC2086
+refused "ONLY_ACTIVE_ARCH = YES with a level's ARCHS losing one to VALID_ARCHS" "$W" ARCHS \
+  'names an architecture VALID_ARCHS (target:Release) lacks' -- $DIRS --target Lib "$W/project.xcodeproj"
 gen 'ONLY_ACTIVE_ARCH = maybe;'
 # shellcheck disable=SC2086
 refused "ONLY_ACTIVE_ARCH another value" "$W" ARCHS 'ONLY_ACTIVE_ARCH is maybe (target:Release)' 'unless it is NO' -- \
   $DIRS --target Lib "$W/project.xcodeproj"
 lay iterm2-3.2.9
-refused "iTerm2's Development configuration" "$W" ARCHS 'ONLY_ACTIVE_ARCH is YES (project:Development)' \
-  'more than one architecture (arm64 x86_64)' -- --xcode 27 --configuration Development $DIRS --target iTerm2 \
-  "$W/project.xcodeproj"
+run "$W" --xcode 27 --configuration Development $DIRS --target iTerm2 "$W/project.xcodeproj"
+has "iTerm2's Development configuration, ONLY_ACTIVE_ARCH = YES, keeps VALID_ARCHS' x86_64" 'ONLY_ACTIVE_ARCH = YES' \
+  'ARCHS = x86_64'
 gen 'ENFORCE_VALID_ARCHS = NO;'
 # shellcheck disable=SC2086
 refused "ENFORCE_VALID_ARCHS NO" "$W" ARCHS ENFORCE_VALID_ARCHS target:Release -- $DIRS --target Lib "$W/project.xcodeproj"
@@ -679,7 +696,7 @@ done
 # The man page states the rules.
 sed 's/\\-/-/g; s/\\fB//g; s/\\fR//g' "$ROOT/man/drydock-xcode.1" | tr '\n' ' ' >"$T/man"
 for want in 'scripts/xcode-defaults.sh' 'an empty GCC_VERSION is DEFAULT_COMPILER' 'keeps only the architectures VALID_ARCHS names' \
-  'ARCHS_STANDARD is arm64 x86_64' 'compiler-default' "kept as written (settings-archs' x86_64 and arm64 x86_64)" 'Under ONLY_ACTIVE_ARCH = YES, ARCHS must be one architecture' 'or 10.07 among them, is refused' 'LLVM_TARGET_TRIPLE_OS_VERSION_NO, macosV for those' \
+  'ARCHS_STANDARD is arm64 x86_64' 'compiler-default' "kept as written (settings-archs' x86_64 and arm64 x86_64)" 'ONLY_ACTIVE_ARCH = YES changes none of it' 'or 10.07 among them, is refused' 'LLVM_TARGET_TRIPLE_OS_VERSION_NO, macosV for those' \
   'directory chain' 'ONLY_ACTIVE_ARCH' 'unit-test' 'does not model' 'EFFECTIVE_PLATFORM_NAME' 'CONTENTS_FOLDER_PATH' \
   'A name Xcode does not know is the project' 'Only a static library' 'no golden of that type shows its default' \
   'composed over an empty default' 'Some names, a compile or the settings bear on, are typed instead' \

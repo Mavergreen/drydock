@@ -33,8 +33,9 @@ void xf_free(XArg *, size_t);
 /* MODE's bits for xf_split. XF_SINGLE_WORDS: '...' one word without its quotes too, as Xcode splits a source's
  * COMPILER_FLAGS (settings-per-file's '-DSPACED=a b'). XF_WITHIN_WORDS: a quoted part, "..." or '...', opening within
  * a word, and closing at its end or within it, without its quotes, as Xcode splits GCC_PREPROCESSOR_DEFINITIONS
- * (settings-quotes' NAME="Foo" A="x y" E"C"D S='q r' X'T'U makes NAME=Foo, A=x y, ECD, S=q r and XTU). */
-enum { XF_SINGLE_WORDS = 1, XF_WITHIN_WORDS = 2 };
+ * (settings-quotes' NAME="Foo" A="x y" E"C"D S='q r' X'T'U makes NAME=Foo, A=x y, ECD, S=q r and XTU).
+ * XF_WITHIN_DOUBLE: as XF_WITHIN_WORDS, "..." alone (settings-quotes-paths' q"a b"c makes qa bc). */
+enum { XF_SINGLE_WORDS = 1, XF_WITHIN_WORDS = 2, XF_WITHIN_DOUBLE = 4 };
 /* The words of VALUE, split as Xcode 27.2 splits a list setting: at spaces, "..." one word without its quotes
  * (settings-space-in-path), \" a quote (settings-defines' QUOTED=\"a b\" makes QUOTED="a and b"), and quoted parts
  * as MODE says. A byte KEPT (NULL, or one per byte of VALUE) marks 1 is a byte of its word, a space too, as

@@ -8,7 +8,9 @@
 #   Deployment, ColorPicker's Release), through the key map below; no xcode row is missing for an INCLUDES or DEFINES
 #   element drydock resolves, and no iterm2 row names one. A key whose setting is unset takes the defaults table's
 #   value for the target's product type; one the table refuses for that type must say so in its why. describe
-#   refuses every one of these targets today, each with the reason pinned below, byte for byte. tests/xcode/census.txt
+#   refuses or describes each of these targets as pinned below, a refusal byte for byte, a description compared with
+#   the table through the flags layer (a standard's rows where describe compiles that language).
+#   tests/xcode/census.txt
 #   is exactly what scripts/xcode-census.sh prints of them (every refusal, describe --all-refusals), and its first line
 #   for each target is the plain refusal.
 set -u
@@ -386,19 +388,28 @@ flag_keys() {
     esac
   done
 }
-# flags_disagree ROWS KEYS: each xcode row of ROWS (the table's format) that KEYS (flag_keys') lacks, and each
-# INCLUDES or DEFINES of KEYS no xcode row holds; nothing when they agree.
+# flags_disagree ROWS KEYS: each xcode row of ROWS (the table's format) that KEYS (flag_keys') lacks, each INCLUDES or
+# DEFINES of KEYS no xcode row holds, and each other key KEYS gives that no xcode row names, but ARC or OBJC_WEAK OFF
+# and an empty PREFIX_HEADER (what a table leaving the key out means); nothing when they agree.
 flags_disagree() {
   awk -F'\t' '
-    FNR == NR { got[$1 "\t" $2] = 1; if ($1 == "INCLUDES" || $1 == "DEFINES") list[$1 "\t" $2] = 1; next }
-    $4 == "xcode" { want[$2 "\t" $3] = 1; if (!(($2 "\t" $3) in got)) print "the table'"'"'s " $2 " " $3 " is not in the flags" }
-    END { for (k in list) if (!(k in want)) print "the flags give " k ", which has no xcode row" }' "$2" "$1"
+    FNR == NR { got[$1 "\t" $2] = 1; if ($1 == "INCLUDES" || $1 == "DEFINES") list[$1 "\t" $2] = 1; else scalar[$1] = $2; next }
+    $4 == "xcode" { named[$2] = 1; want[$2 "\t" $3] = 1; if (!(($2 "\t" $3) in got)) print "the table'"'"'s " $2 " " $3 " is not in the flags" }
+    END {
+      for (k in list) if (!(k in want)) print "the flags give " k ", which has no xcode row"
+      for (k in scalar) {
+        if (k in named) continue
+        if ((k == "ARC" || k == "OBJC_WEAK") && scalar[k] == "OFF") continue
+        if (k == "PREFIX_HEADER" && scalar[k] == "") continue
+        print "the flags give " k " " scalar[k] ", which has no xcode row"
+      }
+    }' "$2" "$1"
 }
 # The flags layer's key map, on a target describe gives today: settings-objc's Arc and NoArc, against rows written
 # here; a row one value off is seen.
 lay settings-objc || flunk "could not lay out settings-objc"
 for case in "Arc:ARC ON|OBJC_WEAK ON|C_STANDARD 11|C_EXTENSIONS ON|CXX_STANDARD c++14|OPTIMIZATION s|PREFIX_HEADER prefix.h" \
-  "NoArc:ARC OFF|OBJC_WEAK OFF|C_STANDARD 11|C_EXTENSIONS ON|OPTIMIZATION s"; do
+  "NoArc:ARC OFF|OBJC_WEAK OFF|C_STANDARD 11|C_EXTENSIONS ON|OPTIMIZATION s|PREFIX_HEADER prefix.h"; do
   tg=${case%%:*}
   echo "${case#*:}" | tr '|' '\n' | awk -v t="$tg" '{ print t "\t" $1 "\t" $2 "\txcode\tcontrol" }' >"$T/crows"
   rc=0
@@ -450,34 +461,62 @@ for fc in $FIXTURES; do
       >/dev/null 2>"$T/err" || rc=$?
     plain=$(sed -e "s|$W|@PROJECT@|g" -e "s|$B|@BUILD@|g" -e "s|$S|@SDK@|g" -e "s|$D|@DEVELOPER@|g" "$T/err")
     line1=$(awk -F'\t' -v f="$f" -v t="$tg" '$1 == f && $2 == t { print $3; exit }' "$HERE/census.txt")
-    if [ "$rc" = 1 ] && first_line "$plain" "$line1"; then nc=$((nc + 1))
+    if [ "$line1" = '(described)' ] && [ "$rc" = 0 ]; then nc=$((nc + 1))
+    elif [ "$rc" = 1 ] && first_line "$plain" "$line1"; then nc=$((nc + 1))
     else flunk "$f $tg: describe exit $rc, '$plain', yet the census's line 1 is '$line1'"; fi
   done
 done
-[ "$nc" = 10 ] && pass "each of the 10 targets' census line 1 is its plain refusal" || flunk "$nc of 10 census line 1s are the plain refusal"
+[ "$nc" = 10 ] && pass "each of the 10 targets' census line 1 is its plain refusal, or (described) for one described" ||
+  flunk "$nc of 10 census line 1s are the plain refusal"
 
-# The switch point. describe refuses every target of the tables today, so the flags layer compares nothing of them;
-# each refusal is pinned here byte for byte. When a capture lifts one, its line fails: then compare that target's
-# describe through flag_keys and flags_disagree, as the controls above do, and drop its line.
+# The switch point. Each target describe refuses has its refusal pinned here byte for byte; each it describes, pinned
+# (described), is compared through flag_keys and flags_disagree, as the controls above are, against its table's rows.
 HMAP='flags needs the header maps hmap cannot write'
 MODEL="target iTerm2 compiles data model Model.xcdatamodeld: its current version Model.xcdatamodel is not a directory; no golden pins the headers it may generate in the header maps"
-UPATHS="ALWAYS_SEARCH_USER_PATHS = NO (project:Release) for a com.apple.product-type.framework: no golden pins the header maps or search paths then but for a com.apple.product-type.library.static"
-TPATHS="ALWAYS_SEARCH_USER_PATHS = NO (target:Deployment) for a com.apple.product-type.tool: no golden pins the header maps or search paths then but for a com.apple.product-type.library.static"
-TIP="header iTermTip.h (@PROJECT@/sources/iTermTip.h) is in target iTerm2's Headers phase as a project header and target SSKeychain's as a project one; no golden pins how Xcode maps it then but as a project header of two static libraries"
-WEAK="CLANG_ENABLE_OBJC_WEAK = YES (target:Deployment): no golden pins its clang arguments in objective-c for a com.apple.product-type.application, only for a com.apple.product-type.library.static"
 cat >"$T/refusals" <<EOF
 iterm2-3.0.15${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $HMAP: $MODEL
-iterm2-3.0.15${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $TIP
-iterm2-3.0.15${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $HMAP: $TIP
-iterm2-3.0.15${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $TPATHS
-iterm2-3.2.9${TAB}iTerm2${TAB}drydock-xcode: target iTerm2, objective-c: $WEAK
-iterm2-3.2.9${TAB}iTerm2Shared${TAB}drydock-xcode: target iTerm2Shared, c: $HMAP: $TIP
-iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}drydock-xcode: target iTerm2SharedARC, objective-c: $HMAP: $TIP
-iterm2-3.2.9${TAB}SSKeychain${TAB}drydock-xcode: target SSKeychain, objective-c: $HMAP: $TIP
-iterm2-3.2.9${TAB}image_decoder${TAB}drydock-xcode: target image_decoder, objective-c: $HMAP: $TPATHS
-colorpicker-3.2.9${TAB}ColorPicker${TAB}drydock-xcode: target ColorPicker, objective-c: $HMAP: $UPATHS
+iterm2-3.0.15${TAB}iTerm2Shared${TAB}(described)
+iterm2-3.0.15${TAB}SSKeychain${TAB}(described)
+iterm2-3.0.15${TAB}image_decoder${TAB}(described)
+iterm2-3.2.9${TAB}iTerm2${TAB}(described)
+iterm2-3.2.9${TAB}iTerm2Shared${TAB}(described)
+iterm2-3.2.9${TAB}iTerm2SharedARC${TAB}(described)
+iterm2-3.2.9${TAB}SSKeychain${TAB}(described)
+iterm2-3.2.9${TAB}image_decoder${TAB}(described)
+colorpicker-3.2.9${TAB}ColorPicker${TAB}(described)
 EOF
-nr=0
+# Controls on a described target's own rows, iTerm2 3.2.9's iTerm2 (a sed command, then what the disagreement must
+# name): a scalar one value off, an iterm2 define reclassed xcode, an xcode include dropped, each is seen.
+FLAGS_MUTATIONS="s/^\\(iTerm2${TAB}OPTIMIZATION${TAB}\\)3/\\1s/|the table's OPTIMIZATION s is not in the flags
+s/^\\(iTerm2${TAB}OBJC_WEAK${TAB}\\)ON/\\1OFF/|the table's OBJC_WEAK OFF is not in the flags
+s/^\\(iTerm2${TAB}DEFINES${TAB}ITERM_NO_METAL${TAB}\\)iterm2/\\1xcode/|the table's DEFINES ITERM_NO_METAL is not in the flags
+/^iTerm2${TAB}INCLUDES${TAB}ThirdParty${TAB}/d|the flags give INCLUDES${TAB}ThirdParty, which has no xcode row"
+flags_controls() {
+  _n=0 _m=0
+  printf '%s\n' "$FLAGS_MUTATIONS" >"$T/fmutations"
+  while IFS='|' read -r _sed _want; do
+    _m=$((_m + 1))
+    sed "$_sed" "$T/trows" >"$T/mtrows"
+    if cmp -s "$T/trows" "$T/mtrows"; then flunk "flags control '$_sed' changes no row"; continue; fi
+    _off=$(flags_disagree "$T/mtrows" "$T/keys")
+    case $_off in (*"$_want"*) _n=$((_n + 1)) ;; (*) flunk "flags control '$_sed' is not seen as '$_want': $_off" ;; esac
+  done <"$T/fmutations"
+  [ "$_n" = "$_m" ] && pass "flags layer: $_n mutations of $f $tg's rows are each seen"
+}
+# Control on a described target's flags, iTerm2 3.2.9's SSKeychain, whose table has no OBJC_WEAK row: describe giving
+# it -fobjc-weak in Objective-C as well is seen, a key the flags give with no xcode row.
+weak_control() {
+  { cat "$T/flat"; printf 'targets/0/flags/objective-c/9999/arg\t"-fobjc-weak"\n'
+    printf 'targets/0/flags/objective-c/9999/setting\t"CLANG_ENABLE_OBJC_WEAK"\n'; } >"$T/mflat"
+  flag_keys "$T/mflat" "$W" >"$T/mkeys"
+  _off=$(flags_disagree "$T/trows" "$T/mkeys")
+  if ! grep -q "^$tg${TAB}OBJC_WEAK${TAB}" "$T/trows" && grep -qxF "OBJC_WEAK${TAB}OFF" "$T/keys" &&
+    [ "$_off" = "the flags give OBJC_WEAK ON, which has no xcode row" ]; then
+    pass "flags layer: -fobjc-weak added to $f $tg's flags, which its table leaves out, is seen"
+  else flunk "flags layer: -fobjc-weak added to $f $tg's flags is not seen alone: '$_off'"; fi
+}
+ND=9
+nr=0 nd=0
 for fc in $FIXTURES; do
   f=${fc%%:*} c=${fc#*:}
   rm -rf "$T/w"; mkdir -p "$T/w"
@@ -491,12 +530,33 @@ for fc in $FIXTURES; do
     limit 60 "$X" describe --configuration "$c" --xcode 27 $DIRS --target "$tg" "$W/project.xcodeproj" \
       >"$T/raw" 2>"$T/err" || rc=$?
     got=$(sed -e "s|$W|@PROJECT@|g" -e "s|$B|@BUILD@|g" -e "s|$S|@SDK@|g" -e "s|$D|@DEVELOPER@|g" "$T/err")
+    if [ "$want" = '(described)' ]; then
+      if [ "$rc" != 0 ] || ! sh "$JC" <"$T/raw" >"$T/flat"; then
+        flunk "$f $tg: pinned (described), yet describe exit $rc, '$got'"; continue
+      fi
+      langs=$(cut -f1 "$T/flat" | sed -n 's|^targets/0/flags/\([^/]*\)/.*|\1|p' | sort -u | tr '\n' ' ')
+      awk -F'\t' -v t="$tg" -v langs=" $langs" '
+        !/^#/ && $1 == t {
+          if ($2 == "CXX_STANDARD" && langs !~ / (c\+\+|objective-c\+\+) /) next
+          if (($2 == "C_STANDARD" || $2 == "C_EXTENSIONS") && langs !~ / (c|objective-c) /) next
+          print
+        }' "$FX/$f/iterm2-table.tsv" >"$T/trows"
+      flag_keys "$T/flat" "$W" >"$T/keys"
+      off=$(flags_disagree "$T/trows" "$T/keys")
+      if [ -z "$off" ] && [ "$(wc -l <"$T/keys")" -ge 5 ]; then nr=$((nr + 1)); nd=$((nd + 1))
+        pass "flags layer: $f $tg, described, agrees with its table ($(grep -c xcode "$T/trows") xcode rows)"
+      else flunk "flags layer: $f $tg: $off"; fi
+      [ "$f $tg" != "iterm2-3.2.9 iTerm2" ] || flags_controls
+      [ "$f $tg" != "iterm2-3.2.9 SSKeychain" ] || weak_control
+      continue
+    fi
     if [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && [ "$got" = "$want" ]; then nr=$((nr + 1))
     else flunk "$f $tg: describe exit $rc, $(wc -c <"$T/raw" | tr -d ' ') bytes, '$got', not the pinned refusal"; fi
   done
 done
-[ "$nr" = 10 ] && pass "describe refuses all 10 targets with the pinned reasons (the flags layer waits on them)" ||
-  flunk "$nr of 10 refusals as pinned"
+[ "$nr" = 10 ] && [ "$nd" = "$ND" ] &&
+  pass "describe refuses or describes all 10 targets as pinned: $nd compared with their tables by the flags layer, $((nr - nd)) stay refused" ||
+  flunk "$nr of 10 targets as pinned ($nd compared with their tables, $ND wanted; $((nr - nd)) refused)"
 
 echo "iterm2_tables_test: $fails failed"
 [ "$fails" -eq 0 ] || exit 1

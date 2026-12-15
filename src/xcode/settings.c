@@ -40,6 +40,8 @@ typedef struct {
     unsigned char state[NLEVELS];    /* 0, 1 expanding, 2 done */
     const char *spliced[NLEVELS];    /* the setting a reference to which put a space, tab, quote or backslash in the
                                       * value, if one did; a kept reference (kKept) aside */
+    const char *split_in[NLEVELS];   /* the first such reference not a whole word, through an operator, or with a
+                                      * kept reference's space, or such a reference within its referent */
     unsigned char *kept[NLEVELS];    /* per byte of memo, 1 where a kept reference put it; NULL when none did */
     const char *kept_from[NLEVELS];  /* the kept reference that put a space or tab in the value, if one did */
     unsigned char own[NLEVELS];      /* the value is Xcode's own: a built-in, default or option, referring to such alone */
@@ -624,8 +626,9 @@ static int splits(const char *s, size_t n) {
     return 0;
 }
 
-/* The reference REF (N bytes, already expanded), NAME or NAME:OP, made in E's assignment at LV, into B. */
-static int reference(R *r, Ent *e, int lv, const char *ref, size_t n, Buf *b, unsigned *depth) {
+/* The reference REF (N bytes, already expanded), NAME or NAME:OP, made in E's assignment at LV, into B; WHOLE when
+ * a space or the value's start is before it and a space or its end after. */
+static int reference(R *r, Ent *e, int lv, const char *ref, size_t n, Buf *b, unsigned *depth, int whole) {
     const char *colon = memchr(ref, ':', n), *v = "";
     size_t nl = colon ? (size_t)(colon - ref) : n, vn = 0, i, at = b->n;
     unsigned d = 0;
@@ -659,14 +662,18 @@ static int reference(R *r, Ent *e, int lv, const char *ref, size_t n, Buf *b, un
     if (r->spliced && tl >= 0) {
         if (t == e && !colon) {
             if (!*r->spliced) *r->spliced = t->spliced[tl];
+            if (!e->split_in[lv]) e->split_in[lv] = t->split_in[tl];
             if (!e->kept_from[lv]) e->kept_from[lv] = t->kept_from[tl];
             if (t->kept[tl] && buf_keep(r, b, at, t->kept[tl])) return -1;
         } else if (is_kept(t, tl, colon)) {
             if (buf_keep(r, b, at, NULL)) return -1;
             if (!e->kept_from[lv] && (memchr(b->s + at, ' ', b->n - at) || memchr(b->s + at, '\t', b->n - at)))
                 e->kept_from[lv] = t->name;
-        } else if (!*r->spliced && (t == e ? t->spliced[tl] || t->kept[tl] : splits(b->s + at, b->n - at)))
-            *r->spliced = t == e && t->spliced[tl] ? t->spliced[tl] : t->name;
+        } else if (t == e ? t->spliced[tl] || t->kept[tl] : splits(b->s + at, b->n - at)) {
+            if (!*r->spliced) *r->spliced = t == e && t->spliced[tl] ? t->spliced[tl] : t->name;
+            if (!e->split_in[lv] && (t == e || colon || !whole || t->split_in[tl] || t->kept_from[tl]))
+                e->split_in[lv] = t == e && t->spliced[tl] ? t->spliced[tl] : t->name;
+        }
     }
     return 0;
 }
@@ -713,7 +720,9 @@ static int expand_body(R *r, Ent *e, int lv, const char *s, size_t n, Buf *b, un
         }
         if (j >= n) return failc(r, "an unterminated reference");
         rc = expand(r, e, lv, s + i + 2, j - i - 2, &inner, depth);
-        if (!rc) rc = reference(r, e, lv, inner.s ? inner.s : "", inner.n, b, depth);
+        if (!rc)
+            rc = reference(r, e, lv, inner.s ? inner.s : "", inner.n, b, depth,
+                           (!b->n || b->s[b->n - 1] == ' ') && (j + 1 >= n || s[j + 1] == ' '));
         buf_drop(r, &inner);
         if (rc) return -1;
         i = j + 1;
@@ -760,13 +769,15 @@ static int has_word(const char *s, size_t n, const char *w, size_t wn) {
  *   level, and prints com.apple.compilers.llvm.clang.1_0); any other value than DEFAULT_COMPILER is refused.
  * RULE_VALID_ARCHS: ARCHS keeps only the architectures VALID_ARCHS names (iTerm2's VALID_ARCHS = x86_64 makes
  *   ARCHS_STANDARD's arm64 x86_64 into x86_64); a level's ARCHS that would lose one is refused, as no golden sets one.
- *   Under ONLY_ACTIVE_ARCH = YES it must be one architecture, kept whole: settings-debug's Debug prints its arm64 on
- *   the arm64 runner, and its build with ARCHS=x86_64 compiled x86_64; with more, which Xcode keeps is unpinned.
+ *   ONLY_ACTIVE_ARCH = YES changes none of it: settings-debug's Debug prints its arm64 on the arm64 runner,
+ *   settings-debug-archs' Both its x86_64 arm64 and settings-debug-old's Std ARCHS_STANDARD's arm64 x86_64, whole, and
+ *   its Valid x86_64, as VALID_ARCHS keeps it.
  * RULE_ARCHS_STANDARD: ARCHS_STANDARD by MACOSX_DEPLOYMENT_TARGET, as kDeployment has it; another is refused.
  * RULE_DEPLOYMENT: LLVM_TARGET_TRIPLE_OS_VERSION and its _NO are refused for a MACOSX_DEPLOYMENT_TARGET kDeployment
  *   lacks, as no golden prints them for it.
  * RULE_UNOPTIMIZED: IS_UNOPTIMIZED_BUILD is YES for a GCC_OPTIMIZATION_LEVEL of 0 and NO for s, 3 or none, in the
- *   product types kUnoptimized names for each (settings-flipped's, settings-compile's and every golden leaving it
+ *   product types kUnoptimized names for each (settings-flipped's, settings-compile's, settings-compile-app's,
+ *   settings-compile-tool's, settings-compile-framework-off's, settings-optimization-types' and every golden leaving it
  *   unset); for another level or product type, or a GCC_OPTIMIZATION_LEVEL assigned under a condition anywhere in
  *   the configuration, applying or not, it is left out, as a default no golden shows is. */
 static const struct {
@@ -776,21 +787,25 @@ static const struct {
     {"", "com.apple.product-type.library.static", "NO"},  {"", "com.apple.product-type.tool", "NO"},
     {"", "com.apple.product-type.bundle", "NO"},          {"", "com.apple.product-type.bundle.unit-test", "NO"},
     {"", "com.apple.product-type.library.dynamic", "NO"},
-    {"0", "com.apple.product-type.library.static", "YES"}, {"3", "com.apple.product-type.application", "NO"},
+    {"0", "com.apple.product-type.library.static", "YES"}, {"0", "com.apple.product-type.application", "YES"},
+    {"3", "com.apple.product-type.application", "NO"},    {"s", "com.apple.product-type.application", "NO"},
+    {"3", "com.apple.product-type.tool", "NO"},           {"s", "com.apple.product-type.tool", "NO"},
+    {"s", "com.apple.product-type.framework", "NO"},
     {"3", "com.apple.product-type.library.static", "NO"}, {"s", "com.apple.product-type.library.static", "NO"},
 };
 
 /* The deployment targets a golden shows, each with Xcode 27.2's ARCHS_STANDARD for it: settings-deployment-range's,
- * settings-deployment's 10.9, settings-deployment-12's 12.0 and the default 27.2. */
+ * settings-deployment-range-more's, settings-deployment's 10.9, settings-deployment-12's 12.0 and the default 27.2. */
 static const struct {
     const char *target, *archs;
 } kDeployment[] = {
-    {"10.7", "arm64 x86_64"}, {"10.8", "arm64 x86_64"}, {"10.9", "arm64 x86_64"},  {"10.10", "arm64 x86_64"},
-    {"10.11", "arm64 x86_64"}, {"10.12", "arm64 x86_64"}, {"11.0", "arm64 x86_64"}, {"12.0", "arm64 x86_64"},
-    {"13.0", "arm64 x86_64"}, {"14.0", "arm64 x86_64"}, {"15.0", "arm64 x86_64"}, {"26.0", "arm64 x86_64"},
-    {"27.2", "arm64"},
+    {"10.7", "arm64 x86_64"},  {"10.8", "arm64 x86_64"},  {"10.9", "arm64 x86_64"},  {"10.10", "arm64 x86_64"},
+    {"10.11", "arm64 x86_64"}, {"10.12", "arm64 x86_64"}, {"10.13", "arm64 x86_64"}, {"10.14", "arm64 x86_64"},
+    {"10.15", "arm64 x86_64"}, {"11.0", "arm64 x86_64"},  {"12.0", "arm64 x86_64"},  {"12.3", "arm64 x86_64"},
+    {"13.0", "arm64 x86_64"},  {"14.0", "arm64 x86_64"},  {"15.0", "arm64 x86_64"},  {"26.0", "arm64 x86_64"},
+    {"27.0", "arm64"},         {"27.2", "arm64"},
 };
-#define DEPLOYMENT_PINNED "10.7 to 10.12, 11.0, 12.0, 13.0, 14.0, 15.0, 26.0 and 27.2"
+#define DEPLOYMENT_PINNED "10.7 to 10.15, 11.0, 12.0, 12.3, 13.0, 14.0, 15.0, 26.0, 27.0 and 27.2"
 
 static const char *deployment_archs(const char *v, size_t vn) {
     size_t i;
@@ -823,17 +838,13 @@ static int rules(R *r, Ent *e, int lv, Buf *b) {
     }
     if (a->rule == RULE_VALID_ARCHS) {
         int below = top_level(e, lv + 1), lost = 0;
-        const char *active = NULL;
-        /* The gates on it, each at the value every golden has, and ONLY_ACTIVE_ARCH = YES as settings-debug's Debug. */
+        /* The gates on it, each at a value the goldens have: ONLY_ACTIVE_ARCH either. */
         static const struct { const char *name, *want, *shown; } gates[] = {
-            {"ONLY_ACTIVE_ARCH", "NO", "NO, or YES with one architecture"}, {"ENFORCE_VALID_ARCHS", "YES", "YES"},
+            {"ONLY_ACTIVE_ARCH", "NO", "NO or YES"}, {"ENFORCE_VALID_ARCHS", "YES", "YES"},
             {"EXCLUDED_ARCHS", "", "empty"}};
         for (i = 0; i < sizeof gates / sizeof *gates; i++) {
             if (setting(r, gates[i].name, &v, &vn, &origin)) return -1;
-            if (i == 0 && vn == 3 && memcmp(v, "YES", 3) == 0) {
-                active = origin;
-                continue;
-            }
+            if (i == 0 && vn == 3 && memcmp(v, "YES", 3) == 0) continue;
             if (vn != strlen(gates[i].want) || memcmp(v, gates[i].want, vn) != 0)
                 return failc(r, "%s is %s (%s); no golden pins ARCHS unless it is %s", gates[i].name, v,
                              *origin ? origin : "unset", gates[i].shown);
@@ -859,11 +870,6 @@ static int rules(R *r, Ent *e, int lv, Buf *b) {
         if (!nb.n) {
             buf_drop(r, &nb);
             return failc(r, "VALID_ARCHS (%s) leaves ARCHS no architecture; no golden pins it", origin);
-        }
-        if (active && (lost || memchr(nb.s, ' ', nb.n))) {
-            buf_drop(r, &nb);
-            return failc(r, "ONLY_ACTIVE_ARCH is YES (%s) and ARCHS names more than one architecture (%s); no golden "
-                         "pins which Xcode keeps then", active, s);
         }
         buf_drop(r, b);
         *b = nb;
@@ -944,6 +950,7 @@ static int value_body(R *r, Ent *e, int lv, const char **out, size_t *outn, unsi
     r->sp++;
     e->state[lv] = 1;
     e->spliced[lv] = NULL;
+    e->split_in[lv] = NULL;
     e->kept_from[lv] = NULL;
     e->own[lv] = lv == L_OPT || lv == L_DEFAULT || lv == L_BUILTIN;
     r->spliced = &e->spliced[lv];
@@ -1398,6 +1405,11 @@ const char *xs_get(const XSettings *s, const char *name) {
 const char *xs_spliced(const XSettings *s, const char *name) {
     const Ent *e = find(s, name);
     return e && e->shown ? e->spliced[shown_level(e)] : NULL;
+}
+
+const char *xs_split_in(const XSettings *s, const char *name) {
+    const Ent *e = find(s, name);
+    return e && e->shown ? e->split_in[shown_level(e)] : NULL;
 }
 
 const unsigned char *xs_kept(const XSettings *s, const char *name, const char **from) {

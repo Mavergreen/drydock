@@ -1,0 +1,3 @@
+kind build
+configurations Release
+languages Decoder c objective-c

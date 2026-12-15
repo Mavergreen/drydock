@@ -10,14 +10,15 @@
 #   @DEVELOPER@. --arch is x86_64 by default, as the goldens' compiles; another is refused. A target that leaves its
 #   C or C++ standard unset, where Xcode passes no -std=, gets the -std= of the standard Apple clang 27.2 then uses,
 #   as settings-std-default's macros goldens show it in each language, where settings-standards' goldens put a
-#   -std=; set to compiler-default it is refused, as no golden shows it so. GCC_OPTIMIZATION_LEVEL 3 and s give
-#   settings-compile's -O3 and -Os in every language; 0 gives settings-flipped's -O0 in C and Objective-C and is
-#   refused in C++ and Objective-C++. Warnings give settings-warnings' arguments for its values (YES, NO, YES_ERROR,
+#   -std=, as for compiler-default, as settings-std-explicit's CompilerDefault shows it. GCC_OPTIMIZATION_LEVEL 3 and s give
+#   settings-compile's -O3 and -Os in every language; 0 gives -O0 in every language, with libc++'s debug hardening
+#   in C++ and Objective-C++ (settings-optimization-types), refused beside WARNING_CFLAGS or a -std= Xcode passes. Warnings give settings-warnings' arguments for its values (YES, NO, YES_ERROR,
 #   YES_AGGRESSIVE as it sets them), in each language as its goldens show, for every product type and with ARC, as
 #   the goldens of both show the warnings alike; another value is refused. WARNING_CFLAGS' words follow
-#   -Wno-semicolon-before-method-body and a -std= drydock says, and are refused beside an argument Xcode passes there
-#   (a -std=, -fobjc-arc); -g is pinned for GCC_GENERATE_DEBUGGING_SYMBOLS and DEBUG_INFORMATION_FORMAT unset and dwarf,
-#   YES and dwarf-with-dsym, NO and dwarf, any other pair refused. -target is x86_64-apple-macosV for a deployment
+#   -Wno-semicolon-before-method-body and a -std= drydock says, before a -std= Xcode passes, -fno-cxx-modules,
+#   -fobjc-arc, -fobjc-weak and -fmodules (settings-warnings-beside), a tool's -gmodules in C and Objective-C
+#   (settings-warnings-tool) and a static library's -stdlib=libc++ (settings-warnings-libcxx), and are refused beside another argument there; -g is pinned for GCC_GENERATE_DEBUGGING_SYMBOLS and DEBUG_INFORMATION_FORMAT unset and dwarf,
+#   YES and dwarf-with-dsym, NO and dwarf, unset and dwarf-with-dsym, YES and dwarf, any other pair refused. -target is x86_64-apple-macosV for a deployment
 #   target V a settings golden shows, inferred but for 12.0 and 27.2 (below), another refused. Every name in CATALOG.txt classifies (classify, for
 #   testing) as translated or as having no compile effect. Refused, exit 1 and nothing printed, naming the setting,
 #   its value and where it is set: a value no golden pins the arguments of (GCC_OPTIMIZATION_LEVEL = 7), a setting
@@ -117,7 +118,11 @@ tokens() {  # W
 # sets ARCHS = x86_64 in the copy's project-level configurations, as that override does, and lay_plain does not.
 # lay_built mirrors the capture: it falls back to ARCHS=x86_64 only where Xcode's ARCHS compiles no x86_64, which is
 # where the built configuration's settings golden prints an ARCHS without x86_64 (settings-debug's Debug, arm64 with
-# ONLY_ACTIVE_ARCH = YES), and builds with none where it names x86_64 (settings-archs' X86 and Both).
+# ONLY_ACTIVE_ARCH = YES) or prints ONLY_ACTIVE_ARCH = YES with more than one, whose build compiles the arm64
+# runner's alone (settings-debug-archs' Both, x86_64 arm64), and builds with none where it names x86_64 otherwise
+# (settings-archs' X86 and Both, settings-debug-archs' X86, whose one is x86_64). The project-level ARCHS lay sets
+# stands only where no target level sets one: Both's target sets x86_64 arm64, so its copy keeps that, and its
+# x86_64 compile is the one flags gives for --arch x86_64 from it, which is the golden's as the fallback built it.
 grep -qx 'Xcode .* BUILD_ARCHS=x86_64' "$FX/TOOLS" || { echo "flags_test: TOOLS does not say BUILD_ARCHS=x86_64" >&2; exit 1; }
 lay_plain() {  # NAME: the fixture copied to $T/w/NAME (lay_copy); W its real path, B its build directory
   lay_copy "$1"
@@ -127,8 +132,9 @@ lay() {  # NAME: lay_plain, with ARCHS = x86_64
 }
 # fell_back NAME T C: 0 when the capture built T's configuration C with its ARCHS=x86_64 fallback.
 fell_back() {
-  ! awk '$1 == "ARCHS" && $2 == "=" { for (i = 3; i <= NF; i++) if ($i == "x86_64") x = 1; n++ } END { exit !(n == 1 && x) }' \
-    "$FX/$1/golden.settings.$2.$3.txt"
+  ! awk '$1 == "ONLY_ACTIVE_ARCH" && $3 == "YES" { y = 1 }
+    $1 == "ARCHS" && $2 == "=" { for (i = 3; i <= NF; i++) if ($i == "x86_64") x = 1; a = NF - 2; n++ }
+    END { exit !(n == 1 && x && !(y && a > 1)) }' "$FX/$1/golden.settings.$2.$3.txt"
 }
 lay_built() {  # NAME T C: lay, or lay_plain where the capture built T with Xcode's own ARCHS; counted in plain
   if fell_back "$@"; then lay "$1"; else plain="$plain $1/$2"; lay_plain "$1"; fi
@@ -165,30 +171,6 @@ census_same() {
   cp "$T/out0" "$T/out" || exit 1
 }
 
-# project_set W LINES: the project-level configurations of W's project set LINES (pbxproj text, \n-separated, which
-# awk -v makes newlines).
-project_set() {
-  "$X" plist-dump "$1/project.xcodeproj/project.pbxproj" >"$T/dump" || return 1
-  awk -F'\t' '
-    $1 == "rootObject" { root = $3 }
-    { v[$1] = $3 }
-    END {
-      list = v["objects/" root "/buildConfigurationList"]
-      for (i = 0; ("objects/" list "/buildConfigurations/" i) in v; i++) print v["objects/" list "/buildConfigurations/" i]
-    }' "$T/dump" >"$T/pcfg" || return 1
-  [ -s "$T/pcfg" ] || return 1
-  awk -v ids="$(tr '\n' ' ' <"$T/pcfg")" -v lines="$2" '
-    BEGIN { n = split(ids, id, " "); for (i = 1; i <= n; i++) want[id[i]] = 1; nl = split(lines, l, "\n") }
-    ($1 in want) && /= \{$/ { on = 1 }
-    on && /buildSettings = \{/ {
-      print
-      for (i = 1; i <= nl; i++) print "\t\t\t\t" l[i]
-      on = 0; done++; next
-    }
-    { print }
-    END { if (done != n) exit 1 }' "$1/project.xcodeproj/project.pbxproj" >"$T/pbx" || return 1
-  cp "$T/pbx" "$1/project.xcodeproj/project.pbxproj"
-}
 # default_std LANG: the -std= of the standard Apple clang 27.2 takes in LANG when Xcode passes none, read off
 # settings-std-default's golden.macros.Default.LANG.txt (clang -E -dM under Xcode's own arguments) by the values
 # ISO C and C++ give __STDC_VERSION__ and __cplusplus, gnu when __STRICT_ANSI__ is undefined; nothing for another.
@@ -226,7 +208,7 @@ for d in "$FX"/*/; do
   pending "$name" && continue
   [ -f "$d/capture.txt" ] || continue
   [ "$(sed -n 's/^kind //p' "$d/capture.txt")" = build ] || continue
-  c=$(sed -n 's/^configurations \([^ ]*\).*/\1/p' "$d/capture.txt")
+  c=$(configs "$name" | sed -n 1p)
   sed -n 's/^languages //p' "$d/capture.txt" >"$T/langs"
   while read -r t langs; do
     for l in $langs; do
@@ -247,7 +229,9 @@ for d in "$FX"/*/; do
           flunk "$name $t $l: pending, refused for modules: $(grep 'CLANG_ENABLE_MODULES' "$T/err" | cut -c1-300)"
         elif grep -q 'GCC_OPTIMIZATION_LEVEL' "$T/err"; then
           flunk "$name $t $l: pending, refused for its optimization level: $(grep 'GCC_OPTIMIZATION_LEVEL' "$T/err" | cut -c1-300)"
-        elif grep -qE '(CLANG|GCC)_WARN|WARNING_CFLAGS|DEBUG_INFORMATION_FORMAT|GCC_GENERATE_DEBUGGING_SYMBOLS' "$T/err"; then
+        elif grep -qE '(CLANG|GCC)_WARN|WARNING_CFLAGS|DEBUG_INFORMATION_FORMAT|GCC_GENERATE_DEBUGGING_SYMBOLS' "$T/err" &&
+          ! grep -q 'WARNING_CFLAGS = .*: no golden pins where Xcode puts .*, a word not starting -W$' "$T/err" &&
+          ! grep -q "WARNING_CFLAGS = .*: SRCROOT, which it refers to, puts a space in it (.*), and no golden pins how Xcode splits WARNING_CFLAGS then$" "$T/err"; then
           flunk "$name $t $l: pending, refused for a warning or debug information: $(grep -E '_WARN|WARNING_CFLAGS|DEBUG' "$T/err" | cut -c1-300)"
         elif [ "$rc" != 1 ] || [ -s "$T/raw" ] || grep -q 'compiler-default' "$T/err"; then
           flunk "$name $t $l: pending: exit $rc, $(cut -c1-300 "$T/err")"
@@ -276,21 +260,33 @@ done
 [ "$n" -ge 29 ] && pass "$n targets and languages ($nstd with Apple clang 27.2's standard said): $lines arguments equal the goldens'" \
   || flunk "only $n goldens compared (want 29 or more)"
 # Laid with Xcode's own ARCHS: settings-archs' X86 and Both, which set ARCHS, and the deployment targets whose
-# ARCHS_STANDARD holds x86_64; settings-debug's Lib with the fallback. The rule above is exact only while no golden
-# pairs ONLY_ACTIVE_ARCH = YES with more than one arch, whose build compiles the runner's alone.
+# ARCHS_STANDARD holds x86_64; settings-debug's Lib and settings-debug-archs' Both with the fallback.
 case " $plain " in
-  (*" settings-archs/X86 settings-archs/Both "*) case " $plain " in
-    (*" settings-debug/"*) flunk "settings-debug laid with Xcode's own ARCHS: $plain" ;;
-    (*) pass "laid as built: Xcode's own ARCHS for$plain; ARCHS=x86_64 for the rest, settings-debug's Debug among them" ;;
+  (*" settings-archs/X86 settings-archs/Both settings-debug-archs/X86 "*) case " $plain " in
+    (*" settings-debug/"* | *" settings-debug-archs/Both "*) flunk "a fallback's build laid with Xcode's own ARCHS: $plain" ;;
+    (*) pass "laid as built: Xcode's own ARCHS for$plain; ARCHS=x86_64 for the rest, settings-debug's Debug and settings-debug-archs' Both among them" ;;
   esac ;;
-  (*) flunk "settings-archs' X86 and Both not laid with Xcode's own ARCHS: $plain" ;;
+  (*) flunk "settings-archs' X86 and Both, settings-debug-archs' X86, not laid with Xcode's own ARCHS: $plain" ;;
 esac
+# A golden that pairs them (settings-debug-archs' Both, settings-debug-old's Std) is compared: off PENDING, settings
+# printing its ARCHS whole.
+noaa=0
 for g in "$FX"/*/golden.settings.*.txt; do
-  awk '$1 == "ONLY_ACTIVE_ARCH" && $3 == "YES" { y = 1 } $1 == "ARCHS" { n = NF - 2 } END { exit !(y && n > 1) }' "$g" &&
-    echo "$g" >>"$T/oaa"
+  awk '$1 == "ONLY_ACTIVE_ARCH" && $3 == "YES" { y = 1 } $1 == "ARCHS" { n = NF - 2 } END { exit !(y && n > 1) }' "$g" ||
+    continue
+  f=${g#"$FX/"}; f=${f%%/*} tc=${g##*/golden.settings.}; tc=${tc%.txt}
+  noaa=$((noaa + 1))
+  pending "$f" && { echo "$g (PENDING)" >>"$T/oaa"; continue; }
+  lay_plain "$f" || { echo "$g (could not copy it)" >>"$T/oaa"; continue; }
+  rc=0
+  limit 20 "$X" settings --configuration "${tc##*.}" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" \
+    --target "${tc%.*}" "$W/project.xcodeproj" >"$T/raw" 2>"$T/err" || rc=$?
+  [ "$rc" = 0 ] && grep -qxF "$(grep '^ARCHS = ' "$g")" "$T/raw" ||
+    echo "$g (settings: exit $rc, $(cut -c1-200 "$T/err"))" >>"$T/oaa"
 done
-[ -s "$T/oaa" ] && flunk "a golden pairs ONLY_ACTIVE_ARCH = YES with several archs: $(cat "$T/oaa")" ||
-  pass "no golden pairs ONLY_ACTIVE_ARCH = YES with more than one arch"
+[ ! -s "$T/oaa" ] && [ "$noaa" -ge 2 ] &&
+  pass "$noaa goldens pairing ONLY_ACTIVE_ARCH = YES with more than one arch, each compared, its ARCHS whole" ||
+  flunk "goldens pairing ONLY_ACTIVE_ARCH = YES with several archs ($noaa): $(cat "$T/oaa" 2>/dev/null)"
 [ "$npend" = "$(grep -c . "$FX/PENDING-FLAGS" 2>/dev/null)" ] &&
   pass "$npend goldens PENDING-FLAGS lists: flags refuses each, past its header maps" ||
   flunk "$npend of PENDING-FLAGS' goldens refused past their header maps"
@@ -465,43 +461,24 @@ for l in c objective-c c++ objective-c++; do
     pass "a standard left unset gives $(default_std "$l") in $l" ||
     flunk "a standard left unset, in $l: exit $rc, $(grep '^-std=' "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
 done
-awk '/OTHER_CFLAGS = / { print "\t\t\t\tGCC_C_LANGUAGE_STANDARD = \"compiler-default\";\n\t\t\t\tCLANG_CXX_LANGUAGE_STANDARD = \"compiler-default\";" } { print }' \
-  "$FX/settings-inherited-bottom/project.xcodeproj/project.pbxproj" >"$W/project.xcodeproj/project.pbxproj"
-project_set "$W" 'ARCHS = x86_64;'
+# The standard with CLANG_ENABLE_MODULES: -fno-cxx-modules is pinned for the pairs the goldens compared above show
+# (gnu++0x with modules unset and NO, settings-standards-modules'; with YES, settings-compile's On); another, gnu++11 or
+# c++14 with YES, is refused.
+gen 'CLANG_ENABLE_MODULES = YES;'
 # shellcheck disable=SC2086
-refused "a C standard set to compiler-default" "$W" 'GCC_C_LANGUAGE_STANDARD = compiler-default (target:Release)' \
-  'no golden shows a compile with it so' -- $ALL --language c "$W/project.xcodeproj"
-# shellcheck disable=SC2086
-refused "a C++ standard set to compiler-default" "$W" 'CLANG_CXX_LANGUAGE_STANDARD = compiler-default (target:Release)' \
-  'no golden shows a compile with it so' -- $ALL --language objective-c++ "$W/project.xcodeproj"
-# c99 and gnu++0x: settings-standards' Gnu99 set to them compiles as its golden but for the -std= line, which is
-# settings-compile On's in each language, gnu++0x's -std=gnu++11 with gnu++11's -fno-cxx-modules.
+refused "CLANG_CXX_LANGUAGE_STANDARD = c++14 with CLANG_ENABLE_MODULES = YES" "$W" \
+  'CLANG_CXX_LANGUAGE_STANDARD = c++14 (target:Release): no golden pins its clang arguments in c++' -- $ALL \
+  --language c++ "$W/project.xcodeproj"
 lay settings-standards
-sed -e 's/GCC_C_LANGUAGE_STANDARD = gnu99;/GCC_C_LANGUAGE_STANDARD = c99;/' \
-  -e 's/CLANG_CXX_LANGUAGE_STANDARD = "gnu++11";/CLANG_CXX_LANGUAGE_STANDARD = "gnu++0x";/' \
-  "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" && cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj" || exit 1
-[ "$(grep -c -e '= c99;' -e '"gnu++0x";' "$W/project.xcodeproj/project.pbxproj")" = 2 ] ||
-  flunk "settings-standards' Gnu99 was not set to c99 and gnu++0x"
-grep -qxF -- -fno-cxx-modules "$FX/settings-compile/golden.flags.On.c++.txt" &&
-  grep -qxF -- -fno-cxx-modules "$FX/settings-compile/golden.flags.On.objective-c++.txt" ||
-  flunk "settings-compile On's C++ compiles hold no -fno-cxx-modules"
-for l in c c++; do
-  on=$(grep '^-std=' "$FX/settings-compile/golden.flags.On.$l.txt")
-  expect "$FX/settings-standards/golden.flags.Gnu99.$l.txt" settings-standards Gnu99 "$l" |
-    awk -v on="$on" '/^-std=/ { print on; next } { print }' >"$T/want"
-  run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Gnu99 --language "$l" "$W/project.xcodeproj"
-  [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" &&
-    pass "settings-standards' Gnu99 at c99 and gnu++0x compiles $l as its golden, with settings-compile On's $on" ||
-    flunk "settings-standards' Gnu99 at c99 and gnu++0x, in $l: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
-done
-for l in objective-c objective-c++; do
-  on=$(grep '^-std=' "$FX/settings-compile/golden.flags.On.$l.txt")
-  run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Gnu99 --language "$l" "$W/project.xcodeproj"
-  [ "$rc" = 0 ] && [ "$(grep -c '^-std=' "$T/out")" = 1 ] && grep -qxF -e "$on" "$T/out" &&
-    { [ "$l" = objective-c ] || grep -qxF -- -fno-cxx-modules "$T/out"; } &&
-    pass "c99 and gnu++0x give settings-compile On's $on in $l" ||
-    flunk "c99 and gnu++0x, in $l: exit $rc, $(grep '^-std=' "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
-done
+project_set "$W" 'CLANG_ENABLE_MODULES = YES;' || exit 1
+refused "CLANG_CXX_LANGUAGE_STANDARD = gnu++11 with CLANG_ENABLE_MODULES = YES" "$W" \
+  'CLANG_CXX_LANGUAGE_STANDARD = gnu++11 (target:Release): no golden pins its clang arguments in objective-c++' -- \
+  --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Gnu99 --language objective-c++ "$W/project.xcodeproj"
+lay settings-empty
+project_set "$W" 'CLANG_ENABLE_MODULES = NO;' || exit 1
+refused "the C++ standard unset with CLANG_ENABLE_MODULES = NO, in C++" "$W" \
+  'CLANG_CXX_LANGUAGE_STANDARD is unset, and no golden pins its clang arguments in c++' -- --build-dir "$B" \
+  --sdk-path "$S" --developer-dir "$D" --target Lib --language c++ "$W/project.xcodeproj"
 # GCC_OPTIMIZATION_LEVEL 3 and s: settings-empty set to each compiles as its golden but for the -O line, which is
 # settings-compile On's (3) or Off's (s) in each language. 0, which settings-flipped's goldens pin in C and
 # Objective-C, is refused in C++ and Objective-C++.
@@ -522,13 +499,20 @@ for row in 'On 3' 'Off s'; do
       flunk "settings-empty at GCC_OPTIMIZATION_LEVEL = $2, in $l: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
   done
 done
+# 0's -D_LIBCPP_HARDENING_MODE in C++, straight after -Wno-semicolon-before-method-body with the standard unset
+# (settings-optimization-types' Lib0 and App0), is refused beside an argument no golden shows it with there.
 for l in c++ objective-c++; do
   gen 'GCC_OPTIMIZATION_LEVEL = 0;'
   # shellcheck disable=SC2086
-  refused "GCC_OPTIMIZATION_LEVEL = 0 in $l, which no golden pins" "$W" \
-    "GCC_OPTIMIZATION_LEVEL = 0 (target:Release): no golden pins its clang arguments in $l" -- $ALL --language "$l" \
-    "$W/project.xcodeproj"
+  refused "GCC_OPTIMIZATION_LEVEL = 0 in $l beside a -std= Xcode passes" "$W" \
+    "GCC_OPTIMIZATION_LEVEL = 0 (target:Release): no golden shows where its -D_LIBCPP_HARDENING_MODE goes beside CLANG_CXX_LANGUAGE_STANDARD's -std=c++14" \
+    -- $ALL --language "$l" "$W/project.xcodeproj"
 done
+lay settings-empty
+project_set "$W" 'GCC_OPTIMIZATION_LEVEL = 0;\nWARNING_CFLAGS = -Wall;' || exit 1
+refused "GCC_OPTIMIZATION_LEVEL = 0 in C++ beside WARNING_CFLAGS" "$W" \
+  "GCC_OPTIMIZATION_LEVEL = 0 (project:Release): no golden shows where its -D_LIBCPP_HARDENING_MODE goes beside WARNING_CFLAGS's -Wall" \
+  -- --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c++ "$W/project.xcodeproj"
 # Warnings and debug information: settings-warnings' Census, Flipped and Plain compile as their goldens (above). Each
 # warning's arguments are pinned per value and language; a value none of them sets is refused, in every language,
 # those whose goldens show no argument for it too.
@@ -563,17 +547,12 @@ refused "GCC_WARN_PROTOTYPE_CONVERSION, which Xcode 27.2 does not know, but YES 
   --target Census --language objective-c "$W/project.xcodeproj"
 # -g: three pairs of GCC_GENERATE_DEBUGGING_SYMBOLS and DEBUG_INFORMATION_FORMAT are pinned, and which of the two makes
 # it no golden tells: any other pair is refused.
-warnings 's/DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";/DEBUG_INFORMATION_FORMAT = dwarf;/'
-# shellcheck disable=SC2086
-refused "GCC_GENERATE_DEBUGGING_SYMBOLS = YES with DEBUG_INFORMATION_FORMAT = dwarf" "$W" \
-  'GCC_GENERATE_DEBUGGING_SYMBOLS = YES (target:Release) with DEBUG_INFORMATION_FORMAT = dwarf (target:Release): no golden pins its clang arguments so in c' \
-  -- $WA --target Census --language c "$W/project.xcodeproj"
 warnings 's/DEBUG_INFORMATION_FORMAT = dwarf;/DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";/'
 # shellcheck disable=SC2086
 refused "GCC_GENERATE_DEBUGGING_SYMBOLS = NO with DEBUG_INFORMATION_FORMAT = dwarf-with-dsym" "$W" \
   'GCC_GENERATE_DEBUGGING_SYMBOLS = NO (target:Release) with DEBUG_INFORMATION_FORMAT = dwarf-with-dsym (target:Release): no golden pins' \
   -- $WA --target Flipped --language objective-c++ "$W/project.xcodeproj"
-for v in dwarf-with-dsym stabs; do
+for v in stabs; do
   lay settings-warnings
   project_set "$W" "DEBUG_INFORMATION_FORMAT = $v;" || exit 1
   # shellcheck disable=SC2086
@@ -582,21 +561,49 @@ for v in dwarf-with-dsym stabs; do
     -- $WA --target Plain --language c "$W/project.xcodeproj"
 done
 # WARNING_CFLAGS: its words follow -Wno-semicolon-before-method-body, and the -std= drydock says for a standard left
-# unset, in every golden; no golden holds them beside an argument Xcode passes there, so one there refuses them.
+# unset, before what Xcode passes there of the standard, ARC, weak references and modules (settings-warnings-beside's
+# goldens), and a static library's -stdlib=libc++ in C++ and Objective-C++ (settings-warnings-libcxx's); no golden
+# holds them beside another argument there, so one refuses them. Plain, a static library, so in C++:
 lay settings-warnings
-project_set "$W" 'CLANG_ENABLE_OBJC_ARC = YES;' || exit 1
+project_set "$W" 'CLANG_CXX_LIBRARY = "libc++";\nCLANG_CXX_LANGUAGE_STANDARD = "gnu++11";' || exit 1
 # shellcheck disable=SC2086
-refused "WARNING_CFLAGS beside -fobjc-arc" "$W" \
-  "WARNING_CFLAGS = -Wall (target:Release): no golden shows where its arguments go beside CLANG_ENABLE_OBJC_ARC's -fobjc-arc" \
-  -- $WA --target Flipped --language objective-c "$W/project.xcodeproj"
-lay settings-warnings
-project_set "$W" 'CLANG_CXX_LANGUAGE_STANDARD = "gnu++11";' || exit 1
-# shellcheck disable=SC2086
-refused "WARNING_CFLAGS beside a C++ standard's arguments" "$W" \
-  "beside CLANG_CXX_LANGUAGE_STANDARD's -fno-cxx-modules" -- $WA --target Plain --language c++ "$W/project.xcodeproj"
+run "$W" $WA --target Plain --language c++ "$W/project.xcodeproj"
+[ "$rc" = 0 ] && [ "$(grep -A3 -x -e -Wno-semicolon-before-method-body "$T/out" | tr '\n' ' ')" = \
+  "-Wno-semicolon-before-method-body -Wall -Wpartial-availability -std=gnu++11 " ] &&
+  grep -A1 -x -e -std=gnu++11 "$T/out" | grep -qx -e -stdlib=libc++ &&
+  pass "WARNING_CFLAGS before a static library's -stdlib=libc++ in C++" ||
+  flunk "WARNING_CFLAGS beside a static library's -stdlib=libc++: exit $rc, $(cut -c1-200 "$T/err")"
 # shellcheck disable=SC2086
 run "$W" $WA --target Plain --language c "$W/project.xcodeproj"
-[ "$rc" = 0 ] && pass "control: a C++ standard leaves Plain's C compile alone" || flunk "control: Plain in c: exit $rc, $(cat "$T/err")"
+[ "$rc" = 0 ] && pass "control: a C++ library leaves Plain's C compile alone" || flunk "control: Plain in c: exit $rc, $(cat "$T/err")"
+# A tool's -stdlib=libc++ no golden shows beside them: settings-warnings-tool's Decoder in C++.
+lay settings-warnings-tool
+# shellcheck disable=SC2086
+refused "WARNING_CFLAGS beside a tool's -stdlib=libc++" "$W" \
+  "WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go beside CLANG_CXX_LIBRARY's -stdlib=libc++" \
+  -- $WA --target Decoder --language c++ "$W/project.xcodeproj"
+# settings-warnings-tool's Decoder puts them before -gmodules, a tool's in C and Objective-C; an application's, and a
+# tool's in C++ (its -stdlib=libc++ taken out), no golden shows.
+GMOD="WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go beside CLANG_ENABLE_MODULE_DEBUGGING's -gmodules"
+lay settings-compile-app
+project_set "$W" 'WARNING_CFLAGS = -Wall;' || exit 1
+# shellcheck disable=SC2086
+refused "WARNING_CFLAGS beside an application's -gmodules" "$W" "$GMOD" -- $WA --target AppOn --language c "$W/project.xcodeproj"
+lay settings-warnings-tool
+sed '/CLANG_CXX_LIBRARY = /d' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" && cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj" || exit 1
+# shellcheck disable=SC2086
+refused "WARNING_CFLAGS beside a tool's -gmodules in C++" "$W" "$GMOD" -- $WA --target Decoder --language c++ "$W/project.xcodeproj"
+# compiler-default compiles as a standard left unset (settings-std-explicit), so beside WARNING_CFLAGS too.
+lay settings-warnings
+# shellcheck disable=SC2086
+run "$W" $WA --target Plain --language c "$W/project.xcodeproj"
+cp "$T/out" "$T/unset"
+project_set "$W" 'GCC_C_LANGUAGE_STANDARD = "compiler-default";' || exit 1
+# shellcheck disable=SC2086
+run "$W" $WA --target Plain --language c "$W/project.xcodeproj"
+[ "$rc" = 0 ] && cmp -s "$T/out" "$T/unset" && grep -q '^-Wpartial-availability$' "$T/out" &&
+  pass "WARNING_CFLAGS with the C standard compiler-default: as with it unset" ||
+  flunk "WARNING_CFLAGS with compiler-default: exit $rc, $(diff "$T/unset" "$T/out" | head -4 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
 # The warnings' arguments are the product type's and ARC's alike wherever a golden shows both: settings-product-types'
 # application, framework and tool compile them as settings-empty's static library does, and settings-objc's Arc as
 # NoArc but for -fobjc-arc and -fobjc-weak. flags gives a warning's arguments for every product type and with ARC.
@@ -622,11 +629,6 @@ run "$W" $WA --target Census --language objective-c "$W/project.xcodeproj"
 [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" &&
   pass "Census with ARC and no WARNING_CFLAGS compiles objective-c as its golden, less those, with -fobjc-arc" ||
   flunk "Census with ARC: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
-gen 'WARNING_CFLAGS = "-Wall";'
-# shellcheck disable=SC2086
-refused "WARNING_CFLAGS beside a -std= Xcode passes, which no golden shows" "$W" \
-  "WARNING_CFLAGS = -Wall (target:Release): no golden shows where its arguments go beside GCC_C_LANGUAGE_STANDARD's -std=gnu11" \
-  -- $ALL --language c "$W/project.xcodeproj"
 gen 'SYSTEM_HEADER_SEARCH_PATHS = inc;'
 # shellcheck disable=SC2086
 refused "SYSTEM_HEADER_SEARCH_PATHS, which CATALOG.txt lacks" "$W" SYSTEM_HEADER_SEARCH_PATHS target:Release -- $ALL \
@@ -687,27 +689,71 @@ gen 'OTHER_CFLAGS = "$(inherited) -DY";'
 project_set "$W" 'OTHER_CFLAGS = "-I$(SRCROOT)/x";' || exit 1
 spaced 'my proj'
 # shellcheck disable=SC2086
-refused "a project path's space in OTHER_CFLAGS through \$(inherited)" "$W2" \
-  'SRCROOT, which it refers to, puts a space in it' 'splits OTHER_CFLAGS then' -- $ALL --language c \
-  "$W2/project.xcodeproj"
+run "$W2" $ALL --language c "$W2/project.xcodeproj"
+has "a project path's space kept within its word in OTHER_CFLAGS through \$(inherited)" '-I@PROJECT@/x' '-DY'
 mkdir -p "$T/b x"
 gen 'OTHER_CFLAGS = "";'
 run "$W" --build-dir "$T/b x" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
 [ "$rc" = 0 ] && grep -qxF -e "-I$T/b x/Release/include" "$T/raw" && grep -qxF -e "-F$T/b x/Release" "$T/raw" &&
   pass "a --build-dir with a space kept within its word in Xcode's default search paths" ||
   flunk "a --build-dir with a space: exit $rc, $(grep -e '^-[IF]' "$T/raw" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
-gen 'OTHER_CFLAGS = "-I$(SRCROOT)/include";'
+# settings-spaced-flags: a project path's space kept within its word in OTHER_CFLAGS and USER_HEADER_SEARCH_PATHS;
+# in OTHER_CPLUSPLUSFLAGS, which no golden splits so, refused. Its WARNING_CFLAGS' -DWC=$(SRCROOT)/w, which Xcode puts
+# after the implicit search paths, is refused for the kept space, as is a -W word's, which no golden shows; a word
+# not starting -W is refused anyway, as one golden does not tell why it moved.
+gen 'OTHER_CFLAGS = "-I$(SRCROOT)/include";\nUSER_HEADER_SEARCH_PATHS = "$(SRCROOT)/u";'
 spaced 'my proj'
 # shellcheck disable=SC2086
-refused "a project path's space in OTHER_CFLAGS, which no golden splits so" "$W2" \
-  "OTHER_CFLAGS = -I$W2/include (target:Release): SRCROOT, which it refers to, puts a space in it ($W2), and no golden pins how Xcode splits OTHER_CFLAGS then" \
-  -- $ALL --language c "$W2/project.xcodeproj"
-gen 'OTHER_CFLAGS = "";\nUSER_HEADER_SEARCH_PATHS = "$(SRCROOT)/u";'
+run "$W2" $ALL --language c "$W2/project.xcodeproj"
+has "a project path's space kept within its word in OTHER_CFLAGS and USER_HEADER_SEARCH_PATHS" \
+  '-I@PROJECT@/include' '-I@PROJECT@/u'
+for wc in '-Wall -DWC=$(SRCROOT)/w' '-Wall -Wfoo=$(SRCROOT)/w'; do
+  gen "WARNING_CFLAGS = \"$wc\";"
+  spaced 'my proj'
+  # shellcheck disable=SC2086
+  refused "WARNING_CFLAGS = $wc, a project path's space in a word" "$W2" WARNING_CFLAGS \
+    'SRCROOT, which it refers to, puts a space in it' 'splits WARNING_CFLAGS then' -- $ALL --language c "$W2/project.xcodeproj"
+done
+for wc in '-Wall -DWC=1' '-Wall -fno-common'; do
+  gen "WARNING_CFLAGS = \"$wc\";"
+  spaced 'my proj'
+  # shellcheck disable=SC2086
+  refused "WARNING_CFLAGS = $wc, a word not starting -W" "$W2" WARNING_CFLAGS 'a word not starting -W' -- \
+    $ALL --language c "$W2/project.xcodeproj"
+done
+gen 'OTHER_CPLUSPLUSFLAGS = "-I$(SRCROOT)/include";'
 spaced 'my proj'
 # shellcheck disable=SC2086
-refused "a project path's space in USER_HEADER_SEARCH_PATHS, which no golden splits so" "$W2" \
-  'USER_HEADER_SEARCH_PATHS' 'SRCROOT, which it refers to, puts a space in it' 'splits USER_HEADER_SEARCH_PATHS then' \
-  -- $ALL --language c "$W2/project.xcodeproj"
+refused "a project path's space in OTHER_CPLUSPLUSFLAGS, which no golden splits so" "$W2" \
+  "OTHER_CPLUSPLUSFLAGS = -I$W2/include (target:Release): SRCROOT, which it refers to, puts a space in it ($W2), and no golden pins how Xcode splits OTHER_CPLUSPLUSFLAGS then" \
+  -- $ALL --language c++ "$W2/project.xcodeproj"
+# settings-quotes-paths' Multi: another setting's spaces, put in GCC_PREPROCESSOR_DEFINITIONS and OTHER_CFLAGS by a
+# reference that is a whole word, split there. Within a word, through an operator, beside a quote, holding a quote
+# or a kept reference's space, or in another setting, no golden pins it: refused.
+gen 'MULTI = "M1 M2=two";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI) M3";\nOTHER_CFLAGS = "-DMF0 $(MULTIFLAGS)";\nMULTIFLAGS = "-DMF1 -DMF2=two";'
+# shellcheck disable=SC2086
+run "$W" $ALL --language c "$W/project.xcodeproj"
+has "another setting's spaces, a whole word's, split in a definition and in OTHER_CFLAGS" '-DM1' '-DM2=two' '-DM3' \
+  '-DMF0' '-DMF1' '-DMF2=two'
+while IFS='|' read -r v why <&3; do
+  gen "$v"
+  # shellcheck disable=SC2086
+  refused "a splice $v, which no golden pins" "$W" "$why" 'puts a space, tab, quote or backslash in it' -- \
+    $ALL --language c "$W/project.xcodeproj"
+done 3<<'EOF'
+MULTI = "M1 M2";\nGCC_PREPROCESSOR_DEFINITIONS = "X$(MULTI)";|GCC_PREPROCESSOR_DEFINITIONS
+MULTI = "M1 M2";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI)X";|GCC_PREPROCESSOR_DEFINITIONS
+MULTI = "M1 M2";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI:lower)";|GCC_PREPROCESSOR_DEFINITIONS
+MULTI = "M1 M2";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI) Q=\\"a\\"";|GCC_PREPROCESSOR_DEFINITIONS
+MULTI = "M1 Q=\\"a\\"";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI)";|GCC_PREPROCESSOR_DEFINITIONS
+INNER = "M1 M2";\nMULTI = "X$(INNER)";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI)";|GCC_PREPROCESSOR_DEFINITIONS
+MULTI = "M1 M2";\nHEADER_SEARCH_PATHS = "$(MULTI)";|HEADER_SEARCH_PATHS
+EOF
+gen 'MULTI = "$(SRCROOT)/a M2";\nGCC_PREPROCESSOR_DEFINITIONS = "$(MULTI)";'
+spaced 'my proj'
+# shellcheck disable=SC2086
+refused "a splice holding a project path's space, which no golden pins" "$W2" GCC_PREPROCESSOR_DEFINITIONS \
+  'MULTI, which it refers to, puts a space, tab, quote or backslash in it' -- $ALL --language c "$W2/project.xcodeproj"
 gen 'MY_DIR = "a b";\nGCC_PREPROCESSOR_DEFINITIONS = "D=$(MY_DIR)";'
 # shellcheck disable=SC2086
 refused "another setting's space, put in a definition by a reference" "$W" \
@@ -770,7 +816,8 @@ for dn in 'q"d' "q'd" 'q\d' 'd$x'; do
     "$W2/project.xcodeproj"
 done
 # Quotes in GCC_PREPROCESSOR_DEFINITIONS as settings-quotes' golden shows them, opening within a word (NAME="Foo",
-# E"C"D, S='q r'); any other shape no golden pins is refused, and so are quotes within a word in other settings.
+# E"C"D, S='q r'); any other shape no golden pins is refused, and so are quotes within a word in settings no golden
+# shows them in.
 setv GCC_PREPROCESSOR_DEFINITIONS "NAME=\"Foo\" A=\"x y\" E\"C\"D S='q r' X'T'U"
 # shellcheck disable=SC2086
 run "$W" $ALL --language c "$W/project.xcodeproj"
@@ -807,18 +854,28 @@ gen 'GCC_PREPROCESSOR_DEFINITIONS = "A=$x";'
 # shellcheck disable=SC2086
 refused "a definition with a \$ not before a bracket" "$W" GCC_PREPROCESSOR_DEFINITIONS 'a $ not before ( or {' -- \
   $ALL --language c "$W/project.xcodeproj"
-setv OTHER_CFLAGS '-DNAME="Foo"'
+# settings-quotes-cflags: either quote within OTHER_CFLAGS' words; settings-quotes-paths: a double quote within a
+# search path's.
+setv OTHER_CFLAGS "-DQ=x\"y -Dz\"w -DR=x'y -Dv'u -DNAME=\"Foo\""
 # shellcheck disable=SC2086
-refused "a double quote opening within a word of OTHER_CFLAGS, which no golden shows" "$W" OTHER_CFLAGS \
-  'a double quote opening within a word' -- $ALL --language c "$W/project.xcodeproj"
-setv OTHER_CFLAGS "-DS='q r'"
+run "$W" $ALL --language c "$W/project.xcodeproj"
+has "quotes opening within OTHER_CFLAGS' words, as settings-quotes-cflags' goldens" '-DQ=xy -Dzw' '-DR=xy -Dvu' \
+  '-DNAME=Foo'
+gen 'HEADER_SEARCH_PATHS = "q\\"a b\\"c";\nUSER_HEADER_SEARCH_PATHS = "u\\"a b\\"c";\nFRAMEWORK_SEARCH_PATHS = "f\\"a b\\"c";'
 # shellcheck disable=SC2086
-refused "a single quote within a word of OTHER_CFLAGS, which no golden shows" "$W" OTHER_CFLAGS 'a single quote' -- \
-  $ALL --language c "$W/project.xcodeproj"
-setv HEADER_SEARCH_PATHS 'inc"x y"'
+run "$W" $ALL --language c "$W/project.xcodeproj"
+has "a double quote opening within a search path's word, as settings-quotes-paths' golden" '-Iqa bc' '-Iua bc' \
+  '-Ffa bc'
+for sp in HEADER_SEARCH_PATHS USER_HEADER_SEARCH_PATHS FRAMEWORK_SEARCH_PATHS; do
+  setv $sp "inc'x y'"
+  # shellcheck disable=SC2086
+  refused "a single quote opening within a word of $sp, which no golden shows" "$W" $sp \
+    'a single quote opening within a word' -- $ALL --language c "$W/project.xcodeproj"
+done
+setv OTHER_CPLUSPLUSFLAGS '-DNAME="Foo"'
 # shellcheck disable=SC2086
-refused "a double quote opening within a search path's word, which no golden shows" "$W" HEADER_SEARCH_PATHS \
-  'a double quote opening within a word' -- $ALL --language c "$W/project.xcodeproj"
+refused "a double quote opening within a word of OTHER_CPLUSPLUSFLAGS, which no golden shows" "$W" \
+  OTHER_CPLUSPLUSFLAGS 'a double quote opening within a word' -- $ALL --language c++ "$W/project.xcodeproj"
 gen 'GCC_PREFIX_HEADER = "a\\nb.h";'
 # shellcheck disable=SC2086
 refused "an argument with a line break" "$W" GCC_PREFIX_HEADER 'line break' -- $ALL --language c "$W/project.xcodeproj"
@@ -842,8 +899,8 @@ lay_plain settings-inherited-bottom
 refused "an arch ARCHS lacks" "$W" CURRENT_ARCH x86_64 ARCHS arm64 -- $ALL --language c "$W/project.xcodeproj"
 # ONLY_ACTIVE_ARCH = YES (settings-debug's Debug): with one arch, the compile Xcode ran for it with ONLY_ACTIVE_ARCH =
 # NO, as Debug's golden, built with the capture's ARCHS=x86_64 on an arm64 host, is settings-archs' X86 (ARCHS =
-# x86_64, ONLY_ACTIVE_ARCH = NO) but for the configuration's and target's names. With more, ARCHS is refused, and
-# under --all-refusals listed once, as the settings' list has it, flags adding no line calling it unset.
+# x86_64, ONLY_ACTIVE_ARCH = NO) but for the configuration's and target's names. With more, the same: the compile
+# for the arch asked, as settings-debug-archs' Both, x86_64 arm64, built with the fallback, compiled x86_64.
 sed 's|/Debug/Lib\.build/Lib-|/Release/X86.build/X86-|; s|/Debug/Lib\.build/|/Release/X86.build/|; s|@BUILD@/Debug|@BUILD@/Release|; s|/Lib\.c$|/X86.c|' \
   "$FX/settings-debug/golden.flags.Lib.c.txt" | cmp -s - "$FX/settings-archs/golden.flags.X86.c.txt" &&
   pass "settings-debug's Debug compiles as settings-archs' X86 but for the names" ||
@@ -852,11 +909,10 @@ lay_plain settings-debug
 project_set "$W" 'MACOSX_DEPLOYMENT_TARGET = 10.9;' || exit 1
 _dbg="--configuration Debug --build-dir $B --sdk-path $S --developer-dir $D --target Lib --language c $W/project.xcodeproj"
 # shellcheck disable=SC2086
-refused "ONLY_ACTIVE_ARCH = YES with two archs" "$W" 'ARCHS (default:27): ONLY_ACTIVE_ARCH is YES (project:Debug)' \
-  'more than one architecture (arm64 x86_64)' -- $_dbg
-[ "$(wc -l <"$T/cerr" | tr -d ' ')" = 1 ] && ! grep -q 'unset' "$T/cerr" &&
-  pass "ONLY_ACTIVE_ARCH = YES with two archs: one line, the settings', none calling ARCHS unset" ||
-  flunk "ONLY_ACTIVE_ARCH = YES with two archs: $(cat "$T/cerr")"
+run "$W" --arch x86_64 $_dbg
+[ "$rc" = 0 ] && [ ! -s "$T/err" ] && grep -qxF 'x86_64-apple-macos10.9' "$T/out" &&
+  pass "ONLY_ACTIVE_ARCH = YES with two archs: x86_64's compile, as settings-debug-archs' Both" ||
+  flunk "ONLY_ACTIVE_ARCH = YES with two archs: exit $rc, $(cut -c1-200 "$T/err")"
 lay_plain settings-debug
 project_set "$W" 'CURRENT_ARCH = "$(TARGET_NAME:frob)";' || exit 1
 # shellcheck disable=SC2086
@@ -878,37 +934,46 @@ cline() {  # WHAT N TEXT: line N of $T/cerr holds TEXT
 }
 # Product types: Xcode's defaults for each, as its goldens show them (settings-product-types' App, Tool and Fw,
 # settings-more-products' Bundle and Dylib, settings-unit-test's Tests), give the goldens' arguments in the goldens'
-# languages; elsewhere they are refused.
+# languages, and in C and Objective-C, whose rows name no product type, for the rest (a bundle's C and a dynamic
+# library's Objective-C, which no golden compiles, inferred); in C++ and Objective-C++, a type no golden shows there is
+# refused.
 as_type() {  # LINES TYPE: gen LINES, its Lib a com.apple.product-type.TYPE
   gen "$1"
   sed "s/com\.apple\.product-type\.library\.static/com.apple.product-type.$2/" "$W/project.xcodeproj/project.pbxproj" >"$T/pbx" &&
     cp "$T/pbx" "$W/project.xcodeproj/project.pbxproj"
 }
 # The evidence. GCC_SYMBOLS_PRIVATE_EXTERN: Xcode's YES in two types, an application and a tool, each
-# -fvisibility=hidden in Objective-C, and no other golden prints it or compiles so. GCC_INLINES_ARE_PRIVATE_EXTERN: Xcode's YES in five types
-# in Objective-C and in Dylib's C, none passing -fvisibility-inlines-hidden. CLANG_ENABLE_MODULES = NO in two types,
+# -fvisibility=hidden in every language, and no other golden prints it or compiles so. GCC_INLINES_ARE_PRIVATE_EXTERN:
+# Xcode's YES in five types in Objective-C and in Dylib's C, none passing -fvisibility-inlines-hidden, and in an
+# application's, a tool's and a framework's C++ and Objective-C++, each passing it. CLANG_ENABLE_MODULES = NO in two types,
 # settings-compile's Off (a static library, all four languages) and Fw, and no compile of theirs names a module.
 _ev=1
+: >"$T/vis"; : >"$T/inl"
 for g in "$FX"/*/golden.settings.*.txt; do
   f=${g%/golden.settings.*}; f=${f##*/}; tc=${g##*/golden.settings.}; t=${tc%.*.txt}
   pending "$f" && continue
   for c in "$FX/$f"/golden.flags."$t".*.txt; do
     [ -f "$c" ] || continue
+    grep -qxF "$f/${c##*/}" "$FX/PENDING-FLAGS" && continue
     if grep -qx 'GCC_SYMBOLS_PRIVATE_EXTERN = YES' "$g"; then
-      case $c in (*.objective-c.txt) grep -qx -e -fvisibility=hidden "$c" || _ev=0 ;; esac
+      grep -qx -e -fvisibility=hidden "$c" || _ev=0
       sed -n 's/^PRODUCT_TYPE = //p' "$g" >>"$T/vis"
-    else ! grep -q -e -fvisibility "$c" || _ev=0; fi
+    else ! grep -qx -e -fvisibility=hidden "$c" || _ev=0; fi
     if grep -qx 'GCC_INLINES_ARE_PRIVATE_EXTERN = YES' "$g"; then
-      ! grep -q -e -fvisibility-inlines "$c" || _ev=0
+      case $c in
+        (*c++.txt) grep -qx -e -fvisibility-inlines-hidden "$c" || _ev=0 ;;
+        (*) ! grep -q -e -fvisibility-inlines "$c" || _ev=0 ;;
+      esac
       echo "$(sed -n 's/^PRODUCT_TYPE = //p' "$g") ${c##*.flags.$t.}" >>"$T/inl"
-    fi
+    else ! grep -q -e -fvisibility-inlines "$c" || _ev=0; fi
   done
 done
 [ "$_ev" = 1 ] && [ "$(sort -u "$T/vis" | tr '\n' ' ')" = 'com.apple.product-type.application com.apple.product-type.tool ' ] &&
   grep -qx 'com.apple.product-type.library.dynamic c.txt' "$T/inl" &&
-  [ "$(grep -c 'objective-c.txt$' "$T/inl")" -ge 5 ] && ! grep -q 'c++' "$T/inl" &&
-  pass "-fvisibility=hidden is GCC_SYMBOLS_PRIVATE_EXTERN's YES, in an application and a tool; Xcode's GCC_INLINES_ARE_PRIVATE_EXTERN gives nothing in C and Objective-C" ||
-  flunk "the visibility evidence: $(sort -u "$T/vis" | tr '\n' ' '); $(sort -u "$T/inl" | tr '\n' ' ')"
+  [ "$(grep -c 'objective-c.txt$' "$T/inl")" -ge 5 ] &&
+  [ "$(grep 'c++' "$T/inl" | cut -d' ' -f1 | sort -u | tr '\n' ' ')" = 'com.apple.product-type.application com.apple.product-type.framework com.apple.product-type.tool ' ] &&
+  pass "-fvisibility=hidden is GCC_SYMBOLS_PRIVATE_EXTERN's YES, in an application and a tool; Xcode's GCC_INLINES_ARE_PRIVATE_EXTERN gives nothing in C and Objective-C, and -fvisibility-inlines-hidden in theirs and a framework's C++" ||
+  flunk "the visibility evidence ($_ev): $(sort -u "$T/vis" | tr '\n' ' '); $(sort -u "$T/inl" | tr '\n' ' ')"
 _ev=1
 grep -qx 'CLANG_ENABLE_MODULES = NO' "$FX/settings-compile/golden.settings.Off.Release.txt" &&
   grep -qx 'CLANG_ENABLE_MODULES = NO' "$FX/settings-product-types/golden.settings.Fw.Release.txt" &&
@@ -923,7 +988,7 @@ grep -qx -e -fmodules "$FX/settings-compile/golden.flags.On.c.txt" || _ev=0
 # -target, the same in all four languages, and -fmodules after the standard's -std= (and -stdlib=, -fobjc-weak), before
 # gnu++11's -fno-cxx-modules. settings-standards' Gnu99 (C, C++) and settings-empty (all four), set so, compile as
 # their goldens with those added. Refused: another product type, as no golden shows modules in one; a level's
-# CLANG_MODULES_BUILD_SESSION_FILE, as only Xcode's own is pinned; WARNING_CFLAGS beside -fmodules; another value.
+# CLANG_MODULES_BUILD_SESSION_FILE, as only Xcode's own is pinned; another value.
 sed -n '/^x86_64-apple-macos/,/^-Wno-trigraphs$/p' "$FX/settings-compile/golden.flags.On.c.txt" | sed '1d;$d' >"$T/modargs"
 _ev=1
 [ "$(wc -l <"$T/modargs" | tr -d ' ')" = 5 ] && [ "$(grep -c module "$T/modargs")" = 5 ] || _ev=0
@@ -940,16 +1005,17 @@ done
 [ "$_ev" = 1 ] &&
   pass "settings-compile On's module arguments: five after -target in each language, -fmodules after the standard's, before -fno-cxx-modules" ||
   flunk "settings-compile On's module arguments are not as the modules rule reads them: $(tr '\n' ' ' <"$T/modargs")"
-with_modules() {  # < golden-less-lists: On's module arguments added where On has them
-  awk -v args="$(tr '\n' ' ' <"$T/modargs")" '
+with_modules() {  # [CXX] < golden-less-lists: On's module arguments added where On has them; with CXX, the standard left
+  # unset, -fno-cxx-modules after -fmodules, as settings-warnings-beside's Modules shows it
+  awk -v args="$(tr '\n' ' ' <"$T/modargs")" -v cxx="${1:-}" '
     { print }
     /^x86_64-apple-macos/ { n = split(args, a, " "); for (i = 1; i <= n; i++) print a[i]; m++ }
-    /^-std=/ { print "-fmodules"; m++ }
+    /^-std=/ { print "-fmodules"; if (cxx) print "-fno-cxx-modules"; m++ }
     END { exit m != 2 }'
 }
 lay settings-standards
 project_set "$W" 'CLANG_ENABLE_MODULES = YES;' || exit 1
-for l in c c++; do
+for l in c; do
   expect "$FX/settings-standards/golden.flags.Gnu99.$l.txt" settings-standards Gnu99 "$l" | with_modules >"$T/want" ||
     flunk "settings-standards' Gnu99 $l: no place for the module arguments"
   run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Gnu99 --language "$l" "$W/project.xcodeproj"
@@ -960,25 +1026,26 @@ done
 lay settings-empty
 project_set "$W" 'CLANG_ENABLE_MODULES = YES;' || exit 1
 for l in c objective-c c++ objective-c++; do
+  case $l in (*c++) cx=1 ;; (*) cx= ;; esac
   expect "$FX/settings-empty/golden.flags.Lib.$l.txt" settings-empty Lib "$l" | with_std "$(default_std "$l")" |
-    with_modules >"$T/want" || flunk "settings-empty's $l: no place for the module arguments"
+    with_modules $cx >"$T/want" || flunk "settings-empty's $l: no place for the module arguments"
   run "$W" --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language "$l" "$W/project.xcodeproj"
   [ "$rc" = 0 ] && cmp -s "$T/out" "$T/want" &&
     pass "settings-empty with CLANG_ENABLE_MODULES = YES compiles $l as its golden with On's module arguments" ||
     flunk "settings-empty with modules, in $l: exit $rc, $(diff "$T/want" "$T/out" | head -6 | tr '\n' ' ') $(cut -c1-200 "$T/err")"
 done
-for _ty in application tool; do
+for _ty in bundle; do
   as_type 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = YES;' $_ty
   # shellcheck disable=SC2086
   refused "CLANG_ENABLE_MODULES = YES in a $_ty" "$W" 'CLANG_ENABLE_MODULES = YES (target:Release)' \
-    "objective-c for a com.apple.product-type.$_ty, only for a com.apple.product-type.library.static" -- $ALL \
+    "objective-c for a com.apple.product-type.$_ty, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool" -- $ALL \
     --language objective-c "$W/project.xcodeproj"
 done
 # A framework's is refused past its header maps' refusal (HEADERMAP_USES_VFS, modules YES and DEFINES_MODULE NO).
 as_type 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = YES;' framework
 # shellcheck disable=SC2086
 run "$W" --all-refusals $ALL --language objective-c "$W/project.xcodeproj"
-grep -q 'CLANG_ENABLE_MODULES = YES (target:Release): no golden pins its clang arguments in objective-c for a com.apple.product-type.framework, only for a com.apple.product-type.library.static' "$T/err" &&
+grep -q 'CLANG_ENABLE_MODULES = YES (target:Release): no golden pins its clang arguments in objective-c for a com.apple.product-type.framework, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool' "$T/err" &&
   pass "CLANG_ENABLE_MODULES = YES in a framework: refused past its header maps" ||
   flunk "CLANG_ENABLE_MODULES = YES in a framework: exit $rc, $(cut -c1-300 "$T/err")"
 gen 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = YES;\nCLANG_MODULES_BUILD_SESSION_FILE = /tmp/session;'
@@ -986,10 +1053,6 @@ gen 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = YES;\nCLANG_MODULES_BUILD_SESSIO
 refused "a level's CLANG_MODULES_BUILD_SESSION_FILE beside CLANG_ENABLE_MODULES = YES" "$W" \
   'CLANG_MODULES_BUILD_SESSION_FILE = /tmp/session (target:Release) with CLANG_ENABLE_MODULES = YES' -- $ALL \
   --language c "$W/project.xcodeproj"
-gen 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = YES;\nWARNING_CFLAGS = -Wall;'
-# shellcheck disable=SC2086
-refused "WARNING_CFLAGS beside -fmodules" "$W" "beside CLANG_ENABLE_MODULES's -fmodules" -- $ALL --language c \
-  "$W/project.xcodeproj"
 gen 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = yes;'
 # shellcheck disable=SC2086
 refused "CLANG_ENABLE_MODULES = yes" "$W" 'CLANG_ENABLE_MODULES = yes (target:Release): no golden pins its clang arguments in c' -- \
@@ -1027,17 +1090,19 @@ for nv in GCC_NO_COMMON_BLOCKS=YES GCC_NO_COMMON_BLOCKS=NO ENABLE_NS_ASSERTIONS=
   CLANG_CXX_LIBRARY=libc++ CLANG_ENABLE_OBJC_WEAK=YES CLANG_ENABLE_OBJC_WEAK=NO CLANG_ENABLE_CODE_COVERAGE=YES \
   CLANG_ENABLE_CODE_COVERAGE=NO; do
   _why="${nv%=*} = ${nv#*=} (target:Release): no golden pins its clang arguments in"
-  _ty="for a com.apple.product-type.tool, only for a com.apple.product-type.library.static"
-  as_type "OTHER_CFLAGS = \"\";\\n${nv%=*} = ${nv#*=};" tool
+  # The On values (settings-compile's On, AppOn, ToolOn, FwOn) and the Off values (Off, AppOff, ToolOff, FwOff).
+  _ty="for a com.apple.product-type.bundle, only for a com.apple.product-type.library.static, a com.apple.product-type.application, a com.apple.product-type.tool, a com.apple.product-type.framework"
+  as_type "OTHER_CFLAGS = \"\";\\n${nv%=*} = ${nv#*=};" bundle
   # shellcheck disable=SC2086
-  refused "${nv%=*} = ${nv#*=} for a tool, in objective-c" "$W" "$_why objective-c $_ty" -- $ALL \
-    --language objective-c "$W/project.xcodeproj"
-  # A tool's C++ compile is refused first for Xcode's GCC_SYMBOLS_PRIVATE_EXTERN, which no golden shows in C++.
+  run "$W" --all-refusals $ALL --language objective-c "$W/project.xcodeproj"
+  grep -qF "$_why objective-c $_ty" "$T/err" && [ "$rc" = 1 ] && [ ! -s "$T/out" ] &&
+    pass "${nv%=*} = ${nv#*=} for a bundle, in objective-c: refused, naming the types" ||
+    flunk "${nv%=*} = ${nv#*=} for a bundle, in objective-c: exit $rc, $(cut -c1-300 "$T/err")"
   [ "${nv%=*}" = CLANG_ENABLE_OBJC_WEAK ] && continue
   # shellcheck disable=SC2086
   run "$W" --all-refusals $ALL --language c++ "$W/project.xcodeproj"
-  grep -qF "$_why c++ $_ty" "$T/err" && pass "${nv%=*} = ${nv#*=} for a tool, in c++: refused, naming the type" ||
-    flunk "${nv%=*} = ${nv#*=} for a tool, in c++: exit $rc, $(cut -c1-300 "$T/err")"
+  grep -qF "$_why c++ $_ty" "$T/err" && pass "${nv%=*} = ${nv#*=} for a bundle, in c++: refused, naming the types" ||
+    flunk "${nv%=*} = ${nv#*=} for a bundle, in c++: exit $rc, $(cut -c1-300 "$T/err")"
 done
 for nv in GCC_NO_COMMON_BLOCKS=maybe ENABLE_NS_ASSERTIONS=maybe ENABLE_STRICT_OBJC_MSGSEND=maybe \
   GCC_ENABLE_OBJC_EXCEPTIONS=maybe CLANG_CXX_LIBRARY=libstdc++ CLANG_ENABLE_OBJC_WEAK=maybe CLANG_ENABLE_CODE_COVERAGE=maybe; do
@@ -1049,6 +1114,23 @@ for nv in GCC_NO_COMMON_BLOCKS=maybe ENABLE_NS_ASSERTIONS=maybe ENABLE_STRICT_OB
       -- $ALL --language "$l" "$W/project.xcodeproj"
   done
 done
+# A framework's On values, as settings-compile-framework-on's FwOn shows them: its goldens are ToolOn's but for the
+# module name, the VFS overlay and the header map it reads (which modules YES brings, refused for a framework) and a
+# tool's -fvisibility=hidden. With modules NO, as ColorPicker, they compile there.
+_ev=1
+for l in c objective-c c++ objective-c++; do
+  grep -v -e '^-fmodule-name=' -e '^-ivfsoverlay$' -e 'VFS/all-product-headers\.yaml$' -e 'all-non-framework-target-headers\.hmap$' \
+    "$FX/settings-compile-framework-on/golden.flags.FwOn.$l.txt" | sed 's/FwOn/X/g' >"$T/fwon"
+  grep -v -e '^-fvisibility=hidden$' -e 'all-target-headers\.hmap$' "$FX/settings-compile-tool/golden.flags.ToolOn.$l.txt" |
+    sed 's/ToolOn/X/g' | cmp -s - "$T/fwon" || _ev=0
+done
+[ "$_ev" = 1 ] && pass "settings-compile-framework-on's FwOn compiles the On values as ToolOn, in each language" ||
+  flunk "FwOn's goldens are not ToolOn's but for its modules and visibility"
+as_type 'OTHER_CFLAGS = "";\nCLANG_ENABLE_MODULES = NO;\nGCC_NO_COMMON_BLOCKS = YES;\nENABLE_NS_ASSERTIONS = NO;\nENABLE_STRICT_OBJC_MSGSEND = YES;\nCLANG_CXX_LIBRARY = libc++;\nGCC_ENABLE_OBJC_EXCEPTIONS = YES;\nCLANG_ENABLE_CODE_COVERAGE = YES;' framework
+# shellcheck disable=SC2086
+run "$W" $ALL --language objective-c++ "$W/project.xcodeproj"
+has "a framework's On values, modules NO, in Objective-C++, as FwOn" -fno-common -DNS_BLOCK_ASSERTIONS=1 \
+  -DOBJC_OLD_DISPATCH_PROTOTYPES=0 -stdlib=libc++
 # CLANG_ENABLE_OBJC_WEAK = YES with ARC unset, in a static library: -fobjc-weak after the standard's -std=, as On.
 gen 'OTHER_CFLAGS = "";\nCLANG_ENABLE_OBJC_WEAK = YES;'
 # shellcheck disable=SC2086
@@ -1056,18 +1138,19 @@ run "$W" $ALL --language objective-c "$W/project.xcodeproj"
 [ "$rc" = 0 ] && [ "$(grep -A1 '^-std=' "$T/out" | tr '\n' ' ')" = "-std=gnu11 -fobjc-weak " ] &&
   pass "CLANG_ENABLE_OBJC_WEAK = YES, ARC unset: -fobjc-weak after -std=" ||
   flunk "CLANG_ENABLE_OBJC_WEAK = YES, ARC unset: exit $rc, $(grep -A1 '^-std=' "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
-# GCC_PREPROCESSOR_DEFINITIONS beside -fno-common or -DNS_BLOCK_ASSERTIONS=1, which no golden holds together: refused;
+# GCC_PREPROCESSOR_DEFINITIONS after -fno-common and before -DNS_BLOCK_ASSERTIONS=1 (settings-compile-defines' OnDefs);
 # beside their NO and YES, which give nothing, where the goldens put definitions.
 gen 'GCC_NO_COMMON_BLOCKS = YES;\nGCC_PREPROCESSOR_DEFINITIONS = FOO;'
 # shellcheck disable=SC2086
-refused "definitions beside -fno-common" "$W" \
-  "GCC_PREPROCESSOR_DEFINITIONS = FOO (target:Release): no golden shows where its arguments go beside GCC_NO_COMMON_BLOCKS's -fno-common" \
-  -- $ALL --language c "$W/project.xcodeproj"
+run "$W" $ALL --language c "$W/project.xcodeproj"
+[ "$rc" = 0 ] && [ "$(grep -B1 '^-DFOO$' "$T/out" | tr '\n' ' ')" = "-fno-common -DFOO " ] &&
+  pass "definitions after -fno-common" || flunk "definitions after -fno-common: exit $rc, $(cut -c1-200 "$T/err")"
 gen 'ENABLE_NS_ASSERTIONS = NO;\nGCC_PREPROCESSOR_DEFINITIONS = FOO;'
 # shellcheck disable=SC2086
-refused "definitions beside -DNS_BLOCK_ASSERTIONS=1" "$W" \
-  "GCC_PREPROCESSOR_DEFINITIONS = FOO (target:Release): no golden shows where its arguments go beside ENABLE_NS_ASSERTIONS's -DNS_BLOCK_ASSERTIONS=1" \
-  -- $ALL --language objective-c "$W/project.xcodeproj"
+run "$W" $ALL --language objective-c "$W/project.xcodeproj"
+[ "$rc" = 0 ] && [ "$(grep -A1 '^-DFOO$' "$T/out" | tr '\n' ' ')" = "-DFOO -DNS_BLOCK_ASSERTIONS=1 " ] &&
+  pass "definitions before -DNS_BLOCK_ASSERTIONS=1" ||
+  flunk "definitions before -DNS_BLOCK_ASSERTIONS=1: exit $rc, $(grep -A1 '^-DFOO$' "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
 gen 'GCC_NO_COMMON_BLOCKS = YES;\nGCC_PREPROCESSOR_DEFINITIONS = "$(inherited)";'
 # shellcheck disable=SC2086
 run "$W" $ALL --language c "$W/project.xcodeproj"
@@ -1117,16 +1200,15 @@ for tl in bundle:objective-c library.dynamic:c library.dynamic:objective-c; do
   [ "$rc" = 0 ] && ! grep -q -e -fvisibility "$T/out" && pass "a ${tl%:*}'s ${tl#*:} compile: no visibility argument" ||
     flunk "a ${tl%:*}'s ${tl#*:} compile: exit $rc, $(grep -e -fvisibility "$T/out") $(cut -c1-200 "$T/err")"
 done
-as_type 'OTHER_CFLAGS = "";' application
-# shellcheck disable=SC2086
-refused "an application's C compile, where no golden shows GCC_SYMBOLS_PRIVATE_EXTERN" "$W" \
-  'GCC_SYMBOLS_PRIVATE_EXTERN = YES (default:27): no golden pins its clang arguments in c' -- $ALL --language c \
-  "$W/project.xcodeproj"
-census "an application's C compile: GCC_SYMBOLS_PRIVATE_EXTERN and GCC_DYNAMIC_NO_PIC" 2 c
-cline "then GCC_DYNAMIC_NO_PIC" 2 'GCC_DYNAMIC_NO_PIC = NO (default:27): no golden pins its clang arguments in c'
-census "an application's C++ compile: each of the three" 3 c++
-cline "GCC_INLINES_ARE_PRIVATE_EXTERN, which no golden shows in C++" 2 \
-  'GCC_INLINES_ARE_PRIVATE_EXTERN = YES (default:27): no golden pins its clang arguments in c++'
+for tl in application:c application:c++ tool:objective-c++; do
+  as_type 'OTHER_CFLAGS = "";' "${tl%:*}"
+  # shellcheck disable=SC2086
+  run "$W" $ALL --language "${tl#*:}" "$W/project.xcodeproj"
+  case ${tl#*:} in (*c++) want='-fvisibility=hidden -fvisibility-inlines-hidden' ;; (*) want=-fvisibility=hidden ;; esac
+  [ "$rc" = 0 ] && [ "$(grep -e -fvisibility "$T/out" | tr '\n' ' ')" = "$want " ] &&
+    pass "a ${tl%:*}'s ${tl#*:} compile: Xcode's defaults give $want" ||
+    flunk "a ${tl%:*}'s ${tl#*:} compile: exit $rc, $(grep -e -fvisibility "$T/out" | tr '\n' ' ') $(cut -c1-200 "$T/err")"
+done
 for nv in GCC_SYMBOLS_PRIVATE_EXTERN=YES GCC_INLINES_ARE_PRIVATE_EXTERN=YES GCC_DYNAMIC_NO_PIC=NO GCC_DYNAMIC_NO_PIC=YES; do
   gen "${nv%=*} = ${nv#*=};"
   # shellcheck disable=SC2086
@@ -1148,15 +1230,17 @@ for l in c objective-c c++ objective-c++; do
   gen 'OTHER_CFLAGS = "";'
 done
 gen 'CLANG_ENABLE_MODULES = NO;\nDEFINES_MODULE = YES;'
-# shellcheck disable=SC2086
-refused "DEFINES_MODULE = YES for a static library, which no golden shows" "$W" \
-  'DEFINES_MODULE = YES (target:Release): no golden pins its clang arguments in objective-c' \
-  'for a com.apple.product-type.library.static, only for a com.apple.product-type.framework' -- $ALL \
-  --language objective-c "$W/project.xcodeproj"
+for l in c objective-c; do
+  # shellcheck disable=SC2086
+  refused "DEFINES_MODULE = YES for a static library with modules NO, in $l, which no golden shows" "$W" \
+    "DEFINES_MODULE = YES (target:Release): no golden pins its clang arguments in $l" \
+    'for a com.apple.product-type.library.static, only for a com.apple.product-type.framework' -- $ALL \
+    --language $l "$W/project.xcodeproj"
+done
 as_type 'CLANG_ENABLE_MODULES = NO;\nDEFINES_MODULE = YES;' framework
 # shellcheck disable=SC2086
-refused "DEFINES_MODULE = YES for a framework, in C, which no golden shows" "$W" \
-  'DEFINES_MODULE = YES (target:Release): no golden pins its clang arguments in c' -- $ALL --language c \
+refused "DEFINES_MODULE = YES for a framework, in C++, which no golden shows" "$W" \
+  'DEFINES_MODULE = YES (target:Release): no golden pins its clang arguments in c++' -- $ALL --language c++ \
   "$W/project.xcodeproj"
 as_type 'CLANG_ENABLE_MODULES = YES;\nDEFINES_MODULE = YES;' framework
 # shellcheck disable=SC2086
@@ -1165,7 +1249,7 @@ grep -q 'DEFINES_MODULE = YES (target:Release): no golden pins' "$T/err" &&
   grep -q 'CLANG_ENABLE_MODULES = YES (target:Release): no golden pins' "$T/err" &&
   pass "DEFINES_MODULE = YES for a framework with CLANG_ENABLE_MODULES = YES: both refused" ||
   flunk "DEFINES_MODULE = YES with modules YES: exit $rc, $(cut -c1-300 "$T/err")"
-# A unit test's testing search paths: -iframework, in Objective-C alone, with no OTHER_CFLAGS beside them.
+# A unit test's testing search paths: -iframework, in C and Objective-C, before OTHER_CFLAGS (settings-unit-test-more).
 # Its product-type check guards a later capture: today the table gives no product type but a unit test a
 # SYSTEM_FRAMEWORK_SEARCH_PATHS of its own, so no input reaches it.
 tab=$HERE/../../src/xcode/defaults_27.h
@@ -1180,20 +1264,31 @@ run "$W" $ALL --language objective-c "$W/project.xcodeproj"
 has "a unit test's Objective-C compile: Xcode's testing framework path, -iframework" -iframework \
   "@DEVELOPER@/Platforms/MacOSX.platform/Developer/Library/Frameworks"
 # shellcheck disable=SC2086
-refused "a unit test's C compile, where no golden shows the testing search paths" "$W" \
-  'SYSTEM_FRAMEWORK_SEARCH_PATHS =   ' 'no golden shows where its arguments go but for a unit test' -- $ALL --language c \
-  "$W/project.xcodeproj"
+run "$W" $ALL --language c "$W/project.xcodeproj"
+has "a unit test's C compile: Xcode's testing framework path, -iframework" -iframework \
+  "@DEVELOPER@/Platforms/MacOSX.platform/Developer/Library/Frameworks"
+# shellcheck disable=SC2086
+run "$W" --all-refusals $ALL --language c++ "$W/project.xcodeproj"
+[ "$rc" = 1 ] && [ ! -s "$T/raw" ] &&
+  grep -q 'SYSTEM_FRAMEWORK_SEARCH_PATHS =   .*no golden shows where its arguments go but for a unit test.*, in c or objective-c$' "$T/err" &&
+  pass "a unit test's C++ compile, where no golden shows the testing search paths: refused" ||
+  flunk "a unit test's C++ compile: exit $rc, $(cut -c1-300 "$T/err")"
 refused "a unit test's Objective-C compile without --developer-dir, which its testing search paths refer to" "$W" \
   SYSTEM_FRAMEWORK_SEARCH_PATHS --developer-dir -- --build-dir "$B" --sdk-path "$S" --target Lib --language objective-c \
   "$W/project.xcodeproj"
 as_type 'OTHER_CFLAGS = "-DX";' bundle.unit-test
-# shellcheck disable=SC2086
-refused "a unit test's testing search paths beside OTHER_CFLAGS" "$W" 'beside OTHER_CFLAGS or a prefix header' -- $ALL \
-  --language objective-c "$W/project.xcodeproj"
+for l in c objective-c; do
+  # shellcheck disable=SC2086
+  run "$W" $ALL --language $l "$W/project.xcodeproj"
+  [ "$rc" = 0 ] && grep -A2 -x -e -iframework "$T/out" | tr '\n' ' ' |
+    grep -qxF -e '-iframework @DEVELOPER@/Platforms/MacOSX.platform/Developer/Library/Frameworks -DX ' &&
+    pass "a unit test's testing search paths before OTHER_CFLAGS in $l, as settings-unit-test-more's" ||
+    flunk "a unit test's testing search paths beside OTHER_CFLAGS in $l: exit $rc, $(cut -c1-200 "$T/err")"
+done
 as_type 'OTHER_CFLAGS = "";\nGCC_PREFIX_HEADER = pch.h;' bundle.unit-test
 : >"$W/pch.h"
 # shellcheck disable=SC2086
-refused "a unit test's testing search paths beside a prefix header" "$W" 'beside OTHER_CFLAGS or a prefix header' -- $ALL \
+refused "a unit test's testing search paths beside a prefix header" "$W" 'beside a prefix header' -- $ALL \
   --language objective-c "$W/project.xcodeproj"
 for nv in ENABLE_TESTING_SEARCH_PATHS=NO ENABLE_TESTING_SEARCH_PATHS=YES TEST_FRAMEWORK_SEARCH_PATHS=/x; do
   as_type "OTHER_CFLAGS = \"\";\\n${nv%=*} = ${nv#*=};" bundle.unit-test
@@ -1255,34 +1350,34 @@ done
   flunk "$ndep of 11 deployment targets compile as 12.0 does"
 # Another deployment target no golden shows is refused, between pinned ones, one Xcode 27.2 suggests, another
 # spelling of a pinned one and a pinned one with more after it; so is one whose settings a level sets, which leaves only -target to refuse it.
-for v in 10.13 12.3 27.0 10.07 12.0.1; do
+for v in 10.6 12.4 27.1 10.07 12.0.1; do
   dep_set "MACOSX_DEPLOYMENT_TARGET = $v;"
   refused "deployment target $v" "$W" "MACOSX_DEPLOYMENT_TARGET is $v (target:Release); no golden pins" -- \
     --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
 done
-dep_set 'MACOSX_DEPLOYMENT_TARGET = 10.13; ARCHS_STANDARD = x86_64; LLVM_TARGET_TRIPLE_OS_VERSION = macos10.13; LLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.13;'
-refused "deployment target 10.13 with its settings a level's" "$W" "MACOSX_DEPLOYMENT_TARGET = 10.13 (target:Release)" -target -- \
+dep_set 'MACOSX_DEPLOYMENT_TARGET = 10.6; ARCHS_STANDARD = x86_64; LLVM_TARGET_TRIPLE_OS_VERSION = macos10.6; LLVM_TARGET_TRIPLE_OS_VERSION_NO = macos10.6;'
+refused "deployment target 10.6 with its settings a level's" "$W" "MACOSX_DEPLOYMENT_TARGET = 10.6 (target:Release)" -target -- \
   --build-dir "$B" --sdk-path "$S" --developer-dir "$D" --target Lib --language c "$W/project.xcodeproj"
 
 # The census: past a header map hmap refuses, flags goes on to the arguments; a refusal the settings' list holds is
 # not listed again, at its root or through it.
 # With --all-refusals, -target's settings refused are listed once, by the settings' list, -target adding none.
-dep_set 'MACOSX_DEPLOYMENT_TARGET = 10.13;'
-census "deployment target 10.13: the three settings following it, once each" 3 c
-! grep -q '(unset)' "$T/cerr" && pass "deployment target 10.13: no line calls a refused setting unset" ||
-  flunk "deployment target 10.13: $(grep '(unset)' "$T/cerr")"
+dep_set 'MACOSX_DEPLOYMENT_TARGET = 10.6;'
+census "deployment target 10.6: the three settings following it, once each" 3 c
+! grep -q '(unset)' "$T/cerr" && pass "deployment target 10.6: no line calls a refused setting unset" ||
+  flunk "deployment target 10.6: $(grep '(unset)' "$T/cerr")"
 dep_set 'MACOSX_DEPLOYMENT_TARGET = 12.0; LLVM_TARGET_TRIPLE_VENDOR = "$(TARGET_NAME:frob)";'
 census "LLVM_TARGET_TRIPLE_VENDOR refused: listed once" 1 c
 cline "LLVM_TARGET_TRIPLE_VENDOR refused: the settings' line" 1 'LLVM_TARGET_TRIPLE_VENDOR (target:Release): $(TARGET_NAME:frob)'
-gen 'ALWAYS_USE_SEPARATE_HEADERMAPS = YES;\nWARNING_CFLAGS = "-Wall";'
+gen 'ALWAYS_USE_SEPARATE_HEADERMAPS = YES;\nGCC_ENABLE_PASCAL_STRINGS = NO;'
 census "a header-map setting and an argument no golden places" 2 c
 cline "the header maps' first, worded as without the option" 1 \
   'drydock-xcode: target Lib, c: flags needs the header maps hmap cannot write: ALWAYS_USE_SEPARATE_HEADERMAPS = YES (target:Release)'
-cline "then the arguments'" 2 'drydock-xcode: target Lib, c: WARNING_CFLAGS = -Wall (target:Release)'
-gen 'ALWAYS_USE_SEPARATE_HEADERMAPS = YES;\nUSE_HEADER_SYMLINKS = YES;\nGCC_OPTIMIZATION_LEVEL = 7;\nWARNING_CFLAGS = "-Wall";'
+cline "then the arguments'" 2 'drydock-xcode: target Lib, c: GCC_ENABLE_PASCAL_STRINGS = NO (target:Release)'
+gen 'ALWAYS_USE_SEPARATE_HEADERMAPS = YES;\nUSE_HEADER_SYMLINKS = YES;\nGCC_OPTIMIZATION_LEVEL = 7;\nGCC_ENABLE_PASCAL_STRINGS = NO;'
 census "two header-map settings, and two arguments" 4 objective-c
 cline "each header-map setting" 2 'objective-c: flags needs the header maps hmap cannot write: USE_HEADER_SYMLINKS = YES'
-cline "each argument, in the compile line's order" 3 'objective-c: WARNING_CFLAGS = -Wall (target:Release)'
+cline "each argument, in the compile line's order" 3 'objective-c: GCC_ENABLE_PASCAL_STRINGS = NO (target:Release)'
 cline "the next past it" 4 'objective-c: GCC_OPTIMIZATION_LEVEL = 7 (target:Release)'
 # Past a name flags does not know, and past a setting no golden shows set: each listed, in order.
 gen 'GCC_ENABLE_OBJC_GC = supported;\nPER_ARCH_CFLAGS_x86_64 = "-DX";\nCLANG_ENABLE_BOUNDS_SAFETY = YES;\nCLANG_DEBUG_MODULES = YES;'
@@ -1291,7 +1386,7 @@ cline "the first unknown name" 1 'target Lib, c: GCC_ENABLE_OBJC_GC = supported 
 cline "the second, past the first" 2 'target Lib, c: PER_ARCH_CFLAGS_x86_64 = -DX (target:Release): Xcode 27.2 does not know it'
 cline "the first setting no golden shows set, past them" 3 'target Lib, c: CLANG_DEBUG_MODULES = YES (target:Release): no golden shows'
 cline "the second, past the first" 4 'target Lib, c: CLANG_ENABLE_BOUNDS_SAFETY = YES (target:Release): no golden shows'
-gen 'GCC_OPTIMIZATION_LEVEL = "$(TARGET_NAME:frob)";\nWARNING_CFLAGS = "-Wall";'
+gen 'GCC_OPTIMIZATION_LEVEL = "$(TARGET_NAME:frob)";\nGCC_ENABLE_PASCAL_STRINGS = NO;'
 census "a setting the settings refuse, which flags translates" 2 c
 cline "it is the settings' line, naming no language" 1 'drydock-xcode: target Lib: GCC_OPTIMIZATION_LEVEL (target:Release)'
 grep -q 'which flags translates' "$T/cerr" && flunk "the refused setting is listed again by flags: $(cat "$T/cerr")" ||
@@ -1445,9 +1540,9 @@ MAN=$(cd "$HERE/../.." && pwd)/man/drydock-xcode.1
 sed 's/\\-/-/g' "$MAN" | tr '\n' ' ' >"$T/man"
 for want in 'drydock-xcode flags' 'compiler-default' 'refused for the target' 'x86_64' 'header maps' \
   'In flags, a header map hmap refuses does not end the list' \
-  'relative to PROJECT_DIR, the directory Xcode compiles in' 'In \fBGCC_PREPROCESSOR_DEFINITIONS\fR alone, a quoted part' \
-  'as Xcode compiled \fBsettings-spaced\fR under a directory with a space' 'a consumer takes each line as one argument' \
-  'drydock infers that word likewise for the rest'; do
+  'relative to PROJECT_DIR, the directory Xcode compiles in' 'In \fBGCC_PREPROCESSOR_DEFINITIONS\fR and \fBOTHER_CFLAGS\fR, a quoted part' \
+  'as Xcode compiled \fBsettings-spaced\fR and \fBsettings-spaced-flags\fR under a directory with a space' 'a consumer takes each line as one argument' \
+  'drydock infers the whole compile line there'; do
   case $(cat "$T/man") in
     (*"$want"*) pass "the man page says $want" ;;
     (*) flunk "the man page does not say $want" ;;

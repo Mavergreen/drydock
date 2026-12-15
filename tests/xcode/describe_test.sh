@@ -77,29 +77,6 @@ ESC_AWK='BEGIN { for (c = 1; c <= 31; c++) code[sprintf("%c", c)] = c }
     return "\"" o "\""
   }'
 
-# project_set W LINES: the project-level configurations of W's project set LINES (pbxproj text, \n-separated).
-project_set() {
-  "$X" plist-dump "$1/project.xcodeproj/project.pbxproj" >"$T/dump" || return 1
-  awk -F'\t' '
-    $1 == "rootObject" { root = $3 }
-    { v[$1] = $3 }
-    END {
-      list = v["objects/" root "/buildConfigurationList"]
-      for (i = 0; ("objects/" list "/buildConfigurations/" i) in v; i++) print v["objects/" list "/buildConfigurations/" i]
-    }' "$T/dump" >"$T/pcfg" || return 1
-  [ -s "$T/pcfg" ] || return 1
-  awk -v ids="$(tr '\n' ' ' <"$T/pcfg")" -v lines="$2" '
-    BEGIN { n = split(ids, id, " "); for (i = 1; i <= n; i++) want[id[i]] = 1; nl = split(lines, l, "\n") }
-    ($1 in want) && /= \{$/ { on = 1 }
-    on && /buildSettings = \{/ {
-      print
-      for (i = 1; i <= nl; i++) print "\t\t\t\t" l[i]
-      on = 0; done++; next
-    }
-    { print }
-    END { if (done != n) exit 1 }' "$1/project.xcodeproj/project.pbxproj" >"$T/pbx" || return 1
-  cp "$T/pbx" "$1/project.xcodeproj/project.pbxproj"
-}
 # lay NAME: the fixture copied (or laid out as its skeleton) to $T/w/NAME, W its real path; a copy's project-level
 # configurations are given the capture's ARCHS = x86_64 and C and C++ standards, as flags_test.sh lays them, while
 # the real projects, which set them, are laid out as they are.
@@ -111,7 +88,7 @@ lay_plain() {
 }
 lay() {
   lay_plain "$1" || return 1
-  [ -f "$FX/$1/skeleton.txt" ] ||
+  [ -f "$FX/$1/skeleton.txt" ] || overrides "$1" | grep -q '^ARCHS=' ||
     project_set "$W" 'ARCHS = x86_64;'
 }
 
@@ -323,7 +300,7 @@ for d in "$FX"/*/; do
     c=${tc##*.} t=${tc%.*}
     # shellcheck disable=SC2086
     check_target "$name" "$t" $x --configuration "$c" --arch x86_64 --build-dir "$B" --sdk-path "$S" --developer-dir "$D"
-    echo "$name $t $c $x" >>"$T/targets"
+    printf '%s\t%s\t%s\t%s\n' "$name" "$t" "$c" "$x" >>"$T/targets"
     case $ok in
       (1) n=$((n + 1)); cp "$T/flat" "$T/flat.$name.$t"; echo "$name $t" >>"$T/described" ;;
       (2) nref=$((nref + 1)); echo "refused as its tools refuse: $name $t: $(cut -c1-160 "$T/derr")" ;;
@@ -401,7 +378,10 @@ for g in "$FX"/settings-*/golden.flags.*.txt; do
   tl=${g##*/golden.flags.}; tl=${tl%.txt}; t=${tl%%.*} l=${tl#*.}
   src=$(tail -1 "$g"); src=${src#@PROJECT@/}
   [ "$(sed -n 2p "$g")" = -x ] && [ "$(sed -n 3p "$g")" = "$l" ] || { flunk "$g: not a compile with -x $l"; continue; }
-  [ -f "$T/flat.$f.$t" ] || { flunk "$f $t: not described, so its golden's language is unchecked"; continue; }
+  # A target one of whose compiles PENDING-FLAGS lists is refused whole, its other languages' too.
+  [ -f "$T/flat.$f.$t" ] || grep -q "^$f/golden\.flags\.$t\." "$FX/PENDING-FLAGS" ||
+    { flunk "$f $t: not described, so its golden's language is unchecked"; continue; }
+  [ -f "$T/flat.$f.$t" ] || continue
   awk -F'\t' -v s="\"$src\"" -v l="\"$l\"" '
     $1 ~ /^targets\/0\/sources\/[0-9]+\/path$/ && $2 == s { want = $1; sub(/path$/, "language", want) }
     want != "" && $1 == want { if ($2 == l) found = 1; want = "" }
@@ -575,10 +555,10 @@ run describe "$W" $ALL --target Lib "$W/project.xcodeproj"
   pass "a C-only target is described with c's flags alone, though flags refuses c++ for it" ||
   flunk "C-only target: flags c++ exit $frc, describe exit $rc, $(cat "$T/err")"
 lay_plain settings-inherited-bottom
-project_set "$W" 'ARCHS = x86_64;\nGCC_C_LANGUAGE_STANDARD = "compiler-default";'
+project_set "$W" 'ARCHS = x86_64;\nGCC_C_LANGUAGE_STANDARD = gnu89;'
 # shellcheck disable=SC2086
-refused "a C standard set to compiler-default, as flags refuses it" "$W" 'target Lib, c:' \
-  'GCC_C_LANGUAGE_STANDARD = compiler-default (project:Release)' -- $ALL --target Lib "$W/project.xcodeproj"
+refused "a C standard no golden pins, as flags refuses it" "$W" 'target Lib, c:' \
+  'GCC_C_LANGUAGE_STANDARD = gnu89 (project:Release)' -- $ALL --target Lib "$W/project.xcodeproj"
 lay settings-inherited-bottom
 # shellcheck disable=SC2086
 refused "an arch no golden compiled, as flags refuses it" "$W" arm64 -- $ALL --arch arm64 --target Lib "$W/project.xcodeproj"
@@ -626,19 +606,19 @@ EOF
   flunk "four refusals: exit $rc, $(wc -c <"$T/raw") bytes, $(diff "$T/want" "$T/err" | tr '\n' ' ')"
 # An unpinned deployment target: the three settings following it, once each; -target, refused through them, adds none.
 lay settings-deployment-12
-sed 's/MACOSX_DEPLOYMENT_TARGET = 12\.0;/MACOSX_DEPLOYMENT_TARGET = 10.13;/' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx2" &&
+sed 's/MACOSX_DEPLOYMENT_TARGET = 12\.0;/MACOSX_DEPLOYMENT_TARGET = 10.6;/' "$W/project.xcodeproj/project.pbxproj" >"$T/pbx2" &&
   cp "$T/pbx2" "$W/project.xcodeproj/project.pbxproj"
 # shellcheck disable=SC2086
 run describe "$W" --all-refusals $ALL --target Lib "$W/project.xcodeproj"
-_dl="only for 10.7 to 10.12, 11.0, 12.0, 13.0, 14.0, 15.0, 26.0 and 27.2"
+_dl="only for 10.7 to 10.15, 11.0, 12.0, 12.3, 13.0, 14.0, 15.0, 26.0, 27.0 and 27.2"
 cat >"$T/want" <<EOF
-drydock-xcode: target Lib: LLVM_TARGET_TRIPLE_OS_VERSION_NO (default:27): MACOSX_DEPLOYMENT_TARGET is 10.13 (target:Release); no golden pins Xcode 27.2's LLVM_TARGET_TRIPLE_OS_VERSION_NO for it, $_dl
-drydock-xcode: target Lib: ARCHS_STANDARD (default:27): MACOSX_DEPLOYMENT_TARGET is 10.13 (target:Release); no golden pins Xcode 27.2's ARCHS_STANDARD for it, $_dl
-drydock-xcode: target Lib: LLVM_TARGET_TRIPLE_OS_VERSION (default:27): MACOSX_DEPLOYMENT_TARGET is 10.13 (target:Release); no golden pins Xcode 27.2's LLVM_TARGET_TRIPLE_OS_VERSION for it, $_dl
+drydock-xcode: target Lib: LLVM_TARGET_TRIPLE_OS_VERSION_NO (default:27): MACOSX_DEPLOYMENT_TARGET is 10.6 (target:Release); no golden pins Xcode 27.2's LLVM_TARGET_TRIPLE_OS_VERSION_NO for it, $_dl
+drydock-xcode: target Lib: ARCHS_STANDARD (default:27): MACOSX_DEPLOYMENT_TARGET is 10.6 (target:Release); no golden pins Xcode 27.2's ARCHS_STANDARD for it, $_dl
+drydock-xcode: target Lib: LLVM_TARGET_TRIPLE_OS_VERSION (default:27): MACOSX_DEPLOYMENT_TARGET is 10.6 (target:Release); no golden pins Xcode 27.2's LLVM_TARGET_TRIPLE_OS_VERSION for it, $_dl
 EOF
 [ "$rc" = 1 ] && [ ! -s "$T/raw" ] && cmp -s "$T/want" "$T/err" && ! grep -q '(unset)' "$T/err" &&
-  pass "deployment target 10.13: three lines, its settings', none unset, nothing printed" ||
-  flunk "deployment target 10.13: exit $rc, $(wc -c <"$T/raw") bytes, $(diff "$T/want" "$T/err" | tr '\n' ' ')"
+  pass "deployment target 10.6: three lines, its settings', none unset, nothing printed" ||
+  flunk "deployment target 10.6: exit $rc, $(wc -c <"$T/raw") bytes, $(diff "$T/want" "$T/err" | tr '\n' ' ')"
 lay settings-objc
 project_set "$W" "$_bad" || flunk "settings-objc: could not set the refused settings"
 # shellcheck disable=SC2086
@@ -719,11 +699,11 @@ drydock-xcode: target A bc: BAR = 1 (project:Release): no
 EOF
 _cn=$(census_names 'A b' <"$T/cn" | tr '\n' ' ')
 [ "$_cn" = 'X1 Y_2 TARGET_TEMP_DIR FOO ' ] && pass "census_names reads roots and dependants" || flunk "census_names' own cases: $_cn"
-{ cat "$T/targets"; echo 'mulle-header-visibility Lib - --xcode 27'; echo 'mulle-lproj-two-languages App - --xcode 27'; } >"$T/xtargets"
+{ cat "$T/targets"; printf 'mulle-header-visibility\tLib\t-\t--xcode 27\nmulle-lproj-two-languages\tApp\t-\t--xcode 27\n'; } \
+  >"$T/xtargets"
 nu=0 nc=0 nx=0 last=
-while read -r fx t c x; do
+while IFS='	' read -r fx t c x; do
   [ "$fx" = "$last" ] || { lay "$fx" || { flunk "$fx: could not lay it out"; continue; }; last=$fx; }
-  _cfg=; [ "$c" = - ] || _cfg="--configuration $c"
   : >"$T/U" ; : >"$T/C"
   for v in none --build-dir --sdk-path --developer-dir; do
     set -- --arch x86_64
@@ -731,7 +711,8 @@ while read -r fx t c x; do
     [ "$v" = --sdk-path ] || set -- "$@" --sdk-path "$S"
     [ "$v" = --developer-dir ] || set -- "$@" --developer-dir "$D"
     # shellcheck disable=SC2086
-    run describe "$W" --all-refusals $x $_cfg "$@" --target "$t" "$W/project.xcodeproj"
+    [ "$c" = - ] || set -- "$@" --configuration "$c"
+    run describe "$W" --all-refusals $x "$@" --target "$t" "$W/project.xcodeproj"
     if [ "$rc" = 0 ] && flat; then section targets/0/unresolved name <"$T/flat" | cut -f2 | tr -d '"' >>"$T/U"
     elif [ "$rc" = 1 ]; then census_names "$t" <"$T/err" >>"$T/C"
     else flunk "$fx $t without $v: exit $rc, $(cut -c1-200 "$T/err")"; fi
