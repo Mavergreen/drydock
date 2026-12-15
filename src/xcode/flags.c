@@ -175,7 +175,8 @@ static const Row kRows[] = {
      {{W_IS, "gnu++11", NULL, NULL, {"-std=gnu++11", NULL}, NULL}, {W_IS, "c++14", NULL, NULL, {"-std=c++14", NULL}, NULL},
       {W_IS, "gnu++0x", NULL, NULL, {"-std=gnu++11", NULL}, NULL},
       {W_IS, "gnu++14", NULL, NULL, {"-std=gnu++14", NULL}, NULL}}},
-    /* settings-compile's On (libc++): -stdlib=libc++ in C++ and Objective-C++, nothing in C and Objective-C. */
+    /* settings-compile's On (libc++): -stdlib=libc++ in C++ and Objective-C++, nothing in C and Objective-C; a static
+     * library's after WARNING_CFLAGS' words (settings-warnings-libcxx), another's refused beside them. */
     {"CLANG_CXX_LIBRARY", K_CELLS, CXXFAM, {UNSET(NULL), COMPILED_IS("libc++", "-stdlib=libc++")}},
     {"CLANG_CXX_LIBRARY", K_CELLS, CFAM, {UNSET(NULL), COMPILED_IS("libc++", NULL)}},
     /* settings-objc's Arc (YES) and NoArc (NO); in C (Arc's C golden) it gives nothing. */
@@ -1125,13 +1126,15 @@ static int empty_only(F *f, const Row *r) {
 
 /* Is A an argument Xcode passes from a setting that a golden puts after WARNING_CFLAGS' words in F's language and
  * product type: settings-warnings-beside's a -std= of a standard set (Std), the -fno-cxx-modules beside it or beside
- * -fmodules (Std, Modules), -fobjc-arc (Arc), -fobjc-weak (ArcWeak) or -fmodules (Modules), in any; or
- * settings-warnings-tool's -gmodules, a tool's in C and Objective-C (Decoder)? */
+ * -fmodules (Std, Modules), -fobjc-arc (Arc), -fobjc-weak (ArcWeak) or -fmodules (Modules), in any;
+ * settings-warnings-tool's -gmodules, a tool's in C and Objective-C (Decoder); or settings-warnings-libcxx's
+ * -stdlib=libc++, a static library's in C++ and Objective-C++ (Shared, SharedArc)? */
 static int after_warnings(const F *f, const XArg *a) {
     static const struct { const char *setting, *arg; int langs; const char *type; } kAfter[] = {
         {"CLANG_CXX_LANGUAGE_STANDARD", "-fno-cxx-modules", ALL, NULL}, {"CLANG_ENABLE_OBJC_ARC", "-fobjc-arc", ALL, NULL},
         {"CLANG_ENABLE_OBJC_WEAK", "-fobjc-weak", ALL, NULL}, {"CLANG_ENABLE_MODULES", "-fmodules", ALL, NULL},
-        {"CLANG_ENABLE_MODULE_DEBUGGING", "-gmodules", CFAM, TOOL}};
+        {"CLANG_ENABLE_MODULE_DEBUGGING", "-gmodules", CFAM, TOOL},
+        {"CLANG_CXX_LIBRARY", "-stdlib=libc++", CXXFAM, STATIC_LIBRARY}};
     size_t i;
     if (strstr(a->setting, "_LANGUAGE_STANDARD") && strncmp(a->arg, "-std=", 5) == 0) return 1;
     for (i = 0; i < COUNT(kAfter); i++)
@@ -1142,8 +1145,8 @@ static int after_warnings(const F *f, const XArg *a) {
     return 0;
 }
 
-/* WARNING_CFLAGS' words, where settings-warnings', settings-warnings-beside's and settings-warnings-tool's goldens put
- * them: straight after -Wno-semicolon-before-method-body, before what Xcode passes there of the standard, ARC, weak
+/* WARNING_CFLAGS' words, where settings-warnings' and the settings-warnings-* fixtures' goldens put them: straight
+ * after -Wno-semicolon-before-method-body, before what Xcode passes there of the standard, the C++ library, ARC, weak
  * references, modules and module debugging (after_warnings). The -std= drydock says for a standard left unset or
  * compiler-default is no argument of Xcode's, and stays before them. No golden holds them beside another argument of
  * that place, or beside one of those in another language or product type, so one there refuses them. A word not

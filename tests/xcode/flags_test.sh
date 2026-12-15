@@ -16,8 +16,8 @@
 #   YES_AGGRESSIVE as it sets them), in each language as its goldens show, for every product type and with ARC, as
 #   the goldens of both show the warnings alike; another value is refused. WARNING_CFLAGS' words follow
 #   -Wno-semicolon-before-method-body and a -std= drydock says, before a -std= Xcode passes, -fno-cxx-modules,
-#   -fobjc-arc, -fobjc-weak and -fmodules (settings-warnings-beside), and a tool's -gmodules in C and Objective-C
-#   (settings-warnings-tool), and are refused beside another argument there; -g is pinned for GCC_GENERATE_DEBUGGING_SYMBOLS and DEBUG_INFORMATION_FORMAT unset and dwarf,
+#   -fobjc-arc, -fobjc-weak and -fmodules (settings-warnings-beside), a tool's -gmodules in C and Objective-C
+#   (settings-warnings-tool) and a static library's -stdlib=libc++ (settings-warnings-libcxx), and are refused beside another argument there; -g is pinned for GCC_GENERATE_DEBUGGING_SYMBOLS and DEBUG_INFORMATION_FORMAT unset and dwarf,
 #   YES and dwarf-with-dsym, NO and dwarf, unset and dwarf-with-dsym, YES and dwarf, any other pair refused. -target is x86_64-apple-macosV for a deployment
 #   target V a settings golden shows, inferred but for 12.0 and 27.2 (below), another refused. Every name in CATALOG.txt classifies (classify, for
 #   testing) as translated or as having no compile effect. Refused, exit 1 and nothing printed, naming the setting,
@@ -562,16 +562,26 @@ for v in stabs; do
 done
 # WARNING_CFLAGS: its words follow -Wno-semicolon-before-method-body, and the -std= drydock says for a standard left
 # unset, before what Xcode passes there of the standard, ARC, weak references and modules (settings-warnings-beside's
-# goldens); no golden holds them beside another argument there, so one refuses them.
+# goldens), and a static library's -stdlib=libc++ in C++ and Objective-C++ (settings-warnings-libcxx's); no golden
+# holds them beside another argument there, so one refuses them. Plain, a static library, so in C++:
 lay settings-warnings
 project_set "$W" 'CLANG_CXX_LIBRARY = "libc++";\nCLANG_CXX_LANGUAGE_STANDARD = "gnu++11";' || exit 1
 # shellcheck disable=SC2086
-refused "WARNING_CFLAGS beside -stdlib=, which no golden shows" "$W" \
-  "WARNING_CFLAGS = -Wall -Wpartial-availability (target:Release): no golden shows where its arguments go beside CLANG_CXX_LIBRARY's -stdlib=libc++" \
-  -- $WA --target Plain --language c++ "$W/project.xcodeproj"
+run "$W" $WA --target Plain --language c++ "$W/project.xcodeproj"
+[ "$rc" = 0 ] && [ "$(grep -A3 -x -e -Wno-semicolon-before-method-body "$T/out" | tr '\n' ' ')" = \
+  "-Wno-semicolon-before-method-body -Wall -Wpartial-availability -std=gnu++11 " ] &&
+  grep -A1 -x -e -std=gnu++11 "$T/out" | grep -qx -e -stdlib=libc++ &&
+  pass "WARNING_CFLAGS before a static library's -stdlib=libc++ in C++" ||
+  flunk "WARNING_CFLAGS beside a static library's -stdlib=libc++: exit $rc, $(cut -c1-200 "$T/err")"
 # shellcheck disable=SC2086
 run "$W" $WA --target Plain --language c "$W/project.xcodeproj"
 [ "$rc" = 0 ] && pass "control: a C++ library leaves Plain's C compile alone" || flunk "control: Plain in c: exit $rc, $(cat "$T/err")"
+# A tool's -stdlib=libc++ no golden shows beside them: settings-warnings-tool's Decoder in C++.
+lay settings-warnings-tool
+# shellcheck disable=SC2086
+refused "WARNING_CFLAGS beside a tool's -stdlib=libc++" "$W" \
+  "WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go beside CLANG_CXX_LIBRARY's -stdlib=libc++" \
+  -- $WA --target Decoder --language c++ "$W/project.xcodeproj"
 # settings-warnings-tool's Decoder puts them before -gmodules, a tool's in C and Objective-C; an application's, and a
 # tool's in C++ (its -stdlib=libc++ taken out), no golden shows.
 GMOD="WARNING_CFLAGS = -Wall (project:Release): no golden shows where its arguments go beside CLANG_ENABLE_MODULE_DEBUGGING's -gmodules"
