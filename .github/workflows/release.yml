@@ -456,8 +456,8 @@ jobs:
           cm="$(tr -d '[:space:]' < "$SHIPYARD_SCRIPTS/../components/cmake/version")"
           sv="${SHIPYARD_VERSION:?install@v1 named no shipyard release}"
           c="$(pin objc-receipt-clang)"
-          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "cmake@$cm" --pin "libcxx22@$c" \
-            "longboat@$(pin longboat)" "clang22@$c" "make@$(pin make)" "shipyard@v$sv" "mandoc@$(pin mandoc)"
+          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "cmake@$cm" \
+            "longboat@$(pin longboat)" "clang22@$c" "libcxx22@$c" "make@$(pin make)" "shipyard@v$sv" "mandoc@$(pin mandoc)"
           # spec: INGREDIENTS.md macports-legacy-support -- a retired pkg the guest unpacks for a test, never installs
           fetch() { sh "$SHIPYARD_SCRIPTS/fetch-release-pkg.sh" "$@" deps; }
           mls="$(pin macports-legacy-support)"
