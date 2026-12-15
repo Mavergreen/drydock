@@ -1,1 +1,1 @@
-drydock-xcode describes 9 of iTerm2's and ColorPicker's 10 targets, translating debug configurations, ARCHS, modules, product types, deployment targets, warnings and spaced paths as Xcode 27.2 does.
+drydock-xcode describes 9 of iTerm2's and ColorPicker's 10 targets, translating debug configurations, architectures, modules, product types, deployment targets, warnings and spaced paths as Xcode 27.2 does.
