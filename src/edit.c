@@ -256,15 +256,17 @@ static void me_log_redirect(FILE *log, const mrd_report *r, const char *symbol) 
 
 static void me_log_weaken(FILE *log, const mwk_report *r, const char *symbol, int flat) {
     char c1[32], c2[32], c3[32], c4[32];
-    long lazy = flat ? r->lazy_flat : r->lazy_moved, n = r->bind + lazy;
+    long lazy = flat ? r->lazy_flat : r->lazy_flagged, n = r->bind + lazy;
     if (n == 0 && r->nlist == 0) {
         me_say(log, "      no bind of %s names that library here\n", symbol);
     } else {
-        me_say(log, "      %s %s bind%s of %s (bind %s, lazy %s%s) and %s nlist "
+        char c5[32];
+        me_say(log, "      %s %s bind%s of %s (bind %s, lazy %s%s%s%s) and %s nlist "
                     "entr%s, of ordinal %d\n", flat ? "flattened" : "weakened",
                me_count(c1, n), n == 1 ? "" : "s", symbol, me_count(c2, r->bind),
-               me_count(c3, lazy), flat ? "" : " copied", me_count(c4, r->nlist),
-               r->nlist == 1 ? "y" : "ies", r->lib);
+               me_count(c3, lazy), flat ? "" : " flagged, ",
+               flat ? "" : me_count(c5, r->lazy_moved), flat ? "" : " copied",
+               me_count(c4, r->nlist), r->nlist == 1 ? "y" : "ies", r->lib);
     }
     if (r->linkedit_after != r->linkedit_before)
         me_say(log, "      bind stream grew from %s to %s bytes; it now lives at the end of "
@@ -663,7 +665,7 @@ static int me_apply(uint8_t **pbuf, size_t *psize, const char *path,
                           : mwk_weaken(pbuf, psize, st->a, st->b, &w);
             if (rc != 0) return rc;
             me_log_weaken(log, &w, st->a, flat);
-            *v->renamed += (int)(w.bind + w.lazy_moved + w.lazy_flat + w.nlist);
+            *v->renamed += (int)(w.bind + w.lazy_moved + w.lazy_flagged + w.lazy_flat + w.nlist);
             if (!v->decide || *v->renamed > 0) return 0;
             me_say(stderr, "drydock-macho-rewrite: import %s %s %s matched nothing\n",
                    flat ? "flatten" : "weaken", st->a, st->b);

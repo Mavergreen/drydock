@@ -120,23 +120,53 @@ static void mwk_nlist_edit(int mode, struct nlist_64 *n) {
     }
 }
 
-/* The lazy stream as it should come back: unchanged, or for flatten with each
- * matching program's one ordinal byte now SET_DYLIB_SPECIAL_IMM flat. */
+static int mwk_lazy_match(const mrd_sel *sel, const mo_bind_state *b) {
+    return b->symbol && strcmp(b->symbol, sel->symbol) == 0 && b->ordinal >= 1 &&
+           b->ordinal <= sel->n && sel->from[b->ordinal];
+}
+
+/* Weaken flags each matching lazy bind's SET_SYMBOL_TRAILING_FLAGS_IMM, the
+ * byte before its name. MR_REFUSED, naming why, when that opcode also serves
+ * a bind that stays. */
+static int mwk_lazy_flaggable(const mwk_how *h, const mrd_events *lev, const mrd_sel *sel) {
+    for (size_t k = 0; k < lev->n; k++) {
+        if (!mwk_lazy_match(sel, &lev->v[k])) continue;
+        for (size_t j = 0; j < lev->n; j++) {
+            if (lev->v[j].symbol != lev->v[k].symbol || mwk_lazy_match(sel, &lev->v[j])) continue;
+            fprintf(stderr, "%s: the lazy bind of %s from that library shares its symbol "
+                            "opcode with one from another; refusing\n", h->what, sel->symbol);
+            return MR_REFUSED;
+        }
+    }
+    return 0;
+}
+
+/* The lazy stream as it should come back: for weaken with each matching
+ * program's symbol opcode flagged WEAK_IMPORT, for flatten with its one
+ * ordinal byte now SET_DYLIB_SPECIAL_IMM flat. `e` holds a copy of it. */
+static long mwk_lazy_edit(int mode, uint8_t *e, const uint8_t *base,
+                          const mrd_events *lev, const mrd_sel *sel) {
+    long n = 0;
+    for (size_t k = 0; k < lev->n; k++) {
+        const mo_bind_state *b = &lev->v[k];
+        if (!mwk_lazy_match(sel, b)) continue;
+        if (mode == MWK_FLATTEN)
+            e[b->ord_at - base] =
+                BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | (BIND_SPECIAL_DYLIB_FLAT_LOOKUP & BIND_IMMEDIATE_MASK);
+        else
+            e[(const uint8_t *)b->symbol - 1 - base] |= BIND_SYMBOL_FLAGS_WEAK_IMPORT;
+        n += (long)b->count;
+    }
+    return n;
+}
+
 static uint8_t *mwk_expected_lazy(int mode, const uint8_t *buf,
                                   const struct dyld_info_command *di,
                                   const mrd_events *lev, const mrd_sel *sel) {
     uint8_t *e = malloc(di->lazy_bind_size ? di->lazy_bind_size : 1);
-    size_t k;
     if (!e) return NULL;
     memcpy(e, buf + di->lazy_bind_off, di->lazy_bind_size);
-    if (mode != MWK_FLATTEN) return e;
-    for (k = 0; k < lev->n; k++) {
-        const mo_bind_state *b = &lev->v[k];
-        if (b->symbol && strcmp(b->symbol, sel->symbol) == 0 && b->ordinal >= 1 &&
-            b->ordinal <= sel->n && sel->from[b->ordinal])
-            e[b->ord_at - (buf + di->lazy_bind_off)] =
-                BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | (BIND_SPECIAL_DYLIB_FLAT_LOOKUP & BIND_IMMEDIATE_MASK);
-    }
+    mwk_lazy_edit(mode, e, buf + di->lazy_bind_off, lev, sel);
     return e;
 }
 
@@ -218,7 +248,8 @@ static int mwk_run(const mwk_how *h, uint8_t **pbuf, size_t *psize, const char *
     }
     if ((rc = mrd_walk(h->what, buf, di->lazy_bind_off, di->lazy_bind_size, "lazy bind", &lev)) != 0 ||
         (h->mode == MWK_FLATTEN &&
-         (rc = mrd_lazy_patchable(h->what, h->verb, h->verbing, &lev, &sel, MO_ORD_FLAT)) != 0)) {
+         (rc = mrd_lazy_patchable(h->what, h->verb, h->verbing, &lev, &sel, MO_ORD_FLAT)) != 0) ||
+        (h->mode == MWK_WEAKEN && (rc = mwk_lazy_flaggable(h, &lev, &sel)) != 0)) {
         mwk_free3(&bind, &lazy, &weak); free(lev.v);
         return rc;
     }
@@ -264,6 +295,9 @@ static int mwk_run(const mwk_how *h, uint8_t **pbuf, size_t *psize, const char *
         }
     }
     if (!rc && h->mode == MWK_FLATTEN) mrd_lazy_patch(nb, buf, &lev, &sel, MO_ORD_FLAT);
+    if (!rc && h->mode == MWK_WEAKEN)
+        rep->lazy_flagged = mwk_lazy_edit(MWK_WEAKEN, nb + di->lazy_bind_off,
+                                          buf + di->lazy_bind_off, &lev, &sel);
     if (!rc && s.st) {
         struct nlist_64 *syms = (struct nlist_64 *)(nb + s.st->symoff);
         for (uint32_t q = 0; q < s.st->nsyms; q++) {

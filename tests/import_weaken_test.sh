@@ -129,7 +129,7 @@ weakref() { [ $((0x$("$MKB" desc "$1" "$2") & 0x40)) -ne 0 ]; }
 ! weakref "$T/reg" _a_data && weakref "$T/reg.out" _a_data \
     && ok "non-lazy: ... and the undefined _a_data in the symbol table gains N_WEAK_REF" \
     || bad "non-lazy: N_WEAK_REF" "n_desc was $("$MKB" desc "$T/reg" _a_data), now $("$MKB" desc "$T/reg.out" _a_data)"
-grep -q "weakened 1 bind of _a_data (bind 1, lazy 0 copied)" "$T/run.err" \
+grep -q "weakened 1 bind of _a_data (bind 1, lazy 0 flagged, 0 copied)" "$T/run.err" \
     && ok "non-lazy: ... and the log says what it weakened" \
     || bad "non-lazy: log" "$(cat "$T/run.err")"
 
@@ -143,12 +143,14 @@ run "$T/lazy" "$T/lazy.out" "import weaken _a_fn $LIBA"
 [ "$run_rc" -eq 0 ] && [ "$(rows "$T/lazy.out" _a_fn "$LIBA" bind)" = "1 " ] \
     && ok "lazy-only: _a_fn gains a weak bind row" \
     || bad "lazy-only: bind row" "exit $run_rc: $(cat "$T/run.err"); $("$DMR" imports "$T/lazy.out" 2>&1)"
-[ "$(rows "$T/lazy.out" _a_fn "$LIBA" lazy)" = "0 " ] \
-    && ok "lazy-only: ... and keeps its lazy row" \
+[ "$(rows "$T/lazy.out" _a_fn "$LIBA" lazy)" = "1 " ] \
+    && ok "lazy-only: ... and keeps its lazy row, a weak import too" \
     || bad "lazy-only: lazy row" "$("$DMR" imports "$T/lazy.out" 2>&1)"
-[ "$("$MKB" dump "$T/lazy.out" lazy)" = "$("$MKB" dump "$T/lazy" lazy)" ] \
-    && ok "lazy-only: ... the lazy stream is byte for byte what it was" \
-    || bad "lazy-only: lazy stream" "changed"
+# 405f615f666e00 is SET_SYMBOL_TRAILING_FLAGS_IMM with no flags, then "_a_fn".
+[ "$("$MKB" dump "$T/lazy.out" lazy)" = "$("$MKB" dump "$T/lazy" lazy | sed 's/405f615f666e00/415f615f666e00/')" ] &&
+    [ "$("$MKB" dump "$T/lazy.out" lazy)" != "$("$MKB" dump "$T/lazy" lazy)" ] \
+    && ok "lazy-only: ... the lazy stream differs only by WEAK_IMPORT on _a_fn's symbol opcode" \
+    || bad "lazy-only: lazy stream" "$("$MKB" dump "$T/lazy" lazy) -> $("$MKB" dump "$T/lazy.out" lazy)"
 [ "$("$MKB" nlist "$T/lazy.out" _a_fn)" = "$("$MKB" nlist "$T/lazy" _a_fn)" ] \
     && ok "lazy-only: ... and the symbol table still names liba's ordinal" \
     || bad "lazy-only: nlist" "$("$MKB" nlist "$T/lazy.out" _a_fn)"
@@ -166,9 +168,9 @@ run "$T/gal" "$T/gal.out" "import weaken _a_fn $LIBA"
 [ "$run_rc" -eq 0 ] && [ "$(rows "$T/gal.out" _a_fn "$LIBA" bind)" = "1 1 " ] \
     && ok "got-and-lazy: both slots are bound weak at launch" \
     || bad "got-and-lazy: binds" "exit $run_rc: $(cat "$T/run.err"); $("$DMR" imports "$T/gal.out" 2>&1)"
-[ "$("$MKB" dump "$T/gal.out" lazy)" = "$("$MKB" dump "$T/gal" lazy)" ] \
-    && ok "got-and-lazy: ... and the lazy stream is unchanged" \
-    || bad "got-and-lazy: lazy" "changed"
+[ "$(rows "$T/gal.out" _a_fn "$LIBA" lazy)" = "1 " ] \
+    && ok "got-and-lazy: ... and the lazy bind is a weak import too" \
+    || bad "got-and-lazy: lazy" "$("$DMR" imports "$T/gal.out" 2>&1)"
 run "$T/gal.out" "$T/gal2.out" "import weaken _a_fn $LIBA"
 [ "$run_rc" -eq 0 ] && [ "$(rows "$T/gal2.out" _a_fn "$LIBA" bind)" = "1 1 " ] \
     && ok "got-and-lazy: weakening again adds no third bind" \
@@ -187,6 +189,13 @@ run "$T/dup" "$T/dup.out" "import weaken _dup $LIBA"
     [ "$(rows "$T/dup.out" _dup "$LIBB" bind)" = "0 " ] \
     && ok "other library: liba's _dup is weakened, libb's is untouched" \
     || bad "other library" "exit $run_rc: $(cat "$T/run.err"); $("$DMR" imports "$T/dup.out" 2>&1)"
+
+# One lazy symbol opcode serving _dup from liba, weakened, and from libb, kept.
+"$MKB" set "$T/two" "$T/duplazy" lazy seg:2:0 "ord:$A" sym:_dup do "ord:$B" do done
+run "$T/duplazy" "$T/duplazy.out" "import weaken _dup $LIBA"
+[ "$run_rc" -eq 1 ] && [ ! -e "$T/duplazy.out" ] && grep -q "shares its symbol opcode" "$T/run.err" \
+    && ok "other library, lazy: one symbol opcode serving both is refused, naming why, nothing written" \
+    || bad "other library, lazy" "exit $run_rc: $(cat "$T/run.err")"
 
 # ============================================================================
 # a stream with no room
