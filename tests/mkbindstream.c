@@ -9,6 +9,7 @@
  *   mkbindstream dump FILE bind|weak|lazy
  *   mkbindstream clearflag IN OUT HEX
  *   mkbindstream indr IN OUT SYMBOL
+ *   mkbindstream stubs FILE
  *
  * `set` writes the stream the tokens spell at the end of IN (8-aligned),
  * points LC_DYLD_INFO's offset and size at exactly it -- no padding after, so
@@ -25,6 +26,9 @@
  *   seg:S:OFF    SET_SEGMENT_AND_OFFSET_ULEB
  *   do           DO_BIND
  *   done         DONE
+ *   copy         the stream's own bytes, through its last that is not 0
+ *   ordfirst     copy, with each program's ordinal opcode moved to its start,
+ *                which keeps every program's offset
  *
  * `info` prints `bind OFF SIZE`, `weak ...`, `lazy ...`, `linkedit FILESIZE`
  * and `flags HEX` (the mach header's), one per line. `noexports` zeroes
@@ -36,7 +40,11 @@
  * hostile file can. `dump` prints a stream's bytes as lowercase hex on one
  * line. `clearflag` clears the mach header flag bits HEX. `indr` makes the
  * symbol table's defined external SYMBOL an N_INDR, a re-export, which
- * ld64.lld cannot be asked for. Self-contained on
+ * ld64.lld cannot be asked for. `stubs` follows each lazy program's slot to
+ * the stub-helper entry its initial value points at, and prints
+ * `PROGRAM SYMBOL HELPER-OPERAND` for each, then `stubs N ok`, or exits 1 when
+ * an entry's operand (x86_64's pushq, arm64's literal) is not its program's
+ * offset in the lazy stream. Self-contained on
  * purpose: a fixture builder that shared the code under test could not catch
  * its mistakes. */
 #include <stdio.h>
@@ -45,6 +53,9 @@
 #include <stdint.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
+#ifndef CPU_TYPE_ARM64
+#define CPU_TYPE_ARM64 (CPU_TYPE_ARM | CPU_ARCH_ABI64)
+#endif
 
 static uint8_t *slurp(const char *path, size_t *n) {
     FILE *f = fopen(path, "rb");
@@ -87,6 +98,91 @@ static size_t uleb(uint8_t *p, uint64_t v) {
     return n;
 }
 
+static uint64_t uleb_rd(const uint8_t **p, const uint8_t *end) {
+    uint64_t v = 0;
+    int s = 0;
+    while (*p < end) {
+        uint8_t c = *(*p)++;
+        if (s < 64) v |= (uint64_t)(c & 0x7f) << s;
+        s += 7;
+        if (!(c & 0x80)) break;
+    }
+    return v;
+}
+
+/* `stubs`: every lazy program against the stub-helper entry that names it. */
+static int stubs(uint8_t *b, size_t n) {
+    struct mach_header_64 *h = (struct mach_header_64 *)b;
+    struct segment_command_64 *segs[16];
+    struct section_64 *helper = NULL;
+    struct dyld_info_command *di;
+    struct segment_command_64 *le;
+    int nseg = 0, bad = 0, count = 0;
+    uint8_t *p = b + sizeof *h;
+    find(b, &di, &le);
+    for (uint32_t i = 0; i < h->ncmds; i++, p += ((struct load_command *)p)->cmdsize) {
+        struct segment_command_64 *sc = (struct segment_command_64 *)p;
+        if (sc->cmd != LC_SEGMENT_64) continue;
+        if (nseg < 16) segs[nseg++] = sc;
+        struct section_64 *sect = (struct section_64 *)(sc + 1);
+        for (uint32_t k = 0; k < sc->nsects; k++)
+            if (strncmp(sect[k].sectname, "__stub_helper", 16) == 0) helper = &sect[k];
+    }
+    if (!helper) { fprintf(stderr, "no __stub_helper section\n"); return 2; }
+    if ((uint64_t)di->lazy_bind_off + di->lazy_bind_size > n) { fprintf(stderr, "lazy stream past the end\n"); return 2; }
+    const uint8_t *s = b + di->lazy_bind_off, *q = s, *end = s + di->lazy_bind_size;
+    uint32_t program = 0;
+    int seg = -1;
+    uint64_t off = 0;
+    const char *sym = "?";
+    while (q < end) {
+        uint8_t op = *q & BIND_OPCODE_MASK, imm = *q & BIND_IMMEDIATE_MASK;
+        q++;
+        switch (op) {
+        case BIND_OPCODE_DONE: program = (uint32_t)(q - s); break;
+        case BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB: case BIND_OPCODE_SET_ADDEND_SLEB:
+            uleb_rd(&q, end); break;
+        case BIND_OPCODE_ADD_ADDR_ULEB: off += uleb_rd(&q, end); break;
+        case BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM:
+            sym = (const char *)q;
+            while (q < end && *q) q++;
+            q++;
+            break;
+        case BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB: seg = imm; off = uleb_rd(&q, end); break;
+        case BIND_OPCODE_DO_BIND: {
+            count++;
+            if (seg < 0 || seg >= nseg || off + 8 > segs[seg]->filesize) {
+                printf("%u %s: no slot (segment %d offset 0x%llx)\n", program, sym, seg, (unsigned long long)off);
+                bad++;
+                break;
+            }
+            uint64_t v = *(uint64_t *)(b + segs[seg]->fileoff + off);
+            off += 8;
+            uint64_t entry = h->cputype == CPU_TYPE_ARM64 ? 12 : 10;
+            if (v < helper->addr || v + entry > helper->addr + helper->size) {
+                printf("%u %s: slot holds 0x%llx, outside __stub_helper\n", program, sym, (unsigned long long)v);
+                bad++;
+                break;
+            }
+            const uint8_t *e = b + helper->offset + (v - helper->addr);
+            uint32_t operand;
+            if (h->cputype == CPU_TYPE_X86_64 && e[0] == 0x68) memcpy(&operand, e + 1, 4);
+            else if (h->cputype == CPU_TYPE_ARM64 && *(const uint32_t *)e == 0x18000050) memcpy(&operand, e + 8, 4);
+            else { printf("%u %s: not a stub-helper entry this reads\n", program, sym); bad++; break; }
+            printf("%u %s %u\n", program, sym, operand);
+            if (operand != program) bad++;
+            break;
+        }
+        case BIND_OPCODE_SET_DYLIB_ORDINAL_IMM: case BIND_OPCODE_SET_DYLIB_SPECIAL_IMM:
+        case BIND_OPCODE_SET_TYPE_IMM: break;
+        default: printf("lazy opcode 0x%02x this does not read\n", op); return 1;
+        }
+    }
+    if (bad) { printf("stubs %d of %d wrong\n", bad, count); return 1; }
+    printf("stubs %d ok\n", count);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     size_t n;
     struct dyld_info_command *di;
@@ -99,6 +195,10 @@ int main(int argc, char **argv) {
                di->lazy_bind_off, di->lazy_bind_size, (unsigned long long)le->filesize,
                ((struct mach_header_64 *)b)->flags);
         return 0;
+    }
+    if (argc == 3 && strcmp(argv[1], "stubs") == 0) {
+        uint8_t *b = slurp(argv[2], &n);
+        return stubs(b, n);
     }
     if (argc == 5 && strcmp(argv[1], "indr") == 0) {
         uint8_t *b = slurp(argv[2], &n);
@@ -182,7 +282,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc < 5 || strcmp(argv[1], "set") != 0) {
-        fprintf(stderr, "usage: mkbindstream set IN OUT bind|weak|lazy TOKEN... | info FILE | noexports IN OUT | nlist FILE SYMBOL | desc FILE SYMBOL | alias IN OUT | dump FILE bind|weak|lazy | clearflag IN OUT HEX | indr IN OUT SYMBOL\n");
+        fprintf(stderr, "usage: mkbindstream set IN OUT bind|weak|lazy TOKEN... | info FILE | noexports IN OUT | nlist FILE SYMBOL | desc FILE SYMBOL | alias IN OUT | dump FILE bind|weak|lazy | clearflag IN OUT HEX | indr IN OUT SYMBOL | stubs FILE\n");
         return 2;
     }
     uint8_t *b = slurp(argv[2], &n);
@@ -221,6 +321,38 @@ int main(int argc, char **argv) {
             b[o++] = BIND_OPCODE_DO_BIND;
         } else if (strcmp(t, "done") == 0) {
             b[o++] = BIND_OPCODE_DONE;
+        } else if (strcmp(t, "ordfirst") == 0) {
+            uint32_t from = di->lazy_bind_off, len = di->lazy_bind_size, p = 0;
+            if ((uint64_t)from + len > n || len > 60000) { fprintf(stderr, "stream to copy does not fit\n"); return 2; }
+            const uint8_t *src = b + from;
+            uint8_t *tmp = malloc(len);
+            while (len && src[len - 1] == 0) len--;
+            while (p < len) {
+                uint32_t q = p, ord = 0, ordlen = 0, m = 0;
+                while (q < len && src[q] != BIND_OPCODE_DONE) {
+                    uint8_t op = src[q] & BIND_OPCODE_MASK;
+                    uint32_t at = q++;
+                    if (op == BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM) { while (src[q]) q++; q++; }
+                    else if (op == BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB || op == BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB) { while (src[q] & 0x80) q++; q++; }
+                    if (op == BIND_OPCODE_SET_DYLIB_ORDINAL_IMM || op == BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB ||
+                        op == BIND_OPCODE_SET_DYLIB_SPECIAL_IMM) { ord = at; ordlen = q - at; }
+                }
+                q++;   /* the DONE */
+                if (ordlen) { memcpy(tmp + m, src + ord, ordlen); m += ordlen; }
+                for (uint32_t r = p; r < q; r++)
+                    if (!ordlen || r < ord || r >= ord + ordlen) tmp[m++] = src[r];
+                memcpy(b + o, tmp, m);
+                o += m;
+                p = q;
+            }
+            free(tmp);
+        } else if (strcmp(t, "copy") == 0) {
+            uint32_t from = argv[4][0] == 'b' ? di->bind_off : argv[4][0] == 'w' ? di->weak_bind_off : di->lazy_bind_off;
+            uint32_t len = argv[4][0] == 'b' ? di->bind_size : argv[4][0] == 'w' ? di->weak_bind_size : di->lazy_bind_size;
+            if ((uint64_t)from + len > n || len > 60000) { fprintf(stderr, "stream to copy does not fit\n"); return 2; }
+            while (len && b[from + len - 1] == 0) len--;
+            memmove(b + o, b + from, len);
+            o += len;
         } else {
             fprintf(stderr, "unknown token '%s'\n", t);
             return 2;

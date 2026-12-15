@@ -225,13 +225,121 @@ if gate_row "$CC_ARCH" "ordinal>15: ... and the program calls both of the shim's
         && ok "ordinal>15: ... and the program calls both of the shim's functions" \
         || bad "ordinal>15: runs" "printed '$("$T/many2.out" 2>&1)', wanted '101 116'"
 fi
-# A lazy program whose one-byte ordinal opcode cannot hold 16 or more: the
-# stub helpers address every lazy program by its offset, so it cannot grow.
-has_import "$T/many" _f2 "$T/libf2.dylib" lazy || bad "ordinal>15: precondition" "_f2 not lazy"
-run "$T/many" "$T/many.out" "dylib append $SHIM" "import redirect _f2 $T/libf2.dylib $SHIM"
-[ "$run_rc" -eq 1 ] && [ ! -e "$T/many.out" ] && grep -q "cannot encode ordinal" "$T/run.err" \
-    && ok "ordinal>15: a one-byte lazy ordinal that cannot hold the shim's is refused, nothing written" \
-    || bad "ordinal>15: IMM lazy" "exit $run_rc: $(cat "$T/run.err")"
+# A lazy program whose one-byte ordinal opcode cannot hold 16 or more takes
+# SET_DYLIB_ORDINAL_ULEB, a byte longer. Each program after it moves, and the
+# stub helper's entry for it is re-pointed at its new offset, which
+# `mkbindstream stubs` checks without drydock's code. _f2 and _f3 both move,
+# so whichever order the linker gave them, one of them is moved by the other.
+printf 'int f2(void) { return 202; }\nint f3(void) { return 203; }\n' >"$T/shim2.c"
+SHIM2="$T/libshim2.dylib"
+"$CC" -dynamiclib $FF -install_name "$SHIM2" -o "$SHIM2" "$T/shim2.c"
+cat >"$T/many_lazy.c" <<'EOF'
+#include <stdio.h>
+int f2(void); int f3(void); int f15(void); int f16(void);
+int main(void) { printf("%d %d %d %d\n", f2(), f3(), f15(), f16()); return 0; }
+EOF
+# shellcheck disable=SC2086
+"$CC" $FF -Wl,-headerpad,0x400 -o "$T/many3" "$T/many_lazy.c" $needed
+OBJDUMP=$(dirname "$NM")/llvm-objdump
+# clean FILE -- llvm-objdump reads every bind stream without complaint.
+clean() { "$OBJDUMP" --macho --bind --lazy-bind --weak-bind "$1" >/dev/null 2>"$T/objdump.err" && [ ! -s "$T/objdump.err" ]; }
+# programs FILE -- each lazy program's offset and symbol, from mkbindstream.
+programs() { "$MKB" stubs "$1" | awk 'NF == 3 { print $1, $2 }'; }
+has_import "$T/many3" _f2 "$T/libf2.dylib" lazy && "$MKB" stubs "$T/many3" >/dev/null \
+    || bad "ordinal>15 lazy: precondition" "_f2 not lazy, or the linker's stub helpers do not read: $("$MKB" stubs "$T/many3")"
+run "$T/many3" "$T/many3.out" "dylib append $SHIM2" "import redirect _f2 $T/libf2.dylib $SHIM2" \
+    "import redirect _f3 $T/libf3.dylib $SHIM2"
+[ "$run_rc" -eq 0 ] && [ "$(ordinal_of "$T/many3.out" "$SHIM2")" -gt 15 ] &&
+    has_import "$T/many3.out" _f2 "$SHIM2" lazy && has_import "$T/many3.out" _f3 "$SHIM2" lazy \
+    && ok "ordinal>15 lazy: one-byte lazy ordinal opcodes are redirected to ordinal $(ordinal_of "$T/many3.out" "$SHIM2")" \
+    || bad "ordinal>15 lazy: redirect" "exit $run_rc: $(cat "$T/run.err")"
+"$MKB" stubs "$T/many3.out" >"$T/stubs.out" 2>&1 \
+    && ok "ordinal>15 lazy: ... every stub-helper entry names its lazy program's offset" \
+    || bad "ordinal>15 lazy: stubs" "$(cat "$T/stubs.out")"
+[ -n "$(programs "$T/many3.out" 2>/dev/null)" ] && [ "$(programs "$T/many3")" != "$(programs "$T/many3.out")" ] \
+    && ok "ordinal>15 lazy: ... which moved: the programs after the first redirected one are further on" \
+    || bad "ordinal>15 lazy: moved" "the programs are where they were: $(programs "$T/many3.out" 2>&1)"
+clean "$T/many3.out" \
+    && ok "ordinal>15 lazy: ... and llvm-objdump reads every bind stream" \
+    || bad "ordinal>15 lazy: llvm-objdump" "$(cat "$T/objdump.err")"
+if gate_row "$CC_ARCH" "ordinal>15 lazy: ... and the program calls the shim's f2 and f3, lazily and bound at launch"; then
+    a=$("$T/many3.out" 2>&1 || :); b=$(DYLD_BIND_AT_LAUNCH=1 "$T/many3.out" 2>&1 || :)
+    [ "$a" = "202 203 15 16" ] && [ "$b" = "202 203 15 16" ] \
+        && ok "ordinal>15 lazy: ... and the program calls the shim's f2 and f3, lazily and bound at launch" \
+        || bad "ordinal>15 lazy: runs" "printed '$a' and, bound at launch, '$b'; wanted '202 203 15 16'"
+fi
+
+# The same lazy stream with no byte of slack after it: the longer one moves
+# to the end of __LINKEDIT, and the stub helpers still find every program.
+"$MKB" set "$T/many3" "$T/tight" lazy copy done && chmod +x "$T/tight"
+run "$T/tight" "$T/tight.out" "dylib append $SHIM2" "import redirect _f2 $T/libf2.dylib $SHIM2" \
+    "import redirect _f3 $T/libf3.dylib $SHIM2"
+[ "$run_rc" -eq 0 ] && [ "$(field "$T/tight.out" lazy 2)" != "$(field "$T/tight" lazy 2)" ] &&
+    grep -q "lazy-bind stream grew from [0-9,]* to [0-9,]* bytes and now lives at file offset 0x" "$T/run.err" \
+    && ok "ordinal>15 lazy, no slack: the lazy stream moves to the end of __LINKEDIT, and the report says where" \
+    || bad "ordinal>15 lazy, no slack" "exit $run_rc: $(cat "$T/run.err")"
+"$MKB" stubs "$T/tight.out" >"$T/stubs.out" 2>&1 && clean "$T/tight.out" \
+    && ok "ordinal>15 lazy, no slack: ... every stub-helper entry names its program, and llvm-objdump reads every stream" \
+    || bad "ordinal>15 lazy, no slack: stubs" "$(cat "$T/stubs.out" "$T/objdump.err" 2>&1)"
+if gate_row "$CC_ARCH" "ordinal>15 lazy, no slack: ... and the program runs, lazily and bound at launch"; then
+    a=$("$T/tight.out" 2>&1 || :); b=$(DYLD_BIND_AT_LAUNCH=1 "$T/tight.out" 2>&1 || :)
+    [ "$a" = "202 203 15 16" ] && [ "$b" = "202 203 15 16" ] \
+        && ok "ordinal>15 lazy, no slack: ... and the program runs, lazily and bound at launch" \
+        || bad "ordinal>15 lazy, no slack: runs" "printed '$a' and, bound at launch, '$b'; wanted '202 203 15 16'"
+fi
+
+# Programs that set their ordinal first: the longer opcode starts the program,
+# which stays where it was while the ones after it move.
+"$MKB" set "$T/many3" "$T/ordfirst" lazy ordfirst && chmod +x "$T/ordfirst"
+run "$T/ordfirst" "$T/ordfirst.out" "dylib append $SHIM2" "import redirect _f2 $T/libf2.dylib $SHIM2" \
+    "import redirect _f3 $T/libf3.dylib $SHIM2"
+[ "$run_rc" -eq 0 ] && "$MKB" stubs "$T/ordfirst.out" >"$T/stubs.out" 2>&1 && clean "$T/ordfirst.out" \
+    && ok "ordinal>15 lazy, ordinal first: redirected, every stub-helper entry names its program, and llvm-objdump reads it" \
+    || bad "ordinal>15 lazy, ordinal first" "exit $run_rc: $(cat "$T/run.err" "$T/stubs.out" "$T/objdump.err" 2>&1)"
+if gate_row "$CC_ARCH" "ordinal>15 lazy, ordinal first: ... and the program runs, lazily and bound at launch"; then
+    a=$("$T/ordfirst.out" 2>&1 || :); b=$(DYLD_BIND_AT_LAUNCH=1 "$T/ordfirst.out" 2>&1 || :)
+    [ "$a" = "202 203 15 16" ] && [ "$b" = "202 203 15 16" ] \
+        && ok "ordinal>15 lazy, ordinal first: ... and the program runs, lazily and bound at launch" \
+        || bad "ordinal>15 lazy, ordinal first: runs" "printed '$a' and, bound at launch, '$b'; wanted '202 203 15 16'"
+fi
+
+# The same limit in the renumbering: a dylib insert moves libf15 from ordinal
+# 15 to 16, in every stream that names it.
+F15=$(ordinal_of "$T/many3" "$T/libf15.dylib")
+[ "${F15:-0}" -eq 15 ] || bad "insert past 15: precondition" "libf15 is ordinal ${F15:-none}, not 15"
+run "$T/many3" "$T/many3.ins" "dylib insert $SHIM2"
+[ "$run_rc" -eq 0 ] && [ "$(ordinal_of "$T/many3.ins" "$T/libf15.dylib")" = $((F15 + 1)) ] &&
+    has_import "$T/many3.ins" _f15 "$T/libf15.dylib" lazy \
+    && ok "insert past 15: libf15 is renumbered $F15 -> $((F15 + 1)) and _f15 still binds from it" \
+    || bad "insert past 15: renumber" "exit $run_rc: $(cat "$T/run.err")"
+"$MKB" stubs "$T/many3.ins" >"$T/stubs.out" 2>&1 && clean "$T/many3.ins" \
+    && ok "insert past 15: ... every stub-helper entry names its program, and llvm-objdump reads every stream" \
+    || bad "insert past 15: stubs" "$(cat "$T/stubs.out" "$T/objdump.err" 2>&1)"
+if gate_row "$CC_ARCH" "insert past 15: ... and the program runs, lazily and bound at launch"; then
+    a=$("$T/many3.ins" 2>&1 || :); b=$(DYLD_BIND_AT_LAUNCH=1 "$T/many3.ins" 2>&1 || :)
+    [ "$a" = "2 3 15 16" ] && [ "$b" = "2 3 15 16" ] \
+        && ok "insert past 15: ... and the program runs, lazily and bound at launch" \
+        || bad "insert past 15: runs" "printed '$a' and, bound at launch, '$b'; wanted '2 3 15 16'"
+fi
+
+# ... and in the bind stream, here with no slack after it, so it moves.
+"$MKB" set "$T/many3" "$T/bind15" bind "ord:$F15" sym:_f15 type:1 seg:2:0 do done
+run "$T/bind15" "$T/bind15.ins" "dylib insert $SHIM2"
+[ "$run_rc" -eq 0 ] && has_import "$T/bind15.ins" _f15 "$T/libf15.dylib" bind &&
+    [ "$(field "$T/bind15.ins" bind 2)" != "$(field "$T/bind15" bind 2)" ] && clean "$T/bind15.ins" &&
+    grep -q "1 ordinal opcode took a longer form, so the bind stream grew from [0-9,]* to [0-9,]* bytes and now lives at file offset 0x" "$T/run.err" \
+    && ok "insert past 15: a bind-stream opcode takes the longer form too, and the stream moves, saying where" \
+    || bad "insert past 15: bind" "exit $run_rc: $(cat "$T/run.err" "$T/objdump.err" 2>&1)"
+
+# Only x86_64's stub helper is re-pointed: the same image labelled arm64, whose
+# helper would be read differently, is refused rather than guessed at.
+cp "$T/many3" "$T/many3.arm"
+printf '\014\000\000\001' | dd of="$T/many3.arm" bs=1 seek=4 conv=notrunc 2>/dev/null
+run "$T/many3.arm" "$T/many3.arm.out" "dylib append $SHIM2" "import redirect _f2 $T/libf2.dylib $SHIM2" \
+    "import redirect _f3 $T/libf3.dylib $SHIM2"
+[ "$run_rc" -eq 1 ] && [ ! -e "$T/many3.arm.out" ] && grep -q "x86_64" "$T/run.err" \
+    && ok "ordinal>15 lazy, not x86_64: a lazy program that would move is refused, naming why, nothing written" \
+    || bad "ordinal>15 lazy, not x86_64" "exit $run_rc: $(cat "$T/run.err")"
 
 # ============================================================================
 # refusals and non-matches

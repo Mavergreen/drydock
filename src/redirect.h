@@ -10,10 +10,11 @@
  * One 64-bit slice at a time, in memory, like the other cores src/edit.c
  * lowers statements to.
  *
- *   - The LAZY stream is patched in place: each lazy program is addressed by
- *     its offset from __stub_helper, so none may move. The ordinal opcode is
- *     re-encoded in its own width, and a redirect it cannot hold is refused,
- *     as is one whose opcode also serves a bind that stays.
+ *   - The LAZY stream has each redirected bind's ordinal opcode set by
+ *     src/respell.h: in place when TO-LIB's ordinal fits its width, else a
+ *     byte or more longer, with every lazy program after it moved and its
+ *     stub-helper entry re-pointed. A redirect whose opcode also serves a
+ *     bind that stays is refused.
  *   - The BIND stream is rewritten opcode for opcode: an ordinal opcode that
  *     serves only redirected binds is replaced, and a redirected bind that
  *     shares one gets its own ordinal before it and the old one restored after.
@@ -33,12 +34,14 @@
 #include <mach-o/nlist.h>
 
 #include "ordinals.h"
+#include "respell.h"
 
 typedef struct {
     int      from, to;
     long     bind, lazy, nlist, weak;
     uint32_t bind_before, bind_after, bind_off_before, bind_off_after;
     uint64_t linkedit_before, linkedit_after;
+    mrs_report lazy_respelled;   /* the lazy stream's ordinal opcodes */
 } mrd_report;
 
 /* Returns 0 with *rep filled -- rep->bind + rep->lazy == 0 when nothing in
@@ -76,8 +79,8 @@ typedef struct { mo_bind_state *v; size_t n, cap; int oom; } mrd_events;
 int mrd_walk(const char *who, const uint8_t *buf, uint32_t off, uint32_t size,
              const char *what, mrd_events *e);
 
-/* Can every lazy bind of the selection have its own ordinal opcode rewritten,
- * in its own width, to name `to` (an ordinal or MO_ORD_FLAT)? 0, or
+/* Can every lazy bind of the selection have its own ordinal opcode rewritten
+ * to name `to` (an ordinal, at any width, or MO_ORD_FLAT, in its own)? 0, or
  * MR_REFUSED with the reason on stderr; `verb` and `verbing` name the
  * statement's action. mrd_lazy_patch then rewrites them in `nb`, a copy of
  * `buf`, whose lazy stream is where the events found it. */

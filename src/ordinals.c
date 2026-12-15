@@ -1,6 +1,7 @@
 /* ordinals.c -- the library-ordinal map. See ordinals.h. */
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
@@ -193,10 +194,24 @@ static const uint8_t *mo_sleb_read(const uint8_t *p, const uint8_t *end, int64_t
     return p;
 }
 
+int mo_respells_add(mo_respells *r, uint32_t at, uint32_t len, int ord) {
+    if (r->n == r->cap) {
+        size_t cap = r->cap ? r->cap * 2 : 16;
+        mo_respell *v = realloc(r->v, cap * sizeof *v);
+        if (!v) return -1;
+        r->v = v; r->cap = cap;
+    }
+    r->v[r->n].at = at; r->v[r->n].len = len; r->v[r->n].ord = ord;
+    r->n++;
+    return 0;
+}
+
+/* `wide`, when not NULL, takes each renumbered opcode that cannot keep its
+ * width, which is otherwise a refusal. */
 static int mo_bind_walk_ev(uint8_t *base, uint32_t size, const int *map,
                            int nold, const char *what, long *changed,
                            mo_bind_obs obs, void *ctx, int symbols,
-                           const uint8_t **first_done) {
+                           const uint8_t **first_done, mo_respells *wide) {
     uint8_t *p = base, *end = base + size;
     mo_bind_state st;
     memset(&st, 0, sizeof st);
@@ -254,12 +269,19 @@ static int mo_bind_walk_ev(uint8_t *base, uint32_t size, const int *map,
                                     "deleted; refusing\n", what);
                     return -1;
                 }
-                if (neu > BIND_IMMEDIATE_MASK) {
+                if (neu > BIND_IMMEDIATE_MASK && !wide) {
                     fprintf(stderr, "ERROR: %s: ordinal %d no longer fits the 4-bit "
                                     "immediate form (would need a stream rebuild)\n", what, neu);
                     return -1;
                 }
-                *p = (uint8_t)(BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | (neu & BIND_IMMEDIATE_MASK));
+                if (neu > BIND_IMMEDIATE_MASK) {
+                    if (mo_respells_add(wide, (uint32_t)(p - base), 1, neu) != 0) {
+                        fprintf(stderr, "ERROR: %s: out of memory\n", what);
+                        return -1;
+                    }
+                } else {
+                    *p = (uint8_t)(BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | (neu & BIND_IMMEDIATE_MASK));
+                }
                 if (neu != old && changed) (*changed)++;
             }
             st.ordinal = (!map && old == 0) ? MO_ORD_SELF : neu;
@@ -284,17 +306,21 @@ static int mo_bind_walk_ev(uint8_t *base, uint32_t size, const int *map,
                                     "deleted; refusing\n", what);
                     return -1;
                 }
-                /* Rewrite in place only if the new value encodes to the same
-                 * width; growing the stream would shift all of LINKEDIT. */
-                if (mu_minlen((uint64_t)neu) != len) {
+                /* Rewrite in place, padded to the old width when the new
+                 * value is shorter; growing the stream would shift all of
+                 * LINKEDIT, so a longer one goes to `wide` or is refused. */
+                if (mu_minlen((uint64_t)neu) > len && !wide) {
                     fprintf(stderr, "ERROR: %s: ULEB ordinal %d changes width "
                                     "(would need a stream rebuild)\n", what, neu);
                     return -1;
                 }
-                for (int i = 0; i < len; i++) {
-                    uint8_t byte = (uint8_t)(((uint64_t)neu >> (7 * i)) & 0x7f);
-                    if (i + 1 < len) byte |= 0x80;
-                    p[1 + i] = byte;
+                if (mu_minlen((uint64_t)neu) > len) {
+                    if (mo_respells_add(wide, (uint32_t)(p - base), (uint32_t)(1 + len), neu) != 0) {
+                        fprintf(stderr, "ERROR: %s: out of memory\n", what);
+                        return -1;
+                    }
+                } else {
+                    mu_encode_fixed(p + 1, (uint64_t)neu, len);
                 }
                 if ((uint64_t)neu != v && changed) (*changed)++;
             } else {
@@ -393,20 +419,20 @@ static int mo_bind_walk_ev(uint8_t *base, uint32_t size, const int *map,
 int mo_bind_walk(uint8_t *base, uint32_t size, const int *map,
                  int nold, const char *what, long *changed,
                  mo_bind_obs obs, void *ctx) {
-    return mo_bind_walk_ev(base, size, map, nold, what, changed, obs, ctx, 0, NULL);
+    return mo_bind_walk_ev(base, size, map, nold, what, changed, obs, ctx, 0, NULL, NULL);
 }
 
 int mo_bind_observe_symbols(const uint8_t *base, uint32_t size, const char *what,
                             mo_bind_obs obs, void *ctx, const uint8_t **first_done) {
     if (first_done) *first_done = NULL;
-    return mo_bind_walk_ev((uint8_t *)base, size, NULL, 0, what, NULL, obs, ctx, 1, first_done);
+    return mo_bind_walk_ev((uint8_t *)base, size, NULL, 0, what, NULL, obs, ctx, 1, first_done, NULL);
 }
 
 /* Thin renumber-only call into mo_bind_walk, for mo_map_apply's three
  * streams -- keeps their call sites unchanged. */
 static int mo_bind_stream(uint8_t *base, uint32_t size, const int *map,
-                                int nold, const char *what, long *changed) {
-    return mo_bind_walk(base, size, map, nold, what, changed, NULL, NULL);
+                                int nold, const char *what, long *changed, mo_respells *wide) {
+    return mo_bind_walk_ev(base, size, map, nold, what, changed, NULL, NULL, 0, NULL, wide);
 }
 
 /* Thin observe-only call into mo_bind_walk, for a caller that never wants
@@ -428,6 +454,11 @@ int mo_fits(uint64_t off, uint64_t len, size_t size) {
 
 int mo_map_apply(uint8_t *buf, size_t size, const mo_map *m, int verbose,
                  mo_counts *counts) {
+    return mo_map_apply_wide(buf, size, m, verbose, counts, NULL);
+}
+
+int mo_map_apply_wide(uint8_t *buf, size_t size, const mo_map *m, int verbose,
+                      mo_counts *counts, mo_respells wide[3]) {
     const int *map = m->old_to_new;
     int nold = m->n;
     struct mach_header_64 *hdr = (struct mach_header_64 *)buf;
@@ -537,7 +568,7 @@ int mo_map_apply(uint8_t *buf, size_t size, const mo_map *m, int verbose,
                 return -1;
             }
             if (mo_bind_stream(buf + di->bind_off, di->bind_size, map, nold, "bind",
-                               &c.bind) != 0)
+                               &c.bind, wide ? &wide[0] : NULL) != 0)
                 return -1;
         }
         if (di->weak_bind_size) {
@@ -548,7 +579,7 @@ int mo_map_apply(uint8_t *buf, size_t size, const mo_map *m, int verbose,
                 return -1;
             }
             if (mo_bind_stream(buf + di->weak_bind_off, di->weak_bind_size, map, nold,
-                                "weak bind", &c.weak) != 0)
+                                "weak bind", &c.weak, wide ? &wide[1] : NULL) != 0)
                 return -1;
         }
         if (di->lazy_bind_size) {
@@ -559,7 +590,7 @@ int mo_map_apply(uint8_t *buf, size_t size, const mo_map *m, int verbose,
                 return -1;
             }
             if (mo_bind_stream(buf + di->lazy_bind_off, di->lazy_bind_size, map, nold,
-                                "lazy bind", &c.lazy) != 0)
+                                "lazy bind", &c.lazy, wide ? &wide[2] : NULL) != 0)
                 return -1;
         }
     }

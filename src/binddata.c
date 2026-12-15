@@ -283,23 +283,43 @@ static int mbd_find(uint8_t *buf, size_t size, int which, struct mbd_where *w,
     if (mi_wrap(buf, size, &im) != 0) return -1;
     mi_each_lc(&im, mbd_where_lc, w);
     if (!w->di) return -1;
-    *off = which == MBD_BIND ? &w->di->bind_off : &w->di->weak_bind_off;
-    *sz  = which == MBD_BIND ? &w->di->bind_size : &w->di->weak_bind_size;
+    *off = which == MBD_BIND ? &w->di->bind_off :
+           which == MBD_WEAK ? &w->di->weak_bind_off : &w->di->lazy_bind_off;
+    *sz  = which == MBD_BIND ? &w->di->bind_size :
+           which == MBD_WEAK ? &w->di->weak_bind_size : &w->di->lazy_bind_size;
     return 0;
 }
 
+static int mbd_place_any(const char *what, uint8_t **pbuf, size_t *psize, int which,
+                         const uint8_t *s, uint32_t len, uint32_t live, mbd_placed *rep);
+
 int mbd_place(const char *what, uint8_t **pbuf, size_t *psize, int which, const uint8_t *s,
               uint32_t len, uint32_t live, mbd_placed *rep) {
-    const char *name = which == MBD_BIND ? "bind" : "weak-bind";
-    uint8_t *buf = *pbuf;
-    size_t size = *psize;
-    struct mbd_where w;
-    uint32_t *offp, *szp;
     if ((which != MBD_BIND && which != MBD_WEAK) || live > len) {
         fprintf(stderr, "%s: internal error: only a bind or weak-bind stream is placed, "
                         "with its live bytes inside it; refusing\n", what);
         return MR_REFUSED;
     }
+    return mbd_place_any(what, pbuf, psize, which, s, len, live, rep);
+}
+
+int mbd_place_lazy(const char *what, uint8_t **pbuf, size_t *psize, const uint8_t *s,
+                   uint32_t len, uint32_t live, mbd_placed *rep) {
+    if (live > len) {
+        fprintf(stderr, "%s: internal error: the lazy stream's live bytes are not inside "
+                        "it; refusing\n", what);
+        return MR_REFUSED;
+    }
+    return mbd_place_any(what, pbuf, psize, MBD_LAZY, s, len, live, rep);
+}
+
+static int mbd_place_any(const char *what, uint8_t **pbuf, size_t *psize, int which,
+                         const uint8_t *s, uint32_t len, uint32_t live, mbd_placed *rep) {
+    const char *name = which == MBD_BIND ? "bind" : which == MBD_WEAK ? "weak-bind" : "lazy-bind";
+    uint8_t *buf = *pbuf;
+    size_t size = *psize;
+    struct mbd_where w;
+    uint32_t *offp, *szp;
     if (mbd_find(buf, size, which, &w, &offp, &szp) != 0) {
         fprintf(stderr, "%s: the image has no LC_DYLD_INFO to place the %s stream through; "
                         "refusing\n", what, name);

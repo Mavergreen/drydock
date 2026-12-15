@@ -143,6 +143,9 @@ The dylib statements act on the load commands that name a dependency.
 \fBreexport\fR or \fBupward\fR; \fBlazy\fR is not a retype target.
 An insert or a delete renumbers the library ordinals the image binds
 through, and the report says so.
+An ordinal that grows past 15 no longer fits a one-byte opcode, so the bind
+or lazy-bind stream that holds it grows as \fBimport redirect\fR\[aq]s does,
+lazy programs and their stub-helper entries included.
 .PP
 The rpath statements act on \fBLC_RPATH\fR commands.
 \fBrpath replace OLD NEW\fR changes a path, \fBrpath delete PATH\fR removes
@@ -187,17 +190,24 @@ FROM-LIB and TO-LIB may not be the same.
 A weak bind names no library, so it is left alone; the report counts the weak
 binds of SYMBOL.
 .PP
-The lazy-bind stream is patched in place, because each lazy program is
-addressed by its offset from the stub helper, so a lazy program cannot move
-or grow.
-A redirect whose new ordinal does not fit the lazy bind\[aq]s own ordinal
-opcode is refused, and so is one whose opcode also serves a bind that stays.
+Each lazy bind\[aq]s own ordinal opcode is rewritten where it stands when
+TO-LIB\[aq]s ordinal fits it.
+An ordinal above 15 does not fit a one-byte opcode, so that lazy program
+grows by a byte or more and every program after it moves.
+In an x86_64 image each stub-helper entry pushes its program\[aq]s offset,
+so the entry of every program that moved is re-pointed at its new offset,
+and the report says how many were.
+The lazy-bind stream stays where it is when the longer one fits there, and
+otherwise moves to the end of \fB__LINKEDIT\fR, which grows to cover it.
+It refuses a lazy program that would move in an image that is not x86_64,
+or whose stub-helper entry it cannot find through the pointer the program
+binds; and a redirect whose lazy opcode also serves a bind that stays.
 The bind stream is rewritten opcode by opcode; when it must grow it moves to
 the end of \fB__LINKEDIT\fR, which grows to cover it, and a run in which it
 cannot is refused.
 Before it writes anything, the statement reads both streams again and
-refuses unless every redirected bind names TO-LIB and every other bind is
-what it was.
+refuses unless every redirected bind names TO-LIB, every other bind is
+what it was, and every stub-helper entry it re-pointed names its program.
 .PP
 It also refuses an image that:
 .IP \[bu] 2

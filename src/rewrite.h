@@ -15,6 +15,7 @@
 #include <stddef.h>
 
 #include "ordinals.h"
+#include "respell.h"
 
 /* One dylib-path (or rpath) operation. new_path == NULL deletes the command
  * naming old_path; "" leaves the path alone; anything else rewrites it,
@@ -37,6 +38,8 @@ typedef struct {
     int       old_to_new[MO_MAX_DYLIBS + 1]; /* mo_map's: 0 = deleted */
     uint32_t  old_cmd[MO_MAX_DYLIBS + 1];    /* the kind at each old ordinal */
     mo_counts counts;                        /* what mo_map_apply changed */
+    mrs_report wide[3];                      /* bind, weak, lazy: opcodes that
+                                              * changed width (src/respell.h) */
 } mr_renumbering;
 
 /* Everything one run of the rewriter is being asked to do: AT MOST ONE

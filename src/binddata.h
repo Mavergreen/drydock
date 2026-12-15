@@ -45,5 +45,10 @@ typedef struct { uint32_t off_before, off_after, size_before, size_after;
  * MR_FAIL. */
 int  mbd_place(const char *what, uint8_t **pbuf, size_t *psize, int which, const uint8_t *s,
                uint32_t len, uint32_t live, mbd_placed *rep);
+/* mbd_place for the lazy stream, which mbd_place refuses: moving a lazy
+ * program breaks the stub-helper entry that names it, so only src/respell.c,
+ * which re-points them, calls this. */
+int  mbd_place_lazy(const char *what, uint8_t **pbuf, size_t *psize, const uint8_t *s,
+                    uint32_t len, uint32_t live, mbd_placed *rep);
 
 #endif /* DRYDOCK_BINDDATA_H */

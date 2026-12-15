@@ -9,6 +9,7 @@
 #include "binddata.h"
 #include "image.h"
 #include "ordinals.h"
+#include "respell.h"
 #include "rewrite.h"
 #include "uleb.h"
 #include "mach_compat.h"
@@ -182,7 +183,8 @@ static int mrd_same(const char *what, const mrd_events *before, const uint8_t *b
     return 0;
 }
 
-/* drydock-macho-rewrite(1) "Other statements": a lazy program cannot move or grow. */
+/* A flat lookup takes a one-byte opcode, so it is patched only into one; a new
+ * ordinal re-spells its opcode at whatever width it takes (src/respell.h). */
 int mrd_lazy_patchable(const char *who, const char *verb, const char *verbing,
                        const mrd_events *lazy, const mrd_sel *sel, int to) {
     size_t k, j;
@@ -204,18 +206,12 @@ int mrd_lazy_patchable(const char *who, const char *verb, const char *verbing,
             }
         }
         uint8_t probe[16];
-        if (mrd_encode_width(probe, to, b->ord_len)) continue;
-        if (to == MO_ORD_FLAT)
-            fprintf(stderr, "%s: the lazy bind of %s sets its library ordinal with a "
-                            "%u-byte opcode, and flat lookup takes a 1-byte one; a lazy "
-                            "program cannot change size, because the stub helpers "
-                            "address each one by its offset; refusing\n",
-                    who, sel->symbol, b->ord_len);
-        else
-            fprintf(stderr, "%s: cannot encode ordinal %d in the %u-byte ordinal "
-                            "opcode of %s's lazy bind; a lazy program cannot grow, "
-                            "because the stub helpers address each one by its offset; "
-                            "refusing\n", who, to, b->ord_len, sel->symbol);
+        if (to != MO_ORD_FLAT || mrd_encode_width(probe, to, b->ord_len)) continue;
+        fprintf(stderr, "%s: the lazy bind of %s sets its library ordinal with a "
+                        "%u-byte opcode, and flat lookup takes a 1-byte one; a lazy "
+                        "program cannot change size, because the stub helpers "
+                        "address each one by its offset; refusing\n",
+                who, sel->symbol, b->ord_len);
         return MR_REFUSED;
     }
     return 0;
@@ -371,6 +367,29 @@ int mrd_redirect(uint8_t **pbuf, size_t *psize, const char *symbol,
         return rc;
     }
     free(nbind.p);
+    /* Each moved lazy bind's own opcode, which mrd_lazy_patchable proved serves
+     * nothing that stays. */
+    mo_respells lops;
+    mrs_report lrep;
+    memset(&lops, 0, sizeof lops);
+    rc = 0;
+    for (k = 0; k < lazy.n && !rc; k++) {
+        const mo_bind_state *b = &lazy.v[k];
+        uint32_t at = (uint32_t)(b->ord_at - (buf + di->lazy_bind_off));
+        size_t j;
+        if (!mrd_moved(&sel, b)) continue;
+        for (j = 0; j < lops.n && lops.v[j].at != at; j++) ;
+        if (j == lops.n && mo_respells_add(&lops, at, b->ord_len, rep->to) != 0) rc = MR_FAIL;
+    }
+    if (rc) fprintf(stderr, WHAT ": out of memory\n");
+    if (!rc) rc = mrs_respell(WHAT, &nb, &nsize, MBD_LAZY, lops.v, lops.n, &lrep);
+    free(lops.v);
+    if (rc) {
+        free(nb); mrd_free3(&bind, &lazy, &weak);
+        return rc;
+    }
+    rep->lazy_respelled = lrep;
+
     mi_image nim;
     mrd_slice ns;
     if (mi_wrap(nb, nsize, &nim) != 0) {
@@ -382,7 +401,6 @@ int mrd_redirect(uint8_t **pbuf, size_t *psize, const char *symbol,
     mi_each_lc(&nim, mrd_lc, &ns);
     struct dyld_info_command *ndi = ns.di;
 
-    mrd_lazy_patch(nb, buf, &lazy, &sel, rep->to);
     if (s.st) {
         struct nlist_64 *syms = (struct nlist_64 *)(nb + s.st->symoff);
         for (uint32_t q = 0; q < s.st->nsyms; q++) {
@@ -398,7 +416,9 @@ int mrd_redirect(uint8_t **pbuf, size_t *psize, const char *symbol,
     memset(&nbind_ev, 0, sizeof nbind_ev); memset(&nlazy_ev, 0, sizeof nlazy_ev);
     memset(&nweak_ev, 0, sizeof nweak_ev);
     rc = 0;
-    if (ndi->lazy_bind_size != di->lazy_bind_size || ndi->lazy_bind_off != di->lazy_bind_off ||
+    int lazy_still = ndi->lazy_bind_size == di->lazy_bind_size &&
+                     ndi->lazy_bind_off == di->lazy_bind_off;
+    if ((!lazy_still && lrep.widened == 0) ||
         ndi->weak_bind_size != di->weak_bind_size || ndi->weak_bind_off != di->weak_bind_off ||
         memcmp(nb + di->weak_bind_off, buf + di->weak_bind_off, di->weak_bind_size) != 0) {
         fprintf(stderr, WHAT ": verification failed: the lazy or weak-bind stream moved; "
@@ -410,7 +430,7 @@ int mrd_redirect(uint8_t **pbuf, size_t *psize, const char *symbol,
     if (!rc) rc = mrd_same("bind", &bind, buf + di->bind_off, &nbind_ev,
                            nb + ndi->bind_off, &sel, rep->to, 0);
     if (!rc) rc = mrd_same("lazy bind", &lazy, buf + di->lazy_bind_off, &nlazy_ev,
-                           nb + ndi->lazy_bind_off, &sel, rep->to, 1);
+                           nb + ndi->lazy_bind_off, &sel, rep->to, lrep.widened == 0);
     if (!rc && s.st) {
         const struct nlist_64 *was = (const struct nlist_64 *)(buf + s.st->symoff);
         const struct nlist_64 *now = (const struct nlist_64 *)(nb + s.st->symoff);
