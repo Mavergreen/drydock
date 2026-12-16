@@ -82,3 +82,7 @@ it must change only when someone means it to.
 
 No upstream release notes: Drydock is its own upstream (original Mavergreen code), so
 there are no someone-else's notes for a release to link.
+
+## Contributor build
+
+- standalone-build: make

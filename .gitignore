@@ -9,3 +9,5 @@ build/Testing/
 CMakeUserPresets.json
 /.idea/
 /.superpowers/
+/obj/
+/out/

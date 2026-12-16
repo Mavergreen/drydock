@@ -12,6 +12,17 @@ Shipyard. Keep the installed `bin` and `share` directories together when
 moving the tools so `loads` can find the Mavericks floor table.
 
 ```sh
+make
+make test
+out/bin/drydock-macho-rewrite --capabilities
+make clean
+```
+
+Run `make` to stage the tools under `out/` and `make test` to check a
+relocated installation. Reserve `obj/` and `out/` for the build.
+`make clean` removes both. For a custom build directory use CMake directly:
+
+```sh
 cmake -S . -B build-native -DDRYDOCK_STANDALONE=rewrite
 cmake --build build-native
 (cd build-native && ctest -L standalone --output-on-failure)
