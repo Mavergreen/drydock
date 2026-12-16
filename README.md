@@ -3,6 +3,39 @@
 Source code can often be adjusted to build and run on Mavericks.
 When all you have is a binary executable, there's Drydock.
 
+## Build the rewriter locally
+
+For a native macOS development build, use CMake and CTest 3.16 or later
+with the Apple command line tools. Start with a fresh build directory.
+The rewriter and its eight compatibility wrappers build offline without
+Shipyard. Keep the installed `bin` and `share` directories together when
+moving the tools so `loads` can find the Mavericks floor table.
+
+```sh
+cmake -S . -B build-native -DDRYDOCK_STANDALONE=rewrite
+cmake --build build-native
+(cd build-native && ctest -L standalone --output-on-failure)
+cmake --install build-native --prefix "$PWD/build-native/stage"
+build-native/stage/bin/drydock-macho-rewrite --capabilities
+```
+
+The test uses Apple clang and otool to build and inspect an x86_64 Mach-O
+without executing the fixture. Run `sh tests/standalone.sh rewrite` to
+repeat the build with Shipyard discovery disabled and check that unsupported
+modes and updater requests fail.
+
+On Mac OS X 10.9.5, `sh tests/standalone.sh rewrite` printed
+`PASS: standalone.sh` with Apple LLVM 6.0, system headers and CMake 4.5.0.
+Earlier compilers and SDKs, CMake 3.16 and modern macOS are UNVERIFIED.
+
+Leave `DRYDOCK_STANDALONE` unset for the family presets, release compatibility
+checks, Linux build, updater and full suite. Use the family build or a release
+for `drydock-objc`, `drydock-resources` and `drydock-xcode`. Full offline
+builds still need local validation of pinned Jansson, clang22 and reference
+inputs. For example, running `sh scripts/objc-reference-set.sh verify reference/objc`
+in the checkout without staging Shipyard scripts exited 1 with
+`scripts/sdk-pins.sh: No such file or directory`.
+
 ## How to use
 
 See manual pages for fuller reference.
