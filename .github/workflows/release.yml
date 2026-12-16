@@ -678,6 +678,23 @@ jobs:
           V='${{ needs.build.outputs.version }}'
           sh tests/standalone_archive_test.sh "dist/drydock-$V-macos-universal.tar.gz" "dist/drydock-$V.pkg"
 
+      - name: Compare a native contributor build with the installed rewriter
+        run: |
+          set -eu
+          work="$(mktemp -d "$RUNNER_TEMP/contributor build.XXXXXX")"
+          git archive HEAD | tar -x -C "$work"
+          cd "$work"
+          /usr/bin/make test
+          installed=/usr/local/mavergreen/drydock
+          out/bin/drydock-macho-rewrite --capabilities > local.txt
+          "$installed/bin/drydock-macho-rewrite" --capabilities > shipped.txt
+          cmp local.txt shipped.txt
+          floor=share/drydock/loads/reference/floor.tsv
+          cmp "out/$floor" "$installed/$floor"
+          /usr/bin/make clean
+          test ! -e obj
+          test ! -e out
+
       # macfuse_golden_test's input: upstream's debug tarball, pinned by sha256, outside the source tree
       # (and in $HOME, not runner.temp, whose path a container job sees differently).
       - uses: actions/cache@v6
