@@ -20,7 +20,7 @@ DENY
 done
 cmake_dir=$(dirname "$(command -v cmake)")
 export PATH="$T/deny:/usr/bin:/bin:/usr/sbin:/sbin:$cmake_dir" ATTEMPTS="$T/downloads"
-export CC=/usr/bin/clang
+unset CC
 export http_proxy=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1
 configure() {
     cmake -S . -B "$T/$1" -DCMAKE_DISABLE_FIND_PACKAGE_MavericksShipyard=TRUE \

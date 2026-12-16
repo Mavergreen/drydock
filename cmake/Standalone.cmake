@@ -10,6 +10,10 @@ endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/Rewrite.cmake")
 enable_testing()
+find_program(DRYDOCK_OTOOL NAMES otool)
+if(NOT DRYDOCK_OTOOL)
+  message(FATAL_ERROR "Standalone tests require otool from the Apple command line tools")
+endif()
 add_test(NAME standalone_rewrite COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/standalone_rewrite_test.sh"
-  "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}" "$<CONFIG>")
+  "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}" "$<CONFIG>" "${CMAKE_C_COMPILER}" "${DRYDOCK_OTOOL}")
 set_tests_properties(standalone_rewrite PROPERTIES LABELS standalone)
