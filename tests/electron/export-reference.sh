@@ -2,6 +2,7 @@
 # platform: host-agnostic
 # Reconstruct the test oracle from Git objects into a new directory.
 set -eu
+export GIT_NO_REPLACE_OBJECTS=1
 fail() { echo "export-reference: $*" >&2; exit 1; }
 [ "$#" -eq 1 ] || fail 'usage: sh tests/electron/export-reference.sh /new/directory'
 dest=$1
@@ -10,7 +11,7 @@ cd "$(dirname "$0")/../.."
 pin=50646792971a554743669c2276d9c23ee8758b52
 git cat-file -e "$pin^{commit}" 2>/dev/null ||
     fail "missing prerequisite: full clone containing upstream commit $pin"
-expected=$(git rev-parse "$pin^{tree}")
+expected=b551fbd385b2310ad07b936ff70ae5640b9bec59
 
 umask 077
 work=$(mktemp -d "${TMPDIR:-/tmp}/electron-export.XXXXXX")
