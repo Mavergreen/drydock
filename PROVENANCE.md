@@ -73,3 +73,56 @@ The history stays in shipyard (same owner), so nothing was replayed here.
 `tests/objc/IMPORTED.sha256` holds the hashes taken in the shipyard checkout,
 and `tests/objc/import_identity_test.sh` checks the copies against them.
 `components/objc-receipt-clang/{version,linux-sha256}` were copied byte for byte from c56de8a.
+
+## Electron-Converter reference
+
+The phase-1 reference comes from
+<https://github.com/Wowfunhappy/Electron-Converter.git>. The initial commit
+is `a8c8bfc4359d3e0cdc9b4286b57ab7989351eee1`. The pin is
+`50646792971a554743669c2276d9c23ee8758b52`. The local import merge
+`0398da60e502e5a054a0893645eba29d8f90ea36` has the destination base
+`d991a20f903154f08a7ab7c62d6e1e34e3f6259b` as its first parent and the original pin
+as its second. Its `electron/upstream` subtree is the complete pinned tree,
+`b551fbd385b2310ad07b936ff70ae5640b9bec59`. The original commits preserve
+upstream authorship and dates. The upstream public-domain dedication and
+warranty disclaimer are in `electron/upstream/LICENSE`.
+
+Drydock owns `bin/`, `src/` and `tools/`, including the auxiliary framework
+stub generator. Recaulk owns `runtime/` and the inherited behavioral `tests/`.
+Each retains the pinned `.gitignore`, `LICENSE`, `README.md` and `docs/` under
+the import prefix. The split is a test-only reference for future parity work.
+
+From the root of a full clone containing the import merge, run:
+
+```sh
+sh tests/electron/provenance.sh
+sh tests/electron/export-reference.sh "/absolute/path/to/new reference"
+```
+
+The exporter requires a new directory name under an existing parent. It reads
+the pin from Git, extracts its archive, and checks the complete Git tree using
+a fresh index. A successful export prints the tree ID above. If extraction or
+verification fails after directory creation, choose a fresh name for the retry.
+A checkout missing the pin requires a full clone containing the import.
+Reconstruction does not run the converter or the inherited suite.
+
+The provenance test verifies the merge parents, ancestry, imported tree and
+license, and compares each retained path, blob and Git mode at HEAD. When
+adaptations begin, replace the phase-1 tip equality check with expectations
+for the adapted paths and their regression tests. Keep the historical merge
+and full-reference checks tied to the original IDs.
+
+Drydock retains 14 upstream files. On the verification host,
+`git ls-files electron/upstream | wc -l` returned `14`.
+`rg -i 'electron/upstream|tests/electron' CMakeLists.txt cmake packaging Makefile`
+returned no matches (status 1). Drydock's CMake install rules select named
+targets and directories, and CTest registers tests by name. Configuring the
+local contributor build with `cmake -S . -B "$build" -DDRYDOCK_STANDALONE=rewrite`
+then running `ctest --test-dir "$build" -N` listed only `standalone_rewrite`.
+The generated `CTestTestfile.cmake` and `cmake_install.cmake` likewise had no
+matches for the Electron paths. The existing documentation payload includes
+this file: `rg -n 'PROVENANCE.md' packaging/{build-linux,merge-tree}.sh`
+matched the two copies into `share/doc/drydock/`.
+
+These selector checks were run on Mac OS X 10.9.5 with Git 2.56.1. Packaging
+and installation were not run for this source-only split.
