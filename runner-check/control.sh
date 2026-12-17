@@ -33,6 +33,29 @@ netstat -rn -f inet6 | awk '
     $1 == "Destination" { header=1 }
     $1 == "default" || $1 == "::/0" { routes++ }
     END { print "ipv6_defaults=" routes+0; exit (!header || routes != 0) }'
+# Give only the synthetic test zone a local negative resolver. Keep PF enabled.
+/usr/bin/python2.7 -B -u negative.py > dns.log &
+server=$!
+trap 'kill "$server" 2>/dev/null || true; cat dns.log' EXIT
+sleep 1
+grep -q '^negative_ready=1$' dns.log
+sudo -n mkdir -p /etc/resolver
+test ! -e /etc/resolver/api-test.invalid
+printf 'nameserver 127.0.0.1\nport 53053\n' | sudo -n tee /etc/resolver/api-test.invalid >/dev/null
+sleep 4
+/usr/bin/python2.7 -B - <<'PYCONTROL'
+import signal, socket
+signal.alarm(15)
+try:
+    socket.getaddrinfo("control.api-test.invalid.", 80)
+except socket.gaierror as exc:
+    if exc.errno != socket.EAI_NONAME:
+        raise
+else:
+    raise SystemExit("unexpected address for negative control")
+PYCONTROL
+for attempt in 1 2 3; do grep -q '^control_nxdomain=1$' dns.log && break; sleep 1; done
+grep -q '^control_nxdomain=1$' dns.log
 echo 'Starting the Aqua account checks'
 mkdir -m 700 results
 sudo -n chown suitecheck:staff results
