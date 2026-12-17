@@ -21,18 +21,25 @@ jobs:
         with:
           persist-credentials: false
       - uses: Mavergreen/shipyard/.github/actions/install@v1
-      - name: Cross-build a single AppKit window
+      - name: Verify public upstream and package pins
+        working-directory: runner-check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash stage.sh
+      - name: Cross-build the control and the unmodified upstream host
         working-directory: runner-check
         run: |
           set -eu
           shipyard-cmake --preset x86_64 -B "$RUNNER_TEMP/probe"
-          shipyard-cmake --build "$RUNNER_TEMP/probe" --target runner-check
+          shipyard-cmake --build "$RUNNER_TEMP/probe" --target runner-check electron-webkit-host
           cp "$RUNNER_TEMP/probe/runner-check" probe
+          cp "$RUNNER_TEMP/probe/electron-webkit-host" host
       - name: Start an independent loopback receiver on the Linux host
         working-directory: runner-check
         run: |
           set -eu
           nohup python3 listener.py </dev/null >"$RUNNER_TEMP/listener.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/listener.pid"
           for i in {1..50}; do
             if test -s endpoint; then exit 0; fi
             sleep 0.1
@@ -41,15 +48,30 @@ jobs:
       - uses: Mavergreen/mavericks-vm@v1
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
-          aqua-session: true
           copyback: false
           run: |
             set -eu
             cd runner-check
-            /usr/local/bin/guest-macosx-aqua /usr/bin/python2.7 -B -u guest.py --disposable-ci
-      - name: Require exactly the two permitted host connections
+            bash prepare.sh --disposable-ci
+      - name: Exercise the inherited suite on a new standard user's desktop
+        working-directory: runner-check
+        timeout-minutes: 22
+        run: bash supervise.sh
+      - name: Stop any remaining diagnostic VM
         if: always()
         run: |
           set -eu
-          printf 'before\nafter\n' | cmp - "$RUNNER_TEMP/receipts"
-          echo 'Independent receiver matched both controls.'
+          file=/mnt/mavericks-vm/qemu.pid
+          if test -s "$file"; then
+            pid=$(cat "$file")
+            if [[ "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/comm" && $(cat "/proc/$pid/comm") == qemu-system-* ]]; then
+              kill -KILL "$pid"
+            fi
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always() && !cancelled()
+        with:
+          name: encrypted-suite
+          path: ${{ runner.temp }}/suite.der
+          if-no-files-found: error
+          retention-days: 1

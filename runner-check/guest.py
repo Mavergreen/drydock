@@ -1,7 +1,8 @@
-"""Mac OS X 10.9.5 disposable CI guest only. No app or user data."""
+"""Mac OS X 10.9.5 disposable CI guest only. Only the synthetic upstream suite."""
 from __future__ import print_function
 import errno
 import os
+import time
 import shutil
 import signal
 import socket
@@ -20,7 +21,7 @@ def reach(port, nonce, phase):
     try:
         client = socket.create_connection(("10.0.2.2", int(port)), 3)
     except socket.error as exc:
-        if phase != "during" or not (isinstance(exc, socket.timeout) or
+        if phase not in ("during", "restricted") or not (isinstance(exc, socket.timeout) or
                 exc.errno in (errno.EPERM, errno.EACCES, errno.ETIMEDOUT)):
             raise
         print("connect_failure=%s" % exc)
@@ -33,7 +34,11 @@ def reach(port, nonce, phase):
         client.close()
 
 def security(*args):
-    return sp.check_output(["/usr/bin/security"] + list(args)).strip().strip(b'"')
+    with open(os.devnull, "wb") as sink:
+        try:
+            return sp.check_output(["/usr/bin/security"] + list(args), stderr=sink).strip().strip(b'"')
+        except sp.CalledProcessError as error:
+            raise sp.CalledProcessError(error.returncode, args[0])
 
 def keychains(work):
     outside, inside = [os.path.join(work, name + ".keychain") for name in ("outside", "inside")]
@@ -43,7 +48,7 @@ def keychains(work):
         print("default_lookup_status=%d" % error.returncode)
         previous = None
     saved = [s.strip().strip(b'"') for s in security("list-keychains", "-d", "user").splitlines()]
-    require(bool(saved), "saved_search_list")
+    print("prior_search_count=%d" % len(saved))
     password = uuid.uuid4().hex
     service = "test." + uuid.uuid4().hex
     marker = ["-s", service, "-a", "fixture"]
@@ -70,41 +75,77 @@ def keychains(work):
         security("delete-generic-password", *marker)
         require(security("find-generic-password", "-w", *(marker + [outside])) == b"control",
                 "outside_survives_default_delete")
+        suite(work)
     finally:
         if previous:
             security("default-keychain", "-d", "user", "-s", previous)
-        security("list-keychains", "-d", "user", "-s", *saved)
+        if saved:
+            security("list-keychains", "-d", "user", "-s", *saved)
         for path in created:
             security("delete-keychain", path)
 
-def run():
-    require(sys.argv[1:] == ["--disposable-ci"] and
-            os.path.isfile("/usr/local/bin/guest-macosx-aqua") and
-            sp.check_output(["sw_vers", "-productVersion"]).strip() == b"10.9.5" and
-            sp.check_output(["launchctl", "managername"]).strip() == b"Aqua", "guest")
-    signal.alarm(100)
+def network(phase):
     port, nonce = open("endpoint", "rb").read().split()
-    pf = ["sudo", "-n", "/sbin/pfctl"]
-    require(b"Status: Disabled" in sp.check_output(pf + ["-si"]), "pf_initially_disabled")
-    require(reach(port, nonce, "before"), "host_before")
-    sp.check_call(pf + ["-nf", "guest.pf"])
-    sp.check_call(pf + ["-f", "guest.pf"])
+    allowed = phase in ("before", "after")
+    require(reach(port, nonce, phase) == allowed, "tcp_" + phase)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(3)
     try:
-        sp.check_call(pf + ["-e"])
-        require(not reach(port, nonce, "during"), "host_blocked")
-        sp.check_call(pf + ["-vvs", "rules"])
-        work = tempfile.mkdtemp(dir="/private/tmp")
-        try:
-            output = sp.check_output([os.path.abspath("probe"), "--window-only"], cwd=work)
-            print(output.decode("ascii"))
-            for key in (b"loopback", b"own_window_onscreen", b"window_closed", b"observer_visible"):
-                require(key + b"=1" in output.splitlines(), key.decode("ascii") + "_checked")
-            keychains(work)
-        finally:
-            shutil.rmtree(work)
+        sock.sendto(nonce + b" " + phase.encode("ascii") + b"\n", ("10.0.2.2", int(port)))
+        reply = sock.recv(8)
+        require(allowed and reply == b"ok\n", "udp_" + phase)
+    except socket.error as exc:
+        if allowed or not (isinstance(exc, socket.timeout) or exc.errno in (errno.EPERM, errno.EACCES)):
+            raise
+        print("udp_blocked_" + phase + "=1")
     finally:
-        sp.check_call(pf + ["-d"])
-    require(reach(port, nonce, "after"), "host_after")
+        sock.close()
+
+def suite(work):
+    source = os.path.abspath("source")
+    node = os.path.join(source, "vendor/node")
+    require(sp.check_output([node, "--version"]).strip() == b"v24.24.0", "node_version")
+    dest = os.path.join(work, "APITest.app")
+    require(not os.path.lexists(dest), "unused_destination")
+    start = time.time()
+    with open("results/stdout", "wb") as out, open("results/stderr", "wb") as err:
+        child = sp.Popen(["/bin/bash", "tests/run.sh", dest], cwd=source, preexec_fn=os.setsid,
+                         stdout=out, stderr=err, close_fds=True)
+        try:
+            while child.poll() is None and time.time() - start < 300:
+                time.sleep(.25)
+        finally:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except OSError as exc:
+                if exc.errno != errno.ESRCH:
+                    raise
+        rc = child.wait()
+    with open("results/status", "w") as f:
+        f.write("%d\n" % rc)
+    print("suite_status=%d elapsed=%.1f" % (rc, time.time()-start))
+
+def run():
+    require(os.getuid() == 791 and os.environ["HOME"] == "/Users/suitecheck" and
+            80 not in os.getgroups() and os.path.isfile("/usr/local/bin/guest-macosx-aqua") and
+            sp.check_output(["sw_vers", "-productVersion"]).strip() == b"10.9.5" and
+            sp.check_output(["launchctl", "managername"]).strip() == b"Aqua", "fresh_guest")
+    signal.alarm(380)
+    work = tempfile.mkdtemp(dir="/private/tmp")
+    try:
+        output = sp.check_output([os.path.abspath("probe"), "--window-only"], cwd=work)
+        print(output.decode("ascii"))
+        for key in (b"loopback", b"own_window_onscreen", b"window_closed", b"observer_visible"):
+            require(key + b"=1" in output.splitlines(), key.decode("ascii") + "_checked")
+        os.chdir("/Users/Shared/desktop-suite")
+        keychains(work)
+    finally:
+        shutil.rmtree(work)
 
 if __name__ == "__main__":
-    run()
+    if sys.argv[1:] == ["--disposable-ci"]:
+        run()
+    elif sys.argv[1:] in ([phase] for phase in ("before", "during", "after", "restricted")):
+        network(sys.argv[1])
+    else:
+        sys.exit(2)
