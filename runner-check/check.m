@@ -43,11 +43,12 @@ static void keychain(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc == 4 && !strcmp(argv[1], "--observe")) {
+    if (argc == 6 && !strcmp(argv[1], "--observe")) {
+alarm(6);
         @autoreleasepool {
             int pid = atoi(argv[2]);
             CGWindowID wid = (CGWindowID)atoi(argv[3]);
-            CFArrayRef rows = CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, wid);
+            CFArrayRef rows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
             BOOL seen = NO;
             for (NSDictionary *row in (__bridge NSArray *)rows) {
                 if ([row[@"kCGWindowOwnerPID"] intValue] == pid &&
@@ -55,7 +56,13 @@ int main(int argc, char **argv) {
                     [row[@"kCGWindowIsOnscreen"] boolValue]) seen = YES;
             }
             if (rows) CFRelease(rows);
-            return seen ? 0 : 1;
+            printf("observer_cg=%d\n", (int)seen);
+            if (pid != getppid() || !wid || wid > INT_MAX) return 1;
+            [NSApplication sharedApplication];
+            NSPoint center = NSMakePoint(atof(argv[4]), atof(argv[5]));
+            NSInteger hit = [NSWindow windowNumberAtPoint:center belowWindowWithWindowNumber:0];
+            printf("observer_center_hit=%d\n", (int)(hit == wid));
+            return (seen || hit == wid) ? 0 : 1;
         }
     }
     if (argc != 2 || (strcmp(argv[1], "--disposable-ci") && strcmp(argv[1], "--window-only"))) return 2;
@@ -76,6 +83,8 @@ int main(int argc, char **argv) {
         [w makeKeyAndOrderFront:nil];
         [w orderFrontRegardless];
         [w display];
+        NSRect frame = [w frame];
+        NSPoint center = NSMakePoint(NSMidX(frame), NSMidY(frame));
         BOOL visible = NO;
         int sample = 0;
         for (; sample < 60; ++sample) {
@@ -87,8 +96,8 @@ int main(int argc, char **argv) {
                 [NSApp sendEvent:event];
             }
             [NSApp updateWindows];
-            CFArrayRef info = CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow,
-                                                         (CGWindowID)[w windowNumber]);
+            CFArrayRef info = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly,
+                                                         kCGNullWindowID);
             for (NSDictionary *row in (__bridge NSArray *)info) {
                 if ([row[@"kCGWindowOwnerPID"] intValue] == getpid() &&
                     [row[@"kCGWindowNumber"] integerValue] == [w windowNumber] &&
@@ -102,7 +111,9 @@ int main(int argc, char **argv) {
             if (visible) break;
         }
         printf("own_window_onscreen=%d\n", (int)visible);
-        NSArray *args = @[@"--observe", [@(getpid()) stringValue], [@([w windowNumber]) stringValue]];
+        printf("appkit_visible=%d\n", (int)([w isVisible] && [w windowNumber] > 0));
+        NSArray *args = @[@"--observe", [@(getpid()) stringValue], [@([w windowNumber]) stringValue],
+                          [@(center.x) stringValue], [@(center.y) stringValue]];
         NSTask *observer = [NSTask launchedTaskWithLaunchPath:[[NSBundle mainBundle] executablePath]
                                                    arguments:args];
         [observer waitUntilExit];

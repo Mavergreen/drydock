@@ -135,7 +135,7 @@ def run():
     try:
         output = sp.check_output([os.path.abspath("probe"), "--window-only"], cwd=work)
         print(output.decode("ascii"))
-        for key in (b"loopback", b"own_window_onscreen", b"window_closed", b"observer_visible"):
+        for key in (b"loopback", b"appkit_visible", b"window_closed", b"observer_visible"):
             require(key + b"=1" in output.splitlines(), key.decode("ascii") + "_checked")
         os.chdir("/Users/Shared/desktop-suite")
         keychains(work)
