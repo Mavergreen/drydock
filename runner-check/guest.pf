@@ -1,0 +1,5 @@
+# Disposable VM only. Keep SSH management replies. No guest-initiated IP egress.
+set skip on lo0
+block drop all
+pass in quick inet proto tcp from any to any port 22 flags any no state
+pass out quick inet proto tcp from any port 22 to any flags A/SA no state

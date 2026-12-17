@@ -43,13 +43,28 @@ static void keychain(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2 || strcmp(argv[1], "--disposable-ci")) return 2;
+    if (argc == 4 && !strcmp(argv[1], "--observe")) {
+        @autoreleasepool {
+            int pid = atoi(argv[2]);
+            CGWindowID wid = (CGWindowID)atoi(argv[3]);
+            CFArrayRef rows = CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, wid);
+            BOOL seen = NO;
+            for (NSDictionary *row in (__bridge NSArray *)rows) {
+                if ([row[@"kCGWindowOwnerPID"] intValue] == pid &&
+                    [row[@"kCGWindowNumber"] unsignedIntValue] == wid &&
+                    [row[@"kCGWindowIsOnscreen"] boolValue]) seen = YES;
+            }
+            if (rows) CFRelease(rows);
+            return seen ? 0 : 1;
+        }
+    }
+    if (argc != 2 || (strcmp(argv[1], "--disposable-ci") && strcmp(argv[1], "--window-only"))) return 2;
     alarm(25);
     setbuf(stdout, NULL);
     @autoreleasepool {
         printf("loopback=%d\n", loopback());
         printf("ax_trusted=%d\n", (int)AXIsProcessTrusted());
-        keychain();
+        if (!strcmp(argv[1], "--disposable-ci")) keychain();
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [NSApp finishLaunching];
@@ -69,6 +84,11 @@ int main(int argc, char **argv) {
         }
         if (info) CFRelease(info);
         printf("own_window_onscreen=%d\n", (int)visible);
+        NSArray *args = @[@"--observe", [@(getpid()) stringValue], [@([w windowNumber]) stringValue]];
+        NSTask *observer = [NSTask launchedTaskWithLaunchPath:[[NSBundle mainBundle] executablePath]
+                                                   arguments:args];
+        [observer waitUntilExit];
+        printf("observer_visible=%d\n", (int)(observer && [observer terminationStatus] == 0));
         [w close];
         printf("window_closed=%d\n", (int)![w isVisible]);
     }

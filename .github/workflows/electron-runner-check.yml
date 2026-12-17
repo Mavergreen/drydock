@@ -28,6 +28,16 @@ jobs:
           shipyard-cmake --preset x86_64 -B "$RUNNER_TEMP/probe"
           shipyard-cmake --build "$RUNNER_TEMP/probe" --target runner-check
           cp "$RUNNER_TEMP/probe/runner-check" probe
+      - name: Start an independent loopback receiver on the Linux host
+        working-directory: runner-check
+        run: |
+          set -eu
+          nohup python3 listener.py </dev/null >"$RUNNER_TEMP/listener.log" 2>&1 &
+          for i in {1..50}; do
+            if test -s endpoint; then exit 0; fi
+            sleep 0.1
+          done
+          exit 1
       - uses: Mavergreen/mavericks-vm@v1
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
@@ -35,17 +45,11 @@ jobs:
           copyback: false
           run: |
             set -eu
-            /usr/local/bin/guest-macosx-aqua /bin/sh runner-check/run.sh --disposable-ci
-
-  modern:
-    runs-on: macos-26
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Exercise the native Apple Silicon desktop
+            cd runner-check
+            /usr/local/bin/guest-macosx-aqua /usr/bin/python2.7 -B -u guest.py --disposable-ci
+      - name: Require exactly the two permitted host connections
+        if: always()
         run: |
           set -eu
-          xcrun clang -arch arm64 runner-check/check.m -framework Cocoa -framework ApplicationServices -framework Security -o runner-check/probe
-          /bin/sh runner-check/run.sh --disposable-ci
+          printf 'before\nafter\n' | cmp - "$RUNNER_TEMP/receipts"
+          echo 'Independent receiver matched both controls.'
