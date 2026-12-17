@@ -76,7 +76,7 @@ and `tests/objc/import_identity_test.sh` checks the copies against them.
 
 ## Electron-Converter reference
 
-The phase-1 reference comes from
+The Electron-Converter reference comes from
 <https://github.com/Wowfunhappy/Electron-Converter.git>. The initial commit
 is `a8c8bfc4359d3e0cdc9b4286b57ab7989351eee1`. The pin is
 `50646792971a554743669c2276d9c23ee8758b52`. The local import merge
@@ -108,7 +108,7 @@ Reconstruction does not run the converter or the inherited suite.
 
 The provenance test verifies the merge parents, ancestry, imported tree and
 license, and compares each retained path, blob and Git mode at HEAD. When
-adaptations begin, replace the phase-1 tip equality check with expectations
+adaptations begin, replace the retained-tree equality check with expectations
 for the adapted paths and their regression tests. Keep the historical merge
 and full-reference checks tied to the original IDs.
 

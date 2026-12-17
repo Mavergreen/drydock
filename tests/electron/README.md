@@ -52,9 +52,10 @@ retain both the build-specific host digest and the unmodified manifest digest.
 
 ## Behaviors for the migration wrapper review
 
-These measurements describe the pinned CLI on synthetic inputs. Phase 7 owns
-the decision about which behaviors to preserve. In particular, safe publication
-must account for the existing destination before it permits any replacement.
+These measurements describe the pinned CLI on synthetic inputs. Use them to check
+the planned `electron-convert` migration wrapper and document intentional
+differences. The wrapper must account for the existing destination before it
+permits any replacement.
 The exact command, cwd, full output and status for each row are in
 [expected/cli.json](expected/cli.json). Below, `$cli` is the reference
 `bin/electron-convert`, `$loose` and `$packed` are the two different inputs

@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macos
+# platform: macOS-only -- the fixture links Cocoa and WebKit and reads the system WebKit bundle.
 set -eu
 umask 077
 unset NODE_OPTIONS NODE_PATH NODE_COMPILE_CACHE NODE_V8_COVERAGE
@@ -28,7 +28,6 @@ stage='blocked preparing the reference'
 trap 's=$?; if [ "$s" -ne 0 ]; then echo "$stage; see $run" >&2; fi' EXIT
 
 sh "$here/export-reference.sh" "$run/pristine" > "$run/export-pristine.log" 2>&1
-# Measure the launcher before setting up any host or Node fixture.
 "$node" "$check" prerequisite "$run"
 
 sh "$here/export-reference.sh" "$run/reference" > "$run/export-reference.log" 2>&1

@@ -1,6 +1,5 @@
 #!/bin/sh
 # platform: host-agnostic
-# Verify the permanent import and the phase-1 ownership split in a full clone.
 set -eu
 export GIT_NO_REPLACE_OBJECTS=1
 cd "$(dirname "$0")/../.."
@@ -35,11 +34,10 @@ trap 'exit 1' HUP INT TERM
 
 git ls-tree -r "$pin" -- .gitignore LICENSE README.md docs bin src tools > "$work/expected"
 git ls-tree -r "$tip:$prefix" > "$work/actual"
-diff -u "$work/expected" "$work/actual" || fail 'phase-1 retained paths, modes or blobs'
+diff -u "$work/expected" "$work/actual" || fail 'retained paths, modes or blobs differ from the upstream pin'
 
 dest="$work/complete reference"
 exporter=tests/electron/export-reference.sh
-# Exercise the standalone exporter with a local replacement for the pin.
 git clone -q --bare --shared . "$work/replaced.git"
 git --git-dir="$work/replaced.git" replace "$pin" "$initial"
 (

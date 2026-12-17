@@ -1,6 +1,5 @@
 #!/bin/sh
 # platform: host-agnostic
-# Reconstruct the test oracle from Git objects into a new directory.
 set -eu
 export GIT_NO_REPLACE_OBJECTS=1
 fail() { echo "export-reference: $*" >&2; exit 1; }
@@ -18,13 +17,10 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/electron-export.XXXXXX")
 work=$(cd "$work" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
-# mkdir without -p also refuses an existing directory and a dangling symlink.
 mkdir "$dest" || fail "cannot create new directory $dest"
 git -c tar.umask=0022 archive --format=tar "$pin" > "$work/reference.tar"
 tar -xpf "$work/reference.tar" -C "$dest"
 
-# Index the extracted bytes and executable bits without using the caller's
-# index, clean filters, ignore rules, or filesystem mode configuration.
 cd "$dest"
 unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 export HOME="$work" XDG_CONFIG_HOME="$work" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
