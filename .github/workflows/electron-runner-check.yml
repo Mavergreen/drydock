@@ -1,0 +1,51 @@
+name: Electron desktop capability diagnostic
+on:
+  push:
+    branches: [2026-12-17-electron-runner-check]
+
+permissions:
+  contents: read
+concurrency:
+  group: electron-runner-check
+  cancel-in-progress: false
+
+jobs:
+  mavericks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write # mavericks-vm image cache
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Cross-build a single AppKit window
+        working-directory: runner-check
+        run: |
+          set -eu
+          shipyard-cmake --preset x86_64 -B "$RUNNER_TEMP/probe"
+          shipyard-cmake --build "$RUNNER_TEMP/probe" --target runner-check
+          cp "$RUNNER_TEMP/probe/runner-check" probe
+      - uses: Mavergreen/mavericks-vm@v1
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          aqua-session: true
+          copyback: false
+          run: |
+            set -eu
+            /usr/local/bin/guest-macosx-aqua /bin/sh runner-check/run.sh --disposable-ci
+
+  modern:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Exercise the native Apple Silicon desktop
+        run: |
+          set -eu
+          xcrun clang -arch arm64 runner-check/check.m -framework Cocoa -framework ApplicationServices -framework Security -o runner-check/probe
+          /bin/sh runner-check/run.sh --disposable-ci
