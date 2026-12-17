@@ -1,6 +1,10 @@
 """Mac OS X 10.9.5 disposable CI guest only. Only the synthetic upstream suite."""
 from __future__ import print_function
 import errno
+import glob
+import base64
+import json
+import re
 import os
 import time
 import shutil
@@ -101,6 +105,33 @@ def network(phase):
     finally:
         sock.close()
 
+def capture_crash(pid):
+    pattern = re.compile(br"(?m)^Process:\s+APITest\s+\[" + str(pid).encode("ascii") + br"\]")
+    for _ in range(30):
+        for directory in ("~/Library/Logs/DiagnosticReports", "/Library/Logs/DiagnosticReports"):
+            for filename in glob.glob(os.path.expanduser(directory) + "/APITest*.crash"):
+                try:
+                    with open(filename, "rb") as report:
+                        data = report.read(4 * 1024 * 1024)
+                except IOError:
+                    continue
+                if pattern.search(data) and b"Binary Images:" in data:
+                    return data
+        time.sleep(1)
+    return b""
+
+def collect():
+    records = {}
+    for key in ("stdout", "stderr", "status", "crash"):
+        with open("results/" + key, "rb") as stream:
+            records[key] = stream.read()
+    print(json.dumps({key: base64.b64encode(data) for key, data in records.items()}))
+    # A zero host status alone cannot establish success. Full validation stays private.
+    lines = records["stdout"].splitlines()
+    if (records["status"] != b"0\n" or lines.count(b"241/241 checks passed") != 1
+            or any(line.startswith(b"   FAIL  ") for line in lines)):
+        sys.exit(42)
+
 def suite(work):
     source = os.path.abspath("source")
     node = os.path.join(source, "vendor/node")
@@ -124,6 +155,10 @@ def suite(work):
     with open("results/status", "w") as f:
         f.write("%d\n" % rc)
     print("suite_status=%d elapsed=%.1f" % (rc, time.time()-start))
+    crash = capture_crash(child.pid) if rc < 0 else b""
+    with open("results/crash", "wb") as report:
+        report.write(crash)
+    print("matched_crash_report=%d" % bool(crash))
 
 def run():
     require(os.getuid() == 791 and os.environ["HOME"] == "/Users/suitecheck" and
@@ -145,6 +180,8 @@ def run():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--disposable-ci"]:
         run()
+    elif sys.argv[1:] == ["--collect"]:
+        collect()
     elif sys.argv[1:] in ([phase] for phase in ("before", "during", "after", "restricted")):
         network(sys.argv[1])
     else:
