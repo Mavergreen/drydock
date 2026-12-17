@@ -66,23 +66,41 @@ int main(int argc, char **argv) {
         printf("ax_trusted=%d\n", (int)AXIsProcessTrusted());
         if (!strcmp(argv[1], "--disposable-ci")) keychain();
         [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         [NSApp finishLaunching];
         NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(30,30,180,90)
             styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered defer:NO];
         [w setReleasedWhenClosed:NO];
+        [w center];
+        [NSApp activateIgnoringOtherApps:YES];
+        [w makeKeyAndOrderFront:nil];
         [w orderFrontRegardless];
         [w display];
-        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
         BOOL visible = NO;
-        CFArrayRef info = CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow,
-                                                     (CGWindowID)[w windowNumber]);
-        for (NSDictionary *row in (__bridge NSArray *)info) {
-            if ([row[@"kCGWindowOwnerPID"] intValue] == getpid() &&
-                [row[@"kCGWindowNumber"] integerValue] == [w windowNumber] &&
-                [row[@"kCGWindowIsOnscreen"] boolValue]) visible = YES;
+        int sample = 0;
+        for (; sample < 60; ++sample) {
+            NSDate *until = [NSDate dateWithTimeIntervalSinceNow:0.2];
+            while ([until timeIntervalSinceNow] > 0) {
+                NSEvent *event = [NSApp nextEventMatchingMask:NSAnyEventMask untilDate:until
+                                                       inMode:NSDefaultRunLoopMode dequeue:YES];
+                if (!event) break;
+                [NSApp sendEvent:event];
+            }
+            [NSApp updateWindows];
+            CFArrayRef info = CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow,
+                                                         (CGWindowID)[w windowNumber]);
+            for (NSDictionary *row in (__bridge NSArray *)info) {
+                if ([row[@"kCGWindowOwnerPID"] intValue] == getpid() &&
+                    [row[@"kCGWindowNumber"] integerValue] == [w windowNumber] &&
+                    [row[@"kCGWindowIsOnscreen"] boolValue]) visible = YES;
+            }
+            if (visible || sample == 0 || sample == 59)
+                printf("sample=%d screens=%ld active=%d appkit=%d window=%ld rows=%ld\n",
+                       sample, (long)[[NSScreen screens] count], (int)[NSApp isActive],
+                       (int)[w isVisible], (long)[w windowNumber], info ? (long)CFArrayGetCount(info) : -1L);
+            if (info) CFRelease(info);
+            if (visible) break;
         }
-        if (info) CFRelease(info);
         printf("own_window_onscreen=%d\n", (int)visible);
         NSArray *args = @[@"--observe", [@(getpid()) stringValue], [@([w windowNumber]) stringValue]];
         NSTask *observer = [NSTask launchedTaskWithLaunchPath:[[NSBundle mainBundle] executablePath]
