@@ -157,12 +157,24 @@ function observe(run) {
     host: digest(fs.readFileSync(path.join(reference, 'runtime/prebuilt/electron-webkit-host'))),
     node: digest(fs.readFileSync(path.join(reference, 'vendor/node'))),
   };
+  let previousCases = snapshot(f.cases);
   for (const job of f.jobs) {
     rows.push(observeJob(run, path.join(reference, 'bin/electron-convert'), job, f, tools));
     const after = immutable(f);
     assert.deepEqual(after.sources, baseline.sources, 'source inputs changed in ' + job[0]);
     assert.deepEqual(after.collisionSource, baseline.collisionSource, 'collision source changed in ' + job[0]);
     assert.deepEqual(after.sentinel, baseline.sentinel, 'outside sentinel changed in ' + job[0]);
+
+    // observeJob checked the active directory. All its siblings, including
+    // previous results and upcoming output fixtures, must still match.
+    const active = path.relative(f.cases, job[1]);
+    const currentCases = snapshot(f.cases);
+    const paths = new Set([...Object.keys(previousCases), ...Object.keys(currentCases)]);
+    for (const rel of paths) {
+      if (rel === active || rel.startsWith(active + '/')) continue;
+      assert.equal(currentCases[rel], previousCases[rel], `sibling path changed in ${job[0]}: ${rel}`);
+    }
+    previousCases = currentCases;
   }
   save(path.join(run, 'immutable-after.json'), immutable(f));
   save(path.join(run, 'observations.json'), rows);

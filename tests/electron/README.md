@@ -16,7 +16,8 @@ the build log, tool versions and SHA-256 digests in `environment.log`, fixture
 snapshots and one `*.raw.json` per command. Raw rows include both streams,
 status or signal, working directory, argv, and all output paths, modes and
 file digests before and after the invocation. Read symlink entries as targets.
-Every case checks the original sources and an outside sentinel. Only
+Each prepared invocation checks every sibling case directory, the original
+sources and an outside sentinel. Only
 `cases/force/Expendable.app` permits replacement. The harness runs the CLI
 only. The generated apps and the inherited runtime suite have separate
 qualification requirements.

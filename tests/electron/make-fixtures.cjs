@@ -100,7 +100,7 @@ function makeFixtures(root) {
     ['force-output', replace.dir, ['convert', unpacked, '-o', replace.dest, '--force']],
     ['empty-asar', cwd('empty-asar'), ['convert', empty]],
   ];
-  return { jobs, inputs, source, sentinel, force: replace.dest };
+  return { jobs, cases, inputs, source, sentinel, force: replace.dest };
 }
 
 module.exports = { makeFixtures };
