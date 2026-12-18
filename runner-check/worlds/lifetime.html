@@ -1,0 +1,46 @@
+<!doctype html><meta charset="utf-8"><title>Document controls</title><body>
+<script>
+'use strict';
+(async function () {
+  const phase = '@PHASE@';
+  const route = '/@ID@';
+  const ticket = '@TICKET@';
+  const call = key => window.webkit.messageHandlers.fixture.postMessage('check:' + key);
+  async function denied(key) {
+    try { await call(key); return false; } catch (_) { return true; }
+  }
+  if (phase === 'child') {
+    parent.postMessage(await denied(ticket), location.origin);
+    return;
+  }
+  if (phase === 'initial') {
+    const frame = document.createElement('iframe');
+    const result = new Promise(resolve => {
+      window.addEventListener('message', e => {
+        if (e.source === frame.contentWindow && e.origin === location.origin) resolve(e.data);
+      });
+    });
+    frame.src = route + '/child';
+    document.body.appendChild(frame);
+    if (await result !== true) throw Error('child');
+    sessionStorage.child = 'denied';
+    sessionStorage.old = ticket;
+    call(ticket).then(() => { sessionStorage.unexpected = 'delivered'; }, () => {});
+    // A duplicate rejection confirms the first call arrived before reload.
+    if (!await denied(ticket)) throw Error('duplicate');
+    location.reload();
+  } else if (phase === 'reload') {
+    if (!await denied(sessionStorage.old)) throw Error('stale');
+    sessionStorage.fresh = await call(ticket);
+    location.replace(route + '/away');
+  } else if (phase === 'away') {
+    if (!await denied(ticket)) throw Error('away');
+    sessionStorage.away = 'denied';
+    location.replace(route);
+  }
+})().catch(() => {
+  const stop = new XMLHttpRequest();
+  stop.open('POST','/@ID@');
+  stop.send(JSON.stringify({failed:'@PHASE@'}));
+});
+</script>

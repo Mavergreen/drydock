@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import policy
 import shutil
 import signal
 import subprocess as sp
@@ -28,15 +29,24 @@ def digest(data):
 def trial(mode):
     if mode != 'restrictive':
         raise ValueError('unexpected case')
-    return dict(mode=mode,
+    return dict(mode=mode, tickets=[uuid4().hex for i in range(4)], fresh=uuid4().hex,
                 **{key:uuid4().hex for key in ('id','control','page','local','other')})
 
 def stage(spec):
     page = read('worlds/index.html').replace(b'@PAGE@',spec['page'].encode())
-    for key in ('local','other','control'):
+    page = page.replace(b'@TICKET@',spec['tickets'][3].encode())
+    for key in ('local','other','control','fresh'):
         if spec[key].encode() in page:
             raise ValueError('marker in document')
     return page
+
+def documents(spec):
+    route = '/'+spec['id']
+    template = read('worlds/lifetime.html')
+    for phase, suffix, idx in [('initial','',0),('child','/child',0),('reload','',1),('away','/away',2)]:
+        yield route+suffix, template.replace(b'@ID@',spec['id'].encode()).replace(
+            b'@PHASE@',phase.encode()).replace(b'@TICKET@',spec['tickets'][idx].encode())
+    yield route, stage(spec)
 
 class Receiver(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -44,17 +54,19 @@ class Receiver(BaseHTTPRequestHandler):
 
     def do_GET(self):
         handler = self.server
-        if self.path != handler.route or handler.sent:
+        if not handler.docs or self.path != handler.docs[0][0]:
             self.send_error(404)
             return
+        path,page = handler.docs.pop(0)
+        handler.served.append([path,digest(page)])
         handler.sent = True
         self.send_response(200)
         self.send_header('Content-Type','text/html; charset=utf-8')
         self.send_header('Cache-Control','no-store')
-        self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'")
-        self.send_header('Content-Length',str(len(handler.page)))
+        self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'")
+        self.send_header('Content-Length',str(len(page)))
         self.end_headers()
-        self.wfile.write(handler.page)
+        self.wfile.write(page)
 
     def do_POST(self):
         handler = self.server
@@ -100,9 +112,12 @@ def observe(work, mode):
     resources = root+'/Resources'
     os.makedirs(root+'/MacOS')
     os.mkdir(resources)
-    http.page = stage(spec)
+    http.docs = list(documents(spec))
+    http.served = []
+    spec['served'] = http.served
+    http.page = http.docs[-1][1]
     save(resources+'/inputs.json',json.dumps({k:spec[k] for k in
-        ('url','local','other','control')}).encode())
+        ('url','local','other','control','tickets','fresh')}).encode())
     exe = root+'/MacOS/Worlds'
     shutil.copy('renderer',exe)
     save(root+'/Info.plist',b'''<?xml version="1.0" encoding="UTF-8"?>
@@ -127,6 +142,7 @@ def observe(work, mode):
                 if http.receipt is not None:
                     spec['receipt']=http.receipt
                     spec['processes']=http.processes
+                    spec['policy']=policy.sample(work,child.pid,http.processes)
                     save(work+'/sampled',b'1')
                     break
             while child.poll() is None and time.time()-spec['started'] < 45:

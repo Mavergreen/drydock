@@ -3,6 +3,8 @@
 'use strict';
 (async function () {
   const evidence = {
+    child: sessionStorage.child, fresh: sessionStorage.fresh,
+    away: sessionStorage.away,
     page: '@PAGE@', top: window === top,
     local: typeof window.fixtureLocal === 'string' ? window.fixtureLocal : null,
     other: window.fixtureOther ? window.fixtureOther.label : null,
@@ -13,9 +15,10 @@
   try { window.fixtureLocal = 'page-edit'; } catch (_) {}
   evidence.edited = window.fixtureLocal === 'page-edit';
   try {
-    evidence.echo = await Promise.race([window.fixturePublic.check(),
+    evidence.echo = await Promise.race([window.fixturePublic.check('@TICKET@'),
       new Promise(resolve => setTimeout(() => resolve(null), 2000))]);
   } catch (_) { evidence.echo = null; }
+  evidence.unexpected = sessionStorage.unexpected || null;
   const post = new XMLHttpRequest();
   post.open('POST', location.pathname);
   post.send(JSON.stringify(evidence));

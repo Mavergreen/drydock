@@ -13,6 +13,7 @@
 - (id)initWithSource:(NSString *)src injectionTime:(NSInteger)t forMainFrameOnly:(BOOL)main inContentWorld:(id)world;
 - (void)addUserScript:(id)script;
 - (id)initWithFrame:(NSRect)rect configuration:(id)config;
+- (void)setNavigationDelegate:(id)delegate;
 - (id)loadRequest:(NSURLRequest *)request;
 - (pid_t)_webProcessIdentifier;
 - (id)body;
@@ -45,7 +46,9 @@ static void install(id controller, id world, NSString *script) {
     NSDictionary *inputs;
     NSMutableDictionary *results;
     NSMutableArray *decisions;
-    BOOL used;
+    BOOL used, active;
+    NSUInteger epoch;
+    void (^pending)(id,NSString *);
     NSString *samplePath;
 }
 - (void)start;
@@ -58,24 +61,57 @@ static void install(id controller, id world, NSString *script) {
         results[key] = value ?: [NSNull null];
     }];
 }
+- (void)webView:(id)sender didStartProvisionalNavigation:(id)navigation {
+    active = NO;
+}
+- (void)webView:(id)sender didCommitNavigation:(id)navigation {
+    checkStep(sender == view && epoch < 4,@"navigation");
+    ++epoch;
+    [decisions addObject:@"commit"];
+    if (pending) {
+        [decisions addObject:@"cancelled"];
+        pending(nil,@"expired");
+        [pending release];
+        pending = nil;
+    }
+    used = NO;
+    active = YES;
+}
 - (void)userContentController:(id)sender didReceiveScriptMessage:(id)message
                  replyHandler:(void (^)(id,NSString *))reply {
-    NSLog(@"bridge call");
+    NSLog(@"bridge call %lu",(unsigned long)epoch);
     id frame = [message frameInfo];
     id body = [message body];
-    if (sender != controller || [message webView] != view || ![frame isMainFrame] ||
+    if (![frame isMainFrame]) {
+        [decisions addObject:@"child"];
+        reply(nil,@"child");
+    } else if (!active || sender != controller || [message webView] != view ||
         ![[[frame request] URL] isEqual:url] || ![[message name] isEqual:@"fixture"]) {
         [decisions addObject:@"scope"];
         NSLog(@"unexpected frame or handler");
         reply(nil,@"scope");
-    } else if (![body isKindOfClass:[NSString class]] || ![body isEqual:@"check"]) {
+    } else if (![body isKindOfClass:[NSString class]] || ![body hasPrefix:@"check:"]) {
         [decisions addObject:@"invalid"];
         reply(nil,@"invalid");
+    } else if (![[body substringFromIndex:6] isEqual:inputs[@"tickets"][epoch-1]]) {
+        [decisions addObject:@"stale"];
+        reply(nil,@"stale");
     } else if (used) {
         [decisions addObject:@"replay"];
         reply(nil,@"replay");
     } else {
         used = YES;
+        if (epoch == 1) {
+            pending = [reply copy];
+            [decisions addObject:@"held"];
+            return;
+        }
+        if (epoch == 2) {
+            [decisions addObject:@"fresh"];
+            reply(inputs[@"fresh"],nil);
+            return;
+        }
+        checkStep(epoch == 4,@"unexpected grant");
         [decisions addObject:@"allowed"];
         results[@"renderer"] = @([view _webProcessIdentifier]);
         [self read:@"local" world:local source:@"window.fixtureLocal"];
@@ -87,6 +123,9 @@ static void install(id controller, id world, NSString *script) {
     }
 }
 - (void)tick {
+    if ([[NSFileManager defaultManager] fileExistsAtPath:samplePath] && !results[@"renderer"]) {
+        NSLog(@"stopped %@",decisions); exit(4);
+    }
     if (results[@"localSeesOther"] && results[@"otherSeesLocal"] &&
         results[@"local"] && results[@"other"] && results[@"page"] &&
         [[NSFileManager defaultManager] fileExistsAtPath:samplePath]) {
@@ -122,17 +161,18 @@ static void install(id controller, id world, NSString *script) {
     install(controller,local,[NSString stringWithFormat:@"window.fixtureLocal='%@';",inputs[@"local"]]);
     install(controller,other,[NSString stringWithFormat:@"window.fixtureOther={label:'%@'};",inputs[@"other"]]);
     install(controller,page,
-        @"Object.defineProperty(window,'fixturePublic',{value:Object.freeze({check:async function(){"
+        @"Object.defineProperty(window,'fixturePublic',{value:Object.freeze({check:async function(ticket){"
          "const channel=window.webkit.messageHandlers.fixture;"
          "try{await channel.postMessage({check:true});return null;}catch(e){}"
-         "const token=await channel.postMessage('check');"
-         "try{await channel.postMessage('check');return null;}catch(e){}"
+         "const token=await channel.postMessage('check:'+ticket);"
+         "try{await channel.postMessage('check:'+ticket);return null;}catch(e){}"
          "return token;}})});");
     NSRect rect = NSMakeRect(0,0,500,300);
     NSWindow *window = [[NSWindow alloc] initWithContentRect:rect styleMask:NSTitledWindowMask
         backing:NSBackingStoreBuffered defer:NO];
     view = [[wk(@"WKWebView") alloc] initWithFrame:rect configuration:config];
     checkStep([view respondsToSelector:@selector(_webProcessIdentifier)],@"renderer pid");
+    [view setNavigationDelegate:self];
     [window setContentView:view];
     [window makeKeyAndOrderFront:nil];
     NSLog(@"loading control");
