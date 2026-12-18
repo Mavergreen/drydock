@@ -80,12 +80,15 @@ static void install(id controller, id world, NSString *script) {
         results[@"renderer"] = @([view _webProcessIdentifier]);
         [self read:@"local" world:local source:@"window.fixtureLocal"];
         [self read:@"other" world:other source:@"window.fixtureOther.label"];
+        [self read:@"localSeesOther" world:local source:@"'fixtureOther' in window"];
+        [self read:@"otherSeesLocal" world:other source:@"'fixtureLocal' in window"];
         [self read:@"page" world:page source:@"window.fixtureLocal"];
         reply(inputs[@"control"],nil);
     }
 }
 - (void)tick {
-    if (results[@"local"] && results[@"other"] && results[@"page"] &&
+    if (results[@"localSeesOther"] && results[@"otherSeesLocal"] &&
+        results[@"local"] && results[@"other"] && results[@"page"] &&
         [[NSFileManager defaultManager] fileExistsAtPath:samplePath]) {
         results[@"endRenderer"] = @([view _webProcessIdentifier]);
         results[@"decisions"] = decisions;
