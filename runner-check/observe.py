@@ -6,6 +6,7 @@ import json
 import os
 import policy
 import shutil
+import select
 import signal
 import subprocess as sp
 import time
@@ -43,10 +44,16 @@ def stage(spec):
 def documents(spec):
     route = '/'+spec['id']
     template = read('worlds/lifetime.html')
-    for phase, suffix, idx in [('initial','',0),('child','/child',0),('reload','',1),('away','/away',2)]:
+    for phase, suffix, idx in [('initial','',0),('child','/child',0),('reload','',1)]:
         yield route+suffix, template.replace(b'@ID@',spec['id'].encode()).replace(
-            b'@PHASE@',phase.encode()).replace(b'@TICKET@',spec['tickets'][idx].encode())
+            b'@PHASE@',phase.encode()).replace(b'@TICKET@',spec['tickets'][idx].encode()).replace(
+            b'@HOME@',spec['url'].encode()).replace(b'@AWAY@',spec['awayURL'].encode())
     yield route, stage(spec)
+
+def away_document(spec):
+    return read('worlds/lifetime.html').replace(b'@ID@',spec['id'].encode()).replace(
+        b'@PHASE@',b'away').replace(b'@TICKET@',spec['tickets'][2].encode()).replace(
+        b'@HOME@',spec['url'].encode()).replace(b'@AWAY@',spec['awayURL'].encode())
 
 class Receiver(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -112,12 +119,19 @@ def observe(work, mode):
     resources = root+'/Resources'
     os.makedirs(root+'/MacOS')
     os.mkdir(resources)
+    away = Server(('127.0.0.1',0),Receiver)
+    away.timeout = .2
+    away.sent = False
+    away.receipt = None
+    away.route = http.route
+    spec['awayURL']='http://127.0.0.1:%d%s' % (away.server_port,away.route)
+    away.docs = [(away.route,away_document(spec))]
     http.docs = list(documents(spec))
-    http.served = []
+    http.served = away.served = []
     spec['served'] = http.served
     http.page = http.docs[-1][1]
     save(resources+'/inputs.json',json.dumps({k:spec[k] for k in
-        ('url','local','other','control','tickets','fresh')}).encode())
+        ('url','local','other','control','tickets','fresh','awayURL')}).encode())
     exe = root+'/MacOS/Worlds'
     shutil.copy('renderer',exe)
     save(root+'/Info.plist',b'''<?xml version="1.0" encoding="UTF-8"?>
@@ -138,7 +152,12 @@ def observe(work, mode):
         spec['host_pid']=child.pid
         try:
             while child.poll() is None and time.time()-spec['started'] < 45:
-                http.handle_request()
+                ready,_,_ = select.select([http,away],[],[],.2)
+                for server in ready:
+                    server.handle_request()
+                if away.receipt is not None:
+                    spec['awayReceipt']=away.receipt
+                    spec['awayProcesses']=away.processes
                 if http.receipt is not None:
                     spec['receipt']=http.receipt
                     spec['processes']=http.processes
@@ -149,6 +168,7 @@ def observe(work, mode):
                 time.sleep(.1)
         finally:
             http.server_close()
+            away.server_close()
             spec['timeout']=child.poll() is None
             try:
                 os.killpg(child.pid, signal.SIGKILL)

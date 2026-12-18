@@ -91,7 +91,7 @@ static void install(id controller, id world, NSString *script) {
         ![[[frame request] URL] isEqual:url] || ![[message name] isEqual:@"fixture"]) {
         checkStep(active && epoch == 3 && sender == controller && [message webView] == view &&
                   [[message name] isEqual:@"fixture"] &&
-                  [[[[frame request] URL] absoluteString] isEqual:[inputs[@"url"] stringByAppendingString:@"/away"]] &&
+                  [[[[frame request] URL] absoluteString] isEqual:inputs[@"awayURL"]] &&
                   [body isEqual:[@"check:" stringByAppendingString:inputs[@"tickets"][2]]], @"away control");
         [decisions addObject:@"scope"];
         NSLog(@"unexpected frame or handler");

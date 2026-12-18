@@ -4,7 +4,7 @@
 (async function () {
   const evidence = {
     child: sessionStorage.child, fresh: sessionStorage.fresh,
-    away: sessionStorage.away,
+    away: sessionStorage.away || null,
     page: '@PAGE@', top: window === top,
     local: typeof window.fixtureLocal === 'string' ? window.fixtureLocal : null,
     other: window.fixtureOther ? window.fixtureOther.label : null,

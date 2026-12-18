@@ -32,11 +32,13 @@
   } else if (phase === 'reload') {
     if (!await denied(sessionStorage.old)) throw Error('stale');
     sessionStorage.fresh = await call(ticket);
-    location.replace(route + '/away');
+    location.replace('@AWAY@');
   } else if (phase === 'away') {
-    if (!await denied(ticket)) throw Error('away');
-    sessionStorage.away = 'denied';
-    location.replace(route);
+    const outcome = await denied(ticket);
+    const receipt = await fetch(location.pathname, {method:'POST',
+      body:JSON.stringify({denied:outcome, origin:location.origin, top:window === top})});
+    if (!outcome || !receipt.ok) return;
+    location.replace('@HOME@');
   }
 })().catch(() => {
   const stop = new XMLHttpRequest();
