@@ -83,10 +83,16 @@ static void install(id controller, id world, NSString *script) {
     id frame = [message frameInfo];
     id body = [message body];
     if (![frame isMainFrame]) {
+        checkStep(frame != nil && active && epoch == 1 && [body isEqual:[@"check:" stringByAppendingString:inputs[@"tickets"][0]]],
+                  @"child control");
         [decisions addObject:@"child"];
         reply(nil,@"child");
     } else if (!active || sender != controller || [message webView] != view ||
         ![[[frame request] URL] isEqual:url] || ![[message name] isEqual:@"fixture"]) {
+        checkStep(active && epoch == 3 && sender == controller && [message webView] == view &&
+                  [[message name] isEqual:@"fixture"] &&
+                  [[[[frame request] URL] absoluteString] isEqual:[inputs[@"url"] stringByAppendingString:@"/away"]] &&
+                  [body isEqual:[@"check:" stringByAppendingString:inputs[@"tickets"][2]]], @"away control");
         [decisions addObject:@"scope"];
         NSLog(@"unexpected frame or handler");
         reply(nil,@"scope");
@@ -94,6 +100,8 @@ static void install(id controller, id world, NSString *script) {
         [decisions addObject:@"invalid"];
         reply(nil,@"invalid");
     } else if (![[body substringFromIndex:6] isEqual:inputs[@"tickets"][epoch-1]]) {
+        checkStep(epoch == 2 && [[body substringFromIndex:6] isEqual:inputs[@"tickets"][0]],
+                  @"previous document control");
         [decisions addObject:@"stale"];
         reply(nil,@"stale");
     } else if (used) {

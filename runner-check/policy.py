@@ -42,7 +42,8 @@ def _restricted(path):
     rc = lib.sandbox_init(ct.byref(profile), 1, None)
     values = (rc, ct.get_errno(), _open_error(path, os.O_RDONLY),
               _open_error(path, os.O_WRONLY))
-    os.write(1, ('%d %d %d %d' % values).encode('ascii'))
+    # Python 2.7 byte formatting avoids loading codecs inside the restricted child.
+    os.write(1, b'%d %d %d %d' % values)
     os.read(0, 1)
 
 
