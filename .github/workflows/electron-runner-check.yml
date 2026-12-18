@@ -1,4 +1,4 @@
-name: Desktop qualification
+name: Desktop marker observations
 on:
   push:
     branches: [2026-12-17-electron-runner-check]
@@ -10,24 +10,76 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  modern:
-    runs-on: macos-26
-    timeout-minutes: 8
+  mavericks:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        mode: [restrictive]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write # mavericks-vm image cache
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Measure disposable arm64 controls without launching Electron
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Verify public upstream and package pins
         working-directory: runner-check
         env:
-          DD_HOST: ${{ runner.environment }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "${{ matrix.mode }}" > mode
+          bash stage.sh
+      - name: Cross-build the control and the unmodified upstream host
+        working-directory: runner-check
         run: |
           set -eu
-          umask 077
-          test "$DD_HOST" = github-hosted
-          export RUNNER_ENVIRONMENT="$DD_HOST"
-          test "$RUNNER_ARCH" = ARM64
-          sw_vers
-          xcrun clang -arch arm64 check.m -framework Cocoa -framework ApplicationServices -framework Security -o probe
-          shasum -a 256 check.m modern.py modern_keys.py modern.sb probe
-          python3 -B modern.py --disposable-ci
+          shipyard-cmake --preset x86_64 -B "$RUNNER_TEMP/probe"
+          shipyard-cmake --build "$RUNNER_TEMP/probe" --target runner-check electron-webkit-host fileapp
+          cp "$RUNNER_TEMP/probe/fileapp" fileapp
+          cp "$RUNNER_TEMP/probe/runner-check" probe
+          cp "$RUNNER_TEMP/probe/electron-webkit-host" host
+      - name: Start an independent loopback receiver on the Linux host
+        working-directory: runner-check
+        run: |
+          set -eu
+          nohup python3 listener.py </dev/null >"$RUNNER_TEMP/listener.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/listener.pid"
+          for i in {1..50}; do
+            if test -s endpoint; then exit 0; fi
+            sleep 0.1
+          done
+          exit 1
+      - uses: Mavergreen/mavericks-vm@v1
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          copyback: false
+          run: |
+            set -eu
+            cd runner-check
+            bash prepare.sh --disposable-ci
+      - name: Observe two synthetic file grants on a new standard user's desktop
+        working-directory: runner-check
+        timeout-minutes: 22
+        run: bash supervise.sh
+      - name: Stop any remaining diagnostic VM
+        if: always()
+        run: |
+          set -eu
+          file=/mnt/mavericks-vm/qemu.pid
+          if test -s "$file"; then
+            pid=$(cat "$file")
+            if [[ "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/comm" && $(cat "/proc/$pid/comm") == qemu-system-* ]]; then
+              kill -KILL "$pid"
+            fi
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always() && !cancelled()
+        with:
+          name: encrypted-${{ matrix.mode }}
+          path: ${{ runner.temp }}/suite.der
+          if-no-files-found: error
+          retention-days: 1

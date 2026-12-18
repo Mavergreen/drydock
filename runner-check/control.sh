@@ -9,7 +9,7 @@ test "$(sw_vers -productVersion)" = 10.9.5
 sw_vers
 webkit=/System/Library/Frameworks/WebKit.framework/Versions/Current
 /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$webkit/Resources/Info.plist"
-shasum -a 256 "$webkit/WebKit" renderer source/vendor/node source/runtime/prebuilt/electron-webkit-host
+shasum -a 256 "$webkit/WebKit" fileapp source/vendor/node source/runtime/prebuilt/electron-webkit-host
 # Disable IPv6 on the disposable VM's network services, then inspect live routes.
 services=$(networksetup -listallnetworkservices | sed '1d; /^\*/d')
 test -n "$services"
@@ -61,3 +61,11 @@ mkdir -m 700 results
 sudo -n chown suitecheck:staff results
 /usr/local/bin/guest-macosx-aqua /usr/bin/env -i HOME=/Users/suitecheck USER=suitecheck LOGNAME=suitecheck PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=en_US.UTF-8 /usr/bin/python2.7 -B -u guest.py --disposable-ci
 sudo -n pfctl -si | grep 'Status: Enabled'
+
+# Only the message subset for this guest's random fixture label goes to private capture.
+marker=$(sudo -n -u suitecheck cat results/id)
+[[ "$marker" =~ ^[0-9a-f]{32}$ ]]
+/usr/bin/logger -t FixtureAudit "receipt-$marker"
+sleep 3
+sudo -n /usr/bin/syslog -F bsd -k Message Seq "$marker" |
+    sudo -n -u suitecheck /bin/sh -c 'umask 077; cat > results/audit'

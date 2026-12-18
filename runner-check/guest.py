@@ -76,8 +76,8 @@ def keychains(work):
         security("delete-generic-password", *marker)
         require(security("find-generic-password", "-w", *(marker + [outside])) == b"control",
                 "outside_survives_default_delete")
-        import observe
-        observe.observe(work, observe.read("mode").decode("ascii").strip())
+        import filecase
+        filecase.observe(work)
     finally:
         if previous:
             security("default-keychain", "-d", "user", "-s", previous)
@@ -108,6 +108,11 @@ def collect():
     for key in ("stdout", "stderr", "status", "observer"):
         with open("results/" + key, "rb") as stream:
             records[key] = stream.read()
+    spec = json.loads(records["observer"])
+    with open("results/audit", "rb") as stream:
+        spec["audit"] = [s.decode("utf8","replace") for s in stream.read(65536).splitlines()
+                         if spec['id'] in s and ('deny' in s.lower() or 'FixtureAudit' in s)]
+    records["observer"] = json.dumps(spec,sort_keys=True)
     print(json.dumps({key: base64.b64encode(data) for key, data in records.items()}))
     # Transport status only. Adjudicate marker receipt privately.
     if "receipt" not in json.loads(records["observer"]) or records["status"] != b"0\n":
