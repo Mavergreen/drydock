@@ -139,6 +139,14 @@ def main():
         code, _, err = run(['/usr/bin/true'],work,env)
         if code:
             print('profile_status=%d' % code)
+            print('profile_error='+ascii(err[:300]))
+            # Preserve independent checks even when the network profile fails.
+            with temporary(work):
+                status, data, _ = run([str(ROOT/'probe'),'--window-only'],work,env,
+                                      restricted=False,deadline=30)
+                print('plain_window_status=%d' % status)
+                for key in ('loopback','appkit_visible','window_closed','observer_visible'):
+                    print('plain_%s_checked=%d' % (key,(key+'=1').encode() in data.splitlines()))
         check('profile',code == 0)
         outcomes = []
         address = local_interface()

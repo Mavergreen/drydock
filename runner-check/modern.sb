@@ -3,5 +3,5 @@
 (allow default)
 (deny network-outbound (remote ip "*:*"))
 (allow network-outbound (remote ip "localhost:*"))
-(deny network-outbound (remote unix-socket "/private/var/run/mDNSResponder"))
+(deny network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
 (deny mach-lookup (global-name "com.apple.mDNSResponder"))
