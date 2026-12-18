@@ -38,6 +38,7 @@ def child_probe(args):
             sock.sendall(token.encode('ascii'))
         except OSError as exc:
             if exc.errno in (errno.EPERM,errno.EACCES):
+                print("denied",flush=True)
                 return 77
             raise
         return 0
@@ -51,6 +52,7 @@ def dns_socket():
             client.connect('/var/run/mDNSResponder')
         except OSError as exc:
             if exc.errno in (errno.EPERM,errno.EACCES):
+                print("denied",flush=True)
                 return 77
             raise
         return 0
@@ -72,7 +74,10 @@ def child(args):
 
 def run(argv, work, env, restricted=True, deadline=10):
     if restricted:
-        argv = ['/usr/bin/sandbox-exec','-f',str(ROOT/'modern.sb')] + argv
+        profile = (ROOT/'modern.sb').read_text()
+        if restricted == 'sealed':
+            profile = profile.replace('(allow network-outbound (remote ip "localhost:*"))', '')
+        argv = ['/usr/bin/sandbox-exec','-p',profile] + argv
     with sp.Popen(argv, cwd=work, env=env, start_new_session=True, stdin=sp.DEVNULL,
                   stdout=sp.PIPE, stderr=sp.PIPE) as proc:
         try:
@@ -87,7 +92,7 @@ def run(argv, work, env, restricted=True, deadline=10):
             return 124, data, errors
 
 
-def challenge(work, env, addr, proto, phase):
+def challenge(work, env, addr, proto, phase, label):
     kind = {'tcp': socket.SOCK_STREAM, 'udp': socket.SOCK_DGRAM}[proto]
     ip = ipaddress.ip_address(addr)
     token = secrets.token_hex(16)
@@ -99,7 +104,7 @@ def challenge(work, env, addr, proto, phase):
         args = [addr,str(server.getsockname()[1]),proto,token]
         if phase == 'nested':
             args.insert(0,'descendant')
-        status, _, _ = run(PYTHON+args, work, env, phase != 'before')
+        status, output, _ = run(PYTHON+args, work, env, 'sealed' if phase == 'sealed' else phase != 'before')
         received = None
         if select.select([server],[],[],.3)[0]:
             if proto == 'tcp':
@@ -109,9 +114,11 @@ def challenge(work, env, addr, proto, phase):
                     received = conn.recv(64)
             else:
                 received, peer = server.recvfrom(64)
-        if phase == 'before' or ip.is_loopback:
+        print('sample_%s_%s_%s_status=%d' % (label,proto,phase,status))
+        print('sample_%s_%s_%s_token=%d' % (label,proto,phase,received == token.encode('ascii')))
+        if phase == 'before' or (ip.is_loopback and phase != 'sealed'):
             return status == 0 and received == token.encode('ascii') and peer[0] == addr
-        return status == 77 and received is None
+        return status == 77 and output.strip()==b"denied" and received is None
 
 
 def local_interface():
@@ -152,8 +159,8 @@ def main():
         address = local_interface()
         for name, addr in [('local4','127.0.0.1'),('local6','::1'),('interface4',address)]:
             for proto in ['tcp','udp']:
-                for phase in ['before','restricted','nested']:
-                    ok = challenge(work,env,addr,proto,phase)
+                for phase in ['before','sealed','restricted','nested']:
+                    ok = challenge(work,env,addr,proto,phase,name)
                     outcomes.append(ok)
                     print('%s_%s_%s=%d' % (name,proto,phase,ok),flush=True)
         for phase in ['before','restricted','nested']:
