@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>Desktop world controls</title>
+<script>
+'use strict';
+(async function () {
+  const evidence = {
+    page: '@PAGE@', top: window === top,
+    local: typeof window.fixtureLocal === 'string' ? window.fixtureLocal : null,
+    other: window.fixtureOther ? window.fixtureOther.label : null,
+    requireType: typeof window.require, processType: typeof window.process,
+    hostType: typeof window.__electronHostBridge
+  };
+  // The page writes only to this fixture's inert label.
+  try { window.fixtureLocal = 'page-edit'; } catch (_) {}
+  evidence.edited = window.fixtureLocal === 'page-edit';
+  try {
+    evidence.echo = await Promise.race([window.fixturePublic.check(),
+      new Promise(resolve => setTimeout(() => resolve(null), 2000))]);
+  } catch (_) { evidence.echo = null; }
+  const post = new XMLHttpRequest();
+  post.open('POST', location.pathname);
+  post.send(JSON.stringify(evidence));
+})();
+</script>

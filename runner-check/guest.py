@@ -1,12 +1,9 @@
-"""Mac OS X 10.9.5 disposable CI guest only. Only the synthetic upstream suite."""
+"""Mac OS X 10.9.5 disposable CI guest only. Synthetic world observations only."""
 from __future__ import print_function
 import errno
-import glob
 import base64
 import json
-import re
 import os
-import time
 import shutil
 import signal
 import socket
@@ -79,7 +76,8 @@ def keychains(work):
         security("delete-generic-password", *marker)
         require(security("find-generic-password", "-w", *(marker + [outside])) == b"control",
                 "outside_survives_default_delete")
-        suite(work)
+        import observe
+        observe.observe(work, observe.read("mode").decode("ascii").strip())
     finally:
         if previous:
             security("default-keychain", "-d", "user", "-s", previous)
@@ -105,60 +103,15 @@ def network(phase):
     finally:
         sock.close()
 
-def capture_crash(pid):
-    pattern = re.compile(br"(?m)^Process:\s+APITest\s+\[" + str(pid).encode("ascii") + br"\]")
-    for _ in range(30):
-        for directory in ("~/Library/Logs/DiagnosticReports", "/Library/Logs/DiagnosticReports"):
-            for filename in glob.glob(os.path.expanduser(directory) + "/APITest*.crash"):
-                try:
-                    with open(filename, "rb") as report:
-                        data = report.read(4 * 1024 * 1024)
-                except IOError:
-                    continue
-                if pattern.search(data) and b"Binary Images:" in data:
-                    return data
-        time.sleep(1)
-    return b""
-
 def collect():
     records = {}
-    for key in ("stdout", "stderr", "status", "crash"):
+    for key in ("stdout", "stderr", "status", "observer"):
         with open("results/" + key, "rb") as stream:
             records[key] = stream.read()
     print(json.dumps({key: base64.b64encode(data) for key, data in records.items()}))
-    # A zero host status alone cannot establish success. Full validation stays private.
-    lines = records["stdout"].splitlines()
-    if (records["status"] != b"0\n" or lines.count(b"241/241 checks passed") != 1
-            or any(line.startswith(b"   FAIL  ") for line in lines)):
+    # Transport status only. Adjudicate marker receipt privately.
+    if "receipt" not in json.loads(records["observer"]) or records["status"] != b"0\n":
         sys.exit(42)
-
-def suite(work):
-    source = os.path.abspath("source")
-    node = os.path.join(source, "vendor/node")
-    require(sp.check_output([node, "--version"]).strip() == b"v24.24.0", "node_version")
-    dest = os.path.join(work, "APITest.app")
-    require(not os.path.lexists(dest), "unused_destination")
-    start = time.time()
-    with open("results/stdout", "wb") as out, open("results/stderr", "wb") as err:
-        child = sp.Popen(["/bin/bash", "tests/run.sh", dest], cwd=source, preexec_fn=os.setsid,
-                         stdout=out, stderr=err, close_fds=True)
-        try:
-            while child.poll() is None and time.time() - start < 300:
-                time.sleep(.25)
-        finally:
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except OSError as exc:
-                if exc.errno != errno.ESRCH:
-                    raise
-        rc = child.wait()
-    with open("results/status", "w") as f:
-        f.write("%d\n" % rc)
-    print("suite_status=%d elapsed=%.1f" % (rc, time.time()-start))
-    crash = capture_crash(child.pid) if rc < 0 else b""
-    with open("results/crash", "wb") as report:
-        report.write(crash)
-    print("matched_crash_report=%d" % bool(crash))
 
 def run():
     require(os.getuid() == 791 and os.environ["HOME"] == "/Users/suitecheck" and

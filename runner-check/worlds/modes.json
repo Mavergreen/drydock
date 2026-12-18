@@ -1,0 +1,8 @@
+{
+  "restrictive": {"sandbox":true,"contextIsolation":true,"nodeIntegration":false},
+  "defaults": {},
+  "sandbox-only": {"sandbox":true},
+  "isolation-only": {"contextIsolation":true},
+  "node-off-only": {"nodeIntegration":false},
+  "app-sandbox": {}
+}

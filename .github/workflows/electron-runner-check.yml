@@ -1,4 +1,4 @@
-name: Electron desktop capability diagnostic
+name: Desktop marker observations
 on:
   push:
     branches: [2026-12-17-electron-runner-check]
@@ -11,6 +11,11 @@ concurrency:
 
 jobs:
   mavericks:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        mode: [restrictive]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -25,7 +30,9 @@ jobs:
         working-directory: runner-check
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash stage.sh
+        run: |
+          echo "${{ matrix.mode }}" > mode
+          bash stage.sh
       - name: Cross-build the control and the unmodified upstream host
         working-directory: runner-check
         run: |
@@ -53,7 +60,7 @@ jobs:
             set -eu
             cd runner-check
             bash prepare.sh --disposable-ci
-      - name: Exercise the inherited suite on a new standard user's desktop
+      - name: Collect one marker receipt on a new standard user's desktop
         working-directory: runner-check
         timeout-minutes: 22
         run: bash supervise.sh
@@ -71,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always() && !cancelled()
         with:
-          name: encrypted-suite
+          name: encrypted-${{ matrix.mode }}
           path: ${{ runner.temp }}/suite.der
           if-no-files-found: error
           retention-days: 1
