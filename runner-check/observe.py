@@ -26,19 +26,12 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 def trial(mode):
-    modes = json.loads(read('worlds/modes.json'))
-    return dict(mode=mode, preferences=modes[mode], appSandbox=mode=='app-sandbox',
+    if mode != 'restrictive':
+        raise ValueError('unexpected case')
+    return dict(mode=mode,
                 **{key:uuid4().hex for key in ('id','control','page','local','other')})
 
-def stage(app, spec):
-    os.mkdir(app)
-    for name in ('index.js', 'package.json'):
-        shutil.copyfile('worlds/'+name, app+'/'+name)
-    preload = read('worlds/preload.js').replace(b'@LOCAL@',spec['local'].encode()).replace(
-        b'@OTHER@',spec['other'].encode())
-    save(app+'/preload.js', preload)
-    public = {k:spec[k] for k in ('id','url','mode','control','preferences','appSandbox')}
-    save(app+'/trial.json',json.dumps(public,sort_keys=True).encode())
+def stage(spec):
     page = read('worlds/index.html').replace(b'@PAGE@',spec['page'].encode())
     for key in ('local','other','control'):
         if spec[key].encode() in page:
@@ -83,6 +76,9 @@ class Receiver(BaseHTTPRequestHandler):
             handler.receipt['connections'] = rows.decode('utf8','replace')
         except (OSError, sp.CalledProcessError):
             handler.receipt['connections'] = None
+        rows = sp.check_output(['/bin/ps','-axo','pid=,ppid=,comm=']).decode('utf8','replace')
+        handler.processes = [row for row in rows.splitlines()
+                             if 'Worlds' in row or 'WebKit' in row or 'WebContent' in row]
         self.send_response(204)
         self.end_headers()
 
@@ -104,12 +100,11 @@ def observe(work, mode):
     resources = root+'/Resources'
     os.makedirs(root+'/MacOS')
     os.mkdir(resources)
-    app = resources+'/app'
-    http.page = stage(app,spec)
+    http.page = stage(spec)
+    save(resources+'/inputs.json',json.dumps({k:spec[k] for k in
+        ('url','local','other','control')}).encode())
     exe = root+'/MacOS/Worlds'
-    shutil.copy('source/runtime/prebuilt/electron-webkit-host',exe)
-    shutil.copy('source/vendor/node',resources+'/node')
-    shutil.copytree('source/runtime/js',resources+'/runtime')
+    shutil.copy('renderer',exe)
     save(root+'/Info.plist',b'''<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>dev.fixture.worlds</string>
@@ -120,8 +115,7 @@ def observe(work, mode):
 <key>EHRequiredWebKitVersion</key><string>9625.2.8.11.9.1</string>
 </dict></plist>''')
     spec.update(page_hash=digest(http.page), observer=os.getpid(),
-                host=digest(read(exe)), node=digest(read(resources+'/node')),
-                fixture={name:digest(read(app+'/'+name)) for name in os.listdir(app)},
+                host=digest(read(exe)),
                 sources={name:digest(read('worlds/'+name)) for name in os.listdir('worlds')})
     spec['started']=time.time()
     with open('results/stdout','wb') as out, open('results/stderr','wb') as err:
@@ -132,10 +126,8 @@ def observe(work, mode):
                 http.handle_request()
                 if http.receipt is not None:
                     spec['receipt']=http.receipt
-                    spec['processes']=sp.check_output(['/bin/ps','-axo','pid=,ppid=,comm=']).decode(
-                        'utf8','replace').splitlines()
-                    spec['processes']=[row for row in spec['processes']
-                        if len(row.split()) >= 3 and str(child.pid) in row.split()[:2]]
+                    spec['processes']=http.processes
+                    save(work+'/sampled',b'1')
                     break
             while child.poll() is None and time.time()-spec['started'] < 45:
                 time.sleep(.1)

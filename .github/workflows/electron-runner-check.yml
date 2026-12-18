@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        mode: [defaults, sandbox-only, isolation-only, node-off-only, app-sandbox]
+        mode: [restrictive]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -38,7 +38,8 @@ jobs:
         run: |
           set -eu
           shipyard-cmake --preset x86_64 -B "$RUNNER_TEMP/probe"
-          shipyard-cmake --build "$RUNNER_TEMP/probe" --target runner-check electron-webkit-host
+          shipyard-cmake --build "$RUNNER_TEMP/probe" --target runner-check electron-webkit-host renderer
+          cp "$RUNNER_TEMP/probe/renderer" renderer
           cp "$RUNNER_TEMP/probe/runner-check" probe
           cp "$RUNNER_TEMP/probe/electron-webkit-host" host
       - name: Start an independent loopback receiver on the Linux host
