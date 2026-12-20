@@ -1,6 +1,9 @@
 // One parity mode per process. WebKit selectors declared for the 10.9 SDK.
 #import <Cocoa/Cocoa.h>
 #import <dlfcn.h>
+#import <objc/runtime.h>
+#import <signal.h>
+#import <errno.h>
 #import <unistd.h>
 
 @interface NSObject (ParityWK)
@@ -22,6 +25,7 @@
 - (BOOL)isMainFrame;
 - (NSURLRequest *)request;
 - (id)webView;
+- (id)securityOrigin;
 - (void)evaluateJavaScript:(NSString *)source inFrame:(id)frame inContentWorld:(id)world
          completionHandler:(void (^)(id, NSError *))callback;
 @end
@@ -36,12 +40,20 @@ static Class wk(NSString *name) {
 }
 static id orNull(id v) { return v ? v : [NSNull null]; }
 
+static BOOL sentinelFired;
+@interface DeallocSentinel : NSObject
+@end
+@implementation DeallocSentinel
+- (void)dealloc { sentinelFired = YES; [super dealloc]; }
+@end
+static char sentinelKey;
+
 @interface Parity : NSObject {
 @public
     NSDictionary *inputs;
     NSString *mode, *A, *T;
-    NSMutableDictionary *out, *views, *names, *pending, *frames, *requesters;
-    NSMutableArray *msgs, *trace;
+    NSMutableDictionary *out, *views, *names, *pending, *frames, *requesters, *senders;
+    NSMutableArray *msgs, *refused, *trace;
     id page;
     BOOL navArmed, navCancelled;
 }
@@ -51,6 +63,8 @@ static id orNull(id v) { return v ? v : [NSNull null]; }
 
 - (void)finish:(int)code {
     out[@"trace"] = trace;
+    out[@"msgs"] = msgs;
+    out[@"refused"] = refused;
     NSMutableDictionary *pids = [NSMutableDictionary dictionary];
     for (NSString *name in views) {
         id v = views[name];
@@ -151,13 +165,32 @@ static NSString *const markers =
     id body = [message body];
     NSString *viewName = names[[NSValue valueWithNonretainedObject:[message webView]]];
     if (![body isKindOfClass:[NSDictionary class]]) { reply(nil, @"invalid"); return; }
-    [msgs addObject:@{@"body": body, @"view": orNull(viewName), @"main": @([frame isMainFrame]),
-                      @"url": orNull([[[frame request] URL] absoluteString])}];
+    // Host gate: accept only frames whose origin is A; WKSecurityOrigin when present, else the request URL.
+    NSString *origin = nil, *source = @"request";
+    id sec = [frame respondsToSelector:@selector(securityOrigin)] ? [frame securityOrigin] : nil;
+    if (sec) {
+        source = @"securityOrigin";
+        origin = [NSString stringWithFormat:@"%@://%@:%@", [sec valueForKey:@"protocol"],
+                  [sec valueForKey:@"host"], [sec valueForKey:@"port"]];
+    } else {
+        NSURL *u = [[frame request] URL];
+        if (u) origin = [NSString stringWithFormat:@"%@://%@:%@", [u scheme], [u host], [u port]];
+    }
+    NSDictionary *entry = @{@"body": body, @"view": orNull(viewName), @"main": @([frame isMainFrame]),
+                            @"url": orNull([[[frame request] URL] absoluteString]),
+                            @"origin": orNull(origin), @"originSource": source};
+    if (![origin isEqual:A]) {
+        [refused addObject:entry];
+        reply(nil, @"refused");
+        return;
+    }
+    [msgs addObject:entry];
     NSString *op = body[@"op"];
     if ([op isEqual:@"delayed"]) {
         NSString *ident = body[@"id"];
         pending[ident] = [[reply copy] autorelease];
         frames[ident] = frame;
+        if ([message webView]) senders[ident] = [message webView];
         requesters[ident] = @{@"doc": orNull(body[@"doc"]), @"view": orNull(viewName)};
         return;
     }
@@ -274,12 +307,17 @@ static BOOL marked(id json) {
     [self view:@"main" store:nil path:@"/frames"];
     [self until:^{ return (BOOL)([self message:@"echo" where:@"from" is:@"main"] &&
                                  [self message:@"child" where:@"who" is:@"same"] &&
-                                 [self message:@"child" where:@"who" is:@"cross"]); }
+                                 [self message:@"child" where:@"who" is:@"cross"] && [refused count]); }
          within:10 then:^{
         // Let any late parent-bridge echo from the children arrive.
         [self after:0.5 do:^{
             NSDictionary *same = [self message:@"child" where:@"who" is:@"same"][@"body"];
             NSDictionary *cross = [self message:@"child" where:@"who" is:@"cross"][@"body"];
+            BOOL crossRefused = NO, crossAccepted = NO;
+            for (NSDictionary *m in refused)
+                if ([m[@"body"][@"who"] isEqual:@"cross"]) crossRefused = YES;
+            for (NSDictionary *m in msgs)
+                if (![m[@"origin"] isEqual:A]) crossAccepted = YES;
             NSDictionary *sameEcho = [self message:@"echo" where:@"from" is:@"same"];
             out[@"main"] = @{@"invoked": @([self message:@"echo" where:@"from" is:@"main"] != nil)};
             out[@"sameOrigin"] = @{@"parentBridge": orNull(same[@"parentBridge"]),
@@ -288,7 +326,9 @@ static BOOL marked(id json) {
                                    @"ownHandler": orNull(same[@"ownHandler"])};
             out[@"crossOrigin"] = @{@"parentBridge": orNull(cross[@"parentBridge"]),
                                     @"invoked": @([self message:@"echo" where:@"from" is:@"cross"] != nil),
-                                    @"loaded": @(cross != nil),
+                                    @"loaded": @([cross[@"relayed"] isEqual:@YES]),
+                                    @"gateRefused": @(crossRefused),
+                                    @"acceptedByHost": @(crossAccepted),
                                     @"origin": orNull(cross[@"origin"]),
                                     @"ownHandler": orNull(cross[@"ownHandler"])};
             [self finish:0];
@@ -297,6 +337,26 @@ static BOOL marked(id json) {
 }
 
 #pragma mark host-gated-destroy
+
+// Measurement, not a gate: push through a captured handle and report whether the main frame sees it.
+- (void)ungatedPush:(NSString *)global in:(id)view frame:(id)frame into:(NSMutableDictionary *)r
+                key:(NSString *)key then:(dispatch_block_t)next {
+    dispatch_block_t copy = [next copy];
+    NSMutableDictionary *p = [NSMutableDictionary dictionaryWithDictionary:@{@"landed": @NO}];
+    r[key] = p;
+    if (!view) { p[@"error"] = @"no captured view"; copy(); return; }
+    [self eval:[NSString stringWithFormat:@"window.%@='%@'; location.href", global, T] in:view frame:frame
+          done:^(id value, NSString *error) {
+        p[@"pushedInto"] = orNull(value);
+        p[@"pushError"] = orNull(error);
+        [self eval:[NSString stringWithFormat:@"String(window.%@)", global] in:view frame:nil
+              done:^(id seen, NSString *e2) {
+            p[@"mainFrameSees"] = orNull(seen ? seen : e2);
+            p[@"landed"] = @([seen isEqual:T]);
+            copy();
+        }];
+    }];
+}
 
 - (void)gatedControl:(dispatch_block_t)next {
     dispatch_block_t done = [next copy];
@@ -308,7 +368,18 @@ static BOOL marked(id json) {
             [self until:^{ return (BOOL)([self message:@"got" where:@"id" is:@"c"] != nil); } within:5 then:^{
                 NSDictionary *got = [self message:@"got" where:@"id" is:@"c"][@"body"];
                 out[@"control"] = @{@"delivered": @([got[@"v"] isEqual:T])};
-                done();
+                // Positive control: a gate-approved push into a live document must set a marker.
+                NSMutableDictionary *mc = [NSMutableDictionary dictionary];
+                out[@"markersControl"] = mc;
+                [self eval:[NSString stringWithFormat:@"window.__late='%@'; 'pushed'", T]
+                        in:views[@"control"] frame:nil done:^(id value, NSString *error) {
+                    mc[@"push"] = orNull(error ? error : value);
+                    [self markers:@"control" into:mc then:^{
+                        mc[@"landed"] = @(marked(mc[@"markers"]) &&
+                                          [mc[@"markers"] rangeOfString:T].location != NSNotFound);
+                        done();
+                    }];
+                }];
             }];
         }];
     }];
@@ -349,6 +420,7 @@ static BOOL marked(id json) {
               done:^(id value, NSString *error) {
             r[@"removal"] = orNull(error ? error : value);
             [self after:0.8 do:^{
+                [self ungatedPush:@"__parentPush" in:senders[@"i"] frame:nil into:r key:@"parentPush" then:^{
                 // Host gate: confirm the captured frame still holds the requesting document.
                 [self eval:@"DOC" in:views[@"parent"] frame:frames[@"i"] done:^(id probe, NSString *perr) {
                     r[@"probe"] = orNull(probe);
@@ -361,6 +433,7 @@ static BOOL marked(id json) {
                         reply(T, nil);
                     }
                     [pending removeObjectForKey:@"i"];
+                    r[@"gatedPush"] = @{@"refused": r[@"cancelled"]};
                     [self after:1.5 do:^{
                         [self markers:@"parent" into:r then:^{
                             NSMutableArray *d = [self deliveries:@"i"];
@@ -369,6 +442,7 @@ static BOOL marked(id json) {
                             done();
                         }];
                     }];
+                }];
                 }];
             }];
         }];
@@ -389,11 +463,25 @@ static BOOL marked(id json) {
                 r[@"cancelled"] = @(navCancelled);
                 [self eval:@"typeof window.__got" in:nav frame:nil done:^(id got, NSString *e1) {
                     r[@"newDocGot"] = orNull(got ? got : e1);
-                    [self markers:@"nav" into:r then:^{
-                        NSMutableArray *d = [self deliveries:@"n"];
-                        if (marked(r[@"markers"])) [d addObject:@"post-navigation-markers"];
-                        r[@"delivered"] = d;
-                        done();
+                    [self ungatedPush:@"__ungated" in:nav frame:frames[@"n"] into:r key:@"ungatedPush" then:^{
+                        [self eval:@"DOC" in:nav frame:frames[@"n"] done:^(id probe, NSString *perr) {
+                            BOOL same = !perr && [probe isEqual:requesters[@"n"][@"doc"]];
+                            r[@"gatedPush"] = @{@"probe": orNull(probe), @"probeError": orNull(perr),
+                                                @"refused": @(!same)};
+                            dispatch_block_t mark = [[^{
+                                [self markers:@"nav" into:r then:^{
+                                    NSMutableArray *d = [self deliveries:@"n"];
+                                    if (marked(r[@"markers"])) [d addObject:@"post-navigation-markers"];
+                                    r[@"delivered"] = d;
+                                    done();
+                                }];
+                            } copy] autorelease];
+                            if (same)
+                                [self eval:[NSString stringWithFormat:@"window.__late='%@'", T] in:nav
+                                     frame:frames[@"n"] done:^(id v, NSString *e) { mark(); }];
+                            else
+                                mark();
+                        }];
                     }];
                 }];
             }];
@@ -445,8 +533,24 @@ static BOOL marked(id json) {
     [self view:@"live" store:nil path:@"/life"];
     [self view:@"req" store:nil path:@"/life?req=w"];
     [self until:^{ return (BOOL)(pending[@"w"] && [self message:@"ready" where:@"req" is:@""]); } within:10 then:^{
-        [self destroy:@"req"];
-        [self after:0.8 do:^{ [self lateCalls:@"w" survivor:@"live" record:r]; }];
+        // Control: the same cross-view evaluate before anything is destroyed.
+        [self eval:@"'pre'" in:views[@"live"] frame:frames[@"w"] done:^(id value, NSString *error) {
+            r[@"preEvaluate"] = orNull(value);
+            r[@"preEvaluateError"] = orNull(error);
+            id req = views[@"req"];
+            pid_t renderer = [req _webProcessIdentifier];
+            r[@"requesterRenderer"] = @(renderer);
+            r[@"rendererShared"] = @(renderer == [views[@"live"] _webProcessIdentifier]);
+            DeallocSentinel *sentinel = [DeallocSentinel new];
+            objc_setAssociatedObject(req, &sentinelKey, sentinel, OBJC_ASSOCIATION_RETAIN);
+            [sentinel release];
+            [self destroy:@"req"];
+            [self after:0.8 do:^{
+                r[@"deallocated"] = @(sentinelFired);
+                r[@"rendererExited"] = @(kill(renderer, 0) != 0 && errno == ESRCH);
+                [self lateCalls:@"w" survivor:@"live" record:r];
+            }];
+        }];
     }];
 }
 
@@ -477,6 +581,8 @@ static BOOL marked(id json) {
     pending = [NSMutableDictionary new];
     frames = [NSMutableDictionary new];
     requesters = [NSMutableDictionary new];
+    senders = [NSMutableDictionary new];
+    refused = [NSMutableArray new];
     msgs = [NSMutableArray new];
     trace = [NSMutableArray new];
     page = [[wk(@"WKContentWorld") pageWorld] retain];
