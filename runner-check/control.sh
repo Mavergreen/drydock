@@ -9,7 +9,7 @@ test "$(sw_vers -productVersion)" = 10.9.5
 sw_vers
 webkit=/System/Library/Frameworks/WebKit.framework/Versions/Current
 /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$webkit/Resources/Info.plist"
-shasum -a 256 "$webkit/WebKit" fileapp source/vendor/node source/runtime/prebuilt/electron-webkit-host
+shasum -a 256 "$webkit/WebKit" parityapp source/vendor/node source/runtime/prebuilt/electron-webkit-host
 # Disable IPv6 on the disposable VM's network services, then inspect live routes.
 services=$(networksetup -listallnetworkservices | sed '1d; /^\*/d')
 test -n "$services"

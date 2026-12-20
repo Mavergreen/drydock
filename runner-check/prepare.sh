@@ -34,5 +34,5 @@ sudo -n mkdir -m 700 /Users/suitecheck
 sudo -n chown suitecheck:staff /Users/suitecheck
 sudo -n sh inputs/login.sh suitecheck
 mkdir /Users/Shared/desktop-suite
-cp -R fileapp filecase.py policy.py guest.py mode negative.py guest.pf probe endpoint source control.sh /Users/Shared/desktop-suite/
+cp -R parityapp paritycase.py policy.py guest.py mode negative.py guest.pf probe endpoint source control.sh /Users/Shared/desktop-suite/
 chmod -R a+rX /Users/Shared/desktop-suite

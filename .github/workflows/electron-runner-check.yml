@@ -38,8 +38,8 @@ jobs:
         run: |
           set -eu
           shipyard-cmake --preset x86_64 -B "$RUNNER_TEMP/probe"
-          shipyard-cmake --build "$RUNNER_TEMP/probe" --target runner-check electron-webkit-host fileapp
-          cp "$RUNNER_TEMP/probe/fileapp" fileapp
+          shipyard-cmake --build "$RUNNER_TEMP/probe" --target runner-check electron-webkit-host parityapp
+          cp "$RUNNER_TEMP/probe/parityapp" parityapp
           cp "$RUNNER_TEMP/probe/runner-check" probe
           cp "$RUNNER_TEMP/probe/electron-webkit-host" host
       - name: Start an independent loopback receiver on the Linux host
@@ -61,7 +61,7 @@ jobs:
             set -eu
             cd runner-check
             bash prepare.sh --disposable-ci
-      - name: Observe two synthetic file grants on a new standard user's desktop
+      - name: Observe WKWebView parity modes on a new standard user's desktop
         working-directory: runner-check
         timeout-minutes: 22
         run: bash supervise.sh

@@ -1,0 +1,504 @@
+// One parity mode per process. WebKit selectors declared for the 10.9 SDK.
+#import <Cocoa/Cocoa.h>
+#import <dlfcn.h>
+#import <unistd.h>
+
+@interface NSObject (ParityWK)
++ (id)pageWorld;
++ (id)nonPersistentDataStore;
+- (void)setWebsiteDataStore:(id)store;
+- (id)websiteDataStore;
+- (id)userContentController;
+- (id)preferences;
+- (void)setJavaScriptCanOpenWindowsAutomatically:(BOOL)value;
+- (void)addScriptMessageHandlerWithReply:(id)handler contentWorld:(id)world name:(NSString *)name;
+- (id)initWithFrame:(NSRect)rect configuration:(id)config;
+- (void)setNavigationDelegate:(id)delegate;
+- (void)setUIDelegate:(id)delegate;
+- (id)loadRequest:(NSURLRequest *)request;
+- (pid_t)_webProcessIdentifier;
+- (id)body;
+- (id)frameInfo;
+- (BOOL)isMainFrame;
+- (NSURLRequest *)request;
+- (id)webView;
+- (void)evaluateJavaScript:(NSString *)source inFrame:(id)frame inContentWorld:(id)world
+         completionHandler:(void (^)(id, NSError *))callback;
+@end
+
+static void checkStep(BOOL ok, NSString *step) {
+    if (!ok) { NSLog(@"failed: %@", step); exit(2); }
+}
+static Class wk(NSString *name) {
+    Class c = NSClassFromString(name);
+    checkStep(c != Nil, name);
+    return c;
+}
+static id orNull(id v) { return v ? v : [NSNull null]; }
+
+@interface Parity : NSObject {
+@public
+    NSDictionary *inputs;
+    NSString *mode, *A, *T;
+    NSMutableDictionary *out, *views, *names, *pending, *frames, *requesters;
+    NSMutableArray *msgs, *trace;
+    id page;
+    BOOL navArmed, navCancelled;
+}
+@end
+
+@implementation Parity
+
+- (void)finish:(int)code {
+    out[@"trace"] = trace;
+    NSMutableDictionary *pids = [NSMutableDictionary dictionary];
+    for (NSString *name in views) {
+        id v = views[name];
+        if (v != [NSNull null]) pids[name] = @([v _webProcessIdentifier]);
+    }
+    out[@"rendererPids"] = pids;
+    out[@"hostPid"] = @(getpid());
+    NSData *data = [NSJSONSerialization dataWithJSONObject:out options:0 error:NULL];
+    checkStep(data != nil, @"record");
+    fwrite(data.bytes, 1, data.length, stdout);
+    fflush(stdout);
+    exit(code);
+}
+
+- (void)after:(double)seconds do:(dispatch_block_t)block {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), block);
+}
+
+// Run next once cond holds or the timeout elapses; elapsed is recorded in the trace.
+- (void)until:(BOOL (^)(void))cond within:(double)limit then:(dispatch_block_t)next {
+    if (cond()) { next(); return; }
+    if (limit <= 0) { [trace addObject:@"until-timeout"]; next(); return; }
+    [self after:0.05 do:^{ [self until:cond within:limit - 0.05 then:next]; }];
+}
+
+- (NSArray *)messages:(NSString *)op {
+    NSMutableArray *r = [NSMutableArray array];
+    for (NSDictionary *m in msgs)
+        if ([m[@"body"][@"op"] isEqual:op]) [r addObject:m];
+    return r;
+}
+- (NSDictionary *)message:(NSString *)op where:(NSString *)key is:(id)value {
+    for (NSDictionary *m in [self messages:op])
+        if ([m[@"body"][key] isEqual:value]) return m;
+    return nil;
+}
+
+- (id)configWithStore:(id)store {
+    id config = [wk(@"WKWebViewConfiguration") new];
+    [config setWebsiteDataStore:store ? store : [wk(@"WKWebsiteDataStore") nonPersistentDataStore]];
+    [[config userContentController] addScriptMessageHandlerWithReply:self contentWorld:page name:@"bridge"];
+    [[config preferences] setJavaScriptCanOpenWindowsAutomatically:YES];
+    return config;
+}
+
+- (id)adopt:(id)view named:(NSString *)name {
+    NSRect rect = NSMakeRect(0, 0, 400, 300);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:rect styleMask:NSTitledWindowMask
+        backing:NSBackingStoreBuffered defer:NO];
+    [window setReleasedWhenClosed:NO];
+    [window setContentView:view];
+    [window makeKeyAndOrderFront:nil];
+    views[name] = view;
+    names[[NSValue valueWithNonretainedObject:view]] = name;
+    return view;
+}
+
+- (id)view:(NSString *)name store:(id)store path:(NSString *)path {
+    id view = [[wk(@"WKWebView") alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)
+                                         configuration:[self configWithStore:store]];
+    checkStep([view respondsToSelector:@selector(_webProcessIdentifier)], @"WKWebView");
+    [self adopt:view named:name];
+    [view loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[A stringByAppendingString:path]]]];
+    return view;
+}
+
+- (void)destroy:(NSString *)name {
+    id view = views[name];
+    NSWindow *window = [view window];
+    [view removeFromSuperview];
+    [window close];
+    [names removeObjectForKey:[NSValue valueWithNonretainedObject:view]];
+    views[name] = [NSNull null];
+    [view release];
+    [trace addObject:[@"destroyed " stringByAppendingString:name]];
+}
+
+- (void)eval:(NSString *)js in:(id)view frame:(id)frame done:(void (^)(id, NSString *))done {
+    void (^copy)(id, NSString *) = [done copy];
+    @try {
+        [view evaluateJavaScript:js inFrame:frame inContentWorld:page completionHandler:^(id value, NSError *error) {
+            copy(value, error ? [error description] : nil);
+        }];
+    } @catch (NSException *e) {
+        copy(nil, [@"exception: " stringByAppendingString:[e name]]);
+    }
+}
+
+// Every page records what it received under window.__got/__err/__late.
+static NSString *const markers =
+    @"JSON.stringify({got:window.__got===undefined?null:window.__got,"
+     "err:window.__err===undefined?null:window.__err,late:window.__late===undefined?null:window.__late})";
+
+- (void)userContentController:(id)sender didReceiveScriptMessage:(id)message
+                 replyHandler:(void (^)(id, NSString *))reply {
+    id frame = [message frameInfo];
+    id body = [message body];
+    NSString *viewName = names[[NSValue valueWithNonretainedObject:[message webView]]];
+    if (![body isKindOfClass:[NSDictionary class]]) { reply(nil, @"invalid"); return; }
+    [msgs addObject:@{@"body": body, @"view": orNull(viewName), @"main": @([frame isMainFrame]),
+                      @"url": orNull([[[frame request] URL] absoluteString])}];
+    NSString *op = body[@"op"];
+    if ([op isEqual:@"delayed"]) {
+        NSString *ident = body[@"id"];
+        pending[ident] = [[reply copy] autorelease];
+        frames[ident] = frame;
+        requesters[ident] = @{@"doc": orNull(body[@"doc"]), @"view": orNull(viewName)};
+        return;
+    }
+    if ([op isEqual:@"ping"]) { reply([@"pong:" stringByAppendingString:T], nil); return; }
+    reply(@YES, nil);
+}
+
+- (void)webView:(id)sender didCommitNavigation:(id)navigation {
+    if (navArmed && pending[@"n"]) {
+        void (^reply)(id, NSString *) = pending[@"n"];
+        [trace addObject:@"commit: expire n"];
+        reply(nil, @"expired");
+        [pending removeObjectForKey:@"n"];
+        navCancelled = YES;
+    }
+}
+
+- (id)webView:(id)sender createWebViewWithConfiguration:(id)config
+    forNavigationAction:(id)action windowFeatures:(id)features {
+    NSString *url = [[[action request] URL] absoluteString];
+    [trace addObject:[@"create: " stringByAppendingString:orNull(url) == [NSNull null] ? @"nil" : url]];
+    if ([url rangeOfString:@"/deny"].location != NSNotFound) {
+        out[@"deny"][@"createCalled"] = @YES;
+        return nil;
+    }
+    out[@"allow"][@"createCalled"] = @YES;
+    id popup = [[wk(@"WKWebView") alloc] initWithFrame:NSMakeRect(0, 0, 400, 300) configuration:config];
+    [popup setUIDelegate:self];
+    [self adopt:popup named:@"popup"];
+    return popup;
+}
+
+// Deliveries after cancellation: got/err for request ident reported by any other document.
+- (NSMutableArray *)deliveries:(NSString *)ident {
+    NSMutableArray *r = [NSMutableArray array];
+    id doc = requesters[ident][@"doc"];
+    for (NSString *op in @[@"got", @"err"])
+        for (NSDictionary *m in [self messages:op])
+            if ([m[@"body"][@"id"] isEqual:ident] && ![m[@"body"][@"doc"] isEqual:doc])
+                [r addObject:[NSString stringWithFormat:@"%@:%@", op, m[@"view"]]];
+    return r;
+}
+
+- (void)markers:(NSString *)name into:(NSMutableDictionary *)record then:(dispatch_block_t)next {
+    dispatch_block_t copy = [next copy];
+    [self eval:markers in:views[name] frame:nil done:^(id value, NSString *error) {
+        record[@"markers"] = orNull(value);
+        record[@"markersError"] = orNull(error);
+        copy();
+    }];
+}
+static BOOL marked(id json) {
+    if (![json isKindOfClass:[NSString class]]) return NO;
+    NSDictionary *m = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                      options:0 error:NULL];
+    for (NSString *k in @[@"got", @"err", @"late"])
+        if (m[k] && m[k] != [NSNull null]) return YES;
+    return NO;
+}
+
+#pragma mark storage-partitions
+
+- (void)storage {
+    id s1 = [wk(@"WKWebsiteDataStore") nonPersistentDataStore];
+    id s2 = [wk(@"WKWebsiteDataStore") nonPersistentDataStore];
+    out[@"distinctStores"] = @(s1 != s2);
+    [self view:@"writer" store:s1 path:@"/storage/writer"];
+    [self until:^{ return (BOOL)([self message:@"storage" where:@"role" is:@"writer"] != nil); } within:10 then:^{
+        [self view:@"shared" store:s1 path:@"/storage/shared"];
+        [self view:@"separate" store:s2 path:@"/storage/separate"];
+        [self until:^{ return (BOOL)([self message:@"storage" where:@"role" is:@"shared"] &&
+                                     [self message:@"storage" where:@"role" is:@"separate"]); }
+             within:10 then:^{
+            NSDictionary *map = @{@"writer": @"writer", @"shared": @"sharedStore", @"separate": @"separateStore"};
+            for (NSString *role in map) {
+                NSDictionary *b = [self message:@"storage" where:@"role" is:role][@"body"];
+                if (b) out[map[role]] = @{@"cookie": orNull(b[@"cookie"]), @"localStorage": orNull(b[@"localStorage"])};
+            }
+            [self finish:0];
+        }];
+    }];
+}
+
+#pragma mark secondary-window
+
+- (void)secondary {
+    out[@"deny"] = [NSMutableDictionary dictionaryWithDictionary:@{@"createCalled": @NO}];
+    out[@"allow"] = [NSMutableDictionary dictionaryWithDictionary:@{@"createCalled": @NO}];
+    id opener = [self view:@"opener" store:nil path:@"/popup"];
+    [opener setUIDelegate:self];
+    [self until:^{ return (BOOL)([self message:@"child" where:@"who" is:@"allow"] != nil); } within:10 then:^{
+        NSDictionary *deny = [self message:@"opened" where:@"which" is:@"deny"][@"body"];
+        NSDictionary *allow = [self message:@"opened" where:@"which" is:@"allow"][@"body"];
+        NSDictionary *child = [self message:@"child" where:@"who" is:@"allow"];
+        NSUInteger denyDocs = 0;
+        for (NSDictionary *m in msgs)
+            if ([m[@"url"] isKindOfClass:[NSString class]] && [m[@"url"] rangeOfString:@"/deny"].location != NSNotFound)
+                ++denyDocs;
+        out[@"deny"][@"openReturnedNull"] = orNull(deny[@"isNull"]);
+        out[@"deny"][@"denyDocMessages"] = @(denyDocs);
+        out[@"allow"][@"openReturnedNull"] = orNull(allow[@"isNull"]);
+        id popup = views[@"popup"];
+        out[@"allow"][@"distinctView"] = @(popup != nil && popup != opener && [child[@"view"] isEqual:@"popup"]);
+        out[@"allow"][@"bridgeWorked"] = @([child[@"body"][@"pong"] isEqual:[@"pong:" stringByAppendingString:T]]);
+        out[@"allow"][@"openerPresent"] = orNull(child[@"body"][@"opener"]);
+        out[@"allow"][@"popupRenderer"] = popup ? @([popup _webProcessIdentifier]) : (id)[NSNull null];
+        [self finish:0];
+    }];
+}
+
+#pragma mark iframe-access
+
+- (void)iframes {
+    [self view:@"main" store:nil path:@"/frames"];
+    [self until:^{ return (BOOL)([self message:@"echo" where:@"from" is:@"main"] &&
+                                 [self message:@"child" where:@"who" is:@"same"] &&
+                                 [self message:@"child" where:@"who" is:@"cross"]); }
+         within:10 then:^{
+        // Let any late parent-bridge echo from the children arrive.
+        [self after:0.5 do:^{
+            NSDictionary *same = [self message:@"child" where:@"who" is:@"same"][@"body"];
+            NSDictionary *cross = [self message:@"child" where:@"who" is:@"cross"][@"body"];
+            NSDictionary *sameEcho = [self message:@"echo" where:@"from" is:@"same"];
+            out[@"main"] = @{@"invoked": @([self message:@"echo" where:@"from" is:@"main"] != nil)};
+            out[@"sameOrigin"] = @{@"parentBridge": orNull(same[@"parentBridge"]),
+                                   @"invoked": @(sameEcho != nil),
+                                   @"attributedMainFrame": orNull(sameEcho[@"main"]),
+                                   @"ownHandler": orNull(same[@"ownHandler"])};
+            out[@"crossOrigin"] = @{@"parentBridge": orNull(cross[@"parentBridge"]),
+                                    @"invoked": @([self message:@"echo" where:@"from" is:@"cross"] != nil),
+                                    @"loaded": @(cross != nil),
+                                    @"origin": orNull(cross[@"origin"]),
+                                    @"ownHandler": orNull(cross[@"ownHandler"])};
+            [self finish:0];
+        }];
+    }];
+}
+
+#pragma mark host-gated-destroy
+
+- (void)gatedControl:(dispatch_block_t)next {
+    dispatch_block_t done = [next copy];
+    [self view:@"control" store:nil path:@"/life?req=c"];
+    [self until:^{ return (BOOL)(pending[@"c"] != nil); } within:10 then:^{
+        [self after:0.8 do:^{
+            void (^reply)(id, NSString *) = pending[@"c"];
+            if (reply) reply(T, nil);
+            [self until:^{ return (BOOL)([self message:@"got" where:@"id" is:@"c"] != nil); } within:5 then:^{
+                NSDictionary *got = [self message:@"got" where:@"id" is:@"c"][@"body"];
+                out[@"control"] = @{@"delivered": @([got[@"v"] isEqual:T])};
+                done();
+            }];
+        }];
+    }];
+}
+
+- (void)gatedWindow:(dispatch_block_t)next {
+    dispatch_block_t done = [next copy];
+    NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:@{@"cancelled": @NO}];
+    out[@"window"] = r;
+    [self view:@"live" store:nil path:@"/life"];
+    [self view:@"req" store:nil path:@"/life?req=w"];
+    [self until:^{ return (BOOL)(pending[@"w"] && [self message:@"ready" where:@"req" is:@""]); } within:10 then:^{
+        // Host gate: teardown expires the pending reply before the view is released.
+        void (^reply)(id, NSString *) = pending[@"w"];
+        reply(nil, @"expired");
+        [pending removeObjectForKey:@"w"];
+        r[@"cancelled"] = @YES;
+        [self destroy:@"req"];
+        [self after:1.5 do:^{
+            [self markers:@"live" into:r then:^{
+                NSMutableArray *d = [self deliveries:@"w"];
+                if (marked(r[@"markers"])) [d addObject:@"live-view-markers"];
+                r[@"delivered"] = d;
+                done();
+            }];
+        }];
+    }];
+}
+
+- (void)gatedIframe:(dispatch_block_t)next {
+    dispatch_block_t done = [next copy];
+    NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:@{@"cancelled": @NO}];
+    out[@"iframe"] = r;
+    [self view:@"parent" store:nil path:@"/life-parent"];
+    [self until:^{ return (BOOL)(pending[@"i"] != nil); } within:10 then:^{
+        r[@"requesterMainFrame"] = @([frames[@"i"] isMainFrame]);
+        [self eval:@"document.querySelector('iframe').remove(); 'removed'" in:views[@"parent"] frame:nil
+              done:^(id value, NSString *error) {
+            r[@"removal"] = orNull(error ? error : value);
+            [self after:0.8 do:^{
+                // Host gate: confirm the captured frame still holds the requesting document.
+                [self eval:@"DOC" in:views[@"parent"] frame:frames[@"i"] done:^(id probe, NSString *perr) {
+                    r[@"probe"] = orNull(probe);
+                    r[@"probeError"] = orNull(perr);
+                    void (^reply)(id, NSString *) = pending[@"i"];
+                    if (perr || ![probe isEqual:requesters[@"i"][@"doc"]]) {
+                        reply(nil, @"expired");
+                        r[@"cancelled"] = @YES;
+                    } else {
+                        reply(T, nil);
+                    }
+                    [pending removeObjectForKey:@"i"];
+                    [self after:1.5 do:^{
+                        [self markers:@"parent" into:r then:^{
+                            NSMutableArray *d = [self deliveries:@"i"];
+                            if (marked(r[@"markers"])) [d addObject:@"live-parent-markers"];
+                            r[@"delivered"] = d;
+                            done();
+                        }];
+                    }];
+                }];
+            }];
+        }];
+    }];
+}
+
+- (void)gatedNavigation:(dispatch_block_t)next {
+    dispatch_block_t done = [next copy];
+    NSMutableDictionary *r = [NSMutableDictionary dictionary];
+    out[@"navigation"] = r;
+    id nav = [self view:@"nav" store:nil path:@"/life?req=n"];
+    [nav setNavigationDelegate:self];
+    [self until:^{ return (BOOL)(pending[@"n"] != nil); } within:10 then:^{
+        navArmed = YES;
+        [nav loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[A stringByAppendingString:@"/life?next"]]]];
+        [self until:^{ return (BOOL)([self message:@"ready" where:@"q" is:@"?next"] != nil); } within:10 then:^{
+            [self after:1.5 do:^{
+                r[@"cancelled"] = @(navCancelled);
+                [self eval:@"typeof window.__got" in:nav frame:nil done:^(id got, NSString *e1) {
+                    r[@"newDocGot"] = orNull(got ? got : e1);
+                    [self markers:@"nav" into:r then:^{
+                        NSMutableArray *d = [self deliveries:@"n"];
+                        if (marked(r[@"markers"])) [d addObject:@"post-navigation-markers"];
+                        r[@"delivered"] = d;
+                        done();
+                    }];
+                }];
+            }];
+        }];
+    }];
+}
+
+- (void)gated {
+    [self gatedControl:^{
+        [self gatedWindow:^{
+            [self gatedIframe:^{
+                [self gatedNavigation:^{ [self finish:0]; }];
+            }];
+        }];
+    }];
+}
+
+#pragma mark unguarded-destroy (crash-isolated: one case per process)
+
+- (void)lateCalls:(NSString *)ident survivor:(NSString *)survivor record:(NSMutableDictionary *)r {
+    void (^reply)(id, NSString *) = pending[ident];
+    [trace addObject:@"late reply"];
+    @try {
+        reply(T, nil);
+    } @catch (NSException *e) {
+        r[@"threw"] = [e name];
+    }
+    [trace addObject:@"late evaluate"];
+    [self eval:[NSString stringWithFormat:@"window.__late='%@'; 'evaluated'", T]
+            in:views[survivor] frame:frames[ident] done:^(id value, NSString *error) {
+        r[@"lateEvaluate"] = orNull(value);
+        r[@"lateEvaluateError"] = orNull(error);
+    }];
+    [self after:1.5 do:^{
+        [self markers:survivor into:r then:^{
+            NSMutableArray *d = [self deliveries:ident];
+            r[@"deliveries"] = d;
+            r[@"leakedIntoSurvivor"] = @(marked(r[@"markers"]) || [d count] > 0);
+            r[@"survivorAlive"] = @(r[@"markersError"] == [NSNull null]);
+            r[@"ran"] = @YES;
+            [self finish:0];
+        }];
+    }];
+}
+
+- (void)unguardedWindow {
+    NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:@{@"ran": @NO, @"threw": [NSNull null]}];
+    out[@"window"] = r;
+    [self view:@"live" store:nil path:@"/life"];
+    [self view:@"req" store:nil path:@"/life?req=w"];
+    [self until:^{ return (BOOL)(pending[@"w"] && [self message:@"ready" where:@"req" is:@""]); } within:10 then:^{
+        [self destroy:@"req"];
+        [self after:0.8 do:^{ [self lateCalls:@"w" survivor:@"live" record:r]; }];
+    }];
+}
+
+- (void)unguardedIframe {
+    NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:@{@"ran": @NO, @"threw": [NSNull null]}];
+    out[@"iframe"] = r;
+    [self view:@"parent" store:nil path:@"/life-parent"];
+    [self until:^{ return (BOOL)(pending[@"i"] != nil); } within:10 then:^{
+        [self eval:@"document.querySelector('iframe').remove(); 'removed'" in:views[@"parent"] frame:nil
+              done:^(id value, NSString *error) {
+            r[@"removal"] = orNull(error ? error : value);
+            [self after:0.8 do:^{ [self lateCalls:@"i" survivor:@"parent" record:r]; }];
+        }];
+    }];
+}
+
+- (void)start {
+    NSString *path = [[NSBundle mainBundle] pathForResource:@"inputs" ofType:@"json"];
+    inputs = [[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:path] options:0 error:NULL] retain];
+    checkStep([inputs isKindOfClass:[NSDictionary class]], @"inputs");
+    mode = [inputs[@"mode"] retain];
+    A = [inputs[@"a"] retain];
+    T = [inputs[@"token"] retain];
+    checkStep([A hasPrefix:@"http://127.0.0.1:"] && [T length] == 32, @"inputs values");
+    out = [NSMutableDictionary new];
+    views = [NSMutableDictionary new];
+    names = [NSMutableDictionary new];
+    pending = [NSMutableDictionary new];
+    frames = [NSMutableDictionary new];
+    requesters = [NSMutableDictionary new];
+    msgs = [NSMutableArray new];
+    trace = [NSMutableArray new];
+    page = [[wk(@"WKContentWorld") pageWorld] retain];
+    out[@"mode"] = mode;
+    [self after:30 do:^{ out[@"timeout"] = @YES; [self finish:6]; }];
+    if ([mode isEqual:@"storage-partitions"]) [self storage];
+    else if ([mode isEqual:@"secondary-window"]) [self secondary];
+    else if ([mode isEqual:@"iframe-access"]) [self iframes];
+    else if ([mode isEqual:@"host-gated-destroy"]) [self gated];
+    else if ([mode isEqual:@"unguarded-window"]) [self unguardedWindow];
+    else if ([mode isEqual:@"unguarded-iframe"]) [self unguardedIframe];
+    else checkStep(NO, @"mode");
+}
+@end
+
+int main(void) {
+    @autoreleasepool {
+        checkStep(dlopen("/System/Library/Frameworks/WebKit.framework/WebKit", RTLD_NOW) != NULL, @"WebKit");
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [[Parity new] start];
+        [NSApp run];
+    }
+    return 3;
+}

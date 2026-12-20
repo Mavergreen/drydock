@@ -76,8 +76,8 @@ def keychains(work):
         security("delete-generic-password", *marker)
         require(security("find-generic-password", "-w", *(marker + [outside])) == b"control",
                 "outside_survives_default_delete")
-        import filecase
-        filecase.observe(work)
+        import paritycase
+        paritycase.observe(work)
     finally:
         if previous:
             security("default-keychain", "-d", "user", "-s", previous)
