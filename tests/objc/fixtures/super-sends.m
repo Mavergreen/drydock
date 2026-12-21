@@ -18,7 +18,9 @@
 @end
 
 int main(void) {
+    SuperBase *b = [[SuperBase alloc] init];
     SuperChild *c = [[SuperChild alloc] init];
+    [b release];
     NSLog(@"%@", [c description]);
     [c release];
     return 0;

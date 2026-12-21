@@ -1128,6 +1128,12 @@ want '-\[SuperChild(SuperCat) description\]' description floor-supported 'super 
 grep -q 'super sends are not modelled' "$T/report" && fail 'limits still say super sends are not modelled'
 grep -q 'a super send closes only when its objc_super names a reference slot of a class the artifact defines' "$T/report" ||
   fail 'limits lack the super-send rule'
+# spec: src/objc/binding.c declared_result -- a declared result is found through the artifact's own superclasses;
+#       an artifact class's own override, which declares nothing, stops the walk.
+grep '"function": "_main"' "$T/report" | grep '"selector": "init"' | grep 'result of +\[SuperBase alloc\]' |
+  grep -q 'declared id by NSObject, which clang types as the receiver.s class in the alloc family' || fail 'init on +[SuperBase alloc]: not closed through NSObject'
+grep '"function": "_main"' "$T/report" | grep '"selector": "init"' | grep -q 'result of +\[SuperChild alloc\]: no declared signature' ||
+  fail 'init on +[SuperChild alloc]: its own +alloc override should stop the walk'
 # A superrefs slot of a class the artifact does not define leaves the send open.
 super_app super-foreign '/^"-\[SuperChild init\]":/ {f=1} f && /[lL]_OBJC_CLASSLIST_SUP_REFS_\$_/ && !d {sub(/[lL]_OBJC_CLASSLIST_SUP_REFS_\$_[^(]*\(%rip\)/, "_fixture_foreign_sup(%rip)"); d=1} {print}' \
   "$(printf '\t.section __DATA,__objc_superrefs,regular,no_dead_strip\n\t.p2align 3\n_fixture_foreign_sup:\n\t.quad _OBJC_CLASS_$_NSString\n')"

@@ -329,10 +329,13 @@ static const ObjcBinding *cache_binding(const ObjcAnalysis *a, const char *slice
     return NULL;
 }
 
+/* cls's superclass: the signature companion's, else the artifact's own class definition's. */
 static const char *super_of(const ObjcAnalysis *a, const char *cls, int *known) {
     size_t i;
+    const ObjcEvidence *c;
     for (i = 0; i < a->n_classes; i++)
         if (!strcmp(a->classes[i].name, cls)) { *known = 1; return a->classes[i].super; }
+    if ((c = objc_app_class(a, cls))) { *known = 1; return c->owner; }
     *known = 0;
     return NULL;
 }
@@ -364,6 +367,7 @@ static int declared_result(const ObjcAnalysis *a, const char *cls, const char *k
             *rk = s->result_kind; *rc = s->result_class; *owner = s->owner; found = 1;
         }
         if (found) return 1;
+        if (objc_app_class(a, cls) && objc_app_method(a, cls, kind, sel)) return 0;   /* an artifact class's override declares nothing */
         cls = super_of(a, cls, &known);
     }
     return 0;
@@ -401,6 +405,20 @@ static int super_target(const ObjcAnalysis *a, const ObjcEvidence *e, Closure *o
     return 1;
 }
 
+/* clang's related result type: a method declared to return id whose selector's first word, after leading
+ * underscores, is alloc or new ("+") or init ("-") returns an instance of its receiver's class. */
+static int related_result(const char *kind, const char *sel) {
+    const char *w = sel + strspn(sel, "_");
+    const char *fam[2];
+    size_t i;
+    if (!strcmp(kind, "+")) { fam[0] = "alloc"; fam[1] = "new"; } else { fam[0] = "init"; fam[1] = NULL; }
+    for (i = 0; i < 2 && fam[i]; i++) {
+        size_t n = strlen(fam[i]);
+        if (!strncmp(w, fam[i], n) && !(w[n] >= 'a' && w[n] <= 'z')) return 1;
+    }
+    return 0;
+}
+
 /* What dispatch record j (at site) returns, typed (step 1 for a result operand): reason set when not. */
 static void result_of(ObjcAnalysis *a, Closure *c, size_t j, uint64_t site, Closure *out, int depth) {
     const ObjcEvidence *d = &a->evidence[j];
@@ -430,6 +448,14 @@ static void result_of(ObjcAnalysis *a, Closure *c, size_t j, uint64_t site, Clos
     if (got <= 0) {
         snprintf(out->reason, sizeof out->reason, "result of %s[%s %s]: %s", p->kind, p->receiver, p->selector,
                  got < 0 ? "conflicting declarations" : "no declared signature");
+        return;
+    }
+    if (!strcmp(rk, "id") && objc_app_class(a, p->receiver) && related_result(p->kind, p->selector)) {
+        snprintf(out->receiver, sizeof out->receiver, "%s", p->receiver);
+        strcpy(out->kind, "-");
+        snprintf(out->basis, sizeof out->basis, "result of %s[%s %s] (0x%llx) declared id by %s, which clang types as the receiver's "
+                 "class in the %s family", p->kind, p->receiver, p->selector, (unsigned long long)site, owner,
+                 !strcmp(p->kind, "-") ? "init" : !strncmp(p->selector + strspn(p->selector, "_"), "new", 3) ? "new" : "alloc");
         return;
     }
     if (!strcmp(rk, "class") || !strcmp(rk, "instancetype")) {
