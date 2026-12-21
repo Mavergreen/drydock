@@ -264,6 +264,15 @@ static NSString *const markers =
     return r;
 }
 
+// Whether the document that made request ident reported receiving its reply (got or err).
+- (BOOL)requesterGot:(NSString *)ident {
+    id doc = requesters[ident][@"doc"];
+    for (NSString *op in @[@"got", @"err"])
+        for (NSDictionary *m in [self messages:op])
+            if ([m[@"body"][@"id"] isEqual:ident] && [m[@"body"][@"doc"] isEqual:doc]) return YES;
+    return NO;
+}
+
 - (void)markers:(NSString *)name into:(NSMutableDictionary *)record then:(dispatch_block_t)next {
     dispatch_block_t copy = [next copy];
     [self eval:markers in:views[name] frame:nil done:^(id value, NSString *error) {
@@ -549,6 +558,7 @@ static BOOL marked(id json) {
         [self markers:survivor into:r then:^{
             NSMutableArray *d = [self deliveries:ident];
             r[@"deliveries"] = d;
+            r[@"requesterDocGotLateReply"] = @([self requesterGot:ident]);
             r[@"leakedIntoSurvivor"] = @(marked(r[@"markers"]) || [d count] > 0);
             r[@"survivorAlive"] = @(r[@"markersError"] == [NSNull null]);
             r[@"ran"] = @YES;
@@ -766,6 +776,84 @@ static BOOL marked(id json) {
     }];
 }
 
+#pragma mark closed-revival: a host keeps a stale reference to a closed view
+
+- (void)revival {
+    NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:@{@"ran": @NO, @"closed": @NO}];
+    out[@"revival"] = r;
+    id v = [self view:@"req" store:nil path:@"/life"];
+    [self until:^{ return (BOOL)([self message:@"ready" where:@"q" is:@""] != nil); } within:10 then:^{
+        pid_t pid = [v _webProcessIdentifier];
+        r[@"rendererBefore"] = @(pid);
+        r[@"rendererAliveBeforeClose"] = @(pid > 0 && kill(pid, 0) == 0);
+        if (![v respondsToSelector:@selector(_close)]) { r[@"ran"] = @YES; [self finish:0]; return; }
+        [v _close];
+        r[@"closed"] = @YES;
+        [self until:^{ return (BOOL)(kill(pid, 0) != 0); } within:3 then:^{
+            r[@"rendererExitedAfterClose"] = @(kill(pid, 0) != 0 && errno == ESRCH);
+            [self eval:@"post({op:'revived',how:'evaluate'}); 'alive'" in:v frame:nil done:^(id value, NSString *error) {
+                r[@"evaluateAfterClose"] = orNull(value);
+                r[@"evaluateAfterCloseError"] = orNull(error);
+                @try {
+                    [v loadRequest:[NSURLRequest requestWithURL:
+                        [NSURL URLWithString:[A stringByAppendingString:@"/life?revive=1"]]]];
+                } @catch (NSException *e) {
+                    r[@"loadThrew"] = [e name];
+                }
+                [self until:^{ return (BOOL)([self message:@"ready" where:@"q" is:@"?revive=1"] != nil); }
+                     within:3 then:^{
+                    [self eval:@"location.search" in:v frame:nil done:^(id search, NSString *serr) {
+                        r[@"searchAfterLoad"] = orNull(search ? search : serr);
+                        BOOL ready = [self message:@"ready" where:@"q" is:@"?revive=1"] != nil;
+                        r[@"readyAfterLoad"] = @(ready);
+                        r[@"revivedOnLoad"] = @(ready || [search isEqual:@"?revive=1"]);
+                        pid_t after = [v _webProcessIdentifier];
+                        r[@"rendererAfterLoad"] = @(after);
+                        r[@"rendererAfterLoadPath"] = kernelPath(after);
+                        r[@"ran"] = @YES;
+                        [self finish:0];
+                    }];
+                }];
+            }];
+        }];
+    }];
+}
+
+#pragma mark popup-teardown: _close a popup that shares its opener's renderer, reply pending
+
+- (void)popupTeardown {
+    NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:@{@"ran": @NO, @"closed": @NO}];
+    out[@"popup"] = r;
+    id opener = [self view:@"opener" store:nil path:@"/popup-req"];
+    [opener setUIDelegate:self];
+    [self until:^{ return (BOOL)(pending[@"p"] && views[@"popup"] && views[@"popup"] != [NSNull null]); }
+         within:10 then:^{
+        id popup = views[@"popup"];
+        pid_t pid = [popup _webProcessIdentifier];
+        r[@"requesterRenderer"] = @(pid);
+        r[@"rendererShared"] = @(pid == [opener _webProcessIdentifier]);
+        r[@"closed"] = @(closeOnDestroy && [popup respondsToSelector:@selector(_close)]);
+        [self destroy:@"popup"];
+        [self after:1.0 do:^{
+            void (^late)(id, NSString *) = pending[@"p"];
+            @try { if (late) late(T, nil); } @catch (NSException *e) { r[@"threw"] = [e name]; }
+            [pending removeObjectForKey:@"p"];
+            [self after:1.5 do:^{
+                r[@"requesterDocGotLateReply"] = @([self requesterGot:@"p"]);
+                r[@"deliveries"] = [self deliveries:@"p"];
+                [self eval:@"String(window.__popup && window.__popup.closed)" in:opener frame:nil
+                      done:^(id closedSeen, NSString *error) {
+                    r[@"openerSaw"] = orNull(closedSeen ? closedSeen : error);
+                    r[@"openerSeesClosed"] = @([closedSeen isEqual:@"true"]);
+                    r[@"openerAlive"] = @(error == nil);
+                    r[@"ran"] = @YES;
+                    [self finish:0];
+                }];
+            }];
+        }];
+    }];
+}
+
 - (void)start {
     NSString *path = [[NSBundle mainBundle] pathForResource:@"inputs" ofType:@"json"];
     inputs = [[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:path] options:0 error:NULL] retain];
@@ -787,7 +875,8 @@ static BOOL marked(id json) {
     trace = [NSMutableArray new];
     page = [[wk(@"WKContentWorld") pageWorld] retain];
     out[@"mode"] = mode;
-    closeOnDestroy = [mode isEqual:@"unguarded-window"] || [mode isEqual:@"host-gated-destroy"];
+    closeOnDestroy = [mode isEqual:@"unguarded-window"] || [mode isEqual:@"host-gated-destroy"] ||
+                     [mode isEqual:@"popup-teardown"];
     out[@"closeOnDestroy"] = @(closeOnDestroy);
     [self after:30 do:^{ out[@"timeout"] = @YES; [self finish:6]; }];
     if ([mode isEqual:@"storage-partitions"]) [self storage];
@@ -798,6 +887,8 @@ static BOOL marked(id json) {
     else if ([mode isEqual:@"unguarded-iframe"]) [self unguardedIframe];
     else if ([mode hasPrefix:@"holder-"]) [self holder:[mode substringFromIndex:7]];
     else if ([mode hasPrefix:@"teardown-"]) [self teardown:[mode substringFromIndex:9]];
+    else if ([mode isEqual:@"closed-revival"]) [self revival];
+    else if ([mode isEqual:@"popup-teardown"]) [self popupTeardown];
     else checkStep(NO, @"mode");
 }
 @end

@@ -15,7 +15,8 @@ except ImportError:
 
 MODES = ('storage-partitions', 'secondary-window', 'iframe-access', 'host-gated-destroy',
          'unguarded-window', 'unguarded-iframe', 'holder-window', 'holder-reply', 'holder-frame', 'holder-all',
-         'teardown-stop', 'teardown-blank', 'teardown-handler', 'teardown-close', 'teardown-all')
+         'teardown-stop', 'teardown-blank', 'teardown-handler', 'teardown-close', 'teardown-all',
+         'closed-revival', 'popup-teardown')
 HOLDERS = ('window', 'reply', 'frame', 'all')
 TEARDOWNS = ('stop', 'blank', 'handler', 'close', 'all')
 
@@ -41,6 +42,9 @@ post({op:'storage',role:role,cookie:document.cookie,localStorage:ls});
     '/popup-child/': b'''<script>
 var who=leaf();
 BR.postMessage({op:'ping',doc:DOC}).then(function(r){post({op:'child',who:who,opener:window.opener!==null,pong:r});});
+</script>''',
+    '/popup-req': b'''<script>
+window.__popup=window.open('/life?req=p','_blank');post({op:'opened',which:'p',isNull:window.__popup===null});
 </script>''',
     '/popup': b'''<script>
 var d=window.open('/popup-child/deny','_blank');post({op:'opened',which:'deny',isNull:d===null});
@@ -215,6 +219,12 @@ def assemble(token, records):
             part = dict(ran=False)
         teardowns[variant] = dict(part, status=rec['status'], timeout=rec['timeout'])
     modes['teardown'] = teardowns
+    for mode, key in (('closed-revival', 'revival'), ('popup-teardown', 'popup')):
+        rec = records[mode]
+        part = (rec['report'] or {}).get(key)
+        if not isinstance(part, dict):
+            part = dict(ran=False)
+        modes[mode] = dict(part, status=rec['status'], timeout=rec['timeout'])
     return dict(token=token, modes=modes)
 
 
