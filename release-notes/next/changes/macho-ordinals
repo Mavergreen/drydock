@@ -1,1 +1,0 @@
-drydock-macho-rewrite import redirect and dylib insert reach library ordinals above 15 in lazy binds, re-pointing each moved stub helper and checking it.

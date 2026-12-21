@@ -1,1 +1,0 @@
-drydock-macho-rewrite import weaken marks lazy binds weak too, so a library whose weakened import is absent loads with RTLD_NOW on 10.9.
