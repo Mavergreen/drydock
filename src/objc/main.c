@@ -661,7 +661,7 @@ static int exact_keys(const json_t *d, const char *const *keys, size_t n) { retu
  * writes it, or schema 2: `providers` are groups (one activation root, a non-empty list of methods,
  * and a guard: absent-only, naming one class, or own-absent, naming none, its classes the literal
  * classes the app calls the root with, its members instance methods returning no struct or union, with an optional class_table
- * data symbol and optional super_fallbacks) and an optional `legacy_providers` carries
+ * data symbol and optional super_fallbacks; or adds-nothing, naming no class and an empty list of methods) and an optional `legacy_providers` carries
  * schema-1-shaped entries, each verified by schema 1's rules; no (class, kind, selector) is claimed
  * twice in a schema-2 file, an own-absent member's class being "(own-absent)". One ObjcProvider per entry or group, so build evidence records a group once.
  * Schema 1: every key known, every identifier a plain identifier (nothing a linker or shell could
@@ -763,25 +763,26 @@ static int load_fallbacks(ObjcAnalysis *a, const LoadCtx *c, ObjcProvider *p, co
 }
 
 /* A schema-2 group: one root, a non-empty list of methods, and an absent-only guard with one class or an own-absent
- * guard with none, its members instance methods, and optionally a class_table and super_fallbacks. */
+ * guard with none, its members instance methods, and optionally a class_table and super_fallbacks; or an adds-nothing
+ * guard with no class and an empty list. */
 static int load_group(ObjcAnalysis *a, const LoadCtx *c, const json_t *q) {
     ObjcProvider *p;
     const json_t *fws, *ms, *m, *fs = member(q, "super_fallbacks");
     const char *keys[9] = { "provider_id", "guard", "activation_root", "required_frameworks", "framework_policy", "methods" };
     size_t mi, nk = 6;
-    int own = is(q, "guard", "own-absent"), rc;
-    if (!own) keys[nk++] = "class";
-    else {
+    int own = is(q, "guard", "own-absent"), none = is(q, "guard", "adds-nothing"), rc;
+    if (!own && !none) keys[nk++] = "class";
+    else if (own) {
         if (member(q, "class_table")) keys[nk++] = "class_table";
         if (fs) keys[nk++] = "super_fallbacks";
     }
     if (!exact_keys(q, keys, nk) ||
-        !charset(S(q, "provider_id"), 200, id_first, id_rest) || (!own && !charset(S(q, "class"), 200, c_first, c_rest)) ||
-        !(own || is(q, "guard", "absent-only")) || !charset(S(q, "activation_root"), 200, c_first, c_rest) ||
+        !charset(S(q, "provider_id"), 200, id_first, id_rest) || (!own && !none && !charset(S(q, "class"), 200, c_first, c_rest)) ||
+        !(own || none || is(q, "guard", "absent-only")) || !charset(S(q, "activation_root"), 200, c_first, c_rest) ||
         (member(q, "class_table") && !charset(S(q, "class_table"), 200, c_first, c_rest)) ||
         (fs && (!json_is_array(fs) || !json_array_size(fs))) ||
         !is(q, "framework_policy", "strong-linked-before-root") ||
-        !(fws = arr(q, "required_frameworks")) || !json_array_size(fws) || !(ms = arr(q, "methods")) || !json_array_size(ms))
+        !(fws = arr(q, "required_frameworks")) || !json_array_size(fws) || !(ms = arr(q, "methods")) || (none ? json_array_size(ms) != 0 : !json_array_size(ms)))
         return objc_fail(a, "malformed-provider", NULL, 0, "%s: a provider group is not a valid declaration", c->decl);
     json_array_foreach(ms, mi, m) {
         const char *kind;
@@ -796,7 +797,7 @@ static int load_group(ObjcAnalysis *a, const LoadCtx *c, const json_t *q) {
         if ((rc = claim(a, c, own ? "(own-absent)" : S(q, "class"), kind, S(m, "selector")))) return rc;
     }
     if (objc_add_provider(a, &p)) return OBJC_CANNOT_MEASURE;
-    p->schema = 2; p->legacy = 0; p->own_absent = own;
+    p->schema = 2; p->legacy = 0; p->own_absent = own; p->adds_nothing = none;
     if ((rc = fill_common(a, p, c, q, fws)) || objc_set_string(&p->guard, S(q, "guard")) || objc_set_string(&p->class_table, S(q, "class_table")))
         return rc ? rc : objc_fail(a, "out-of-memory", NULL, 0, "provider");
     json_array_foreach(ms, mi, m) {

@@ -131,6 +131,12 @@
  * group's super_fallbacks record for that implementation, as (3) put k on every floor ancestor's chain; no other send
  * is. A record that excuses no send is listed in the report's unused_super_fallbacks.
  *
+ * An adds-nothing group (guard "adds-nothing") names no class and no member: its root runs from its constructor as an
+ * absent-only group's does (1, 2 and 4 hold, the constructor in the final initializer table), and the run from the
+ * constructor must reach the root and call class_addMethod on no path, guessed or trapped ones included
+ * (provider-guard-violation), with the coverage above. Credited, it provides nothing: its verified code is what a
+ * source receipt may then close sends in.
+ *
  * Every class_addMethod call the reader saw (OBJC_EV_METHOD_REGISTRATION) must lie in provider
  * code verified here, or the artifact is cannot-measure (unattested-method-registration): a
  * root symbol, a provider name or a link-argument list alone attests nothing. With a group
@@ -1024,7 +1030,9 @@ static int entry_why(Sweep *w, uint64_t f, const char **why) {
         if (escape_hits(w->c, w->nc, p, q.escaped[i].va))
             snprintf(buf, sizeof buf, "a value derived from 0x%llx, data read as initial values, escapes at 0x%llx",
                      (unsigned long long)q.escaped[i].va, (unsigned long long)q.escaped[i].site);
-    if (!buf[0] && group_verdict(s, p, p->cls, &q, f, w->root, w->impva, &clean))
+    for (i = 0; !buf[0] && p->adds_nothing && i < q.n_paths; i++)
+        if (q.paths[i].n_adds) snprintf(buf, sizeof buf, "it calls class_addMethod, and the group adds nothing");
+    if (!buf[0] && !p->adds_nothing && group_verdict(s, p, p->cls, &q, f, w->root, w->impva, &clean))
         snprintf(buf, sizeof buf, "%s", s->n_errors && s->errors[0].detail ? s->errors[0].detail : "the group's verdict fails");
     for (i = 0; !buf[0] && i < 2; i++) {
         const ObjcRegResult *x = i ? &q : r;
@@ -1185,6 +1193,30 @@ out:
 oom:
     rc = objc_fail(a, "out-of-memory", NULL, 0, "provider sweep");
     goto out;
+}
+
+/* An adds-nothing group's run from its constructor: the root reached, and no class_addMethod on any path. */
+static int nothing_derived(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im, const char *rootm, char *what, size_t n) {
+    ObjcRegResult r;
+    const ObjcProviderAtom *e;
+    char sym[300];
+    size_t i;
+    int rc = OBJC_OK;
+    snprintf(sym, sizeof sym, "_%s", p->root_symbol);
+    if (!(e = evidence_atom(p, rootm, sym))) return objc_fail(a, "provider-mapping-mismatch", NULL, 0, "%s: the evidence places no %s", p->provider_id, sym);
+    if (objc_derive_registration(im, p->constructor, p->ranges, p->n_ranges, NULL, &r))
+        rc = objc_fail(a, "provider-unmeasurable", NULL, 0, "%s: %s: %s", p->provider_id, r.code, r.why);
+    for (i = 0; !rc && i < r.n_called && r.called[i] != e->address; i++) ;
+    if (!rc && p->constructor != e->address && i == r.n_called)
+        rc = objc_fail(a, "provider-registration-mismatch", NULL, 0, "%s: the constructor never reaches %s", p->provider_id, p->root_symbol);
+    for (i = 0; !rc && i < r.n_paths; i++)
+        if (r.paths[i].n_adds)
+            rc = objc_fail(a, "provider-guard-violation", NULL, r.paths[i].adds[0].site, "%s: path %zu calls class_addMethod %zu times, and the group adds nothing",
+                           p->provider_id, i, r.paths[i].n_adds);
+    if (!rc) rc = group_covered(a, p, im, &r, NULL, e->address, NULL);
+    snprintf(what, n, "%zu paths from the constructor", r.n_paths);
+    objc_reg_free(&r);
+    return rc;
 }
 
 static int imp_ranges(ObjcAnalysis *a, ObjcProvider *p, const ObjcImage *im, const uint64_t *impva);
@@ -1654,9 +1686,9 @@ static int verify_one(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im) {
         return objc_fail(a, "stale-provider-evidence", NULL, 0, "%s: the declaration is %s, the build evidence recorded %s", p->provider_id, p->declaration_sha256, p->ev_declaration_sha256);
     if (strcmp(p->ev_archive_sha256, p->archive_sha256))
         return objc_fail(a, "stale-provider-evidence", NULL, 0, "%s: the archive is %s, the build evidence recorded %s", p->provider_id, p->archive_sha256, p->ev_archive_sha256);
-    if (!p->own_absent && objc_floor_class(a, p->cls, &cq) == OBJC_FLOOR_COLLIDES)   /* which class objc_getClass returns is not measured */
+    if (!p->own_absent && !p->adds_nothing && objc_floor_class(a, p->cls, &cq) == OBJC_FLOOR_COLLIDES)   /* which class objc_getClass returns is not measured */
         return objc_fail(a, "provider-class-collision", NULL, 0, "%s: registers on %s: %s", p->provider_id, p->cls, objc_floor_collision(&cq, p->cls, cwhy, sizeof cwhy));
-    if (p->own_absent) ;   /* its classes, and so its declarations, come from the call sites */
+    if (p->own_absent || p->adds_nothing) ;   /* own-absent: its classes, and so its declarations, come from the call sites */
     else if (!p->legacy) { if ((rc = group_declared(a, p))) return rc; }
     else {
         if (strcmp(p->method_kind, "-"))
@@ -1675,6 +1707,10 @@ static int verify_one(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im) {
         }
     }
     snprintf(root, sizeof root, "_%s", p->root_symbol);
+    if (p->adds_nothing && archive_defines(&ar, root, &rm, &rs)) {
+        objc_archive_free(&ar);
+        return objc_fail(a, "malformed-provider-archive", NULL, 0, "%s: the archive does not define %s", p->provider_id, root);
+    }
     for (i = 0; i < (p->legacy ? 1 : p->n_methods); i++) {
         size_t mi;
         snprintf(impl, sizeof impl, "_%s", p->legacy ? p->impl_symbol : p->methods[i].impl_symbol);
@@ -1727,6 +1763,7 @@ static int verify_one(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im) {
     }
     rc = v.status;
     if (!rc && p->own_absent) rc = bridge_derived(a, p, im, &ar, rootm, derived, sizeof derived);
+    else if (!rc && p->adds_nothing) rc = nothing_derived(a, p, im, rootm, derived, sizeof derived);
     else if (!rc && !p->legacy) rc = group_derived(a, p, im, &ar, rootm, derived, sizeof derived);
     else if (!rc) {
         static const char *NEED[] = { "_class_addMethod", "_sel_registerName", "_objc_getClass" };
@@ -1771,7 +1808,7 @@ static int verify_one(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im) {
             }
         }
         if (fws[0]) snprintf(fws + strlen(fws), sizeof fws - strlen(fws), ")");
-    } else if (!rc) {
+    } else if (!rc && !p->adds_nothing) {
         const char *how, *home;
         if (!(home = floor_home(a, p, p->cls, needwhy, sizeof needwhy, &rc))) ;
         else if (!library_load(a, home, &how))
@@ -1818,6 +1855,10 @@ static int verify_one(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im) {
         if (!found) return set_reason(a, p, 0, "linked, but its constructor at 0x%llx is not in the final initializer table", (unsigned long long)p->constructor);
     }
     if (needwhy[0]) return set_reason(a, p, 0, "linked and constructed, but %s", needwhy);
+    if (p->adds_nothing)
+        return set_reason(a, p, 1, "archive sha256 %.12s..., member %s: constructor at 0x%llx in the initializer table, %zu atoms "
+                          "byte-verified, adds no method (%s); %s strongly loaded", p->archive_sha256, rootm,
+                          (unsigned long long)p->constructor, p->verified, derived, fws[0] == ',' ? fws + 2 : fws);
     if (!p->legacy)
         return set_reason(a, p, 1, "archive sha256 %.12s..., member %s: constructor at 0x%llx in the initializer table, %zu atoms "
                           "byte-verified, registers its %zu methods on %s (%s); %s strongly loaded", p->archive_sha256, rootm,

@@ -724,8 +724,9 @@ typedef struct ObjcProvider {
      * legacy is 1 for a schema-1-shaped entry of either file schema (method_kind..impl_symbol below, no
      * methods). A schema-2 group has guard "absent-only" or "own-absent", methods, and no method_kind/
      * selector/encoding/impl_symbol. An own-absent group (own_absent 1) has no cls: its classes are the
-     * literal classes its root is called with; it may name a class_table data symbol and super_fallbacks. */
-    int schema, legacy, own_absent;
+     * literal classes its root is called with; it may name a class_table data symbol and super_fallbacks. An
+     * adds-nothing group (adds_nothing 1) has no cls and no methods: its root registers nothing. */
+    int schema, legacy, own_absent, adds_nothing;
     char *guard;
     ObjcProviderMethod *methods; size_t n_methods;
     char *class_table;

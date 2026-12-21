@@ -1260,6 +1260,44 @@ if [ -z "$RECEIPT_CLANG" ]; then
   RECEIPT_CLANG=$(sh "$SHIPYARD_SCRIPTS/fetch_product_pkg.sh" --asset "mavericks-clang-22-$flavor-$version.pkg" "$short" "$version" "${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/objc-receipt-$short-$version")
 fi
 
+# spec: src/objc/provider.c header, "Groups" (adds-nothing) -- a group of no members: its root's run registers no method
+#       and its atoms are verified as any group's; active by the initializer table, its source receipt closes its sends.
+NOTHING_GROUP='{ "provider_id" : "fixture.nothing.v1", "guard" : "adds-nothing",
+      "activation_root" : "__fixture_objc_activate_nothing", "required_frameworks" : [ "AppKit" ],
+      "framework_policy" : "strong-linked-before-root", "methods" : [ ] }'
+printf 'int main(void) { return 0; }\n' >"$T/nothing-main.c"
+nothing() {  # nothing NAME [CC-FLAGS...]: provider-adds-nothing.m with CC-FLAGS the one group of $T/g-NAME, its receipt, analyzed
+  nn=$1; shift
+  UNIT=provider-adds-nothing.m GROUP=${NGROUP:-$NOTHING_GROUP} group_prefix "$nn" -g -fno-objc-arc "$@"
+  "$DRYDOCK_OBJC" receipt --clang-prefix "$RECEIPT_CLANG" --sdk "$SDK" --inputs "$P.inputs" --root "$FX" \
+    --unit provider-adds-nothing.m --output "$P.receipt" 2>"$T/err" || fail "nothing $nn: source inventory"
+  save=$PFX; PFX=$P
+  SRC="$T/nothing-main.c" consumer "$T/root/bin/n-$nn" "$ALL"
+  evidence "$T/root/bin/n-$nn" "$T/root/bin/n-$nn" "$T/root/bin/n-$nn.map" "$T/ev/n-$nn.json"; [ "$rc" = 0 ] || fail "nothing $nn: build evidence exit $rc: $(tail -2 "$T/err")"
+  analyze "$T/root/bin/n-$nn" --build-evidence "$T/ev/n-$nn.json" --provider-prefix "$P" --source-receipt "$P.receipt"
+  PFX=$save
+}
+nsend() { grep -F "\"selector\": \"$1\"" "$T/report" | grep -F "\"function\": \"$2\""; }
+nothing plain
+[ "$rc" = 0 ] || ! grep -E '"verdict": "(unresolved|unsupported)"' "$T/report" | grep -v '"evidence_kind": "objc_msgSendSuper2"' >/dev/null ||
+  fail "adds-nothing: exit $rc: $(grep -E '"verdict": "(unresolved|unsupported)"' "$T/report" | grep -v objc_msgSendSuper2 | cut -c1-300)"
+grep '"status": "active"' "$T/report" >/dev/null || fail 'adds-nothing: the group is not active'
+says 'adds no method' 'adds-nothing'
+for fs in 'objectForKey: -[FixtureNothingObserver observeValueForKeyPath:ofObject:change:context:]' 'addObserver:forKeyPath:options:context: -[FixtureNothingObserver observe]' \
+          'delegate _clear_if_still' 'setDelegate: _clear_if_still'; do
+  nsend "${fs%% *}" "${fs#* }" | grep '"verdict": "floor-supported"' >/dev/null || fail "adds-nothing: [${fs%% *}] in ${fs#* } is not closed: $(nsend "${fs%% *}" "${fs#* }")"
+done
+nothing addmethod -DADD_METHOD
+group_refused_n() { exit_is 4 "$1"; error_is "$2" "$1"; says "$3" "$1"; }
+group_refused_n 'adds-nothing: a root that calls class_addMethod' provider-guard-violation 'class_addMethod'
+NGROUP=$(printf '%s' "$NOTHING_GROUP" | sed 's/"methods" : \[ \]/"methods" : [ { "kind" : "-", "selector" : "fixtureNothing", "encoding" : "@16@0:8", "implementation_symbol" : "fixture_nothing_imp" } ]/')
+schema2 nothing-member "$NGROUP"; unset NGROUP
+s2_refused 'adds-nothing: a group with a member' nothing-member 'provider group is not a valid'
+schema2 nothing-class "$(printf '%s' "$NOTHING_GROUP" | sed 's/"guard" : "adds-nothing",/"guard" : "adds-nothing", "class" : "NSView",/')"
+s2_refused 'adds-nothing: a group that names a class' nothing-class 'provider group is not a valid'
+schema2 absent-empty "$(printf '%s' "$NOTHING_GROUP" | sed 's/"guard" : "adds-nothing",/"guard" : "absent-only", "class" : "NSView",/')"
+s2_refused 'absent-only: a group of no members' absent-empty 'provider group is not a valid'
+
 # spec: src/objc/provider.c obj_target -- a provider's 8-byte literal is matched where the linker merged it:
 #       lld (which links Codex) into __TEXT,__literals, linked here; ld64 into __TEXT,__const, in a consumer ld64-241
 #       linked once (tests/data/objc_provider_literal_ld64-241, with its archive and link map; the commit that added
