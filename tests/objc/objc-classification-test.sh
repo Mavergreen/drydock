@@ -1112,6 +1112,33 @@ printf '%s\n' "$by_name" | grep -Fx 'classify.c:floor_subclass_with' >/dev/null 
 [ "$(fns 'objc_floor_class[(]a, q->below_owner[[]b[]], &oq[)] != OBJC_FLOOR_ONE')" = 'classify.c:cluster_witness ' ] &&
   [ "$(fns '!objc_rt_method[(]a, oq[.]one, "-", s->selector[)]')" = 'classify.c:cluster_witness ' ] ||
   fail 'probe sweep: cluster_witness no longer requires its owner'"'"'s ONE and a method row in the closure'
+# spec: src/objc/binding.c super_target -- a super send in a method of a class the artifact defines starts at that
+#       class's superclass ("+" for a metaclass slot), its chain the artifact's own classes and then the floor.
+fxcc -fno-objc-arc -S "$FX/super-sends.m" -o "$T/super-sends.s"
+super_app() {  # super_app OUT AWK-EDIT EXTRA-ASM: super-sends.m's assembly, edited, linked to $T/root/bin/OUT
+  awk "$2" "$T/super-sends.s" > "$T/$1.s"; printf '%s' "$3" >> "$T/$1.s"
+  fxcc -c "$T/$1.s" -o "$T/$1.o" && fxcc "$T/$1.o" -o "$T/root/bin/$1" -framework Foundation -lobjc || fail "super_app $1: build"
+}
+super_app super '{print}' ''
+analyze "$T/root/bin/super" strict
+want '-\[SuperChild init\]' init floor-supported 'super of -SuperChild (superrefs'
+want '-\[SuperChild dealloc\]' dealloc floor-supported 'super of -SuperChild'
+want '+\[SuperChild alloc\]' alloc floor-supported 'super of +SuperChild'
+want '-\[SuperChild(SuperCat) description\]' description floor-supported 'super of -SuperChild'
+grep -q 'super sends are not modelled' "$T/report" && fail 'limits still say super sends are not modelled'
+grep -q 'a super send closes only when its objc_super names a reference slot of a class the artifact defines' "$T/report" ||
+  fail 'limits lack the super-send rule'
+# A superrefs slot of a class the artifact does not define leaves the send open.
+super_app super-foreign '/^"-\[SuperChild init\]":/ {f=1} f && /[lL]_OBJC_CLASSLIST_SUP_REFS_\$_/ && !d {sub(/[lL]_OBJC_CLASSLIST_SUP_REFS_\$_[^(]*\(%rip\)/, "_fixture_foreign_sup(%rip)"); d=1} {print}' \
+  "$(printf '\t.section __DATA,__objc_superrefs,regular,no_dead_strip\n\t.p2align 3\n_fixture_foreign_sup:\n\t.quad _OBJC_CLASS_$_NSString\n')"
+grep -q _fixture_foreign_sup "$T/super-foreign.s" && grep -c _fixture_foreign_sup "$T/super-foreign.s" | grep -qx 2 || fail 'super-foreign: edit missed'
+analyze "$T/root/bin/super-foreign" strict
+want '-\[SuperChild init\]' init unresolved "super send: the enclosing method's class is not modelled"
+# The class method's slot is the metaclass's; its class's instead makes the send an instance one.
+super_app super-meta '/^"\+\[SuperChild alloc\]":/ {f=1} f && /[lL]_OBJC_CLASSLIST_SUP_REFS_\$_/ && !d {sub(/[lL]_OBJC_CLASSLIST_SUP_REFS_\$_[^(]*\(%rip\)/, "l_OBJC_CLASSLIST_SUP_REFS_$_(%rip)"); d=1} {print}' ''
+analyze "$T/root/bin/super-meta" strict
+grep '"function": "+\[SuperChild alloc\]"' "$T/report" | grep -q 'super of -SuperChild' || fail 'super-meta: the class slot did not make an instance send'
+
 echo 'objc-classification: availability, ownership, guards, R1, R2, R3 and downcast fixtures pass'
 passed=1
 echo 'PASS: objc-classification-test.sh'

@@ -1260,7 +1260,7 @@ static const char *LIMITS[] = {
     "a selector spilled to the frame is followed across a for-in loop's calls on the NSFastEnumeration contract: "
     "countByEnumeratingWithState:objects:count: writes only the state and buffer it is given",
     "no interprocedural tracking: results of out-of-line wrappers are unknown",
-    "super sends are not modelled and stay unresolved",
+    "a super send closes only when its objc_super names a reference slot of a class the artifact defines",
     "classes made or reparented at run time (objc_allocateClassPair and its family) are refused by the reader, not modelled",
     "R1 on a receiver of unknown class counts the classes the artifact defines and those its captured dependencies bring; "
     "classes loaded later (bundles, plug-ins, input methods) are not measured",

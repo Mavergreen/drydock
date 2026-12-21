@@ -381,6 +381,26 @@ static const char *implied_selector(const char *callee) {
 
 static void close_one(ObjcAnalysis *a, Closure *c, size_t idx, int depth);
 
+/* A super send whose objc_super names a reference slot of a class the artifact defines: dispatch starts at that
+ * class's superclass (objc_msgSendSuper2) or at the class itself (objc_msgSendSuper), "+" when the slot holds the
+ * metaclass. 1 with out closed, or 0. */
+static int super_target(const ObjcAnalysis *a, const ObjcEvidence *e, Closure *out) {
+    const ObjcEvidence *ref = NULL, *cls;
+    size_t i;
+    if (e->receiver.form != OBJC_VAL_SUPERREF) return 0;
+    for (i = 0; i < a->n_evidence && !ref; i++)
+        if (a->evidence[i].kind == OBJC_EV_CLASSREF && a->evidence[i].address == e->receiver.ref && !strcmp(a->evidence[i].slice, e->slice))
+            ref = &a->evidence[i];
+    if (!ref || !ref->name || !ref->method_kind || !(cls = objc_app_class(a, ref->name)) || cls->image) return 0;
+    if (strstr(e->name, "Super2") && !cls->owner) return 0;
+    snprintf(out->receiver, sizeof out->receiver, "%s", strstr(e->name, "Super2") ? cls->owner : ref->name);
+    snprintf(out->kind, sizeof out->kind, "%s", ref->method_kind);
+    snprintf(out->basis, sizeof out->basis, "super of %s%s (%s 0x%llx)", ref->method_kind, ref->name,
+             strstr(e->name, "Super2") ? "superrefs" : "classrefs", (unsigned long long)e->receiver.ref);
+    out->origin = OBJC_ORIGIN_MEASURED; out->exact = 1;
+    return 1;
+}
+
 /* What dispatch record j (at site) returns, typed (step 1 for a result operand): reason set when not. */
 static void result_of(ObjcAnalysis *a, Closure *c, size_t j, uint64_t site, Closure *out, int depth) {
     const ObjcEvidence *d = &a->evidence[j];
@@ -511,7 +531,7 @@ static void close_one(ObjcAnalysis *a, Closure *c, size_t idx, int depth) {
         return;
     }
     if (strstr(e->name, "Super")) {
-        snprintf(out->reason, sizeof out->reason, "super send: the enclosing method's class is not modelled");
+        if (!super_target(a, e, out)) snprintf(out->reason, sizeof out->reason, "super send: the enclosing method's class is not modelled");
         out->state = 2;
         return;
     }
