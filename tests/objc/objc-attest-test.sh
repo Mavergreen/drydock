@@ -442,6 +442,35 @@ test_evidence_link_map_malformed
 test_parse_paths
 test_parse_real_map
 test_parse_malformed
+# spec: cli/drydock-objc.c header (resolve) -- resolve --link-map FILE [--object-dir DIR]...: the undecoded-bytes sweep
+#       that opening the artifact runs attests its windows as analyze's does, the map checked against the artifact.
+resolve() {
+  out="$T/out/$1.resolved.json"; shift; rm -f "$out"
+  rc=0; "$DRYDOCK_OBJC" resolve --artifact "$IMG/root/bin/sweep" --reviewed "$T/reviewed.json" --output "$out" --dsym "$T/sweep.dSYM" "$@" 2>"$T/err" || rc=$?
+}
+# platform: resolve measures the artifact's sends, and so runs the sweep, only with --dsym.
+test_resolve_link_map() {
+  printf '{"schema": 2, "kind": "objc-build-evidence"}\n' >"$T/reviewed.json"
+  "$DSYMUTIL" "$SW/root/bin/sweep" -o "$T/sweep.dSYM" 2>"$T/err" || fail "dsymutil: the sweep fixture: $(cat "$T/err")"
+  resolve r-plain
+  exit_is 4 'resolve without a link map'
+  grep -F "undecodable-objc-reference" "$T/err" >/dev/null || fail "resolve without a link map: not the sweep's refusal: $(cat "$T/err")"
+  mkdir -p "$T/dirs/resolve"; cp "$SW/obj/libsweep.a" "$T/dirs/resolve/"
+  resolve r-attested --link-map "$SW/sweep.map" --object-dir "$T/dirs/resolve"
+  exit_is 0 "resolve with the sweep's link map and archive"
+  [ -s "$out" ] || fail 'resolve with a link map wrote nothing'
+  resolve r-unfound --link-map "$SW/sweep.map" --object-dir "$T/dirs/empty"
+  exit_is 4 'resolve with a link map but no archive'
+  grep -F "not attested" "$T/err" >/dev/null || fail "resolve with no archive does not say why: $(cat "$T/err")"
+  resolve r-no-map --object-dir "$T/dirs/resolve"
+  exit_is 2 'resolve --object-dir without --link-map'
+  sed 's/^# Arch: x86_64$/# Arch: i386/' "$SW/sweep.map" >"$T/i386.map"
+  ! cmp -s "$SW/sweep.map" "$T/i386.map" || fail 'the sweep map names no x86_64 Arch to change'
+  resolve r-wrong --link-map "$T/i386.map" --object-dir "$T/dirs/resolve"
+  exit_is 4 "resolve with a link map of another architecture"
+  [ ! -e "$out" ] || fail 'a refused resolve wrote its output'
+}
+
 test_parse_stable_sort
 test_link_map_needs_evidence
 test_link_map_hash_mismatch
@@ -469,6 +498,7 @@ test_target_in_own_section_span
 test_straddle
 test_got_relax_opcode
 test_nested_atoms
+test_resolve_link_map
 echo "objc-attest: link-map parse, provider-less evidence, the sweep's object resolution and its windows attested pass"
 passed=1
 echo 'PASS: objc-attest-test.sh'

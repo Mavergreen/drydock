@@ -1,0 +1,1 @@
+drydock-objc resolve takes --link-map and --object-dir, attesting undecoded bytes from the linked objects as analyze does.

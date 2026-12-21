@@ -2493,29 +2493,57 @@ static void print_verb_errors(const char *verb, const ObjcAnalysis *a) {
         fprintf(stderr, "drydock-objc %s: %s: %s\n", verb, a->errors[i].code, a->errors[i].detail ? a->errors[i].detail : "");
 }
 
+/* resolve's --link-map FILE: the map checked against the artifact (its Arch and Sections), then the undecoded-bytes
+ * sweep attests its windows from the objects --object-dir finds, as analyze's does (attest.c). */
+static int resolve_link_map(ObjcAnalysis *a, const char *path, const char *artifact) {
+    if (!(a->map = calloc(1, sizeof *a->map))) return objc_fail(a, "out-of-memory", NULL, 0, "%s", "link map");
+    if (objc_linkmap_read(a, path, a->map)) { free(a->map); a->map = NULL; return OBJC_CANNOT_MEASURE; }
+    if (objc_file_sha256(path, a->link_map_sha256)) return objc_fail(a, "unreadable-input", NULL, 0, "link map %s: %s", path, strerror(errno));
+    return objc_linkmap_check_image(a, a->map, artifact, artifact);
+}
+
 static int resolve_main(int argc, char **argv) {
-    static const char *NAMES[] = { "--artifact", "--reviewed", "--output", "--dsym" };
-    const char *v[4];
+    static const char *NAMES[] = { "--artifact", "--reviewed", "--output", "--dsym", "--link-map" };
+    const char *v[5];
+    char **dirs = NULL, **rest = NULL;
+    size_t ndirs = 0, nrest = 0, k;
     ObjcAnalysis *a;
     json_t *b;
-    int rc;
-    if (pairs(argc, argv, NAMES, 4, v, "resolve") || !v[0] || !v[1] || !v[2]) {
-        fprintf(stderr, "usage: drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]\n");
-        return 2;
+    int rc = 0, i;
+    struct stat st;
+    /* --object-dir DIR repeats; every other option is once. */
+    if (objc_strv_push(&rest, &nrest, argv[0])) rc = 4;
+    for (i = 1; i < argc && !rc; i++) {
+        if (strcmp(argv[i], "--object-dir")) { if (objc_strv_push(&rest, &nrest, argv[i])) rc = 4; continue; }
+        if (i + 1 >= argc || stat(argv[i + 1], &st) != 0 || !S_ISDIR(st.st_mode)) {
+            fprintf(stderr, "objc-compat resolve: --object-dir is not a directory\n"); rc = 2; break;
+        }
+        if (objc_strv_push(&dirs, &ndirs, argv[++i])) rc = 4;
     }
-    if ((rc = fresh_output("resolve", v[2]))) return rc;
-    if (!(a = objc_analysis_create())) return 4;
-    b = read_json(a, v[1], JSON_MAX, "reviewed evidence");
+    if (!rc && (pairs((int)nrest, rest, NAMES, 5, v, "resolve") || !v[0] || !v[1] || !v[2] || (ndirs && !v[4]))) {
+        fprintf(stderr, "usage: drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM] [--link-map FILE [--object-dir DIR]...]\n");
+        rc = 2;
+    }
+    if (!rc) rc = fresh_output("resolve", v[2]);
+    if (rc || !(a = objc_analysis_create())) {
+        for (k = 0; k < ndirs; k++) free(dirs[k]);
+        for (k = 0; k < nrest; k++) free(rest[k]);
+        free(dirs); free(rest);
+        return rc ? rc : 4;
+    }
+    a->object_dirs = dirs; a->n_object_dirs = ndirs;
+    rc = v[4] ? resolve_link_map(a, v[4], v[0]) : OBJC_OK;
+    b = rc ? NULL : read_json(a, v[1], JSON_MAX, "reviewed evidence");
     rc = b && !schema2(a, b, v[1]) ? resolve_document(a, b, v[0], v[3]) : OBJC_CANNOT_MEASURE;
     if (rc || a->n_errors) {
         print_verb_errors("resolve", a);
-        objc_analysis_destroy(a);
-        json_decref(b);
-        return 4;
+        rc = 4;
     }
     objc_analysis_destroy(a);
-    rc = write_document("resolve", b, v[2]);
+    if (!rc) rc = write_document("resolve", b, v[2]);
     json_decref(b);
+    for (k = 0; k < nrest; k++) free(rest[k]);
+    free(rest);
     return rc;
 }
 

@@ -32,6 +32,9 @@
  *   (analyze)                       verifies each own-absent group per class its app names;
  *                                    the report's unused_super_fallbacks lists records excusing no send
  *   drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]
+ *                                    [--link-map FILE [--object-dir DIR]...]
+ *                                    (the map attests the --dsym measurement's undecoded
+ *                                    bytes, as analyze's --link-map does)
  *                                    schema-2 reviewed evidence with each record's
  *                                    path resolved to FILE's function symbols and
  *                                    each crate's disambiguator filled in
@@ -132,7 +135,7 @@ static void usage(void) {
             "       drydock-objc evidence --tree-digest-only --source-root DIR\n"
             "       drydock-objc evidence --sdk-digest-only --sdk-root DIR\n"
             "       drydock-objc link-args --prefix PREFIX --link-map FILE [--provider ID]...\n"
-            "       drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]\n"
+            "       drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM] [--link-map FILE [--object-dir DIR]...]\n"
             "       drydock-objc refresh --reviewed OLD --lock Cargo.lock --crate-sources DIR [--source-root DIR] [--sdk-root DIR]"
             " --artifact FILE [--dsym DSYM] --output NEW [--report FILE]\n"
             "       drydock-objc receipt --clang-prefix PREFIX --sdk FLOOR_SDK --inputs FILE --root DIR [--root DIR]..."
