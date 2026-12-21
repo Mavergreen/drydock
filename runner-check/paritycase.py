@@ -14,7 +14,8 @@ except ImportError:
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
 MODES = ('storage-partitions', 'secondary-window', 'iframe-access', 'host-gated-destroy',
-         'unguarded-window', 'unguarded-iframe')
+         'unguarded-window', 'unguarded-iframe', 'holder-window', 'holder-reply', 'holder-frame', 'holder-all')
+HOLDERS = ('window', 'reply', 'frame', 'all')
 
 COMMON = b'''<!doctype html><meta charset="utf-8"><script>
 var T='@TOKEN@';
@@ -196,6 +197,14 @@ def assemble(token, records):
             unguarded['status'] = rec['status']
         unguarded[case] = part
     modes['unguarded-destroy'] = unguarded
+    holders = {}
+    for variant in HOLDERS:
+        rec = records['holder-' + variant]
+        part = (rec['report'] or {}).get('holder')
+        if not isinstance(part, dict):
+            part = dict(ran=False)
+        holders[variant] = dict(part, status=rec['status'], timeout=rec['timeout'])
+    modes['dealloc-holders'] = holders
     return dict(token=token, modes=modes)
 
 

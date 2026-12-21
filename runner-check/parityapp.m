@@ -594,6 +594,73 @@ static BOOL marked(id json) {
     }];
 }
 
+#pragma mark dealloc holders (one variant per process)
+
+// window: release the closed NSWindow. reply: answer and drop the pending reply first (the gated
+// teardown). frame: drop the captured WKFrameInfo. all: all three. Each variant also releases the view.
+- (void)holder:(NSString *)variant {
+    NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:@{@"ran": @NO, @"variant": variant}];
+    out[@"holder"] = r;
+    BOOL all = [variant isEqual:@"all"];
+    BOOL dropWindow = all || [variant isEqual:@"window"] || [variant isEqual:@"reply"] || [variant isEqual:@"frame"];
+    BOOL dropReply = all || [variant isEqual:@"reply"];
+    BOOL dropFrame = all || [variant isEqual:@"frame"];
+    r[@"releasedWindow"] = @(dropWindow);
+    r[@"droppedReply"] = @(dropReply);
+    r[@"droppedFrame"] = @(dropFrame);
+    [self view:@"live" store:nil path:@"/life"];
+    [self view:@"req" store:nil path:@"/life?req=w"];
+    [self until:^{ return (BOOL)(pending[@"w"] && [self message:@"ready" where:@"req" is:@""]); } within:10 then:^{
+        id req = views[@"req"];
+        NSWindow *window = [req window];
+        r[@"retainCountBefore"] = @([req retainCount]);
+        r[@"requesterDoc"] = orNull(requesters[@"w"][@"doc"]);
+        id unused = [[wk(@"WKWebView") alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)
+                                              configuration:[self configWithStore:nil]];
+        watchDealloc(unused, @"control");
+        [unused release];
+        watchDealloc(req, @"req");
+        if (dropReply) {
+            void (^reply)(id, NSString *) = pending[@"w"];
+            reply(nil, @"expired");
+            [pending removeObjectForKey:@"w"];
+        }
+        if (dropFrame) {
+            [frames removeObjectForKey:@"w"];
+        }
+        [self destroy:@"req"];
+        if (dropWindow) [window release];
+        r[@"retainCountAfterDestroy"] = [fired containsObject:@"req"] ? (id)@"deallocated" : @([req retainCount]);
+        // MRC: a copied block retains captured objects but not __block variables; never capture req itself.
+        __block id unretained = req;
+        NSDate *destroyedAt = [NSDate date];
+        [self until:^{ return (BOOL)([fired containsObject:@"req"] && [fired containsObject:@"control"]); }
+             within:3 then:^{
+            r[@"deallocControl"] = @([fired containsObject:@"control"]);
+            r[@"deallocated"] = @([fired containsObject:@"req"]);
+            r[@"deallocWaitSeconds"] = @(-[destroyedAt timeIntervalSinceNow]);
+            if (![fired containsObject:@"req"]) r[@"retainCountAfterWait"] = @([unretained retainCount]);
+            void (^late)(id, NSString *) = pending[@"w"];
+            r[@"lateReplyCalled"] = @(late != nil);
+            if (late) {
+                @try { late(T, nil); } @catch (NSException *e) { r[@"threw"] = [e name]; }
+                [pending removeObjectForKey:@"w"];
+            }
+            [self after:1.5 do:^{
+                id doc = r[@"requesterDoc"];
+                BOOL got = NO;
+                for (NSDictionary *m in [self messages:@"got"])
+                    if ([m[@"body"][@"id"] isEqual:@"w"] && [m[@"body"][@"doc"] isEqual:doc]) got = YES;
+                r[@"requesterDocGotLateReply"] = @(got);
+                r[@"deliveries"] = [self deliveries:@"w"];
+                r[@"deallocatedAtEnd"] = @([fired containsObject:@"req"]);
+                r[@"ran"] = @YES;
+                [self finish:0];
+            }];
+        }];
+    }];
+}
+
 - (void)start {
     NSString *path = [[NSBundle mainBundle] pathForResource:@"inputs" ofType:@"json"];
     inputs = [[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:path] options:0 error:NULL] retain];
@@ -622,6 +689,7 @@ static BOOL marked(id json) {
     else if ([mode isEqual:@"host-gated-destroy"]) [self gated];
     else if ([mode isEqual:@"unguarded-window"]) [self unguardedWindow];
     else if ([mode isEqual:@"unguarded-iframe"]) [self unguardedIframe];
+    else if ([mode hasPrefix:@"holder-"]) [self holder:[mode substringFromIndex:7]];
     else checkStep(NO, @"mode");
 }
 @end
