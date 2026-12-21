@@ -75,7 +75,7 @@ static id kernelPath(pid_t pid) {
     NSMutableDictionary *out, *views, *names, *pending, *frames, *requesters, *senders;
     NSMutableArray *msgs, *refused, *trace;
     id page;
-    BOOL navArmed, navCancelled, closeOnDestroy;
+    BOOL navArmed, navCancelled, closeOnDestroy, popupControl;
 }
 @end
 
@@ -216,6 +216,8 @@ static NSString *const markers =
     }
     [msgs addObject:entry];
     NSString *op = body[@"op"];
+    if ([op isEqual:@"child"] && [body[@"who"] isKindOfClass:[NSString class]])
+        frames[[@"child-" stringByAppendingString:body[@"who"]]] = frame;
     if ([op isEqual:@"delayed"]) {
         NSString *ident = body[@"id"];
         pending[ident] = [[reply copy] autorelease];
@@ -370,7 +372,34 @@ static BOOL marked(id json) {
                                     @"acceptedByHost": @(crossAccepted),
                                     @"origin": orNull(cross[@"origin"]),
                                     @"ownHandler": orNull(cross[@"ownHandler"])};
-            [self finish:0];
+            [self liveFrame:^{ [self finish:0]; }];
+        }];
+    }];
+}
+
+// The frame gate's acceptance path: a push through the same-origin child's captured WKFrameInfo lands in that
+// child, and not in the main frame.
+- (void)liveFrame:(dispatch_block_t)next {
+    dispatch_block_t copy = [next copy];
+    NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:@{@"landed": @NO}];
+    out[@"liveFrame"] = r;
+    id view = views[@"main"], frame = frames[@"child-same"];
+    BOOL available = [view respondsToSelector:@selector(evaluateJavaScript:inFrame:inContentWorld:completionHandler:)];
+    r[@"inFrameAvailable"] = @(available);
+    r[@"frameMain"] = frame ? @([frame isMainFrame]) : [NSNull null];
+    if (!available || !frame) { copy(); return; }
+    [self eval:[NSString stringWithFormat:@"window.__liveFrame='%@'; location.href", T] in:view frame:frame
+          done:^(id where, NSString *error) {
+        r[@"pushedInto"] = orNull(where);
+        r[@"pushError"] = orNull(error);
+        [self eval:@"String(window.__liveFrame)" in:view frame:frame done:^(id seen, NSString *e2) {
+            r[@"frameSees"] = orNull(seen ? seen : e2);
+            [self eval:@"String(window.__liveFrame)" in:view frame:nil done:^(id mainSeen, NSString *e3) {
+                r[@"mainFrameSees"] = orNull(mainSeen ? mainSeen : e3);
+                r[@"landed"] = @([seen isEqual:T] && ![mainSeen isEqual:T] && [frame isMainFrame] == NO &&
+                                 [where isKindOfClass:[NSString class]] && [where hasSuffix:@"/frame-child/same"]);
+                copy();
+            }];
         }];
     }];
 }
@@ -822,7 +851,8 @@ static BOOL marked(id json) {
 #pragma mark popup-teardown: _close a popup that shares its opener's renderer, reply pending
 
 - (void)popupTeardown {
-    NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:@{@"ran": @NO, @"closed": @NO}];
+    NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:@{@"ran": @NO, @"closed": @NO,
+                                                                             @"threw": [NSNull null]}];
     out[@"popup"] = r;
     id opener = [self view:@"opener" store:nil path:@"/popup-req"];
     [opener setUIDelegate:self];
@@ -832,8 +862,15 @@ static BOOL marked(id json) {
         pid_t pid = [popup _webProcessIdentifier];
         r[@"requesterRenderer"] = @(pid);
         r[@"rendererShared"] = @(pid == [opener _webProcessIdentifier]);
-        r[@"closed"] = @(closeOnDestroy && [popup respondsToSelector:@selector(_close)]);
-        [self destroy:@"popup"];
+        [self eval:@"String(window.__popup && window.__popup.closed)" in:opener frame:nil
+              done:^(id before, NSString *berr) {
+        r[@"openerSawBefore"] = orNull(before ? before : berr);
+        r[@"closedBeforeClose"] = [before isEqual:@"false"] ? @NO : [before isEqual:@"true"] ? @YES : (id)[NSNull null];
+        if (popupControl) r[@"closed"] = @NO;
+        else {
+            r[@"closed"] = @(closeOnDestroy && [popup respondsToSelector:@selector(_close)]);
+            [self destroy:@"popup"];
+        }
         [self after:1.0 do:^{
             void (^late)(id, NSString *) = pending[@"p"];
             @try { if (late) late(T, nil); } @catch (NSException *e) { r[@"threw"] = [e name]; }
@@ -841,6 +878,11 @@ static BOOL marked(id json) {
             [self after:1.5 do:^{
                 r[@"requesterDocGotLateReply"] = @([self requesterGot:@"p"]);
                 r[@"deliveries"] = [self deliveries:@"p"];
+                BOOL openerGot = NO;
+                for (NSString *op in @[@"got", @"err"])
+                    for (NSDictionary *m in [self messages:op])
+                        if ([m[@"body"][@"id"] isEqual:@"p"] && [m[@"view"] isEqual:@"opener"]) openerGot = YES;
+                r[@"openerGotLateReply"] = @(openerGot);
                 [self eval:@"String(window.__popup && window.__popup.closed)" in:opener frame:nil
                       done:^(id closedSeen, NSString *error) {
                     r[@"openerSaw"] = orNull(closedSeen ? closedSeen : error);
@@ -850,6 +892,7 @@ static BOOL marked(id json) {
                     [self finish:0];
                 }];
             }];
+        }];
         }];
     }];
 }
@@ -889,6 +932,7 @@ static BOOL marked(id json) {
     else if ([mode hasPrefix:@"teardown-"]) [self teardown:[mode substringFromIndex:9]];
     else if ([mode isEqual:@"closed-revival"]) [self revival];
     else if ([mode isEqual:@"popup-teardown"]) [self popupTeardown];
+    else if ([mode isEqual:@"popup-control"]) { popupControl = YES; [self popupTeardown]; }
     else checkStep(NO, @"mode");
 }
 @end

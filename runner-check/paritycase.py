@@ -16,7 +16,7 @@ except ImportError:
 MODES = ('storage-partitions', 'secondary-window', 'iframe-access', 'host-gated-destroy',
          'unguarded-window', 'unguarded-iframe', 'holder-window', 'holder-reply', 'holder-frame', 'holder-all',
          'teardown-stop', 'teardown-blank', 'teardown-handler', 'teardown-close', 'teardown-all',
-         'closed-revival', 'popup-teardown')
+         'closed-revival', 'popup-teardown', 'popup-control')
 HOLDERS = ('window', 'reply', 'frame', 'all')
 TEARDOWNS = ('stop', 'blank', 'handler', 'close', 'all')
 
@@ -225,6 +225,11 @@ def assemble(token, records):
         if not isinstance(part, dict):
             part = dict(ran=False)
         modes[mode] = dict(part, status=rec['status'], timeout=rec['timeout'])
+    rec = records['popup-control']
+    control = (rec['report'] or {}).get('popup')
+    if not isinstance(control, dict):
+        control = dict(ran=False)
+    modes['popup-teardown']['control'] = dict(control, status=rec['status'], timeout=rec['timeout'])
     return dict(token=token, modes=modes)
 
 
