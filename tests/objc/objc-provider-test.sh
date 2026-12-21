@@ -1343,6 +1343,26 @@ if [ "$real" = 0 ]; then
   grep -F 'l_switch.table' "$T/err" >/dev/null || fail 'atoms: the refusal does not name the l_switch.table atom'
   PFX=$PFX_MAIN
 fi
+# spec: src/objc/provider.c drain -- a legacy entry's zerofill atom (Recaulk's pin-self.o `int __recaulk_objc_added = 0`)
+#       has no bytes to compare, so it is accepted inside a zerofill final section, as a group's is.
+if [ "$real" = 0 ]; then
+  PFX_MAIN=$PFX; PFX="$T/pfx-bss"; mkdir -p "$PFX/lib" "$PFX/share/recaulk" "$PFX.objects" "$T/bss-src"
+  sed 's/^void __fixture_objc_activate(void) {/int __fixture_objc_added = 0; void __fixture_objc_activate(void) { __fixture_objc_added = 1;/' \
+    "$FX/provider-register.c" >"$T/bss-src/provider-register.c"
+  grep -F '__fixture_objc_added = 1;' "$T/bss-src/provider-register.c" >/dev/null || fail 'bss: the store was not added'
+  fxcc -Os -fPIC -Wall -I"$FX" -c "$T/bss-src/provider-register.c" -o "$PFX.objects/provider-register.o"
+  fxcc -Os -fPIC -Wall -c "$FX/provider-impl.c" -o "$PFX.objects/provider-impl.o"
+  "$NM" -m "$PFX.objects/provider-register.o" | grep -E '\(__DATA,__(bss|common)\) external ___fixture_objc_added$' >/dev/null ||
+    fail "bss: provider-register.o's ___fixture_objc_added is not zerofill: $("$NM" -m "$PFX.objects/provider-register.o" | grep fixture_objc_added)"
+  static_lib "$PFX/lib/libfixture-objc.a" "$PFX.objects/provider-impl.o" "$PFX.objects/provider-register.o"
+  printf '%s  provider-register.c\n%s  provider-impl.c\n' "$(sha "$T/bss-src/provider-register.c")" "$(sha "$FX/provider-impl.c")" >"$T/bss-receipt"
+  declare_prefix "$PFX" "$T/bss-receipt"
+  consumer "$T/root/bin/bss" "$ALL"
+  full "$T/root/bin/bss" "$T/root/bin/bss" "$T/root/bin/bss.map" bss
+  grep -F '"symbol": "___fixture_objc_added"' "$T/ev/bss.json" >/dev/null || fail 'bss: the evidence does not place ___fixture_objc_added'
+  positive 'bss: a legacy entry whose constructor stores to a zerofill atom'
+  PFX=$PFX_MAIN
+fi
 # spec: tests/objc/fixtures/provider-body.m header -- body_source DIR [DEFINE...]: the body, with each DEFINE turned on
 #       by a line added to the source itself (a different file, not a compiler flag), and the registration member beside it.
 body_source() {

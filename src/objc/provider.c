@@ -25,6 +25,7 @@
  *      into a weak definition whose copy the evidence does not place (the linker keeps one of several
  *      members' copies) must land within the one other member's copy it places, as large as the discarded one,
  *      verified as any atom; none or several placed, or another size, is a mapping mismatch.
+ *      A zerofill atom, which has no bytes, is accepted only inside a final section that is zerofill too.
  *   3. Activation: the root member's own constructor (its __mod_init_func entry) is verified the
  *      same way and its final address is a pointer in the final image's initializer table. The
  *      constructor's closure -- not the root's alone -- must call class_addMethod,
@@ -49,8 +50,7 @@
  * sends are classified like any others; nothing in the archive is exempt.
  *
  * Groups (schema 2; legacy entries are checked as above). 1, 2 and 4 hold as for an entry, and 3's
- * constructor is verified the same way, with every member's implementation verified too (a
- * zerofill atom, which has no bytes, only inside a final section that is zerofill as well).
+ * constructor is verified the same way, with every member's implementation verified too.
  * The newer SDK declares a method on a class when it declares it on the class itself, or as a required
  * method of a protocol the class adopts there: by itself or a superclass, directly or by inheritance.
  * An optional protocol method is not declared. Two declarations with different encodings are a mismatch.
@@ -558,7 +558,7 @@ static int drain(V *v) {
                          (unsigned long long)(hi - lo), (unsigned long long)e->size);
         if (!(fs = objc_image_section_of(v->im, e->address, NULL, NULL, NULL)) || strcmp(fs, x->name))
             return vfail(v, "provider-mapping-mismatch", e->address, "%s(%s) is in %s, the final address in %s", m->name, name, x->name, fs ? fs : "no section");
-        if (!v->p->legacy && zerofill(x->flags)) {   /* no bytes on either side: the final section must be zerofill too */
+        if (zerofill(x->flags)) {   /* no bytes on either side: the final section must be zerofill too */
             uint64_t fa = 0, fz = 0;
             uint32_t ff = 0;
             objc_image_section_of(v->im, e->address, &fa, &fz, &ff);
