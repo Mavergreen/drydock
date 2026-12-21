@@ -4,8 +4,9 @@
  * An implementation is typed when exactly one method list of the artifact (a class's, a metaclass's or a
  * category's) names it, and nothing else in the image refers into it: its method list entry's implementation
  * pointer is the one reference allowed, and a branch inside it to anywhere but its entry. A direct call, a jump
- * to it, a second pointer in data, or bytes the reader could not decode that may encode one leave it untyped, as
- * does an image that is not position-independent. Its extent runs from its address to the next function start.
+ * to it, a second pointer in data, bytes the reader could not decode that may encode one, or an exported symbol
+ * inside it, which another image may call, leave it untyped, as does an image that is not position-independent
+ * and an artifact with two x86_64 slices, whose references are measured in one. Its extent runs from its address to the next function start.
  *
  * A helper is typed the same way: a function whose every reference is a direct call or tail jump (OBJC_EV_SELF_CALL) from such
  * an implementation, or from a verified schema-2 group's member (objc_group_imp_at), passing the caller's own
@@ -14,6 +15,7 @@
  * classify.c uses the type only to close a send: a typed send whose verdict would not be floor-supported, guarded
  * or provided is judged as it was untyped. */
 #include "report.h"
+#include <mach-o/nlist.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -84,6 +86,15 @@ int objc_method_selves(ObjcAnalysis *a) {
             a->evidence[i].kind == OBJC_EV_SELF_CALL)
             n++;
     if (!n) return OBJC_OK;
+    {
+        const char *one = NULL;
+        for (i = 0; i < a->n_evidence; i++) {
+            const ObjcEvidence *e = &a->evidence[i];
+            if ((e->kind != OBJC_EV_METHOD_DEF && e->kind != OBJC_EV_SELF_CALL) || e->image) continue;
+            if (!one) one = e->slice;
+            else if (strcmp(one, e->slice)) return OBJC_OK;
+        }
+    }
     if ((rc = objc_image_open(a, a->artifact_path, &im))) return rc;
     if (!(v = calloc(n, sizeof *v)) || !(ranges = calloc(2 * n, sizeof *ranges))) {
         free(v); objc_image_close(im);
@@ -116,6 +127,14 @@ int objc_method_selves(ObjcAnalysis *a) {
         else v[n].hi = objc_image_function(im, f);
         ranges[2 * n] = v[n].lo; ranges[2 * n + 1] = v[n].hi ? v[n].hi : v[n].lo + 1;
         n++;
+    }
+    {
+        uint8_t t;
+        uint64_t val;
+        for (i = 0; objc_image_nlist(im, i, &t, &val); i++)
+            if (!(t & N_STAB) && (t & N_TYPE) == N_SECT && (t & N_EXT) && !(t & N_PEXT))
+                for (j = 0; j < n; j++)
+                    if (val >= v[j].lo && val < (v[j].hi ? v[j].hi : v[j].lo + 1)) v[j].untyped = 1;
     }
     w.a = a; w.imps = v; w.n = n;
     if (objc_image_refs(im, ranges, n, imp_ref, &w) < 0)

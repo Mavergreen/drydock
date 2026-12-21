@@ -1168,6 +1168,14 @@ want '-\[SelfTwin twin\]' mine unresolved 'receiver is incoming argument 0'
 want '_self_help' mine floor-supported 'self of -[SelfOwn ...], which every call to the function at'
 want '_shared_help' mine unresolved 'receiver is incoming argument 0'
 want '_twin_help' pair unresolved 'receiver is incoming argument 0'
+want '_export_help' mine unresolved 'receiver is incoming argument 0'
+# Two x86_64 slices, here the same image retyped x86_64h: references are measured in one only, so neither is typed.
+cp "$T/root/bin/self" "$T/self-h"
+printf '\010\000\000\000' | dd of="$T/self-h" bs=1 seek=8 conv=notrunc 2>/dev/null
+"$LIPO" -create "$T/root/bin/self" "$T/self-h" -output "$T/root/bin/self-fat" || fail 'self-fat: lipo'
+analyze "$T/root/bin/self-fat" strict
+want '-\[SelfOwn go\]' mine unresolved 'receiver is incoming argument 0'
+want '_self_help' mine unresolved 'receiver is incoming argument 0'
 self_go_untyped() {
   analyze "$T/root/bin/$1" strict
   want '-\[SelfOwn go\]' mine unresolved 'receiver is incoming argument 0'
