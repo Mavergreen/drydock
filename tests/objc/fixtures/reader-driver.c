@@ -26,7 +26,7 @@ static const char *KIND[] = {
 };
 static const char *FORM[] = {
     "none", "unknown", "argument", "sel-cache", "class-cache", "selref", "classref", "sel-literal",
-    "class-literal", "sel-nsstring", "result",
+    "class-literal", "sel-nsstring", "result", "superref",
 };
 
 static const char *s(const char *v) { return v ? v : "-"; }

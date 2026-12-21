@@ -68,6 +68,35 @@ has dispatch-call 8=objc_msgSend
 ! awk -F '\t' '$2 == "method" && $8 == "'"$OPEN"'"' "$T/out" | grep . >/dev/null ||
   fail 'a declared-only later method became an implementation'
 
+# spec: src/objc/macho-reader.c header -- a super send's receiver is the __objc_superrefs slot its objc_super's class
+#       field was loaded from; the slot's class reference says class ("-") or metaclass ("+").
+super_of_fn() {   # FUNCTION SLOT-KIND CLASS: the super send in FUNCTION names a superrefs slot of CLASS's kind
+  r=$(awk -F '\t' -v fn="$1" '$1 == "evidence" && $2 == "dispatch-call" && $9 == "objc_msgSendSuper2" && $11 == fn {print $12}' "$T/out")
+  case $r in superref:0x*:"$3") ;; *) fail "super send in $1: receiver '$r', want superref of $3" ;; esac
+  slot=$(printf '%s\n' "$r" | cut -d: -f2)
+  has classref 3="$slot" 6="$2" 8="$3"
+}
+fxcc -fno-objc-arc -c "$FX/super-sends.m" -o "$T/super-sends.o"
+fxcc "$T/super-sends.o" -o "$T/super-sends" -framework Foundation -lobjc
+read_artifact "$T/super-sends"
+measured super-sends
+super_of_fn '-[SuperChild init]' - SuperChild
+super_of_fn '-[SuperChild dealloc]' - SuperChild
+super_of_fn '+[SuperChild alloc]' + SuperChild
+super_of_fn '-[SuperChild(SuperCat) description]' - SuperChild
+# The class field loaded from anywhere but a reference slot is no superref.
+fxcc -fno-objc-arc -S "$FX/super-sends.m" -o "$T/super-sends.s"
+awk '/^"-\[SuperChild init\]":/ {f=1} f && /[lL]_OBJC_CLASSLIST_SUP_REFS_\$_/ && !done {sub(/[lL]_OBJC_CLASSLIST_SUP_REFS_\$_[^(]*\(%rip\)/, "_fixture_not_a_ref(%rip)"); done=1} {print}' \
+  "$T/super-sends.s" > "$T/super-forged.s"
+grep -q _fixture_not_a_ref "$T/super-forged.s" || fail 'forged super-sends.s: no superrefs load to replace'
+printf '\t.section __DATA,__data\n\t.globl _fixture_not_a_ref\n\t.p2align 3\n_fixture_not_a_ref:\n\t.quad 0\n' >> "$T/super-forged.s"
+fxcc -c "$T/super-forged.s" -o "$T/super-forged.o"
+fxcc "$T/super-forged.o" -o "$T/super-forged" -framework Foundation -lobjc
+read_artifact "$T/super-forged"
+measured super-forged
+r=$(awk -F '\t' '$1 == "evidence" && $2 == "dispatch-call" && $9 == "objc_msgSendSuper2" && $11 == "-[SuperChild init]" {print $12}' "$T/out")
+case $r in unknown:*) ;; *) fail "forged class field: receiver '$r', want unknown" ;; esac
+
 # spec: src/objc/macho-reader.c header -- objc2 0.6: caches named by their v0 statics, literals from the fetch site, real consumers.
 fxcc "$FX/objc2-pattern.c" -o "$T/objc2" -lobjc -Wl,-U,_objc_alloc -Wl,-U,_NSSelectorFromString -Wl,-U,_fixture_nsstring
 read_artifact "$T/objc2"

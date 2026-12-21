@@ -59,7 +59,9 @@ typedef enum {
     OBJC_VAL_SEL_LITERAL,   /* sel_registerName/Sel::register_unchecked of the C string at ref */
     OBJC_VAL_CLASS_LITERAL, /* objc_getClass-family lookup of the C string at ref */
     OBJC_VAL_SEL_NSSTRING,  /* NSSelectorFromString(NSString::from_str(bytes at ref, len)) */
-    OBJC_VAL_RESULT         /* the return value of the dispatch call at site ref */
+    OBJC_VAL_RESULT,        /* the return value of the dispatch call at site ref */
+    OBJC_VAL_SUPERREF       /* a super send's objc_super class field, loaded from __objc_superrefs (or, for
+                             * objc_msgSendSuper, __objc_classrefs) slot ref; text the class named */
 } ObjcValueForm;
 
 typedef struct {

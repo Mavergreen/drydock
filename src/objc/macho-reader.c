@@ -802,6 +802,16 @@ static int class_name(const Slice *s, uint64_t cls, char *out, size_t outsz) {
     return literal_at(s, name, out, outsz);
 }
 
+/* A class of the image itself is a metaclass when its read-only data's flags carry RO_META. */
+static int is_metaclass(const Slice *s, uint64_t cls) {
+    uint64_t data;
+    const uint8_t *p;
+    uint32_t flags;
+    if (read64(s, cls + 32, &data) || !(p = bytes_at(s, data & 0x00007ffffffffff8ULL, 4))) return 0;
+    memcpy(&flags, p, 4);
+    return (int)(flags & 1);
+}
+
 /* A class reference: a bound "_OBJC_CLASS_$_Name" / "_OBJC_METACLASS_$_Name", or a local class. */
 static int class_ref_name(const Slice *s, uint64_t slot, char *out, size_t outsz, int *meta) {
     const char *b = bound_name(s, slot);
@@ -813,6 +823,7 @@ static int class_ref_name(const Slice *s, uint64_t slot, char *out, size_t outsz
         return -1;
     }
     if (read64(s, slot, &v) || !v) return -1;
+    *meta = is_metaclass(s, v);
     return class_name(s, v, out, outsz);
 }
 
@@ -3014,6 +3025,19 @@ static int scan_function(Slice *s, const Sect *x, uint64_t lo, uint64_t hi,
                         if (kd < 0) { flow_free(&flow); return fail(s, "out-of-memory", site, "%s", "flow"); }
                         if (regs[j] < 0) { ov[j].form = OBJC_VAL_NONE; ov[j].ref = 0; ov[j].text = NULL; }
                         else operand_of(s, kd, va, def, &ov[j], text[j], sizeof text[j]);
+                        if (j == 0 && strstr(p->name, "Super")) {   /* the objc_super's class field, 8 above it */
+                            int si = kd == RS_FRAME && flow.frame ? slot_of(&flow, (int64_t)va + 8) : -1, ck = RS_UNKNOWN;
+                            uint64_t cva = 0, cdef = 0;
+                            const Sect *cs;
+                            if (si >= 0 && (ck = REG_VAL(16 + si, &cva, &cdef)) < 0)
+                                { flow_free(&flow); return fail(s, "out-of-memory", site, "%s", "flow"); }
+                            cs = ck == RS_CLASSREFV ? sect_of(s, cva) : NULL;
+                            ov[0].form = OBJC_VAL_UNKNOWN; ov[0].ref = 0; ov[0].text = NULL;
+                            if (cs && !strcmp(cs->sect, strstr(p->name, "Super2") ? "__objc_superrefs" : "__objc_classrefs")) {
+                                operand_of(s, ck, cva, cdef, &ov[0], text[0], sizeof text[0]);
+                                ov[0].form = OBJC_VAL_SUPERREF;
+                            }
+                        }
                     }
                     /* A merged call: one record per incoming path, when every path names its
                      * selector and its receiver; otherwise the one record below says what the
