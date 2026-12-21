@@ -75,7 +75,7 @@ static id kernelPath(pid_t pid) {
     NSMutableDictionary *out, *views, *names, *pending, *frames, *requesters, *senders;
     NSMutableArray *msgs, *refused, *trace;
     id page;
-    BOOL navArmed, navCancelled;
+    BOOL navArmed, navCancelled, closeOnDestroy;
 }
 @end
 
@@ -159,6 +159,11 @@ static id kernelPath(pid_t pid) {
 - (void)destroy:(NSString *)name {
     id view = views[name];
     NSWindow *window = [view window];
+    // Mavericks is frozen, so the private -[WKWebView _close] is a stable way to end the page.
+    if (closeOnDestroy && [view respondsToSelector:@selector(_close)]) {
+        [view _close];
+        [trace addObject:[@"closed " stringByAppendingString:name]];
+    }
     [view removeFromSuperview];
     [window close];
     [names removeObjectForKey:[NSValue valueWithNonretainedObject:view]];
@@ -573,9 +578,12 @@ static BOOL marked(id json) {
             watchDealloc(unused, @"control");
             [unused release];
             watchDealloc(req, @"req");
+            r[@"rendererAliveBeforeDestroy"] = @(renderer > 0 && kill(renderer, 0) == 0);
+            r[@"closed"] = @(closeOnDestroy && [req respondsToSelector:@selector(_close)]);
             [self destroy:@"req"];
             NSDate *destroyedAt = [NSDate date];
-            [self until:^{ return (BOOL)([fired containsObject:@"req"] && [fired containsObject:@"control"]); }
+            [self until:^{ return (BOOL)([fired containsObject:@"control"] &&
+                                         ([fired containsObject:@"req"] || kill(renderer, 0) != 0)); }
                  within:5 then:^{
                 r[@"deallocControl"] = @([fired containsObject:@"control"]);
                 r[@"deallocated"] = @([fired containsObject:@"req"]);
@@ -779,6 +787,8 @@ static BOOL marked(id json) {
     trace = [NSMutableArray new];
     page = [[wk(@"WKContentWorld") pageWorld] retain];
     out[@"mode"] = mode;
+    closeOnDestroy = [mode isEqual:@"unguarded-window"] || [mode isEqual:@"host-gated-destroy"];
+    out[@"closeOnDestroy"] = @(closeOnDestroy);
     [self after:30 do:^{ out[@"timeout"] = @YES; [self finish:6]; }];
     if ([mode isEqual:@"storage-partitions"]) [self storage];
     else if ([mode isEqual:@"secondary-window"]) [self secondary];
