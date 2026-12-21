@@ -384,6 +384,11 @@ typedef struct {
     ObjcMap *sel_relied;          /* selector -> what the reader's sends of it rely on (objc_rely_selector_gprs) */
     ObjcMap *sel_variadic;        /* selector -> "1": a signature catalog row declares it variadic */
     ObjcMap *sel_oversix;         /* selector -> "1": a declaration takes more than six parameter GPRs */
+    /* Struct results (reference.c): selector -> the most bytes any declaration's or implementation's result takes in
+     * memory, "-" when one returns otherwise or does not read; have_sel_result once both SDKs are read (the reference set
+     * reads the floor runtime before them). sel_result_relied: what the reader's sends rely on (objc_rely_selector_result). */
+    ObjcMap *sel_result, *sel_result_relied;
+    int have_sel_result;
     ObjcDsym *dsym;               /* --dsym, opened */
     char ***dsym_paths;           /* per .dSYM slice, its objc_inline_node_paths, once asked */
     ObjcSliceUuid *slice_uuids; size_t n_slice_uuids;   /* the artifact's 64-bit slices */
@@ -569,6 +574,18 @@ int objc_rely_selector_gprs(ObjcAnalysis *a, const char *sel, int stret, int reg
 int objc_encoding_gprs(const char *types);
 /* Merges one declaration of SEL taking PARAMS parameter GPRs (-1 unbounded) into a->sel_gprs. 0 or 4. */
 int objc_note_selector_gprs(ObjcAnalysis *a, const char *sel, int params);
+/* A method type encoding's result size when the SysV x86_64 ABI returns it in memory (an aggregate over 16 bytes); -1
+ * for any other result, or one it cannot lay out. */
+long objc_encoding_memory_result(const char *types);
+/* Merges one declaration or implementation of SEL whose memory result takes SIZE bytes (-1 none, or unknown) into
+ * a->sel_result. 0 or 4. */
+int objc_note_selector_result(ObjcAnalysis *a, const char *sel, long size);
+/* The most bytes a struct-returning send of SEL may write at its result address: every declaration and
+ * implementation read returns in memory, the largest result; -1 otherwise. */
+long objc_selector_result_bound(const ObjcAnalysis *a, const char *sel);
+/* Records that the reader's send of SEL at SITE in SLICE relied on objc_selector_result_bound being at most LIMIT: a
+ * method noted later (objc_note_selector_result) over it is cannot-measure at the earliest such send. 0 or 4. */
+int objc_rely_selector_result(ObjcAnalysis *a, const char *sel, long limit, const char *slice, uint64_t site);
 
 /* binding.c: the v0 helpers source-evidence.c needs. objc_binding_impl_types writes the
  * display text of an impl's self type and every generic argument in `symbol`'s path,

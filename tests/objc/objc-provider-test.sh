@@ -1279,8 +1279,7 @@ nothing() {  # nothing NAME [CC-FLAGS...]: provider-adds-nothing.m with CC-FLAGS
 }
 nsend() { grep -F "\"selector\": \"$1\"" "$T/report" | grep -F "\"function\": \"$2\""; }
 nothing plain
-[ "$rc" = 0 ] || ! grep -E '"verdict": "(unresolved|unsupported)"' "$T/report" | grep -v '"evidence_kind": "objc_msgSendSuper2"' >/dev/null ||
-  fail "adds-nothing: exit $rc: $(grep -E '"verdict": "(unresolved|unsupported)"' "$T/report" | grep -v objc_msgSendSuper2 | cut -c1-300)"
+[ "$rc" = 0 ] || fail "adds-nothing: exit $rc: $(grep -E '"verdict": "(unresolved|unsupported)"' "$T/report" | cut -c1-300)"
 grep '"status": "active"' "$T/report" >/dev/null || fail 'adds-nothing: the group is not active'
 says 'adds no method' 'adds-nothing'
 for fs in 'objectForKey: -[FixtureNothingObserver observeValueForKeyPath:ofObject:change:context:]' 'addObserver:forKeyPath:options:context: -[FixtureNothingObserver observe]' \

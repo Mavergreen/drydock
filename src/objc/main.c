@@ -1260,6 +1260,8 @@ static const char *LIMITS[] = {
     "code holding a frame address is assumed never to write below it",
     "a selector spilled to the frame is followed across a for-in loop's calls on the NSFastEnumeration contract: "
     "countByEnumeratingWithState:objects:count: writes only the state and buffer it is given",
+    "a struct-returning send writes only its result, at most the largest every declaration and implementation of its "
+    "selector returns in memory, as its encoding lays out",
     "no interprocedural tracking: results of out-of-line wrappers are unknown",
     "a super send closes only when its objc_super names a reference slot of a class the artifact defines",
     "classes made or reparented at run time (objc_allocateClassPair and its family) are refused by the reader, not modelled",

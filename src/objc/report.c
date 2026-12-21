@@ -55,7 +55,7 @@ static void destroy_pipeline(ObjcAnalysis *a) {
     free_strv(a->fl_conforms, a->n_fl_conforms); free_strv(a->fl_inherits, a->n_fl_inherits);
     objc_map_destroy(a->coverage); objc_map_destroy(a->unit_images); objc_map_destroy(a->floor_units); free_strv(a->uncovered_units, a->n_uncovered_units);
     objc_map_destroy(a->sel_gprs); objc_map_destroy(a->fn_gprs); objc_map_destroy(a->sel_relied); objc_map_destroy(a->fn_home);
-    objc_map_destroy(a->sel_variadic); objc_map_destroy(a->sel_oversix);
+    objc_map_destroy(a->sel_variadic); objc_map_destroy(a->sel_oversix); objc_map_destroy(a->sel_result); objc_map_destroy(a->sel_result_relied);
     free_strv(a->root_selectors, a->n_root_selectors);
     free_strv(a->class_roots, a->n_class_roots);
     free_strv(a->roots_blocking, a->n_roots_blocking);
@@ -242,7 +242,8 @@ int objc_add_evidence(ObjcAnalysis *a, const ObjcEvidence *ev) {
     /* Every method an analyzed image defines is a declaration of its selector (reference.c "argument
      * registers"); an unread encoding leaves the selector unbounded. */
     if (e.kind == OBJC_EV_METHOD_DEF && e.selector &&
-        objc_note_selector_gprs(a, e.selector, e.types ? objc_encoding_gprs(e.types) : -1))
+        (objc_note_selector_gprs(a, e.selector, e.types ? objc_encoding_gprs(e.types) : -1) ||
+         objc_note_selector_result(a, e.selector, e.types ? objc_encoding_memory_result(e.types) : -1)))
         return -1;
     return 0;
 }

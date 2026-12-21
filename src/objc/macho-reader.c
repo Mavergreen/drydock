@@ -1077,12 +1077,14 @@ static int may_write_known(const Ins *x) { int known = 1; write_rule(x, 0, &know
  * va = 0 for rdi .. 5 for r9) in its entry block.
  *
  * Frame slots: in a function with a conventional frame (`push rbp; mov rbp, rsp`, rbp written
- * nowhere else but its restore; a bit test writes no register), the 8-byte slots `mov [rbp+d], r64` stores to also carry values.
+ * nowhere else but its restore; a bit test writes no register), the 8-byte slots `mov [rbp+d], r64` stores to also carry values,
+ * as do those `mov [r+e], r64` stores to through a register a `lea r, [rbp+d]` set (slot d+e: clang at -Os builds an
+ * objc_super so). A write through a register holding a known frame address is a write to [rbp+d+e], and nowhere else.
  * Any other write whose memory operand is [rbp+d] kills the slots its store width reaches (64
  * bytes when the form is not known); a write
  * through rsp, or a string store, kills every slot. A frame address that escapes -- `lea r,
  * [rbp+d]` -- makes every slot at or above the lowest such d "exposed": every call and every
- * write through a register other than rbp kills the exposed slots. Stated limit, not a proof:
+ * write through any other register kills the exposed slots. Stated limit, not a proof:
  * code holding a frame address is assumed never to write below it, as compiled Rust and C index
  * from an object's base upward; an address formed from rsp or copied from rbp/rsp exposes all.
  * A write through rbp with an index register kills every slot.
@@ -1096,7 +1098,12 @@ static int may_write_known(const Ins *x) { int known = 1; write_rule(x, 0, &know
  * 8 x the immediate count in r8) of an objc_msgSend of exactly that selector -- the NSFastEnumeration
  * contract says the callee writes those extents and nothing else of the caller's frame. The
  * selector is a selector reference, or an objc2 CACHED_SEL this function fetches with that literal;
- * a function with such a call is bounded even when it spills no selector reference. Any other
+ * a function with such a call is bounded even when it spills no selector reference. So is one passing a frame address
+ * only as the objc_super of objc_msgSendSuper or objc_msgSendSuper2, which reads that structure and writes nothing of
+ * the caller's frame (the Objective-C runtime's contract). A struct-returning send (objc_msgSend_stret and its super
+ * forms) bounds its result address, in rdi, to the largest result every declaration and implementation of its
+ * selector returns in memory (objc_selector_result_bound): a method writes its own result and nothing else of the
+ * caller's frame. Any other
  * use (frame_scan's list) is unbounded. A frame address given to another callee is bounded below:
  * by the stated limit above, the callee writes at or above the lowest address it was given, never
  * below. Every other unbounded use (stored, combined, derived, returned, made from rsp) reaches
@@ -1387,6 +1394,8 @@ static void transfer_values(const Slice *s, const Flow *f, RS *r, const Ins *x, 
             else if (base == 4 || base == 5) kill_range(f, r, INT64_MIN / 2, INT64_MAX / 2, -1);   /* rsp, or rbp indexed */
             else if (base >= 0 && idx < 0 && f->bounded && r->k[base] == RS_FRAME)   /* through a frame address, at a known offset */
                 kill_write(f, r, (int64_t)r->va[base] + x->mdisp, (int64_t)r->va[base] + x->mdisp + store_width(x), 0);
+            else if (base >= 0 && idx < 0 && r->k[base] == RS_FRAME)
+                kill_range(f, r, (int64_t)r->va[base] + x->mdisp, (int64_t)r->va[base] + x->mdisp + store_width(x), -1);
             else kill_exposed(f, r);
         }
     } else if (x->map == 0 && (x->op == 0xA4 || x->op == 0xA5 || x->op == 0xAA || x->op == 0xAB)) {
@@ -1461,6 +1470,12 @@ static void transfer_values(const Slice *s, const Flow *f, RS *r, const Ins *x, 
     if (x->map == 0 && x->op == 0x89 && (x->rex & 8) && frame_operand(f, x)) {      /* spill */
         int si = slot_of(f, x->mdisp);
         kill_range(f, r, x->mdisp, x->mdisp + 8, si);
+        if (si >= 0) { r->k[16 + si] = r->k[x->reg]; r->va[16 + si] = r->va[x->reg]; r->def[16 + si] = r->def[x->reg]; }
+        return;
+    }
+    if (x->map == 0 && x->op == 0x89 && (x->rex & 8) && base_disp_reg(x) >= 0 && base_disp_reg(x) != 4 && base_disp_reg(x) != 5 &&
+        r->k[base_disp_reg(x)] == RS_FRAME) {   /* a spill through a frame address, the write killed above */
+        int si = slot_of(f, (int64_t)r->va[base_disp_reg(x)] + x->mdisp);
         if (si >= 0) { r->k[16 + si] = r->k[x->reg]; r->va[16 + si] = r->va[x->reg]; r->def[16 + si] = r->def[x->reg]; }
         return;
     }
@@ -1561,6 +1576,8 @@ static long index_of(const uint64_t *ips, size_t n, uint64_t va) {
  * epilogue's pop/leave. The slots are the distinct displacements 64-bit stores spill to. */
 static void frame_setup(Flow *f, const Ins *ins, size_t n) {
     size_t i;
+    uint16_t lea = 0;
+    int64_t lea_off[16] = { 0 };
     f->frame = 0; f->nslot = 0;
     if (n < 2 || !(ins[0].map == 0 && ins[0].op == 0x55 && !(ins[0].rex & 1))) return;
     if (!(ins[1].map == 0 && ins[1].modrm && ins[1].mod == 3 && (ins[1].rex & 8) &&
@@ -1573,10 +1590,14 @@ static void frame_setup(Flow *f, const Ins *ins, size_t n) {
         if (may_write(x, 5)) return;
     }
     f->frame = 1;
-    for (i = 2; i < n && f->nslot < NSLOT; i++) {
+    for (i = 2; i < n && f->nslot < NSLOT; i++) {   /* through rbp, or through a register a lea of [rbp+d] set */
         const Ins *x = &ins[i];
-        if (x->map == 0 && x->op == 0x89 && (x->rex & 8) && frame_operand(f, x) && slot_of(f, x->mdisp) < 0)
-            f->slot[f->nslot++] = (int32_t)x->mdisp;
+        int b = base_disp_reg(x), r, spill = x->map == 0 && x->op == 0x89 && (x->rex & 8);
+        int via = spill && !frame_operand(f, x) && b >= 0 && b != 4 && b != 5 && (lea & (1u << b));
+        int64_t d = via ? lea_off[b] + x->mdisp : x->mdisp;
+        if (spill && (via || frame_operand(f, x)) && slot_of(f, d) < 0) f->slot[f->nslot++] = (int32_t)d;
+        for (r = 0; r < 16; r++) if ((lea & (1u << r)) && (may_write(x, r) || is_call_any(x))) lea &= (uint16_t)~(1u << r);
+        if (x->map == 0 && x->op == 0x8D && (x->rex & 8) && frame_operand(f, x)) { lea |= (uint16_t)(1u << x->reg); lea_off[x->reg] = x->mdisp; }
     }
 }
 
@@ -1700,6 +1721,53 @@ static int enumeration_call(const Slice *s, Flow *f, const RS *st, const Ins *x,
     return 1;
 }
 
+/* The dispatch function a call reaches: its name, or NULL when it is no IMP_DISPATCH. */
+static const char *dispatch_called(const Slice *s, const RS *st, const Ins *x, uint64_t ip, const uint8_t *at) {
+    uint64_t target;
+    const Ptr *p;
+    if (objc_x86_is_call_rel(x)) target = (uint64_t)objc_x86_rel_target(at, x, ip);
+    else if (objc_x86_is_ff(x, 2) && x->riprel) target = x->riptarget;
+    else if (objc_x86_is_ff(x, 2) && x->mod == 3 && st->k[x->rm] == RS_ENTRY) target = st->va[x->rm];
+    else return NULL;
+    if (!(p = find_ptr(s->ptrs, s->nptrs, target)) || p->role != IMP_DISPATCH) return NULL;
+    return p->name;
+}
+
+/* A call of objc_msgSendSuper or objc_msgSendSuper2 whose one frame address is its objc_super, in rdi: the runtime reads
+ * that structure and writes nothing of the caller's frame, and the method it reaches is given the receiver the
+ * structure holds, never the address. */
+static int super_call(const Slice *s, const RS *st, const Ins *x, uint64_t ip, const uint8_t *at) {
+    const char *name = dispatch_called(s, st, x, ip, at);
+    if (!name || (strcmp(name, "_objc_msgSendSuper") && strcmp(name, "_objc_msgSendSuper2"))) return 0;
+    return (st->mf & ARG_REGS) == (1u << REG_RDI) && st->k[REG_RDI] == RS_FRAME;
+}
+
+/* A struct-returning send whose frame addresses are its result, in rdi, and for a super form its objc_super, in rsi:
+ * the method writes its result there and nothing else of the caller's frame, at most what objc_selector_result_bound
+ * gives for the selector reference in rdx. That extent is recorded, and the bound relied on (objc_rely_selector_result). */
+static int stret_call(const Slice *s, Flow *f, const RS *st, const Ins *x, uint64_t ip, const uint8_t *at) {
+    const char *name = dispatch_called(s, st, x, ip, at);
+    uint16_t live = st->mf & ARG_REGS, super;
+    uint64_t v;
+    char sel[1024];
+    long size;
+    int64_t lo, hi;
+    if (!name || (strcmp(name, "_objc_msgSend_stret") && strcmp(name, "_objc_msgSendSuper_stret") && strcmp(name, "_objc_msgSendSuper2_stret")))
+        return 0;
+    super = strcmp(name, "_objc_msgSend_stret") != 0;
+    if (!(live & (1u << REG_RDI)) || st->k[REG_RDI] != RS_FRAME || (live & ~((1u << REG_RDI) | (super ? 1u << REG_RSI : 0)))) return 0;
+    if ((live & (1u << REG_RSI)) && st->k[REG_RSI] != RS_FRAME) return 0;
+    if (st->k[REG_RDX] != RS_SELREFV || read64(s, st->va[REG_RDX], &v) || literal_at(s, v, sel, sizeof sel)) return 0;
+    if ((size = objc_selector_result_bound(s->a, sel)) <= 0) return 0;
+    if (objc_rely_selector_result(s->a, sel, size, s->slice, ip)) return 0;
+    lo = (int64_t)st->va[REG_RDI]; hi = lo + size;
+    if (f->next < NEXT) { f->ext[f->next][0] = lo; f->ext[f->next][1] = hi; f->next++; return 1; }
+    /* the table is full: the last extent grows to cover this one too, and so covers more of the frame, never less */
+    if (lo < f->ext[NEXT - 1][0]) f->ext[NEXT - 1][0] = lo;
+    if (hi > f->ext[NEXT - 1][1]) f->ext[NEXT - 1][1] = hi;
+    return 1;
+}
+
 static int by_va(const void *x, const void *y) {
     uint64_t a = *(const uint64_t *)x, b = *(const uint64_t *)y;
     return a < b ? -1 : a > b;
@@ -1707,7 +1775,7 @@ static int by_va(const void *x, const void *y) {
 
 /* Frame addresses, once the first solution of a conventional frame is in: every instruction that
  * forms or passes one is either bounded -- a lea of [rbp+d] used as a base at a constant offset,
- * copied register to register, or given to an enumeration_call -- or it is recorded in f->wild with
+ * copied register to register, given to an enumeration_call, a super_call's objc_super, or a stret_call -- or it is recorded in f->wild with
  * the lowest frame offset it may reach, after which, on that path, only slots wholly below
  * that offset are kept (wlo in RS). A frame address given to any other callee (in an argument
  * register at a call or tail jump) reaches the lowest such address, when every argument register
@@ -1715,12 +1783,13 @@ static int by_va(const void *x, const void *y) {
  * as data (stored, combined, compared), used as an index, or as a base where some path left
  * another value; one in an argument register at any other call or tail jump, or returned; an
  * address formed from rsp, or from rbp other than as [rbp+d]; rsp or rbp copied or read as data.
- * *spills is set when some path spills a selector reference to a slot; with no spill and no
- * enumeration_call there is nothing to keep. */
-static int frame_scan(const Slice *s, Flow *f, const uint8_t *base, uint64_t sect_addr, const uint64_t *ips, const Ins *ins, size_t n, int *spills) {
+ * *spills is set when some path spills a selector reference to a slot, *supers when some path makes a super_call;
+ * with neither and no enumeration_call there is nothing to keep. */
+static int frame_scan(const Slice *s, Flow *f, const uint8_t *base, uint64_t sect_addr, const uint64_t *ips, const Ins *ins, size_t n, int *spills,
+                      int *supers) {
     size_t b, i;
     (void)n;
-    *spills = 0; f->next = 0; f->nwild = 0;
+    *spills = 0; *supers = 0; f->next = 0; f->nwild = 0;
     for (b = 0; b < f->nb; b++) {
         RS st = f->in[b];
         if (!st.reached) continue;
@@ -1748,7 +1817,8 @@ static int frame_scan(const Slice *s, Flow *f, const uint8_t *base, uint64_t sec
             if (data) wild = 1;
             if ((objc_x86_is_ff(x, 2) || objc_x86_is_ff(x, 4)) && x->mod == 3 && (live & (1u << x->rm))) wild = 1;
             if ((is_call_any(x) || objc_x86_is_ff(x, 4) || objc_x86_is_ff(x, 5) || (objc_x86_is_jmp_rel(x) && tail_jump(base, sect_addr, ips, ins, n, i))) &&
-                (live & ARG_REGS) && !(is_call_any(x) && enumeration_call(s, f, &st, x, ips[i], at, base, sect_addr, ips, ins))) {
+                (live & ARG_REGS) && !(is_call_any(x) && enumeration_call(s, f, &st, x, ips[i], at, base, sect_addr, ips, ins)) &&
+                !(is_call_any(x) && super_call(s, &st, x, ips[i], at) && ++*supers) && !(is_call_any(x) && stret_call(s, f, &st, x, ips[i], at))) {
                 /* Given to a callee: it may write at and above each address it is given, never below
                  * (the stated limit every slot rests on), so the lowest of them bounds it -- when each
                  * argument register that may hold a frame address holds a known one on every path. */
@@ -2293,9 +2363,9 @@ static int flow_build(const Slice *s, Flow *f, const uint8_t *base, uint64_t sec
     }
     if (pass || !f->frame) break;
     {   /* the frame's escapes, from this solution; only spilled selectors are worth a second one */
-        int spills = 0;
-        if (frame_scan(s, f, base, sect_addr, ips, ins, n, &spills) < 0) { free(leader); free(direct); free(inq); free(queue); return -1; }
-        if (!spills && !f->next) break;
+        int spills = 0, supers = 0;
+        if (frame_scan(s, f, base, sect_addr, ips, ins, n, &spills, &supers) < 0) { free(leader); free(direct); free(inq); free(queue); return -1; }
+        if (!spills && !f->next && !supers) break;
         f->bounded = 1;
     }
     }

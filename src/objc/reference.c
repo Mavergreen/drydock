@@ -444,6 +444,7 @@ static int load_runtime(ObjcAnalysis *a) {
             if (strcmp(c[6], "active") && strcmp(c[6], "shadowed")) { status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv:%zu method neither active nor shadowed", lineno); break; }
             if (snprintf(key, sizeof key, "%s\t%s\t%s", c[1], c[2], c[3]) >= (int)sizeof key) { status = objc_fail(a, "malformed-reference", NULL, 0, "key too long: %s %s", c[1], c[3]); break; }
             status = map_append(a, !strcmp(c[6], "active") ? a->rt_method : a->rt_method_shadowed, key, c[5]);
+            if (status == OBJC_OK) status = objc_note_selector_result(a, c[3], objc_encoding_memory_result(c[4]));
         } else if (!strcmp(c[0], "witness")) {
             /* Schema 2 keys a row by its definition (column 7 its image), schema 1 by class name: two rows for one
              * key are never merged, since which one the runtime would use is not recorded. */
@@ -564,6 +565,9 @@ static int load_sdk(ObjcAnalysis *a, const char *name, ObjcMap *methods, ObjcMap
         if (split(line, c, 11) != 11) { status = objc_fail(a, "malformed-reference", NULL, 0, "%s:%zu not eleven columns", name, lineno); break; }
         /* value: introduced, framework, deprecated, unavailable */
         snprintf(v, sizeof v, "%s\t%s\t%s\t%s", c[6], c[1], c[7], c[8]);
+        if ((!strcmp(c[0], "method") || !strcmp(c[0], "protocol-method")) &&
+            (status = objc_note_selector_result(a, c[4], objc_encoding_memory_result(c[5]))))
+            break;
         if (!strcmp(c[0], "method") || !strcmp(c[0], "property-get") || !strcmp(c[0], "property-set")) {
             status = map_put3(a, methods, c[2], c[3], c[4], v);
             if (status == OBJC_OK && methods == a->nw_method) status = map_put3(a, a->nw_encoding, c[2], c[3], c[4], c[5]);
@@ -973,6 +977,7 @@ int objc_load_declarations(ObjcAnalysis *a) {
         return objc_fail(a, "out-of-memory", NULL, 0, "reference maps");
     if ((rc = load_sdk(a, "newer-sdk.tsv", a->nw_method, a->nw_class))) return rc;
     if ((rc = load_sdk(a, "floor-sdk.tsv", a->fl_method, a->fl_class))) return rc;
+    a->have_sel_result = 1;
     return load_coverage(a);
 }
 
@@ -1404,4 +1409,73 @@ int objc_encoding_gprs(const char *types) {
     }
     if (args < 2 || (offsets && frame != end)) return -1;
     return total <= GPR_ARGS ? total : -1;
+}
+
+/* ---- what a struct-returning send writes ---------------------------------------------------------
+ *
+ * spec: SysV x86_64 ABI 3.2.3 -- an aggregate over 16 bytes is MEMORY class: the caller passes the
+ * result address as a hidden first argument, and objc_msgSend_stret's callee writes the result there.
+ * A send's write is bounded only when every declaration and implementation of its selector returns in
+ * memory: one returning in registers would take the address as self, the receiver as _cmd, and could
+ * write anything. So a->sel_result holds the largest memory result, "-" once any declaration returns
+ * otherwise, from both SDKs' method and protocol-method rows, the floor runtime's method rows, and
+ * every method list the analysis read. A size is the encoding's natural layout: an over-aligned
+ * aggregate's padding is not in its encoding, a stated limit. */
+
+long objc_encoding_memory_result(const char *types) {
+    int eb[2] = { EB_NONE, EB_NONE };
+    size_t size, align;
+    const char *p;
+    if (!types) return -1;
+    p = skip_qualifiers(types);
+    if ((*p != '{' && *p != '[') || !layout(p, 0, eb, &size, &align, 0) || size <= 16) return -1;
+    return (long)size;
+}
+
+static void recheck_result_reliance(ObjcAnalysis *a, const char *sel);
+
+int objc_note_selector_result(ObjcAnalysis *a, const char *sel, long size) {
+    const char *cur;
+    char v[32];
+    if (!sel) return OBJC_OK;
+    if (!a->sel_result && !(a->sel_result = objc_map_create())) goto oom;
+    if (size < 0) snprintf(v, sizeof v, "-"); else snprintf(v, sizeof v, "%ld", size);
+    if (!(cur = objc_map_get(a->sel_result, sel))) { if (objc_map_put(a->sel_result, sel, v) < 0) goto oom; }
+    else if (strcmp(cur, "-") && (size < 0 || size > atol(cur)) && map_replace(a->sel_result, sel, v)) goto oom;
+    recheck_result_reliance(a, sel);
+    return OBJC_OK;
+oom:
+    return objc_fail(a, "out-of-memory", NULL, 0, "selector results");
+}
+
+long objc_selector_result_bound(const ObjcAnalysis *a, const char *sel) {
+    const char *v;
+    if (!sel || !a->have_sel_result || !a->sel_result || !(v = objc_map_get(a->sel_result, sel)) || !strcmp(v, "-")) return -1;
+    return atol(v);
+}
+
+/* As recheck_reliance: a sel_result_relied value is "LIMIT\tSITE\tSLICE", LIMIT -1 once reported. */
+static void recheck_result_reliance(ObjcAnalysis *a, const char *sel) {
+    const char *v = a->sel_result_relied ? objc_map_get(a->sel_result_relied, sel) : NULL;
+    char slice[64];
+    unsigned long long site;
+    long limit, now;
+    if (!v || sscanf(v, "%ld\t%llx\t%63[^\n]", &limit, &site, slice) != 3 || limit < 0) return;
+    if ((now = objc_selector_result_bound(a, sel)) >= 0 && now <= limit) return;
+    objc_fail(a, "struct-result-unbounded", slice, (uint64_t)site,
+              "struct-returning send of %s: a method read after this send returns more, or not in memory", sel);
+    map_replace(a->sel_result_relied, sel, "-1\t0\t-");
+}
+
+int objc_rely_selector_result(ObjcAnalysis *a, const char *sel, long limit, const char *slice, uint64_t site) {
+    char v[160];
+    const char *cur;
+    long have;
+    if (!a->sel_result_relied && !(a->sel_result_relied = objc_map_create())) goto oom;
+    if ((cur = objc_map_get(a->sel_result_relied, sel)) && ((have = atol(cur)) < 0 || have <= limit)) return OBJC_OK;
+    snprintf(v, sizeof v, "%ld\t%llx\t%s", limit, (unsigned long long)site, slice ? slice : "-");
+    if (cur ? map_replace(a->sel_result_relied, sel, v) : objc_map_put(a->sel_result_relied, sel, v) < 0) goto oom;
+    return OBJC_OK;
+oom:
+    return objc_fail(a, "out-of-memory", NULL, 0, "selector results");
 }

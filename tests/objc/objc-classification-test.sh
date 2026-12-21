@@ -1128,6 +1128,8 @@ want '-\[SuperChild(SuperCat) description\]' description floor-supported 'super 
 grep -q 'super sends are not modelled' "$T/report" && fail 'limits still say super sends are not modelled'
 grep -q 'a super send closes only when its objc_super names a reference slot of a class the artifact defines' "$T/report" ||
   fail 'limits lack the super-send rule'
+grep -q 'a struct-returning send writes only its result, at most the largest every declaration and implementation of its selector returns in memory, as its encoding lays out' "$T/report" ||
+  fail 'limits lack the struct-result rule'
 # spec: src/objc/binding.c declared_result -- a declared result is found through the artifact's own superclasses;
 #       an artifact class's own override, which declares nothing, stops the walk.
 grep '"function": "_main"' "$T/report" | grep '"selector": "init"' | grep 'result of +\[SuperBase alloc\]' |

@@ -96,6 +96,79 @@ read_artifact "$T/super-forged"
 measured super-forged
 r=$(awk -F '\t' '$1 == "evidence" && $2 == "dispatch-call" && $9 == "objc_msgSendSuper2" && $11 == "-[SuperChild init]" {print $12}' "$T/out")
 case $r in unknown:*) ;; *) fail "forged class field: receiver '$r', want unknown" ;; esac
+# spec: src/objc/macho-reader.c header, "Frame slots" -- at -Os clang builds an objc_super through a register a lea of
+#       [rbp+d] set (Recaulk builds -Os); its class field is the superrefs slot all the same.
+fxcc -Os -fno-objc-arc -c "$FX/super-sends.m" -o "$T/super-sends-os.o"
+fxcc "$T/super-sends-os.o" -o "$T/super-sends-os" -framework Foundation -lobjc
+read_artifact "$T/super-sends-os"
+measured super-sends-os
+super_of_fn '-[SuperChild init]' - SuperChild
+super_of_fn '-[SuperChild dealloc]' - SuperChild
+super_of_fn '+[SuperChild alloc]' + SuperChild
+super_of_fn '-[SuperChild(SuperCat) description]' - SuperChild
+
+# spec: src/objc/macho-reader.c header, "Bounded frames" -- objc_msgSendSuper given its objc_super's address writes
+#       nothing of the frame: self spilled and reloaded after it is still argument 0, and the selectors hoisted before a
+#       for-in loop are recovered. spills NAME [AWK]: bridge-spills.m built -Os as Recaulk builds its bridge, its
+#       assembly edited by AWK, read with the reference set's declarations.
+spills() {
+  fxcc -Os -fno-objc-arc -fno-modules ${SPILLS_CFLAGS:-} -S "$FX/bridge-spills.m" -o "$T/$1.s"
+  [ -z "${2:-}" ] || { awk "$2" "$T/$1.s" >"$T/$1.e.s" && mv "$T/$1.e.s" "$T/$1.s"; }
+  printf '\t.text\n\t.globl _fixture_spills_unknown\n_fixture_spills_unknown:\n\tretq\n' >>"$T/$1.s"
+  fxcc -c "$T/$1.s" -o "$T/$1.o" && fxcc "$T/$1.o" -o "$T/$1" -framework AppKit || fail "$1: building bridge-spills"
+  read_refs "$T/$1" --declarations; measured "$1"
+}
+spill_sends() {   # FUNCTION COLUMN: that column of FUNCTION's respondsToSelector: sends, one per line, sorted, distinct
+  awk -F '\t' -v fn="$1" -v c="$2" '$1 == "evidence" && $2 == "dispatch-call" && $11 == fn && $13 ~ /:respondsToSelector:$/ {print $c}' "$T/out" | sort -u
+}
+# AWK after the first spill in attribute_names (self's): SELF_EDIT's lines, with S the spilled slot.
+after_self_spill() {
+  printf '%s' '/^_fixture_spills_attribute_names:/ {f=1} /^_fixture_spills_action_names:/ {f=0} {print}
+    f && !d && /## 8-byte Spill/ { s=$0; sub(/^[^,]*, /, "", s); sub(/[ \t]*##.*/, "", s); d=1; '"$1"' }'
+}
+spills spills
+[ "$(spill_sends _fixture_spills_attribute_names 12)" = 'argument:0x0:-' ] ||
+  fail "bridge-spills: self's guard sends after the super send have receivers '$(spill_sends _fixture_spills_attribute_names 12 | tr '\n' ' ')', want argument 0"
+got=$(spill_sends _fixture_spills_action_names 14 | sed 's/^selref:0x[0-9a-f]*://' | sort | tr '\n' ' ')
+[ "$got" = 'fixturePerformCancel fixturePerformConfirm fixturePerformDecrement fixturePerformDelete fixturePerformIncrement fixturePerformPick fixturePerformPress fixturePerformRaise ' ] ||
+  fail "bridge-spills: the for-in body's guards ask '$got', want the eight perform selectors"
+[ "$(spill_sends _fixture_spills_action_names 12)" = 'argument:0x0:-' ] || fail "bridge-spills: the for-in body's guards are not sent to self"
+spills spills-over "$(after_self_spill 'print "\ttestq\t%rax, %rax\n\tjns\tLfx_keep\n\tmovq\t%rax, " s "\nLfx_keep:"')"
+grep -F 'Lfx_keep' "$T/spills-over.s" >/dev/null || fail 'bridge-spills: no self spill to overwrite'
+! spill_sends _fixture_spills_attribute_names 12 | grep '^argument' >/dev/null ||
+  fail 'bridge-spills: the self slot written on one path before its reload is still argument 0'
+spills spills-escape "$(after_self_spill 'print "\tleaq\t" s ", %rdi\n\tcallq\t_fixture_spills_unknown"')"
+grep -F 'callq	_fixture_spills_unknown' "$T/spills-escape.s" >/dev/null || fail 'bridge-spills: no self spill to escape'
+! spill_sends _fixture_spills_attribute_names 12 | grep '^argument' >/dev/null ||
+  fail "bridge-spills: the self slot whose address went to an unknown callee is still argument 0"
+# spec: src/objc/macho-reader.c header, "Bounded frames"; src/objc/reference.c "what a struct-returning send writes" --
+#       objc_msgSend_stret writes its result buffer and nothing else of the frame, as far as the largest result every
+#       method of its selector returns in memory. Recaulk's bridge reloads self from its slot after such a send; the
+#       fixture's compiler keeps it in a register, so the reload is put back after the call.
+after_stret() {
+  printf '%s' '/^_fixture_spills_frame_names:/ {f=1} /^_fixture_spills_note:/ {f=0} {print}
+    f && !d && /## 8-byte Spill/ { s=$0; sub(/^[^,]*, /, "", s); sub(/[ \t]*##.*/, "", s); d=1 }
+    f && d && /callq[ \t]*_objc_msgSend_stret/ { print "\tmovq\t" s ", %r14\t## fixture reload" }'
+}
+spills spills-stret "$(after_stret)"
+grep -F '## fixture reload' "$T/spills-stret.s" >/dev/null || fail 'bridge-spills: no stret send in frame_names to reload self after'
+[ "$(spill_sends _fixture_spills_frame_names 12)" = 'argument:0x0:-' ] ||
+  fail "bridge-spills: self reloaded after a struct-returning send is '$(spill_sends _fixture_spills_frame_names 12 | tr '\n' ' ')', want argument 0"
+SPILLS_CFLAGS=-DFIXTURE_FRAME=fixtureBounds spills spills-stret-mixed "$(after_stret)"
+grep -F '## fixture reload' "$T/spills-stret-mixed.s" >/dev/null || fail 'bridge-spills: no mixed stret send to reload self after'
+[ "$(spill_sends _fixture_spills_frame_names 12)" != 'argument:0x0:-' ] ||
+  fail 'bridge-spills: a struct-returning send whose selector some class returns in registers left self argument 0'
+# spec: src/objc/reference.c objc_rely_selector_result -- a shipped image's fixtureFrame, read after the code, returns
+#       in a register, so the send that relied on the artifact's 32-byte bound is cannot-measure there, once.
+fxcc -dynamiclib "$FX/stret-shipped.m" -o "$T/stret-shipped.dylib" -lobjc || fail 'stret-shipped: build'
+read_refs "$T/spills-stret" --declarations --shipped "$T/stret-shipped.dylib"
+refused 'bridge-spills, shipped register result' struct-result-unbounded
+stret_at=$("$OTOOL" -tV "$T/spills-stret" | awk '/^_fixture_spills_frame_names:/ {f=1; next} /^_/ {f=0}
+  f && /callq[ \t].*_objc_msgSend_stret$/ {print "0x" $1; exit}' | sed 's/^0x0*/0x/')
+awk -F '\t' -v a="$stret_at" '$1 == "error" && $2 == "struct-result-unbounded" && $4 == a &&
+  $5 == "struct-returning send of fixtureFrame: a method read after this send returns more, or not in memory"' "$T/out" |
+  grep . >/dev/null || fail "bridge-spills, shipped register result: no reliance error at the stret send $stret_at"
+[ "$(grep -c '^error	' "$T/out")" = 1 ] || fail "bridge-spills, shipped register result: $(grep -c '^error	' "$T/out") errors, want 1"
 
 # spec: src/objc/macho-reader.c header -- objc2 0.6: caches named by their v0 statics, literals from the fetch site, real consumers.
 fxcc "$FX/objc2-pattern.c" -o "$T/objc2" -lobjc -Wl,-U,_objc_alloc -Wl,-U,_NSSelectorFromString -Wl,-U,_fixture_nsstring
@@ -588,7 +661,7 @@ read_artifact "$T/jt-clobber10"; refused 'jt_reject_clobber, the lea hoisted' in
 #       (Apple clang 21 -Os for-in loops: tests/objc/fixtures/spilled-selector.S). The slot's own address escaping,
 #       a write that reaches it, another value on some path, any other escape of a frame address, or a stack write
 #       through an rsp of unknown offset leaves the selector unknown -- in a provider body, cannot-measure.
-unknown_sels() { awk -F '\t' '$2 == "dispatch-call" && $13 ~ /^unknown:/' "$T/out" | wc -l | tr -d ' '; }
+unknown_sels() { awk -F '\t' '$2 == "dispatch-call" && $13 !~ /^selref:/' "$T/out" | wc -l | tr -d ' '; }
 fxcc -DFORM=0 "$FX/spilled-selector.S" -o "$T/spill0" -framework Foundation -lobjc
 read_artifact "$T/spill0"
 measured 'spilled selectors'

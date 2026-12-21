@@ -4,7 +4,8 @@
  * analyzer's (tools/objc-compat/main.m); this harness never classifies.
  * With --close it also runs receiver/use closure over the loaded references. --references DIR first
  * loads DIR's argument-register catalogs alone (objc_load_gprs_catalogs), as the analyzer's reference
- * set would, so the reader bounds a call's argument registers by them. --shipped FILE then reads FILE's
+ * set would, so the reader bounds a call's argument registers by them; --declarations adds its SDK catalogs
+ * (objc_load_declarations), so a struct-returning send's result is bounded by them and the artifact's methods. --shipped FILE then reads FILE's
  * metadata alone and adds its method definitions, as src/objc/main.c add_shipped does for a shipped
  * image after the artifact's code has been read.
  * --bridge-root VA (repeatable) names an own-absent provider's root, so calls to it are bridge-call rows.
@@ -128,14 +129,14 @@ static int functions(const char *file) {
 }
 
 static int usage(void) {
-    fprintf(stderr, "usage: reader-driver --artifact FILE [--references DIR] [--shipped FILE] [--binding-receipt FILE] "
+    fprintf(stderr, "usage: reader-driver --artifact FILE [--references DIR [--declarations]] [--shipped FILE] [--binding-receipt FILE] "
                     "[--bridge-root VA]... [--close --signatures FILE [--sdk-facts FILE]]\n");
     return 2;
 }
 
 int main(int argc, char **argv) {
     ObjcAnalysis *a;
-    int i, rc, close = 0;
+    int i, rc, close = 0, whole = 0;
     size_t k;
     uint64_t *roots = NULL;
     size_t nroots = 0;
@@ -148,6 +149,7 @@ int main(int argc, char **argv) {
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--artifact") && i + 1 < argc) artifact = argv[++i];
         else if (!strcmp(argv[i], "--references") && i + 1 < argc) refs = argv[++i];
+        else if (!strcmp(argv[i], "--declarations")) whole = 1;
         else if (!strcmp(argv[i], "--shipped") && i + 1 < argc) shipped = argv[++i];
         else if (!strcmp(argv[i], "--binding-receipt") && i + 1 < argc) receipt = argv[++i];
         else if (!strcmp(argv[i], "--signatures") && i + 1 < argc) sigs = argv[++i];
@@ -160,12 +162,13 @@ int main(int argc, char **argv) {
         }
         else return usage();
     }
-    if (!artifact || ((sigs || facts) && !close)) return usage();
+    if (!artifact || ((sigs || facts) && !close) || (whole && !refs)) return usage();
     if (!(a = objc_analysis_create()) || objc_set_string(&a->artifact_path, artifact) ||
         objc_set_string(&a->binding_receipt_path, receipt) || objc_set_string(&a->signatures_path, sigs) ||
         objc_set_string(&a->facts_path, facts) || objc_set_string(&a->references_dir, refs)) { fprintf(stderr, "out of memory\n"); return 4; }
     a->bridge_roots = roots; a->n_bridge_roots = nroots;
     rc = refs ? objc_load_gprs_catalogs(a) : 0;
+    if (rc == 0 && whole) rc = objc_load_declarations(a);
     if (rc == 0) rc = objc_load_references(a);
     if (rc == 0) rc = objc_collect_artifacts(a);
     if (rc == 0 && shipped) {
