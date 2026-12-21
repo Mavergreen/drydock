@@ -27,6 +27,12 @@
 - (NSURLRequest *)request;
 - (id)webView;
 - (id)securityOrigin;
+- (void)stopLoading;
+- (id)loadHTMLString:(NSString *)html baseURL:(NSURL *)base;
+- (id)configuration;
+- (void)removeScriptMessageHandlerForName:(NSString *)name;
+- (void)removeScriptMessageHandlerForName:(NSString *)name contentWorld:(id)world;
+- (void)_close;
 - (void)evaluateJavaScript:(NSString *)source inFrame:(id)frame inContentWorld:(id)world
          completionHandler:(void (^)(id, NSError *))callback;
 @end
@@ -594,6 +600,97 @@ static BOOL marked(id json) {
     }];
 }
 
+#pragma mark explicit teardown (one variant per process)
+
+// Every variant releases the closed window, drops the frame info and KEEPS the pending reply, then
+// tears the page down: stop (stopLoading), blank (load an empty document), handler (remove the bridge
+// handler), close (private _close), all (handler, blank, stop, close). The late reply is called after.
+- (void)teardown:(NSString *)variant {
+    NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:@{@"ran": @NO, @"variant": variant}];
+    out[@"teardown"] = r;
+    BOOL all = [variant isEqual:@"all"];
+    BOOL doStop = all || [variant isEqual:@"stop"], doBlank = all || [variant isEqual:@"blank"];
+    BOOL doHandler = all || [variant isEqual:@"handler"], doClose = all || [variant isEqual:@"close"];
+    [self view:@"live" store:nil path:@"/life"];
+    [self view:@"req" store:nil path:@"/life?req=w"];
+    [self until:^{ return (BOOL)(pending[@"w"] && [self message:@"ready" where:@"req" is:@""]); } within:10 then:^{
+        id req = views[@"req"];
+        __block id unretained = req;
+        r[@"requesterDoc"] = orNull(requesters[@"w"][@"doc"]);
+        pid_t renderer = [req _webProcessIdentifier];
+        r[@"requesterRenderer"] = @(renderer);
+        r[@"rendererShared"] = @(renderer == [views[@"live"] _webProcessIdentifier]);
+        r[@"respondsToClose"] = @([req respondsToSelector:@selector(_close)]);
+        id ucc = [[req configuration] userContentController];
+        r[@"handlerRemoval"] = [ucc respondsToSelector:@selector(removeScriptMessageHandlerForName:contentWorld:)]
+            ? @"name:contentWorld:" : ([ucc respondsToSelector:@selector(removeScriptMessageHandlerForName:)] ? @"name:" : @"none");
+        id unused = [[wk(@"WKWebView") alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)
+                                              configuration:[self configWithStore:nil]];
+        watchDealloc(unused, @"control");
+        [unused release];
+        watchDealloc(req, @"req");
+        [frames removeObjectForKey:@"w"];
+        NSMutableArray *steps = [NSMutableArray array];
+        r[@"steps"] = steps;
+        @try {
+            if (doHandler) {
+                if ([r[@"handlerRemoval"] isEqual:@"name:contentWorld:"])
+                    [ucc removeScriptMessageHandlerForName:@"bridge" contentWorld:page];
+                else if ([r[@"handlerRemoval"] isEqual:@"name:"])
+                    [ucc removeScriptMessageHandlerForName:@"bridge"];
+                [steps addObject:@"handler"];
+            }
+            if (doBlank) { [req loadHTMLString:@"<!doctype html><title>blank</title>" baseURL:nil]; [steps addObject:@"blank"]; }
+            if (doStop) { [req stopLoading]; [steps addObject:@"stop"]; }
+        } @catch (NSException *e) {
+            r[@"teardownThrew"] = [e name];
+        }
+        [self after:(doBlank ? 1.0 : 0.2) do:^{
+            [self eval:@"location.href" in:unretained frame:nil done:^(id href, NSString *herr) {
+                r[@"hrefBeforeRelease"] = orNull(href ? href : herr);
+                NSWindow *window = [unretained window];
+                @try {
+                    if (doClose && [unretained respondsToSelector:@selector(_close)]) {
+                        [unretained _close];
+                        [steps addObject:@"close"];
+                    }
+                } @catch (NSException *e) {
+                    r[@"closeThrew"] = [e name];
+                }
+                [self destroy:@"req"];
+                [window release];
+                NSDate *destroyedAt = [NSDate date];
+                [self until:^{ return (BOOL)([fired containsObject:@"req"] && [fired containsObject:@"control"]); }
+                     within:3 then:^{
+                    r[@"deallocControl"] = @([fired containsObject:@"control"]);
+                    r[@"deallocated"] = @([fired containsObject:@"req"]);
+                    r[@"deallocWaitSeconds"] = @(-[destroyedAt timeIntervalSinceNow]);
+                    if (![fired containsObject:@"req"]) r[@"retainCountAfterWait"] = @([unretained retainCount]);
+                    r[@"rendererExited"] = @(kill(renderer, 0) != 0 && errno == ESRCH);
+                    void (^late)(id, NSString *) = pending[@"w"];
+                    r[@"lateReplyCalled"] = @(late != nil);
+                    if (late) {
+                        @try { late(T, nil); } @catch (NSException *e) { r[@"threw"] = [e name]; }
+                        [pending removeObjectForKey:@"w"];
+                    }
+                    [self after:1.5 do:^{
+                        id doc = r[@"requesterDoc"];
+                        BOOL got = NO;
+                        for (NSDictionary *m in [self messages:@"got"])
+                            if ([m[@"body"][@"id"] isEqual:@"w"] && [m[@"body"][@"doc"] isEqual:doc]) got = YES;
+                        r[@"requesterDocGotLateReply"] = @(got);
+                        r[@"deliveries"] = [self deliveries:@"w"];
+                        r[@"deallocatedAtEnd"] = @([fired containsObject:@"req"]);
+                        r[@"rendererExitedAtEnd"] = @(kill(renderer, 0) != 0 && errno == ESRCH);
+                        r[@"ran"] = @YES;
+                        [self finish:0];
+                    }];
+                }];
+            }];
+        }];
+    }];
+}
+
 #pragma mark dealloc holders (one variant per process)
 
 // window: release the closed NSWindow. reply: answer and drop the pending reply first (the gated
@@ -690,6 +787,7 @@ static BOOL marked(id json) {
     else if ([mode isEqual:@"unguarded-window"]) [self unguardedWindow];
     else if ([mode isEqual:@"unguarded-iframe"]) [self unguardedIframe];
     else if ([mode hasPrefix:@"holder-"]) [self holder:[mode substringFromIndex:7]];
+    else if ([mode hasPrefix:@"teardown-"]) [self teardown:[mode substringFromIndex:9]];
     else checkStep(NO, @"mode");
 }
 @end

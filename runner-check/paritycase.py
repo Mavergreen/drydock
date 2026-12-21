@@ -14,8 +14,10 @@ except ImportError:
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
 MODES = ('storage-partitions', 'secondary-window', 'iframe-access', 'host-gated-destroy',
-         'unguarded-window', 'unguarded-iframe', 'holder-window', 'holder-reply', 'holder-frame', 'holder-all')
+         'unguarded-window', 'unguarded-iframe', 'holder-window', 'holder-reply', 'holder-frame', 'holder-all',
+         'teardown-stop', 'teardown-blank', 'teardown-handler', 'teardown-close', 'teardown-all')
 HOLDERS = ('window', 'reply', 'frame', 'all')
+TEARDOWNS = ('stop', 'blank', 'handler', 'close', 'all')
 
 COMMON = b'''<!doctype html><meta charset="utf-8"><script>
 var T='@TOKEN@';
@@ -205,6 +207,14 @@ def assemble(token, records):
             part = dict(ran=False)
         holders[variant] = dict(part, status=rec['status'], timeout=rec['timeout'])
     modes['dealloc-holders'] = holders
+    teardowns = {}
+    for variant in TEARDOWNS:
+        rec = records['teardown-' + variant]
+        part = (rec['report'] or {}).get('teardown')
+        if not isinstance(part, dict):
+            part = dict(ran=False)
+        teardowns[variant] = dict(part, status=rec['status'], timeout=rec['timeout'])
+    modes['teardown'] = teardowns
     return dict(token=token, modes=modes)
 
 
