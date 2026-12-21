@@ -12,7 +12,10 @@
  *      evidence (scripts/objc-build-evidence.sh) says where each placed atom of the archive's
  *      members landed; that is only where to look. Each atom reached is compared with its member
  *      byte for byte. Relocated fields are the only bytes that may differ, and each is resolved
- *      to what the object meant: a call to an import must reach a stub for that very symbol; a
+ *      to what the object meant: a call to an import must reach a stub for that very symbol, or the
+ *      address the evidence's definitions record for it (a name the archive leaves undefined that the
+ *      link map places from another file, where the prestrip image defines it external or former
+ *      private external: Recaulk's libSystem shims); a
  *      GOT load an indirect pointer for it (or, for a symbol the provider defines, the one
  *      supported linker relaxation, movq->leaq of the same target); a reference into a provider
  *      atom must land at that atom's evidenced address plus the same offset (and that atom is
@@ -288,6 +291,14 @@ static const ObjcProviderAtom *evidence_atom(const ObjcProvider *p, const char *
     return NULL;
 }
 
+/* The evidence's definition of symbol at exactly address, or NULL. */
+static const ObjcProviderDefinition *evidence_definition(const ObjcProvider *p, const char *symbol, uint64_t address) {
+    size_t i;
+    for (i = 0; i < p->n_definitions; i++)
+        if (!strcmp(p->definitions[i].symbol, symbol) && p->definitions[i].address == address) return &p->definitions[i];
+    return NULL;
+}
+
 static int enqueue(V *v, size_t m, uint32_t s) {
     size_t i;
     for (i = 0; i < v->nwork; i++) if (v->work[i].m == m && v->work[i].s == s) return 0;
@@ -472,6 +483,10 @@ static int compare_region(V *v, size_t mi, const OSect *x, uint64_t lo, uint64_t
                     internal_target(v, mi2, si2, (uint64_t)(int64_t)c + (uint64_t)N, T, at);
                 } else {
                     const char *imp = objc_image_import_at(v->im, T);
+                    if (r.r_type == X86_64_RELOC_BRANCH && !c && evidence_definition(v->p, name, T)) {
+                        fact(v, "definition", name);
+                        break;
+                    }
                     if (r.r_type != X86_64_RELOC_BRANCH || c || !final_section_is(v, T, S_SYMBOL_STUBS, NULL) || !imp || strcmp(imp, name)) {
                         vfail(v, "provider-mapping-mismatch", at, "call to %s reaches %s", name, imp ? imp : "no stub"); break;
                     }
@@ -1931,6 +1946,60 @@ static int verify_local(ObjcAnalysis *a, ObjcProvider *p, OArchive *ar, ObjcImag
     return rc;
 }
 
+static int cmp_str(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
+
+/* 1 when the image's symbol table defines name at va as external or as a former private external (N_PEXT: the link
+ * left it non-external), the only symbols an undefined reference can bind to. */
+static int image_defines_external(const ObjcImage *im, const char *name, uint64_t va) {
+    size_t i;
+    uint8_t t;
+    uint64_t val;
+    const char *n;
+    for (i = 0; (n = objc_image_nlist(im, i, &t, &val)); i++)
+        if (!(t & N_STAB) && (t & N_TYPE) == N_SECT && (t & (N_EXT | N_PEXT)) && val == va && !strcmp(n, name)) return 1;
+    return 0;
+}
+
+/* Provider p's definitions: each name a member of ar leaves undefined and ar does not define, where the link map places
+ * an atom of that name from another file and the prestrip image defines it externally there. */
+static int map_definitions(ObjcAnalysis *a, ObjcProvider *p, const OArchive *ar, const ObjcLinkMap *map, const ObjcImage *pi, const char *link_map) {
+    char **names = NULL;
+    size_t nnames = 0, i, j;
+    int rc = OBJC_OK;
+    for (i = 0; i < ar->n && !rc; i++)
+        for (j = 0; j < ar->m[i].nsyms; j++) {
+            const struct nlist_64 *n = &ar->m[i].nl[j];
+            const char *name = objc_obj_sym_name(&ar->m[i], (uint32_t)j);
+            size_t mi; uint32_t si;
+            if ((n->n_type & N_STAB) || (n->n_type & N_TYPE) != N_UNDF || !(n->n_type & N_EXT) || n->n_value || !name[0] ||
+                !archive_defines(ar, name, &mi, &si))
+                continue;
+            if (objc_strv_push(&names, &nnames, name)) { rc = objc_fail(a, "out-of-memory", NULL, 0, "definitions"); break; }
+        }
+    if (nnames) qsort(names, nnames, sizeof *names, cmp_str);
+    for (j = 0; j < map->natoms && !rc; j++) {
+        const ObjcMapAtom *t = &map->atoms[j];
+        const ObjcMapFile *f = t->file < 0 ? NULL : &map->files[t->file];
+        char rp[PATH_MAX], file[PATH_MAX + 260];
+        ObjcProviderDefinition *g;
+        size_t q;
+        if (!f || !t->name || !nnames || !bsearch(&t->name, names, nnames, sizeof *names, cmp_str)) continue;
+        if (f->archive && realpath(f->archive, rp) && !strcmp(rp, p->archive)) continue;
+        if (!image_defines_external(pi, t->name, t->addr)) continue;
+        for (q = 0; q < p->n_definitions && strcmp(p->definitions[q].symbol, t->name); q++) ;
+        if (q < p->n_definitions) { rc = objc_fail(a, "malformed-link-map", NULL, t->addr, "%s places %s twice", link_map, t->name); break; }
+        if (f->archive) snprintf(file, sizeof file, "%s(%s)", f->archive, f->member);
+        else snprintf(file, sizeof file, "%s", f->path);
+        if (!(g = realloc(p->definitions, (p->n_definitions + 1) * sizeof *g))) { rc = objc_fail(a, "out-of-memory", NULL, 0, "definitions"); break; }
+        p->definitions = g; g = &g[p->n_definitions++]; memset(g, 0, sizeof *g);
+        g->address = t->addr; g->size = t->size;
+        if (objc_set_string(&g->symbol, t->name) || objc_set_string(&g->file, file)) { rc = objc_fail(a, "out-of-memory", NULL, 0, "definitions"); break; }
+    }
+    for (i = 0; i < nnames; i++) free(names[i]);
+    free(names);
+    return rc;
+}
+
 int objc_map_provider_link(ObjcAnalysis *a, const char *final, const char *prestrip, const char *link_map) {
     ObjcImage *pi = NULL;
     ObjcLinkMap map;
@@ -2001,6 +2070,8 @@ int objc_map_provider_link(ObjcAnalysis *a, const char *final, const char *prest
             }
         }
     }
+    for (i = 0; i < a->n_providers; i++)
+        if ((rc = map_definitions(a, &a->providers[i], &ars[i], &map, pi, link_map))) goto out;
     for (j = 0; j < nlocals; j++)
         if (verify_local(a, &a->providers[locals[j].provider], &ars[locals[j].provider], pi, &locals[j])) { rc = OBJC_CANNOT_MEASURE; goto out; }
     rc = OBJC_OK;

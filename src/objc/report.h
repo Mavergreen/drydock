@@ -706,6 +706,8 @@ int objc_image_lsda(const ObjcImage *im, const uint64_t *ranges, size_t n, uint6
 
 /* ---- providers (provider.c; main.m parses their JSON) ---- */
 typedef struct { char *member, *symbol; uint64_t address, size; } ObjcProviderAtom;
+/* An external definition outside the provider's archive that the link map places for a name its members leave undefined. */
+typedef struct { char *symbol, *file; uint64_t address, size; } ObjcProviderDefinition;
 typedef struct { char *name, *sha256; } ObjcProviderMember;
 typedef struct ObjcProviderMethod { char *kind, *selector, *encoding, *impl_symbol; } ObjcProviderMethod;
 typedef struct { char *impl_symbol, *selector; int used; } ObjcSuperFallback;
@@ -738,6 +740,7 @@ typedef struct ObjcProvider {
     char *ev_declaration_sha256, *ev_archive_sha256;
     ObjcProviderMember *members; size_t n_members;
     ObjcProviderAtom *atoms; size_t n_atoms;
+    ObjcProviderDefinition *definitions; size_t n_definitions;
     /* Verification. */
     int active;
     char *reason;               /* why inactive, or what made it active */

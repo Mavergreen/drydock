@@ -882,7 +882,9 @@ static int load_evidence_providers(ObjcAnalysis *a, const json_t *list) {
     json_array_foreach(list, ci, c) {
         ObjcProvider *p = NULL;
         size_t i;
-        if (!exact_keys(c, KEYS("provider_id", "declaration_sha256", "archive_sha256", "members", "atoms")) ||
+        if (!(exact_keys(c, KEYS("provider_id", "declaration_sha256", "archive_sha256", "members", "atoms")) ||
+              (exact_keys(c, KEYS("provider_id", "declaration_sha256", "archive_sha256", "members", "atoms", "definitions")) &&
+               arr(c, "definitions") && json_array_size(arr(c, "definitions")))) ||
             !arr(c, "members") || !arr(c, "atoms"))
             return objc_fail(a, "malformed-build-evidence", NULL, 0, "a provider record lacks or adds keys");
         for (i = 0; i < a->n_providers; i++) if (S(c, "provider_id") && !strcmp(a->providers[i].provider_id, S(c, "provider_id"))) p = &a->providers[i];
@@ -913,6 +915,23 @@ static int load_evidence_providers(ObjcAnalysis *a, const json_t *list) {
             p->atoms = g; g = &g[p->n_atoms++]; memset(g, 0, sizeof *g);
             g->address = va; g->size = size;
             if (objc_set_string(&g->member, S(m, "member")) || objc_set_string(&g->symbol, S(m, "symbol"))) return objc_fail(a, "out-of-memory", NULL, 0, "atom");
+        }
+        json_array_foreach(arr(c, "definitions"), mi, m) {
+            ObjcProviderDefinition *g;
+            uint64_t size = 0;
+            size_t q;
+            const char *addr = S(m, "address");
+            char *end = NULL;
+            unsigned long long va = addr && !strncmp(addr, "0x", 2) ? strtoull(addr + 2, &end, 16) : 0;
+            if (!exact_keys(m, KEYS("symbol", "file", "address", "size")) || !str(m, "symbol") || !str(m, "file") ||
+                !end || *end || !json_count(member(m, "size"), &size))
+                return objc_fail(a, "malformed-build-evidence", NULL, 0, "provider %s definition", p->provider_id);
+            for (q = 0; q < p->n_definitions && strcmp(p->definitions[q].symbol, S(m, "symbol")); q++) ;
+            if (q < p->n_definitions) return objc_fail(a, "malformed-build-evidence", NULL, 0, "provider %s defines %s twice", p->provider_id, S(m, "symbol"));
+            if (!(g = realloc(p->definitions, (p->n_definitions + 1) * sizeof *g))) return objc_fail(a, "out-of-memory", NULL, 0, "definition");
+            p->definitions = g; g = &g[p->n_definitions++]; memset(g, 0, sizeof *g);
+            g->address = va; g->size = size;
+            if (objc_set_string(&g->symbol, S(m, "symbol")) || objc_set_string(&g->file, S(m, "file"))) return objc_fail(a, "out-of-memory", NULL, 0, "definition");
         }
     }
     return OBJC_OK;
@@ -1942,7 +1961,18 @@ static int build_evidence_main(int argc, char **argv) {
             kaddr(&o, "address", p->atoms[j].address, 0); key(&o, "size", 0); fmt(&o, "%llu", (unsigned long long)p->atoms[j].size);
             raw(&o, "}");
         }
-        raw(&o, "]}");
+        raw(&o, "]");
+        if (p->n_definitions) {
+            key(&o, "definitions", 0); raw(&o, "[");
+            for (j = 0; j < p->n_definitions; j++) {
+                raw(&o, j ? ",\n  " : "\n  ");
+                raw(&o, "{"); kstr(&o, "symbol", p->definitions[j].symbol, 1); kstr(&o, "file", p->definitions[j].file, 0);
+                kaddr(&o, "address", p->definitions[j].address, 0); key(&o, "size", 0); fmt(&o, "%llu", (unsigned long long)p->definitions[j].size);
+                raw(&o, "}");
+            }
+            raw(&o, "]");
+        }
+        raw(&o, "}");
     }
     raw(&o, "]}\n");
     objc_analysis_destroy(a);

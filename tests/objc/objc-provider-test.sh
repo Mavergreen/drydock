@@ -87,6 +87,7 @@ nonzero() { [ "$rc" != 0 ] || fail "$1: exit 0"; [ "$(verdict)" != "provided " ]
 reason_has() { grep -F "\"reason\": \"$1" "$T/report" >/dev/null || grep -F "$1" "$T/report" | grep '"reason"' >/dev/null || fail "$2: the provider reason does not say '$1'"; }
 exit_is() { [ "$rc" = "$1" ] || fail "$2: exit $rc, want $1"; }
 error_is() { grep "\"code\": \"$1\"" "$T/report" >/dev/null || fail "$2: no $1 error"; }
+says() { grep -F -- "$1" "$T/report" >/dev/null || fail "$2: the report does not say '$1': $(grep -F '"code"' "$T/report" | head -3)"; }
 # spec: src/objc/provider.c header -- full ARTIFACT PRESTRIP MAP NAME: evidence then a strict analysis.
 full() {
   evidence "$1" "$2" "$3" "$T/ev/$4.json"; [ "$rc" = 0 ] || fail "$4: build evidence exit $rc"
@@ -238,6 +239,40 @@ mv "$T/root/bin/rooted" "$T/rooted.prestrip"
 full "$T/root/bin/rooted" "$T/rooted.prestrip" "$T/maps/rooted.map" stripped
 positive 'stripped final artifact with prestrip evidence'
 cp "$T/rooted.prestrip" "$T/root/bin/rooted"
+! grep '"definitions"' "$T/ev/rooted.json" >/dev/null || fail 'definitions: evidence with no outside definition records the key'
+
+# spec: src/objc/provider.c header -- a provider member's direct call to a function another archive defines (Recaulk's
+#       librecaulk-libsystem.a shims) reaches the definition the link map places for that name: the evidence records
+#       it, and the call is attested by it alone. The fixture's register member calls method_getName.
+if [ "$real" = 0 ]; then
+  mkdir -p "$T/shim"
+  printf 'void *method_getName(void *m) { return m; }\n' >"$T/shim/shim.c"
+  # platform: Recaulk's shims are private externs (-fvisibility=hidden), which the link leaves non-external.
+  for vis in default hidden; do
+    fxcc -Os -fvisibility=$vis -c "$T/shim/shim.c" -o "$T/shim/shim-$vis.o" || fail "definitions: compiling the $vis shim"
+    rm -f "$T/shim/libshim.a"; cp "$T/shim/shim-$vis.o" "$T/shim/shim.o"; static_lib "$T/shim/libshim.a" "$T/shim/shim.o"
+    consumer "$T/root/bin/shimmed-$vis" "$ALL" -Wl,-force_load,"$T/shim/libshim.a"
+    if [ "$vis" = hidden ]; then
+      "$NM" -m "$T/root/bin/shimmed-$vis" | grep -F 'non-external (was a private external) _method_getName' >/dev/null ||
+        fail 'definitions: the hidden shim is not a former private external in the final image'
+    fi
+    full "$T/root/bin/shimmed-$vis" "$T/root/bin/shimmed-$vis" "$T/root/bin/shimmed-$vis.map" shimmed-$vis
+    positive "definitions: a provider call to a $vis definition another archive places"
+    grep '"symbol": "_method_getName", "file": "[^"]*libshim\.a(shim\.o)", "address": "0x' "$T/ev/shimmed-$vis.json" >/dev/null ||
+      fail "definitions: the evidence does not record libshim.a(shim.o)'s $vis _method_getName"
+  done
+  sed '/"symbol": "_method_getName", "file"/s/"address": "0x[0-9a-f]*"/"address": "0x1000"/' "$T/ev/shimmed-hidden.json" >"$T/ev/shimmed-moved.json"
+  analyze "$T/root/bin/shimmed-hidden" --build-evidence "$T/ev/shimmed-moved.json" --provider-prefix "$PFX"
+  exit_is 4 'definitions: recorded elsewhere'; error_is provider-mapping-mismatch 'definitions: recorded elsewhere'
+  says 'call to _method_getName reaches' 'definitions: recorded elsewhere'; nonzero 'definitions: recorded elsewhere'
+  sed 's/"symbol": "_method_getName", "file"/"symbol": "_method_getNameX", "file"/' "$T/ev/shimmed-hidden.json" >"$T/ev/shimmed-renamed.json"
+  analyze "$T/root/bin/shimmed-hidden" --build-evidence "$T/ev/shimmed-renamed.json" --provider-prefix "$PFX"
+  exit_is 4 'definitions: recorded under another name'; error_is provider-mapping-mismatch 'definitions: recorded under another name'
+  nonzero 'definitions: recorded under another name'
+  sed 's/"definitions": \[/"definitions": [{"symbol": 1}, /' "$T/ev/shimmed-hidden.json" >"$T/ev/shimmed-bad.json"
+  analyze "$T/root/bin/shimmed-hidden" --build-evidence "$T/ev/shimmed-bad.json" --provider-prefix "$PFX"
+  exit_is 4 'definitions: a malformed record'; error_is malformed-build-evidence 'definitions: a malformed record'
+fi
 
 # spec: src/objc/main.c (load_provider_prefix) -- schema 2: groups under `providers`, schema-1-shaped entries under
 #       `legacy_providers`, exact key sets, no (class, kind, selector) claimed twice; evidence records a group once.
@@ -397,7 +432,6 @@ tab_verdict() { grep "\"selector\": \"$1\"" "$T/report" | grep '"function": "_ma
 tab_all() {  # tab_all VERDICT WHY: the consumer's send of each of the six members is VERDICT
   for s in $TAB_SELS; do got=$(tab_verdict "$s"); [ "$got" = "$1 " ] || fail "$2: $s is '${got:-no finding}', want $1 (exit $rc)"; done
 }
-says() { grep -F -- "$1" "$T/report" >/dev/null || fail "$2: the report does not say '$1': $(grep -F '"code"' "$T/report" | head -3)"; }
 group_refused() {  # group_refused WHY CODE TEXT: cannot-measure with CODE saying TEXT, and no member provided
   exit_is 4 "$1"; error_is "$2" "$1"; says "$3" "$1"; tab_all unsupported "$1"
 }
