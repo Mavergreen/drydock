@@ -475,6 +475,12 @@ self_alloc | grep '"verdict": "floor-supported"' | grep -F 'self of verified +[N
 group_prefix selfescape -DSELF_SEND -DSELF_ESCAPE; group selfescape selfescape
 self_alloc | grep -F 'self of verified' >/dev/null && fail 'group: SELF_ESCAPE: a second reference into the member still typed self'
 self_alloc | grep '"verdict"' >/dev/null || fail 'group: SELF_ESCAPE: no finding for [self alloc]'
+# spec: src/objc/method-self.c header -- a function only the member calls, with its argument 0, has that argument.
+helper_alloc() { grep '"function": "_fixture_tab_make"' "$T/report" | grep '"selector": "alloc"'; }
+group_prefix selfhelper -DSELF_SEND -DSELF_HELPER; group selfhelper selfhelper
+exit_is 0 'group: SELF_HELPER'
+helper_alloc | grep '"verdict": "floor-supported"' | grep -F 'self of +[NSWindow ...], which every call to the function at' >/dev/null ||
+  fail "group: SELF_HELPER: [cls alloc] in the member's helper is not closed by the group's class: $(helper_alloc)"
 group_prefix reorder -DREORDER; group reorder reorder
 exit_is 0 'group: REORDER provided'; tab_all provided 'group: REORDER provided'
 

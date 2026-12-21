@@ -693,7 +693,11 @@ static int self_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
     size_t k;
     if (s->receiver || !s->selector || e->receiver.form != OBJC_VAL_ARGUMENT || e->receiver.ref || !e->name || strstr(e->name, "Super"))
         return 0;
-    if ((m = objc_self_imp_at(a, e->slice, e->address))) {
+    if ((m = objc_self_imp_at(a, e->slice, e->address)) && m->helper) {
+        owner = m->owner; kind = m->kind;
+        snprintf(basis, sizeof basis, "self of %s[%s ...], which every call to the function at 0x%llx passes", kind, owner,
+                 (unsigned long long)m->lo);
+    } else if (m) {
         owner = m->owner; kind = m->kind;
         snprintf(basis, sizeof basis, "self of %s[%s ...] (0x%llx), the artifact's method", kind, owner, (unsigned long long)m->lo);
     } else if ((g = objc_group_imp_at(a, e->address, &k))) {

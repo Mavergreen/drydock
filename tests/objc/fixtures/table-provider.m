@@ -56,11 +56,20 @@ static BOOL allowsAutomatic = YES;
 #ifdef SELF_SEND
 // SELF_SEND: the class method sends +alloc to its receiver, as Recaulk's factories send [self alloc]; with SELF_ESCAPE
 // its address is also stored in data, a second reference into it.
+#ifdef SELF_HELPER
+// SELF_HELPER: the member hands its receiver to a helper that sends +alloc, as Recaulk's button() does.
+static __attribute__((noinline)) id fixture_tab_make(void *cls) { return [(__bridge Class)cls alloc]; }
+BOOL FixtureTab_allowsAutomaticWindowTabbing(void *cls, SEL _cmd) {
+    (void)_cmd;
+    return allowsAutomatic && fixture_tab_make(cls) != nil;
+}
+#else
 BOOL FixtureTab_allowsAutomaticWindowTabbing(void *cls, SEL _cmd) {
     (void)_cmd;
     id w = [(__bridge Class)cls alloc];
     return allowsAutomatic && w != nil;
 }
+#endif
 #ifdef SELF_ESCAPE
 void *fixture_tab_escape = (void *)FixtureTab_allowsAutomaticWindowTabbing;
 #endif

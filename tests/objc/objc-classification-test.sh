@@ -1163,6 +1163,11 @@ want '-\[NSString(SelfCat) selfLen\]' length floor-supported 'self of -[NSString
 # Only upgrades: a selector the class's chain lacks keeps its untyped verdict; so does SelfTwin's send of SelfOwn's.
 want '-\[SelfOwn go\]' nowhere unresolved 'receiver is incoming argument 0'
 want '-\[SelfTwin twin\]' mine unresolved 'receiver is incoming argument 0'
+# A function only SelfOwn's methods call or jump to, with their self, has SelfOwn's self; one main also calls, or
+# SelfTwin's method too, does not.
+want '_self_help' mine floor-supported 'self of -[SelfOwn ...], which every call to the function at'
+want '_shared_help' mine unresolved 'receiver is incoming argument 0'
+want '_twin_help' pair unresolved 'receiver is incoming argument 0'
 self_go_untyped() {
   analyze "$T/root/bin/$1" strict
   want '-\[SelfOwn go\]' mine unresolved 'receiver is incoming argument 0'

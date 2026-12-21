@@ -1898,6 +1898,24 @@ int objc_bridge_roots(ObjcAnalysis *a) {
     return OBJC_OK;
 }
 
+int objc_self_callers(ObjcAnalysis *a) {
+    size_t i, j, k;
+    for (i = 0; i < a->n_providers; i++) {
+        const ObjcProvider *p = &a->providers[i];
+        if (p->own_absent || p->legacy || !p->have_evidence) continue;
+        for (j = 0; j < p->n_methods; j++) {
+            char sym[300];
+            uint64_t *g;
+            snprintf(sym, sizeof sym, "_%s", p->methods[j].impl_symbol);
+            for (k = 0; k < p->n_atoms && strcmp(p->atoms[k].symbol, sym); k++) ;
+            if (k == p->n_atoms) continue;
+            if (!(g = realloc(a->self_callers, (a->n_self_callers + 1) * sizeof *g))) return objc_fail(a, "out-of-memory", NULL, 0, "self callers");
+            a->self_callers = g; g[a->n_self_callers++] = p->atoms[k].address;
+        }
+    }
+    return OBJC_OK;
+}
+
 int objc_verify_providers(ObjcAnalysis *a) {
     ObjcImage *im = NULL;
     size_t i, j, k;

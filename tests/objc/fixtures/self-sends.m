@@ -3,12 +3,23 @@
 @interface SelfOwn : NSObject
 - (void)go;
 - (void)mine;
+- (void)helped;
+- (void)helpedToo;
+- (void)pair;
 @end
 @interface SelfOwn (Elsewhere)
 - (void)nowhere;
 @end
+// Helpers: self_help only SelfOwn's methods call, with their self; shared_help main calls too; twin_help SelfTwin's.
+static __attribute__((noinline)) void self_help(id me) { [me mine]; }
+static __attribute__((noinline)) void shared_help(id me) { [me mine]; }
+static __attribute__((noinline)) void twin_help(id me) { [me pair]; }
+
 @implementation SelfOwn
 - (void)mine {}
+- (void)pair {}
+- (void)helped { self_help(self); shared_help(self); twin_help(self); }
+- (void)helpedToo { self_help(self); }
 - (void)go { [self mine]; NSLog(@"%@", [self description]); [self nowhere]; }
 + (id)make { return [self new]; }
 @end
@@ -19,9 +30,11 @@
 
 @interface SelfTwin : NSObject
 - (void)twin;
+- (void)pair;
 @end
 @implementation SelfTwin
-- (void)twin { [self mine]; }
+- (void)pair {}
+- (void)twin { [self mine]; twin_help(self); }
 @end
 
 @implementation NSString (SelfCat)
@@ -31,6 +44,9 @@
 int main(void) {
     id o = [SelfOwn make];
     [o go];
+    [o helped];
+    [o helpedToo];
+    shared_help(o);
     [[SelfTwin new] twin];
     NSLog(@"%lu", (unsigned long)[@"x" selfLen]);
     return 0;

@@ -23,7 +23,7 @@
 static const char *KIND[] = {
     "class", "category", "method", "selref", "classref", "metadata-use", "sel-cache",
     "class-cache", "cache-fetch", "cache-use", "sel-register", "class-lookup", "dispatch-call",
-    "method-registration", "sel-computed", "bridge-call",
+    "method-registration", "sel-computed", "bridge-call", "self-call",
 };
 static const char *FORM[] = {
     "none", "unknown", "argument", "sel-cache", "class-cache", "selref", "classref", "sel-literal",

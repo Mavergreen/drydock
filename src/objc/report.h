@@ -42,7 +42,10 @@ typedef enum {
      * refused, only under defer_computed_selectors; provider.c refuses it unless a verified group explains it. */
     OBJC_EV_SEL_COMPUTED,
     /* A call or jump at address to target, one of bridge_roots; receiver is rdi's operand. */
-    OBJC_EV_BRIDGE_CALL
+    OBJC_EV_BRIDGE_CALL,
+    /* A direct call or tail jump at address to target, another function's start, from an implementation a method list
+     * or self_callers names, passing the caller's own argument 0 in rdi (method-self.c types the callee's argument 0). */
+    OBJC_EV_SELF_CALL
 } ObjcEvidenceKind;
 
 /* Where a register value at a dispatch site came from, as the reader's per-function value
@@ -306,6 +309,7 @@ typedef struct {
     int metadata_only;            /* read only load commands and Objective-C metadata, no code */
     int defer_computed_selectors; /* a computed sel_registerName is OBJC_EV_SEL_COMPUTED, not refused (analyze, with a group) */
     uint64_t *bridge_roots; size_t n_bridge_roots; /* own-absent roots' final addresses: calls to them are OBJC_EV_BRIDGE_CALL */
+    uint64_t *self_callers; size_t n_self_callers; /* schema-2 group members' implementations: their calls are OBJC_EV_SELF_CALL */
     char **rpaths; size_t n_rpaths;               /* the measured slice's LC_RPATHs */
     ObjcShipped *shipped; size_t n_shipped;       /* the shipped closure beyond the artifact (main.m) */
     char **image_paths; size_t n_image_paths;     /* 0 the artifact's path relative to the root, k shipped[k - 1]'s */
@@ -633,8 +637,9 @@ void objc_cites_text(const ObjcCite *c, size_t n, char *buf, size_t bufsz);
  * per send. 0 measured, 4 cannot-measure. */
 int objc_classify_findings(ObjcAnalysis *a);
 /* method-self.c: each implementation a method list of the artifact names, [lo, hi), with its list, class and kind;
- * untyped when its argument 0 is not that class's (the file's header). Strings borrowed from the evidence. */
-typedef struct ObjcSelfImp { uint64_t lo, hi, list; const char *slice, *owner, *kind; int untyped; } ObjcSelfImp;
+ * untyped when its argument 0 is not that class's (the file's header). helper: a function only such implementations,
+ * or a verified group's, call with their own argument 0 (list 0). Strings borrowed from the evidence or providers. */
+typedef struct ObjcSelfImp { uint64_t lo, hi, list; const char *slice, *owner, *kind; int untyped, helper; } ObjcSelfImp;
 int objc_method_selves(ObjcAnalysis *a);
 const ObjcSelfImp *objc_self_imp_at(const ObjcAnalysis *a, const char *slice, uint64_t va);
 /* Whether classify.c measures a respondsToSelector: guard of send `si`'s own selector. */
@@ -788,6 +793,8 @@ int objc_add_provider(ObjcAnalysis *a, ObjcProvider **out);
 int objc_verify_providers(ObjcAnalysis *a);
 /* Before the artifact is read: bridge_roots, each own-absent group's evidenced _ROOT address (none unplaced). 0 or 4. */
 int objc_bridge_roots(ObjcAnalysis *a);
+/* Fills a->self_callers with each schema-2 group's member implementation addresses (OBJC_EV_SELF_CALL). 0 or 4. */
+int objc_self_callers(ObjcAnalysis *a);
 /* The verified, active absent-only group whose member IMP holds va (*member its index) and every reference into whose
  * member IMPs is its constructor's registration (provider.c header, "Groups" (7)); or NULL. */
 const ObjcProvider *objc_group_imp_at(const ObjcAnalysis *a, uint64_t va, size_t *member);

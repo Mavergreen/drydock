@@ -493,6 +493,21 @@ static int is_bridge_root(const Slice *s, uint64_t target) {
     return 0;
 }
 
+/* Whether the function at `fn` is an implementation whose argument 0 may be typed: one a method list of this slice
+ * names, or a schema-2 group member's (self_callers). Its direct calls passing that argument are OBJC_EV_SELF_CALL. */
+static int is_self_caller(const Slice *s, uint64_t fn) {
+    size_t i;
+    for (i = 0; i < s->nmret; i++) if (s->mret[i].imp == fn) return 1;
+    for (i = 0; i < s->a->n_self_callers; i++) if (s->a->self_callers[i] == fn) return 1;
+    return 0;
+}
+
+static int is_start(const Slice *s, uint64_t va) {
+    size_t lo = 0, hi = s->nstarts;
+    while (lo < hi) { size_t mid = lo + (hi - lo) / 2; if (s->starts[mid] < va) lo = mid + 1; else hi = mid; }
+    return lo < s->nstarts && s->starts[lo] == va;
+}
+
 static int add_bridge_call(Slice *s, uint64_t addr, uint64_t target, const ObjcValue *recv) {
     ObjcEvidence e;
     memset(&e, 0, sizeof e);
@@ -2962,6 +2977,7 @@ static int scan_function(Slice *s, const Sect *x, uint64_t lo, uint64_t hi,
     uint64_t ip = lo;
     size_t n = 0, k;
     int touches_cache = 0;   /* only a function that names a cache can store into one via a register */
+    int self_caller;
     Entry *entries = NULL; size_t nentries = 0;
     uint64_t *cand = NULL; size_t ncand = 0;   /* forward rip-relative lea targets in this function */
     Flow flow;
@@ -3010,6 +3026,7 @@ static int scan_function(Slice *s, const Sect *x, uint64_t lo, uint64_t hi,
     memset(&flow, 0, sizeof flow);
 
 #define REG_VAL(reg, va, def) reg_value(s, &flow, base, x->addr, *ipbuf, *insbuf, n, k, reg, va, def)
+    self_caller = is_self_caller(s, lo);
     for (k = 0; k < n; k++) {
         const Ins *in = &(*insbuf)[k];
         uint64_t site = (*ipbuf)[k], target = 0;
@@ -3056,6 +3073,17 @@ static int scan_function(Slice *s, const Sect *x, uint64_t lo, uint64_t hi,
                 operand_of(s, kd, va, def, &recv, text, sizeof text);
                 if (add_bridge_call(s, site, target, &recv)) { flow_free(&flow); return s->status; }
                 continue;
+            }
+            if (!through_ptr && !p && self_caller && target != lo && is_start(s, target)) {   /* a call or tail jump */
+                uint64_t va, def;
+                char text[MAX_LITERAL];
+                ObjcValue arg0;
+                int kd = REG_VAL(REG_RDI, &va, &def);
+                if (kd < 0) { flow_free(&flow); return fail(s, "out-of-memory", site, "%s", "flow"); }
+                operand_of(s, kd, va, def, &arg0, text, sizeof text);
+                if (arg0.form == OBJC_VAL_ARGUMENT && arg0.ref == 0 &&
+                    add_ev(s, OBJC_EV_SELF_CALL, site, target, NULL, NULL, NULL, NULL, NULL))
+                    { flow_free(&flow); return s->status; }
             }
             if (!f && call_kind(s, target) == 1 && !p) {   /* Sel::register_unchecked(name) */
                 if (producer_site(s, &flow, base, x, *ipbuf, *insbuf, n, k, IMP_SEL_PRODUCER,
