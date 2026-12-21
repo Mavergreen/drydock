@@ -770,6 +770,9 @@ int objc_add_provider(ObjcAnalysis *a, ObjcProvider **out);
 int objc_verify_providers(ObjcAnalysis *a);
 /* Before the artifact is read: bridge_roots, each own-absent group's evidenced _ROOT address (none unplaced). 0 or 4. */
 int objc_bridge_roots(ObjcAnalysis *a);
+/* The verified, active absent-only group whose member IMP holds va (*member its index) and every reference into whose
+ * member IMPs is its constructor's registration (provider.c header, "Groups" (7)); or NULL. */
+const ObjcProvider *objc_group_imp_at(const ObjcAnalysis *a, uint64_t va, size_t *member);
 /* The own-absent group, active or dormant and receiver_known, one of whose member IMPs holds va (*member its index), or
  * NULL. */
 const ObjcProvider *objc_bridge_imp_at(const ObjcAnalysis *a, uint64_t va, size_t *member);

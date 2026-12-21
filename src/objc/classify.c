@@ -688,11 +688,19 @@ static int self_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
     const ObjcSelfImp *m;
     char basis[768];
     Verdict t;
-    if (s->receiver || !s->selector || e->receiver.form != OBJC_VAL_ARGUMENT || e->receiver.ref || !e->name ||
-        strstr(e->name, "Super") || !(m = objc_self_imp_at(a, e->slice, e->address)))
+    const ObjcProvider *g;
+    const char *owner, *kind;
+    size_t k;
+    if (s->receiver || !s->selector || e->receiver.form != OBJC_VAL_ARGUMENT || e->receiver.ref || !e->name || strstr(e->name, "Super"))
         return 0;
-    snprintf(basis, sizeof basis, "self of %s[%s ...] (0x%llx), the artifact's method", m->kind, m->owner, (unsigned long long)m->lo);
-    if (objc_set_string(&s->receiver, m->owner) || objc_set_string(&s->method_kind, m->kind)) return 0;
+    if ((m = objc_self_imp_at(a, e->slice, e->address))) {
+        owner = m->owner; kind = m->kind;
+        snprintf(basis, sizeof basis, "self of %s[%s ...] (0x%llx), the artifact's method", kind, owner, (unsigned long long)m->lo);
+    } else if ((g = objc_group_imp_at(a, e->address, &k))) {
+        owner = g->cls; kind = g->methods[k].kind;
+        snprintf(basis, sizeof basis, "self of verified %s[%s %s] of %s", kind, owner, g->methods[k].selector, g->provider_id);
+    } else return 0;
+    if (objc_set_string(&s->receiver, owner) || objc_set_string(&s->method_kind, kind)) return 0;
     s->exact = 0;
     measured_verdict(a, si, &t);
     if (t.v == OBJC_FLOOR_SUPPORTED || t.v == OBJC_GUARDED || t.v == OBJC_PROVIDED) {

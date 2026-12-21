@@ -91,6 +91,12 @@
  * and kind ("+" being a send to the class object) on a receiver whose floor chain includes its
  * class into `provided`.
  *
+ * (7) Argument 0 of an active group's member is its class object ("+") or an instance of it ("-"), or a subclass's, when
+ * every reference into a member's function -- its address to the next function start -- is a load or address the
+ * constructor's run executed in a function it explored, a pointer in data that run read as an initial value (a table
+ * row), or a branch inside it to anywhere but its entry; classify.c uses
+ * that only to close a send (method-self.c's rule).
+ *
  * An own-absent group (guard "own-absent") names no class: the app calls its activation root, whose member has no
  * initializer (else unsupported-provider), once per class, and the root only adds the members to that class. 1, 2 and
  * 4 hold, the root and every member's implementation verified; nothing is checked against the initializer table.
@@ -1181,6 +1187,8 @@ oom:
     goto out;
 }
 
+static int imp_ranges(ObjcAnalysis *a, ObjcProvider *p, const ObjcImage *im, const uint64_t *impva);
+static int imp_known(const ObjcProvider *p, const ObjcImage *im, const ObjcRegResult *r, uint64_t rlo, uint64_t rhi);
 /* A group's registration, derived from its constructor over its verified code; what it found, for the reason. */
 static int group_derived(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im, const OArchive *ar, const char *rootm, char *what, size_t n) {
     ObjcRegResult r;
@@ -1206,6 +1214,11 @@ static int group_derived(ObjcAnalysis *a, ObjcProvider *p, ObjcImage *im, const 
         rc = objc_fail(a, "provider-unmeasurable", NULL, 0, "%s: %s: %s", p->provider_id, r.code, r.why);
     else rc = group_verdict(a, p, p->cls, &r, p->constructor, root, impva, &clean);
     if (!rc) rc = group_covered(a, p, im, &r, NULL, root, impva);
+    if (!rc && !(rc = imp_ranges(a, p, im, impva))) {   /* the header's "Groups" (7): argument 0 of a member */
+        int known = imp_known(p, im, &r, 0, 0);
+        if (known == -2) rc = objc_fail(a, "out-of-memory", NULL, 0, "provider");
+        p->receiver_known = known == 1;
+    }
     if (!rc && r.n_selreg && (!(p->literal_sel_sites = calloc(r.n_selreg, sizeof *p->literal_sel_sites)) ||
                               !(p->sel_sites = calloc(r.n_selreg, sizeof *p->sel_sites))))
         rc = objc_fail(a, "out-of-memory", NULL, 0, "provider");
@@ -1379,7 +1392,8 @@ static int imp_ranges(ObjcAnalysis *a, ObjcProvider *p, const ObjcImage *im, con
 
 /* The header's own-absent (5): whether every reference into a member IMP is the root registering it. With a run r, a
  * load or address the run executed in a function it explored; with none (a dormant group), one from the root itself,
- * [rlo, rhi). Either way, a branch inside an IMP to anywhere but its entry. */
+ * [rlo, rhi); and for a group not own-absent, a pointer in data its run read as an initial value (a table row). Either
+ * way, a branch inside an IMP to anywhere but its entry. */
 typedef struct { const ObjcProvider *p; const ObjcRegResult *r; uint64_t rlo, rhi; } ImpRefs;
 static int imp_ref(void *ctx, uint64_t site, uint64_t target, int kind) {
     const ImpRefs *w = ctx;
@@ -1387,6 +1401,12 @@ static int imp_ref(void *ctx, uint64_t site, uint64_t target, int kind) {
     for (k = 0; k < w->p->n_methods && !(target >= w->p->imp_lo[k] && target < w->p->imp_hi[k]); k++) ;
     if (k < w->p->n_methods && kind == OBJC_REF_BRANCH && site >= w->p->imp_lo[k] && site < w->p->imp_hi[k] && target != w->p->imp_lo[k])
         return 0;
+    if (kind == OBJC_REF_POINTER && w->r && !w->p->own_absent) {
+        size_t i;
+        for (i = 0; i < w->r->n_reads; i++)
+            if (site >= w->r->const_reads[i].va && site < w->r->const_reads[i].va + w->r->const_reads[i].len) return 0;
+        return 1;
+    }
     if (kind != OBJC_REF_LOAD && kind != OBJC_REF_ADDR) return 1;
     if (w->r) return !(in_pairs(w->r->explored, w->r->n_explored, site) && executed(w->r, site));
     return !(site >= w->rlo && site < w->rhi);
@@ -1403,6 +1423,17 @@ static int imp_known(const ObjcProvider *p, const ObjcImage *im, const ObjcRegRe
     rc = objc_image_refs(im, rs, p->n_methods, imp_ref, &w);
     free(rs);
     return rc < 0 ? -1 : !rc;
+}
+
+const ObjcProvider *objc_group_imp_at(const ObjcAnalysis *a, uint64_t va, size_t *member) {
+    size_t i, k;
+    for (i = 0; i < a->n_providers; i++) {
+        const ObjcProvider *p = &a->providers[i];
+        if (p->own_absent || p->legacy || !p->active || p->verify_failed || !p->receiver_known || !p->imp_lo) continue;
+        for (k = 0; k < p->n_methods; k++)
+            if (va >= p->imp_lo[k] && va < p->imp_hi[k]) { if (member) *member = k; return p; }
+    }
+    return NULL;
 }
 
 const ObjcProvider *objc_bridge_imp_at(const ObjcAnalysis *a, uint64_t va, size_t *member) {

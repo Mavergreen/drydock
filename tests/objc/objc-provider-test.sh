@@ -465,6 +465,16 @@ exit_is 0 'group: the table provider is provided, all six'; tab_all provided 'gr
 grep '"status": "active"' "$T/report" >/dev/null || fail 'group: the table provider is not reported active'
 says 'registers its 6 methods on NSWindow (71 paths from the constructor, 1 registering without a guess' 'group: the table provider'
 ! grep -F unused_super_fallbacks "$T/report" >/dev/null || fail 'report: unused_super_fallbacks without an own-absent group'
+# spec: src/objc/provider.c header, "Groups" (7) -- argument 0 of a verified group's "+" member is its class object or
+#       a subclass's: [self alloc] there closes; a second reference into the member leaves it as it was.
+self_alloc() { grep '"function": "_FixtureTab_allowsAutomaticWindowTabbing"' "$T/report" | grep '"selector": "alloc"'; }
+group_prefix selfsend -DSELF_SEND; group selfsend selfsend
+exit_is 0 'group: SELF_SEND'; tab_all provided 'group: SELF_SEND'
+self_alloc | grep '"verdict": "floor-supported"' | grep -F 'self of verified +[NSWindow allowsAutomaticWindowTabbing] of fixture.' >/dev/null ||
+  fail "group: SELF_SEND: [self alloc] in the + member is not closed by the group's class: $(self_alloc)"
+group_prefix selfescape -DSELF_SEND -DSELF_ESCAPE; group selfescape selfescape
+self_alloc | grep -F 'self of verified' >/dev/null && fail 'group: SELF_ESCAPE: a second reference into the member still typed self'
+self_alloc | grep '"verdict"' >/dev/null || fail 'group: SELF_ESCAPE: no finding for [self alloc]'
 group_prefix reorder -DREORDER; group reorder reorder
 exit_is 0 'group: REORDER provided'; tab_all provided 'group: REORDER provided'
 

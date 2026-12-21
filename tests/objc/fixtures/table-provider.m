@@ -53,7 +53,20 @@ void FixtureTab_setTabbingIdentifier(void *self, SEL _cmd, void *ident) { (void)
 long FixtureTab_tabbingMode(void *self, SEL _cmd) { (void)self; (void)_cmd; return 0; }
 void FixtureTab_setTabbingMode(void *self, SEL _cmd, long mode) { (void)self; (void)_cmd; (void)mode; }
 static BOOL allowsAutomatic = YES;
+#ifdef SELF_SEND
+// SELF_SEND: the class method sends +alloc to its receiver, as Recaulk's factories send [self alloc]; with SELF_ESCAPE
+// its address is also stored in data, a second reference into it.
+BOOL FixtureTab_allowsAutomaticWindowTabbing(void *cls, SEL _cmd) {
+    (void)_cmd;
+    id w = [(__bridge Class)cls alloc];
+    return allowsAutomatic && w != nil;
+}
+#ifdef SELF_ESCAPE
+void *fixture_tab_escape = (void *)FixtureTab_allowsAutomaticWindowTabbing;
+#endif
+#else
 BOOL FixtureTab_allowsAutomaticWindowTabbing(void *cls, SEL _cmd) { (void)cls; (void)_cmd; return allowsAutomatic; }
+#endif
 void FixtureTab_setAllowsAutomaticWindowTabbing(void *cls, SEL _cmd, BOOL allow) { (void)cls; (void)_cmd; allowsAutomatic = allow; }
 void *FixtureTab_tabbedWindows(void *self, SEL _cmd) { (void)self; (void)_cmd; return 0; }
 void *FixtureA11y_accessibilityLabel(void *self, SEL _cmd) { (void)self; (void)_cmd; return 0; }
