@@ -387,6 +387,7 @@ typedef struct {
     ObjcDsym *dsym;               /* --dsym, opened */
     char ***dsym_paths;           /* per .dSYM slice, its objc_inline_node_paths, once asked */
     ObjcSliceUuid *slice_uuids; size_t n_slice_uuids;   /* the artifact's 64-bit slices */
+    struct ObjcSelfImp *self_imps; size_t n_self_imps;   /* method-self.c */
 } ObjcAnalysis;
 
 ObjcAnalysis *objc_analysis_create(void);
@@ -614,6 +615,11 @@ void objc_cites_text(const ObjcCite *c, size_t n, char *buf, size_t bufsz);
 /* classify.c: closure (open sends become findings), R2, downcast refinement, then one verdict
  * per send. 0 measured, 4 cannot-measure. */
 int objc_classify_findings(ObjcAnalysis *a);
+/* method-self.c: each implementation a method list of the artifact names, [lo, hi), with its list, class and kind;
+ * untyped when its argument 0 is not that class's (the file's header). Strings borrowed from the evidence. */
+typedef struct ObjcSelfImp { uint64_t lo, hi, list; const char *slice, *owner, *kind; int untyped; } ObjcSelfImp;
+int objc_method_selves(ObjcAnalysis *a);
+const ObjcSelfImp *objc_self_imp_at(const ObjcAnalysis *a, const char *slice, uint64_t va);
 /* Whether classify.c measures a respondsToSelector: guard of send `si`'s own selector. */
 int objc_send_guarded(ObjcAnalysis *a, size_t si);
 const char *objc_verdict_name(ObjcVerdict v);

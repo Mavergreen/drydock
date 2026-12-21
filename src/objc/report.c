@@ -190,7 +190,7 @@ void objc_analysis_destroy(ObjcAnalysis *a) {
         if (a->dsym_paths[i]) objc_inline_node_paths_free(a->dsym_paths[i], a->dsym->slices[i].map.nnodes);
     free(a->dsym_paths);
     if (a->dsym) objc_dsym_free(a->dsym);
-    free(a->dsym); free(a->slice_uuids);
+    free(a->dsym); free(a->slice_uuids); free(a->self_imps);
     objc_attest_free(a);
     free(a);
 }

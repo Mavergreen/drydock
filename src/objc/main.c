@@ -2806,7 +2806,8 @@ int main(int argc, char **argv) {
         /* Providers first: a source receipt maps only into verified provider code. Sends are
          * classified even when verification fails, so the report still lists them. */
         int rv = objc_verify_providers(a);
-        rc = objc_classify_findings(a);
+        rc = objc_method_selves(a);
+        if (!rc) rc = objc_classify_findings(a);
         if (!rc) rc = rv;
         if (!rc) rc = objc_provide_findings(a);
     }

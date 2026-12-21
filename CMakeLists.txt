@@ -127,7 +127,7 @@ target_link_libraries(objc-jansson-driver PRIVATE drydock_jansson)
 # source-evidence.c requires a receipt's `tool` line to equal.
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/tools/objc-source-inventory.c" OBJC_SOURCE_INVENTORY_SHA256)
 set(DRYDOCK_OBJC_SOURCES)
-foreach(m x86 macho-reader binding demangle-v0 reference report classify source-evidence source-hash refresh provider linkmap attest regexec json dwarf-info dsym)
+foreach(m x86 macho-reader binding demangle-v0 reference report classify method-self source-evidence source-hash refresh provider linkmap attest regexec json dwarf-info dsym)
   list(APPEND DRYDOCK_OBJC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/${m}.c")
 endforeach()
 

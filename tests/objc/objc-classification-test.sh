@@ -1145,6 +1145,35 @@ super_app super-meta '/^"\+\[SuperChild alloc\]":/ {f=1} f && /[lL]_OBJC_CLASSLI
 analyze "$T/root/bin/super-meta" strict
 grep '"function": "+\[SuperChild alloc\]"' "$T/report" | grep -q 'super of -SuperChild' || fail 'super-meta: the class slot did not make an instance send'
 
+# spec: src/objc/method-self.c header -- self in a method of a class or category the artifact defines is that class or
+#       a subclass's, when only its method list entry refers to it; the type only ever closes a send.
+fxcc -fno-objc-arc -S "$FX/self-sends.m" -o "$T/self-sends.s"
+self_app() {  # self_app OUT AWK-EDIT EXTRA-ASM
+  awk "$2" "$T/self-sends.s" > "$T/$1.s"; printf '%s' "$3" >> "$T/$1.s"
+  fxcc -c "$T/$1.s" -o "$T/$1.o" && fxcc "$T/$1.o" -o "$T/root/bin/$1" -framework Foundation -lobjc || fail "self_app $1: build"
+}
+self_app self '{print}' ''
+analyze "$T/root/bin/self" strict
+want '-\[SelfOwn go\]' mine floor-supported 'self of -[SelfOwn'
+want '-\[SelfOwn go\]' description floor-supported 'self of -[SelfOwn'
+want '+\[SelfOwn make\]' new floor-supported 'self of +[SelfOwn'
+want '-\[NSString(SelfCat) selfLen\]' length floor-supported 'self of -[NSString'
+# Only upgrades: a selector the class's chain lacks keeps its untyped verdict; so does SelfTwin's send of SelfOwn's.
+want '-\[SelfOwn go\]' nowhere unresolved 'receiver is incoming argument 0'
+want '-\[SelfTwin twin\]' mine unresolved 'receiver is incoming argument 0'
+self_go_untyped() {
+  analyze "$T/root/bin/$1" strict
+  want '-\[SelfOwn go\]' mine unresolved 'receiver is incoming argument 0'
+}
+# A second method list naming the implementation, a pointer to it in data, a jump to it: each leaves self untyped.
+self_app self-twice '/^[ \t]*\.quad[ \t]+"-\[SelfTwin twin\]"/ {sub(/"-\[SelfTwin twin\]"/, "\"-[SelfOwn go]\"")} {print}' ''
+grep -c '"-\[SelfOwn go\]"' "$T/self-twice.s" | grep -qv '^[01]$' || fail 'self-twice: edit missed'
+self_go_untyped self-twice
+self_app self-pointer '{print}' "$(printf '\t.section __DATA,__data\n\t.p2align 3\n_fixture_imp_ptr:\n\t.quad "-[SelfOwn go]"\n')"
+self_go_untyped self-pointer
+self_app self-jump '{print}' "$(printf '\t.section __TEXT,__text,regular,pure_instructions\n\t.globl _fixture_direct\n_fixture_direct:\n\tjmp "-[SelfOwn go]"\n')"
+self_go_untyped self-jump
+
 echo 'objc-classification: availability, ownership, guards, R1, R2, R3 and downcast fixtures pass'
 passed=1
 echo 'PASS: objc-classification-test.sh'

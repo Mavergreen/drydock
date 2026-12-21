@@ -678,6 +678,36 @@ static void missing_class(const ObjcAnalysis *a, const ObjcSend *s, const ObjcFl
     set(o, OBJC_UNRESOLVED, NULL, "class %s is outside the reference closure (no floor runtime or SDK declaration)", s->receiver, NULL, NULL);
 }
 
+static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o);
+
+/* A send to argument 0 of a method the artifact compiles (method-self.c), judged as a send to that class, not
+ * exactly; kept only when that closes it, so the type never makes a send worse than it was untyped. 1 with *o set. */
+static int self_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
+    ObjcSend *s = &a->sends[si];
+    const ObjcEvidence *e = &a->evidence[s->evidence];
+    const ObjcSelfImp *m;
+    char basis[768];
+    Verdict t;
+    if (s->receiver || !s->selector || e->receiver.form != OBJC_VAL_ARGUMENT || e->receiver.ref || !e->name ||
+        strstr(e->name, "Super") || !(m = objc_self_imp_at(a, e->slice, e->address)))
+        return 0;
+    snprintf(basis, sizeof basis, "self of %s[%s ...] (0x%llx), the artifact's method", m->kind, m->owner, (unsigned long long)m->lo);
+    if (objc_set_string(&s->receiver, m->owner) || objc_set_string(&s->method_kind, m->kind)) return 0;
+    s->exact = 0;
+    measured_verdict(a, si, &t);
+    if (t.v == OBJC_FLOOR_SUPPORTED || t.v == OBJC_GUARDED || t.v == OBJC_PROVIDED) {
+        char *old = s->basis;
+        s->basis = NULL;
+        if (objc_set_string(&s->basis, basis)) { s->basis = old; }
+        else free(old);
+        *o = t;
+        return 1;
+    }
+    free(s->receiver); s->receiver = NULL;
+    free(s->method_kind); s->method_kind = NULL;
+    return 0;
+}
+
 static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
     ObjcSend *s = &a->sends[si];
     const ObjcEvidence *e = &a->evidence[s->evidence];
@@ -689,6 +719,7 @@ static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
     memset(o, 0, sizeof *o);
     if (bridge_verdict(a, s, o)) return;
     if (super_fallback(a, s, o)) return;
+    if (self_verdict(a, si, o)) return;
     if (!s->selector) { set(o, OBJC_UNRESOLVED, NULL, "selector not recovered: %s", s->reason, NULL, NULL); o->open = 1; return; }
     if (!s->receiver) {
         /* R1 (b): a receiver of unknown class, not a super send. */
