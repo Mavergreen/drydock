@@ -1,1 +1,0 @@
-drydock-objc accepts a legacy provider entry's zerofill atom inside a zerofill final section, as it already did for schema-2 groups.

@@ -1,0 +1,1 @@
+A provider group may say it adds nothing, so a root that registers no method has its code verified and its source receipt closes its sends.

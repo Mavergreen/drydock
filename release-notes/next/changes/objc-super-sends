@@ -1,0 +1,1 @@
+drydock-objc closes a super send in a method of a class the artifact defines, starting dispatch at that class's superclass.

@@ -1,0 +1,1 @@
+drydock-objc keeps self and selectors held in frame slots across super sends, struct-returning sends and the objc_super clang builds at -Os.

@@ -198,6 +198,11 @@ An \fBinlined_path\fR the \fB\&.dSYM\fR does not confirm, or any \fBinlined_path
 Other code may still call or jump to the entry of a function that run explored, such as a second initializer calling the root, when neither that function\(aqs own run nor the constructor\(aqs stores into image data, and its own run verifies as the root alone and reaches, reads and adds nothing the constructor\(aqs does not.
 So a root that records its state in a global, or a constructor that stores anywhere in the image, is refused.
 Anything else that refers into that run\(aqs code is \fBprovider\-foreign\-entry\fR.
+.SS Groups that add nothing
+A provider group with \fB\(dqguard\(dq: \(dqadds\-nothing\(dq\fR names an activation root that registers no method, such as one that installs an application delegate.
+It names no \fBclass\fR, and its \fBmethods\fR list is empty.
+\fBanalyze\fR runs the root from its constructor as it does an absent-only group\(aqs: any way through it that adds a method is \fBprovider\-guard\-violation\fR.
+The code that run reaches is then verified, so a source receipt closes its sends.
 .SS Bridges: own-absent groups
 A provider group with \fB\(dqguard\(dq: \(dqown\-absent\(dq\fR verifies a runtime bridge: code the app itself names, that adds methods at run time to the app\(aqs own classes, where the floor SDK lacks them.
 The group names no \fBclass\fR.

@@ -1,0 +1,1 @@
+drydock-objc finds a declared result through the artifact's own superclasses, and gives alloc, new and init of an artifact class that class.
