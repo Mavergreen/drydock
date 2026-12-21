@@ -33,6 +33,18 @@ _lim_unkload:
 	je	1f
 	ud2
 1:	retq
+	.globl	_lim_float                // floating point is not tracked: each compare forks, whatever the flags were
+_lim_float:
+	movsd	(%rdi), %xmm0
+	movss	_lim_single(%rip), %xmm1
+	xorl	%eax, %eax
+	ucomisd	_lim_double(%rip), %xmm0
+	jae	1f
+	xorl	%eax, %eax
+	comiss	%xmm1, %xmm1
+	jp	1f
+	ud2
+1:	retq
 	.section	__TEXT,__text_other,regular,pure_instructions
 	.globl	_lim_elsewhere
 _lim_elsewhere:
@@ -41,3 +53,7 @@ _lim_elsewhere:
 	.p2align	3
 _lim_quad:
 	.quad	0x123456789
+_lim_double:
+	.double	10.9
+_lim_single:
+	.float	1.0

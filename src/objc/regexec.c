@@ -20,7 +20,9 @@
  *     tail jump to class_addMethod returns both ways;
  *   - a conditional branch, cmov or setcc whose flags are not known: both ways, each path counting it
  *     (unknown_forks: such a path may be infeasible; table_forks instead when the flags derive from the class table
- *     of "Start"). A path ending at int3 or ud2 is complete and trapped.
+ *     of "Start"). A path ending at int3 or ud2 is complete and trapped. Floating point is not tracked: movsd and
+ *     movss load nothing a register holds, (u)comiss and (u)comisd leave the flags unknown, and neither reads a
+ *     cell or records a read, as no float is a pointer.
  * object_getClass(Class(n)) is Meta(n); sel_registerName(literal) is Sel(literal). Any other import -- the
  * mutators class_replaceMethod, method_setImplementation, method_exchangeImplementations, class_addProtocol,
  * objc_allocateClassPair, objc_registerClassPair, class_addIvar among them, and objc_msgSend, dispatch_once and
@@ -1055,6 +1057,8 @@ static int execute(Ex *e, St *t) {
     } else if (x.map == 1) {
         if (op >= 0x80 && op <= 0x8F) return branch(e, t, cond(t, op & 15), (uint64_t)objc_x86_rel_target(p, &x, ip));
         if (op == 0x1F) return 0;
+        if (op == 0x10 && (x.f2 || x.f3) && !x.p66) return 0;   /* movsd, movss into an xmm register */
+        if ((op == 0x2E || op == 0x2F) && !x.f2 && !x.f3) { flags_unknown(t); return 0; }   /* (u)comis[sd] */
         if (op == 0x0B) { t->trapped = 1; return 1; }   /* ud2: the path ends here */
         if (op == 0xB6 || op == 0xB7 || op == 0xBE || op == 0xBF) {
             int sw = op == 0xB7 || op == 0xBF ? 2 : 1;

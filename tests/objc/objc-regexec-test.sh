@@ -153,6 +153,9 @@ run lim _lim_loop; refused lim_loop insn-budget
 run lim _lim_ret; refused lim_ret indirect-call
 run lim _lim_unkload; explored lim_unkload
 [ "$(sed -n 's/^paths //p' "$T/out")" = 2 ] || fail "lim_unkload: $(head -1 "$T/out"), want paths 2: a load at an unknown index is unknown"
+run lim _lim_float; explored lim_float
+[ "$(sed -n 's/^paths //p' "$T/out")" = 3 ] || fail "lim_float: $(head -1 "$T/out"), want paths 3: movsd, movss, ucomisd and comiss leave the flags unknown"
+pass 'floating-point loads and compares are modelled: their values are unknown, so each test is followed both ways'
 pass 'an unrebased pointer, an unknown store, a foreign call, the depth and instruction budgets and a forged return each refuse by name, and a load at an unknown index is unknown'
 
 for o in -O1 -Os -O2; do
