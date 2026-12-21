@@ -216,7 +216,7 @@ static NSString *const markers =
     }
     [msgs addObject:entry];
     NSString *op = body[@"op"];
-    if ([op isEqual:@"child"] && [body[@"who"] isKindOfClass:[NSString class]])
+    if ([op isEqual:@"child"] && [body[@"who"] isKindOfClass:[NSString class]] && ![frame isMainFrame])
         frames[[@"child-" stringByAppendingString:body[@"who"]]] = frame;
     if ([op isEqual:@"delayed"]) {
         NSString *ident = body[@"id"];
