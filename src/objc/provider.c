@@ -1424,11 +1424,12 @@ static int imp_ranges(ObjcAnalysis *a, ObjcProvider *p, const ObjcImage *im, con
 
 /* The header's own-absent (5): whether every reference into a member IMP is the root registering it. With a run r, a
  * load or address the run executed in a function it explored; with none (a dormant group), one from the root itself,
- * [rlo, rhi); and for a group not own-absent, a pointer in data its run read as an initial value (a table row). Either
- * way, a branch inside an IMP to anywhere but its entry. */
-typedef struct { const ObjcProvider *p; const ObjcRegResult *r; uint64_t rlo, rhi; } ImpRefs;
+ * [rlo, rhi); and for a group not own-absent, a pointer in data its run read as an initial value (a table row), when
+ * every reference to that pointer's own slot is one the run executed, so no other code calls through it. Either way,
+ * a branch inside an IMP to anywhere but its entry. */
+typedef struct { const ObjcProvider *p; const ObjcRegResult *r; uint64_t rlo, rhi; uint64_t *slots; size_t nslots, cap; } ImpRefs;
 static int imp_ref(void *ctx, uint64_t site, uint64_t target, int kind) {
-    const ImpRefs *w = ctx;
+    ImpRefs *w = ctx;
     size_t k;
     for (k = 0; k < w->p->n_methods && !(target >= w->p->imp_lo[k] && target < w->p->imp_hi[k]); k++) ;
     if (k < w->p->n_methods && kind == OBJC_REF_BRANCH && site >= w->p->imp_lo[k] && site < w->p->imp_hi[k] && target != w->p->imp_lo[k])
@@ -1436,12 +1437,26 @@ static int imp_ref(void *ctx, uint64_t site, uint64_t target, int kind) {
     if (kind == OBJC_REF_POINTER && w->r && !w->p->own_absent) {
         size_t i;
         for (i = 0; i < w->r->n_reads; i++)
-            if (site >= w->r->const_reads[i].va && site < w->r->const_reads[i].va + w->r->const_reads[i].len) return 0;
-        return 1;
+            if (site >= w->r->const_reads[i].va && site < w->r->const_reads[i].va + w->r->const_reads[i].len) break;
+        if (i == w->r->n_reads) return 1;
+        if (w->nslots == w->cap) {
+            uint64_t *g = realloc(w->slots, (w->cap = w->cap ? 2 * w->cap : 8) * 2 * sizeof *g);
+            if (!g) return 1;
+            w->slots = g;
+        }
+        w->slots[2 * w->nslots] = site; w->slots[2 * w->nslots + 1] = site + 8; w->nslots++;
+        return 0;
     }
     if (kind != OBJC_REF_LOAD && kind != OBJC_REF_ADDR) return 1;
     if (w->r) return !(in_pairs(w->r->explored, w->r->n_explored, site) && executed(w->r, site));
     return !(site >= w->rlo && site < w->rhi);
+}
+/* A reference to a table row's implementation pointer: a load or address the run executed. */
+static int slot_ref(void *ctx, uint64_t site, uint64_t target, int kind) {
+    const ImpRefs *w = ctx;
+    (void)target;
+    return !((kind == OBJC_REF_LOAD || kind == OBJC_REF_ADDR) && in_pairs(w->r->explored, w->r->n_explored, site) &&
+             executed(w->r, site));
 }
 /* 1 when imp_ref holds for every reference; 0 when one does not; -1 when the image is not position-independent. */
 static int imp_known(const ObjcProvider *p, const ObjcImage *im, const ObjcRegResult *r, uint64_t rlo, uint64_t rhi) {
@@ -1451,9 +1466,10 @@ static int imp_known(const ObjcProvider *p, const ObjcImage *im, const ObjcRegRe
     int rc;
     if (!(rs = malloc(2 * p->n_methods * sizeof *rs))) return -2;
     for (k = 0; k < p->n_methods; k++) { rs[2 * k] = p->imp_lo[k]; rs[2 * k + 1] = p->imp_hi[k]; }
-    w.p = p; w.r = r; w.rlo = rlo; w.rhi = rhi;
+    w.p = p; w.r = r; w.rlo = rlo; w.rhi = rhi; w.slots = NULL; w.nslots = w.cap = 0;
     rc = objc_image_refs(im, rs, p->n_methods, imp_ref, &w);
-    free(rs);
+    if (rc == 0 && w.nslots) rc = objc_image_refs(im, w.slots, w.nslots, slot_ref, &w);
+    free(rs); free(w.slots);
     return rc < 0 ? -1 : !rc;
 }
 

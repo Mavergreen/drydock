@@ -475,6 +475,9 @@ self_alloc | grep '"verdict": "floor-supported"' | grep -F 'self of verified +[N
 group_prefix selfescape -DSELF_SEND -DSELF_ESCAPE; group selfescape selfescape
 self_alloc | grep -F 'self of verified' >/dev/null && fail 'group: SELF_ESCAPE: a second reference into the member still typed self'
 self_alloc | grep '"verdict"' >/dev/null || fail 'group: SELF_ESCAPE: no finding for [self alloc]'
+group_prefix selfcallrow -DSELF_SEND -DCALL_ROW; group selfcallrow selfcallrow
+self_alloc | grep -F 'self of verified' >/dev/null && fail 'group: CALL_ROW: a call through the table row still typed self'
+self_alloc | grep '"verdict"' >/dev/null || fail 'group: CALL_ROW: no finding for [self alloc]'
 # spec: src/objc/method-self.c header -- a function only the member calls, with its argument 0, has that argument.
 helper_alloc() { grep '"function": "_fixture_tab_make"' "$T/report" | grep '"selector": "alloc"'; }
 group_prefix selfhelper -DSELF_SEND -DSELF_HELPER; group selfhelper selfhelper

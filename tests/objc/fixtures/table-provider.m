@@ -20,7 +20,8 @@
 // its flags known, selects the state's address over another global's for a helper), UNK_LOAD (the state's address
 // loaded back from a frame array at an unknown index, for a helper), XCHG (an xchg swaps the two addresses),
 // SHCL and SBBV (the state's address plus an unknown zero, rebuilt bit by bit through a shift count or the carry flag,
-// for a helper), WALK_END (the register function walks the table by comparing a row pointer to its end) and PUSH_ARG
+// for a helper), WALK_END (the register function walks the table by comparing a row pointer to its end), CALL_ROW (a function no path
+// runs calls a member through its row's implementation pointer) and PUSH_ARG
 // (the row count, a local, trimmed by a helper that takes its address as a pushed eighth argument). VIEW_A11Y registers
 // instead two rows of the newer SDK's NSAccessibility protocol, setAccessibilityLabel: and accessibilityLabel, on
 // A11Y_CLASS (default NSView). SECOND has -tabbingIdentifier's implementation reach tests/objc/fixtures/table-second.m,
@@ -286,6 +287,12 @@ extern char FixtureTabOwnClass[] __asm__("_OBJC_CLASS_$_FixtureTabOwn");
 
 #ifdef ESCAPE
 __attribute__((used)) const FixtureTabMethod *fixture_tab_rows(void) { return FixtureTabMethods; }
+#endif
+#ifdef CALL_ROW
+// CALL_ROW: a function no path runs calls the + member through its table row, with a receiver of its own.
+__attribute__((used)) BOOL fixture_tab_call_row(Class other) {
+  return ((BOOL (*)(Class, SEL))*(IMP const volatile *)&FixtureTabMethods[4].imp)(other, 0);
+}
 #endif
 #ifdef READ_TABLE
 __attribute__((used)) BOOL fixture_tab_reads(void) {
