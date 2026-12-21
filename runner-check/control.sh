@@ -60,6 +60,8 @@ echo 'Starting the Aqua account checks'
 mkdir -m 700 results
 sudo -n chown suitecheck:staff results
 /usr/local/bin/guest-macosx-aqua /usr/bin/env -i HOME=/Users/suitecheck USER=suitecheck LOGNAME=suitecheck PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=en_US.UTF-8 /usr/bin/python2.7 -B -u guest.py --disposable-ci
+sudo -n pfctl -vvs rules
+sudo -n pfctl -vsi
 sudo -n pfctl -si | grep 'Status: Enabled'
 
 # Only the message subset for this guest's random fixture label goes to private capture.

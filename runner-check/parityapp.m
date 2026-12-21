@@ -4,6 +4,7 @@
 #import <objc/runtime.h>
 #import <signal.h>
 #import <errno.h>
+#import <libproc.h>
 #import <unistd.h>
 
 @interface NSObject (ParityWK)
@@ -40,13 +41,26 @@ static Class wk(NSString *name) {
 }
 static id orNull(id v) { return v ? v : [NSNull null]; }
 
-static BOOL sentinelFired;
-@interface DeallocSentinel : NSObject
+static NSMutableSet *fired;
+@interface DeallocSentinel : NSObject {
+    NSString *name;
+}
 @end
 @implementation DeallocSentinel
-- (void)dealloc { sentinelFired = YES; [super dealloc]; }
+- (id)initNamed:(NSString *)n { if ((self = [super init])) name = [n copy]; return self; }
+- (void)dealloc { [fired addObject:name]; [name release]; [super dealloc]; }
 @end
 static char sentinelKey;
+static void watchDealloc(id object, NSString *name) {
+    DeallocSentinel *sentinel = [[DeallocSentinel alloc] initNamed:name];
+    objc_setAssociatedObject(object, &sentinelKey, sentinel, OBJC_ASSOCIATION_RETAIN);
+    [sentinel release];
+}
+static id kernelPath(pid_t pid) {
+    char buf[PROC_PIDPATHINFO_MAXSIZE];
+    if (pid <= 0 || proc_pidpath(pid, buf, sizeof buf) <= 0) return [NSNull null];
+    return [NSString stringWithUTF8String:buf];
+}
 
 @interface Parity : NSObject {
 @public
@@ -65,12 +79,16 @@ static char sentinelKey;
     out[@"trace"] = trace;
     out[@"msgs"] = msgs;
     out[@"refused"] = refused;
-    NSMutableDictionary *pids = [NSMutableDictionary dictionary];
+    NSMutableDictionary *pids = [NSMutableDictionary dictionary], *paths = [NSMutableDictionary dictionary];
     for (NSString *name in views) {
         id v = views[name];
-        if (v != [NSNull null]) pids[name] = @([v _webProcessIdentifier]);
+        if (v == [NSNull null]) continue;
+        pid_t pid = [v _webProcessIdentifier];
+        pids[name] = @(pid);
+        paths[name] = kernelPath(pid);
     }
     out[@"rendererPids"] = pids;
+    out[@"rendererPaths"] = paths;
     out[@"hostPid"] = @(getpid());
     NSData *data = [NSJSONSerialization dataWithJSONObject:out options:0 error:NULL];
     checkStep(data != nil, @"record");
@@ -138,6 +156,7 @@ static char sentinelKey;
     [view removeFromSuperview];
     [window close];
     [names removeObjectForKey:[NSValue valueWithNonretainedObject:view]];
+    for (NSString *ident in [senders allKeysForObject:view]) [senders removeObjectForKey:ident];
     views[name] = [NSNull null];
     [view release];
     [trace addObject:[@"destroyed " stringByAppendingString:name]];
@@ -541,12 +560,20 @@ static BOOL marked(id json) {
             pid_t renderer = [req _webProcessIdentifier];
             r[@"requesterRenderer"] = @(renderer);
             r[@"rendererShared"] = @(renderer == [views[@"live"] _webProcessIdentifier]);
-            DeallocSentinel *sentinel = [DeallocSentinel new];
-            objc_setAssociatedObject(req, &sentinelKey, sentinel, OBJC_ASSOCIATION_RETAIN);
-            [sentinel release];
+            r[@"requesterRendererPath"] = kernelPath(renderer);
+            // Control: an unused WKWebView, released the same way, must be observed to deallocate.
+            id unused = [[wk(@"WKWebView") alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)
+                                                  configuration:[self configWithStore:nil]];
+            watchDealloc(unused, @"control");
+            [unused release];
+            watchDealloc(req, @"req");
             [self destroy:@"req"];
-            [self after:0.8 do:^{
-                r[@"deallocated"] = @(sentinelFired);
+            NSDate *destroyedAt = [NSDate date];
+            [self until:^{ return (BOOL)([fired containsObject:@"req"] && [fired containsObject:@"control"]); }
+                 within:5 then:^{
+                r[@"deallocControl"] = @([fired containsObject:@"control"]);
+                r[@"deallocated"] = @([fired containsObject:@"req"]);
+                r[@"deallocWaitSeconds"] = @(-[destroyedAt timeIntervalSinceNow]);
                 r[@"rendererExited"] = @(kill(renderer, 0) != 0 && errno == ESRCH);
                 [self lateCalls:@"w" survivor:@"live" record:r];
             }];
@@ -583,6 +610,7 @@ static BOOL marked(id json) {
     requesters = [NSMutableDictionary new];
     senders = [NSMutableDictionary new];
     refused = [NSMutableArray new];
+    fired = [NSMutableSet new];
     msgs = [NSMutableArray new];
     trace = [NSMutableArray new];
     page = [[wk(@"WKContentWorld") pageWorld] retain];
