@@ -3,6 +3,7 @@
  * tests/kext_fixture.h.
  */
 #include "vnodeop.h"
+#include "vnodeop_entries.h"
 #include "kext_fixture.h"
 
 #include <mach-o/loader.h>
@@ -409,6 +410,77 @@ static void test_reasons(void) {
     CHECK(*mvn_reason(MVN_NOMEM) != '\0', "no reason for MVN_NOMEM");
 }
 
+static void test_find_entries(void) {
+    static const kf_entry null_impl[] = { { RENAMEX, 0 }, { NULL, 0 } };
+    static const kf_entry in_data[] = { { RENAMEX, 0x80 }, { NULL, 0 } };
+    kf_spec s = spec2(both, null_impl);
+    s.tables[2] = in_data; s.tables[3] = both; s.ntables = 4;
+    size_t size, n = 0;
+    uint8_t *b = kf_build(&s, &size);
+    mvn_entry *e = NULL;
+    int rc = mvn_find_entries(b, size, RENAMEX, &e, &n);
+    CHECK(rc == MVN_OK && n == 4, "find_entries: rc %d n %zu, want 0 and 4", rc, n);
+    if (rc == MVN_OK && n == 4) {
+        uint64_t text = KF_TEXT_OFF;
+        CHECK(e[0].addr == KF_TEXT_OFF + KF_TEXT_SIZE + 16 && e[0].off == KF_TEXT_OFF + KF_TEXT_SIZE + 16, "find_entries: first at %llx/%zx",
+              (unsigned long long)e[0].addr, e[0].off);
+        CHECK(e[0].impl == text + 0x20 && e[0].impl_ok, "find_entries: first impl %llx ok %d",
+              (unsigned long long)e[0].impl, e[0].impl_ok);
+        struct relocation_info ri;
+        memcpy(&ri, b + e[0].impl_rel_at, sizeof ri);
+        CHECK(e[0].impl_rel_at && !ri.r_extern && (uint64_t)ri.r_address == e[0].addr + 8,
+              "find_entries: first impl reloc at %zx", e[0].impl_rel_at);
+        CHECK(e[1].impl == 0 && !e[1].impl_ok, "find_entries: NULL impl ok %d", e[1].impl_ok);
+        CHECK(e[2].impl == text + 0x80 && !e[2].impl_ok, "find_entries: impl in __data ok %d", e[2].impl_ok);
+        CHECK(e[3].impl == text + 0x20 && e[3].impl_ok, "find_entries: fourth table ok %d", e[3].impl_ok);
+    }
+    free(e); free(b);
+
+    kf_spec x = spec2(both, NULL);
+    x.impl_reloc_kind_differs = 1;
+    b = kf_build(&x, &size); e = NULL;
+    rc = mvn_find_entries(b, size, RENAMEX, &e, &n);
+    CHECK(rc == MVN_OK && n == 1 && !e[0].impl_ok, "find_entries: external impl reloc rc %d", rc);
+    if (rc == MVN_OK) {
+        uint64_t v = KF_TEXT_OFF + 0x20;   /* a value in __text, so only the relocation's kind refuses it */
+        memcpy(b + e[0].off + 8, &v, 8);
+        free(e); e = NULL;
+        rc = mvn_find_entries(b, size, RENAMEX, &e, &n);
+        CHECK(rc == MVN_OK && n == 1 && !e[0].impl_ok, "find_entries: external impl reloc to __text rc %d", rc);
+    }
+    free(e); e = NULL;
+    rc = mvn_find_entries(b, size, "_vnop_nope_desc", &e, &n);
+    CHECK(rc == MVN_UNMATCHED && !e, "find_entries: unmatched rc %d", rc);
+    free(b);
+
+    x = spec2(both, NULL);
+    b = kf_build(&x, &size); e = NULL;
+    struct section_64 *text = (struct section_64 *)((struct segment_command_64 *)find_lc(b, LC_SEGMENT_64) + 1);
+    text->flags = 0;
+    rc = mvn_find_entries(b, size, RENAMEX, &e, &n);
+    CHECK(rc == MVN_OK && n == 1 && !e[0].impl_ok, "find_entries: __text without S_ATTR_PURE_INSTRUCTIONS rc %d", rc);
+    free(e); free(b);
+
+    static const kf_entry data_impl[] = { { RENAMEX, 0x50 }, { NULL, 0 } };
+    x = spec2(data_impl, NULL);
+    b = kf_build(&x, &size); e = NULL;
+    struct segment_command_64 *data = (struct segment_command_64 *)((uint8_t *)find_lc(b, LC_SEGMENT_64)
+        + sizeof(struct segment_command_64) + sizeof(struct section_64));
+    ((struct section_64 *)(data + 1))->flags = S_ATTR_PURE_INSTRUCTIONS;
+    rc = mvn_find_entries(b, size, RENAMEX, &e, &n);
+    CHECK(rc == MVN_OK && n == 1 && !e[0].impl_ok, "find_entries: pure instructions outside __TEXT rc %d", rc);
+    free(e); free(b);
+
+    x = spec2(both, NULL);
+    b = kf_build(&x, &size); e = NULL;
+    struct dysymtab_command *dy = dysymtab(b);
+    struct relocation_info *first = (struct relocation_info *)(b + dy->locreloff);
+    first->r_address += 16;   /* RENAME's implementation relocation, moved onto RENAMEX's slot */
+    rc = mvn_find_entries(b, size, RENAMEX, &e, &n);
+    CHECK(rc == MVN_OK && n == 1 && !e[0].impl_ok, "find_entries: two relocations at the impl slot rc %d", rc);
+    free(e); free(b);
+}
+
 int main(void) {
     test_replaces_both_tables();
     test_new_after_old();
@@ -432,6 +504,7 @@ int main(void) {
     test_not_x86_64_kext();
     test_malformed();
     test_reasons();
+    test_find_entries();
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
     printf("vnodeop_test: ok\n");
     return 0;

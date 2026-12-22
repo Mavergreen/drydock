@@ -11,6 +11,9 @@
  * its descriptor and a local one to __text + impl. An undefined symbol no
  * entry names, and whose name does not end in "_desc", gets one external
  * pointer in __data after the tables. Knobs aim at KF_OLD's first entry.
+ * text_off (0: KF_TEXT_OFF) moves __text, leaving a zero header pad before
+ * it; dirty_pad_at (a file offset, 0: none) puts a 0x01 there;
+ * function_starts adds an LC_FUNCTION_STARTS with 8 bytes at the file's end.
  */
 #ifndef DRYDOCK_KEXT_FIXTURE_H
 #define DRYDOCK_KEXT_FIXTURE_H
@@ -30,11 +33,13 @@
 typedef struct { const char *desc; int impl; } kf_entry;
 typedef struct {
     uint64_t base;
-    const kf_entry *tables[2]; int ntables;
+    const kf_entry *tables[4]; int ntables;
     const char *const *undefs; int nundefs;
     int ndefs;
     int extra_reloc_at_old, ntoc, undef_not_last, extern_local_reloc, stray_old_reloc, impl_reloc_kind_differs;
     uint32_t filetype, cputype;   /* 0: MH_KEXT_BUNDLE, CPU_TYPE_X86_64 */
+    uint32_t text_off, dirty_pad_at;
+    int function_starts;
 } kf_spec;
 
 static int kf_undef(const kf_spec *s, const char *name) {
@@ -77,7 +82,8 @@ static uint8_t *kf_build(const kf_spec *s, size_t *size) {
 
     size_t lcs = 2 * (sizeof(struct segment_command_64) + sizeof(struct section_64))
                + sizeof(struct segment_command_64) + sizeof(struct symtab_command) + sizeof(struct dysymtab_command);
-    uint64_t text_off = KF_TEXT_OFF, data_off = text_off + KF_TEXT_SIZE;
+    if (s->function_starts) lcs += sizeof(struct linkedit_data_command);
+    uint64_t text_off = s->text_off ? s->text_off : KF_TEXT_OFF, data_off = text_off + KF_TEXT_SIZE;
     uint64_t data_size = (nentries * 16 + (nmisc + nstray) * 8 + 15) & ~(uint64_t)15;
     uint64_t le_off = data_off + data_size;
 
@@ -98,7 +104,8 @@ static uint8_t *kf_build(const kf_spec *s, size_t *size) {
     size_t strsize = 2 + 16 * (size_t)(s->ndefs + 1);
     for (int i = 0; i < s->nundefs; i++) strsize += strlen(s->undefs[i]) + 1;
     strsize = (strsize + 7) & ~(size_t)7;
-    size_t total = stroff + strsize;
+    size_t total = stroff + strsize, fstarts = total;
+    if (s->function_starts) total += 8;
 
     uint8_t *b = calloc(1, total);
     if (!b) abort();
@@ -108,7 +115,7 @@ static uint8_t *kf_build(const kf_spec *s, size_t *size) {
     h->cpusubtype = 3;
     h->filetype = s->filetype ? s->filetype : MH_KEXT_BUNDLE;
     h->flags = MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL;   /* as ld64 writes a kext's */
-    h->ncmds = 5; h->sizeofcmds = (uint32_t)lcs;
+    h->ncmds = s->function_starts ? 6 : 5; h->sizeofcmds = (uint32_t)lcs;
 
     uint8_t *p = b + sizeof *h;
     const char *segs[2] = { SEG_TEXT, SEG_DATA }, *sects[2] = { SECT_TEXT, SECT_DATA };
@@ -147,6 +154,13 @@ static uint8_t *kf_build(const kf_spec *s, size_t *size) {
     if (s->ntoc) { dy->tocoff = (uint32_t)symoff; dy->ntoc = (uint32_t)s->ntoc; }
     dy->extreloff = (uint32_t)extreloff; dy->nextrel = (uint32_t)nextrel;
     dy->locreloff = (uint32_t)locreloff; dy->nlocrel = (uint32_t)nlocrel;
+    if (s->function_starts) {
+        struct linkedit_data_command *fs = (struct linkedit_data_command *)(p + dy->cmdsize);
+        fs->cmd = LC_FUNCTION_STARTS; fs->cmdsize = sizeof *fs;
+        fs->dataoff = (uint32_t)fstarts; fs->datasize = 8;
+        b[fstarts] = (uint8_t)((text_off & 0x7f) | 0x80); b[fstarts + 1] = (uint8_t)((text_off >> 7) & 0x7f);
+    }
+    if (s->dirty_pad_at) b[s->dirty_pad_at] = 0x01;
 
     memset(b + text_off, 0xc3, KF_TEXT_SIZE);
     uint64_t text_addr = s->base + text_off, at = s->base + data_off;

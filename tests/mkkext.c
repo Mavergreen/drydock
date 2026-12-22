@@ -2,7 +2,8 @@
  *   ok      a thin x86_64 MH_KEXT_BUNDLE with two vnode-op tables
  *   ok-fat  that kext, then an arm64e copy of it, in a fat container
  *   bundle  the same bytes as an MH_BUNDLE
- *   bundle-fat  that bundle, then an arm64e copy of it, in a fat container */
+ *   bundle-fat  that bundle, then an arm64e copy of it, in a fat container
+ *   pad     ok with __text at 0x400, a zero header pad for vnodeop wrap */
 #include "kext_fixture.h"
 #include "../src/mach_compat.h"
 
@@ -20,10 +21,10 @@ static uint32_t be32(uint32_t v) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3) { fprintf(stderr, "usage: mkkext ok|ok-fat|bundle|bundle-fat OUT\n"); return 2; }
+    if (argc != 3) { fprintf(stderr, "usage: mkkext ok|ok-fat|bundle|bundle-fat|pad OUT\n"); return 2; }
     const char *c = argv[1];
     if (strcmp(c, "ok") != 0 && strcmp(c, "ok-fat") != 0 && strcmp(c, "bundle") != 0
-        && strcmp(c, "bundle-fat") != 0) {
+        && strcmp(c, "bundle-fat") != 0 && strcmp(c, "pad") != 0) {
         fprintf(stderr, "mkkext: unknown case '%s'\n", c);
         return 2;
     }
@@ -33,6 +34,7 @@ int main(int argc, char **argv) {
     s.tables[0] = table; s.tables[1] = table; s.ntables = 2;
     s.undefs = undefs; s.nundefs = 5; s.ndefs = 3;
     if (strncmp(c, "bundle", 6) == 0) s.filetype = MH_BUNDLE;
+    if (strcmp(c, "pad") == 0) s.text_off = 0x400;
     size_t size;
     uint8_t *b = kf_build(&s, &size), *out = b;
     size_t total = size;

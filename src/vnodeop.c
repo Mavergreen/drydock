@@ -6,12 +6,13 @@
 #include <mach/machine.h>
 
 #include "vnodeop.h"
+#include "vnodeop_entries.h"
 #include "image.h"
 
 #define MVN_RELOC_UNSIGNED 0   /* X86_64_RELOC_UNSIGNED */
 #define MVN_MAX_SECTS 255
 
-typedef struct { uint64_t addr, size; uint32_t offset; int contents; } mvn_sect;
+typedef struct { uint64_t addr, size; uint32_t offset, flags; int contents; char segname[16]; } mvn_sect;
 
 typedef struct {
     size_t at;          /* file offset of the relocation_info */
@@ -81,7 +82,8 @@ static int mvn_lc(const struct load_command *lc, void *ctx) {
             if (l->nsect == MVN_MAX_SECTS) { l->too_many_sects = 1; continue; }
             uint32_t type = sec[i].flags & SECTION_TYPE;
             mvn_sect *s = &l->sect[l->nsect++];
-            s->addr = sec[i].addr; s->size = sec[i].size; s->offset = sec[i].offset;
+            s->addr = sec[i].addr; s->size = sec[i].size; s->offset = sec[i].offset; s->flags = sec[i].flags;
+            memcpy(s->segname, sec[i].segname, sizeof s->segname);
             s->contents = s->offset != 0 && type != S_ZEROFILL && type != S_GB_ZEROFILL && type != S_THREAD_LOCAL_ZEROFILL;
         }
     } else if (lc->cmd == LC_SYMTAB && !l->st) {
@@ -194,9 +196,9 @@ static int mvn_impl_slots(const mvn_rels *rs, uint64_t a, uint64_t b,
     return MVN_OK;
 }
 
-/* Finds the NEW entry B in the table holding OLD's entry at A. */
-static int mvn_plan_one(const uint8_t *buf, const mvn_lcs *l, const mvn_rels *rs, const mvn_rel *t,
-                        uint32_t new_i, mvn_plan *p) {
+/* The entry whose descriptor slot relocation t names: its section *sp and its table's terminator *hip. */
+static int mvn_entry_at(const uint8_t *buf, const mvn_lcs *l, const mvn_rels *rs, const mvn_rel *t,
+                        const mvn_sect **sp, uint64_t *hip) {
     const mvn_rel *at[2];
     if (!mvn_quad_to(t, t->sym)) return MVN_BAD_RELOC;
     uint64_t a = t->addr;
@@ -205,10 +207,22 @@ static int mvn_plan_one(const uint8_t *buf, const mvn_lcs *l, const mvn_rels *rs
     if (!mvn_fits(l->size, s->offset, s->size, 1) || s->size > UINT64_MAX - s->addr) return MVN_MALFORMED;
     if (mvn_at(rs, a, at, 2) != 1) return MVN_BAD_RELOC;
 
-    uint64_t end = s->addr + s->size, hi = 0, lo = a;
+    uint64_t end = s->addr + s->size, hi = 0;
     for (uint64_t e = a + 16; e < end && end - e >= 16; e += 16)
         if (mvn_terminator(buf, rs, s, e)) { hi = e; break; }
     if (!hi) return MVN_NO_TERMINATOR;
+    *sp = s; *hip = hi;
+    return MVN_OK;
+}
+
+/* Finds the NEW entry B in the table holding OLD's entry at A. */
+static int mvn_plan_one(const uint8_t *buf, const mvn_lcs *l, const mvn_rels *rs, const mvn_rel *t,
+                        uint32_t new_i, mvn_plan *p) {
+    const mvn_rel *at[2];
+    const mvn_sect *s;
+    uint64_t a = t->addr, hi, lo = a;
+    int rc0 = mvn_entry_at(buf, l, rs, t, &s, &hi);
+    if (rc0 != MVN_OK) return rc0;
     while (lo - s->addr >= 16 && !mvn_terminator(buf, rs, s, lo - 16)) lo -= 16;
 
     unsigned found = 0;
@@ -352,5 +366,81 @@ int mvn_replace(uint8_t *buf, size_t size, const char *old, const char *new_, mv
     if (r) { r->entries = entries; r->removed_index = old_i; r->renumbered = renumbered; }
 out:
     free(rel); free(plan); free(work);
+    return rc;
+}
+
+int mvn_find_entries(const uint8_t *buf, size_t size, const char *desc, mvn_entry **out, size_t *n) {
+    *out = NULL; *n = 0;
+    if (!mvn_is_x86_64_kext(buf, size)) return MVN_NOT_X86_64_KEXT;
+    mi_image im;
+    if (mi_wrap((uint8_t *)buf, size, &im) != 0) return MVN_MALFORMED;
+    mvn_lcs l;
+    memset(&l, 0, sizeof l);
+    l.size = size;
+    mi_each_lc(&im, mvn_lc, &l);
+    if (!l.st || l.st->nsyms == 0) return MVN_UNMATCHED;
+    if (!l.have_base || l.too_many_sects) return MVN_MALFORMED;
+    mvn_tab t = { l.st->symoff, l.st->nsyms, l.st->stroff, l.st->strsize };
+    if (!mvn_fits(size, t.symoff, t.nsyms, sizeof(struct nlist_64)) || !mvn_fits(size, t.stroff, t.strsize, 1))
+        return MVN_MALFORMED;
+
+    uint32_t desc_i = 0;
+    int n_desc = mvn_count(buf, &t, desc, &desc_i);
+    if (n_desc < 0) return MVN_MALFORMED;
+    if (n_desc == 0) return MVN_UNMATCHED;
+    if (n_desc != 1) return MVN_NOT_ONE_SYMBOL;
+    if (!mvn_undefined(buf, &t, desc_i)) return MVN_NOT_UNDEFINED;
+
+    const struct dysymtab_command *dy = l.dy;
+    if (!dy || dy->ntoc || dy->nmodtab || dy->nextrefsyms || dy->nindirectsyms || l.indexes_symtab)
+        return MVN_DYSYMTAB_SHAPE;
+    if ((uint64_t)dy->iundefsym + dy->nundefsym != t.nsyms || desc_i < dy->iundefsym) return MVN_UNDEF_NOT_LAST;
+    if (!mvn_fits(size, dy->extreloff, dy->nextrel, 8) || !mvn_fits(size, dy->locreloff, dy->nlocrel, 8))
+        return MVN_MALFORMED;
+
+    mvn_rels rs = { NULL, (size_t)dy->nextrel + dy->nlocrel };
+    mvn_rel *rel = calloc(rs.n ? rs.n : 1, sizeof *rel);
+    mvn_entry *e = calloc(dy->nextrel ? dy->nextrel : 1, sizeof *e);
+    int rc = MVN_NOMEM;
+    if (!rel || !e) goto out;
+    rs.rel = rel;
+    for (uint32_t i = 0; i < dy->nextrel; i++) mvn_decode(buf, dy->extreloff + (size_t)i * 8, 1, l.base, &rel[i]);
+    for (uint32_t i = 0; i < dy->nlocrel; i++)
+        mvn_decode(buf, dy->locreloff + (size_t)i * 8, 0, l.base, &rel[dy->nextrel + i]);
+
+    rc = MVN_MALFORMED;
+    for (size_t i = 0; i < rs.n; i++)
+        if (rel[i].ext && rel[i].sym >= t.nsyms) goto out;
+    rc = MVN_EXTERN_LOCAL_RELOC;
+    for (size_t i = dy->nextrel; i < rs.n; i++)
+        if (rel[i].ext) goto out;
+
+    size_t found = 0;
+    for (uint32_t i = 0; i < dy->nextrel; i++) {
+        if (!rel[i].ext || rel[i].sym != desc_i) continue;
+        const mvn_sect *s;
+        uint64_t hi;
+        rc = mvn_entry_at(buf, &l, &rs, &rel[i], &s, &hi);
+        if (rc != MVN_OK) goto out;
+        mvn_entry *x = &e[found++];
+        x->addr = rel[i].addr;
+        x->off = s->offset + (x->addr - s->addr);
+        memcpy(&x->impl, buf + x->off + 8, 8);
+        const mvn_rel *at[2];
+        if (mvn_at(&rs, x->addr + 8, at, 2) == 1) {
+            const mvn_rel *r = at[0];
+            const mvn_sect *ts = mvn_section(&l, x->impl, 1);
+            x->impl_rel_at = r->at;
+            x->impl_ok = !r->ext_table && !r->pcrel && r->length == 3 && r->type == MVN_RELOC_UNSIGNED
+                && ts && strncmp(ts->segname, SEG_TEXT, sizeof ts->segname) == 0
+                && (ts->flags & S_ATTR_PURE_INSTRUCTIONS);
+        }
+    }
+    rc = MVN_UNREFERENCED;
+    if (found == 0) goto out;
+    *out = e; *n = found; e = NULL;
+    rc = MVN_OK;
+out:
+    free(rel); free(e);
     return rc;
 }
