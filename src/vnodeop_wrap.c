@@ -31,7 +31,7 @@ const char *mvw_reason(int rc) {
     case MVW_PAD_NOT_ZERO:    return "the header pad the grown load commands or the stubs would take is not all zero";
     case MVW_TOO_MANY_SECTS:  return "__drydock_wrap would make more than 255 sections";
     case MVW_SYMBOL_DEFINED:  return "SYMBOL is defined in the kext, or named by more than one symbol";
-    case MVW_ALREADY_WRAPPED: return "the kext already has a __TEXT,__drydock_wrap section";
+    case MVW_ALREADY_WRAPPED: return "an OP entry already reaches SYMBOL through a __drydock_wrap stub";
     case MVW_DYSYMTAB_SHAPE:  return "there is no LC_DYSYMTAB, ntoc, nmodtab, nextrefsyms or nindirectsyms is nonzero, "
                                      "the undefined symbols are not last, or a section relocation or LC_TWOLEVEL_HINTS "
                                      "indexes the symbol table";
@@ -39,7 +39,8 @@ const char *mvw_reason(int rc) {
                                      "commands is present, or __LINKEDIT is not last in the file and holding only the "
                                      "symbol, string and relocation tables";
     case MVW_VERIFY:          return "the rewrite did not verify against the input";
-    case MVW_MALFORMED:       return "the load commands, symbol or relocation tables are malformed";
+    case MVW_MALFORMED:       return "the load commands, symbol or relocation tables, or the __drydock_wrap section "
+                                     "and its stubs, are malformed";
     case MVW_NOMEM:           return "out of memory";
     default:                  return "";
     }
@@ -137,14 +138,14 @@ static int mvw_pieces(const mvw_img *m, mvw_piece *p) {
     return MVW_OK;
 }
 
-static uint8_t mvw_renumber(uint8_t sect, unsigned k) { return sect >= k ? (uint8_t)(sect + 1) : sect; }
+static uint8_t mvw_renumber(uint8_t sect, unsigned k) { return k && sect >= k ? (uint8_t)(sect + 1) : sect; }
 
 /* Stabs whose n_sect is a section ordinal; ld64 puts constants in N_SO's and N_OSO's. */
 static int mvw_stab_has_sect(uint8_t type) {
     return type == N_FUN || type == N_STSYM || type == N_LCSYM || type == N_BNSYM || type == N_ENSYM;
 }
 
-static uint8_t mvw_sym_sect(uint8_t type, uint8_t sect, unsigned k) {
+static uint8_t mvw_sym_sect(uint8_t type, uint8_t sect, unsigned k) {   /* k: as mvw_renumber's */
     if (sect == NO_SECT) return sect;
     if (type & N_STAB) return mvw_stab_has_sect(type) ? mvw_renumber(sect, k) : sect;
     return (type & N_TYPE) == N_SECT ? mvw_renumber(sect, k) : sect;
@@ -180,7 +181,9 @@ typedef struct {
     size_t n;
     uint64_t *impl;     /* distinct originals, ascending: stub i reaches impl[i] */
     size_t nstubs;
-    uint64_t sect_addr, sect_off;
+    uint64_t sect_addr, sect_off;   /* the new stubs' start */
+    int extend;                     /* 1: __drydock_wrap exists and grows down; nothing is renumbered */
+    unsigned rk;                    /* ordinals from rk on go up by one; 0: none */
     uint32_t sym_index;
     int sym_added;
     size_t name_len, str_add;
@@ -210,6 +213,40 @@ static int mvw_zero(const uint8_t *b, uint64_t off, uint64_t len) {
     return 1;
 }
 
+static uint32_t mvw_word_at(const uint8_t *b, size_t at) { uint32_t w; memcpy(&w, b + at + 4, 4); return w; }
+
+/* Does any OP entry already reach SYMBOL: is any stub on the chain of leas from its implementation one whose
+ * jmp names SYMBOL? */
+static int mvw_chain_check(const uint8_t *b, size_t size, const mvw_plan *p, const char *symbol) {
+    const mvw_img *m = &p->m;
+    uint64_t lo = m->first.addr, hi = m->first.addr + m->first.size;
+    (void)size;
+    for (size_t i = 0; i < p->n; i++) {
+        uint64_t at = p->e[i].impl;
+        for (unsigned depth = 0; at >= lo && at < hi; depth++) {
+            if ((at - lo) % MVW_STUB || depth > m->first.size / MVW_STUB) return MVW_MALFORMED;
+            uint64_t off = m->first.offset + (at - lo);
+            int32_t disp;
+            memcpy(&disp, b + off + 3, 4);
+            unsigned named = 0;
+            int bad = 0;
+            for (uint32_t r = 0; r < m->dy.nextrel; r++) {
+                size_t ra = m->dy.extreloff + (size_t)r * 8;
+                int32_t addr;
+                memcpy(&addr, b + ra, 4);
+                if (m->base + (uint64_t)(int64_t)addr != at + MVW_LEA_LEN + 1) continue;
+                uint32_t w = mvw_word_at(b, ra), sym = w & 0xffffff;
+                if (!(w >> 27 & 1) || sym >= m->st.nsyms) return MVW_MALFORMED;
+                named++;
+                if (mvw_name_is(b, m, sym, symbol, &bad)) return MVW_ALREADY_WRAPPED;
+            }
+            if (bad || named != 1 || b[off] != 0x48 || b[off + 1] != 0x8d || b[off + 2] != 0x35) return MVW_MALFORMED;
+            at = at + MVW_LEA_LEN + (uint64_t)(int64_t)disp;
+        }
+    }
+    return MVW_OK;
+}
+
 static int mvw_plan_for(const uint8_t *b, size_t size, const char *op, const char *symbol, mvw_plan *p) {
     memset(p, 0, sizeof *p);
     if (!mvn_is_x86_64_kext(b, size)) return MVW_NOT_X86_64_KEXT;
@@ -220,7 +257,14 @@ static int mvw_plan_for(const uint8_t *b, size_t size, const char *op, const cha
     rc = mvw_parse(b, size, &p->m);
     if (rc != MVW_OK) return rc;
     const mvw_img *m = &p->m;
-    if (m->wrapped) return MVW_ALREADY_WRAPPED;
+    if (m->wrapped) {
+        if (strncmp(m->first.sectname, MVW_SECT, 16) != 0 || m->first.addr % MVW_STUB || m->first.size % MVW_STUB
+            || m->first.size > m->first.addr - m->text.vmaddr
+            || m->first.offset != m->text.fileoff + (m->first.addr - m->text.vmaddr))
+            return MVW_MALFORMED;
+        p->extend = 1;
+    }
+    p->rk = p->extend ? 0 : m->k;
     mvw_piece pc[MVW_NPIECES];
     rc = mvw_pieces(m, pc);
     if (rc != MVW_OK) return rc;
@@ -246,14 +290,20 @@ static int mvw_plan_for(const uint8_t *b, size_t size, const char *op, const cha
     for (size_t i = 0; i < p->n; i++)
         if (i == 0 || p->impl[i] != p->impl[p->nstubs - 1]) p->impl[p->nstubs++] = p->impl[i];
 
-    if (m->nsect >= 255) return MVW_TOO_MANY_SECTS;
+    if (p->extend) {
+        rc = mvw_chain_check(b, size, p, symbol);
+        if (rc != MVW_OK) return rc;
+    } else if (m->nsect >= 255) {
+        return MVW_TOO_MANY_SECTS;
+    }
     uint64_t top = m->first.addr & ~(uint64_t)(MVW_STUB - 1), len = (uint64_t)p->nstubs * MVW_STUB;
-    uint64_t lc_end = sizeof m->h + (uint64_t)m->h.sizeofcmds + sizeof(struct section_64);
+    uint64_t grow = p->extend ? 0 : sizeof(struct section_64);
+    uint64_t lc_end = sizeof m->h + (uint64_t)m->h.sizeofcmds + grow;
     if (top < m->text.vmaddr || top - m->text.vmaddr < len) return MVW_NO_ROOM;
     p->sect_addr = top - len;
     p->sect_off = m->text.fileoff + (p->sect_addr - m->text.vmaddr);
     if (p->sect_off < lc_end) return MVW_NO_ROOM;
-    if (!mvw_zero(b, sizeof m->h + m->h.sizeofcmds, sizeof(struct section_64)) || !mvw_zero(b, p->sect_off, len))
+    if (!mvw_zero(b, sizeof m->h + m->h.sizeofcmds, grow) || !mvw_zero(b, p->sect_off, len))
         return MVW_PAD_NOT_ZERO;
     return MVW_OK;
 }
@@ -273,32 +323,48 @@ static void mvw_stub(uint8_t *at, uint64_t addr, uint64_t target) {
     memcpy(at + MVW_LEA_LEN, tail, sizeof tail);
 }
 
-static size_t mvw_shifted(const mvw_img *m, size_t at) {
-    return at > m->text_at ? at + sizeof(struct section_64) : at;
+/* The load commands' growth: one section_64, unless __drydock_wrap is there already. */
+static uint32_t mvw_lc_grow(const mvw_plan *p) { return p->extend ? 0 : (uint32_t)sizeof(struct section_64); }
+
+static size_t mvw_shifted(const mvw_plan *p, size_t at) {
+    return at > p->m.text_at ? at + mvw_lc_grow(p) : at;
+}
+
+/* __drydock_wrap's section_64 in the output. */
+static struct section_64 mvw_section_out(const mvw_plan *p) {
+    struct section_64 s;
+    uint64_t len = (uint64_t)p->nstubs * MVW_STUB;
+    if (p->extend) {
+        s = p->m.first;
+        s.size += len;
+    } else {
+        memset(&s, 0, sizeof s);
+        strncpy(s.sectname, MVW_SECT, 16); strncpy(s.segname, SEG_TEXT, 16);
+        s.size = len; s.align = 4; s.flags = MVW_FLAGS;
+    }
+    s.addr = p->sect_addr; s.offset = (uint32_t)p->sect_off;
+    return s;
 }
 
 /* Writes the wrapped image of b into out (asize bytes, zeroed). */
 static void mvw_build(const uint8_t *b, size_t size, const mvw_plan *p, const char *symbol, uint8_t *out, size_t asize) {
     const mvw_img *m = &p->m;
-    uint32_t sect_size = (uint32_t)(sizeof(struct section_64));
+    uint32_t sect_size = mvw_lc_grow(p);
     memcpy(out, b, m->le.fileoff);
 
-    /* Load commands: the new section first in __TEXT's list. */
+    /* Load commands: __drydock_wrap first in __TEXT's list, new or grown down. */
     size_t from = sizeof m->h, to = sizeof m->h;
     for (uint32_t i = 0; i < m->h.ncmds; i++) {
         struct load_command lc;
         memcpy(&lc, b + from, sizeof lc);
         if (from == m->text_at) {
             struct segment_command_64 sg = m->text;
-            sg.nsects++; sg.cmdsize += sect_size;
+            sg.nsects += !p->extend; sg.cmdsize += sect_size;
             memcpy(out + to, &sg, sizeof sg);
-            struct section_64 s;
-            memset(&s, 0, sizeof s);
-            strncpy(s.sectname, MVW_SECT, 16); strncpy(s.segname, SEG_TEXT, 16);
-            s.addr = p->sect_addr; s.size = (uint64_t)p->nstubs * MVW_STUB; s.offset = (uint32_t)p->sect_off;
-            s.align = 4; s.flags = MVW_FLAGS;
+            struct section_64 s = mvw_section_out(p);
             memcpy(out + to + sizeof sg, &s, sizeof s);
-            memcpy(out + to + sizeof sg + sizeof s, b + from + sizeof sg, lc.cmdsize - sizeof sg);
+            size_t kept = p->extend ? sizeof s : 0;
+            memcpy(out + to + sizeof sg + sizeof s, b + from + sizeof sg + kept, lc.cmdsize - sizeof sg - kept);
             to += lc.cmdsize + sect_size;
         } else {
             memcpy(out + to, b + from, lc.cmdsize);
@@ -342,30 +408,30 @@ static void mvw_build(const uint8_t *b, size_t size, const mvw_plan *p, const ch
     struct symtab_command st = m->st;
     st.symoff = (uint32_t)newoff[MVW_P_SYM]; st.stroff = (uint32_t)newoff[MVW_P_STR];
     st.nsyms += (uint32_t)p->sym_added; st.strsize += (uint32_t)p->str_add;
-    memcpy(out + mvw_shifted(m, m->st_at), &st, sizeof st);
+    memcpy(out + mvw_shifted(p, m->st_at), &st, sizeof st);
     struct dysymtab_command dy = m->dy;
     if (dy.nlocrel) dy.locreloff = (uint32_t)newoff[MVW_P_LOC];
     dy.extreloff = (uint32_t)newoff[MVW_P_EXT];
     dy.nextrel += (uint32_t)p->nstubs; dy.nundefsym += (uint32_t)p->sym_added;
-    memcpy(out + mvw_shifted(m, m->dy_at), &dy, sizeof dy);
+    memcpy(out + mvw_shifted(p, m->dy_at), &dy, sizeof dy);
     struct segment_command_64 le = m->le;
     le.filesize = asize - le.fileoff;
     uint64_t pages = (le.filesize + MVW_PAGE - 1) & ~(uint64_t)(MVW_PAGE - 1);
     if (le.vmsize < pages) le.vmsize = pages;
-    memcpy(out + mvw_shifted(m, m->le_at), &le, sizeof le);
+    memcpy(out + mvw_shifted(p, m->le_at), &le, sizeof le);
 
     /* Renumber section ordinals, then point the entries at the stubs. */
     for (uint32_t i = 0; i < m->st.nsyms; i++) {
         uint8_t *n = out + st.symoff + (size_t)i * sizeof(struct nlist_64);
         n[offsetof(struct nlist_64, n_sect)] = mvw_sym_sect(n[offsetof(struct nlist_64, n_type)],
-                                                            n[offsetof(struct nlist_64, n_sect)], m->k);
+                                                            n[offsetof(struct nlist_64, n_sect)], p->rk);
     }
     for (uint32_t i = 0; i < m->dy.nlocrel; i++) {
         uint8_t *r = out + dy.locreloff + (size_t)i * 8;
         uint32_t w;
         memcpy(&w, r + 4, 4);
         uint32_t sym = w & 0xffffff;
-        if (sym >= m->k) { w = (w & ~0xffffffu) | (sym + 1); memcpy(r + 4, &w, 4); }
+        if (p->rk && sym >= p->rk) { w = (w & ~0xffffffu) | (sym + 1); memcpy(r + 4, &w, 4); }
     }
     for (size_t i = 0; i < p->n; i++) {
         uint64_t stub = mvw_stub_at(p, p->e[i].impl);
@@ -404,8 +470,8 @@ static int mvw_verify(const uint8_t *b, size_t bsize, const uint8_t *a, size_t a
 
     /* The header and load commands: the same, but for the section, the counts and the moved pieces. */
     struct mach_header_64 h = m->h;
-    h.sizeofcmds += sizeof(struct section_64);
-    if (memcmp(&h, &x.h, sizeof h) != 0 || x.nsect != m->nsect + 1 || x.k != m->k) return MVW_VERIFY;
+    h.sizeofcmds += mvw_lc_grow(p);
+    if (memcmp(&h, &x.h, sizeof h) != 0 || x.nsect != m->nsect + !p->extend || x.k != m->k) return MVW_VERIFY;
     size_t from = sizeof m->h, to = sizeof x.h;
     for (uint32_t i = 0; i < m->h.ncmds; i++) {
         struct load_command lb, la;
@@ -414,14 +480,16 @@ static int mvw_verify(const uint8_t *b, size_t bsize, const uint8_t *a, size_t a
         if (lb.cmd != la.cmd) return MVW_VERIFY;
         if (from == m->text_at) {
             struct segment_command_64 sg = m->text;
-            sg.nsects++; sg.cmdsize += sizeof(struct section_64);
+            sg.nsects += !p->extend; sg.cmdsize += mvw_lc_grow(p);
             struct section_64 s;
             memcpy(&s, a + to + sizeof sg, sizeof s);
+            size_t kept = p->extend ? sizeof s : 0;
+            uint64_t had = p->extend ? m->first.size : 0;
             if (memcmp(&sg, a + to, sizeof sg) != 0 || strncmp(s.sectname, MVW_SECT, 16) != 0
                 || strncmp(s.segname, SEG_TEXT, 16) != 0 || s.addr != p->sect_addr
-                || s.size != p->nstubs * MVW_STUB || s.offset != p->sect_off || s.align != 4 || s.flags != MVW_FLAGS
-                || s.reloff || s.nreloc || s.reserved1 || s.reserved2 || s.reserved3
-                || memcmp(b + from + sizeof sg, a + to + sizeof sg + sizeof s, lb.cmdsize - sizeof sg) != 0)
+                || s.size != had + p->nstubs * MVW_STUB || s.offset != p->sect_off || s.align != 4
+                || s.flags != MVW_FLAGS || s.reloff || s.nreloc || s.reserved1 || s.reserved2 || s.reserved3
+                || memcmp(b + from + sizeof sg + kept, a + to + sizeof sg + sizeof s, lb.cmdsize - sizeof sg - kept) != 0)
                 return MVW_VERIFY;
         } else if (from == m->le_at) {
             struct segment_command_64 le = m->le;
@@ -447,8 +515,6 @@ static int mvw_verify(const uint8_t *b, size_t bsize, const uint8_t *a, size_t a
     /* Every byte before __LINKEDIT but the load commands, the stubs and the slots. */
     for (uint64_t i = 0; i < m->le.fileoff; i++)
         if (b[i] != a[i] && !mvw_changeable(p, lc_end, i)) return MVW_VERIFY;
-    for (uint64_t i = lc_end; i < p->sect_off; i++)
-        if (a[i]) return MVW_VERIFY;
 
     /* The entries reach their stubs, and each stub its original. */
     mvn_entry *e = NULL;
@@ -475,7 +541,7 @@ static int mvw_verify(const uint8_t *b, size_t bsize, const uint8_t *a, size_t a
         struct nlist_64 nb, na;
         memcpy(&nb, b + m->st.symoff + (size_t)i * sizeof nb, sizeof nb);
         memcpy(&na, a + x.st.symoff + (size_t)i * sizeof na, sizeof na);
-        nb.n_sect = mvw_sym_sect(nb.n_type, nb.n_sect, m->k);
+        nb.n_sect = mvw_sym_sect(nb.n_type, nb.n_sect, p->rk);
         if (memcmp(&nb, &na, sizeof nb) != 0) return MVW_VERIFY;
     }
     if (memcmp(b + m->st.stroff, a + x.st.stroff, m->st.strsize) != 0) return MVW_VERIFY;
@@ -503,7 +569,7 @@ static int mvw_verify(const uint8_t *b, size_t bsize, const uint8_t *a, size_t a
         int slot = 0;
         for (size_t j = 0; j < p->n; j++)
             if (p->e[j].impl_rel_at == rb) slot = 1;
-        uint32_t want = (wb & ~0xffffffu) | (slot ? m->k : sym >= m->k ? sym + 1 : sym);
+        uint32_t want = (wb & ~0xffffffu) | (slot ? m->k : p->rk && sym >= p->rk ? sym + 1 : sym);
         if (memcmp(b + rb, a + ra, 4) != 0 || wa != want) return MVW_VERIFY;
     }
     return MVW_OK;

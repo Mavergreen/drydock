@@ -1186,6 +1186,9 @@ drydock_macos_test(symbol_rename_test "objects built with clang22, linked by ld6
 # platform: host-agnostic -- kexts from tests/mkkext.c; `vnodeop replace` and its gate.
 drydock_add_test(NAME vnodeop_replace_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/vnodeop_replace_test.sh" "${DRYDOCK_BIN}")
+# platform: host-agnostic -- kexts from tests/mkkext.c; `vnodeop wrap` through the CLI.
+drydock_add_test(NAME vnodeop_wrap_cli_test
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/vnodeop_wrap_cli_test.sh" "${DRYDOCK_BIN}")
 
 # `symbol rename` across archives made by clang22's llvm-libtool-darwin, llvm-ar and llvm-ranlib:
 # linked and run, the rebuilt index compared with ranlib's.

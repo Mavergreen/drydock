@@ -103,6 +103,8 @@ symbol        rename    OLD NEW     relocatable objects only; see
                                     \[dq]Relocatable objects and archives\[dq]
 vnodeop       replace   OLD NEW     x86_64 kexts only; see
                                     \[dq]Kext vnode-op tables\[dq]
+vnodeop       wrap      OP SYMBOL   x86_64 kexts only; see
+                                    \[dq]Wrapping vnode ops\[dq]
 uuid          set       stamped     applied after the last statement; see
                                     \[dq]Stamping the UUID\[dq]
 \fR
@@ -455,6 +457,8 @@ that library, or no slice loads it)
 .IP \[bu] 2
 \fBvnodeop replace\fR (no symbol named OLD; an OLD that no relocation names is
 refused, and \fBallow-unmatched\fR does not excuse it)
+.IP \[bu] 2
+\fBvnodeop wrap\fR (no symbol named OP, or no vnode-op entry names it)
 .PP
 On a fat file, a statement has matched if it matched in any selected
 slice.
@@ -828,6 +832,74 @@ zeroed tail, and the string table is untouched.
 .PP
 A second run matches nothing, because OLD is gone: it exits 1, or exits 0
 with \fBallow-unmatched\fR and the bytes unchanged.
+.SS Wrapping vnode ops
+\fBvnodeop wrap OP SYMBOL\fR makes every vnode-op table entry whose
+descriptor is OP call SYMBOL instead, handing it the implementation the entry
+held.
+SYMBOL has the ABI
+.IP
+.nf
+int SYMBOL(struct vnop_OP_args *ap, int (*next)(struct vnop_OP_args *))
+\fR
+.fi
+.PP
+and is resolved, like any undefined symbol, by kxld against the kext\[aq]s
+libraries; the kext\[aq]s \fBOSBundleLibraries\fR must list the one that
+exports it.
+Each distinct original implementation gets one 16-byte stub,
+\fBlea\fR \fIoriginal\fR\fB(%rip),%rsi; jmp SYMBOL\fR padded with
+\fBint3\fR, in a new section \fB__TEXT,__drydock_wrap\fR.
+The section goes first in \fB__TEXT\fR\[aq]s list and ends where
+\fB__text\fR begins, rounded down to 16, in the zero pad after the load
+commands; no existing instruction byte changes.
+The section ordinals after it go up by one, in symbols and local
+relocations; SYMBOL is reused if it is already undefined, or appended; each
+jmp gets one \fBX86_64_RELOC_BRANCH\fR relocation; and \fB__LINKEDIT\fR
+grows to hold them.
+For macFUSE 5.5.0\[aq]s getattr:
+.IP
+.nf
+printf \[aq]arch x86_64\[rs]nvnodeop wrap _vnop_getattr_desc _recaulk_vnop_getattr_root_parentid\[rs]n\[aq] \[rs]
+    | drydock-macho-rewrite thin out
+      vnodeop wrap _vnop_getattr_desc -> _recaulk_vnop_getattr_root_parentid: 4 entries; 2 stubs at 0xd20; added undefined symbol #2358
+\fR
+.fi
+.PP
+Wraps compose.
+A later wrap of an OP whose entries already reach stubs, with another
+SYMBOL, puts its own stubs below them in the same section, and their
+\fInext\fR is the earlier stub; wrapping with a SYMBOL the entries already
+reach is refused, since its wrapper would run twice.
+Several \fBvnodeop wrap\fR lines, with distinct OPs, may share one script,
+which holds only them and the \fBarch\fR and \fBallow-unmatched\fR
+directives, as for \fBvnodeop replace\fR.
+.PP
+The statement is refused, and nothing is written, when:
+.IP \[bu] 2
+OP is not exactly one undefined symbol, or an entry naming it does not have
+\fBvnodeop replace\fR\[aq]s shape;
+.IP \[bu] 2
+an entry\[aq]s implementation is not one local \fBUNSIGNED\fR quad into a
+\fB__TEXT\fR section of pure instructions (a NULL or external one is
+refused);
+.IP \[bu] 2
+the pad cannot hold the grown load commands and the stubs, or any byte they
+would take is not zero;
+.IP \[bu] 2
+there would be more than 255 sections;
+.IP \[bu] 2
+SYMBOL is defined in the kext;
+.IP \[bu] 2
+a load command other than the segments, \fBLC_SYMTAB\fR,
+\fBLC_DYSYMTAB\fR, \fBLC_UUID\fR and the version commands is present
+(\fBLC_FUNCTION_STARTS\fR, say, whose offsets would go stale), or
+\fB__LINKEDIT\fR is not last in the file;
+.IP \[bu] 2
+the symbol table is shaped as \fBvnodeop replace\fR refuses;
+.IP \[bu] 2
+the rewritten image fails its own check against the input: every entry
+reaches its stub, every stub its original and SYMBOL, and every other byte,
+symbol and relocation is the input\[aq]s, its section ordinal renumbered.
 .SS Growing the header
 A statement that needs more header pad than the image has makes room
 first, and says so:
@@ -1173,6 +1245,8 @@ Either can make a load \fBmissing\fR that 10.9 would find.
 .IP \[bu] 2
 \fBvnodeop replace\fR takes only an x86_64 kext, in a script with no other
 statement; its output keeps the input\[aq]s size and \fB__LINKEDIT\fR layout.
+\fBvnodeop wrap\fR likewise takes only an x86_64 kext, in a script of
+its own, and grows only \fB__LINKEDIT\fR.
 .SH EXIT STATUS
 .IP \[bu] 2
 0: success.

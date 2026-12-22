@@ -336,6 +336,110 @@ static void test_check_catches(void) {
     free(before); free(b);
 }
 
+/* Wraps b again, checking the refusal leaves it alone. */
+static int rewrap(uint8_t **b, size_t *size, const char *op, const char *sym, mvw_report *r) {
+    uint8_t *copy = dup(*b, *size), *b0 = *b;
+    size_t size0 = *size;
+    int rc = mvw_wrap(b, size, op, sym, r);
+    if (rc != MVW_OK)
+        CHECK(*b == b0 && *size == size0 && memcmp(*b, copy, size0) == 0, "rewrap %s %s: buffer changed", op, sym);
+    free(copy);
+    return rc;
+}
+
+static void test_second_wrap_extends(void) {
+    static const kf_entry t[] = { { RENAME, 0x10 }, { RENAMEX, 0x20 }, { NULL, 0 } };
+    kf_spec s = pad_spec(t, NULL);
+    uint8_t *before;
+    size_t bsize, size;
+    mvw_report r;
+    uint8_t *b = wrapped(&s, RENAMEX, WRAPPER, &before, &bsize, &size, &r);
+    if (!b) { free(before); return; }
+    uint8_t *once = dup(b, size);
+    size_t once_size = size;
+    int rc = rewrap(&b, &size, RENAMEX, "_wrapper2", &r);
+    CHECK(rc == MVW_OK && r.entries == 1 && r.stubs == 1 && r.sym_added == 1 && r.section_addr == 0x3e0,
+          "second wrap: rc %d (%s) entries %u stubs %u at %llx", rc, mvw_reason(rc), r.entries, r.stubs,
+          (unsigned long long)r.section_addr);
+    if (rc == MVW_OK) {
+        CHECK(mvw_check(once, once_size, b, size, RENAMEX, "_wrapper2") == MVW_OK, "second wrap: mvw_check");
+        struct segment_command_64 *text = segment(b, SEG_TEXT);
+        struct section_64 *first = (struct section_64 *)(text + 1);
+        CHECK(text->nsects == 2 && strncmp(first->sectname, "__drydock_wrap", 16) == 0 && first->addr == 0x3e0
+              && first->size == 32 && first->offset == 0x3e0, "second wrap: the section grew down");
+        CHECK(((struct mach_header_64 *)b)->sizeofcmds == ((struct mach_header_64 *)once)->sizeofcmds,
+              "second wrap: no new load command bytes");
+        CHECK(memcmp(b + 0x3f0, once + 0x3f0, 16) == 0, "second wrap: the first stub kept its bytes");
+        check_stub(b, 0x3e0, 0x3f0, "second wrap, chained to the first stub");
+        CHECK(jmp_relocs(b, 0x3e8, "_wrapper2") == 1 && jmp_relocs(b, 0x3f8, WRAPPER) == 1, "second wrap: jmp relocations");
+        struct section_64 *data = section(b, SEG_DATA, SECT_DATA);
+        uint64_t q;
+        memcpy(&q, b + data->offset + 16 + 8, 8);
+        CHECK(q == 0x3e0, "second wrap: slot holds %llx", (unsigned long long)q);
+        for (uint32_t i = 0; i < symtab(once)->nsyms; i++)
+            CHECK(nlist_at(b, i)->n_sect == nlist_at(once, i)->n_sect, "second wrap: symbol %u renumbered again", i);
+        for (uint32_t i = 0; i < dysymtab(b)->nlocrel; i++)
+            CHECK(loc_reloc(b, i)->r_symbolnum == loc_reloc(once, i)->r_symbolnum, "second wrap: local reloc %u", i);
+
+        rc = rewrap(&b, &size, RENAMEX, WRAPPER, &r);
+        CHECK(rc == MVW_ALREADY_WRAPPED, "third wrap, first SYMBOL again through the chain: rc %d (%s)", rc, mvw_reason(rc));
+        rc = rewrap(&b, &size, RENAME, WRAPPER, &r);
+        CHECK(rc == MVW_OK && r.sym_added == 0 && r.stubs == 1 && r.section_addr == 0x3d0,
+              "another OP, same SYMBOL: rc %d (%s) added %d at %llx", rc, mvw_reason(rc), r.sym_added,
+              (unsigned long long)r.section_addr);
+    }
+    free(once); free(before); free(b);
+}
+
+static void test_same_symbol_refused(void) {
+    static const kf_entry t[] = { { RENAMEX, 0x20 }, { NULL, 0 } };
+    kf_spec s = pad_spec(t, NULL);
+    uint8_t *before;
+    size_t bsize, size;
+    mvw_report r;
+    uint8_t *b = wrapped(&s, RENAMEX, WRAPPER, &before, &bsize, &size, &r);
+    if (!b) { free(before); return; }
+    int rc = rewrap(&b, &size, RENAMEX, WRAPPER, &r);
+    CHECK(rc == MVW_ALREADY_WRAPPED, "same SYMBOL again: rc %d (%s)", rc, mvw_reason(rc));
+    free(before); free(b);
+}
+
+static void test_second_wrap_needs_zero_room(void) {
+    static const kf_entry t[] = { { RENAMEX, 0x20 }, { NULL, 0 } };
+    kf_spec s = pad_spec(t, NULL);
+    s.dirty_pad_at = 0x3ef;   /* just below the first stub */
+    uint8_t *before;
+    size_t bsize, size;
+    mvw_report r;
+    uint8_t *b = wrapped(&s, RENAMEX, WRAPPER, &before, &bsize, &size, &r);
+    if (!b) { free(before); return; }
+    int rc = rewrap(&b, &size, RENAMEX, "_wrapper2", &r);
+    CHECK(rc == MVW_PAD_NOT_ZERO, "second wrap over a dirty pad: rc %d (%s)", rc, mvw_reason(rc));
+    free(before); free(b);
+}
+
+/* A __drydock_wrap that is not first in __TEXT, or not in 16-byte slots, is not one this tool made. */
+static void test_malformed_existing(void) {
+    static const kf_entry t[] = { { RENAMEX, 0x20 }, { NULL, 0 } };
+    kf_spec s = pad_spec(t, NULL);
+    uint8_t *before;
+    size_t bsize, size;
+    mvw_report r;
+    uint8_t *b = wrapped(&s, RENAMEX, WRAPPER, &before, &bsize, &size, &r);
+    if (!b) { free(before); return; }
+    struct section_64 *first = (struct section_64 *)(segment(b, SEG_TEXT) + 1);
+    memcpy(first[0].sectname, "__drydock_wrop", 15);
+    memcpy(first[1].sectname, "__drydock_wrap", 15);
+    CHECK(rewrap(&b, &size, RENAMEX, "_wrapper2", &r) == MVW_MALFORMED, "__drydock_wrap not first");
+    memcpy(first[0].sectname, "__drydock_wrap", 15);
+    memcpy(first[1].sectname, "__text\0\0\0\0\0\0\0\0", 15);
+    first->size = 8;
+    CHECK(rewrap(&b, &size, RENAMEX, "_wrapper2", &r) == MVW_MALFORMED, "__drydock_wrap not in 16-byte slots");
+    first->size = 16; first->offset += 16;
+    CHECK(rewrap(&b, &size, RENAMEX, "_wrapper2", &r) == MVW_MALFORMED, "__drydock_wrap's offset is not its address's");
+    free(before); free(b);
+}
+
 static void test_reasons(void) {
     for (int rc = MVW_UNMATCHED; rc <= MVW_MALFORMED; rc++)
         CHECK(mvw_reason(rc)[0] != '\0', "reason %d is empty", rc);
@@ -351,6 +455,10 @@ int main(void) {
     test_refusals();
     test_linkedit_grows();
     test_check_catches();
+    test_second_wrap_extends();
+    test_same_symbol_refused();
+    test_second_wrap_needs_zero_room();
+    test_malformed_existing();
     test_reasons();
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
     printf("vnodeop_wrap_test: ok\n");

@@ -47,6 +47,7 @@
 #include "linkedit_order.h"
 #include "symrename.h"
 #include "vnodeop.h"
+#include "vnodeop_wrap.h"
 #include "archive.h"
 
 /* Every line this module writes, to the log or to stderr, goes through here.
@@ -353,6 +354,16 @@ static void me_say_names(FILE *f, const char *p, const char *old, const char *ne
         if (strncmp(p, "OLD", 3) == 0)      { fputs(old, f); p += 3; }
         else if (strncmp(p, "NEW", 3) == 0) { fputs(new_, f); p += 3; }
         else                                fputc(*p++, f);
+    }
+}
+
+/* mvw_reason's OP and SYMBOL, named. */
+static void me_say_wrap(FILE *f, const char *p, const char *op, const char *symbol) {
+    fflush(stdout);
+    while (*p) {
+        if (strncmp(p, "SYMBOL", 6) == 0)  { fputs(symbol, f); p += 6; }
+        else if (strncmp(p, "OP", 2) == 0) { fputs(op, f); p += 2; }
+        else                               fputc(*p++, f);
     }
 }
 
@@ -794,6 +805,31 @@ static int me_apply(uint8_t **pbuf, size_t *psize, const char *path,
     }
 
     case MS_VNODEOP: {
+        if (st->op == MS_WRAP) {
+            mvw_report w;
+            int rc = mvw_wrap(pbuf, psize, st->a, st->b, &w);
+            if (rc == MVW_NOMEM) {
+                me_say(log, "drydock-macho-rewrite edit: %s: out of memory wrapping %s\n", path, st->a);
+                return MR_FAIL;
+            }
+            if (rc != MVW_OK && rc != MVW_UNMATCHED) {
+                me_say(log, "drydock-macho-rewrite edit: %s: vnodeop wrap %s %s: ", path, st->a, st->b);
+                me_say_wrap(log, mvw_reason(rc), st->a, st->b);
+                fputc('\n', log);
+                return MR_REFUSED;
+            }
+            if (rc == MVW_OK)
+                me_say(log, "      vnodeop wrap %s -> %s: %u entr%s; %u stub%s at 0x%llx; %s undefined symbol #%u\n",
+                       st->a, st->b, w.entries, w.entries == 1 ? "y" : "ies", w.stubs, w.stubs == 1 ? "" : "s",
+                       (unsigned long long)w.section_addr, w.sym_added ? "added" : "reused", w.sym_index);
+            *v->renamed += (int)w.entries;
+            if (!v->decide || *v->renamed > 0) return 0;
+            me_say(stderr, "drydock-macho-rewrite: vnodeop wrap %s %s matched nothing (", st->a, st->b);
+            me_say_wrap(stderr, mvw_reason(MVW_UNMATCHED), st->a, st->b);
+            fputs(")\n", stderr);
+            if (!s->allow_unmatched) { v->missed = 1; return MR_REFUSED; }
+            return 0;
+        }
         mvn_report r = { 0, 0, 0 };
         if (st->op != MS_REPLACE) goto unknown;
         int rc = mvn_replace(*pbuf, *psize, st->a, st->b, &r);

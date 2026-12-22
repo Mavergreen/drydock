@@ -1,0 +1,1 @@
+drydock-macho-rewrite's vnodeop wrap points every kext vnode-op entry for one operation at a wrapper that is handed the original implementation, through stubs in a new text section.
