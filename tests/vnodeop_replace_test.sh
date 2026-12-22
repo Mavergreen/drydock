@@ -115,6 +115,17 @@ run "$T/ok" "$T/x" allow-unmatched 'load-command delete uuid' "$STMT"
 refused && gate "takes a script of its own" && said "line 2 is \`load-command delete\`" && ! said "$STMT_LOG" \
     && ok "mixed_script: refused before load-command delete ran" || bad "mixed_script" "$(why)"
 
+# ---- wrap_mixed: vnodeop wrap sits in a script of its own, apart from replace too --
+wgate() { said "drydock-macho-rewrite edit: $run_in: vnodeop wrap $1"; }
+run "$T/ok" "$T/x" "vnodeop wrap _vnop_getattr_desc _w" "$STMT"
+refused && wgate "takes a script of its own" && said "line 2 is \`vnodeop replace\`" \
+    && ok "wrap_mixed: wrap beside replace refused" || bad "wrap_mixed replace" "$(why)"
+run "$T/ok" "$T/x" allow-unmatched "vnodeop wrap _vnop_getattr_desc _w" 'load-command delete uuid'
+refused && wgate "takes a script of its own" && said "line 3 is \`load-command delete\`" && ! said "$STMT_LOG" \
+    && ok "wrap_mixed: wrap beside load-command delete refused before it ran" || bad "wrap_mixed lc" "$(why)"
+run "$T/bundle" "$T/x" "vnodeop wrap _vnop_getattr_desc _w"
+refused && wgate "takes only x86_64 kexts" && ok "wrap_bundle: refused, naming vnodeop wrap" || bad "wrap_bundle" "$(why)"
+
 # ---- empty_name ------------------------------------------------------------------
 run "$T/ok" "$T/x" "vnodeop replace $OLD ''"
 refused 2 && said "line 1" && said "vnodeop replace: NEW is empty" \

@@ -137,7 +137,8 @@ int ms_split(char *line, char **argv, int max, char *err, size_t errsz) {
   R("weak-def",     MS_WEAK_DEF,     "announce", MS_ANNOUNCE,     MS_ONE_OR_MORE, NULL, 0,         0, MREL_FILE_OFF) \
   R("import",       MS_IMPORT,       "weaken",   MS_WEAKEN,       2, NULL,        0,             0, MREL_FILE_OFF) \
   R("import",       MS_IMPORT,       "flatten",  MS_FLATTEN,      2, NULL,        0,             0, MREL_FILE_OFF) \
-  R("weak-def",     MS_WEAK_DEF,     "announce-colliding", MS_ANNOUNCE_COLLIDING, MS_ONE_OR_MORE, NULL, 0, 0, MREL_FILE_OFF)
+  R("weak-def",     MS_WEAK_DEF,     "announce-colliding", MS_ANNOUNCE_COLLIDING, MS_ONE_OR_MORE, NULL, 0, 0, MREL_FILE_OFF) \
+  R("vnodeop",      MS_VNODEOP,      "wrap",     MS_WRAP,         2, NULL,        0,             0, MREL_FILE_OFF | MREL_HEADER_PAD)
 
 static const struct { const char *kind; int k; const char *op; int o; int nargs;
                       const char *flag; unsigned modes; int ops_ord;
@@ -476,10 +477,12 @@ int ms_parse(const char *buf, size_t len, ms_script *out, char *err, size_t errs
                        (fields[2][0] == '\0' || fields[3][0] == '\0')) {
                 return ms_failf(stmts, text, aux, out, err, errsz, lineno,
                     "%s %s: %s is empty; name a symbol as the symbol table spells it",
-                    fields[0], fields[1], fields[2][0] == '\0' ? "OLD" : "NEW");
+                    fields[0], fields[1], op == MS_WRAP ? (fields[2][0] == '\0' ? "OP" : "SYMBOL")
+                                                        : (fields[2][0] == '\0' ? "OLD" : "NEW"));
             } else if (kind == MS_VNODEOP && strcmp(fields[2], fields[3]) == 0) {
-                return ms_failf(stmts, text, aux, out, err, errsz, lineno,
-                    "vnodeop replace: OLD and NEW are both '%s'", fields[2]);
+                return ms_failf(stmts, text, aux, out, err, errsz, lineno, op == MS_WRAP
+                    ? "vnodeop wrap: OP and SYMBOL are both '%s'" : "vnodeop replace: OLD and NEW are both '%s'",
+                    fields[2]);
             } else if (kind == MS_OBJC_METHODS && op == MS_SET &&
                        strcmp(fields[2], "absolute") != 0) {
                 return ms_failf(stmts, text, aux, out, err, errsz, lineno,
@@ -510,6 +513,12 @@ int ms_parse(const char *buf, size_t len, ms_script *out, char *err, size_t errs
                         "a script names at most one target");
                 seen_target = 1;
             }
+            /* A second wrap of one OP would chain the stubs: the wrapper would run twice per call. */
+            if (kind == MS_VNODEOP && op == MS_WRAP)
+                for (int j = 0; j < n_stmts; j++)
+                    if (stmts[j].kind == MS_VNODEOP && stmts[j].op == MS_WRAP && strcmp(stmts[j].a, fields[2]) == 0)
+                        return ms_failf(stmts, text, aux, out, err, errsz, lineno,
+                            "vnodeop wrap: line %d wraps %s again (line %d)", lineno, fields[2], stmts[j].line);
 
             stmts[n_stmts].kind = kind;
             stmts[n_stmts].op = op;

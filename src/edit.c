@@ -387,25 +387,28 @@ static int me_has_vnodeop(const ms_script *s) {
 static int me_object_gate(const ms_script *s, const uint8_t *buf, size_t size, const char *slice,
                           int advise_arch, const char *path, FILE *log) {
     if (me_has_vnodeop(s)) {
+        int first = 0;
+        while (s->stmts[first].kind != MS_VNODEOP) first++;
+        const char *form = ms_op_name(s->stmts[first].op);
         for (int i = 0; i < s->n; i++) {
             const ms_stmt *st = &s->stmts[i];
-            if (st->kind == MS_VNODEOP) continue;
-            me_say(log, "drydock-macho-rewrite edit: %s: vnodeop replace takes a script of its own "
+            if (st->kind == MS_VNODEOP && st->op == s->stmts[first].op) continue;
+            me_say(log, "drydock-macho-rewrite edit: %s: vnodeop %s takes a script of its own "
                         "(only the arch and allow-unmatched directives beside it); line %d is `%s %s`\n",
-                   path, st->line, ms_kind_name(st->kind), ms_op_name(st->op));
+                   path, form, st->line, ms_kind_name(st->kind), ms_op_name(st->op));
             return MR_REFUSED;
         }
         if (!buf || !mvn_is_x86_64_kext(buf, size)) {
             if (slice && advise_arch)
-                me_say(log, "drydock-macho-rewrite edit: %s: vnodeop replace takes only x86_64 kexts "
+                me_say(log, "drydock-macho-rewrite edit: %s: vnodeop %s takes only x86_64 kexts "
                             "(MH_KEXT_BUNDLE), and the %s slice is not one; select the kext's slice "
-                            "with `arch x86_64`\n", path, slice);
+                            "with `arch x86_64`\n", path, form, slice);
             else if (slice)
-                me_say(log, "drydock-macho-rewrite edit: %s: vnodeop replace takes only x86_64 kexts "
-                            "(MH_KEXT_BUNDLE), and the selected %s slice is not one\n", path, slice);
+                me_say(log, "drydock-macho-rewrite edit: %s: vnodeop %s takes only x86_64 kexts "
+                            "(MH_KEXT_BUNDLE), and the selected %s slice is not one\n", path, form, slice);
             else
-                me_say(log, "drydock-macho-rewrite edit: %s: vnodeop replace takes only x86_64 kexts "
-                            "(MH_KEXT_BUNDLE)\n", path);
+                me_say(log, "drydock-macho-rewrite edit: %s: vnodeop %s takes only x86_64 kexts "
+                            "(MH_KEXT_BUNDLE)\n", path, form);
             return MR_REFUSED;
         }
     }

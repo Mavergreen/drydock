@@ -456,7 +456,7 @@ static void test_capabilities_table_round_trips(void) {
         }
         n_rows++;
     }
-    CHECK(n_rows == 26, "the statement table has 26 rows (got %d)", n_rows);
+    CHECK(n_rows == 27, "the statement table has 27 rows (got %d)", n_rows);
 }
 
 /* One assertion per MS_TABLE row. Each mask below was read out of
@@ -652,6 +652,29 @@ static void test_vnodeop_replace_parses(void) {
                              { "vnodeop replace _a _a\n", "vnodeop replace: OLD and NEW are both '_a'" },
                              { "vnodeop replace _a\n", "vnodeop replace takes 2 arguments (got 1)" },
                              { "vnodeop delete _a\n", "unknown statement 'vnodeop delete'" } };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        err[0] = 0;
+        CHECK(ms_parse(bad[i][0], strlen(bad[i][0]), &s, err, sizeof err) == -1 &&
+              strstr(err, bad[i][1]) != NULL, "%s: want \"%s\", got: %s", bad[i][0], bad[i][1], err);
+    }
+}
+
+static void test_vnodeop_wrap_parses(void) {
+    ms_script s; char err[256] = {0};
+    const char *ok = "vnodeop wrap _vnop_getattr_desc _w\nvnodeop wrap _vnop_lookup_desc _w\n";
+    CHECK(ms_parse(ok, strlen(ok), &s, err, sizeof err) == 0, "two vnodeop wrap lines rejected: %s", err);
+    CHECK(s.n == 2 && s.stmts[0].kind == MS_VNODEOP && s.stmts[0].op == MS_WRAP &&
+          strcmp(s.stmts[0].a, "_vnop_getattr_desc") == 0 && strcmp(s.stmts[0].b, "_w") == 0,
+          "vnodeop wrap: wrong kind, op or operands");
+    CHECK(strcmp(ms_op_name(MS_WRAP), "wrap") == 0, "ms_op_name(MS_WRAP) is %s", ms_op_name(MS_WRAP));
+    ms_free(&s);
+    CHECK(ms_disturbs(MS_VNODEOP, MS_WRAP) == (MREL_FILE_OFF | MREL_HEADER_PAD),
+          "vnodeop wrap grows the load commands and __LINKEDIT's tables");
+    const char *bad[][2] = { { "vnodeop wrap _a ''\n", "vnodeop wrap: SYMBOL is empty" },
+                             { "vnodeop wrap '' _b\n", "vnodeop wrap: OP is empty" },
+                             { "vnodeop wrap _a _a\n", "vnodeop wrap: OP and SYMBOL are both '_a'" },
+                             { "vnodeop wrap _a _b\nvnodeop wrap _a _c\n", "vnodeop wrap: line 2 wraps _a again (line 1)" },
+                             { "vnodeop wrap _a\n", "vnodeop wrap takes 2 arguments (got 1)" } };
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         err[0] = 0;
         CHECK(ms_parse(bad[i][0], strlen(bad[i][0]), &s, err, sizeof err) == -1 &&
@@ -1020,6 +1043,7 @@ int main(void) {
     test_retired_minimum_statements_are_unknown();
     test_symbol_rename_refuses_an_empty_name();
     test_vnodeop_replace_parses();
+    test_vnodeop_wrap_parses();
     test_objc_methods_set_takes_only_absolute();
     test_uuid_set_takes_only_stamped();
     test_no_statement_names_split_info();
