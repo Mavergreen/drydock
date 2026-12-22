@@ -414,7 +414,8 @@ jobs:
   # no_superpowers_citations_test and rosetta_free_test, which need git,
   # and 10.9's git is a Command Line Tools stub (the runner and Linux run those); and mantle_raise_test, whose
   # subject is an app in one maintainer's ~/Downloads, so it runs on that Mac alone; and jfx_natives_test, whose
-  # inputs are JavaFX natives a maintainer names in DRYDOCK_JFX_EVIDENCE; and objc_attest_codex,
+  # inputs are JavaFX natives a maintainer names in DRYDOCK_JFX_EVIDENCE; and vnodeop_wrap_kxld_test, whose inputs
+  # are RecaulkKPI and macFUSE kexts a maintainer names in DRYDOCK_RECAULK_KPI and DRYDOCK_MACFUSE_KEXT; and objc_attest_codex,
   # whose input is codex's kept repro in that maintainer's ~/Library/Caches; and resources_instantiate, which
   # instantiates converted nibs with AppKit and may need a window server session the guest's ctest lacks (unverified;
   # run on 10.9 by hand); and resources_macfuse_pane, whose input is macFUSE's pane nib, which a maintainer names in
@@ -745,6 +746,7 @@ jobs:
           #   import_weaken_runs_test: it runs a program under 10.9's dyld, whose lazy binder ignores weak imports
           #   mantle_raise_test: its subject is an app in one maintainer's ~/Downloads
           #   jfx_natives_test: a maintainer test; JavaFX's natives are never committed, and nothing here names them
+          #   vnodeop_wrap_kxld_test: a maintainer test on 10.9's kxld; the kexts it links are never committed
           #   legacysupport_rename_test: MacPorts' library is x86_64 for 10.9; on-mavericks hands it over and runs it
           #   x86len_oracle_test: its oracle is cctools' otool, not Xcode's llvm-otool, over 10.9's images
           #   rebase_oracle_test: its oracle is dyldinfo, which Xcode no longer ships, over 10.9's corpus
@@ -765,6 +767,7 @@ jobs:
               import_weaken_runs_test) echo "SKIP: a lazy bind's weak-import handling is 10.9's dyld; this is not 10.9" ;;
               mantle_raise_test) echo "SKIP: */Downloads/OpenCode.app/Contents/Frameworks/Mantle.framework/Versions/A/Mantle is absent" ;;
               jfx_natives_test) echo "SKIP: jfx_natives_test: set DRYDOCK_JFX_EVIDENCE to jdk-25's JavaFX evidence directory" ;;
+              vnodeop_wrap_kxld_test) echo "SKIP: vnodeop_wrap_kxld_test: set DRYDOCK_RECAULK_KPI and DRYDOCK_MACFUSE_KEXT" ;;
               legacysupport_rename_test) echo "SKIP: legacysupport_rename_test: no libMacportsLegacySupport.a (set LEGACYSUPPORT_A)" ;;
               x86len_oracle_test) echo "SKIP: * is not cctools' otool, whose linear sweep is the oracle: *"
                 echo "SKIP: * is absent; the corpus is 10.9's own images" ;;

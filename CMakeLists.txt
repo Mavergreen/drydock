@@ -1153,6 +1153,13 @@ drydock_macos_test(jfx_natives_test "runs jdk-25's scripts over JavaFX natives k
 set_tests_properties(jfx_natives_test PROPERTIES SKIP_RETURN_CODE 77)
 set_property(TEST jfx_natives_test APPEND PROPERTY LABELS not-in-guest)
 
+# 10.9's kxld links a kext `vnodeop wrap` rewrote against the library that exports its wrapper, loading
+# nothing; the maintainer names both kexts. 77 without them, or off 10.9.
+drydock_macos_test(vnodeop_wrap_kxld_test "links with 10.9's kxld through kextutil, against kexts kept on the maintainer's Mac"
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/vnodeop_wrap_kxld_test.sh" "${DRYDOCK_BIN}")
+set_tests_properties(vnodeop_wrap_kxld_test PROPERTIES SKIP_RETURN_CODE 77)
+set_property(TEST vnodeop_wrap_kxld_test APPEND PROPERTY LABELS not-in-guest)
+
 # `weak-def announce`, against fixtures linked here and weak-bind streams
 # tests/mkbindstream.c writes by hand into them.
 drydock_macos_test(weak_def_test "Mach-O fixtures built with clang22 and ld64.lld, mkbindstream"

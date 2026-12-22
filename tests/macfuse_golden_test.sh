@@ -2,7 +2,8 @@
 # platform: host-agnostic -- reads a pinned upstream tarball with clang22's LLVM tools; executes nothing from it
 # tests/macfuse_golden_test.sh -- `vnodeop replace` on real upstream bytes:
 # macFUSE 5.5.0's debug kext, thinned to x86_64, comes out byte-identical to
-# what mavergreen-fuse's spike made and loaded on 10.9.
+# what mavergreen-fuse's spike made and loaded on 10.9. Then `vnodeop wrap`
+# of getattr, as mavergreen-fuse's second pass runs it, on that output.
 #
 #   sh tests/macfuse_golden_test.sh <bindir>   a build dir, or an installed bin/
 #
@@ -19,6 +20,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 V=$(tr -d '[:space:]' < "$ROOT/components/macfuse-debug/version")
 PIN=$(tr -d '[:space:]' < "$ROOT/components/macfuse-debug/sha256")
 GOLDEN=73300026cc73eeef324774c9dd2e44dee4b4799566e7b1f61d38016d6f94e836
+WRAPPED=a980d2ece77ff30b45dd61caf8556c0ae71938d7080e9f237706fa4945ba87a9
+WRAPPER=_recaulk_vnop_getattr_root_parentid
 MEMBER=macfuse-$V-debug/KernelExtension-12/macfuse.kext/Contents/MacOS/macfuse
 
 if [ -n "${MACFUSE_DEBUG_TBZ:-}" ]; then
@@ -83,6 +86,33 @@ n=$(grep -c '_vnop_renamex_desc' "$T/r.out")
 n=$(diff "$T/r.in" "$T/r.out" | grep -c '^>')
 m=$(diff "$T/r.in" "$T/r.out" | grep -c '^<')
 [ "$n" = 2 ] && [ "$m" = 2 ] && ok "the relocation listings differ in exactly 2 lines" || bad "-r diff" "$m lines out, $n in"
+
+# ---- vnodeop wrap of getattr ----------------------------------------------------
+printf 'arch x86_64\nvnodeop wrap _vnop_getattr_desc %s\n' "$WRAPPER" \
+    | "$DMR" "$T/out" "$T/wrapped" >"$T/wrap.out" 2>"$T/wrap.err" \
+    && ok "vnodeop wrap exits 0" || bad "vnodeop wrap" "$(cat "$T/wrap.err")"
+grep -qx "      vnodeop wrap _vnop_getattr_desc -> $WRAPPER: 4 entries; 2 stubs at 0xd20; added undefined symbol #2358" "$T/wrap.err" \
+    && ok "it reports 4 entries, 2 stubs at 0xd20, symbol #2358 added" || bad "wrap report" "$(cat "$T/wrap.err")"
+got=$(sha256 "$T/wrapped")
+[ "$got" = "$WRAPPED" ] && ok "the wrapped output is pinned" || bad "wrapped" "sha256 $got, not $WRAPPED"
+"$DMR" verify "$T/wrapped" >"$T/verify.out" 2>&1 && ok "verify passes on it" || bad "verify" "$(cat "$T/verify.out")"
+
+# Independently of the report: the entries are the relocations naming the descriptor, each original
+# the quad after one, read from __data's dump; each stub's lea reaches one original.
+relocs "$T/out" | awk '$NF == "_vnop_getattr_desc" { print $1 }' >"$T/getattr"
+n=$(wc -l < "$T/getattr" | tr -d ' ')
+[ "$n" = 4 ] && ok "4 relocations name _vnop_getattr_desc, one per table" || bad "entries" "$n"
+"$OBJDUMP" --macho -s --section=__DATA,__data "$T/out" >"$T/data"
+while read -r a; do
+    awk -v at="$(printf '%016x' "$((0x$a))")" '$1 == at { print $17 $16 $15 $14 $13 $12 $11 $10 }' "$T/data"
+done <"$T/getattr" | sed 's/^0*//' | LC_ALL=C sort -u >"$T/originals"
+"$OBJDUMP" -d --section=__drydock_wrap "$T/wrapped" | sed -n 's/.*leaq.*## 0x\([0-9a-f]*\).*/\1/p' | LC_ALL=C sort -u >"$T/leas"
+[ "$(cat "$T/originals")" = "7385
+a375" ] && cmp -s "$T/originals" "$T/leas" && ok "2 distinct originals, and each stub's lea reaches one" \
+    || bad "originals" "$(cat "$T/originals") vs leas $(cat "$T/leas")"
+relocs "$T/wrapped" | awk -v w="$WRAPPER" '$NF == w && $5 == "BRANCH" { print $1 }' | tr '\n' ' ' >"$T/jmps"
+[ "$(cat "$T/jmps")" = "00000d28 00000d38 " ] && ok "each stub's jmp carries one BRANCH relocation to $WRAPPER" \
+    || bad "jmp relocations" "$(cat "$T/jmps")"
 
 [ "$fail" -eq 0 ] || exit 1
 passed=1
