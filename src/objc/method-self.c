@@ -1,7 +1,8 @@
 /* Argument 0 of a method the artifact compiles: an instance of its class or a subclass ("-"), or that class
  * object or a subclass's ("+").
  *
- * An implementation is typed when exactly one method list of the artifact (a class's, a metaclass's or a
+ * An implementation is typed when its type encoding is read and its result is not returned in memory (then argument
+ * 0 is the result buffer), exactly one method list of the artifact (a class's, a metaclass's or a
  * category's) names it, and nothing else in the image refers into it: its method list entry's implementation
  * pointer is the one reference allowed, and a branch inside it to anywhere but its entry. A direct call, a jump
  * to it, a second pointer in data, bytes the reader could not decode that may encode one, or an exported symbol
@@ -109,6 +110,7 @@ int objc_method_selves(ObjcAnalysis *a) {
         if (j < n) { v[j].untyped = 1; continue; }   /* named by a second method list */
         v[n].lo = e->target; v[n].list = e->address; v[n].slice = e->slice;
         v[n].owner = e->owner; v[n].kind = e->method_kind;
+        if (!e->types || objc_encoding_memory_result(e->types) >= 0) v[n].untyped = 1;   /* argument 0 may be a result buffer */
         for (f = 0; f < nf && objc_image_function(im, f) <= e->target; f++) ;
         if (!f || f == nf || objc_image_function(im, f - 1) != e->target) v[n].untyped = 1;   /* no extent measured */
         else v[n].hi = objc_image_function(im, f);
@@ -142,7 +144,7 @@ int objc_method_selves(ObjcAnalysis *a) {
     objc_image_close(im);
     free(ranges);
     for (j = nimps; j < n; j++) {   /* every caller agrees on its argument 0's class and kind */
-        const char *owner = NULL, *kind = NULL, *o, *k;
+        const char *owner = NULL, *kind = NULL, *o = NULL, *k = NULL;
         for (i = 0; i < a->n_evidence && !v[j].untyped; i++) {
             const ObjcEvidence *e = &a->evidence[i];
             if (e->kind != OBJC_EV_SELF_CALL || e->target != v[j].lo || strcmp(e->slice, v[j].slice)) continue;

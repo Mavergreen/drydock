@@ -475,6 +475,12 @@ self_alloc | grep '"verdict": "floor-supported"' | grep -F 'self of verified +[N
 group_prefix selfescape -DSELF_SEND -DSELF_ESCAPE; group selfescape selfescape
 self_alloc | grep -F 'self of verified' >/dev/null && fail 'group: SELF_ESCAPE: a second reference into the member still typed self'
 self_alloc | grep '"verdict"' >/dev/null || fail 'group: SELF_ESCAPE: no finding for [self alloc]'
+# ... and of a "-" member, an instance of the class or a subclass's.
+group_prefix selfinst -DSELF_INST; group selfinst selfinst
+exit_is 0 'group: SELF_INST'
+grep '"function": "_FixtureTab_tabbingIdentifier"' "$T/report" | grep '"selector": "windowNumber"' | grep '"verdict": "floor-supported"' |
+  grep -F 'self of verified -[NSWindow tabbingIdentifier] of fixture.' >/dev/null ||
+  fail "group: SELF_INST: [self windowNumber] in the - member is not closed by the group's class"
 group_prefix selfcallrow -DSELF_SEND -DCALL_ROW; group selfcallrow selfcallrow
 self_alloc | grep -F 'self of verified' >/dev/null && fail 'group: CALL_ROW: a call through the table row still typed self'
 self_alloc | grep '"verdict"' >/dev/null || fail 'group: CALL_ROW: no finding for [self alloc]'

@@ -47,6 +47,12 @@ typedef struct { const char *selector; const char *types; BOOL classMethod; IMP 
 #ifdef SECOND
 extern int fixtureSecondInstalled;
 void *FixtureTab_tabbingIdentifier(void *self, SEL _cmd) { (void)self; (void)_cmd; return &fixtureSecondInstalled; }
+#elif defined(SELF_INST)
+// SELF_INST: the "-" member sends -windowNumber, which NSObject lacks, to its receiver, an NSWindow or a subclass's.
+@interface NSObject (FixtureTabWindow)
+- (NSInteger)windowNumber;
+@end
+void *FixtureTab_tabbingIdentifier(void *self, SEL _cmd) { (void)_cmd; return (void *)[(__bridge id)self windowNumber]; }
 #else
 void *FixtureTab_tabbingIdentifier(void *self, SEL _cmd) { (void)self; (void)_cmd; return 0; }
 #endif

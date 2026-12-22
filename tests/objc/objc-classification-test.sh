@@ -1136,6 +1136,8 @@ grep '"function": "_main"' "$T/report" | grep '"selector": "init"' | grep 'resul
   grep -q 'declared id by NSObject, which clang types as the receiver.s class in the alloc family' || fail 'init on +[SuperBase alloc]: not closed through NSObject'
 grep '"function": "_main"' "$T/report" | grep '"selector": "init"' | grep -q 'result of +\[SuperChild alloc\]: no declared signature' ||
   fail 'init on +[SuperChild alloc]: its own +alloc override should stop the walk'
+# A super send reaches the artifact's own override first: SuperGrand's lands on SuperChild's -init.
+want '-\[SuperGrand init\]' init floor-supported "implemented by the artifact's own -SuperChild"
 # A superrefs slot of a class the artifact does not define leaves the send open.
 super_app super-foreign '/^"-\[SuperChild init\]":/ {f=1} f && /[lL]_OBJC_CLASSLIST_SUP_REFS_\$_/ && !d {sub(/[lL]_OBJC_CLASSLIST_SUP_REFS_\$_[^(]*\(%rip\)/, "_fixture_foreign_sup(%rip)"); d=1} {print}' \
   "$(printf '\t.section __DATA,__objc_superrefs,regular,no_dead_strip\n\t.p2align 3\n_fixture_foreign_sup:\n\t.quad _OBJC_CLASS_$_NSString\n')"
@@ -1169,6 +1171,8 @@ want '_self_help' mine floor-supported 'self of -[SelfOwn ...], which every call
 want '_shared_help' mine unresolved 'receiver is incoming argument 0'
 want '_twin_help' pair unresolved 'receiver is incoming argument 0'
 want '_export_help' mine unresolved 'receiver is incoming argument 0'
+# A method returning in memory gets its result buffer as argument 0, so a helper it hands that to is untyped.
+want '_stret_help' mine unresolved 'receiver is incoming argument 0'
 # Two x86_64 slices, here the same image retyped x86_64h: references are measured in one only, so neither is typed.
 cp "$T/root/bin/self" "$T/self-h"
 printf '\010\000\000\000' | dd of="$T/self-h" bs=1 seek=8 conv=notrunc 2>/dev/null
@@ -1188,6 +1192,13 @@ self_app self-pointer '{print}' "$(printf '\t.section __DATA,__data\n\t.p2align 
 self_go_untyped self-pointer
 self_app self-jump '{print}' "$(printf '\t.section __TEXT,__text,regular,pure_instructions\n\t.globl _fixture_direct\n_fixture_direct:\n\tjmp "-[SelfOwn go]"\n')"
 self_go_untyped self-jump
+# A helper's address taken by lea, or a conditional jump to it: either leaves it untyped.
+self_app self-help-lea '{print}' "$(printf '\t.section __TEXT,__text,regular,pure_instructions\n\t.globl _fixture_lea\n_fixture_lea:\n\tleaq _self_help(%%rip), %%rax\n\tjmpq *%%rax\n')"
+analyze "$T/root/bin/self-help-lea" strict
+want '_self_help' mine unresolved 'receiver is incoming argument 0'
+self_app self-help-jcc '{print}' "$(printf '\t.section __TEXT,__text,regular,pure_instructions\n\t.globl _fixture_jcc\n_fixture_jcc:\n\ttestq %%rdi, %%rdi\n\tjne _self_help\n\tretq\n')"
+analyze "$T/root/bin/self-help-jcc" strict
+want '_self_help' mine unresolved 'receiver is incoming argument 0'
 
 echo 'objc-classification: availability, ownership, guards, R1, R2, R3 and downcast fixtures pass'
 passed=1

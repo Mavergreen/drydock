@@ -1,11 +1,14 @@
 #import <Foundation/Foundation.h>
 
+typedef struct { long a, b, c; } SelfBig;
+
 @interface SelfOwn : NSObject
 - (void)go;
 - (void)mine;
 - (void)helped;
 - (void)helpedToo;
 - (void)pair;
+- (SelfBig)big;
 @end
 @interface SelfOwn (Elsewhere)
 - (void)nowhere;
@@ -16,6 +19,8 @@ static __attribute__((noinline)) void self_help(id me) { [me mine]; }
 static __attribute__((noinline)) void shared_help(id me) { [me mine]; }
 static __attribute__((noinline)) void twin_help(id me) { [me pair]; }
 __attribute__((noinline, visibility("default"))) void export_help(id me) { [me mine]; }
+// -big returns in memory: its argument 0 is the result buffer, which it hands to stret_help.
+static __attribute__((noinline)) void stret_help(id me) { [me mine]; }
 
 @implementation SelfOwn
 - (void)mine {}
@@ -24,6 +29,7 @@ __attribute__((noinline, visibility("default"))) void export_help(id me) { [me m
 - (void)helpedToo { self_help(self); export_help(self); }
 - (void)go { [self mine]; NSLog(@"%@", [self description]); [self nowhere]; }
 + (id)make { return [self new]; }
+- (SelfBig)big { SelfBig b = {1, 2, 3}; stret_help((__bridge id)(void *)&b); return b; }
 @end
 
 @interface NSObject (SelfMine)

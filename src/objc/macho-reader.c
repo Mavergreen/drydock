@@ -817,12 +817,12 @@ static int class_name(const Slice *s, uint64_t cls, char *out, size_t outsz) {
     return literal_at(s, name, out, outsz);
 }
 
-/* A class of the image itself is a metaclass when its read-only data's flags carry RO_META. */
+/* A class of the image itself is a metaclass when its read-only data's flags carry RO_META; -1 when unreadable. */
 static int is_metaclass(const Slice *s, uint64_t cls) {
     uint64_t data;
     const uint8_t *p;
     uint32_t flags;
-    if (read64(s, cls + 32, &data) || !(p = bytes_at(s, data & 0x00007ffffffffff8ULL, 4))) return 0;
+    if (read64(s, cls + 32, &data) || !(p = bytes_at(s, data & 0x00007ffffffffff8ULL, 4))) return -1;
     memcpy(&flags, p, 4);
     return (int)(flags & 1);
 }
@@ -838,7 +838,7 @@ static int class_ref_name(const Slice *s, uint64_t slot, char *out, size_t outsz
         return -1;
     }
     if (read64(s, slot, &v) || !v) return -1;
-    *meta = is_metaclass(s, v);
+    if ((*meta = is_metaclass(s, v)) < 0) { *meta = 0; return -1; }
     return class_name(s, v, out, outsz);
 }
 

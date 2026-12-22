@@ -1479,7 +1479,11 @@ const ObjcProvider *objc_group_imp_at(const ObjcAnalysis *a, uint64_t va, size_t
         const ObjcProvider *p = &a->providers[i];
         if (p->own_absent || p->legacy || !p->active || p->verify_failed || !p->receiver_known || !p->imp_lo) continue;
         for (k = 0; k < p->n_methods; k++)
-            if (va >= p->imp_lo[k] && va < p->imp_hi[k]) { if (member) *member = k; return p; }
+            if (va >= p->imp_lo[k] && va < p->imp_hi[k]) {
+                if (!p->methods[k].encoding || objc_encoding_memory_result(p->methods[k].encoding) >= 0) return NULL;
+                if (member) *member = k;
+                return p;
+            }
     }
     return NULL;
 }
