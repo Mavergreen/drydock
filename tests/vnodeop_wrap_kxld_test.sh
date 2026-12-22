@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS 10.9 only -- links with 10.9's kxld through kextutil, loading nothing
+# platform: macOS-only -- links with 10.9's kxld through kextutil, loading nothing
 # tests/vnodeop_wrap_kxld_test.sh -- 10.9's kxld links a kext `vnodeop wrap`
 # rewrote: each stub's jmp reaches the wrapper the library kext exports, and
 # its lea the implementation the entry held.
