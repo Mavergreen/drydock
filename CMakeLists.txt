@@ -788,6 +788,12 @@ target_link_libraries(vnodeop_test PRIVATE drydockcore)
 drydock_add_test(NAME vnodeop_test COMMAND vnodeop_test)
 set_tests_properties(vnodeop_test PROPERTIES ENVIRONMENT MallocScribble=1)
 
+add_executable(vnodeop_wrap_test tests/vnodeop_wrap_test.c)
+target_compile_options(vnodeop_wrap_test PRIVATE -O2 -Wall -Wextra)
+target_link_libraries(vnodeop_wrap_test PRIVATE drydockcore)
+drydock_add_test(NAME vnodeop_wrap_test COMMAND vnodeop_wrap_test)
+set_tests_properties(vnodeop_wrap_test PROPERTIES ENVIRONMENT MallocScribble=1)
+
 add_executable(archive_test tests/archive_test.c)
 target_compile_options(archive_test PRIVATE -O2 -Wall -Wextra)
 target_link_libraries(archive_test PRIVATE drydockcore)
