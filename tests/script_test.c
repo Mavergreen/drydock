@@ -661,9 +661,10 @@ static void test_vnodeop_replace_parses(void) {
 
 static void test_vnodeop_wrap_parses(void) {
     ms_script s; char err[256] = {0};
-    const char *ok = "vnodeop wrap _vnop_getattr_desc _w\nvnodeop wrap _vnop_lookup_desc _w\n";
+    const char *ok = "vnodeop wrap _vnop_getattr_desc _w\nvnodeop wrap _vnop_lookup_desc _w\n"
+                     "vnodeop wrap _vnop_getattr_desc _w2\n";
     CHECK(ms_parse(ok, strlen(ok), &s, err, sizeof err) == 0, "two vnodeop wrap lines rejected: %s", err);
-    CHECK(s.n == 2 && s.stmts[0].kind == MS_VNODEOP && s.stmts[0].op == MS_WRAP &&
+    CHECK(s.n == 3 && s.stmts[0].kind == MS_VNODEOP && s.stmts[0].op == MS_WRAP &&
           strcmp(s.stmts[0].a, "_vnop_getattr_desc") == 0 && strcmp(s.stmts[0].b, "_w") == 0,
           "vnodeop wrap: wrong kind, op or operands");
     CHECK(strcmp(ms_op_name(MS_WRAP), "wrap") == 0, "ms_op_name(MS_WRAP) is %s", ms_op_name(MS_WRAP));
@@ -673,7 +674,9 @@ static void test_vnodeop_wrap_parses(void) {
     const char *bad[][2] = { { "vnodeop wrap _a ''\n", "vnodeop wrap: SYMBOL is empty" },
                              { "vnodeop wrap '' _b\n", "vnodeop wrap: OP is empty" },
                              { "vnodeop wrap _a _a\n", "vnodeop wrap: OP and SYMBOL are both '_a'" },
-                             { "vnodeop wrap _a _b\nvnodeop wrap _a _c\n", "vnodeop wrap: line 2 wraps _a again (line 1)" },
+                             { "vnodeop wrap _a _b\nvnodeop wrap _a _b\n", "vnodeop wrap: line 2 wraps _a with _b again (line 1)" },
+                             { "vnodeop wrap _a _b\nvnodeop wrap _a _c\nvnodeop wrap _a _b\n",
+                               "vnodeop wrap: line 3 wraps _a with _b again (line 1)" },
                              { "vnodeop wrap _a\n", "vnodeop wrap takes 2 arguments (got 1)" } };
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         err[0] = 0;

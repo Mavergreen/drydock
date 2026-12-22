@@ -471,6 +471,24 @@ static void test_find_entries(void) {
     CHECK(rc == MVN_OK && n == 1 && !e[0].impl_ok, "find_entries: pure instructions outside __TEXT rc %d", rc);
     free(e); free(b);
 
+    /* The implementation slot's one local relocation must be an UNSIGNED quad, not pc-relative. */
+    for (int k = 0; k < 3; k++) {
+        x = spec2(both, NULL);
+        b = kf_build(&x, &size); e = NULL;
+        rc = mvn_find_entries(b, size, RENAMEX, &e, &n);
+        if (rc == MVN_OK && n == 1) {
+            struct relocation_info *ri = (struct relocation_info *)(b + e[0].impl_rel_at);
+            if (k == 0) ri->r_length = 2;
+            if (k == 1) ri->r_pcrel = 1;
+            if (k == 2) ri->r_type = 1;
+            free(e); e = NULL;
+            rc = mvn_find_entries(b, size, RENAMEX, &e, &n);
+        }
+        CHECK(rc == MVN_OK && n == 1 && !e[0].impl_ok, "find_entries: impl reloc %s rc %d",
+              k == 0 ? "length 2" : k == 1 ? "pc-relative" : "type 1", rc);
+        free(e); free(b);
+    }
+
     x = spec2(both, NULL);
     b = kf_build(&x, &size); e = NULL;
     struct dysymtab_command *dy = dysymtab(b);

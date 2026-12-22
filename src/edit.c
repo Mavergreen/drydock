@@ -893,10 +893,17 @@ static void me_note_disturbed(unsigned *disturbed, const ms_stmt *st,
  * the line itself has to answer. Names come from mrel_name, so a relation
  * cannot be renamed in one place and reported under the old name here.
  * `packed` skips the "disturbed nothing" claim, which a pack would make false. */
-static void me_say_not_rechecked(FILE *log, const char *what, unsigned disturbed, int packed) {
+static void me_say_not_rechecked(FILE *log, const char *what, unsigned disturbed, int packed, const ms_script *s) {
     char names[160];   /* every name src/relations.h has, joined, with slack */
     size_t used = 0;
     unsigned bit;
+
+    /* A wrap script holds only wraps, and mvw_wrap keeps no result mvw_check refuses. */
+    for (int i = 0; i < s->n; i++)
+        if (s->stmts[i].kind == MS_VNODEOP && s->stmts[i].op == MS_WRAP) {
+            me_say(log, "%s: vnodeop wrap checks each result against its input; nothing else is re-checked\n", what);
+            return;
+        }
 
     if (disturbed == MREL_NONE) {
         if (!packed)
@@ -1409,7 +1416,7 @@ static int me_fat_slice(uint8_t **pbuf, size_t *psize, const mfat_arch *a,
     } else {
         char what[64];
         snprintf(what, sizeof what, "slice %s", name);
-        me_say_not_rechecked(c->log, what, disturbed, packed);
+        me_say_not_rechecked(c->log, what, disturbed, packed, c->s);
     }
     *changed = 1;
     return 0;
@@ -2009,7 +2016,7 @@ int me_run(const char *path, const char *out, const ms_script *s, const me_opts 
         }
         me_say(log, "%s: verified\n", path);
     } else {
-        me_say_not_rechecked(log, path, disturbed, packed);
+        me_say_not_rechecked(log, path, disturbed, packed, s);
     }
 
     return me_write_once(buf, size, path, out, log);

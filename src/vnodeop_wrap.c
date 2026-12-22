@@ -138,6 +138,14 @@ static int mvw_pieces(const mvw_img *m, mvw_piece *p) {
     return MVW_OK;
 }
 
+/* Packs p's nonempty pieces first, in order; how many. */
+static int mvw_nonempty(mvw_piece *p) {
+    int n = 0;
+    for (int i = 0; i < MVW_NPIECES; i++)
+        if (p[i].len) p[n++] = p[i];
+    return n;
+}
+
 static uint8_t mvw_renumber(uint8_t sect, unsigned k) { return k && sect >= k ? (uint8_t)(sect + 1) : sect; }
 
 /* Stabs whose n_sect is a section ordinal; ld64 puts constants in N_SO's and N_OSO's. */
@@ -265,7 +273,7 @@ static int mvw_plan_for(const uint8_t *b, size_t size, const char *op, const cha
         return MVW_MALFORMED;
     if (m->wrapped) {
         if (strncmp(m->first.sectname, MVW_SECT, 16) != 0 || m->first.addr % MVW_STUB || m->first.size % MVW_STUB
-            || m->first.size > m->first.addr - m->text.vmaddr)
+            || m->first.size > m->first.addr - m->text.vmaddr || m->first.align != 4 || m->first.flags != MVW_FLAGS)
             return MVW_MALFORMED;
         p->extend = 1;
     }
@@ -282,6 +290,7 @@ static int mvw_plan_for(const uint8_t *b, size_t size, const char *op, const cha
         p->sym_index = i;
     }
     if (bad) return MVW_MALFORMED;
+    if (found && p->sym_index < m->dy.iundefsym) return MVW_DYSYMTAB_SHAPE;
     if (!found) {
         p->sym_added = 1; p->sym_index = m->st.nsyms;
         p->name_len = strlen(symbol) + 1;
@@ -556,6 +565,27 @@ static int mvw_verify(const uint8_t *b, size_t bsize, const uint8_t *a, size_t a
     if (!mvw_name_is(a, &x, p->sym_index, symbol, &bad) || (ns.n_type & (N_STAB | N_TYPE)) != N_UNDF
         || !(ns.n_type & N_EXT) || p->sym_index < x.dy.iundefsym)
         return MVW_VERIFY;
+    if (p->sym_added) {
+        struct nlist_64 want;
+        memset(&want, 0, sizeof want);
+        want.n_un.n_strx = m->st.strsize; want.n_type = N_UNDF | N_EXT; want.n_desc = 0xfe00;
+        if (memcmp(&ns, &want, sizeof ns) != 0
+            || !mvw_zero(a, x.st.stroff + m->st.strsize + p->name_len, p->str_add - p->name_len))
+            return MVW_VERIFY;
+    }
+
+    /* __LINKEDIT's bytes outside its pieces: the input's, moved with the pieces before them. */
+    mvw_piece pb[MVW_NPIECES], pa[MVW_NPIECES];
+    if (mvw_pieces(m, pb) != MVW_OK || mvw_pieces(&x, pa) != MVW_OK) return MVW_VERIFY;
+    int nb = mvw_nonempty(pb), na = mvw_nonempty(pa);
+    if (nb != na) return MVW_VERIFY;
+    uint64_t gb = m->le.fileoff, ga = x.le.fileoff;
+    for (int i = 0; i <= nb; i++) {
+        uint64_t eb = i < nb ? pb[i].off : bsize, ea = i < nb ? pa[i].off : asize;
+        if ((i < nb && pa[i].kind != pb[i].kind) || eb - gb != ea - ga || memcmp(b + gb, a + ga, eb - gb) != 0)
+            return MVW_VERIFY;
+        if (i < nb) { gb = pb[i].off + pb[i].len; ga = pa[i].off + pa[i].len; }
+    }
 
     /* Relocations: the old external ones unchanged, then one BRANCH per stub; local ones renumbered. */
     if (memcmp(b + m->dy.extreloff, a + x.dy.extreloff, (size_t)m->dy.nextrel * 8) != 0) return MVW_VERIFY;

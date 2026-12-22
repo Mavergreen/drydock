@@ -280,6 +280,31 @@ static void test_refusals(void) {
         CHECK(b == b0 && size == size0 && memcmp(b, copy, size) == 0, "__TEXT maps no file: buffer changed");
         free(copy); free(b);
     }
+    {   /* __text's offset is not its address's */
+        s = pad_spec(t, NULL);
+        size_t size, size0;
+        uint8_t *b = kf_build(&s, &size), *b0, *copy;
+        section(b, SEG_TEXT, SECT_TEXT)->offset += 16;
+        copy = dup(b, size); b0 = b; size0 = size;
+        mvw_report r;
+        int rc = mvw_wrap(&b, &size, RENAMEX, WRAPPER, &r);
+        CHECK(rc == MVW_MALFORMED && b == b0 && size == size0 && memcmp(b, copy, size) == 0,
+              "__text offset off its address: rc %d (%s)", rc, mvw_reason(rc));
+        free(copy); free(b);
+    }
+    {   /* SYMBOL undefined, but among the symbols before iundefsym */
+        static const char *const with[] = { WRAPPER, "_a", RENAME, RENAMEX, "_z" };
+        s = pad_spec(t, NULL); s.undefs = with; s.nundefs = 5;
+        size_t size, size0;
+        uint8_t *b = kf_build(&s, &size), *b0, *copy;
+        dysymtab(b)->iundefsym++; dysymtab(b)->nundefsym--; dysymtab(b)->nextdefsym++;
+        copy = dup(b, size); b0 = b; size0 = size;
+        mvw_report r;
+        int rc = mvw_wrap(&b, &size, RENAMEX, WRAPPER, &r);
+        CHECK(rc == MVW_DYSYMTAB_SHAPE && b == b0 && size == size0 && memcmp(b, copy, size) == 0,
+              "SYMBOL undefined below iundefsym: rc %d (%s)", rc, mvw_reason(rc));
+        free(copy); free(b);
+    }
     s = pad_spec(t, NULL); s.function_starts = 1;
     refuses_spec("LC_FUNCTION_STARTS", &s, RENAMEX, WRAPPER, MVW_LINKEDIT_SHAPE);
     s = pad_spec(t, NULL);
@@ -320,6 +345,7 @@ static void test_linkedit_grows(void) {
 static void test_check_catches(void) {
     static const kf_entry t[] = { { RENAME, 0x10 }, { RENAMEX, 0x20 }, { NULL, 0 } };
     kf_spec s = pad_spec(t, NULL);
+    s.linkedit_gap = 16;
     uint8_t *before;
     size_t bsize, size;
     mvw_report r;
@@ -339,7 +365,15 @@ static void test_check_catches(void) {
         { "a __text byte", section(b, SEG_TEXT, SECT_TEXT)->offset },
         { "an old string", symtab(b)->stroff + 3 },
         { "an old external relocation", dysymtab(b)->extreloff },
+        { "the __LINKEDIT gap", dysymtab(b)->extreloff - 1 },
+        { "the appended nlist's n_desc", symtab(b)->symoff + (symtab(b)->nsyms - 1) * sizeof(struct nlist_64)
+                                         + offsetof(struct nlist_64, n_desc) + 1 },
+        { "the appended nlist's n_value", symtab(b)->symoff + (symtab(b)->nsyms - 1) * sizeof(struct nlist_64)
+                                          + offsetof(struct nlist_64, n_value) },
+        { "the appended name's padding", symtab(b)->stroff + symtab(b)->strsize - 1 },
     };
+    CHECK(memcmp(b + dysymtab(b)->extreloff - 16, before + dysymtab(before)->extreloff - 16, 16) == 0
+          && b[dysymtab(b)->extreloff - 1] == 0x5a, "check: the __LINKEDIT gap kept its bytes");
     for (size_t i = 0; i < sizeof breaks / sizeof breaks[0]; i++) {
         uint8_t *x = dup(b, size);
         x[breaks[i].at] ^= 0x01;
@@ -448,7 +482,12 @@ static void test_malformed_existing(void) {
     memcpy(first[1].sectname, "__text\0\0\0\0\0\0\0\0", 15);
     first->size = 8;
     CHECK(rewrap(&b, &size, RENAMEX, "_wrapper2", &r) == MVW_MALFORMED, "__drydock_wrap not in 16-byte slots");
-    first->size = 16; first->offset += 16;
+    first->size = 16;
+    first->flags = S_REGULAR | S_ATTR_PURE_INSTRUCTIONS;
+    CHECK(rewrap(&b, &size, RENAMEX, "_wrapper2", &r) == MVW_MALFORMED, "__drydock_wrap with other flags");
+    first->flags = S_REGULAR | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS; first->align = 2;
+    CHECK(rewrap(&b, &size, RENAMEX, "_wrapper2", &r) == MVW_MALFORMED, "__drydock_wrap with another alignment");
+    first->align = 4; first->offset += 16;
     CHECK(rewrap(&b, &size, RENAMEX, "_wrapper2", &r) == MVW_MALFORMED, "__drydock_wrap's offset is not its address's");
     free(before); free(b);
 }

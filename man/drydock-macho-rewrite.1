@@ -870,9 +870,11 @@ A later wrap of an OP whose entries already reach stubs, with another
 SYMBOL, puts its own stubs below them in the same section, and their
 \fInext\fR is the earlier stub; wrapping with a SYMBOL the entries already
 reach is refused, since its wrapper would run twice.
-Several \fBvnodeop wrap\fR lines, with distinct OPs, may share one script,
-which holds only them and the \fBarch\fR and \fBallow-unmatched\fR
-directives, as for \fBvnodeop replace\fR.
+Several \fBvnodeop wrap\fR lines may share one script, which holds only
+them and the \fBarch\fR and \fBallow-unmatched\fR directives, as for
+\fBvnodeop replace\fR.
+They run in order, so two lines wrapping one OP with two SYMBOLs chain as
+two runs would; one OP twice with one SYMBOL is a parse error.
 .PP
 The statement is refused, and nothing is written, when:
 .IP \[bu] 2
@@ -898,8 +900,16 @@ a load command other than the segments, \fBLC_SYMTAB\fR,
 the symbol table is shaped as \fBvnodeop replace\fR refuses;
 .IP \[bu] 2
 the rewritten image fails its own check against the input: every entry
-reaches its stub, every stub its original and SYMBOL, and every other byte,
-symbol and relocation is the input\[aq]s, its section ordinal renumbered.
+reaches its stub, and every stub its original and SYMBOL; the load
+commands differ only in \fB__drydock_wrap\fR and the grown tables\[aq]
+offsets and counts; and every byte outside the stubs, the entries\[aq]
+slots, the load commands and what the wrap appends to \fB__LINKEDIT\fR\[aq]s
+tables is the input\[aq]s, with section ordinals renumbered in symbols and
+local relocations.
+.IP \[bu] 2
+SYMBOL is already undefined but sits before the undefined symbols, or an
+existing \fB__drydock_wrap\fR is not first in \fB__TEXT\fR, not in
+16-byte slots, or not aligned and flagged as this tool writes it.
 .SS Growing the header
 A statement that needs more header pad than the image has makes room
 first, and says so:

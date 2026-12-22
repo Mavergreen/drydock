@@ -513,12 +513,14 @@ int ms_parse(const char *buf, size_t len, ms_script *out, char *err, size_t errs
                         "a script names at most one target");
                 seen_target = 1;
             }
-            /* A second wrap of one OP would chain the stubs: the wrapper would run twice per call. */
+            /* Wrapping one OP twice with one SYMBOL would run that wrapper twice per call; another SYMBOL chains. */
             if (kind == MS_VNODEOP && op == MS_WRAP)
                 for (int j = 0; j < n_stmts; j++)
-                    if (stmts[j].kind == MS_VNODEOP && stmts[j].op == MS_WRAP && strcmp(stmts[j].a, fields[2]) == 0)
+                    if (stmts[j].kind == MS_VNODEOP && stmts[j].op == MS_WRAP && strcmp(stmts[j].a, fields[2]) == 0
+                        && strcmp(stmts[j].b, fields[3]) == 0)
                         return ms_failf(stmts, text, aux, out, err, errsz, lineno,
-                            "vnodeop wrap: line %d wraps %s again (line %d)", lineno, fields[2], stmts[j].line);
+                            "vnodeop wrap: line %d wraps %s with %s again (line %d)", lineno, fields[2], fields[3],
+                            stmts[j].line);
 
             stmts[n_stmts].kind = kind;
             stmts[n_stmts].op = op;

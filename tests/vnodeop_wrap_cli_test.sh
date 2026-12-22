@@ -46,6 +46,8 @@ run "$T/pad" "$T/pad.out" "vnodeop wrap $OP _w"
 [ "$(cksum <"$T/pad")" = "$before" ] && ok "pad: the input is untouched" || bad "pad" "the input changed"
 [ -f "$T/pad.out" ] && [ "$(wc -c <"$T/pad.out")" -gt "$(wc -c <"$T/pad")" ] && ok "pad: OUT grew" || bad "pad" "OUT did not grow"
 verifies "$T/pad.out" && ok "pad: verify passes" || bad "pad verify" "$(cat "$T/verify.out")"
+said "vnodeop wrap checks each result against its input; nothing else is re-checked" && ! said "none of that is re-checked" \
+    && ok "pad: says wrap checked its own result" || bad "pad check line" "$(why)"
 
 # ---- two OPs in one script; the second reuses SYMBOL and extends the section ------
 run "$T/pad" "$T/two.out" "vnodeop wrap $OP _w" "vnodeop wrap $OP2 _w"
@@ -57,6 +59,11 @@ run "$T/pad.out" "$T/chain.out" "vnodeop wrap $OP _w2"
 [ "$run_rc" -eq 0 ] && said "      vnodeop wrap $OP -> _w2: 2 entries; 1 stub at 0x73e0; added undefined symbol #9" \
     && ok "chain: exits 0 with the report line" || bad "chain" "$(why)"
 verifies "$T/chain.out" && ok "chain: verify passes" || bad "chain verify" "$(cat "$T/verify.out")"
+
+# ---- one script wraps one OP twice, with two SYMBOLs: the second chains ------------
+run "$T/pad" "$T/twice.out" "vnodeop wrap $OP _w" "vnodeop wrap $OP _w2"
+[ "$run_rc" -eq 0 ] && said "$REPORT" && said "      vnodeop wrap $OP -> _w2: 2 entries; 1 stub at 0x73e0; added undefined symbol #9" \
+    && cmp -s "$T/twice.out" "$T/chain.out" && ok "twice: the same bytes as two runs" || bad "twice" "$(why)"
 
 # ---- refusals name OP and SYMBOL ---------------------------------------------------
 run "$T/pad.out" "$T/x" "vnodeop wrap $OP _w"

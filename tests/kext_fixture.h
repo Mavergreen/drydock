@@ -13,7 +13,9 @@
  * pointer in __data after the tables. Knobs aim at KF_OLD's first entry.
  * text_off (0: KF_TEXT_OFF) moves __text, leaving a zero header pad before
  * it; dirty_pad_at (a file offset, 0: none) puts a 0x01 there;
- * function_starts adds an LC_FUNCTION_STARTS with 8 bytes at the file's end.
+ * function_starts adds an LC_FUNCTION_STARTS with 8 bytes at the file's end;
+ * linkedit_gap puts that many 0x5a bytes between the symbol table and the
+ * external relocations, as macFUSE 5.5.0 has 16.
  */
 #ifndef DRYDOCK_KEXT_FIXTURE_H
 #define DRYDOCK_KEXT_FIXTURE_H
@@ -38,7 +40,7 @@ typedef struct {
     int ndefs;
     int extra_reloc_at_old, ntoc, undef_not_last, extern_local_reloc, stray_old_reloc, impl_reloc_kind_differs;
     uint32_t filetype, cputype;   /* 0: MH_KEXT_BUNDLE, CPU_TYPE_X86_64 */
-    uint32_t text_off, dirty_pad_at;
+    uint32_t text_off, dirty_pad_at, linkedit_gap;
     int function_starts;
 } kf_spec;
 
@@ -100,7 +102,7 @@ static uint8_t *kf_build(const kf_spec *s, size_t *size) {
     int nsyms = s->ndefs + s->nundefs + (s->undef_not_last ? 1 : 0);
 
     size_t locreloff = le_off, symoff = locreloff + nlocrel * 8;
-    size_t extreloff = symoff + (size_t)nsyms * sizeof(struct nlist_64), stroff = extreloff + nextrel * 8;
+    size_t extreloff = symoff + (size_t)nsyms * sizeof(struct nlist_64) + s->linkedit_gap, stroff = extreloff + nextrel * 8;
     size_t strsize = 2 + 16 * (size_t)(s->ndefs + 1);
     for (int i = 0; i < s->nundefs; i++) strsize += strlen(s->undefs[i]) + 1;
     strsize = (strsize + 7) & ~(size_t)7;
@@ -161,6 +163,7 @@ static uint8_t *kf_build(const kf_spec *s, size_t *size) {
         b[fstarts] = (uint8_t)((text_off & 0x7f) | 0x80); b[fstarts + 1] = (uint8_t)((text_off >> 7) & 0x7f);
     }
     if (s->dirty_pad_at) b[s->dirty_pad_at] = 0x01;
+    memset(b + extreloff - s->linkedit_gap, 0x5a, s->linkedit_gap);
 
     memset(b + text_off, 0xc3, KF_TEXT_SIZE);
     uint64_t text_addr = s->base + text_off, at = s->base + data_off;
