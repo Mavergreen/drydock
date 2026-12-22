@@ -267,6 +267,19 @@ static void test_refusals(void) {
     refuses_spec("dirty pad under the stub", &s, RENAMEX, WRAPPER, MVW_PAD_NOT_ZERO);
     s = pad_spec(t, NULL); s.dirty_pad_at = 0x200 + 79;
     refuses_spec("dirty pad under the grown load commands", &s, RENAMEX, WRAPPER, MVW_PAD_NOT_ZERO);
+    {   /* __TEXT mapping none of the file: the stubs' offset would lie past its end */
+        s = pad_spec(t, NULL);
+        size_t size, size0;
+        uint8_t *b = kf_build(&s, &size), *copy, *b0;
+        struct segment_command_64 *text = segment(b, SEG_TEXT);
+        text->filesize = 0; text->fileoff = segment(b, SEG_LINKEDIT)->fileoff;
+        copy = dup(b, size); b0 = b; size0 = size;
+        mvw_report r;
+        int rc = mvw_wrap(&b, &size, RENAMEX, WRAPPER, &r);
+        CHECK(rc == MVW_MALFORMED, "__TEXT maps no file: rc %d (%s)", rc, mvw_reason(rc));
+        CHECK(b == b0 && size == size0 && memcmp(b, copy, size) == 0, "__TEXT maps no file: buffer changed");
+        free(copy); free(b);
+    }
     s = pad_spec(t, NULL); s.function_starts = 1;
     refuses_spec("LC_FUNCTION_STARTS", &s, RENAMEX, WRAPPER, MVW_LINKEDIT_SHAPE);
     s = pad_spec(t, NULL);

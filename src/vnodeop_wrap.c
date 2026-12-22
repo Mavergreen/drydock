@@ -257,10 +257,15 @@ static int mvw_plan_for(const uint8_t *b, size_t size, const char *op, const cha
     rc = mvw_parse(b, size, &p->m);
     if (rc != MVW_OK) return rc;
     const mvw_img *m = &p->m;
+    /* __TEXT's first section lies in __TEXT's file range at its own address's offset, so the stubs below
+     * it, at the same mapping, land inside the file. */
+    if (m->first.addr < m->text.vmaddr || m->first.addr - m->text.vmaddr > m->text.filesize
+        || m->first.size > m->text.filesize - (m->first.addr - m->text.vmaddr)
+        || m->first.offset != m->text.fileoff + (m->first.addr - m->text.vmaddr))
+        return MVW_MALFORMED;
     if (m->wrapped) {
         if (strncmp(m->first.sectname, MVW_SECT, 16) != 0 || m->first.addr % MVW_STUB || m->first.size % MVW_STUB
-            || m->first.size > m->first.addr - m->text.vmaddr
-            || m->first.offset != m->text.fileoff + (m->first.addr - m->text.vmaddr))
+            || m->first.size > m->first.addr - m->text.vmaddr)
             return MVW_MALFORMED;
         p->extend = 1;
     }
