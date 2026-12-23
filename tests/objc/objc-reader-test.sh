@@ -554,6 +554,20 @@ measured 'adcx-clobber'
 sel_in() { awk -F '\t' -v f="$1" '$2 == "dispatch-call" && $11 == f { print $13 }' "$T/out"; }
 case $(sel_in _plain) in selref:*) ;; *) fail "adcx-clobber: _plain's selector is '$(sel_in _plain)', want a selref" ;; esac
 case $(sel_in _adcx) in selref:*|'') fail "adcx-clobber: _adcx's selector is '$(sel_in _adcx)', want it unknown after adcx wrote rsi" ;; esac
+# spec: src/objc/x86.c objc_x86_gpr_reads -- mulx reads rdx and its r/m operand, no other register (tests/objc/fixtures/entry-mulx.S).
+art="$T/entry-mulx"
+cc22 "$FX/entry-mulx.S" -o "$art" -lobjc
+read_refs "$art"
+refused 'entry-mulx' indirect-objc-entry
+for fn in mulx_rm:r15 mulx_pp66:r15 mulx_rdx:rdx; do
+  a=$("$NM" "$art" | awk -v n="_${fn%:*}" '$3 == n { print $1 }')
+  [ -n "$a" ] || fail "entry-mulx: no symbol _${fn%:*}"
+  a=$(printf '0x%x' "$((0x$a + 7))")
+  awk -F '\t' -v a="$a" -v r="${fn#*:}" '$1 == "error" && $2 == "indirect-objc-entry" && $4 == a &&
+    $5 == "objc entry point in " r " is read other than to call through it (a spill, a copy or an escape)"' "$T/out" |
+    grep . >/dev/null || fail "entry-mulx: _${fn%:*} is not refused at $a as a read of ${fn#*:}"
+done
+[ "$(grep -c '^error	indirect-objc-entry	' "$T/out")" = 3 ] || fail "entry-mulx: $(grep -c '^error	indirect-objc-entry	' "$T/out") refusals, want 3 (_mulx_other reads neither)"
 # spec: src/objc/macho-reader.c entry_escapes -- an entry point left in rax or rdx at a method's return stays refused; the
 #       detail names a register the method's own type encoding returns nothing in (tests/objc/fixtures/return-register.S).
 art="$T/return-register"

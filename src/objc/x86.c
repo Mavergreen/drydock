@@ -194,6 +194,7 @@ uint16_t objc_x86_gpr_reads(const ObjcIns *x0, int mem) {
         return 0xFFFF;
     }
     if (x->map == 3 || (x->map == 4 && x->vexmap == 3 && op != 0xF0)) { if ((op == 0x20 || op == 0x22) && rm) R(x->rm); return m; }
+    if (x->map == 4 && x->vexmap == 2 && op == 0xF6 && x->vexpp == 3) { R(2); if (rm) R(x->rm); return m; }   /* mulx: rdx and r/m; reg and vvvv are written */
     if (x->map == 4 && x->vexmap == 1 && (op == 0x6E || op == 0x2A || op == 0xC4)) { if (rm) R(x->rm); return m; }
     if (x->map == 4 && (x->vexmap == 1 || (x->vexmap == 2 && op < 0xF0))) return m;
     /* EVEX reads a general-purpose register only as an address, or as the r/m source of these:
