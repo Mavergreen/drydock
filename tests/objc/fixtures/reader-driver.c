@@ -129,22 +129,42 @@ static int functions(const char *file) {
     return 0;
 }
 
-/* --tails FILE [--bridge-root VA]...: one row per candidate tail; exit 4 when FILE does not open. */
+static int count_ref(void *ctx, uint64_t site, uint64_t target, int kind) {
+    (void)site; (void)target; (void)kind;
+    ++*(size_t *)ctx;
+    return 0;
+}
+
+/* --tails FILE [--refs-first | --refs-last] [--bridge-root VA]...: one row per candidate tail; with --refs-first or
+ * --refs-last, a last row of the references objc_image_refs reports over the whole address space and the function
+ * bytes in proven tails, asked before or after the tails. Exit 4 when FILE does not open. */
 static int tails(int argc, char **argv) {
     ObjcAnalysis *a = objc_analysis_create();
     ObjcImage *im;
-    uint64_t roots[16], fn, start, end, site;
+    uint64_t roots[16], fn, start, end, site, all[2] = { 0, UINT64_MAX }, va;
     char why[512];
-    size_t i, n = 0;
-    int k;
+    size_t i, n = 0, nref = 0, nproven = 0, nf;
+    int k, order = 0, pass;
     if (!a) return 4;
-    for (k = 1; k + 1 < argc && n < 16; k += 2)
-        if (!strcmp(argv[k], "--bridge-root")) roots[n++] = strtoull(argv[k + 1], NULL, 16);
+    for (k = 1; k < argc; k++)
+        if (!strcmp(argv[k], "--refs-first")) order = 1;
+        else if (!strcmp(argv[k], "--refs-last")) order = 2;
+        else if (!strcmp(argv[k], "--bridge-root") && k + 1 < argc && n < 16) roots[n++] = strtoull(argv[++k], NULL, 16);
     a->bridge_roots = roots; a->n_bridge_roots = n;
     if (objc_image_open(a, argv[0], &im)) { a->bridge_roots = NULL; a->n_bridge_roots = 0; objc_analysis_destroy(a); return 4; }
-    for (i = 0; objc_image_tail(im, i, &fn, &start, &end, &site, why, sizeof why); i++)
-        printf("tail\t0x%llx\t0x%llx\t0x%llx\t0x%llx\t%s\n", (unsigned long long)fn, (unsigned long long)start,
-               (unsigned long long)end, (unsigned long long)site, why);
+    for (pass = 1; pass <= 2; pass++) {
+        if (pass == order) {
+            if (objc_image_refs(im, all, 1, count_ref, &nref)) nref = (size_t)-1;
+            for (i = 0, nf = objc_image_nfunctions(im); i + 1 < nf; i++)
+                for (va = objc_image_function(im, i); va < objc_image_function(im, i + 1); va++)
+                    nproven += (size_t)objc_image_in_proven_tail(im, va);
+        }
+        if (pass == 1)
+            for (i = 0; objc_image_tail(im, i, &fn, &start, &end, &site, why, sizeof why); i++)
+                printf("tail\t0x%llx\t0x%llx\t0x%llx\t0x%llx\t%s\n", (unsigned long long)fn, (unsigned long long)start,
+                       (unsigned long long)end, (unsigned long long)site, why);
+    }
+    if (order) printf("refs\t%zu\tproven-bytes\t%zu\n", nref, nproven);
     objc_image_close(im);
     a->bridge_roots = NULL; a->n_bridge_roots = 0;
     objc_analysis_destroy(a);
