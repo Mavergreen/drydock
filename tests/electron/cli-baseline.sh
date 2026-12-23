@@ -25,7 +25,7 @@ mkdir "$run/tmp" "$run/home"
 export HOME="$run/home" TMPDIR="$run/tmp" CFFIXED_USER_HOME="$run/home"
 export CLANG_MODULE_CACHE_PATH="$run/tmp/clang-modules"
 stage='blocked preparing the reference'
-trap 's=$?; if [ "$s" -ne 0 ]; then echo "$stage; see $run" >&2; fi' EXIT
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "$stage; see $run" >&2; fi; exit $rc' EXIT
 
 sh "$here/export-reference.sh" "$run/pristine" > "$run/export-pristine.log" 2>&1
 "$node" "$check" prerequisite "$run"

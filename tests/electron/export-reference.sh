@@ -15,7 +15,7 @@ expected=b551fbd385b2310ad07b936ff70ae5640b9bec59
 umask 077
 work=$(mktemp -d "${TMPDIR:-/tmp}/electron-export.XXXXXX")
 work=$(cd "$work" && pwd -P)
-trap 'rm -rf "$work"' EXIT
+trap 'rc=$?; rm -rf "$work"; exit $rc' EXIT
 trap 'exit 1' HUP INT TERM
 mkdir "$dest" || fail "cannot create new directory $dest"
 git -c tar.umask=0022 archive --format=tar "$pin" > "$work/reference.tar"

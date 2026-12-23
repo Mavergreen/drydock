@@ -31,7 +31,7 @@ git diff --exit-code "$base" "$merge" -- . ":(exclude)$prefix/**" || fail 'chang
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/electron-provenance.XXXXXX")
 work=$(cd "$work" && pwd -P)
-trap 'rm -rf "$work"' EXIT
+trap 'rc=$?; rm -rf "$work"; exit $rc' EXIT
 trap 'exit 1' HUP INT TERM
 
 git ls-tree -r "$pin" -- .gitignore LICENSE README.md docs bin src tools > "$work/expected"
