@@ -10,6 +10,8 @@ initial=a8c8bfc4359d3e0cdc9b4286b57ab7989351eee1
 prefix=electron/upstream
 
 fail() { echo "provenance: $*" >&2; exit 1; }
+test "$(sed -n 's/^DIGEST=//p' components/electron-converter/version)" = "$pin" ||
+    fail "components/electron-converter/version DIGEST is not the pin $pin"
 git cat-file -e "$pin^{commit}" 2>/dev/null ||
     fail "missing prerequisite: full clone containing upstream commit $pin"
 case $#:${1-} in

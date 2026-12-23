@@ -117,10 +117,13 @@ A checkout missing the pin requires a full clone containing the import.
 Reconstruction does not run the converter or the inherited suite.
 
 The provenance test verifies the merge parents, ancestry, imported tree and
-license, and compares each retained path, blob and Git mode at HEAD. When
-adaptations begin, replace the retained-tree equality check with expectations
-for the adapted paths and their regression tests. Keep the historical merge
-and full-reference checks tied to the original IDs.
+license, and compares each retained path, blob and Git mode at HEAD, and that
+`DIGEST` in `components/electron-converter/version` is the pin.
+`electron/upstream` is a vendored tree (`INGREDIENTS.md`, `vendored:`): its
+files are never edited. That file pins `DIGEST` and `TREE_SHA256`,
+`sh scripts/update-vendored.sh electron-converter` is the only writer, and
+`tests/vendored-trees.sh` checks the hash in the suite. Adaptations live outside
+it. Keep the historical merge and full-reference checks tied to the original IDs.
 
 Drydock retains 14 upstream files. On the verification host,
 `git ls-files electron/upstream | wc -l` returned `14`.
