@@ -12,6 +12,7 @@
 
 typedef struct {
     int len, map, vexmap, rex, op, modrm, mod, reg, rm, riprel, f2, f3, p66;
+    int vexpp;        /* a VEX instruction's implied prefix: 0 none, 1 66, 2 F3, 3 F2 */
     int dispscaled;   /* an EVEX disp8: mdisp is the raw byte, the offset disp8*N for an unknown N */
     int64_t disp, imm, mdisp;
     int immlen, sib, sibbase, sibindex, sibscale;   /* sibbase -1: none (disp32); sibindex -1: none */

@@ -25,9 +25,15 @@ int objc_x86_decode(const uint8_t *code, size_t avail, uint64_t ip, ObjcIns *o) 
         o->map = 5; o->vexmap = p0 & 7; o->op = code[i + 4];
         o->rex = 0x40 | (p1 & 0x80 ? 8 : 0) | (p0 & 0x80 ? 0 : 4) | (p0 & 0x40 ? 0 : 2) | (p0 & 0x20 ? 0 : 1);
         o->dispscaled = m.displen == 1;
-    } else if (i + 2 < m.len && code[i] == 0xC5) { o->map = 4; o->vexmap = 1; o->op = code[i + 2]; }
-    else if (i + 3 < m.len && code[i] == 0xC4) { o->map = 4; o->vexmap = code[i + 1] & 0x1F; o->op = code[i + 3]; }
-    else if (i < m.len && code[i] == 0x0F) {
+    } else if (i + 2 < m.len && code[i] == 0xC5) {
+        o->map = 4; o->vexmap = 1; o->op = code[i + 2];
+        o->rex = 0x40 | (code[i + 1] & 0x80 ? 0 : 4);   /* VEX's inverted R, as a REX would carry it */
+        o->vexpp = code[i + 1] & 3;
+    } else if (i + 3 < m.len && code[i] == 0xC4) {
+        uint8_t v0 = code[i + 1], v1 = code[i + 2];
+        o->map = 4; o->vexmap = v0 & 0x1F; o->op = code[i + 3]; o->vexpp = v1 & 3;
+        o->rex = 0x40 | (v1 & 0x80 ? 8 : 0) | (v0 & 0x80 ? 0 : 4) | (v0 & 0x40 ? 0 : 2) | (v0 & 0x20 ? 0 : 1);
+    } else if (i < m.len && code[i] == 0x0F) {
         i++;
         if (i < m.len && code[i] == 0x38) { o->map = 2; i++; }
         else if (i < m.len && code[i] == 0x3A) { o->map = 3; i++; }

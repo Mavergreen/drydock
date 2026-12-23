@@ -513,6 +513,24 @@ passed_at _uncounted '*%rbx' 'a declaration of initWithBitmapDataPlanes:pixelsWi
 passed_at _stret_shift '*%rbx'
 passed_at _c_noreturn_params ___assert_rtn
 [ "$(grep -c '^error	indirect-objc-entry	' "$T/out")" = 5 ] || fail "entry-escape: $(grep -c '^error	indirect-objc-entry	' "$T/out") refusals, want one per twin"
+# spec: src/objc/x86.c objc_x86_decode -- VEX.R/X/B name r8-r15 as REX does (tests/objc/fixtures/entry-vex-regs.S).
+art="$T/entry-vex-regs"
+cc22 "$FX/entry-vex-regs.S" -o "$art" -lobjc
+read_refs "$art"
+refused 'entry-vex-regs' indirect-objc-entry
+a=$("$NM" "$art" | awk '$3 == "_base_r15" { print $1 }')
+[ -n "$a" ] || fail 'entry-vex-regs: no symbol _base_r15'
+a=$(printf '0x%x' "$((0x$a + 7))")
+awk -F '\t' -v a="$a" '$1 == "error" && $2 == "indirect-objc-entry" && $4 == a &&
+  $5 == "objc entry point in r15 is read other than to call through it (a spill, a copy or an escape)"' "$T/out" |
+  grep . >/dev/null || fail "entry-vex-regs: _base_r15 is not refused at $a as a read of r15"
+a=$("$NM" "$art" | awk '$3 == "_index_r15" { print $1 }')
+[ -n "$a" ] || fail 'entry-vex-regs: no symbol _index_r15'
+a=$(printf '0x%x' "$((0x$a + 7))")
+awk -F '\t' -v a="$a" '$1 == "error" && $2 == "indirect-objc-entry" && $4 == a &&
+  $5 == "objc entry point in r15 is read other than to call through it (a spill, a copy or an escape)"' "$T/out" |
+  grep . >/dev/null || fail "entry-vex-regs: _index_r15 is not refused at $a as a read of r15"
+[ "$(grep -c '^error	indirect-objc-entry	' "$T/out")" = 2 ] || fail "entry-vex-regs: $(grep -c '^error	indirect-objc-entry	' "$T/out") refusals, want 2 (_base_rdi is no read of rdi)"
 # spec: src/objc/macho-reader.c entry_escapes -- an entry point left in rax or rdx at a method's return stays refused; the
 #       detail names a register the method's own type encoding returns nothing in (tests/objc/fixtures/return-register.S).
 art="$T/return-register"
