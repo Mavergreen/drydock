@@ -35,7 +35,7 @@
 #          verify: FILE parses (`loads --floor FILE` on tests/fixture.macho), and
 #          /usr/lib/libc++.1.dylib loads (LC_LOAD_DYLIB) /usr/lib/libc++abi.dylib; libc++abi has
 #          machinery and libc++ has none.
-#          capture-exports: the exports table beside the floor's, reference/loads/exports.tsv.gz. It
+#          capture-exports: an exports table for the floor's images; none is committed yet. It
 #          refuses on the same hosts as capture, and then unless this host's images are FLOOR_TSV's: each
 #          image row's file (or its override's BINARY) must exist, with the same install name, loads and
 #          rpaths. It takes its images from FLOOR_TSV's image rows (default reference/loads/floor.tsv), so
