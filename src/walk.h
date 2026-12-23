@@ -1,0 +1,33 @@
+#ifndef DRYDOCK_WALK_H
+#define DRYDOCK_WALK_H
+/*
+ * mw_ -- a read-only walk over a file or directory and every member nested
+ * in it, each visited once at one stable address.
+ *
+ * A container is visited before its members; members in bytewise order of
+ * their NFC names. Symlinks are reported, never followed. Kind is decided by
+ * content, never by name. Nesting depth counts from the input at 0; a
+ * container deeper than max_depth is visited but not opened. Limits are
+ * per input; a member over one is visited with a problem.
+ */
+#include <stdint.h>
+
+typedef enum { MW_DIR, MW_LINK, MW_MACHO, MW_FAT, MW_SLICE, MW_AR, MW_ZIP, MW_ASAR, MW_OPAQUE } mw_kind;
+typedef struct {
+    const char    *address;      /* spec § Addresses */
+    mw_kind        kind;
+    uint64_t       size;         /* uncompressed bytes; 0 for MW_DIR */
+    unsigned char  sha256[32];   /* of the member's bytes; zero for MW_DIR */
+    const uint8_t *data;         /* the bytes, valid during the callback; NULL for MW_DIR/MW_LINK */
+    const char    *link_target;  /* MW_LINK: the target's address, or NULL if it leaves the root */
+    const char    *problem;      /* NULL, or why it was not examined (and its children not visited) */
+} mw_member;
+typedef struct { unsigned max_depth; uint64_t max_members, max_member_bytes, max_total_bytes; unsigned max_ratio; } mw_limits;
+extern const mw_limits MW_DEFAULT_LIMITS;            /* 8; 1000000; 4 GiB; 64 GiB; 1000 */
+typedef int (*mw_visit)(const mw_member *m, void *ctx);   /* nonzero stops the walk and is returned */
+#define MW_OK 0
+#define MW_UNREADABLE (-2)                            /* the input itself */
+int mw_walk(const char *input, const mw_limits *lim, mw_visit visit, void *ctx);
+const char *mw_kind_name(mw_kind k);                  /* "dir","link","macho","fat","slice","ar","zip","asar","opaque" */
+
+#endif /* DRYDOCK_WALK_H */
