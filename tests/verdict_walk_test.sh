@@ -153,4 +153,4 @@ if [ -s "$T/failed" ]; then
   exit 1
 fi
 passed=1
-echo "verdict_walk_test OK"
+echo 'PASS: verdict_walk_test.sh'
