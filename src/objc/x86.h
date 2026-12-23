@@ -39,5 +39,9 @@ int objc_x86_reads_only(const ObjcIns *x);
 /* Bit r set when x may read general-purpose register r (excluding the register a call/jmp *reg transfers through);
  * mem 0 leaves out the memory operand's base and index. 0xFFFF for any form not classified. */
 uint16_t objc_x86_gpr_reads(const ObjcIns *x, int mem);
+/* 0 only when x provably does not write general-purpose register r; *known 0 when the answer is a guess. */
+int objc_x86_may_write(const ObjcIns *x, int r, int *known);
+/* Bit r set when x may write general-purpose register r; 0xFFFF for any form not classified. */
+uint16_t objc_x86_gpr_writes(const ObjcIns *x);
 
 #endif
