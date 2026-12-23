@@ -166,4 +166,22 @@ put('hostile.asar', asar(None, b'ABC', raw_json=r'{"files":{"..":{"files":{"x":{
     r'"bad\u0000dir":{"files":{"inner":{"size":1,"offset":"0"}}}}}'))
 
 put('asar-in.zip', zf([('app.asar', unpacked_asar, S), ('m.asar', members_asar, D)]))
+
+# fixture.macho's bytes as both slices: the walker names a slice by its fat entry, not its contents.
+up = lambda n: -(-n // 4096) * 4096
+fat_slices = [(0x01000007, 3, 4096), (0x0100000c, 0, 4096 + up(len(macho)))]
+fat = struct.pack('>II', 0xcafebabe, len(fat_slices))
+for cpu, sub, off in fat_slices:
+    fat += struct.pack('>iiIII', cpu, sub, off, len(macho), 12)
+for cpu, sub, off in fat_slices:
+    fat += bytes(off - len(fat)) + macho
+put('fat.macho', fat)
+
+def ar_member(name, data):
+    if len(name) > 16:   # BSD's #1/N: the name, NUL-padded as ld64 writes it, leads the data
+        padded = name + b'\0' * (-len(name) % 8)
+        name, data = b'#1/%d' % len(padded), padded + data
+    h = name.ljust(16) + b'0'.ljust(12) + b'0'.ljust(6) + b'0'.ljust(6) + b'100644'.ljust(8) + str(len(data)).encode().ljust(10) + b'`\n'
+    return h + data + (b'\n' if len(data) % 2 else b'')
+put('lib.a', b'!<arch>\n' + ar_member(b'x.o', macho) + ar_member(b'long-member-name.txt', b'text in an archive\n'))
 PY

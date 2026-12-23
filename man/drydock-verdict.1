@@ -1,0 +1,214 @@
+.TH DRYDOCK-VERDICT 1 "2026-12-23" "Drydock" "User Commands"
+.SH NAME
+drydock\-verdict \- list every member of a file, bundle or directory, nested containers included
+.SH SYNOPSIS
+.B drydock\-verdict \-\-walk
+.RI "[\-\-limits DEPTH,MEMBERS,MEMBER_BYTES,TOTAL_BYTES,RATIO] [\-\-] INPUT"
+.SH DESCRIPTION
+\fBdrydock\-verdict \-\-walk INPUT\fR prints every member of \fBINPUT\fR, one row each, with its address, kind, size and SHA-256.
+\fBINPUT\fR is a file or a directory, such as an app bundle.
+The walk opens each container it finds, at any depth: directories, fat Mach-O files, static archives, zips and jars, and ASARs.
+It only reads, and it runs the same on macOS and Linux.
+For identical inputs the output is identical, byte for byte, on every host, from any working directory, and whether \fBINPUT\fR is named relatively or absolutely.
+.PP
+A container comes before its members.
+Its members come in the bytewise order of their names, after normalization to NFC.
+.SS Kinds
+The kind of a member is decided by its content, never by its name or extension:
+.IP \[bu] 2
+\fBdir\fR: a directory, or a directory recorded inside a zip or an ASAR.
+.IP \[bu] 2
+\fBlink\fR: a symbolic link, or an ASAR's link entry.
+.IP \[bu] 2
+\fBmacho\fR: a thin Mach-O file, by its magic number.
+.IP \[bu] 2
+\fBfat\fR: a fat Mach-O file, by \fBFAT_MAGIC\fR or \fBFAT_MAGIC_64\fR.
+Its members are its slices.
+A Java class file, which shares \fBFAT_MAGIC\fR, is told apart by its version and is \fBopaque\fR.
+.IP \[bu] 2
+\fBslice\fR: one architecture's slice of a fat file.
+.IP \[bu] 2
+\fBar\fR: a static archive, by \fB!<arch>\fR.
+Archives are read in BSD format, with \fB#1/\fR long names.
+.IP \[bu] 2
+\fBzip\fR: a zip or jar, by a local header at its start, or by an end-of-central-directory record that points at its central directory.
+Stored and deflated members are read, and zip64.
+Data before the zip, such as a launcher script, is allowed.
+.IP \[bu] 2
+\fBasar\fR: an Electron ASAR, by its header and JSON index.
+.IP \[bu] 2
+\fBopaque\fR: anything else.
+.SS Addresses
+An address starts with \fBINPUT\fR's own name, its last path component.
+For an \fBINPUT\fR of \fB.\fR or \fB..\fR, it is the name of the directory that names.
+A member of a directory adds \fB/\fR and its name.
+A member nested in a file container adds \fB!\fR and its path inside that container.
+A fat file's slice adds \fB!\fR and the architecture, such as \fB!x86_64\fR or \fB!arm64\fR:
+.IP
+.nf
+IntelliJ.app/Contents/lib/app.jar!com/sun/jna/darwin\-x86\-64/libjnidispatch.jnilib
+MyApp.app/Contents/MacOS/MyApp!arm64
+\fR
+.fi
+.PP
+A \fB!\fR in a name is written \fB!!\fR.
+Names are NFC UTF-8, as the container records them, never as the host's filesystem spells them.
+.SS Output
+The output is tab-separated, with a header row:
+.IP
+.nf
+address	kind	size	sha256	problem
+\fR
+.fi
+.IP \[bu] 2
+\fBaddress\fR: as above.
+.IP \[bu] 2
+\fBkind\fR: one of the kinds above.
+.IP \[bu] 2
+\fBsize\fR: the member's bytes, uncompressed, in decimal.
+It is 0 for a \fBdir\fR or a \fBlink\fR.
+For a member whose bytes were not read, it is the size its container records.
+.IP \[bu] 2
+\fBsha256\fR: the SHA-256 of the member's bytes, as 64 lowercase hexadecimal digits.
+It is \fB\-\fR for a \fBdir\fR, for a \fBlink\fR, and for a member whose bytes were not read because of a problem.
+.IP \[bu] 2
+\fBproblem\fR: \fB\-\fR, or why the member was not examined, as listed under \fBPROBLEMS\fR.
+A container with a problem is not opened, so its members are not listed.
+.PP
+A link's target is not shown.
+.PP
+A name may hold a tab or a line break.
+So that each row stays one line of five fields, an address or problem is escaped:
+a backslash is written \fB\e\e\fR, a tab \fB\et\fR, a newline \fB\en\fR, a carriage return \fB\er\fR, and any other control byte (below 0x20, or 0x7f) \fB\exHH\fR, in lowercase hexadecimal.
+.SS Symbolic links
+A symbolic link is listed, never followed.
+A link whose target is inside \fBINPUT\fR has no problem.
+A link that leaves \fBINPUT\fR, or whose target does not exist, has a problem.
+The same holds for an ASAR's link entries, inside that ASAR.
+.SS Limits
+The walk's reading is bounded.
+Each limit is per input:
+.IP \[bu] 2
+\fBDEPTH\fR, nesting depth: 8.
+\fBINPUT\fR itself is depth 0, and each nested container adds one.
+A container deeper than 8 is listed, but not opened.
+.IP \[bu] 2
+\fBMEMBERS\fR: 1,000,000 members.
+.IP \[bu] 2
+\fBMEMBER_BYTES\fR: 4 GiB, uncompressed, in one member.
+.IP \[bu] 2
+\fBTOTAL_BYTES\fR: 64 GiB in all, counting each file read from disk and each zip member inflated.
+.IP \[bu] 2
+\fBRATIO\fR: a deflated zip member's uncompressed size may be at most 1000 times its compressed size.
+.PP
+A member over a limit is listed with a problem.
+Past the member limit, the walk stops.
+\fB\-\-limits\fR sets all five, as decimal numbers separated by commas.
+The defaults are:
+.IP
+.nf
+\-\-limits 8,1000000,4294967296,68719476736,1000
+\fR
+.fi
+.PP
+\fB\-\-\fR ends the options, for an \fBINPUT\fR whose name starts with \fB\-\fR.
+.SH PROBLEMS
+Problems in members of any kind:
+.IP \[bu] 2
+\fBcannot be read\fR, \fBnot a regular file\fR (a device, socket or FIFO in a directory)
+.IP \[bu] 2
+\fBlink leaves the input\fR, \fBlink target is missing\fR
+.IP \[bu] 2
+\fBnested too deep\fR, \fBtoo many members in the input\fR, \fBlarger than the member size limit\fR, \fBpast the input\(aqs total size limit\fR
+.IP \[bu] 2
+\fBname contains a NUL\fR, \fBname is not UTF-8\fR, \fBempty name\fR, \fBduplicate name\fR
+.IP \[bu] 2
+\fBtruncated Mach-O header\fR, \fBmalformed fat file\fR
+.PP
+A static archive that cannot be read is \fBmalformed archive:\fR followed by a space and the reason, where \fIN\fR is a byte offset in the archive:
+.IP \[bu] 2
+\fBat offset \fIN\fB: the member header is truncated\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: the member header does not end in \(ga\en\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: the size field is not decimal\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: the member runs past the end of the archive\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: the odd-sized member lacks its pad byte\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: a #1/ name without a decimal length\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: the #1/\fIL\fB name is longer than the member\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: a GNU-style \(aq/\(aq member; this reads BSD archives\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: an index member that is not the first member\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: an unknown index member \(aq\fINAME\fB\(aq\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: the index is truncated\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: the index\(aqs byte count is not whole entries\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: the index\(aqs entries run past the member\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: the index\(aqs strings run past the member\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: index entry \fIE\fB names a string past its table\fR
+.IP \[bu] 2
+\fBat offset \fIN\fB: index entry \fIE\fB points at \fIO\fB, not a member header\fR
+.PP
+A zip that cannot be read:
+.IP \[bu] 2
+\fBno end of central directory\fR, \fBmulti-disk zip\fR, \fBmalformed zip64 end record\fR, \fBcentral directory out of range\fR, \fBmalformed central directory\fR
+.PP
+A zip member:
+.IP \[bu] 2
+\fBbad name\fR, \fBmalformed extra field\fR, \fBmalformed zip64 extra field\fR
+.IP \[bu] 2
+\fBencrypted\fR, \fBunsupported method \fIM\fR
+.IP \[bu] 2
+\fBlocal header out of range\fR, \fBno local header\fR, \fBlocal header disagrees with the central directory\fR, \fBmember data out of range\fR, \fBstored sizes disagree\fR
+.IP \[bu] 2
+\fBcompression ratio over the limit\fR
+.IP \[bu] 2
+\fBdeflate data truncated\fR, \fBmalformed deflate data\fR, \fBdeflate data longer than its declared size\fR, \fBdeflate data shorter than its declared size\fR, \fBCRC mismatch\fR
+.PP
+An ASAR that cannot be read is \fBmalformed asar header\fR.
+An ASAR member:
+.IP \[bu] 2
+\fBmalformed asar entry\fR, \fBbad name\fR, \fBmember data out of range\fR
+.IP \[bu] 2
+\fBunpacked file escapes its directory\fR, \fBunpacked file not reachable\fR, \fBunpacked file missing\fR, \fBunpacked file is behind a link\fR, \fBunpacked file is not a regular file\fR, \fBunpacked file cannot be read\fR
+.SH LIMITATIONS
+.IP \[bu] 2
+An ASAR\(aqs unpacked files are read from the \fB.asar.unpacked\fR directory beside it, only when the walk holds that directory.
+For an ASAR given as \fBINPUT\fR itself, or nested in another container, each unpacked file is \fBunpacked file not reachable\fR.
+To include them, walk the directory that holds both.
+.IP \[bu] 2
+An ASAR link whose target passes through another of the ASAR\(aqs links is \fBlink target is missing\fR, even when the target exists.
+.IP \[bu] 2
+An ASAR header whose JSON nests deeper than 256 levels is \fBmalformed asar header\fR.
+.IP \[bu] 2
+Zip names are read as UTF-8, whether or not the zip\(aqs language-encoding flag says so.
+.IP \[bu] 2
+When two members of one container have the same name, in any kind of container, static archives included, the second is \fBduplicate name\fR and is not examined.
+.IP \[bu] 2
+Inputs are taken to be what a vendor shipped.
+Malformed input never makes the walk read out of bounds, but an input crafted to hide a member from it is out of scope.
+.SH EXIT STATUS
+.IP \[bu] 2
+0: no member has a problem.
+.IP \[bu] 2
+1: some member has a problem.
+Every member is still printed.
+.IP \[bu] 2
+2: a usage error: no \fB\-\-walk\fR, no \fBINPUT\fR or more than one, an unknown or repeated option, or malformed \fB\-\-limits\fR.
+.IP \[bu] 2
+4: cannot measure: \fBINPUT\fR cannot be read, the output cannot be written, or out of memory.
+It is said on stderr.
+.SH SEE ALSO
+.BR drydock\-macho\-rewrite (1),
+.BR drydock\-objc (1),
+.BR drydock\-resources (1)

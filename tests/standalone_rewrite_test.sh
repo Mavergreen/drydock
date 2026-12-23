@@ -15,7 +15,7 @@ dmr="$bin/drydock-macho-rewrite"
 for tool in patch_macho change_dylib add_version_min rename_segment retag_swift_classes fix_macho insert_dylib bake-mavericks-shim; do
     [ -x "$bin/$tool" ]
 done
-for tool in drydock-objc drydock-resources drydock-xcode; do
+for tool in drydock-objc drydock-resources drydock-verdict drydock-xcode; do
     [ ! -e "$bin/$tool" ]
 done
 "$dmr" --capabilities >"$T/caps"

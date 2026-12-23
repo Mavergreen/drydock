@@ -1,0 +1,7 @@
+address	kind	size	sha256	problem
+names	dir	0	-	-
+names/back\\slash	opaque	11	96329b09066f2ca80a863b2e5e77e7303e47f361c4669842dbb8df48807dc0d0	-
+names/bang!!x	opaque	7	cdcb83d46ffca9411bc921348ba2c618f6291d231de12ef6ad15c723fdf2d939	-
+names/cr\rx	opaque	5	d19e4e37ffd297ec3371affa322d234530aed484061aa1bee9f045a5fba68c54	-
+names/new\nline	opaque	9	3f6e4bfd4b47a6272d763107c1f4ea2c29f833e8c384046f28baa7e286bdf971	-
+names/tab\tin	opaque	7	24a43b8a2379bdf507866c496a9dd7e4e212b45bfbbeb2d2b5e5f24696361fc7	-

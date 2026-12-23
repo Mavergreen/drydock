@@ -1,0 +1,14 @@
+address	kind	size	sha256	problem
+tree	dir	0	-	-
+tree/Contents	dir	0	-	-
+tree/Contents/Frameworks	dir	0	-	-
+tree/Contents/Frameworks/libx.a	ar	8700	b737a8f0d51839586b971bce4d95ad6e067cfc140353b640dde232c721befbfb	-
+tree/Contents/Frameworks/libx.a!long-member-name.txt	opaque	19	e860e24970c0be9991b853851f3f77ba2429e523dced10438c5faaceb615e1ed	-
+tree/Contents/Frameworks/libx.a!x.o	macho	8528	b355358e586e4828a2dbafb349f1220f1985e074e1fdc223dc0d4fe6a23f878f	-
+tree/Contents/Info.txt	opaque	11	c30a92f9ef889c07c781a7cf99f5b71415d4d1289e84473d1b9e6f01feffc62d	-
+tree/Contents/MacOS	dir	0	-	-
+tree/Contents/MacOS/alias	link	0	-	-
+tree/Contents/MacOS/app	fat	24912	d6ebe7f31195e87c7ab53111141a8202b662c34970c959877b975101dee68ca1	-
+tree/Contents/MacOS/app!arm64	slice	8528	b355358e586e4828a2dbafb349f1220f1985e074e1fdc223dc0d4fe6a23f878f	-
+tree/Contents/MacOS/app!x86_64	slice	8528	b355358e586e4828a2dbafb349f1220f1985e074e1fdc223dc0d4fe6a23f878f	-
+tree/Contents/empty	opaque	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	-

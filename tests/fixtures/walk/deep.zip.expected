@@ -1,0 +1,12 @@
+address	kind	size	sha256	problem
+deep.zip	zip	1209	765078d1206b3c5c872d5ee43ebf403c933975e6742f9477ca5dc0d46b47e076	-
+deep.zip!d1.zip	zip	1099	1af31e3f15869fb34cf5eaf3839de19f22b4f1001220999556966ad196cd8e6a	-
+deep.zip!d1.zip!d2.zip	zip	989	cb9aeb64bf8719a9d20d31ffdadd9384915281920721f1279da2218b1e9dea45	-
+deep.zip!d1.zip!d2.zip!d3.zip	zip	879	712ffb06a5db0aaefa726ac9a5b4a65237c2ecd010c38db6e5417828c8a3a116	-
+deep.zip!d1.zip!d2.zip!d3.zip!d4.zip	zip	769	8edfe117cb971ae6c47a0a94ca4f950bcbbe0e66ccb4fc7319212653668b5379	-
+deep.zip!d1.zip!d2.zip!d3.zip!d4.zip!d5.zip	zip	659	7a9d11af67113fcf477b35a16ad78cd9a91ef62a1909bd4342b9e6e5e91dd069	-
+deep.zip!d1.zip!d2.zip!d3.zip!d4.zip!d5.zip!d6.zip	zip	549	6bd94c197d48601bd71e478c393fb247474896894fa4ca934bd233212e0e7a47	-
+deep.zip!d1.zip!d2.zip!d3.zip!d4.zip!d5.zip!d6.zip!d7.zip	zip	439	9a6efb065af2df2fcee5e973343fd5deba0020cf9dc93ac034fa3eede0cb236a	-
+deep.zip!d1.zip!d2.zip!d3.zip!d4.zip!d5.zip!d6.zip!d7.zip!d8.zip	zip	329	f6f7980b3d0d3ce82d074d5d3f36832dfd619b00e050f64be01230cadce5e462	-
+deep.zip!d1.zip!d2.zip!d3.zip!d4.zip!d5.zip!d6.zip!d7.zip!d8.zip!d9.zip	zip	119	a0f0ad49783064ac552390b185a9bbb9f5dea7609615ba4f0024bbb999a8026f	nested too deep
+deep.zip!d1.zip!d2.zip!d3.zip!d4.zip!d5.zip!d6.zip!d7.zip!d8.zip!sib.txt	opaque	10	ad49b2c448265fcec7ad7fe0a026fbcc432843d3c1b0368a959d67478352499c	-

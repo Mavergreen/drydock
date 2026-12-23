@@ -1,0 +1,7 @@
+address	kind	size	sha256	problem
+hostile.zip	zip	449	847171f863819bd424da8a7800135161a4769b9ef4a752408f632157d6614f80	-
+hostile.zip!	opaque	1	-	bad name
+hostile.zip!../x	opaque	5	46b87b341485c7bc3c22763924d4c7e3a23639830b6add6bc2d2d6e7ccff67d2	-
+hostile.zip!/abs	opaque	5	974c2c2c41ed5b0a7d482eb5e559cb315d373a2e515d4e55b303f916b575b5da	-
+hostile.zip!a	opaque	4	-	bad name
+hostile.zip!a!!b	opaque	4	3e45b58a1e54f60dbb633da801f0796c49abf8fd73dad7a8a473d23826e6cb0f	-

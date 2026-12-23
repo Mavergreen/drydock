@@ -1,0 +1,8 @@
+address	kind	size	sha256	problem
+member-problems.zip	zip	654	7a6e8c35d2600e4917cd1b3dd97568400f14dfad35ead1d5d9f20c08f616c629	-
+member-problems.zip!crc.txt	opaque	8	77c2ca150b61c7330da139378ffd3940d093f1bd74a1294689345d27e15b5124	CRC mismatch
+member-problems.zip!enc.bin	opaque	7	-	encrypted
+member-problems.zip!extra.txt	opaque	25	-	malformed extra field
+member-problems.zip!lies.txt	opaque	10	-	deflate data longer than its declared size
+member-problems.zip!m12.bin	opaque	11	-	unsupported method 12
+member-problems.zip!ok.txt	opaque	5	8ecc5f94c57b05d6c5e0ee316bee4875427e1845bbeef3ead59df29c72aab36e	-

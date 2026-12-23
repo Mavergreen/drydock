@@ -1,0 +1,4 @@
+address	kind	size	sha256	problem
+prefixed.zip	zip	347	0b50215526fa2631b926cf6dd1ee09564bfef76afd9216c59ac1711190e4076b	-
+prefixed.zip!one.txt	opaque	17	7e3124f81fc0c5ca71af852c5207602cf2aa4123c829cc985d8f1419249a819b	-
+prefixed.zip!two.txt	opaque	190	b6b80cb0b96a3ebf1b98dcfac04217123149b597ea2a925f9d9d88116169a9fe	-

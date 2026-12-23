@@ -1,0 +1,6 @@
+address	kind	size	sha256	problem
+outer.jar	zip	1260	3b76277e750472d32a98c3067523ebd9d7854bbee2045d60b98a78f028857c2d	-
+outer.jar!META-INF/MANIFEST.MF	opaque	25	566ad1a80220026d05099562645ce968ff0e7c36cde22634332605bb34cc3eff	-
+outer.jar!inner.jar	zip	1001	d27ccd9096c2cca597d86627e68aa060cc1af5fc4a606cd8337fc0d866a5c073	-
+outer.jar!inner.jar!lib	dir	0	-	-
+outer.jar!inner.jar!lib/x.dylib	macho	8528	b355358e586e4828a2dbafb349f1220f1985e074e1fdc223dc0d4fe6a23f878f	-

@@ -315,11 +315,21 @@ if(APPLE)
   mavericks_assert_binary_compatible(drydock-xcode)
 endif()
 
+# drydock-verdict: the walker's members today (--walk); the 10.9 verdict on them is milestone 2's.
+add_executable(drydock-verdict cli/drydock-verdict.c)
+set_target_properties(drydock-verdict PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(drydock-verdict PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(drydock-verdict PRIVATE drydockcore)
+if(APPLE)
+  mavericks_assert_binary_compatible(drydock-verdict)
+endif()
+
 # spec: drydock-objc finds its reference set at realpath(binary)/../../share/drydock/objc/reference, and
 #       drydock-resources finds that and its own at realpath(binary)/../../share/drydock/resources/reference.
 install(TARGETS drydock-objc RUNTIME DESTINATION bin)
 install(TARGETS drydock-resources RUNTIME DESTINATION bin)
 install(TARGETS drydock-xcode RUNTIME DESTINATION bin)
+install(TARGETS drydock-verdict RUNTIME DESTINATION bin)
 install(DIRECTORY "reference/objc/" DESTINATION share/drydock/objc/reference)
 install(DIRECTORY "reference/resources/" DESTINATION share/drydock/resources/reference)
 
@@ -362,12 +372,14 @@ if(DRYDOCK_TOOL_DIR STREQUAL "")
   set(DRYDOCK_OBJC_EXE "$<TARGET_FILE:drydock-objc>")
   set(DRYDOCK_RESOURCES_EXE "$<TARGET_FILE:drydock-resources>")
   set(DRYDOCK_XCODE_EXE "$<TARGET_FILE:drydock-xcode>")
+  set(DRYDOCK_VERDICT_EXE "$<TARGET_FILE:drydock-verdict>")
 else()
   set(DRYDOCK_BIN "${CMAKE_BINARY_DIR}/tool-dir")
   set(DRYDOCK_DMR "${DRYDOCK_BIN}/drydock-macho-rewrite")
   set(DRYDOCK_OBJC_EXE "${DRYDOCK_BIN}/drydock-objc")
   set(DRYDOCK_RESOURCES_EXE "${DRYDOCK_BIN}/drydock-resources")
   set(DRYDOCK_XCODE_EXE "${DRYDOCK_BIN}/drydock-xcode")
+  set(DRYDOCK_VERDICT_EXE "${DRYDOCK_BIN}/drydock-verdict")
   set(helpers "")
   foreach(h IN LISTS DRYDOCK_TOOL_HELPERS)
     list(APPEND helpers "$<TARGET_FILE:${h}>")
@@ -550,7 +562,7 @@ if(NOT APPLE)
   # platform: non-Apple only -- the built ELF executables against the Linux archive's glibc floor. Not registered
   # on macOS, so the 10.9 guest's did-not-run allowlist never meets it; on an old-glibc host it SKIPs (77).
   drydock_add_test(NAME linux_glibc_floor_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/linux_glibc_floor_test.sh
-    "${DRYDOCK_DMR}" "${DRYDOCK_OBJC_EXE}" "${DRYDOCK_RESOURCES_EXE}" "${DRYDOCK_XCODE_EXE}")
+    "${DRYDOCK_DMR}" "${DRYDOCK_OBJC_EXE}" "${DRYDOCK_RESOURCES_EXE}" "${DRYDOCK_VERDICT_EXE}" "${DRYDOCK_XCODE_EXE}")
 endif()
 
 # The hardware gate every test is launched through.
@@ -729,6 +741,11 @@ if(APPLE)
     "$<TARGET_FILE:walk_test>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixture.macho" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/walk")
   set_property(TEST walk_test_gmalloc APPEND PROPERTY LABELS macos-only)
 endif()
+
+# platform: host-agnostic -- drydock-verdict --walk's TSV for committed fixtures and trees built from them,
+# byte for byte against tests/fixtures/walk/*.expected; its exits and --limits.
+drydock_add_test(NAME verdict_walk COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_walk_test.sh)
+set_tests_properties(verdict_walk PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
 
 # vendor/* against the TREE_SHA256 in components/*/version (shasum and find only, so the guest runs it).
 drydock_add_test(NAME vendored_trees COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/vendored-trees.sh")

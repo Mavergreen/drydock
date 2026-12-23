@@ -115,7 +115,7 @@ add_custom_command(TARGET compat_wrappers POST_BUILD
 # documentation, matching the installed share/man/man1 location.
 set(DRYDOCK_MANPAGES drydock-macho-rewrite.1)
 if(DRYDOCK_STANDALONE STREQUAL "")
-  list(APPEND DRYDOCK_MANPAGES drydock-objc.1 drydock-resources.1 drydock-xcode.1)
+  list(APPEND DRYDOCK_MANPAGES drydock-objc.1 drydock-resources.1 drydock-verdict.1 drydock-xcode.1)
 endif()
 set(DRYDOCK_MANPAGE_DIR "$<TARGET_FILE_DIR:drydock-macho-rewrite>/man1")
 set(DRYDOCK_MANPAGE_SOURCES)

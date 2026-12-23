@@ -41,7 +41,7 @@ Earlier compilers and SDKs, CMake 3.16 and modern macOS are UNVERIFIED.
 
 Leave `DRYDOCK_STANDALONE` unset for the family presets, release compatibility
 checks, Linux build, updater and full suite. Use the family build or a release
-for `drydock-objc`, `drydock-resources` and `drydock-xcode`. Full offline
+for `drydock-objc`, `drydock-resources`, `drydock-verdict` and `drydock-xcode`. Full offline
 builds still need local validation of pinned Jansson, clang22 and reference
 inputs. For example, running `sh scripts/objc-reference-set.sh verify reference/objc`
 in the checkout without staging Shipyard scripts exited 1 with
