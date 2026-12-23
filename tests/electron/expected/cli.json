@@ -1,0 +1,383 @@
+[
+  {
+    "name": "missing-vendor-node",
+    "cwd": "<RUN>/prerequisite-cwd",
+    "argv": [
+      "<RUN>/pristine/bin/electron-convert",
+      "--help"
+    ],
+    "status": 1,
+    "signal": null,
+    "stdout": "",
+    "stderr": "vendor/node missing — run build/vendor-node.sh\n",
+    "outputBefore": {},
+    "outputAfter": {}
+  },
+  {
+    "name": "help",
+    "cwd": "<RUN>/cases/help",
+    "argv": [
+      "<RUN>/reference/bin/electron-convert",
+      "--help"
+    ],
+    "status": 0,
+    "signal": null,
+    "stdout": "electron-convert — repackage a Electron app to run on the system WebKit\n\nusage:\n  electron-convert analyze <App.app>\n  electron-convert convert <App.app> [-o <Out.app>] [--force]\n\nThe converted app bundles its own Node runtime and native host; it does not\nneed Electron, a toolchain, or this converter to run.\n",
+    "stderr": "",
+    "outputBefore": {},
+    "outputAfter": {}
+  },
+  {
+    "name": "unknown-command",
+    "cwd": "<RUN>/cases/bad-command",
+    "argv": [
+      "<RUN>/reference/bin/electron-convert",
+      "unknown",
+      "<RUN>/inputs/unpacked/Small Fixture.app"
+    ],
+    "status": 1,
+    "signal": null,
+    "stdout": "electron-convert — repackage a Electron app to run on the system WebKit\n\nusage:\n  electron-convert analyze <App.app>\n  electron-convert convert <App.app> [-o <Out.app>] [--force]\n\nThe converted app bundles its own Node runtime and native host; it does not\nneed Electron, a toolchain, or this converter to run.\n",
+    "stderr": "unknown command: unknown\n",
+    "outputBefore": {},
+    "outputAfter": {}
+  },
+  {
+    "name": "missing-input",
+    "cwd": "<RUN>/cases/missing",
+    "argv": [
+      "<RUN>/reference/bin/electron-convert",
+      "analyze",
+      "<RUN>/inputs/absent.app"
+    ],
+    "status": 1,
+    "signal": null,
+    "stdout": "",
+    "stderr": "no such app: <RUN>/inputs/absent.app\n",
+    "outputBefore": {},
+    "outputAfter": {}
+  },
+  {
+    "name": "analyze-unpacked",
+    "cwd": "<RUN>/cases/analyze-unpacked",
+    "argv": [
+      "<RUN>/reference/bin/electron-convert",
+      "analyze",
+      "<RUN>/inputs/unpacked/Small Fixture.app"
+    ],
+    "status": 0,
+    "signal": null,
+    "stdout": "{\n  \"appPath\": \"<RUN>/inputs/unpacked/Small Fixture.app\",\n  \"info\": {\n    \"identifier\": \"org.example.small-fixture\",\n    \"name\": \"Small Fixture\",\n    \"executable\": \"Small Fixture\",\n    \"version\": \"1.0.0\",\n    \"iconFile\": null\n  },\n  \"archives\": [],\n  \"nativeModules\": [],\n  \"apiHits\": {},\n  \"entry\": \"app/main.js\",\n  \"unsupportedUsed\": [],\n  \"unpacked\": {\n    \"name\": \"app\",\n    \"main\": \"main.js\"\n  }\n}\n",
+    "stderr": "",
+    "outputBefore": {},
+    "outputAfter": {}
+  },
+  {
+    "name": "analyze-asar",
+    "cwd": "<RUN>/cases/analyze-asar",
+    "argv": [
+      "<RUN>/reference/bin/electron-convert",
+      "analyze",
+      "<RUN>/inputs/asar/Small Fixture.app"
+    ],
+    "status": 0,
+    "signal": null,
+    "stdout": "{\n  \"appPath\": \"<RUN>/inputs/asar/Small Fixture.app\",\n  \"info\": {\n    \"identifier\": \"org.example.small-fixture\",\n    \"name\": \"Small Fixture\",\n    \"executable\": \"Small Fixture\",\n    \"version\": \"1.0.0\",\n    \"iconFile\": null\n  },\n  \"archives\": [\n    {\n      \"name\": \"app.asar\",\n      \"entryCount\": 2,\n      \"bytes\": 127,\n      \"main\": \"main.js\"\n    }\n  ],\n  \"nativeModules\": [],\n  \"apiHits\": {\n    \"BrowserWindow\": 1\n  },\n  \"entry\": \"app.asar/main.js\",\n  \"unsupportedUsed\": []\n}\n",
+    "stderr": "",
+    "outputBefore": {},
+    "outputAfter": {}
+  },
+  {
+    "name": "explicit-output",
+    "cwd": "<RUN>/cases/explicit",
+    "argv": [
+      "<RUN>/reference/bin/electron-convert",
+      "convert",
+      "<RUN>/inputs/asar/Small Fixture.app",
+      "-o",
+      "<RUN>/cases/explicit/Chosen Name.app"
+    ],
+    "status": 0,
+    "signal": null,
+    "stdout": "converting Small Fixture 1.0.0 (org.example.small-fixture)\n  Info.plist: LSMinimumSystemVersion 12.0 -> 10.9\n  Info.plist: CFBundleIdentifier org.example.small-fixture -> org.example.small-fixture.webkit\n  Info.plist: EHRequiredWebKitVersion 9625.2.8.11.9.2\ncopying resources...\nextracting archives...\n  extracted app.asar -> app.asar/ (2 files)\nhealing native addons...\ninstalling runtime...\n\nwrote <RUN>/cases/explicit/Chosen Name.app\n",
+    "stderr": "",
+    "outputBefore": {},
+    "outputAfter": {
+      "Chosen Name.app": "dir 0755",
+      "Chosen Name.app/Contents": "dir 0755",
+      "Chosen Name.app/Contents/Info.plist": "file 0644 474adf45cf0d3f4927fe9251e3960d5ae4e06c56ae3b28e111aa6ac1f4abdf6d",
+      "Chosen Name.app/Contents/MacOS": "dir 0755",
+      "Chosen Name.app/Contents/MacOS/Small Fixture": "file 0755 identical to fixture host",
+      "Chosen Name.app/Contents/Resources": "dir 0755",
+      "Chosen Name.app/Contents/Resources/app": "link 0755 app.asar",
+      "Chosen Name.app/Contents/Resources/app.asar": "dir 0755",
+      "Chosen Name.app/Contents/Resources/app.asar/main.js": "file 0644 61bddddfa120f6ea7855120ebcddf38fe74ac73af78fd16d049ef36db6abe8d5",
+      "Chosen Name.app/Contents/Resources/app.asar/package.json": "file 0644 456b7a2c6260dc6ffa4882668bc1cd33f543bc7eb97dba8ac907f4b35a38f52a",
+      "Chosen Name.app/Contents/Resources/conversion-manifest.json": "file 0644 normalized 312c15bd7ac296aa18f6f8070a8570e4bcb7d8dffabd95beda5b2abbd828ddde",
+      "Chosen Name.app/Contents/Resources/node": "file 0755 cdf808c7c310be2acabbd7936bc37d44666f6dcb570f079f48d5bdfd24fa106d",
+      "Chosen Name.app/Contents/Resources/runtime": "dir 0755",
+      "Chosen Name.app/Contents/Resources/runtime/bootstrap.js": "file 0644 c9b67dfbcfc0a20b125f9b86b334db340d94144408ad865592038cb22c8185a9",
+      "Chosen Name.app/Contents/Resources/runtime/channel.js": "file 0644 8f789cd007e7c07881aff80bb9006803062b2df947a3425e0af403fc56ea9d5a",
+      "Chosen Name.app/Contents/Resources/runtime/compat.js": "file 0644 a9e15859d95d055f01154540c4c5fdfb396441e69bf2f4dae534c98a064d4cf5",
+      "Chosen Name.app/Contents/Resources/runtime/electron": "dir 0755",
+      "Chosen Name.app/Contents/Resources/runtime/electron/app.js": "file 0644 620ce11c00315423b738d048cb2a2c7d39d77af3cefac7d732abfdaccd94b0e0",
+      "Chosen Name.app/Contents/Resources/runtime/electron/browser-window.js": "file 0644 30f525ced5500add364da4f8b22e7dd3231333e80fc77475d491f5ad24e42e08",
+      "Chosen Name.app/Contents/Resources/runtime/electron/index.js": "file 0644 2b0581d34b8d462e7aa7ec3037c931aa8350a76f64f0c13f0a145450d05111a3",
+      "Chosen Name.app/Contents/Resources/runtime/electron/message-channel.js": "file 0644 efb02797e514f77b1b4d4f880497c271c74cf5697125a87025e679f0b601c4eb",
+      "Chosen Name.app/Contents/Resources/runtime/electron/native-image.js": "file 0644 7c906715b21c6c26d0d5a25eecda822948ac22d73fd426afc5f220cd2922b360",
+      "Chosen Name.app/Contents/Resources/runtime/electron/net.js": "file 0644 a2b942cc58070f170cea6efea92d011ce56ec2348f4eb13f9f25df22d9100428",
+      "Chosen Name.app/Contents/Resources/runtime/electron/touch-bar.js": "file 0644 645fc376c574e1adf1aff193d50d478dfe55e2eb48602d112afad7df28d2990c",
+      "Chosen Name.app/Contents/Resources/runtime/electron/utility-process.js": "file 0644 2cfcb52be19dc96a3f0e5452b7095294ca9f400f4b7e7c61f28ddbf4730c39eb",
+      "Chosen Name.app/Contents/Resources/runtime/electron/web-request.js": "file 0644 c089ea538e42d90d5fbadeef690c595fe5ef72f8e36fd546d7ea536a01f5110e",
+      "Chosen Name.app/Contents/Resources/runtime/electron.js": "file 0644 370ccd3cd842ad5582733edc943b3065f2111bfd841c0ddf0aab0fbd7ebbaaf2",
+      "Chosen Name.app/Contents/Resources/runtime/renderer.js": "file 0644 618dc7bd3e47398fcffd87424b16bd36b156e8a29a25180f5b725510d2ff5e21"
+    }
+  },
+  {
+    "name": "default-output",
+    "cwd": "<RUN>/cases/default",
+    "argv": [
+      "<RUN>/reference/bin/electron-convert",
+      "convert",
+      "<RUN>/inputs/unpacked/Small Fixture.app"
+    ],
+    "status": 0,
+    "signal": null,
+    "stdout": "converting Small Fixture 1.0.0 (org.example.small-fixture)\n  Info.plist: LSMinimumSystemVersion 12.0 -> 10.9\n  Info.plist: CFBundleIdentifier org.example.small-fixture -> org.example.small-fixture.webkit\n  Info.plist: EHRequiredWebKitVersion 9625.2.8.11.9.2\ncopying resources...\nextracting archives...\nhealing native addons...\ninstalling runtime...\n\nwrote <RUN>/cases/default/Small Fixture.app\n",
+    "stderr": "",
+    "outputBefore": {},
+    "outputAfter": {
+      "Small Fixture.app": "dir 0755",
+      "Small Fixture.app/Contents": "dir 0755",
+      "Small Fixture.app/Contents/Info.plist": "file 0644 474adf45cf0d3f4927fe9251e3960d5ae4e06c56ae3b28e111aa6ac1f4abdf6d",
+      "Small Fixture.app/Contents/MacOS": "dir 0755",
+      "Small Fixture.app/Contents/MacOS/Small Fixture": "file 0755 identical to fixture host",
+      "Small Fixture.app/Contents/Resources": "dir 0755",
+      "Small Fixture.app/Contents/Resources/app": "dir 0755",
+      "Small Fixture.app/Contents/Resources/app/main.js": "file 0644 61bddddfa120f6ea7855120ebcddf38fe74ac73af78fd16d049ef36db6abe8d5",
+      "Small Fixture.app/Contents/Resources/app/package.json": "file 0644 456b7a2c6260dc6ffa4882668bc1cd33f543bc7eb97dba8ac907f4b35a38f52a",
+      "Small Fixture.app/Contents/Resources/conversion-manifest.json": "file 0644 normalized cd3b9ced3e4ef51794fb6249b5149659858441c1eb7fecd3309fb68b991dca37",
+      "Small Fixture.app/Contents/Resources/node": "file 0755 cdf808c7c310be2acabbd7936bc37d44666f6dcb570f079f48d5bdfd24fa106d",
+      "Small Fixture.app/Contents/Resources/runtime": "dir 0755",
+      "Small Fixture.app/Contents/Resources/runtime/bootstrap.js": "file 0644 c9b67dfbcfc0a20b125f9b86b334db340d94144408ad865592038cb22c8185a9",
+      "Small Fixture.app/Contents/Resources/runtime/channel.js": "file 0644 8f789cd007e7c07881aff80bb9006803062b2df947a3425e0af403fc56ea9d5a",
+      "Small Fixture.app/Contents/Resources/runtime/compat.js": "file 0644 a9e15859d95d055f01154540c4c5fdfb396441e69bf2f4dae534c98a064d4cf5",
+      "Small Fixture.app/Contents/Resources/runtime/electron": "dir 0755",
+      "Small Fixture.app/Contents/Resources/runtime/electron/app.js": "file 0644 620ce11c00315423b738d048cb2a2c7d39d77af3cefac7d732abfdaccd94b0e0",
+      "Small Fixture.app/Contents/Resources/runtime/electron/browser-window.js": "file 0644 30f525ced5500add364da4f8b22e7dd3231333e80fc77475d491f5ad24e42e08",
+      "Small Fixture.app/Contents/Resources/runtime/electron/index.js": "file 0644 2b0581d34b8d462e7aa7ec3037c931aa8350a76f64f0c13f0a145450d05111a3",
+      "Small Fixture.app/Contents/Resources/runtime/electron/message-channel.js": "file 0644 efb02797e514f77b1b4d4f880497c271c74cf5697125a87025e679f0b601c4eb",
+      "Small Fixture.app/Contents/Resources/runtime/electron/native-image.js": "file 0644 7c906715b21c6c26d0d5a25eecda822948ac22d73fd426afc5f220cd2922b360",
+      "Small Fixture.app/Contents/Resources/runtime/electron/net.js": "file 0644 a2b942cc58070f170cea6efea92d011ce56ec2348f4eb13f9f25df22d9100428",
+      "Small Fixture.app/Contents/Resources/runtime/electron/touch-bar.js": "file 0644 645fc376c574e1adf1aff193d50d478dfe55e2eb48602d112afad7df28d2990c",
+      "Small Fixture.app/Contents/Resources/runtime/electron/utility-process.js": "file 0644 2cfcb52be19dc96a3f0e5452b7095294ca9f400f4b7e7c61f28ddbf4730c39eb",
+      "Small Fixture.app/Contents/Resources/runtime/electron/web-request.js": "file 0644 c089ea538e42d90d5fbadeef690c595fe5ef72f8e36fd546d7ea536a01f5110e",
+      "Small Fixture.app/Contents/Resources/runtime/electron.js": "file 0644 370ccd3cd842ad5582733edc943b3065f2111bfd841c0ddf0aab0fbd7ebbaaf2",
+      "Small Fixture.app/Contents/Resources/runtime/renderer.js": "file 0644 618dc7bd3e47398fcffd87424b16bd36b156e8a29a25180f5b725510d2ff5e21"
+    }
+  },
+  {
+    "name": "same-name-default",
+    "cwd": "<RUN>/cases/default",
+    "argv": [
+      "<RUN>/reference/bin/electron-convert",
+      "convert",
+      "<RUN>/inputs/asar/Small Fixture.app"
+    ],
+    "status": 1,
+    "signal": null,
+    "stdout": "",
+    "stderr": "<RUN>/reference/src/convert.js:161\n    if (!options.force) throw new Error(`output already exists: ${outputApp} (pass --force)`);\n                        ^\n\nError: output already exists: <RUN>/cases/default/Small Fixture.app (pass --force)\n    at convert (<RUN>/reference/src/convert.js:161:31)\n    at Object.main (<RUN>/reference/src/cli.js:51:5)\n    at [eval]:1:39\n    at runScriptInThisContext (node:internal/vm:219:10)\n    at node:internal/process/execution:451:12\n    at [eval]-wrapper:6:24\n    at runScriptInContext (node:internal/process/execution:449:60)\n    at evalFunction (node:internal/process/execution:283:30)\n    at evalTypeScript (node:internal/process/execution:295:3)\n    at node:internal/main/eval_string:71:3\n\nNode.js v24.24.0\n",
+    "outputBefore": {
+      "Small Fixture.app": "dir 0755",
+      "Small Fixture.app/Contents": "dir 0755",
+      "Small Fixture.app/Contents/Info.plist": "file 0644 474adf45cf0d3f4927fe9251e3960d5ae4e06c56ae3b28e111aa6ac1f4abdf6d",
+      "Small Fixture.app/Contents/MacOS": "dir 0755",
+      "Small Fixture.app/Contents/MacOS/Small Fixture": "file 0755 identical to fixture host",
+      "Small Fixture.app/Contents/Resources": "dir 0755",
+      "Small Fixture.app/Contents/Resources/app": "dir 0755",
+      "Small Fixture.app/Contents/Resources/app/main.js": "file 0644 61bddddfa120f6ea7855120ebcddf38fe74ac73af78fd16d049ef36db6abe8d5",
+      "Small Fixture.app/Contents/Resources/app/package.json": "file 0644 456b7a2c6260dc6ffa4882668bc1cd33f543bc7eb97dba8ac907f4b35a38f52a",
+      "Small Fixture.app/Contents/Resources/conversion-manifest.json": "file 0644 normalized cd3b9ced3e4ef51794fb6249b5149659858441c1eb7fecd3309fb68b991dca37",
+      "Small Fixture.app/Contents/Resources/node": "file 0755 cdf808c7c310be2acabbd7936bc37d44666f6dcb570f079f48d5bdfd24fa106d",
+      "Small Fixture.app/Contents/Resources/runtime": "dir 0755",
+      "Small Fixture.app/Contents/Resources/runtime/bootstrap.js": "file 0644 c9b67dfbcfc0a20b125f9b86b334db340d94144408ad865592038cb22c8185a9",
+      "Small Fixture.app/Contents/Resources/runtime/channel.js": "file 0644 8f789cd007e7c07881aff80bb9006803062b2df947a3425e0af403fc56ea9d5a",
+      "Small Fixture.app/Contents/Resources/runtime/compat.js": "file 0644 a9e15859d95d055f01154540c4c5fdfb396441e69bf2f4dae534c98a064d4cf5",
+      "Small Fixture.app/Contents/Resources/runtime/electron": "dir 0755",
+      "Small Fixture.app/Contents/Resources/runtime/electron/app.js": "file 0644 620ce11c00315423b738d048cb2a2c7d39d77af3cefac7d732abfdaccd94b0e0",
+      "Small Fixture.app/Contents/Resources/runtime/electron/browser-window.js": "file 0644 30f525ced5500add364da4f8b22e7dd3231333e80fc77475d491f5ad24e42e08",
+      "Small Fixture.app/Contents/Resources/runtime/electron/index.js": "file 0644 2b0581d34b8d462e7aa7ec3037c931aa8350a76f64f0c13f0a145450d05111a3",
+      "Small Fixture.app/Contents/Resources/runtime/electron/message-channel.js": "file 0644 efb02797e514f77b1b4d4f880497c271c74cf5697125a87025e679f0b601c4eb",
+      "Small Fixture.app/Contents/Resources/runtime/electron/native-image.js": "file 0644 7c906715b21c6c26d0d5a25eecda822948ac22d73fd426afc5f220cd2922b360",
+      "Small Fixture.app/Contents/Resources/runtime/electron/net.js": "file 0644 a2b942cc58070f170cea6efea92d011ce56ec2348f4eb13f9f25df22d9100428",
+      "Small Fixture.app/Contents/Resources/runtime/electron/touch-bar.js": "file 0644 645fc376c574e1adf1aff193d50d478dfe55e2eb48602d112afad7df28d2990c",
+      "Small Fixture.app/Contents/Resources/runtime/electron/utility-process.js": "file 0644 2cfcb52be19dc96a3f0e5452b7095294ca9f400f4b7e7c61f28ddbf4730c39eb",
+      "Small Fixture.app/Contents/Resources/runtime/electron/web-request.js": "file 0644 c089ea538e42d90d5fbadeef690c595fe5ef72f8e36fd546d7ea536a01f5110e",
+      "Small Fixture.app/Contents/Resources/runtime/electron.js": "file 0644 370ccd3cd842ad5582733edc943b3065f2111bfd841c0ddf0aab0fbd7ebbaaf2",
+      "Small Fixture.app/Contents/Resources/runtime/renderer.js": "file 0644 618dc7bd3e47398fcffd87424b16bd36b156e8a29a25180f5b725510d2ff5e21"
+    },
+    "outputAfter": {
+      "Small Fixture.app": "dir 0755",
+      "Small Fixture.app/Contents": "dir 0755",
+      "Small Fixture.app/Contents/Info.plist": "file 0644 474adf45cf0d3f4927fe9251e3960d5ae4e06c56ae3b28e111aa6ac1f4abdf6d",
+      "Small Fixture.app/Contents/MacOS": "dir 0755",
+      "Small Fixture.app/Contents/MacOS/Small Fixture": "file 0755 identical to fixture host",
+      "Small Fixture.app/Contents/Resources": "dir 0755",
+      "Small Fixture.app/Contents/Resources/app": "dir 0755",
+      "Small Fixture.app/Contents/Resources/app/main.js": "file 0644 61bddddfa120f6ea7855120ebcddf38fe74ac73af78fd16d049ef36db6abe8d5",
+      "Small Fixture.app/Contents/Resources/app/package.json": "file 0644 456b7a2c6260dc6ffa4882668bc1cd33f543bc7eb97dba8ac907f4b35a38f52a",
+      "Small Fixture.app/Contents/Resources/conversion-manifest.json": "file 0644 normalized cd3b9ced3e4ef51794fb6249b5149659858441c1eb7fecd3309fb68b991dca37",
+      "Small Fixture.app/Contents/Resources/node": "file 0755 cdf808c7c310be2acabbd7936bc37d44666f6dcb570f079f48d5bdfd24fa106d",
+      "Small Fixture.app/Contents/Resources/runtime": "dir 0755",
+      "Small Fixture.app/Contents/Resources/runtime/bootstrap.js": "file 0644 c9b67dfbcfc0a20b125f9b86b334db340d94144408ad865592038cb22c8185a9",
+      "Small Fixture.app/Contents/Resources/runtime/channel.js": "file 0644 8f789cd007e7c07881aff80bb9006803062b2df947a3425e0af403fc56ea9d5a",
+      "Small Fixture.app/Contents/Resources/runtime/compat.js": "file 0644 a9e15859d95d055f01154540c4c5fdfb396441e69bf2f4dae534c98a064d4cf5",
+      "Small Fixture.app/Contents/Resources/runtime/electron": "dir 0755",
+      "Small Fixture.app/Contents/Resources/runtime/electron/app.js": "file 0644 620ce11c00315423b738d048cb2a2c7d39d77af3cefac7d732abfdaccd94b0e0",
+      "Small Fixture.app/Contents/Resources/runtime/electron/browser-window.js": "file 0644 30f525ced5500add364da4f8b22e7dd3231333e80fc77475d491f5ad24e42e08",
+      "Small Fixture.app/Contents/Resources/runtime/electron/index.js": "file 0644 2b0581d34b8d462e7aa7ec3037c931aa8350a76f64f0c13f0a145450d05111a3",
+      "Small Fixture.app/Contents/Resources/runtime/electron/message-channel.js": "file 0644 efb02797e514f77b1b4d4f880497c271c74cf5697125a87025e679f0b601c4eb",
+      "Small Fixture.app/Contents/Resources/runtime/electron/native-image.js": "file 0644 7c906715b21c6c26d0d5a25eecda822948ac22d73fd426afc5f220cd2922b360",
+      "Small Fixture.app/Contents/Resources/runtime/electron/net.js": "file 0644 a2b942cc58070f170cea6efea92d011ce56ec2348f4eb13f9f25df22d9100428",
+      "Small Fixture.app/Contents/Resources/runtime/electron/touch-bar.js": "file 0644 645fc376c574e1adf1aff193d50d478dfe55e2eb48602d112afad7df28d2990c",
+      "Small Fixture.app/Contents/Resources/runtime/electron/utility-process.js": "file 0644 2cfcb52be19dc96a3f0e5452b7095294ca9f400f4b7e7c61f28ddbf4730c39eb",
+      "Small Fixture.app/Contents/Resources/runtime/electron/web-request.js": "file 0644 c089ea538e42d90d5fbadeef690c595fe5ef72f8e36fd546d7ea536a01f5110e",
+      "Small Fixture.app/Contents/Resources/runtime/electron.js": "file 0644 370ccd3cd842ad5582733edc943b3065f2111bfd841c0ddf0aab0fbd7ebbaaf2",
+      "Small Fixture.app/Contents/Resources/runtime/renderer.js": "file 0644 618dc7bd3e47398fcffd87424b16bd36b156e8a29a25180f5b725510d2ff5e21"
+    }
+  },
+  {
+    "name": "source-collision",
+    "cwd": "<RUN>/cases/source-collision",
+    "argv": [
+      "<RUN>/reference/bin/electron-convert",
+      "convert",
+      "<RUN>/cases/source-collision/Small Fixture.app"
+    ],
+    "status": 0,
+    "signal": null,
+    "stdout": "converting Small Fixture 1.0.0 (org.example.small-fixture)\n  Info.plist: LSMinimumSystemVersion 12.0 -> 10.9\n  Info.plist: CFBundleIdentifier org.example.small-fixture -> org.example.small-fixture.webkit\n  Info.plist: EHRequiredWebKitVersion 9625.2.8.11.9.2\ncopying resources...\nextracting archives...\nhealing native addons...\ninstalling runtime...\n\nwrote <RUN>/cases/source-collision/Small Fixture 2.app\n",
+    "stderr": "",
+    "outputBefore": {
+      "Small Fixture 1.app": "file 0644 2b7609f07bb6aeb59854578984824e2cd6deb62e1e1b6bb7f00c2348aeefd459"
+    },
+    "outputAfter": {
+      "Small Fixture 1.app": "file 0644 2b7609f07bb6aeb59854578984824e2cd6deb62e1e1b6bb7f00c2348aeefd459",
+      "Small Fixture 2.app": "dir 0755",
+      "Small Fixture 2.app/Contents": "dir 0755",
+      "Small Fixture 2.app/Contents/Info.plist": "file 0644 474adf45cf0d3f4927fe9251e3960d5ae4e06c56ae3b28e111aa6ac1f4abdf6d",
+      "Small Fixture 2.app/Contents/MacOS": "dir 0755",
+      "Small Fixture 2.app/Contents/MacOS/Small Fixture": "file 0755 identical to fixture host",
+      "Small Fixture 2.app/Contents/Resources": "dir 0755",
+      "Small Fixture 2.app/Contents/Resources/app": "dir 0755",
+      "Small Fixture 2.app/Contents/Resources/app/main.js": "file 0644 61bddddfa120f6ea7855120ebcddf38fe74ac73af78fd16d049ef36db6abe8d5",
+      "Small Fixture 2.app/Contents/Resources/app/package.json": "file 0644 456b7a2c6260dc6ffa4882668bc1cd33f543bc7eb97dba8ac907f4b35a38f52a",
+      "Small Fixture 2.app/Contents/Resources/conversion-manifest.json": "file 0644 normalized 670f244aa9aff58b9ca496d9a065a709750593acbdd759af201e3c51f61edaf7",
+      "Small Fixture 2.app/Contents/Resources/node": "file 0755 cdf808c7c310be2acabbd7936bc37d44666f6dcb570f079f48d5bdfd24fa106d",
+      "Small Fixture 2.app/Contents/Resources/runtime": "dir 0755",
+      "Small Fixture 2.app/Contents/Resources/runtime/bootstrap.js": "file 0644 c9b67dfbcfc0a20b125f9b86b334db340d94144408ad865592038cb22c8185a9",
+      "Small Fixture 2.app/Contents/Resources/runtime/channel.js": "file 0644 8f789cd007e7c07881aff80bb9006803062b2df947a3425e0af403fc56ea9d5a",
+      "Small Fixture 2.app/Contents/Resources/runtime/compat.js": "file 0644 a9e15859d95d055f01154540c4c5fdfb396441e69bf2f4dae534c98a064d4cf5",
+      "Small Fixture 2.app/Contents/Resources/runtime/electron": "dir 0755",
+      "Small Fixture 2.app/Contents/Resources/runtime/electron/app.js": "file 0644 620ce11c00315423b738d048cb2a2c7d39d77af3cefac7d732abfdaccd94b0e0",
+      "Small Fixture 2.app/Contents/Resources/runtime/electron/browser-window.js": "file 0644 30f525ced5500add364da4f8b22e7dd3231333e80fc77475d491f5ad24e42e08",
+      "Small Fixture 2.app/Contents/Resources/runtime/electron/index.js": "file 0644 2b0581d34b8d462e7aa7ec3037c931aa8350a76f64f0c13f0a145450d05111a3",
+      "Small Fixture 2.app/Contents/Resources/runtime/electron/message-channel.js": "file 0644 efb02797e514f77b1b4d4f880497c271c74cf5697125a87025e679f0b601c4eb",
+      "Small Fixture 2.app/Contents/Resources/runtime/electron/native-image.js": "file 0644 7c906715b21c6c26d0d5a25eecda822948ac22d73fd426afc5f220cd2922b360",
+      "Small Fixture 2.app/Contents/Resources/runtime/electron/net.js": "file 0644 a2b942cc58070f170cea6efea92d011ce56ec2348f4eb13f9f25df22d9100428",
+      "Small Fixture 2.app/Contents/Resources/runtime/electron/touch-bar.js": "file 0644 645fc376c574e1adf1aff193d50d478dfe55e2eb48602d112afad7df28d2990c",
+      "Small Fixture 2.app/Contents/Resources/runtime/electron/utility-process.js": "file 0644 2cfcb52be19dc96a3f0e5452b7095294ca9f400f4b7e7c61f28ddbf4730c39eb",
+      "Small Fixture 2.app/Contents/Resources/runtime/electron/web-request.js": "file 0644 c089ea538e42d90d5fbadeef690c595fe5ef72f8e36fd546d7ea536a01f5110e",
+      "Small Fixture 2.app/Contents/Resources/runtime/electron.js": "file 0644 370ccd3cd842ad5582733edc943b3065f2111bfd841c0ddf0aab0fbd7ebbaaf2",
+      "Small Fixture 2.app/Contents/Resources/runtime/renderer.js": "file 0644 618dc7bd3e47398fcffd87424b16bd36b156e8a29a25180f5b725510d2ff5e21"
+    }
+  },
+  {
+    "name": "existing-output",
+    "cwd": "<RUN>/cases/existing",
+    "argv": [
+      "<RUN>/reference/bin/electron-convert",
+      "convert",
+      "<RUN>/inputs/unpacked/Small Fixture.app",
+      "-o",
+      "<RUN>/cases/existing/Expendable.app"
+    ],
+    "status": 1,
+    "signal": null,
+    "stdout": "",
+    "stderr": "<RUN>/reference/src/convert.js:161\n    if (!options.force) throw new Error(`output already exists: ${outputApp} (pass --force)`);\n                        ^\n\nError: output already exists: <RUN>/cases/existing/Expendable.app (pass --force)\n    at convert (<RUN>/reference/src/convert.js:161:31)\n    at Object.main (<RUN>/reference/src/cli.js:51:5)\n    at [eval]:1:39\n    at runScriptInThisContext (node:internal/vm:219:10)\n    at node:internal/process/execution:451:12\n    at [eval]-wrapper:6:24\n    at runScriptInContext (node:internal/process/execution:449:60)\n    at evalFunction (node:internal/process/execution:283:30)\n    at evalTypeScript (node:internal/process/execution:295:3)\n    at node:internal/main/eval_string:71:3\n\nNode.js v24.24.0\n",
+    "outputBefore": {
+      "Expendable.app": "dir 0755",
+      "Expendable.app/original.txt": "file 0644 f19cc8bbc60576a29fc89d16eb2de331abb9240d0d5e2cb24c561d500b58031d"
+    },
+    "outputAfter": {
+      "Expendable.app": "dir 0755",
+      "Expendable.app/original.txt": "file 0644 f19cc8bbc60576a29fc89d16eb2de331abb9240d0d5e2cb24c561d500b58031d"
+    }
+  },
+  {
+    "name": "force-output",
+    "cwd": "<RUN>/cases/force",
+    "argv": [
+      "<RUN>/reference/bin/electron-convert",
+      "convert",
+      "<RUN>/inputs/unpacked/Small Fixture.app",
+      "-o",
+      "<RUN>/cases/force/Expendable.app",
+      "--force"
+    ],
+    "status": 0,
+    "signal": null,
+    "stdout": "converting Small Fixture 1.0.0 (org.example.small-fixture)\n  Info.plist: LSMinimumSystemVersion 12.0 -> 10.9\n  Info.plist: CFBundleIdentifier org.example.small-fixture -> org.example.small-fixture.webkit\n  Info.plist: EHRequiredWebKitVersion 9625.2.8.11.9.2\ncopying resources...\nextracting archives...\nhealing native addons...\ninstalling runtime...\n\nwrote <RUN>/cases/force/Expendable.app\n",
+    "stderr": "",
+    "outputBefore": {
+      "Expendable.app": "dir 0755",
+      "Expendable.app/original.txt": "file 0644 f19cc8bbc60576a29fc89d16eb2de331abb9240d0d5e2cb24c561d500b58031d"
+    },
+    "outputAfter": {
+      "Expendable.app": "dir 0755",
+      "Expendable.app/Contents": "dir 0755",
+      "Expendable.app/Contents/Info.plist": "file 0644 474adf45cf0d3f4927fe9251e3960d5ae4e06c56ae3b28e111aa6ac1f4abdf6d",
+      "Expendable.app/Contents/MacOS": "dir 0755",
+      "Expendable.app/Contents/MacOS/Small Fixture": "file 0755 identical to fixture host",
+      "Expendable.app/Contents/Resources": "dir 0755",
+      "Expendable.app/Contents/Resources/app": "dir 0755",
+      "Expendable.app/Contents/Resources/app/main.js": "file 0644 61bddddfa120f6ea7855120ebcddf38fe74ac73af78fd16d049ef36db6abe8d5",
+      "Expendable.app/Contents/Resources/app/package.json": "file 0644 456b7a2c6260dc6ffa4882668bc1cd33f543bc7eb97dba8ac907f4b35a38f52a",
+      "Expendable.app/Contents/Resources/conversion-manifest.json": "file 0644 normalized cd3b9ced3e4ef51794fb6249b5149659858441c1eb7fecd3309fb68b991dca37",
+      "Expendable.app/Contents/Resources/node": "file 0755 cdf808c7c310be2acabbd7936bc37d44666f6dcb570f079f48d5bdfd24fa106d",
+      "Expendable.app/Contents/Resources/runtime": "dir 0755",
+      "Expendable.app/Contents/Resources/runtime/bootstrap.js": "file 0644 c9b67dfbcfc0a20b125f9b86b334db340d94144408ad865592038cb22c8185a9",
+      "Expendable.app/Contents/Resources/runtime/channel.js": "file 0644 8f789cd007e7c07881aff80bb9006803062b2df947a3425e0af403fc56ea9d5a",
+      "Expendable.app/Contents/Resources/runtime/compat.js": "file 0644 a9e15859d95d055f01154540c4c5fdfb396441e69bf2f4dae534c98a064d4cf5",
+      "Expendable.app/Contents/Resources/runtime/electron": "dir 0755",
+      "Expendable.app/Contents/Resources/runtime/electron/app.js": "file 0644 620ce11c00315423b738d048cb2a2c7d39d77af3cefac7d732abfdaccd94b0e0",
+      "Expendable.app/Contents/Resources/runtime/electron/browser-window.js": "file 0644 30f525ced5500add364da4f8b22e7dd3231333e80fc77475d491f5ad24e42e08",
+      "Expendable.app/Contents/Resources/runtime/electron/index.js": "file 0644 2b0581d34b8d462e7aa7ec3037c931aa8350a76f64f0c13f0a145450d05111a3",
+      "Expendable.app/Contents/Resources/runtime/electron/message-channel.js": "file 0644 efb02797e514f77b1b4d4f880497c271c74cf5697125a87025e679f0b601c4eb",
+      "Expendable.app/Contents/Resources/runtime/electron/native-image.js": "file 0644 7c906715b21c6c26d0d5a25eecda822948ac22d73fd426afc5f220cd2922b360",
+      "Expendable.app/Contents/Resources/runtime/electron/net.js": "file 0644 a2b942cc58070f170cea6efea92d011ce56ec2348f4eb13f9f25df22d9100428",
+      "Expendable.app/Contents/Resources/runtime/electron/touch-bar.js": "file 0644 645fc376c574e1adf1aff193d50d478dfe55e2eb48602d112afad7df28d2990c",
+      "Expendable.app/Contents/Resources/runtime/electron/utility-process.js": "file 0644 2cfcb52be19dc96a3f0e5452b7095294ca9f400f4b7e7c61f28ddbf4730c39eb",
+      "Expendable.app/Contents/Resources/runtime/electron/web-request.js": "file 0644 c089ea538e42d90d5fbadeef690c595fe5ef72f8e36fd546d7ea536a01f5110e",
+      "Expendable.app/Contents/Resources/runtime/electron.js": "file 0644 370ccd3cd842ad5582733edc943b3065f2111bfd841c0ddf0aab0fbd7ebbaaf2",
+      "Expendable.app/Contents/Resources/runtime/renderer.js": "file 0644 618dc7bd3e47398fcffd87424b16bd36b156e8a29a25180f5b725510d2ff5e21"
+    }
+  },
+  {
+    "name": "empty-asar",
+    "cwd": "<RUN>/cases/empty-asar",
+    "argv": [
+      "<RUN>/reference/bin/electron-convert",
+      "convert",
+      "<RUN>/inputs/empty/Small Fixture.app"
+    ],
+    "status": 1,
+    "signal": null,
+    "stdout": "",
+    "stderr": "<RUN>/reference/src/asar.js:24\n    throw err;\n    ^\n\nRangeError [ERR_BUFFER_OUT_OF_BOUNDS]: Attempt to access memory outside buffer bounds\n    at boundsError (node:internal/buffer:90:11)\n    at readUInt32LE (node:internal/buffer:226:5)\n    at proto.readUInt32LE (node:internal/buffer:1016:50)\n    at Object.readArchive (<RUN>/reference/src/asar.js:17:34)\n    at analyze (<RUN>/reference/src/analyze.js:63:26)\n    at convert (<RUN>/reference/src/convert.js:156:18)\n    at Object.main (<RUN>/reference/src/cli.js:51:5)\n    at [eval]:1:39\n    at runScriptInThisContext (node:internal/vm:219:10)\n    at node:internal/process/execution:451:12 {\n  code: 'ERR_BUFFER_OUT_OF_BOUNDS'\n}\n\nNode.js v24.24.0\n",
+    "outputBefore": {},
+    "outputAfter": {}
+  }
+]
