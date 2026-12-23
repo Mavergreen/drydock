@@ -1,0 +1,1 @@
+drydock-verdict --walk lists every member of a file, bundle or directory, with its kind and size, opening nested archives, jars, ASARs and fat slices.
