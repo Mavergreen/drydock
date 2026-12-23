@@ -73,3 +73,13 @@ The history stays in shipyard (same owner), so nothing was replayed here.
 `tests/objc/IMPORTED.sha256` holds the hashes taken in the shipyard checkout,
 and `tests/objc/import_identity_test.sh` checks the copies against them.
 `components/objc-receipt-clang/{version,linux-sha256}` were copied byte for byte from c56de8a.
+
+## Vendored trees
+
+`vendor/puff` is zlib v1.3.1's `contrib/puff/puff.c` and `puff.h` (Mark Adler;
+the zlib licence, stated in the header of each file), and `vendor/utf8proc` is
+utf8proc v2.10.0's `utf8proc.c`, `utf8proc.h`, `utf8proc_data.c` and
+`LICENSE.md` (the MIT licence, with the Unicode data's licence, in
+`LICENSE.md`). Both are unmodified, compiled into `drydockcore`, and written
+only by `scripts/update-vendored.sh`; `components/*/version` pins each commit
+and the hash of its files.

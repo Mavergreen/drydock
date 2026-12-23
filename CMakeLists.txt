@@ -709,6 +709,16 @@ target_compile_options(trie_test PRIVATE -O2 -Wall)
 target_link_libraries(trie_test PRIVATE drydockcore)
 drydock_add_test(NAME trie_test COMMAND trie_test)
 
+# puff (vendor/puff) and src/gz.c: a committed gzip fixture decodes to its text, and a member that
+# disagrees with its trailer is rejected.
+add_executable(inflate_test tests/inflate_test.c)
+target_compile_options(inflate_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(inflate_test PRIVATE drydockcore)
+drydock_add_test(NAME inflate_test COMMAND inflate_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/inflate/hello.gz")
+
+# vendor/* against the TREE_SHA256 in components/*/version (shasum and find only, so the guest runs it).
+drydock_add_test(NAME vendored_trees COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/vendored-trees.sh")
+
 # Hermetic tests for src/uuid.c: the UUID `uuid set stamped` writes, against
 # values computed outside it, and how `info` recognizes one.
 add_executable(uuid_test tests/uuid_test.c)
