@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int fails = 0;
 #define CHECK(cond, msg, ...) do { if (!(cond)) { \
@@ -174,7 +175,114 @@ static void test_rewrite_passes_a_callback_failure_through(void) {
     free(copy); free(buf);
 }
 
+/* A FAT_MAGIC_64 container of n entries (32 bytes each, big-endian). */
+static uint8_t *build_fat64(uint32_t n, const uint64_t *off, const uint64_t *sz, size_t *outlen) {
+    size_t hdr = 8 + (size_t)n * 32, total = hdr;
+    for (uint32_t i = 0; i < n; i++)
+        if (off[i] + sz[i] > total && off[i] + sz[i] < 0x100000) total = (size_t)(off[i] + sz[i]);
+    uint8_t *buf = (uint8_t *)calloc(1, total);
+    uint32_t v = OSSwapHostToBigInt32(FAT_MAGIC_64); memcpy(buf, &v, 4);
+    v = OSSwapHostToBigInt32(n); memcpy(buf + 4, &v, 4);
+    for (uint32_t i = 0; i < n; i++) {
+        uint8_t *e = buf + 8 + (size_t)i * 32;
+        v = OSSwapHostToBigInt32((uint32_t)(i ? CPU_TYPE_ARM64 : CPU_TYPE_X86_64)); memcpy(e, &v, 4);
+        uint64_t w = OSSwapHostToBigInt64(off[i]); memcpy(e + 8, &w, 8);
+        w = OSSwapHostToBigInt64(sz[i]); memcpy(e + 16, &w, 8);
+        v = OSSwapHostToBigInt32(12); memcpy(e + 24, &v, 4);
+    }
+    *outlen = total;
+    return buf;
+}
+
+static uint8_t *slurp(const char *path, size_t *len) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    uint8_t *b = (uint8_t *)malloc((size_t)n);
+    if (fread(b, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(b); return NULL; }
+    fclose(f);
+    *len = (size_t)n;
+    return b;
+}
+
+static void test_fat64_reads_both_slices(void) {
+    const char *mk = getenv("DRYDOCK_MAKEFAT");
+    const char *tmp = getenv("TMPDIR");
+    if (!mk) { printf("fat64_reads_both_slices: DRYDOCK_MAKEFAT unset; using a hand-built container\n"); }
+    char d[512] = "", p0[600], p1[600], po[600], cmd[2400];
+    uint8_t *buf = NULL; size_t len = 0;
+    uint64_t want_off[2], want_size[2] = { 0x1000, 0x800 };
+    if (mk) {
+        snprintf(d, sizeof d, "%s/fat64_test.%d", tmp && *tmp ? tmp : "/tmp", (int)getpid());
+        snprintf(cmd, sizeof cmd, "mkdir -p '%s'", d);
+        CHECK(system(cmd) == 0, "fat64: scratch dir");
+        snprintf(p0, sizeof p0, "%s/x", d); snprintf(p1, sizeof p1, "%s/a", d);
+        snprintf(po, sizeof po, "%s/fat", d);
+        FILE *f = fopen(p0, "wb"); for (int i = 0; i < 0x1000; i++) fputc('X', f); fclose(f);
+        f = fopen(p1, "wb"); for (int i = 0; i < 0x800; i++) fputc('A', f); fclose(f);
+        snprintf(cmd, sizeof cmd, "'%s' --64 '%s' '%s' 0x1000007 3 12 '%s' 0x100000c 0 12", mk, po, p0, p1);
+        CHECK(system(cmd) == 0, "fat64: makefat --64 runs");
+        buf = slurp(po, &len);
+        CHECK(buf != NULL, "fat64: makefat wrote its output");
+        if (!buf) return;
+        want_off[0] = 0x1000; want_off[1] = 0x2000;
+    } else {
+        uint64_t off[2] = { 0x1000, 0x2000 };
+        buf = build_fat64(2, off, want_size, &len);
+        want_off[0] = off[0]; want_off[1] = off[1];
+    }
+    mfat_arch64 *archs = NULL; uint32_t n = 0;
+    int rc = mfat_parse_any(buf, len, &archs, &n);
+    CHECK(rc == 0 && n == 2, "fat64: mfat_parse_any reads two slices (rc %d, n %u)", rc, n);
+    if (rc == 0 && n == 2) {
+        for (int i = 0; i < 2; i++)
+            CHECK(archs[i].offset == want_off[i] && archs[i].size == want_size[i],
+                  "fat64: slice %d offset/size as written (got 0x%llx/0x%llx)", i,
+                  (unsigned long long)archs[i].offset, (unsigned long long)archs[i].size);
+        CHECK(archs[0].cputype == (uint32_t)CPU_TYPE_X86_64 && archs[1].cputype == (uint32_t)CPU_TYPE_ARM64,
+              "fat64: cputypes decoded");
+        CHECK(archs[0].align == 12 && archs[1].align == 12, "fat64: align decoded");
+        if (mk) CHECK(archs[0].cpusubtype == 3 && archs[1].cpusubtype == 0, "fat64: cpusubtypes decoded");
+    }
+    free(archs);
+    uint32_t narch; int swap;
+    CHECK(mfat_parse(buf, len, &narch, &swap) == MFAT_MALFORMED,
+          "fat64: mfat_parse (FAT_MAGIC only) still refuses it");
+    free(buf);
+    if (mk) { snprintf(cmd, sizeof cmd, "rm -rf '%s'", d); (void)system(cmd); }
+}
+
+static void test_fat64_slice_past_end(void) {
+    uint64_t off[2] = { 0x1000, 0x2000 }, sz[2] = { 0x1000, 0x1000 };
+    size_t len; uint8_t *buf = build_fat64(2, off, sz, &len);
+    uint64_t w = OSSwapHostToBigInt64(0x10000); memcpy(buf + 8 + 32 + 16, &w, 8);
+    mfat_arch64 *archs = NULL; uint32_t n = 7;
+    CHECK(mfat_parse_any(buf, len, &archs, &n) == MFAT_MALFORMED, "fat64: a slice past the end is malformed");
+    CHECK(archs == NULL, "fat64: no table is handed out on failure");
+    /* a size that would wrap offset+size */
+    w = OSSwapHostToBigInt64(0xfffffffffffff000ull); memcpy(buf + 8 + 32 + 16, &w, 8);
+    CHECK(mfat_parse_any(buf, len, &archs, &n) == MFAT_MALFORMED, "fat64: a wrapping size is malformed");
+    free(buf);
+}
+
+static void test_parse_any_reads_32bit(void) {
+    uint32_t off[2] = { 0x1000, 0x2000 }, sz[2] = { 0x1000, 0x1000 };
+    size_t len; uint8_t *buf = build_fat(2, off, sz, &len);
+    mfat_arch64 *archs = NULL; uint32_t n = 0;
+    CHECK(mfat_parse_any(buf, len, &archs, &n) == 0 && n == 2 && archs[1].offset == 0x2000 &&
+          archs[1].size == 0x1000 && archs[0].cputype == (uint32_t)CPU_TYPE_X86_64,
+          "parse_any: a FAT_MAGIC container reads as before");
+    free(archs);
+    uint64_t o64[2] = { 0x1000, 0x1800 }, s64[2] = { 0x1000, 0x1000 };
+    size_t l2; uint8_t *b2 = build_fat64(2, o64, s64, &l2);
+    CHECK(mfat_parse_any(b2, l2, &archs, &n) == MFAT_MALFORMED, "fat64: overlapping slices are malformed");
+    free(b2); free(buf);
+}
+
 int main(void) {
+    test_fat64_reads_both_slices();
+    test_fat64_slice_past_end();
+    test_parse_any_reads_32bit();
     test_arch_names_round_trip();
     test_rewrite_nothing_changed_leaves_the_input();
     test_rewrite_a_grown_slice_moves_the_next();

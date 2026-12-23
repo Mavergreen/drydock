@@ -59,6 +59,19 @@ typedef struct {
  * its own diagnostic. */
 int mfat_parse(const uint8_t *buf, size_t size, uint32_t *narch_out, int *swapped_out);
 
+/* One arch entry of either container width, widened. */
+typedef struct {
+    uint64_t offset, size;
+    uint32_t cputype, cpusubtype, align;
+} mfat_arch64;
+
+/* mfat_parse's checks, but also reading FAT_MAGIC_64/FAT_CIGAM_64 (32-byte
+ * entries, 64-bit offset and size). On success *archs is a malloc'd table of
+ * *n entries, to be free()d (NULL when *n is 0). On failure *archs is NULL,
+ * *n is untouched, and the return is MFAT_IO_ERROR or MFAT_MALFORMED.
+ * mfat_parse and every writer remain FAT_MAGIC-only. */
+int mfat_parse_any(const uint8_t *buf, size_t size, mfat_arch64 **archs, uint32_t *n);
+
 /* Fetch arch `idx`'s fields, byte-order-corrected to host-native. `idx` must
  * be < the narch a prior mfat_parse(buf, size, ...) returned successfully --
  * that call already proved every entry's offset+size is in bounds, so this

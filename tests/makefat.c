@@ -26,8 +26,44 @@ static uint8_t *readfile(const char *path, size_t *outsz) {
 static uint32_t sw32(uint32_t v) {
     return ((v & 0xff) << 24) | ((v & 0xff00) << 8) | ((v & 0xff0000) >> 8) | ((v >> 24) & 0xff);
 }
+static void sw64put(uint8_t *p, uint64_t v) {
+    uint32_t hi = sw32((uint32_t)(v >> 32)), lo = sw32((uint32_t)v);
+    memcpy(p, &hi, 4); memcpy(p + 4, &lo, 4);
+}
+/* 64-bit container: FAT_MAGIC_64, 32-byte entries {cputype, cpusubtype,
+ * offset(8), size(8), align, reserved}, all big-endian. */
+static int write64(const char *path, uint8_t *b0, size_t sz0, uint32_t ct0, uint32_t cs0, uint32_t al0,
+                   uint8_t *b1, size_t sz1, uint32_t ct1, uint32_t cs1, uint32_t al1) {
+    uint64_t hdrlen = 8 + 2 * 32;
+    uint64_t m0 = ((uint64_t)1 << al0) - 1, m1 = ((uint64_t)1 << al1) - 1;
+    uint64_t off0 = (hdrlen + m0) & ~m0;
+    uint64_t off1 = (off0 + sz0 + m1) & ~m1;
+    uint64_t total = off1 + sz1;
+    uint8_t *out = calloc(1, (size_t)total);
+    uint32_t v;
+    v = sw32(0xcafebabfu); memcpy(out, &v, 4);
+    v = sw32(2);           memcpy(out + 4, &v, 4);
+    uint8_t *e = out + 8;
+    for (int i = 0; i < 2; i++, e += 32) {
+        uint32_t ct = i ? ct1 : ct0, cs = i ? cs1 : cs0, al = i ? al1 : al0;
+        v = sw32(ct); memcpy(e, &v, 4);
+        v = sw32(cs); memcpy(e + 4, &v, 4);
+        sw64put(e + 8, i ? off1 : off0);
+        sw64put(e + 16, i ? sz1 : sz0);
+        v = sw32(al); memcpy(e + 24, &v, 4);
+    }
+    memcpy(out + off0, b0, sz0);
+    memcpy(out + off1, b1, sz1);
+    int ofd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (ofd < 0) { perror("open out"); return 2; }
+    if (write(ofd, out, (size_t)total) != (ssize_t)total) { perror("write"); return 2; }
+    close(ofd);
+    return 0;
+}
 int main(int argc, char **argv) {
-    if (argc != 10) { fprintf(stderr, "usage: %s out s0 ct0 cs0 al0 s1 ct1 cs1 al1\n", argv[0]); return 2; }
+    int wide = 0;
+    if (argc > 1 && strcmp(argv[1], "--64") == 0) { wide = 1; argc--; argv++; }
+    if (argc != 10) { fprintf(stderr, "usage: %s [--64] out s0 ct0 cs0 al0 s1 ct1 cs1 al1\n", argv[0]); return 2; }
     size_t sz0, sz1;
     uint8_t *b0 = readfile(argv[2], &sz0);
     uint32_t ct0 = (uint32_t)strtoul(argv[3], NULL, 0);
@@ -37,6 +73,7 @@ int main(int argc, char **argv) {
     uint32_t ct1 = (uint32_t)strtoul(argv[7], NULL, 0);
     uint32_t cs1 = (uint32_t)strtoul(argv[8], NULL, 0);
     uint32_t al1 = (uint32_t)strtoul(argv[9], NULL, 0);
+    if (wide) return write64(argv[1], b0, sz0, ct0, cs0, al0, b1, sz1, ct1, cs1, al1);
     uint32_t hdrlen = (uint32_t)(sizeof(struct fat_header) + 2 * sizeof(struct fat_arch));
     uint32_t a0mask = (1u << al0) - 1;
     uint32_t off0 = (hdrlen + a0mask) & ~a0mask;

@@ -1,6 +1,7 @@
 /* fat.c — validate and read a fat (universal) Mach-O's arch table. See fat.h. */
 
 #include "fat.h"
+#include "mach_compat.h"
 
 #include <mach-o/fat.h>
 #include <libkern/OSByteOrder.h>
@@ -10,12 +11,32 @@
 
 static uint32_t mfat_swap32(uint32_t v) { return OSSwapInt32(v); }
 
-int mfat_parse(const uint8_t *buf, size_t size, uint32_t *narch_out, int *swapped_out) {
+/* `swap` set: the field is big-endian on disk and this host is not. */
+static uint32_t mfat_rd32(const uint8_t *p, int swap) {
+    uint32_t v;
+    memcpy(&v, p, 4);
+    return swap ? mfat_swap32(v) : v;
+}
+
+static uint64_t mfat_rd64(const uint8_t *p, int swap) {
+    uint64_t v;
+    memcpy(&v, p, 8);
+    return swap ? ((uint64_t)mfat_swap32((uint32_t)v) << 32) | mfat_swap32((uint32_t)(v >> 32)) : v;
+}
+
+/* One validator for both container widths; `allow64` admits FAT_MAGIC_64/
+ * FAT_CIGAM_64. Entries are checked in 64 bits throughout, so a wide offset
+ * or size cannot wrap. On success *tab (if non-NULL) receives a malloc'd
+ * table of the decoded entries (NULL when narch is 0). */
+static int mfat_validate(const uint8_t *buf, size_t size, int allow64, uint32_t *narch_out,
+                         int *swapped_out, mfat_arch64 **tab) {
     if (size < sizeof(struct fat_header)) return MFAT_MALFORMED;
 
     uint32_t magic = *(const uint32_t *)buf;
-    if (magic != FAT_MAGIC && magic != FAT_CIGAM) return MFAT_MALFORMED;
-    int swap = (magic == FAT_CIGAM);
+    int wide = allow64 && (magic == FAT_MAGIC_64 || magic == FAT_CIGAM_64);
+    if (magic != FAT_MAGIC && magic != FAT_CIGAM && !wide) return MFAT_MALFORMED;
+    int swap = (magic == FAT_CIGAM || magic == FAT_CIGAM_64);
+    size_t entsz = wide ? 32 : sizeof(struct fat_arch);
 
     const struct fat_header *fh = (const struct fat_header *)buf;
     uint32_t narch = swap ? mfat_swap32(fh->nfat_arch) : fh->nfat_arch;
@@ -24,7 +45,7 @@ int mfat_parse(const uint8_t *buf, size_t size, uint32_t *narch_out, int *swappe
      * LC_SEGMENT_64/nsects check: the maximum product fits easily in 64
      * bits, so this bound can never itself overflow. */
     uint64_t region = (uint64_t)sizeof(struct fat_header) +
-                       (uint64_t)narch * sizeof(struct fat_arch);
+                       (uint64_t)narch * entsz;
     if (region > size) return MFAT_MALFORMED;
 
     /* Collect every entry's offset+size, validating each individually
@@ -38,35 +59,60 @@ int mfat_parse(const uint8_t *buf, size_t size, uint32_t *narch_out, int *swappe
      * silently place two REWRITTEN slices at the same output offset --
      * closed on the write side in process_fat, and closed here too so a
      * malformed INPUT is refused before either tool does anything with it). */
-    uint32_t *offs = NULL, *sizes = NULL;
+    mfat_arch64 *t = NULL;
     if (narch) {
-        offs  = (uint32_t *)malloc((size_t)narch * sizeof(uint32_t));
-        sizes = (uint32_t *)malloc((size_t)narch * sizeof(uint32_t));
-        if (!offs || !sizes) { free(offs); free(sizes); return MFAT_IO_ERROR; }
+        t = (mfat_arch64 *)malloc((size_t)narch * sizeof *t);
+        if (!t) return MFAT_IO_ERROR;
     }
 
-    const struct fat_arch *ar = (const struct fat_arch *)(buf + sizeof(struct fat_header));
     for (uint32_t i = 0; i < narch; i++) {
-        uint32_t o = swap ? mfat_swap32((uint32_t)ar[i].offset) : (uint32_t)ar[i].offset;
-        uint32_t s = swap ? mfat_swap32((uint32_t)ar[i].size)   : (uint32_t)ar[i].size;
+        const uint8_t *e = buf + sizeof(struct fat_header) + (size_t)i * entsz;
+        mfat_arch64 *a = &t[i];
+        a->cputype = mfat_rd32(e, swap);
+        a->cpusubtype = mfat_rd32(e + 4, swap);
+        if (wide) {
+            a->offset = mfat_rd64(e + 8, swap);
+            a->size = mfat_rd64(e + 16, swap);
+            a->align = mfat_rd32(e + 24, swap);
+        } else {
+            a->offset = mfat_rd32(e + 8, swap);
+            a->size = mfat_rd32(e + 12, swap);
+            a->align = mfat_rd32(e + 16, swap);
+        }
         /* A slice cannot start before the region that describes it -- that
          * would let it alias the fat header/arch table itself. */
-        if ((uint64_t)o < region) { free(offs); free(sizes); return MFAT_MALFORMED; }
-        if ((uint64_t)o + s > size) { free(offs); free(sizes); return MFAT_MALFORMED; }
-        offs[i] = o; sizes[i] = s;
+        if (a->offset < region || a->size > size || a->offset > size - a->size) {
+            free(t); return MFAT_MALFORMED;
+        }
     }
 
     for (uint32_t i = 0; i < narch; i++) {
-        uint64_t a0 = offs[i], a1 = a0 + sizes[i];
+        uint64_t a0 = t[i].offset, a1 = a0 + t[i].size;
         for (uint32_t j = i + 1; j < narch; j++) {
-            uint64_t b0 = offs[j], b1 = b0 + sizes[j];
-            if (a0 < b1 && b0 < a1) { free(offs); free(sizes); return MFAT_MALFORMED; }
+            uint64_t b0 = t[j].offset, b1 = b0 + t[j].size;
+            if (a0 < b1 && b0 < a1) { free(t); return MFAT_MALFORMED; }
         }
     }
-    free(offs); free(sizes);
+    if (tab) *tab = t; else free(t);
 
     *narch_out = narch;
     *swapped_out = swap;
+    return 0;
+}
+
+int mfat_parse(const uint8_t *buf, size_t size, uint32_t *narch_out, int *swapped_out) {
+    return mfat_validate(buf, size, 0, narch_out, swapped_out, NULL);
+}
+
+int mfat_parse_any(const uint8_t *buf, size_t size, mfat_arch64 **archs, uint32_t *n) {
+    int swapped;
+    mfat_arch64 *t = NULL;
+    uint32_t cnt;
+    *archs = NULL;
+    int rc = mfat_validate(buf, size, 1, &cnt, &swapped, &t);
+    if (rc != 0) return rc;
+    *archs = t;
+    *n = cnt;
     return 0;
 }
 

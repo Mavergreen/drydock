@@ -769,7 +769,7 @@ add_executable(fat_test tests/fat_test.c)
 target_compile_options(fat_test PRIVATE -O2 -Wall -Wextra)
 target_link_libraries(fat_test PRIVATE drydockcore)
 drydock_add_test(NAME fat_test COMMAND fat_test)
-set_tests_properties(fat_test PROPERTIES ENVIRONMENT MallocScribble=1)
+set_tests_properties(fat_test PROPERTIES ENVIRONMENT "MallocScribble=1;DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>")
 
 # Hermetic tests for src/edit.c's execution model -- statements apply in
 # order, a failure part-way writes nothing, a dry run writes nothing but still
