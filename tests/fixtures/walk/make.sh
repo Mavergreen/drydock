@@ -1,6 +1,6 @@
 #!/bin/sh
 # platform: macOS-only -- writes the committed fixtures with python3 -I's zipfile; tests only read them
-# usage: sh tests/fixtures/walk/make.sh   (from anywhere; rewrites the *.zip, *.jar and *.asar beside it)
+# usage: sh tests/fixtures/walk/make.sh   (from anywhere; rewrites every fixture beside it but electron-asar-4.3.4.asar, see README.md)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 python3 -I - "$here" "$here/../../fixture.macho" <<'PY'

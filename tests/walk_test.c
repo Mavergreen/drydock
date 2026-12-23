@@ -927,10 +927,73 @@ static void asar_malformed_header(void) {
     clear(&l);
 }
 
+/* One 20000-byte directory key holding 1000 files: every member's path
+ * repeats the key, 20 MB of names from a 50 KB index. */
+static void asar_path_amplification(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    const size_t key = 20000, kids = 1000;
+    char *j = malloc(key + kids * 48 + 64), *o = j;
+    o += sprintf(o, "{\"files\":{\"");
+    memset(o, 'k', key); o += key;
+    o += sprintf(o, "\":{\"files\":{");
+    for (size_t i = 0; i < kids; i++) o += sprintf(o, "%s\"f%zu\":{\"size\":1,\"offset\":\"0\"}", i ? "," : "", i);
+    o += sprintf(o, "}}}}");
+    size_t jl = (size_t)(o - j), pl = (4 + jl + 3) / 4 * 4;
+    uint8_t *b = calloc(1, 16 + pl + 1);
+    uint32_t v[4] = { 4, (uint32_t)pl + 4, (uint32_t)pl, (uint32_t)jl };
+    for (int i = 0; i < 4; i++)
+        for (int x = 0; x < 4; x++) b[4 * i + x] = (uint8_t)(v[i] >> 8 * x);
+    memcpy(b + 16, j, jl);
+    b[12 + pl] = 'A';
+    put("amp.asar", b, 12 + pl + 1);
+    int rc = walk_logged("amp.asar", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 1 && l.s[0].kind == MW_ASAR && l.s[0].problem
+          && strcmp(l.s[0].problem, "malformed asar header") == 0,
+          "asar_path_amplification: paths far longer than the index are 'malformed asar header' (rc %d, n %d, %s)", rc, l.n,
+          l.n && l.s[0].problem ? l.s[0].problem : "(none)");
+    free(j);
+    free(b);
+    clear(&l);
+}
+
+/* tests/fixtures/walk/electron-asar-4.3.4.asar, written by @electron/asar
+ * itself (README.md beside it), beside its unpacked directory. */
+static void asar_electron_tool(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    md("et"); md("et/electron-asar-4.3.4.asar.unpacked");
+    fixture_copy("electron-asar-4.3.4.asar", "et/electron-asar-4.3.4.asar");
+    put("et/electron-asar-4.3.4.asar.unpacked/native.node", "\x7f" "ELF", 4);
+    int rc = walk_logged("et", NULL, &l);
+    CHECK(rc == MW_OK, "asar_electron_tool: returns MW_OK (got %d)", rc);
+    const char *t = "asar_electron_tool", *ar = "et/electron-asar-4.3.4.asar";
+    char a[128];
+    expect_member(&l, t, ar, MW_ASAR, NULL, NULL, 0);
+    snprintf(a, sizeof a, "%s!a.js", ar);
+    expect_member(&l, t, a, MW_OPAQUE, NULL, NULL, 0);
+    const seen *js = find(&l, a);
+    char h[65];
+    CHECK(js && js->size == 6 && strcmp(hex(js->sha256, h), "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03") == 0,
+          "asar_electron_tool: a.js is 6 bytes with its recorded SHA-256");
+    snprintf(a, sizeof a, "%s!dir", ar);
+    expect_member(&l, t, a, MW_DIR, NULL, NULL, 0);
+    snprintf(a, sizeof a, "%s!dir/b.txt", ar);
+    expect_member(&l, t, a, MW_OPAQUE, NULL, NULL, 0);
+    const seen *bt = find(&l, a);
+    CHECK(bt && bt->size == 100, "asar_electron_tool: dir/b.txt is 100 bytes");
+    char target[128];
+    snprintf(a, sizeof a, "%s!dir/l", ar);
+    snprintf(target, sizeof target, "%s!dir/a.js", ar);
+    expect_link(&l, t, a, target, "link target is missing");
+    snprintf(a, sizeof a, "%s!native.node", ar);
+    expect_member(&l, t, a, MW_OPAQUE, NULL, "\x7f" "ELF", 4);
+    clear(&l);
+}
+
 /* Every prefix of each ASAR fixture, and each with one byte inverted, walked
  * beside an app.asar.unpacked: the walk completes with MW_OK. */
 static void asar_malformed_sweep(void) {
-    static const char *const files[] = { "members.asar", "links.asar", "unpacked.asar", "range.asar", "hostile.asar", "asar-in.zip" };
+    static const char *const files[] = { "members.asar", "links.asar", "unpacked.asar", "range.asar", "hostile.asar", "asar-in.zip",
+                                         "electron-asar-4.3.4.asar" };
     char *node = repeat("n", 4000);
     asar_unpacked_tree("sw", node);
     put_s("sw/app.asar.unpacked/y", "y\n");
@@ -1003,6 +1066,8 @@ int main(int argc, char **argv) {
     asar_offset_out_of_range();
     asar_hostile_names();
     asar_malformed_header();
+    asar_path_amplification();
+    asar_electron_tool();
     asar_malformed_sweep();
     char cmd[4200];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);

@@ -716,7 +716,7 @@ target_compile_options(inflate_test PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(inflate_test PRIVATE drydockcore)
 drydock_add_test(NAME inflate_test COMMAND inflate_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/inflate/hello.gz")
 
-# src/walk*.c over trees built in a scratch directory and the committed zips and jars of tests/fixtures/walk
+# src/walk*.c over trees built in a scratch directory and the committed zips, jars and ASARs of tests/fixtures/walk
 # (written by its make.sh): addresses, kinds, order, links, digests, limits.
 add_executable(walk_test tests/walk_test.c)
 target_compile_options(walk_test PRIVATE -O2 -Wall -Wextra -Werror)

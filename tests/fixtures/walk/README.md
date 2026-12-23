@@ -1,0 +1,13 @@
+# Walker fixtures
+
+`make.sh` writes every fixture here except `electron-asar-4.3.4.asar`.
+
+`electron-asar-4.3.4.asar` was written by the real tool, so the walker is tested against its output:
+
+- tool: `@electron/asar` 4.3.4, under node 24.24.0
+- command: `asar pack src app.asar --unpack '*.node'`
+- input `src/`: `a.js` (6 bytes), `dir/b.txt` (100 bytes), `dir/l` a symlink to `a.js`, and `native.node` (4 bytes, unpacked)
+- sha256: `e086d484ae3c4d5e9984e299b801675467ac0dfb6119c2c1c75d8003be39f0bd` (902 bytes)
+
+The tool recorded `dir/l`'s target root-relative, as `dir/a.js`.
+`walk_test` builds the unpacked `native.node` beside it at run time.

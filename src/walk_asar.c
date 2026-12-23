@@ -14,6 +14,7 @@
 #include "walk_int.h"
 
 #define ASAR_MAX_NESTING 256
+#define ASAR_PATH_BYTES_PER_INDEX_BYTE 32
 
 static uint32_t le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -216,6 +217,7 @@ struct asar {
     const char *host;       /* the archive's host path, when it is a file in a directory input */
     asar_ent *e;
     size_t k, cap;
+    uint64_t path_bytes, path_cap;  /* every recorded path's bytes, and their bound */
 };
 
 typedef struct { asar *a; const char *prefix; size_t plen; int record; } dir_ctx;
@@ -311,6 +313,7 @@ static int dir_each(jr *r, void *arg, char *key, size_t klen) {
         asar_ent *e = &a->e[a->k];
         memset(e, 0, sizeof *e);
         e->plen = d->plen ? d->plen + 1 + klen : klen;
+        if ((a->path_bytes += e->plen + 1) > a->path_cap) { free(key); return J_BAD; }
         if (!(e->path = malloc(e->plen + 1))) { free(key); return MW_NOMEM; }
         if (d->plen) {
             memcpy(e->path, d->prefix, d->plen);
@@ -494,6 +497,7 @@ int mwi_open_asar(walker *w, const char *addr, const uint8_t *p, size_t n, unsig
     a.data = p + 8 + h;
     a.dlen = n - 8 - h;
     a.host = depth == 0 ? w->file_host : NULL;
+    a.path_cap = (uint64_t)le32(p + 12) * ASAR_PATH_BYTES_PER_INDEX_BYTE + 65536;
     int rc = parse_index(&a, p + 16, le32(p + 12));
     if (rc) {
         free_ents(&a);
