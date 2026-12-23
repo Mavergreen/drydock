@@ -67,6 +67,8 @@ done
   && ok "the archive carries the resources reference data" || bad "no share/drydock/resources/reference/{keys-10.9,adapt}.tsv"
 [ -s "$T/a dir/drydock-$V/share/doc/drydock/LICENSE-jansson" ] \
   && ok "the archive carries Jansson's licence" || bad "no share/doc/drydock/LICENSE-jansson"
+[ -s "$T/a dir/drydock-$V/share/doc/drydock/LICENSE-utf8proc" ] \
+  && ok "the archive carries utf8proc's licence" || bad "no share/doc/drydock/LICENSE-utf8proc"
 # platform: drydock-objc runs on Linux; receipt with no arguments is a usage error, exit 2.
 "$BIN/drydock-objc" receipt >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] && ok "drydock-objc receipt without arguments exits 2" || bad "drydock-objc receipt without arguments exited $rc, not 2"

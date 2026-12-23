@@ -141,7 +141,7 @@ for d in bin share/man; do
     echo "FAIL: the package's $tree/$d is not the two builds' installs merged"; exit 1
   fi
 done
-for f in LICENSE README.md PROVENANCE.md; do
+for f in LICENSE README.md PROVENANCE.md LICENSE-jansson LICENSE-utf8proc; do
   [ -f "$got/$tree/share/doc/drydock/$f" ] || { echo "FAIL: the package has no share/doc/drydock/$f"; exit 1; }
 done
 [ -f "$got/$tree/mavergreen.plist" ] || { echo "FAIL: the package has no manifest"; exit 1; }

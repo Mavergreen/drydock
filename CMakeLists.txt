@@ -112,6 +112,7 @@ if(NOT APPLE)
   target_compile_options(drydock_jansson PRIVATE "SHELL:-include features.h")
 endif()
 install(FILES "${DRYDOCK_JANSSON_SOURCE_DIR}/LICENSE" DESTINATION share/doc/drydock RENAME LICENSE-jansson)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/utf8proc/LICENSE.md" DESTINATION share/doc/drydock RENAME LICENSE-utf8proc)
 
 add_executable(objc-jansson-driver tests/objc/fixtures/jansson-driver.c)
 set_target_properties(objc-jansson-driver PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
