@@ -2,7 +2,8 @@
 # platform: host-agnostic -- runs drydock-verdict --walk on committed fixtures and on trees built here from them
 #   usage: verdict_walk_test.sh   (DRYDOCK_VERDICT names the drydock-verdict to run; CTest sets it)
 #          Each input's output is compared byte for byte with tests/fixtures/walk/NAME.expected, named
-#          relatively and absolutely, from inside and outside its directory.
+#          relatively and absolutely, from inside and outside its directory. With DRYDOCK_VERDICT_GMALLOC=1
+#          drydock-verdict runs under macOS guard malloc, and the test SKIPs (77) without it.
 set -u
 : "${DRYDOCK_VERDICT:?names the built drydock-verdict (CTest sets it)}"
 V=$DRYDOCK_VERDICT
@@ -14,6 +15,21 @@ passed=
 trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; echo "$1" >> "$T/failed"; }
+if [ "${DRYDOCK_VERDICT_GMALLOC:-}" = 1 ]; then
+  GMALLOC=/usr/lib/libgmalloc.dylib
+  [ -f "$GMALLOC" ] || { echo "SKIP: no $GMALLOC"; exit 77; }
+  # GuardMalloc's banner on stderr is set aside, and its presence recorded: the positive control that it loaded.
+  cat > "$T/verdict" <<EOF || exit 1
+#!/bin/sh
+DYLD_INSERT_LIBRARIES=$GMALLOC MALLOC_STRICT_SIZE=1 "$V" "\$@" 2> "$T/gm.err"
+rc=\$?
+grep -v '^GuardMalloc\[' "$T/gm.err" >&2
+grep -q '^GuardMalloc\[' "$T/gm.err" && : > "$T/gm.seen"
+exit \$rc
+EOF
+  chmod +x "$T/verdict" || exit 1
+  V=$T/verdict
+fi
 
 # The inputs: committed fixtures copied as they are, and trees built from them.
 mkdir "$T/in"
@@ -129,6 +145,9 @@ cp "$FIX/outer.jar" "$T/in/-o.jar"
 (cd "$T/in" && "$V" --walk -- -o.jar) > "$T/out" 2> "$T/err"; rc=$?
 [ "$rc" -eq 0 ] && sed -n 2p "$T/out" | grep -q '^-o\.jar	zip	' && pass "-- then -o.jar: walked" || fail "-- then -o.jar: exit $rc, $(cat "$T/err")"
 
+if [ "${DRYDOCK_VERDICT_GMALLOC:-}" = 1 ]; then
+  [ -f "$T/gm.seen" ] && pass "guard malloc was loaded" || fail "guard malloc never loaded: DYLD_INSERT_LIBRARIES did not take"
+fi
 if [ -s "$T/failed" ]; then
   echo "verdict_walk_test: $(($(wc -l < "$T/failed"))) failed"
   exit 1

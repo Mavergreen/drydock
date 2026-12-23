@@ -746,6 +746,12 @@ endif()
 # byte for byte against tests/fixtures/walk/*.expected; its exits and --limits.
 drydock_add_test(NAME verdict_walk COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_walk_test.sh)
 set_tests_properties(verdict_walk PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
+if(APPLE)
+  # platform: Apple only -- the same under guard malloc, so modern-smoke runs it on the installed arm64 tool.
+  drydock_add_test(NAME verdict_walk_gmalloc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_walk_test.sh)
+  set_property(TEST verdict_walk_gmalloc APPEND PROPERTY LABELS macos-only)
+  set_tests_properties(verdict_walk_gmalloc PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE};DRYDOCK_VERDICT_GMALLOC=1")
+endif()
 
 # vendor/* against the TREE_SHA256 in components/*/version (shasum and find only, so the guest runs it).
 drydock_add_test(NAME vendored_trees COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/vendored-trees.sh")
