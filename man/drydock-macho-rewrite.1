@@ -1144,6 +1144,12 @@ Apple-signed.
 A load of an image left out is \fBunresolved\fR.
 A table captured with substitutes or omissions says it is interim; one
 captured on a clean host replaces it.
+Beside it, \fBexports.tsv.gz\fR is a gzip of every x86_64 export of those same
+images, captured by \fBscripts/loads-floor.sh capture-exports\fR with the same
+\fB#\fR provenance lines: \fBdrydock-exports\fR and \fB1\fR on the first line,
+then \fBexport\fR, PATH, SYMBOL, \fBkind\fR and \fBweak\fR as \fBexports\fR
+prints them, tab-separated, grouped by PATH in the floor table\[aq]s order.
+\fBloads\fR does not read it yet.
 .PP
 The columns are \fBdepth\fR, \fBloader\fR, \fBkind\fR,
 \fBinstall_name\fR, \fBpath\fR, \fBstatus\fR and \fBvia\fR.

@@ -1,6 +1,6 @@
 name: loads-floor
 
-# Captures reference/loads/floor.tsv on the mavericks-vm guest, a stock Mac OS X 10.9.5 (13F1911),
+# Captures reference/loads/floor.tsv and exports.tsv.gz on the mavericks-vm guest, a stock Mac OS X 10.9.5 (13F1911),
 # with the released drydock installed there. The table is an artifact: a maintainer reads it, then
 # commits it. On demand only; nothing here publishes.
 on:
@@ -9,7 +9,7 @@ on:
       drydock:
         description: The drydock release whose drydock-macho-rewrite reads the images
         required: true
-        default: v0.11.0
+        default: v0.15.0
 
 permissions:
   contents: read
@@ -67,6 +67,11 @@ jobs:
             [ "$rc" -eq 0 ] || exit "$rc"
             sh scripts/loads-floor.sh verify --tool /usr/local/mavergreen/drydock/bin/drydock-macho-rewrite out/floor.tsv
             grep -c '^image	' out/floor.tsv
+            # The exports table, from the same guest and the same floor table, so the two cover the same images.
+            sh scripts/loads-floor.sh capture-exports --output out/exports.tsv.gz \
+              --tool /usr/local/mavergreen/drydock/bin/drydock-macho-rewrite --floor out/floor.tsv
+            sh scripts/loads-floor.sh verify-exports --floor out/floor.tsv out/exports.tsv.gz
+            gunzip -c out/exports.tsv.gz | grep -c '^export	'
 
       - uses: actions/upload-artifact@v7
         if: always()

@@ -4,6 +4,8 @@
 #                                 [--override PATH=BINARY]... [--override-reason TEXT]
 #                                 [--exclude PATH --exclude-reason TEXT]...
 #          loads-floor.sh verify [--tool DRYDOCK_MACHO_REWRITE] FILE
+#          loads-floor.sh capture-exports --output NEW_FILE.gz [--tool DRYDOCK_MACHO_REWRITE] [--floor FLOOR_TSV]
+#          loads-floor.sh verify-exports [--tool DRYDOCK_MACHO_REWRITE] [--floor FLOOR_TSV] FILE.gz
 #          The floor table `drydock-macho-rewrite loads` reads for system paths: 10.9.5's system
 #          dylibs, their install names, loads, rpaths and symlinks (format: src/loads.h).
 #          capture refuses unless the host is 10.9.5 13F1911 on x86_64 with no DYLD_* set. It walks
@@ -33,6 +35,20 @@
 #          verify: FILE parses (`loads --floor FILE` on tests/fixture.macho), and
 #          /usr/lib/libc++.1.dylib loads (LC_LOAD_DYLIB) /usr/lib/libc++abi.dylib; libc++abi has
 #          machinery and libc++ has none.
+#          capture-exports: the exports table beside the floor's, reference/loads/exports.tsv.gz. It
+#          refuses on the same hosts as capture, takes its images from FLOOR_TSV's image rows (default
+#          reference/loads/floor.tsv), so the two tables cover exactly the same images, and reads each
+#          override's BINARY, named by FLOOR_TSV's own "# override:" line, in its PATH's place (its
+#          SHA-256 must still match). It runs `exports` on each image and keeps the x86_64 rows. A gzip
+#          (-9n, one member) of: "drydock-exports TAB 1"; FLOOR_TSV's # lines but its capture date; "# exports
+#          captured: DATE" and "# exports tool: SHA-256 (git commit)"; then
+#          "export TAB PATH TAB SYMBOL TAB KIND TAB WEAK" rows, grouped by PATH in FLOOR_TSV's image order,
+#          SYMBOL, KIND and WEAK as `exports` prints them, rows LC_ALL=C sorted within a PATH. `exports`
+#          refuses a name with a tab or newline, so a row is split by tabs alone. LOADS_FLOOR_ONLY, a space-
+#          separated list of paths, narrows the images (for tests).
+#          verify-exports: FILE is one gzip member; its first line is the header; every row has five
+#          fields and a PATH that is an image row of FLOOR_TSV; libsystem_c exports _printf and does
+#          not export _clock_gettime (10.9 lacks it). The test pins FILE's SHA-256.
 #          Exit 0 done, 1 refused, 2 usage.
 set -eu
 SELF=$0
@@ -41,7 +57,7 @@ tab=$(printf '\t')
 nl='
 '
 fail() { echo "loads-floor: $*" >&2; exit 1; }
-usage() { [ -z "${1:-}" ] || echo "loads-floor: $1" >&2; sed -n "3,6s/^#//p" "$SELF" >&2; exit 2; }
+usage() { [ -z "${1:-}" ] || echo "loads-floor: $1" >&2; sed -n "3,8s/^#//p" "$SELF" >&2; exit 2; }
 
 find_tool() {
   if [ -n "$tool" ]; then :
@@ -104,6 +120,14 @@ image() {
   rm -f "$WORK/r/$n.rows" "$WORK/i/$n" "$WORK/i/$n".*
 }
 
+require_host() {
+  dyld=$(env | sed -n 's/^\(DYLD_[A-Za-z0-9_]*\)=.*/\1/p' | tr '\n' ' ')
+  [ -z "$dyld" ] || fail "refusing to capture with dyld variables set: $dyld"
+  [ "$(uname -s)" = Darwin ] && [ "$(sw_vers -productVersion)" = 10.9.5 ] &&
+    [ "$(sw_vers -buildVersion)" = 13F1911 ] && [ "$(uname -m)" = x86_64 ] ||
+    fail "the floor table is 10.9.5 13F1911 x86_64's; this host is $(uname -s) $(sw_vers -productVersion 2>/dev/null || :) $(sw_vers -buildVersion 2>/dev/null || :) $(uname -m)"
+}
+
 capture() {
   out= tool= reason= overrides= excludes= pending=
   while [ "$#" -gt 0 ]; do
@@ -142,11 +166,7 @@ capture() {
   [ -z "$reason" ] || [ -n "$overrides" ] || usage "--override-reason without an --override"
   case "$reason" in *"$tab"*|*'
 '*) usage "--override-reason is one line" ;; esac
-  dyld=$(env | sed -n 's/^\(DYLD_[A-Za-z0-9_]*\)=.*/\1/p' | tr '\n' ' ')
-  [ -z "$dyld" ] || fail "refusing to capture with dyld variables set: $dyld"
-  [ "$(uname -s)" = Darwin ] && [ "$(sw_vers -productVersion)" = 10.9.5 ] &&
-    [ "$(sw_vers -buildVersion)" = 13F1911 ] && [ "$(uname -m)" = x86_64 ] ||
-    fail "the floor table is 10.9.5 13F1911 x86_64's; this host is $(uname -s) $(sw_vers -productVersion 2>/dev/null || :) $(sw_vers -buildVersion 2>/dev/null || :) $(uname -m)"
+  require_host
   find_tool
   [ ! -e "$out" ] && [ ! -L "$out" ] || fail "refusing an existing destination: $out"
   parent=$(dirname -- "$out")
@@ -301,12 +321,121 @@ verify() {
     }' "$file" >&2 || fail "$file: refused (above)"
 }
 
+capture_exports() {
+  out= tool= floor="$ROOT/reference/loads/floor.tsv"
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --output) [ "$#" -ge 2 ] && [ -z "$out" ] && [ -n "$2" ] || usage; out=$2; shift 2 ;;
+      --tool) [ "$#" -ge 2 ] && [ -z "$tool" ] && [ -n "$2" ] || usage; tool=$2; shift 2 ;;
+      --floor) [ "$#" -ge 2 ] && [ -n "$2" ] || usage; floor=$2; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  [ -n "$out" ] || usage
+  require_host
+  find_tool
+  [ -f "$floor" ] || fail "no floor table $floor"
+  [ "$(head -1 "$floor")" = "$(printf 'drydock-floor\t1')" ] || fail "$floor is not a drydock-floor 1 table"
+  [ ! -e "$out" ] && [ ! -L "$out" ] || fail "refusing an existing destination: $out"
+  parent=$(dirname -- "$out")
+  [ -d "$parent" ] || fail "no such directory: $parent"
+  toolsha=$(shasum -a 256 <"$tool" | cut -d' ' -f1)
+  commit=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin
+  export PATH
+  WORK=$(mktemp -d "$parent/.loads-floor.XXXXXX") || fail "cannot create beside $out"
+  WORK=$(cd "$WORK" && pwd -P)
+  trap 'rm -rf "$WORK"' EXIT
+  # The floor's images in its order, and each one's override binary: its own "# override:" line.
+  awk -F'\t' '$1 == "image" { print $2 }' "$floor" >"$WORK/images"
+  if [ -n "${LOADS_FLOOR_ONLY:-}" ]; then
+    for p in $LOADS_FLOOR_ONLY; do
+      grep -qxF -- "$p" "$WORK/images" || fail "LOADS_FLOOR_ONLY names $p, which is not an image of $floor"
+    done
+    for p in $LOADS_FLOOR_ONLY; do printf '%s\n' "$p"; done >"$WORK/only"
+    grep -xF -f "$WORK/only" "$WORK/images" >"$WORK/images.n" || :
+    mv "$WORK/images.n" "$WORK/images"
+  fi
+  [ -s "$WORK/images" ] || fail "no image row in $floor"
+  sed -n "s/^# override: \\(.*\\) read from \\(.*\\), sha256 \\([0-9a-f]\\{64\\}\\): .*/\\1$tab\\2$tab\\3/p" "$floor" >"$WORK/overrides"
+  grep -c '^# override: ' "$floor" >"$WORK/nov" || :
+  [ "$(wc -l <"$WORK/overrides" | tr -d ' ')" = "$(cat "$WORK/nov")" ] || fail "an # override: line of $floor that this script cannot read"
+  while IFS="$tab" read -r p bin sha; do
+    [ -f "$bin" ] && [ -r "$bin" ] || fail "override binary $bin (for $p) is not a readable file"
+    [ "$(shasum -a 256 <"$bin" | cut -d' ' -f1)" = "$sha" ] || fail "override binary $bin is not the one $floor recorded (sha256 $sha)"
+  done <"$WORK/overrides"
+  : >"$WORK/rows"
+  n=0
+  while IFS= read -r p; do
+    n=$((n + 1))
+    read_path=$(awk -F'\t' -v p="$p" '$1 == p { print $2; exit }' "$WORK/overrides")
+    [ -n "$read_path" ] || read_path=$p
+    "$tool" exports "$read_path" >"$WORK/exp" 2>"$WORK/err" || fail "exports failed on $p: $(head -3 "$WORK/err")"
+    awk -F'\t' -v p="$p" -v OFS='\t' '
+      NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i
+                if (!(("arch" in col) && ("symbol" in col) && ("kind" in col) && ("weak" in col))) bad = 1
+                next }
+      bad { next }
+      $col["arch"] == "x86_64" { print "export", p, $col["symbol"], $col["kind"], $col["weak"] }
+      END { exit bad }' "$WORK/exp" | LC_ALL=C sort >>"$WORK/rows" ||
+      fail "exports on $p did not print the arch, symbol, kind and weak columns"
+  done <"$WORK/images"
+  {
+    printf 'drydock-exports\t1\n'
+    grep '^#' "$floor"
+    printf '# exports captured: %s\n' "$(date -u +%Y-%m-%d)"
+    printf '# exports tool: drydock-macho-rewrite sha256 %s, built from this repository'"'"'s HEAD %s at capture\n' "$toolsha" "$commit"
+    printf '# exports images: those of %s, with its overrides; its signature check was not rerun\n' "${floor##*/}"
+    cat "$WORK/rows"
+  } >"$WORK/exports.tsv"
+  gzip -9n <"$WORK/exports.tsv" >"$WORK/exports.gz" || fail "gzip failed"
+  mv "$WORK/exports.gz" "$out" || fail "cannot move the table into $out"
+  echo "loads-floor: $n images, $(wc -l <"$WORK/rows" | tr -d ' ') exports into $out"
+}
+
+verify_exports() {
+  tool= floor="$ROOT/reference/loads/floor.tsv"
+  while [ "$#" -gt 1 ]; do
+    case "$1" in
+      --tool) [ "$#" -ge 3 ] && [ -z "$tool" ] && [ -n "$2" ] || usage; tool=$2; shift 2 ;;
+      --floor) [ "$#" -ge 3 ] && [ -n "$2" ] || usage; floor=$2; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  [ "$#" = 1 ] || usage
+  file=$1
+  [ -f "$file" ] || fail "$file: no such file"
+  [ -f "$floor" ] || fail "no floor table $floor"
+  V=$(mktemp -d "${TMPDIR:-/tmp}/loads-floor.XXXXXX") || fail "cannot make a temporary directory"
+  trap 'rm -rf "$V"' EXIT
+  gzip -dc <"$file" >"$V/t" 2>"$V/err" || fail "$file: not gzip: $(head -1 "$V/err")"
+  [ "$(head -1 "$V/t")" = "$(printf 'drydock-exports\t1')" ] || fail "$file: the first line is not 'drydock-exports 1'"
+  awk -F'\t' '$1 == "image" { print $2 }' "$floor" >"$V/images"
+  awk -F'\t' -v c=/usr/lib/system/libsystem_c.dylib '
+    FILENAME == ARGV[1] { img[$0] = 1; next }
+    FNR == 1 { next }
+    /^#/ { next }
+    $1 != "export" || NF != 5 { print "line " FNR ": not an export row of five fields"; bad = 1; next }
+    !($2 in img) { print "line " FNR ": " $2 " is not an image of the floor table"; bad = 1; next }
+    $2 == c && $3 == "_printf" { p = 1 }
+    $2 == c && $3 == "_clock_gettime" { print c " exports _clock_gettime, which 10.9 lacks"; bad = 1 }
+    { n++ }
+    END {
+      if (!p) { print c " does not export _printf"; bad = 1 }
+      if (!n) { print "no export rows"; bad = 1 }
+      exit bad
+    }' "$V/images" "$V/t" 2>&1 | head -5 >"$V/why"
+  [ ! -s "$V/why" ] || { cat "$V/why" >&2; fail "$file: refused (above)"; }
+}
+
 JOBS=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
 [ "$#" -ge 1 ] || usage
 cmd=$1; shift
 case "$cmd" in
   capture) capture "$@" ;;
   verify) verify "$@" ;;
+  capture-exports) capture_exports "$@" ;;
+  verify-exports) verify_exports "$@" ;;
   __image) [ "$#" = 2 ] || usage; image "$@" ;;
   *) usage ;;
 esac
