@@ -13,6 +13,7 @@
  * --functions FILE prints objc_image_function's answers, one per line.
  * --rebased FILE VA prints 1 or 0: whether objc_image_rebased says a rebase entry covers the slot at VA.
  * --bound-lib FILE VA prints objc_image_bound_lib_at's library for the slot at VA, or "-".
+ * --tails FILE [--bridge-root VA]... prints each candidate tail objc_image_tail answers: "tail FN START END SITE WHY".
  * Exit 0 measured (and, with --close, every send closed), 4 cannot-measure, 2 usage. */
 #include "report.h"
 #include "linkmap.h"
@@ -128,6 +129,28 @@ static int functions(const char *file) {
     return 0;
 }
 
+/* --tails FILE [--bridge-root VA]...: one row per candidate tail; exit 4 when FILE does not open. */
+static int tails(int argc, char **argv) {
+    ObjcAnalysis *a = objc_analysis_create();
+    ObjcImage *im;
+    uint64_t roots[16], fn, start, end, site;
+    char why[512];
+    size_t i, n = 0;
+    int k;
+    if (!a) return 4;
+    for (k = 1; k + 1 < argc && n < 16; k += 2)
+        if (!strcmp(argv[k], "--bridge-root")) roots[n++] = strtoull(argv[k + 1], NULL, 16);
+    a->bridge_roots = roots; a->n_bridge_roots = n;
+    if (objc_image_open(a, argv[0], &im)) { a->bridge_roots = NULL; a->n_bridge_roots = 0; objc_analysis_destroy(a); return 4; }
+    for (i = 0; objc_image_tail(im, i, &fn, &start, &end, &site, why, sizeof why); i++)
+        printf("tail\t0x%llx\t0x%llx\t0x%llx\t0x%llx\t%s\n", (unsigned long long)fn, (unsigned long long)start,
+               (unsigned long long)end, (unsigned long long)site, why);
+    objc_image_close(im);
+    a->bridge_roots = NULL; a->n_bridge_roots = 0;
+    objc_analysis_destroy(a);
+    return 0;
+}
+
 static int usage(void) {
     fprintf(stderr, "usage: reader-driver --artifact FILE [--references DIR [--declarations]] [--shipped FILE] [--binding-receipt FILE] "
                     "[--bridge-root VA]... [--close --signatures FILE [--sdk-facts FILE]]\n");
@@ -145,6 +168,7 @@ int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--functions")) return functions(argv[2]);
     if (argc == 4 && !strcmp(argv[1], "--rebased")) return rebased(argv[2], argv[3]);
     if (argc == 4 && !strcmp(argv[1], "--bound-lib")) return bound_lib(argv[2], argv[3]);
+    if (argc >= 3 && !strcmp(argv[1], "--tails")) return tails(argc - 2, argv + 2);
     if (argc >= 3 && !strcmp(argv[1], "--link-map")) return link_map(argc - 2, argv + 2);
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--artifact") && i + 1 < argc) artifact = argv[++i];

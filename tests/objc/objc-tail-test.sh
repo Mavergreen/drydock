@@ -1,0 +1,264 @@
+#!/bin/sh
+# platform: host-agnostic -- clang22 links x86_64 fixtures against the pinned 10.9 SDK, then reads them as bytes
+# spec: src/objc/macho-reader.c tails_compute -- a function's candidate tail (from its prefix's terminator to its next
+#       start) is proven data only when nothing can reach it, and objc_image_refs then reports nothing from it; every
+#       way in keeps it code (tests/objc/fixtures/tail-table.S). The reader harness's --tails rows name the ways in each
+#       candidate has, the first found at its site; the provider sweep, over the fixture group objc-provider-test.sh
+#       builds, shows what that leaves reported. TAIL_CASES, when set, runs only the cases it names.
+set -eu
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
+# spec: build/msc.sh -- SHIPYARD_SCRIPTS, where shipyard's fetchers are (CTest passes it; a standalone run finds it).
+. "$ROOT/build/msc.sh"
+. "$ROOT/tests/lib/toolchain.sh"
+: "${DRYDOCK_OBJC:?names the built drydock-objc (CTest sets it)}"
+: "${DRYDOCK_OBJC_READER_DRIVER:?names the built objc-reader-driver (CTest sets it)}"
+FX="$HERE/fixtures"
+REF="$ROOT/reference/objc"
+T=$(mktemp -d "${TMPDIR:-/tmp}/objc-tail-test.XXXXXX")
+passed=
+trap 'rc=$?; chmod -R u+rw "$T" 2>/dev/null; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
+fail() { echo "FAIL: $*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
+
+SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
+# platform: env -i keeps CPATH and SDKROOT from steering the fixtures away from the pinned SDK.
+fxcc() { env -i PATH=/usr/bin:/bin "$CC" -arch x86_64 -isysroot "$SDK" -mmacosx-version-min=10.9 "$@"; }
+sha() { shasum -a 256 "$1" | cut -c1-64; }
+hex() { printf '0x%x' "$(($1))"; }
+# sym FILE NAME: NAME's address in FILE, as the harness prints addresses.
+sym() { a=$("$NM" "$1" | awk -v s="$2" '$3 == s { print $1; exit }'); [ -n "$a" ] || fail "$1: no symbol $2"; hex "0x$a"; }
+# on CASE SECTION: whether to check CASE -- always when TAIL_CASES is unset, else when it names CASE or SECTION.
+on() { case " ${TAIL_CASES:-$1} " in *" $1 "* | *" $2 "*) return 0 ;; esac; return 1; }
+
+# ---- the reader harness: each candidate tail and the ways into it ------------------------------------------------
+# standalone NAME [FLAGS...]: tail-table.S alone, with FLAGS, at $T/s-NAME.
+standalone() { sn=$1; shift; fxcc -DTAIL_STANDALONE "$@" "$FX/tail-table.S" -o "$T/s-$sn" -lobjc || fail "building s-$sn"; }
+# row ART FN [ARGS...]: the harness's row for the candidate tail of the function at FN ("" when it has none).
+row() { ra=$1 rf=$2; shift 2; "$DRYDOCK_OBJC_READER_DRIVER" --tails "$ra" "$@" | awk -F '\t' -v f="$rf" '$2 == f'; }
+# proven NAME ART START END: _tail_f's tail is [START, END) and proven.
+proven() {
+  on "$1" standalone || return 0
+  r=$(row "$2" "$(sym "$2" _tail_f)")
+  [ "$r" = "$(printf 'tail\t%s\t%s\t%s\t0x0\tproven' "$(sym "$2" _tail_f)" "$3" "$4")" ] || fail "$1: _tail_f's tail is '$r', want [$3, $4) proven"
+}
+# kept NAME ART WHY SITE [ARGS...]: _tail_f's tail stays code with WHY among its ways in, and WHY's site is SITE when
+# WHY is the only one.
+kept() {
+  kn=$1 ka=$2 kw=$3 ks=$4; shift 4
+  on "$kn" standalone || return 0
+  r=$(row "$ka" "$(sym "$ka" _tail_f)" "$@")
+  [ -n "$r" ] || fail "$kn: _tail_f has no candidate tail"
+  w=$(printf '%s' "$r" | cut -f6) s=$(printf '%s' "$r" | cut -f5)
+  case ",$w," in *",$kw,"*) ;; *) fail "$kn: _tail_f's tail is kept for '$w', not $kw" ;; esac
+  [ "$w" != "$kw" ] || [ "$s" = "$ks" ] || fail "$kn: _tail_f's tail is kept for $kw at $s, want $ks"
+}
+# u32 FILE OFF / u16 FILE OFF: little-endian, from the file; put32 FILE OFF VALUE: patched in place.
+u32() { od -An -tu4 -j "$2" -N4 "$1" | tr -d ' '; }
+u16() { od -An -tu2 -j "$2" -N2 "$1" | tr -d ' '; }
+put32() {
+  b='' i=0
+  while [ "$i" -lt 4 ]; do b="$b$(printf '\\%03o' $(( ($3 >> (8 * i)) & 255 )))"; i=$((i + 1)); done
+  printf "$b" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
+}
+# sect FILE NAME: NAME's address and file offset, from otool -l.
+sect() {
+  "$OTOOL" -l "$1" | awk -v n="$2" '$1 == "sectname" { on = $2 == n } on && $1 == "addr" { a = $2 } on && $1 == "offset" { print a, $2; exit }'
+}
+
+if [ "${TAIL_CASES:-}" != provider ]; then
+  standalone base
+  F=$(sym "$T/s-base" _tail_f)
+  # spec: src/objc/macho-reader.c tails_compute -- the table after _tail_f's ret, to _tail_next, is proven.
+  proven 'tail_table_proven' "$T/s-base" "$(hex "$F + 8")" "$(sym "$T/s-base" _tail_next)"
+  # spec: src/objc/macho-reader.c scan_ins -- a terminator that ends where the next function starts leaves no tail, nor
+  #       does a prefix that falls into undecodable bytes or into the next function (Review Focus 2 and 3).
+  for fn in _tail_empty _tail_open _tail_into; do
+    ! on tail_no_terminator standalone || [ -z "$(row "$T/s-base" "$(sym "$T/s-base" $fn)")" ] ||
+      fail "tail_no_terminator: $fn has a candidate tail: $(row "$T/s-base" "$(sym "$T/s-base" $fn)")"
+  done
+  # spec: src/objc/macho-reader.c tails_compute -- no symbol is needed: with the local ones stripped, still proven.
+  "$STRIP" -x "$T/s-base" -o "$T/s-stripped"
+  r=$(row "$T/s-stripped" "$F")
+  ! on tail_stripped_proven standalone || [ "$(printf '%s' "$r" | cut -f3,6)" = "$(printf '%s\tproven' "$(hex "$F + 8")")" ] ||
+    fail "tail_stripped_proven: '$r'"
+  # spec: src/objc/macho-reader.c scan_ins -- the prefix runs past its terminator only for a branch beyond it.
+  standalone fallthrough -DTAIL_FALLTHROUGH
+  proven 'tail_fallthrough' "$T/s-fallthrough" "$(hex "$F + 12")" "$(sym "$T/s-fallthrough" _tail_next)"
+  standalone jcc -DTAIL_JCC_AFTER
+  proven 'tail_jcc_extends' "$T/s-jcc" "$(hex "$F + 18")" "$(sym "$T/s-jcc" _tail_next)"
+  standalone call -DTAIL_CALL_AFTER
+  proven 'tail_call_extends' "$T/s-call" "$(hex "$F + 18")" "$(sym "$T/s-call" _tail_next)"
+
+  standalone jmpreg -DTAIL_JMP_REG
+  kept 'tail_after_indirect_jump_counts' "$T/s-jmpreg" indirect-transfer "$(hex "$F + 7")"
+  standalone lsda -DTAIL_LSDA
+  kept 'tail_lsda_counts' "$T/s-lsda" lsda "$(sym "$T/s-lsda" _tail_f)"
+  standalone leaown -DTAIL_LEA_OWN
+  kept 'tail_lea_conservative' "$T/s-leaown" lea "$(sym "$T/s-leaown" _tail_f)"
+  standalone leaother -DTAIL_LEA_OTHER
+  kept 'tail_lea_elsewhere_counts' "$T/s-leaother" reference "$(sym "$T/s-leaother" _tail_other)"
+  standalone jtable -DTAIL_JTABLE
+  kept 'tail_jump_table_counts' "$T/s-jtable" indirect-transfer "$(hex "$F + 14")"
+  standalone hidden -DTAIL_HIDDEN
+  kept 'tail_branch_hidden_counts' "$T/s-hidden" undecoded "$(hex "$(sym "$T/s-hidden" _tail_hidden) + 1")"
+  standalone rebase -DTAIL_REBASE
+  kept 'tail_rebased_pointer_counts' "$T/s-rebase" rebased-pointer "$(sym "$T/s-rebase" _tail_pointer)"
+  standalone desync -DTAIL_DESYNC
+  kept 'tail_desync_counts' "$T/s-desync" desync "$(sym "$T/s-desync" _tail_desync)"
+  standalone dice -DTAIL_DICE
+  kept 'tail_data_in_code_counts' "$T/s-dice" data-in-code "$(hex "$F + 7")"
+  standalone pad -DTAIL_PAD
+  F2=$(sym "$T/s-pad" _tail_f)
+  kept 'tail_landing_pad_counts' "$T/s-pad" landing-pad "$(hex "$F2 + 14")"
+  # spec: src/objc/macho-reader.c tails_compute -- an LSDA whose landing pads it does not read keeps every tail code.
+  standalone lpstart -DTAIL_PAD -DTAIL_LPSTART
+  kept 'tail_unread_lsda_counts' "$T/s-lpstart" unreadable "$(hex "$F2 + 8")"
+  standalone swift -DTAIL_SWIFT
+  kept 'tail_swift_pointer_counts' "$T/s-swift" swift-relative "$(sym "$T/s-swift" _tail_swift)"
+  standalone imp -DTAIL_IMP
+  kept 'tail_relative_imp_counts' "$T/s-imp" imp "$(sym "$T/s-imp" _tail_m_name)"
+  # spec: src/objc/macho-reader.c tails_compute -- a symbol of any type there: a local absolute one, and an exported one.
+  standalone sym "-DTAIL_SYM=$(hex "$F + 14")"
+  [ "$(sym "$T/s-sym" _tail_f)" = "$F" ] || fail 'tail_symbol_inside_counts: the absolute symbol moved _tail_f'
+  kept 'tail_symbol_inside_counts' "$T/s-sym" symbol "$(hex "$F + 14")"
+  standalone exp "-DTAIL_EXP=$(hex "$F + 14")"
+  kept 'tail_export_counts' "$T/s-exp" export "$(hex "$F + 14")"
+  # spec: src/objc/macho-reader.c tails_compute -- an analyzer root: a bridge root, and the entry point.
+  kept 'tail_bridge_root_counts' "$T/s-base" root "$(hex "$F + 14")" --bridge-root "$(hex "$F + 14")"
+  cp "$T/s-base" "$T/s-main"
+  p=32 k=0 n=$(u32 "$T/s-main" 16)
+  while [ "$k" -lt "$n" ] && [ "$(u32 "$T/s-main" "$p")" != 2147483688 ]; do p=$((p + $(u32 "$T/s-main" $((p + 4))))); k=$((k + 1)); done
+  [ "$k" -lt "$n" ] || fail 'tail_entry_point_counts: no LC_MAIN'
+  put32 "$T/s-main" $((p + 8)) $((F + 14 - 0x100000000))
+  kept 'tail_entry_point_counts' "$T/s-main" root "$(hex "$F + 14")"
+  # spec: src/objc/macho-reader.c tail_unwind -- an unwind entry starting there: the first compressed second-level entry
+  #       of __unwind_info re-pointed into the table.
+  cp "$T/s-base" "$T/s-unwind"
+  set -- $(sect "$T/s-unwind" __unwind_info); [ $# = 2 ] || fail 'tail_unwind_start_counts: no __unwind_info'
+  uo=$2 io=$(u32 "$T/s-unwind" $(($2 + 20)))
+  fo=$(u32 "$T/s-unwind" $((uo + io))) so=$(u32 "$T/s-unwind" $((uo + io + 4)))
+  [ "$(u32 "$T/s-unwind" $((uo + so)))" = 3 ] || fail 'tail_unwind_start_counts: the first second-level page is not compressed'
+  eo=$((uo + so + $(u16 "$T/s-unwind" $((uo + so + 4)))))
+  put32 "$T/s-unwind" "$eo" $(( ($(u32 "$T/s-unwind" "$eo") & 0xFF000000) | (F + 14 - 0x100000000 - fo) ))
+  kept 'tail_unwind_start_counts' "$T/s-unwind" unwind-start "$(hex "$F + 14")"
+  # spec: src/objc/macho-reader.c tail_cie -- a CIE personality: _tail_p's, re-pointed as a direct pcrel sdata4.
+  standalone pers -DTAIL_PERSONALITY
+  F3=$(sym "$T/s-pers" _tail_f)
+  set -- $(sect "$T/s-pers" __eh_frame); [ $# = 2 ] || fail 'tail_personality_counts: no __eh_frame'
+  ea=$(($1)) eo=$2 o=0 done=
+  while [ -z "$done" ]; do
+    l=$(u32 "$T/s-pers" $((eo + o))); [ "$l" != 0 ] || fail 'tail_personality_counts: no zPR CIE'
+    if [ "$(u32 "$T/s-pers" $((eo + o + 4)))" = 0 ] &&
+       [ "$(dd if="$T/s-pers" bs=1 skip=$((eo + o + 9)) count=4 2>/dev/null | od -An -c | tr -d ' ')" = 'zPR\0' ]; then
+      printf '\033' | dd of="$T/s-pers" bs=1 seek=$((eo + o + 17)) conv=notrunc 2>/dev/null
+      put32 "$T/s-pers" $((eo + o + 18)) $(( (F3 + 14 - (ea + o + 18)) & 0xFFFFFFFF ))
+      done=1
+    fi
+    o=$((o + 4 + l))
+  done
+  kept 'tail_personality_counts' "$T/s-pers" personality "$(hex "$ea + $o - 4 - $l")"
+  # spec: src/objc/macho-reader.c scan_enter -- a function start bounds the tail: _tail_mid's, its symbol stripped.
+  standalone fstart -DTAIL_FSTART
+  "$STRIP" -N _tail_mid "$T/s-fstart" -o "$T/s-fstart-nosym"
+  r=$(row "$T/s-fstart-nosym" "$F")
+  ! on tail_function_start_inside_counts standalone || [ "$(printf '%s' "$r" | cut -f3,4)" = "$(printf '%s\t%s' "$(hex "$F + 8")" "$(hex "$F + 13")")" ] ||
+    fail "tail_function_start_inside_counts: _tail_f's tail is '$r', want it to end at _tail_mid, $(hex "$F + 13")"
+  # spec: src/objc/macho-reader.c tails_compute -- without LC_FUNCTION_STARTS there is no candidate tail.
+  standalone nofs -Wl,-no_function_starts
+  ! on tail_no_function_starts_counts standalone || [ -z "$("$DRYDOCK_OBJC_READER_DRIVER" --tails "$T/s-nofs")" ] || fail "tail_no_function_starts_counts: $("$DRYDOCK_OBJC_READER_DRIVER" --tails "$T/s-nofs")"
+fi
+
+# ---- the provider sweep -------------------------------------------------------------------------------------------
+if on provider provider; then
+  mkdir -p "$T/root/bin" "$T/ev" "$T/out"
+  # spec: tests/objc/lib/objc_fixture_provider.sh -- static_lib and declare_prefix, as objc-provider-test.sh uses them.
+  . "$HERE/lib/objc_fixture_provider.sh"
+  TAB_GROUP='{ "provider_id" : "fixture.nswindow.tabbing.v1", "class" : "NSWindow", "guard" : "absent-only",
+      "activation_root" : "__fixture_objc_activate_table", "required_frameworks" : [ "AppKit" ],
+      "framework_policy" : "strong-linked-before-root", "methods" : [
+        { "kind" : "-", "selector" : "tabbingIdentifier", "encoding" : "@16@0:8", "implementation_symbol" : "FixtureTab_tabbingIdentifier" },
+        { "kind" : "-", "selector" : "setTabbingIdentifier:", "encoding" : "v24@0:8@16", "implementation_symbol" : "FixtureTab_setTabbingIdentifier" },
+        { "kind" : "-", "selector" : "tabbingMode", "encoding" : "q16@0:8", "implementation_symbol" : "FixtureTab_tabbingMode" },
+        { "kind" : "-", "selector" : "setTabbingMode:", "encoding" : "v24@0:8q16", "implementation_symbol" : "FixtureTab_setTabbingMode" },
+        { "kind" : "+", "selector" : "allowsAutomaticWindowTabbing", "encoding" : "c16@0:8", "implementation_symbol" : "FixtureTab_allowsAutomaticWindowTabbing" },
+        { "kind" : "+", "selector" : "setAllowsAutomaticWindowTabbing:", "encoding" : "v20@0:8c16", "implementation_symbol" : "FixtureTab_setAllowsAutomaticWindowTabbing" } ] }'
+  TAB_SELS='tabbingIdentifier setTabbingIdentifier: tabbingMode setTabbingMode: allowsAutomaticWindowTabbing setAllowsAutomaticWindowTabbing:'
+  # The fixture group as objc-provider-test.sh's group_prefix builds it: table-provider.m (ARC, -Os), schema 2.
+  P="$T/g-tab"
+  mkdir -p "$P/lib" "$P/share/recaulk" "$P.objects"
+  fxcc -Os -fobjc-arc -fno-modules -fno-autolink -fPIC -Wall -c "$FX/table-provider.m" -o "$P.objects/table-provider.o" ||
+    fail 'compiling table-provider.m'
+  printf '%s  table-provider.m\n' "$(sha "$FX/table-provider.m")" >"$P.inputs"
+  static_lib "$P/lib/libfixture-objc.a" "$P.objects/table-provider.o"
+  declare_prefix "$P" "$P.inputs"
+  awk -v g="$(printf '%s' "$TAB_GROUP" | tr '\n' ' ')" '
+    /"schema" : 1,/ { sub(/1,/, "2,") }
+    /"providers" : \[$/ { print "  \"providers\" : [ " g " ],"; skip = 1; next }
+    skip && /^  \],$/ { skip = 0; next }
+    !skip' "$P/share/recaulk/objc-providers.json" >"$P.decl" && mv "$P.decl" "$P/share/recaulk/objc-providers.json"
+  # consumer NAME [CC-FLAGS...]: table-consumer.m and tail-table.S, with CC-FLAGS, linked with the group at
+  #       $T/root/bin/t-NAME, as the helper's link-args say.
+  consumer() {
+    cn=$1; shift
+    rc=0; "$DRYDOCK_OBJC" link-args --prefix "$P" --link-map "$T/root/bin/t-$cn.map" >"$T/args" 2>"$T/err" || rc=$?
+    [ "$rc" = 0 ] || fail "link args: exit $rc"
+    while IFS= read -r line; do set -- "$@" "$line"; done <"$T/args"
+    fxcc -O1 "$FX/table-consumer.m" "$FX/tail-table.S" "$@" -o "$T/root/bin/t-$cn" || fail "linking t-$cn"
+  }
+  # sweep NAME [PRESTRIP]: build evidence for t-NAME, then a strict analysis with the group; rc and $T/report.
+  sweep() {
+    a="$T/root/bin/t-$1"
+    rc=0; "$DRYDOCK_OBJC" evidence --artifact "$a" --prestrip "${2:-$a}" --source-root "$FX" --link-map "$a.map" \
+      --provider-prefix "$P" --references "$REF" --output "$T/ev/$1.json" 2>"$T/err" || rc=$?
+    [ "$rc" = 0 ] || fail "$1: build evidence exit $rc"
+    rc=0; "$DRYDOCK_OBJC" analyze --artifact "$a" --root "$T/root" --references "$REF" --report "$T/out/$1.json" --mode strict \
+      --build-evidence "$T/ev/$1.json" --provider-prefix "$P" 2>"$T/err" || rc=$?
+    ln -sf "$T/out/$1.json" "$T/report"
+  }
+  tab_verdict() { grep "\"selector\": \"$1\"" "$T/report" | grep '"function": "_main"' | sed -n 's/.*"verdict": "\([^"]*\)".*/\1/p' | sort -u | tr '\n' ' '; }
+  # entered NAME SITE KIND: cannot-measure, its one provider-foreign-entry SITE KIND the explored root, no member provided.
+  entered() {
+    [ "$rc" = 4 ] || fail "$1: exit $rc, want 4"
+    [ "$(grep -c '"code": "provider-foreign-entry"' "$T/report")" = 1 ] || fail "$1: $(grep -c '"code": "provider-foreign-entry"' "$T/report") foreign entries, want 1"
+    grep '"code": "provider-foreign-entry"' "$T/report" | grep -F -- ": $2 (in " | grep -F ") $3 0x" | grep -F '(in ___fixture_objc_activate_table)' >/dev/null ||
+      fail "$1: the foreign entry is not $2 $3 the root: $(grep -F '"code"' "$T/report" | head -3)"
+    for s in $TAB_SELS; do [ "$(tab_verdict "$s")" = "unsupported " ] || fail "$1: $s is '$(tab_verdict "$s")', want unsupported"; done
+  }
+  tf() { sym "$T/root/bin/t-$1" _tail_f; }
+
+  # spec: src/objc/macho-reader.c objc_image_refs -- the proven table neither branches nor may encode: the group is active.
+  consumer base; sweep base
+  [ "$rc" = 0 ] || fail "tail_table_not_foreign_entry: exit $rc: $(grep -F '"code"' "$T/report" | head -3)"
+  ! grep -F provider-foreign-entry "$T/report" >/dev/null || fail 'tail_table_not_foreign_entry: a foreign entry is reported'
+  for s in $TAB_SELS; do [ "$(tab_verdict "$s")" = "provided " ] || fail "tail_table_not_foreign_entry: $s is '$(tab_verdict "$s")', want provided"; done
+  # Positive control: without the ret the table's jmp is _tail_f's own code.
+  consumer fall -DTAIL_FALLTHROUGH; sweep fall
+  entered 'tail_fallthrough_counts' "$(hex "$(tf fall) + 7")" 'branches to'
+  # Each way in keeps the table code, and its jmp is the first reference into the root the sweep meets.
+  for v in JMP_REG:jmpreg:12 LSDA:lsda:8 LEA_OTHER:leaother:8 LEA_OWN:leaown:8 JTABLE:jtable:21 JCC_AFTER:jcc:13 CALL_AFTER:call:13 \
+           HIDDEN:hidden:8 REBASE:rebase:8 DESYNC:desync:8; do
+    d=${v%%:*} rest=${v#*:}; n=${rest%%:*} off=${rest#*:}
+    consumer "$n" "-DTAIL_$d"; sweep "$n"
+    entered "tail_${n}_counts (TAIL_$d)" "$(hex "$(tf "$n") + $off")" 'branches to'
+  done
+  # spec: src/objc/macho-reader.c tails_compute -- candidate tails only disprove: the hidden window into the table is
+  #       no finding of its own.
+  ! grep -F "$(sym "$T/root/bin/t-hidden" _tail_hidden | sed 's/^0x//')" "$T/out/hidden.json" >/dev/null ||
+    fail 'tail_hidden_no_new_finding: the report names _tail_hidden'
+  consumer sym0 -DTAIL_SYM=0
+  consumer sym "-DTAIL_SYM=$(hex "$(tf sym0) + 14")"; sweep sym
+  [ "$(tf sym)" = "$(tf sym0)" ] || fail 'tail_symbol_inside_counts: the absolute symbol moved _tail_f'
+  entered 'tail_symbol_inside_counts' "$(hex "$(tf sym) + 8")" 'branches to'
+  # A function start in the table, its symbol stripped: the bytes past it are _tail_mid's code, swept.
+  consumer fstart -DTAIL_FSTART
+  "$STRIP" -N _tail_mid "$T/root/bin/t-fstart" -o "$T/root/bin/t-fstart-nosym"
+  cp "$T/root/bin/t-fstart.map" "$T/root/bin/t-fstart-nosym.map"
+  sweep fstart-nosym
+  entered 'tail_function_start_inside_counts' "$(hex "$(tf fstart) + 17")" 'may encode'
+  # Without function starts the group is never credited at all; the harness case above shows no tail is proven.
+  consumer nofs -Wl,-no_function_starts; sweep nofs
+  [ "$rc" = 4 ] || fail "tail_no_function_starts_counts: exit $rc, want 4"
+  ! grep '"verdict": "provided"' "$T/report" >/dev/null || fail 'tail_no_function_starts_counts: a member is provided'
+fi
+passed=1
+echo 'PASS: objc-tail-test.sh'

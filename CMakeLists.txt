@@ -652,7 +652,7 @@ set_tests_properties(objc_strict_input PROPERTIES ENVIRONMENT "DRYDOCK_OBJC=${DR
 # resolves, which is find_package(MavericksShipyard)'s scripts. They fetch the
 # pinned SDKs and clang22, and the reference-set test regenerates the set, so
 # they take minutes.
-foreach(t arity attest binding classification closure compare dependency-map evidence-schema2 inline inline-map source-hash guard-evidence resolve refresh provider reader regexec report report-parity gh-acceptance line-order sdk-inventory sdk-signatures cli)
+foreach(t arity attest binding classification closure compare dependency-map evidence-schema2 inline inline-map source-hash guard-evidence resolve refresh provider reader regexec report report-parity gh-acceptance line-order sdk-inventory sdk-signatures tail cli)
   string(REPLACE "-" "_" n "${t}")
   if(t STREQUAL "cli")
     set(f cli-test.sh)
@@ -1611,6 +1611,6 @@ endforeach()
 # misspelled or renamed one stops the configure.
 foreach(t objc_reference_rebuild objc_compare objc_provider objc_classification objc_reference_set raise_corpus_test
           hdrref_table_rule_test objc_inline objc_closure objc_guard_evidence objc_attest objc_reader objc_regexec
-          objc_source_hash)
+          objc_source_hash objc_tail)
   set_property(TEST ${t} APPEND PROPERTY LABELS slow)
 endforeach()

@@ -104,6 +104,7 @@
 #include "arch_names.h"
 #include "mach_compat.h"
 #include "uleb.h"
+#include "exports.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -3472,7 +3473,12 @@ int objc_collect_artifacts(ObjcAnalysis *a) {
 
 /* ---- image view (report.h ObjcImage) ---------------------------------------------------------- */
 
-struct ObjcImage { Slice s; LcCtx c; uint8_t *buf; size_t size; };
+/* Function fn's candidate tail [start, end) (tails_compute), with the ways in found (why, TR_ bits; site, the first's). */
+typedef struct { uint64_t start, end, fn, site; uint32_t why; int proven; } Tail;
+
+struct ObjcImage { Slice s; LcCtx c; uint8_t *buf; size_t size; Tail *tails; size_t ntails; };
+
+static int tails_compute(ObjcImage *im);
 
 int objc_image_open(ObjcAnalysis *a, const char *path, ObjcImage **out) {
     FILE *f;
@@ -3516,6 +3522,7 @@ int objc_image_open(ObjcAnalysis *a, const char *path, ObjcImage **out) {
         return objc_fail(a, "malformed-macho", "x86_64", 0, "%s: not a linked 64-bit Mach-O image", name);
     }
     if (load_tables(&im->s, &im->c)) { objc_image_close(im); return OBJC_CANNOT_MEASURE; }
+    if (tails_compute(im)) { objc_image_close(im); return objc_fail(a, "out-of-memory", NULL, 0, "function tails"); }
     *out = im;
     return OBJC_OK;
 }
@@ -3525,6 +3532,7 @@ int objc_image_collect(ObjcAnalysis *a, const ObjcImage *im) { return collect_im
 void objc_image_close(ObjcImage *im) {
     if (!im) return;
     slice_close(&im->s);
+    free(im->tails);
     free(im->buf);
     free(im);
 }
@@ -3608,13 +3616,18 @@ static int in_pairs(const uint64_t *r, size_t n, uint64_t a) {
     return 0;
 }
 
-/* The code walk is the reader's (scan_function): each function of each code section decoded linearly, data in
- * code skipped, undecodable bytes swept for every rel32 or rip-relative disp32 alignment (sweep_undecodable). */
-int objc_image_refs(const ObjcImage *im, const uint64_t *ranges, size_t n, ObjcRefFn fn, void *ctx) {
-    const Slice *s = &im->s;
-    size_t i, k;
+/* The code walk's events in function [fs, stop): an instruction, undecodable bytes to stop, a skipped data-in-code entry. */
+typedef struct {
+    int (*ins)(void *ctx, uint64_t fs, uint64_t stop, uint64_t ip, const ObjcIns *in, const uint8_t *at);
+    int (*bad)(void *ctx, uint64_t fs, uint64_t stop, uint64_t ip, const uint8_t *at);
+    int (*dice)(void *ctx, uint64_t fs, uint64_t ip);
+    void *ctx;
+} CodeWalk;
+
+/* The reader's code walk (scan_function): each function of each code section decoded linearly, data in code skipped. */
+static int code_walk(const Slice *s, const CodeWalk *w) {
+    size_t i;
     int rc;
-    if (s->im.hdr->filetype == MH_EXECUTE && !(s->im.hdr->flags & MH_PIE)) return -1;
     for (i = 0; i < s->nsects; i++) {
         const Sect *x = &s->sects[i];
         const uint8_t *base;
@@ -3623,46 +3636,114 @@ int objc_image_refs(const ObjcImage *im, const uint64_t *ranges, size_t n, ObjcR
         ip = x->addr; end = x->addr + x->size;
         while (ip < end) {
             size_t lo = 0, hi = s->nstarts;
-            uint64_t stop = end, skip;
+            uint64_t stop = end, skip, fs = ip;
             ObjcIns in;
             while (lo < hi) { size_t mid = lo + (hi - lo) / 2; if (s->starts[mid] <= ip) lo = mid + 1; else hi = mid; }
             if (lo < s->nstarts && s->starts[lo] < end) stop = s->starts[lo];
             while (ip < stop) {
-                uint64_t t = 0;
-                int kind = -1;
-                if ((skip = dice_end(s, ip))) { ip = skip < stop ? skip : stop; continue; }
+                if ((skip = dice_end(s, ip))) {
+                    if (w->dice && (rc = w->dice(w->ctx, fs, ip))) return rc;
+                    ip = skip < stop ? skip : stop;
+                    continue;
+                }
                 if (objc_x86_decode(base + (ip - x->addr), (size_t)(stop - ip), ip, &in) != 0) {
-                    static const int tails[] = { 0, 1, 2, 4 };
-                    uint64_t j;
-                    int q;
-                    for (j = 0; ip + j + 4 <= stop; j++) {
-                        int32_t d;
-                        memcpy(&d, base + (ip + j - x->addr), 4);
-                        for (q = 0; q < 4; q++) {
-                            uint64_t tg = ip + j + 4 + (uint64_t)tails[q] + (uint64_t)(int64_t)d;
-                            if (in_pairs(ranges, n, tg) && (rc = fn(ctx, ip + j, tg, OBJC_REF_UNDECODED))) return rc;
-                        }
-                    }
+                    if (w->bad && (rc = w->bad(w->ctx, fs, stop, ip, base + (ip - x->addr)))) return rc;
                     ip = stop;
                     break;
                 }
-                if (objc_x86_is_call_rel(&in) || objc_x86_is_jmp_rel(&in) || objc_x86_is_jcc(&in)) {
-                    t = (uint64_t)objc_x86_rel_target(base + (ip - x->addr), &in, ip); kind = OBJC_REF_BRANCH;
-                } else if (in.riprel) {
-                    t = in.riptarget;
-                    kind = (objc_x86_is_ff(&in, 2) || objc_x86_is_ff(&in, 4)) ? OBJC_REF_BRANCH :
-                           in.map == 0 && in.op == 0x8D ? OBJC_REF_ADDR : objc_x86_reads_only(&in) ? OBJC_REF_LOAD : OBJC_REF_OTHER;
-                }
-                if (kind >= 0 && in_pairs(ranges, n, t) && (rc = fn(ctx, ip, t, kind))) return rc;
+                if (w->ins && (rc = w->ins(w->ctx, fs, stop, ip, &in, base + (ip - x->addr)))) return rc;
                 ip = in.next;
             }
         }
     }
+    return 0;
+}
+
+/* The candidate tail holding va, or NULL. */
+static Tail *tail_at(const Tail *t, size_t n, uint64_t va) {
+    size_t lo = 0, hi = n;
+    if (!n || va < t[0].start || va >= t[n - 1].end) return NULL;
+    while (lo < hi) { size_t mid = lo + (hi - lo) / 2; if (t[mid].start <= va) lo = mid + 1; else hi = mid; }
+    return lo && va < t[lo - 1].end ? (Tail *)&t[lo - 1] : NULL;
+}
+
+/* The candidate whose function, prefix and tail, [fn, end), holds va, or NULL. */
+static Tail *tail_function(const Tail *t, size_t n, uint64_t va) {
+    size_t lo = 0, hi = n;
+    while (lo < hi) { size_t mid = lo + (hi - lo) / 2; if (t[mid].fn <= va) lo = mid + 1; else hi = mid; }
+    return lo && va < t[lo - 1].end ? (Tail *)&t[lo - 1] : NULL;
+}
+
+int objc_image_in_proven_tail(const ObjcImage *im, uint64_t va) {
+    const Tail *t = tail_at(im->tails, im->ntails, va);
+    return t && t->proven;
+}
+
+typedef struct {
+    const ObjcImage *im;
+    const uint64_t *ranges; size_t n;
+    ObjcRefFn fn; void *ctx;
+    uint64_t fs, from;   /* the function being walked, and where its proven tail starts (UINT64_MAX: none) */
+} RefWalk;
+
+static uint64_t proven_from(RefWalk *r, uint64_t fs) {
+    if (fs != r->fs) {
+        const Tail *t = tail_function(r->im->tails, r->im->ntails, fs);
+        r->fs = fs; r->from = t && t->fn == fs && t->proven ? t->start : UINT64_MAX;
+    }
+    return r->from;
+}
+
+static int refs_ins(void *ctx, uint64_t fs, uint64_t stop, uint64_t ip, const ObjcIns *in, const uint8_t *at) {
+    RefWalk *r = ctx;
+    uint64_t t = 0;
+    int kind = -1;
+    (void)stop;
+    if (ip >= proven_from(r, fs)) return 0;
+    if (objc_x86_is_call_rel(in) || objc_x86_is_jmp_rel(in) || objc_x86_is_jcc(in)) {
+        t = (uint64_t)objc_x86_rel_target(at, in, ip); kind = OBJC_REF_BRANCH;
+    } else if (in->riprel) {
+        t = in->riptarget;
+        kind = (objc_x86_is_ff(in, 2) || objc_x86_is_ff(in, 4)) ? OBJC_REF_BRANCH :
+               in->map == 0 && in->op == 0x8D ? OBJC_REF_ADDR : objc_x86_reads_only(in) ? OBJC_REF_LOAD : OBJC_REF_OTHER;
+    }
+    return kind >= 0 && in_pairs(r->ranges, r->n, t) ? r->fn(r->ctx, ip, t, kind) : 0;
+}
+
+static const int WINDOW_TAILS[] = { 0, 1, 2, 4 };   /* the bytes a rel32 or disp32 may have after it */
+
+static int refs_bad(void *ctx, uint64_t fs, uint64_t stop, uint64_t ip, const uint8_t *at) {
+    RefWalk *r = ctx;
+    uint64_t j;
+    int q, rc;
+    if (ip >= proven_from(r, fs)) return 0;
+    for (j = 0; ip + j + 4 <= stop; j++) {
+        int32_t d;
+        memcpy(&d, at + j, 4);
+        for (q = 0; q < 4; q++) {
+            uint64_t tg = ip + j + 4 + (uint64_t)WINDOW_TAILS[q] + (uint64_t)(int64_t)d;
+            if (in_pairs(r->ranges, r->n, tg) && (rc = r->fn(r->ctx, ip + j, tg, OBJC_REF_UNDECODED))) return rc;
+        }
+    }
+    return 0;
+}
+
+/* Over the reader's code walk, undecodable bytes swept as sweep_undecodable does, and nothing from a proven tail. */
+int objc_image_refs(const ObjcImage *im, const uint64_t *ranges, size_t n, ObjcRefFn fn, void *ctx) {
+    const Slice *s = &im->s;
+    RefWalk r;
+    CodeWalk w;
+    size_t k;
+    int rc;
+    if (s->im.hdr->filetype == MH_EXECUTE && !(s->im.hdr->flags & MH_PIE)) return -1;
+    r.im = im; r.ranges = ranges; r.n = n; r.fn = fn; r.ctx = ctx; r.fs = UINT64_MAX; r.from = UINT64_MAX;
+    w.ins = refs_ins; w.bad = refs_bad; w.dice = NULL; w.ctx = &r;
+    if ((rc = code_walk(s, &w))) return rc;
     for (k = 0; k < s->res.rebases.n; k++) {
-        const mrb_slot *r = &s->res.rebases.v[k];
+        const mrb_slot *rb = &s->res.rebases.v[k];
         uint64_t va, v;
-        if (r->type != REBASE_TYPE_POINTER || r->seg >= s->res.nsegs) continue;
-        va = s->res.segs[r->seg].vmaddr + r->off;
+        if (rb->type != REBASE_TYPE_POINTER || rb->seg >= s->res.nsegs) continue;
+        va = s->res.segs[rb->seg].vmaddr + rb->off;
         if (read64(s, va, &v) == 0 && in_pairs(ranges, n, v) && (rc = fn(ctx, va, v, OBJC_REF_POINTER))) return rc;
     }
     return 0;
@@ -3777,4 +3858,453 @@ int objc_image_lsda(const ObjcImage *im, const uint64_t *ranges, size_t n, uint6
         }
     }
     return 0;
+}
+
+/* ---- function tails --------------------------------------------------------------------------- */
+
+/* Each way into a candidate tail that keeps it code; tail_lea_ok alone decides TR_LEA. */
+enum {
+    TR_DICE = 1u << 0, TR_INDIRECT = 1u << 1, TR_LSDA = 1u << 2, TR_SYMBOL = 1u << 3, TR_REBASE = 1u << 4,
+    TR_UNWIND = 1u << 5, TR_REF = 1u << 6, TR_UNDECODED = 1u << 7, TR_LEA = 1u << 8, TR_DESYNC = 1u << 9,
+    TR_ROOT = 1u << 10, TR_IMP = 1u << 11, TR_EXPORT = 1u << 12, TR_SWIFT = 1u << 13, TR_PAD = 1u << 14,
+    TR_PERSONALITY = 1u << 15, TR_UNREAD = 1u << 16
+};
+static const char *const TR_NAME[] = {
+    "data-in-code", "indirect-transfer", "lsda", "symbol", "rebased-pointer", "unwind-start", "reference", "undecoded",
+    "lea", "desync", "root", "imp", "export", "swift-relative", "landing-pad", "personality", "unreadable",
+};
+
+typedef struct {
+    const Slice *s;
+    Tail *t; size_t n, cap;
+    uint8_t *bits; uint64_t blo, bhi;   /* one bit per byte of code: an instruction of some prefix starts there */
+    uint64_t fs, maxt, site;            /* the function being walked, its prefix's farthest branch target */
+    uint32_t why;
+    int state;                          /* 1 in a prefix, 2 past one, 0 no prefix (not a function start, or it failed) */
+    int oom;
+} TailScan;
+
+static void tail_note(Tail *t, uint32_t why, uint64_t site) {
+    if (!t->why) t->site = site;
+    t->why |= why;
+}
+static void tail_hit(TailScan *c, uint64_t va, uint32_t why, uint64_t site) {
+    Tail *t = tail_at(c->t, c->n, va);
+    if (t) tail_note(t, why, site);
+}
+static int prefix_start(const TailScan *c, uint64_t va) {
+    return va >= c->blo && va < c->bhi && (c->bits[(va - c->blo) >> 3] >> ((va - c->blo) & 7) & 1);
+}
+
+/* A relative call, jmp, jcc or loop, and its target. */
+static int rel_branch(const ObjcIns *in, const uint8_t *at, uint64_t ip, uint64_t *t) {
+    if (in->map == 0 && in->op >= 0xE0 && in->op <= 0xE2) {
+        int8_t d;
+        memcpy(&d, at + in->len - 1, 1);
+        *t = in->next + (uint64_t)(int64_t)d;
+        return 1;
+    }
+    if (!objc_x86_is_call_rel(in) && !objc_x86_is_jmp_rel(in) && !objc_x86_is_jcc(in)) return 0;
+    *t = (uint64_t)objc_x86_rel_target(at, in, ip);
+    return 1;
+}
+static int got_tail_call(const ObjcIns *in) { return objc_x86_is_ff(in, 4) && in->riprel; }
+
+static void scan_enter(TailScan *c, uint64_t fs) {
+    size_t lo = 0, hi = c->s->nfstarts;
+    if (fs == c->fs) return;
+    while (lo < hi) { size_t mid = lo + (hi - lo) / 2; if (c->s->fstarts[mid] < fs) lo = mid + 1; else hi = mid; }
+    c->fs = fs; c->state = lo < c->s->nfstarts && c->s->fstarts[lo] == fs; c->maxt = 0; c->why = 0; c->site = 0;
+}
+static void scan_why(TailScan *c, uint32_t why, uint64_t site) {
+    if (!c->why) c->site = site;
+    c->why |= why;
+}
+
+/* A real function start's prefix runs to the first ret, jmp rel, ud2, hlt or GOT tail call no earlier branch passes. */
+static int scan_ins(void *ctx, uint64_t fs, uint64_t stop, uint64_t ip, const ObjcIns *in, const uint8_t *at) {
+    TailScan *c = ctx;
+    uint64_t tg;
+    scan_enter(c, fs);
+    if (c->state != 1) return 0;
+    c->bits[(ip - c->blo) >> 3] |= (uint8_t)(1u << ((ip - c->blo) & 7));
+    if (rel_branch(in, at, ip, &tg) && tg >= fs && tg < stop && tg > c->maxt) c->maxt = tg;
+    if (((in->map == 0 && (in->op == 0xCA || in->op == 0xCB || in->op == 0xCF)) || objc_x86_is_ff(in, 2) ||
+         objc_x86_is_ff(in, 3) || objc_x86_is_ff(in, 4) || objc_x86_is_ff(in, 5)) && !got_tail_call(in))
+        scan_why(c, TR_INDIRECT, ip);
+    if (!((in->map == 0 && (in->op == 0xC3 || in->op == 0xC2 || in->op == 0xEB || in->op == 0xE9 || in->op == 0xF4)) ||
+          (in->map == 1 && in->op == 0x0B) || got_tail_call(in)) || c->maxt >= in->next)
+        return 0;
+    c->state = 2;
+    if (in->next >= stop) return 0;
+    if (c->n == c->cap) {
+        Tail *g = realloc(c->t, (c->cap = c->cap ? c->cap * 2 : 256) * sizeof *g);
+        if (!g) { c->oom = 1; return 1; }
+        c->t = g;
+    }
+    c->t[c->n].start = in->next; c->t[c->n].end = stop; c->t[c->n].fn = fs;
+    c->t[c->n].why = c->why; c->t[c->n].site = c->site; c->t[c->n].proven = 0;
+    c->n++;
+    return 0;
+}
+static int scan_bad(void *ctx, uint64_t fs, uint64_t stop, uint64_t ip, const uint8_t *at) {
+    TailScan *c = ctx;
+    (void)stop; (void)ip; (void)at;
+    scan_enter(c, fs);
+    if (c->state == 1) c->state = 0;
+    return 0;
+}
+static int scan_dice(void *ctx, uint64_t fs, uint64_t ip) {
+    TailScan *c = ctx;
+    scan_enter(c, fs);
+    if (c->state == 1) scan_why(c, TR_DICE, ip);
+    return 0;
+}
+
+/* Each reference into a tail from outside its function, lea from its prefix, and branch between its prefix's instructions. */
+static int check_ins(void *ctx, uint64_t fs, uint64_t stop, uint64_t ip, const ObjcIns *in, const uint8_t *at) {
+    TailScan *c = ctx;
+    Tail *t;
+    uint64_t tg;
+    int rel = rel_branch(in, at, ip, &tg), lea = !rel && in->riprel && in->map == 0 && in->op == 0x8D;
+    (void)fs; (void)stop;
+    if (!rel && !in->riprel) return 0;
+    if (!rel) tg = in->riptarget;
+    if (!(t = tail_function(c->t, c->n, tg)) || (ip >= t->start && ip < t->end)) return 0;
+    if (tg >= t->start && (ip < t->fn || ip >= t->end)) tail_note(t, TR_REF, ip);
+    if (lea && ip >= t->fn && ip < t->start) tail_note(t, TR_LEA, ip);
+    if (rel && tg < t->start && !prefix_start(c, tg)) tail_note(t, TR_DESYNC, ip);
+    return 0;
+}
+/* Undecodable bytes outside a tail's own function that may encode a rel32 or disp32 into it. */
+static int check_bad(void *ctx, uint64_t fs, uint64_t stop, uint64_t ip, const uint8_t *at) {
+    TailScan *c = ctx;
+    uint64_t j;
+    int q;
+    (void)fs;
+    for (j = 0; ip + j + 4 <= stop; j++) {
+        int32_t d;
+        memcpy(&d, at + j, 4);
+        for (q = 0; q < 4; q++) {
+            Tail *t = tail_at(c->t, c->n, ip + j + 4 + (uint64_t)WINDOW_TAILS[q] + (uint64_t)(int64_t)d);
+            if (t && (ip + j < t->fn || ip + j >= t->end)) tail_note(t, TR_UNDECODED, ip + j);
+        }
+    }
+    return 0;
+}
+
+/* The landing pads an LSDA at lva names for the function at fn; -1 when it does not read. */
+static int tail_pads(TailScan *c, uint64_t fn, uint64_t lva) {
+    const Sect *lx = sect_of(c->s, lva);
+    const uint8_t *p, *q, *cse;
+    uint64_t len, v[3];
+    int enc, j, k;
+    if (!lx || !(p = bytes_at(c->s, lva, lx->size - (lva - lx->addr)))) return -1;
+    q = p + (lx->size - (lva - lx->addr));
+    if (q - p < 3 || *p++ != 0xff) return -1;                   /* lpStart: the function's start */
+    if (*p++ != 0xff) { if (!(k = mu_decode(p, q, &len))) return -1; p += k; }
+    if (p >= q) return -1;
+    enc = *p++;
+    if (enc != 0x01 && enc != 0x03) return -1;
+    if (!(k = mu_decode(p, q, &len)) || len > (uint64_t)(q - p - k)) return -1;
+    p += k; cse = p + len;
+    while (p < cse) {
+        for (j = 0; j < 3; j++) {
+            if (enc == 0x03) { if (cse - p < 4) return -1; v[j] = rd32(p); p += 4; }
+            else { if (!(k = mu_decode(p, cse, &v[j]))) return -1; p += k; }
+        }
+        if (!(k = mu_decode(p, cse, &len))) return -1;
+        p += k;
+        if (v[2]) tail_hit(c, fn + v[2], TR_PAD, fn + v[2]);
+    }
+    return p == cse ? 0 : -1;
+}
+static void tail_lsda(TailScan *c, uint64_t lo, uint64_t hi) {
+    Tail *t = tail_function(c->t, c->n, lo);
+    size_t i = t ? (size_t)(t - c->t) : 0;
+    if (!t) while (i < c->n && c->t[i].fn < lo) i++;
+    for (; i < c->n && c->t[i].fn < hi; i++) tail_note(&c->t[i], TR_LSDA, lo);
+}
+static uint32_t rd16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
+
+/* The CIE at b + cie: its pointer and LSDA encodings and 'z', its personality a tail hit; -1 when it does not read. */
+static int tail_cie(TailScan *c, const uint8_t *b, uint64_t size, uint64_t addr, uint64_t cie, uint8_t *renc,
+                    uint8_t *lenc, int *hasz) {
+    const uint8_t *q, *qend;
+    const char *aug, *a;
+    uint64_t tmp;
+    uint32_t clen;
+    if (cie + 8 > size) return -1;
+    memcpy(&clen, b + cie, 4);
+    if (clen > size - cie - 4 || clen < 5) return -1;
+    q = b + cie + 9; qend = b + cie + 4 + clen;   /* past length, id, version */
+    aug = (const char *)q;
+    while (q < qend && *q) q++;
+    if (q >= qend) return -1;
+    q++;
+    if (eh_uleb(&q, qend, &tmp) || eh_uleb(&q, qend, &tmp) || eh_uleb(&q, qend, &tmp)) return -1;
+    *renc = 0; *lenc = 0xff; *hasz = 0;
+    for (a = aug; *a; a++) {
+        if (*a == 'z') { if (eh_uleb(&q, qend, &tmp)) return -1; *hasz = 1; }
+        else if (*a == 'R') { if (q >= qend) return -1; *renc = *q++; }
+        else if (*a == 'L') { if (q >= qend) return -1; *lenc = *q++; }
+        else if (*a == 'P') {
+            uint64_t pv;
+            uint8_t penc;
+            if (q >= qend) return -1;
+            penc = *q++;
+            if (eh_ptr(&q, qend, penc, addr + (uint64_t)(q - b), &pv)) return -1;
+            tail_hit(c, pv, TR_PERSONALITY, addr + cie);
+        } else if (*a != 'S') return -1;
+    }
+    return 0;
+}
+
+/* Each function start __unwind_info and __eh_frame name, each LSDA's function and landing pads, each personality. */
+static int tail_unwind(TailScan *c) {
+    const Slice *s = c->s;
+    const struct segment_command_64 *text = mi_find_segment(&s->im, "__TEXT");
+    size_t i;
+    for (i = 0; i < s->nsects; i++) {
+        const Sect *x = &s->sects[i];
+        const uint8_t *b;
+        if (strcmp(x->seg, "__TEXT")) continue;
+        if (!strcmp(x->sect, "__unwind_info")) {
+            uint32_t idxoff, idxn, k, e, lo, hi;
+            if (!text || x->size < 28 || !(b = bytes_at(s, x->addr, x->size)) || rd32(b) != 1) return -1;
+            idxoff = rd32(b + 20); idxn = rd32(b + 24);
+            if (idxoff > x->size || (uint64_t)idxn * 12 > x->size - idxoff) return -1;
+            for (k = 0; k < idxn; k++) {
+                const uint8_t *f = b + idxoff + (size_t)k * 12;
+                uint32_t fo = rd32(f), so = rd32(f + 4);
+                tail_hit(c, text->vmaddr + fo, TR_UNWIND, text->vmaddr + fo);
+                if (!so || k + 1 == idxn) continue;
+                if (so > x->size - 8) return -1;
+                if (rd32(b + so) == 2) {
+                    uint32_t epo = rd16(b + so + 4), ec = rd16(b + so + 6);
+                    if ((uint64_t)so + epo + (uint64_t)ec * 8 > x->size) return -1;
+                    for (e = 0; e < ec; e++) {
+                        uint64_t va = text->vmaddr + rd32(b + so + epo + (size_t)e * 8);
+                        tail_hit(c, va, TR_UNWIND, va);
+                    }
+                } else if (rd32(b + so) == 3) {
+                    uint32_t epo = rd16(b + so + 4), ec = rd16(b + so + 6);
+                    if ((uint64_t)so + epo + (uint64_t)ec * 4 > x->size) return -1;
+                    for (e = 0; e < ec; e++) {
+                        uint64_t va = text->vmaddr + fo + (rd32(b + so + epo + (size_t)e * 4) & 0xFFFFFF);
+                        tail_hit(c, va, TR_UNWIND, va);
+                    }
+                } else return -1;
+            }
+            if (!idxn) continue;
+            lo = rd32(b + idxoff + 8); hi = rd32(b + idxoff + (size_t)(idxn - 1) * 12 + 8);
+            if (lo > hi || hi > x->size || (hi - lo) % 8) return -1;
+            for (k = lo; k < hi; k += 8) {
+                uint64_t fn = text->vmaddr + rd32(b + k);
+                tail_lsda(c, fn, fn + 1);
+                if (tail_pads(c, fn, text->vmaddr + rd32(b + k + 4))) return -1;
+            }
+        } else if (!strcmp(x->sect, "__eh_frame")) {
+            uint64_t o = 0;
+            if (!(b = bytes_at(s, x->addr, x->size))) return -1;
+            while (o + 8 <= x->size) {
+                uint32_t len, id;
+                uint8_t renc, lenc;
+                int hasz;
+                memcpy(&len, b + o, 4);
+                if (!len) break;
+                if (len == 0xffffffffu || len > x->size - o - 4) return -1;
+                memcpy(&id, b + o + 4, 4);
+                if (!id) { if (tail_cie(c, b, x->size, x->addr, o, &renc, &lenc, &hasz)) return -1; }
+                else {
+                    const uint8_t *p = b + o + 8, *end = b + o + 4 + len;
+                    uint64_t beg, range, augl, lsda = 0;
+                    if (id > o + 4 || tail_cie(c, b, x->size, x->addr, o + 4 - id, &renc, &lenc, &hasz)) return -1;
+                    if (eh_ptr(&p, end, renc, x->addr + (uint64_t)(p - b), &beg) || eh_ptr(&p, end, renc & 0x0f, 0, &range))
+                        return -1;
+                    tail_hit(c, beg, TR_UNWIND, x->addr + o);
+                    if (lenc != 0xff) {
+                        if (!hasz || eh_uleb(&p, end, &augl) || eh_ptr(&p, end, lenc, x->addr + (uint64_t)(p - b), &lsda)) return -1;
+                        if (lsda) { tail_lsda(c, beg, beg + range); if (tail_pads(c, beg, lsda)) return -1; }
+                    }
+                }
+                o += 4 + len;
+            }
+        }
+    }
+    return 0;
+}
+
+typedef struct { TailScan *c; uint64_t base; } TailTrie;
+
+static int tail_export(const mexp_terminal *t, void *ctx) {
+    TailTrie *x = ctx;
+    const uint8_t *p = t->info;
+    uint64_t v;
+    int k;
+    if (t->flags & EXPORT_SYMBOL_FLAGS_REEXPORT) return 0;
+    if (!(k = mu_decode(p, t->info_end, &v))) return 1;
+    p += k;
+    tail_hit(x->c, x->base + v, TR_EXPORT, x->base + v);
+    if ((t->flags & EXPORT_SYMBOL_FLAGS_KIND_MASK) == 0x02) tail_hit(x->c, v, TR_EXPORT, v);   /* absolute: lld writes it less the base */
+    if (t->flags & EXPORT_SYMBOL_FLAGS_STUB_AND_RESOLVER) {
+        if (!mu_decode(p, t->info_end, &v)) return 1;
+        tail_hit(x->c, x->base + v, TR_EXPORT, x->base + v);
+    }
+    return 0;
+}
+
+typedef struct { TailScan *c; uint64_t text; int bad; } TailLc;
+
+/* The entry point (LC_MAIN, a thread command's rip) and the export trie. */
+static int tail_lc(const struct load_command *lc, void *ctx) {
+    TailLc *l = ctx;
+    const Slice *s = l->c->s;
+    if (lc->cmd == LC_MAIN) {
+        const struct entry_point_command *e = (const void *)lc;
+        tail_hit(l->c, l->text + e->entryoff, TR_ROOT, l->text + e->entryoff);
+    } else if (lc->cmd == LC_UNIXTHREAD || lc->cmd == LC_THREAD) {
+        const uint8_t *p = (const uint8_t *)lc + 8, *end = (const uint8_t *)lc + lc->cmdsize;
+        while (end - p >= 8) {
+            uint32_t flavor = rd32(p), count = rd32(p + 4);
+            p += 8;
+            if ((uint64_t)count * 4 > (uint64_t)(end - p)) { l->bad = 1; return 0; }
+            if (flavor == 4) {   /* x86_THREAD_STATE64: rip after rax..r15 */
+                uint64_t rip;
+                if (count < 34) { l->bad = 1; return 0; }
+                memcpy(&rip, p + 16 * 8, 8);
+                tail_hit(l->c, rip, TR_ROOT, rip);
+            }
+            p += (size_t)count * 4;
+        }
+    } else if (lc->cmd == LC_DYLD_INFO || lc->cmd == LC_DYLD_INFO_ONLY || lc->cmd == LC_DYLD_EXPORTS_TRIE) {
+        uint32_t off, size;
+        TailTrie x;
+        const char *why = NULL;
+        if (lc->cmd == LC_DYLD_EXPORTS_TRIE) { off = ((const struct linkedit_data_command *)lc)->dataoff; size = ((const struct linkedit_data_command *)lc)->datasize; }
+        else { off = ((const struct dyld_info_command *)lc)->export_off; size = ((const struct dyld_info_command *)lc)->export_size; }
+        x.c = l->c; x.base = l->text;
+        if (size && (!mo_fits(off, size, s->im.size) || mexp_trie_walk(s->im.buf + off, size, tail_export, &x, &why) != MEXP_WALK_DONE))
+            l->bad = 1;
+    }
+    return 0;
+}
+
+/* Each implementation a method list names, a relative list's included. */
+static int tail_imps(TailScan *c) {
+    const Slice *s = c->s;
+    mml_walk w;
+    uint32_t i, e;
+    memset(&w, 0, sizeof w);
+    if (mml_walk_image(&s->im, &w) != MML_OK) return -1;
+    for (i = 0; i < w.n; i++) {
+        const mml_ref *r = &w.refs[i];
+        uint32_t es = r->header & ~MML_FLAG_MASK;
+        int rel = (r->header & MML_RELATIVE) != 0;
+        if (es < (rel ? MML_REL_ENTSIZE : MML_ABS_ENTSIZE)) { mml_walk_free(&w); return -1; }
+        for (e = 0; e < r->count; e++) {
+            uint64_t ev = r->list_va + 8 + (uint64_t)e * es, imp;
+            const uint8_t *p = bytes_at(s, ev + (rel ? 8 : 16), rel ? 4 : 8);
+            if (!p) { mml_walk_free(&w); return -1; }
+            if (rel) imp = ev + 8 + (uint64_t)(int64_t)(int32_t)rd32(p);
+            else memcpy(&imp, p, 8);
+            tail_hit(c, imp, TR_IMP, ev);
+        }
+    }
+    mml_walk_free(&w);
+    return 0;
+}
+
+/* Whether a tail its own prefix takes the address of is only read as data: not yet decided, so never. */
+static int tail_lea_ok(const TailScan *c, const Tail *t) { (void)c; return !(t->why & TR_LEA); }
+
+static int cmp_tail(const void *x, const void *y) {
+    const Tail *a = x, *b = y;
+    return a->start < b->start ? -1 : a->start > b->start;
+}
+
+/* Every function's candidate tail, proven when no way in (TR_) is found, in one pass; 0, or -1 out of memory. */
+static int tails_compute(ObjcImage *im) {
+    const Slice *s = &im->s;
+    const struct segment_command_64 *text = mi_find_segment(&s->im, "__TEXT");
+    TailScan c;
+    CodeWalk w;
+    TailLc l;
+    size_t i, k;
+    int unread = 0;
+    if (!text || (s->im.hdr->filetype == MH_EXECUTE && !(s->im.hdr->flags & MH_PIE))) return 0;
+    memset(&c, 0, sizeof c);
+    c.s = s; c.fs = UINT64_MAX; c.blo = UINT64_MAX;
+    for (i = 0; i < s->nsects; i++)
+        if (is_code_sect(&s->sects[i])) {
+            if (s->sects[i].addr < c.blo) c.blo = s->sects[i].addr;
+            if (s->sects[i].addr + s->sects[i].size > c.bhi) c.bhi = s->sects[i].addr + s->sects[i].size;
+        }
+    if (c.blo >= c.bhi || c.bhi - c.blo > ((uint64_t)1 << 34)) return 0;
+    if (!(c.bits = calloc((size_t)((c.bhi - c.blo + 7) / 8), 1))) return -1;
+    w.ins = scan_ins; w.bad = scan_bad; w.dice = scan_dice; w.ctx = &c;
+    code_walk(s, &w);
+    if (c.oom) { free(c.bits); free(c.t); return -1; }
+    if (c.n) qsort(c.t, c.n, sizeof *c.t, cmp_tail);
+    w.ins = check_ins; w.bad = check_bad; w.dice = NULL;
+    code_walk(s, &w);
+    free(c.bits); c.bits = NULL;
+    for (i = 0; i < s->nsyms; i++) {
+        const struct nlist_64 *n = &s->nl[i];
+        if ((n->n_type & N_STAB) || (n->n_type & N_TYPE) != N_UNDF) tail_hit(&c, n->n_value, TR_SYMBOL, n->n_value);
+    }
+    for (k = 0; k < s->res.rebases.n; k++) {
+        const mrb_slot *r = &s->res.rebases.v[k];
+        const uint8_t *p;
+        uint64_t va, v = 0;
+        if (r->seg >= s->res.nsegs) continue;
+        va = s->res.segs[r->seg].vmaddr + r->off;
+        if (r->type == REBASE_TYPE_POINTER) { if (read64(s, va, &v)) continue; }
+        else if ((p = bytes_at(s, va, 4))) v = rd32(p);
+        else continue;
+        tail_hit(&c, v, TR_REBASE, va);
+    }
+    for (i = 0; i < s->a->n_bridge_roots; i++) tail_hit(&c, s->a->bridge_roots[i], TR_ROOT, s->a->bridge_roots[i]);
+    for (i = 0; i < s->nsects; i++) {
+        const Sect *x = &s->sects[i];
+        const uint8_t *b;
+        uint64_t o;
+        if ((x->flags & SECTION_TYPE) == S_INIT_FUNC_OFFSETS) {
+            if (!(b = bytes_at(s, x->addr, x->size))) { unread = 1; continue; }
+            for (o = 0; o + 4 <= x->size; o += 4) tail_hit(&c, text->vmaddr + rd32(b + o), TR_ROOT, x->addr + o);
+        }
+        if (!strncmp(x->sect, "__swift5_", 9)) {
+            if (!(b = bytes_at(s, x->addr, x->size))) { unread = 1; continue; }
+            for (o = 0; o + 4 <= x->size; o += 4) {
+                uint64_t tg = x->addr + o + (uint64_t)(int64_t)(int32_t)rd32(b + o);
+                tail_hit(&c, tg, TR_SWIFT, x->addr + o); tail_hit(&c, tg & ~(uint64_t)1, TR_SWIFT, x->addr + o);
+                tail_hit(&c, tg & ~(uint64_t)3, TR_SWIFT, x->addr + o);
+            }
+        }
+    }
+    l.c = &c; l.text = text->vmaddr; l.bad = 0;
+    mi_each_lc(&s->im, tail_lc, &l);
+    if (l.bad || tail_unwind(&c) || tail_imps(&c)) unread = 1;
+    for (i = 0; i < c.n; i++) {
+        if (unread) tail_note(&c.t[i], TR_UNREAD, c.t[i].start);
+        c.t[i].proven = !(c.t[i].why & ~TR_LEA) && tail_lea_ok(&c, &c.t[i]);
+    }
+    im->tails = c.t; im->ntails = c.n;
+    return 0;
+}
+
+size_t objc_image_ntails(const ObjcImage *im) { return im->ntails; }
+
+const char *objc_image_tail(const ObjcImage *im, size_t i, uint64_t *fn, uint64_t *start, uint64_t *end, uint64_t *site,
+                            char *why, size_t n) {
+    const Tail *t;
+    size_t k, used = 0;
+    if (i >= im->ntails || !n) return NULL;
+    t = &im->tails[i];
+    *fn = t->fn; *start = t->start; *end = t->end; *site = t->site;
+    why[0] = 0;
+    if (t->proven) { snprintf(why, n, "proven"); return why; }
+    for (k = 0; k < sizeof TR_NAME / sizeof *TR_NAME; k++)
+        if (t->why & (1u << k) && used < n) used += (size_t)snprintf(why + used, n - used, "%s%s", used ? "," : "", TR_NAME[k]);
+    return why;
 }
