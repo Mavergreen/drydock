@@ -722,11 +722,20 @@ const char *objc_image_nlist(const ObjcImage *im, size_t i, uint8_t *type, uint6
  * jump through a rip-relative slot (BRANCH, the target or the slot); a rip-relative operand only read
  * (objc_x86_reads_only: LOAD), taken by lea (ADDR), or used any other way (OTHER); a REBASE_TYPE_POINTER slot
  * holding it (POINTER, site the slot); or undecodable bytes that may encode it as a rel32 or disp32 (UNDECODED,
- * site the bytes' address). Code is walked as the reader scans it. 0; fn's nonzero return, which stops the walk;
- * or -1 for an executable that is not position-independent, whose code may refer by absolute address. */
+ * site the bytes' address). Code is walked as the reader scans it, but for a proven tail, which refers to nothing.
+ * 0; fn's nonzero return, which stops the walk; or -1 for an executable that is not position-independent, whose
+ * code may refer by absolute address. */
 enum { OBJC_REF_BRANCH, OBJC_REF_LOAD, OBJC_REF_ADDR, OBJC_REF_OTHER, OBJC_REF_POINTER, OBJC_REF_UNDECODED };
 typedef int (*ObjcRefFn)(void *ctx, uint64_t site, uint64_t target, int kind);
 int objc_image_refs(const ObjcImage *im, const uint64_t *ranges, size_t n, ObjcRefFn fn, void *ctx);
+/* 1 when va lies in a proven tail: bytes after a function's last reachable terminator, to its next start, that
+ * nothing in the image can reach as code (macho-reader.c tails_compute). */
+int objc_image_in_proven_tail(const ObjcImage *im, uint64_t va);
+/* Candidate tail i (in address order): its function, [start, end), and "proven" or the ways in that keep it code,
+ * comma-separated into why (n bytes), the first found at *site; NULL past the end. */
+size_t objc_image_ntails(const ObjcImage *im);
+const char *objc_image_tail(const ObjcImage *im, size_t i, uint64_t *fn, uint64_t *start, uint64_t *end, uint64_t *site,
+                            char *why, size_t n);
 /* Bound data slot i (in address order): its symbol, and its address in *va; NULL past the end. */
 size_t objc_image_nbinds(const ObjcImage *im);
 const char *objc_image_bind(const ObjcImage *im, size_t i, uint64_t *va);
