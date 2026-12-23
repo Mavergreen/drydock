@@ -1047,7 +1047,7 @@ static int write_rule(const Ins *x0, int r, int *known) {
     /* 0F 38 / 0F 3A and VEX: only these write a general-purpose register (movbe, crc32, pextr*,
      * extractps, the BMI group, movmsk, movd/movq to r/m, pextrw, cvt*2si); treat them as
      * writing any register. Everything else in these maps writes vector registers or memory. */
-    if (x->map == 2) return COARSE(op == 0xF0 || op == 0xF1);
+    if (x->map == 2) return op == 0xF6 ? dst_reg : COARSE(op == 0xF0 || op == 0xF1);
     if (x->map == 3) return COARSE(op >= 0x14 && op <= 0x17);
     if (x->map == 4) {
         if (x->vexmap == 1) return COARSE(op == 0x50 || op == 0xD7 || op == 0x7E || op == 0xC5 || op == 0x2C || op == 0x2D);

@@ -183,8 +183,18 @@ uint16_t objc_x86_gpr_reads(const ObjcIns *x0, int mem) {
             return m;   /* vector registers in reg/rm */
         return 0xFFFF;
     }
-    if (x->map == 2) { if ((op == 0xF0 || op == 0xF1) && rm) R(x->rm); return m; }
+    if (x->map == 2) {
+        if (op == 0xF6) { R(x->reg); if (rm) R(x->rm); return m; }   /* adcx, adox: the destination is also read */
+        if ((op == 0xF0 || op == 0xF1) && rm) R(x->rm);
+        if (op == 0xF1 || (op == 0xF0 && x->f2)) R(x->reg);   /* movbe m,r stores reg; crc32 accumulates into it */
+        if (op == 0xF0 || op == 0xF1) return m;
+        /* Legacy 0F 38 is vector arithmetic (pshufb..pcmpgtq, pmovsx/zx, pmulld, the sha and aes ops),
+         * which reads no general-purpose register; movdiri, wruss, invept and the rest read one. */
+        if (op <= 0x41 || (op >= 0xC8 && op <= 0xCF) || (op >= 0xDB && op <= 0xDF)) return m;
+        return 0xFFFF;
+    }
     if (x->map == 3 || (x->map == 4 && x->vexmap == 3 && op != 0xF0)) { if ((op == 0x20 || op == 0x22) && rm) R(x->rm); return m; }
+    if (x->map == 4 && x->vexmap == 1 && (op == 0x6E || op == 0x2A || op == 0xC4)) { if (rm) R(x->rm); return m; }
     if (x->map == 4 && (x->vexmap == 1 || (x->vexmap == 2 && op < 0xF0))) return m;
     /* EVEX reads a general-purpose register only as an address, or as the r/m source of these:
      * movd/movq/movw to a vector, the int-to-float conversions, pinsr*, and broadcasts from a GPR. */

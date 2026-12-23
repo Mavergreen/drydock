@@ -531,6 +531,29 @@ awk -F '\t' -v a="$a" '$1 == "error" && $2 == "indirect-objc-entry" && $4 == a &
   $5 == "objc entry point in r15 is read other than to call through it (a spill, a copy or an escape)"' "$T/out" |
   grep . >/dev/null || fail "entry-vex-regs: _index_r15 is not refused at $a as a read of r15"
 [ "$(grep -c '^error	indirect-objc-entry	' "$T/out")" = 2 ] || fail "entry-vex-regs: $(grep -c '^error	indirect-objc-entry	' "$T/out") refusals, want 2 (_base_rdi is no read of rdi)"
+# spec: src/objc/x86.c objc_x86_gpr_reads -- an entry point read by adcx/adox, a VEX move or conversion from a GPR, or a movbe store
+#       is read other than to call through it (tests/objc/fixtures/entry-gpr-reads.S; each reader is at its function + 7).
+art="$T/entry-gpr-reads"
+cc22 "$FX/entry-gpr-reads.S" -o "$art" -lobjc
+read_refs "$art"
+refused 'entry-gpr-reads' indirect-objc-entry
+for fn in adcx_reg adox_rm vmovq vcvtsi2sd vpinsrw movbe crc32 movdiri wruss; do
+  a=$("$NM" "$art" | awk -v n="_$fn" '$3 == n { print $1 }')
+  [ -n "$a" ] || fail "entry-gpr-reads: no symbol _$fn"
+  a=$(printf '0x%x' "$((0x$a + 7))")
+  awk -F '\t' -v a="$a" '$1 == "error" && $2 == "indirect-objc-entry" && $4 == a &&
+    $5 == "objc entry point in r15 is read other than to call through it (a spill, a copy or an escape)"' "$T/out" |
+    grep . >/dev/null || fail "entry-gpr-reads: _$fn is not refused at $a as a read of r15"
+done
+[ "$(grep -c '^error	indirect-objc-entry	' "$T/out")" = 9 ] || fail "entry-gpr-reads: $(grep -c '^error	indirect-objc-entry	' "$T/out") refusals, want one per twin"
+# spec: src/objc/macho-reader.c write_rule -- adcx/adox write their reg operand (tests/objc/fixtures/adcx-clobber.S).
+art="$T/adcx-clobber"
+cc22 "$FX/adcx-clobber.S" -o "$art" -framework Foundation -lobjc
+read_refs "$art"
+measured 'adcx-clobber'
+sel_in() { awk -F '\t' -v f="$1" '$2 == "dispatch-call" && $11 == f { print $13 }' "$T/out"; }
+case $(sel_in _plain) in selref:*) ;; *) fail "adcx-clobber: _plain's selector is '$(sel_in _plain)', want a selref" ;; esac
+case $(sel_in _adcx) in selref:*|'') fail "adcx-clobber: _adcx's selector is '$(sel_in _adcx)', want it unknown after adcx wrote rsi" ;; esac
 # spec: src/objc/macho-reader.c entry_escapes -- an entry point left in rax or rdx at a method's return stays refused; the
 #       detail names a register the method's own type encoding returns nothing in (tests/objc/fixtures/return-register.S).
 art="$T/return-register"
