@@ -9,13 +9,13 @@
 
 #include "arch_names.h"
 #include "archive.h"
+#include "rewrite.h"
 #include "fat.h"
 #include "utf8proc.h"
 #include "walk.h"
 
 const mw_limits MW_DEFAULT_LIMITS = { 8, 1000000u, 4ull << 30, 64ull << 30, 1000 };
 
-#define MW_ENOMEM (-1)
 #define MW_MAX_LINK_HOPS 32
 
 const char *mw_kind_name(mw_kind k) {
@@ -133,7 +133,7 @@ static int walk_children(walker *w, const char *parent, mw_child *kids, size_t k
     }
     for (size_t i = 0; i < k && rc == 0 && !w->done; i++) {
         char *a = addr_join(parent, "!", kids[i].name);
-        if (!a) { rc = MW_ENOMEM; break; }
+        if (!a) { rc = MW_NOMEM; break; }
         if (kids[i].is_slice || kids[i].problem) {
             mw_member m;
             memset(&m, 0, sizeof m);
@@ -156,17 +156,17 @@ static int open_fat(walker *w, const char *addr, const uint8_t *p, size_t n, uns
     mfat_arch64 *archs = NULL;
     uint32_t na = 0;
     int r = mfat_parse_any(p, n, &archs, &na);
-    if (r == MFAT_IO_ERROR) return MW_ENOMEM;
+    if (r == MFAT_IO_ERROR) return MW_NOMEM;
     if (r != 0) { m->problem = "malformed fat file"; return emit(w, m); }
     mw_child *kids = calloc(na ? na : 1, sizeof *kids);
-    if (!kids) { free(archs); return MW_ENOMEM; }
+    if (!kids) { free(archs); return MW_NOMEM; }
     for (uint32_t i = 0; i < na; i++) {
         char name[32];
         ma_describe(archs[i].cputype, archs[i].cpusubtype, name);
         if (!(kids[i].name = strdup(name))) {
             while (i--) free(kids[i].name);
             free(kids); free(archs);
-            return MW_ENOMEM;
+            return MW_NOMEM;
         }
         kids[i].p = p + archs[i].offset;
         kids[i].n = (size_t)archs[i].size;
@@ -184,18 +184,21 @@ static int open_fat(walker *w, const char *addr, const uint8_t *p, size_t n, uns
 static int open_ar(walker *w, const char *addr, const uint8_t *p, size_t n, unsigned depth, mw_member *m) {
     char why[300], reason[256];
     mar_archive a;
-    if (mar_parse(p, n, &a, reason, sizeof reason) != 0) {
+    if (n == 8) return emit(w, m);
+    int r = mar_parse(p, n, &a, reason, sizeof reason);
+    if (r == MR_FAIL) return MW_NOMEM;
+    if (r != 0) {
         snprintf(why, sizeof why, "malformed archive: %s", reason);
         m->problem = why;
         return emit(w, m);
     }
-    mw_child *kids = calloc(a.n, sizeof *kids);
+    mw_child *kids = calloc(a.n ? a.n : 1, sizeof *kids);
     size_t k = 0;
-    int rc = kids ? 0 : MW_ENOMEM;
+    int rc = kids ? 0 : MW_NOMEM;
     for (size_t i = 0; i < a.n && rc == 0; i++) {
         if (a.m[i].is_index) continue;
         kids[k].problem = NULL;
-        if (!(kids[k].name = nfc_name(a.m[i].name, strlen(a.m[i].name), &kids[k].problem))) { rc = MW_ENOMEM; break; }
+        if (!(kids[k].name = nfc_name(a.m[i].name, strlen(a.m[i].name), &kids[k].problem))) { rc = MW_NOMEM; break; }
         kids[k].p = p + a.m[i].data_off;
         kids[k].n = a.m[i].data_size;
         kids[k].order = k;
@@ -350,8 +353,8 @@ static char *addr_of_rel(walker *w, const char *rel) {
 static int emit_link(walker *w, const char *addr, const char *rel) {
     char *target = NULL, *taddr = NULL;
     int r = resolve_link(w, rel, &target);
-    if (r == LINK_NOMEM) return MW_ENOMEM;
-    if (target && !(taddr = addr_of_rel(w, target))) { free(target); return MW_ENOMEM; }
+    if (r == LINK_NOMEM) return MW_NOMEM;
+    if (target && !(taddr = addr_of_rel(w, target))) { free(target); return MW_NOMEM; }
     free(target);
     mw_member m;
     memset(&m, 0, sizeof m);
@@ -442,12 +445,12 @@ static int walk_dir(walker *w, const char *host, const char *addr, const char *r
             if (nk) kids = nk;
             char **nr = nk ? realloc(raws, nc * sizeof *nr) : NULL;
             if (nr) raws = nr;
-            if (!nk || !nr) { rc = MW_ENOMEM; break; }
+            if (!nk || !nr) { rc = MW_NOMEM; break; }
             cap = nc;
         }
         memset(&kids[k], 0, sizeof kids[k]);
-        if (!(raws[k] = strdup(e->d_name))) { rc = MW_ENOMEM; break; }
-        if (!(kids[k].name = nfc_name(e->d_name, strlen(e->d_name), &kids[k].problem))) { free(raws[k]); rc = MW_ENOMEM; break; }
+        if (!(raws[k] = strdup(e->d_name))) { rc = MW_NOMEM; break; }
+        if (!(kids[k].name = nfc_name(e->d_name, strlen(e->d_name), &kids[k].problem))) { free(raws[k]); rc = MW_NOMEM; break; }
         kids[k].order = k;
         k++;
     }
@@ -466,7 +469,7 @@ static int walk_dir(walker *w, const char *host, const char *addr, const char *r
     for (size_t i = 0; i < k && rc == 0 && !w->done; i++) {
         const char *raw = raws[kids[i].order];
         char *ch = path_join(host, raw), *ca = addr_join(addr, "/", kids[i].name), *cr = path_join(rel, raw);
-        rc = ch && ca && cr ? walk_entry(w, ch, ca, cr, kids[i].problem) : MW_ENOMEM;
+        rc = ch && ca && cr ? walk_entry(w, ch, ca, cr, kids[i].problem) : MW_NOMEM;
         free(ch); free(ca); free(cr);
     }
     for (size_t i = 0; i < k; i++) { free(kids[i].name); free(raws[i]); }
@@ -488,7 +491,7 @@ int mw_walk(const char *input, const mw_limits *lim, mw_visit visit, void *ctx) 
     const char *problem = NULL;
     char *name = nfc_name(input, len, &problem), *addr = name ? addr_join("", "", name) : NULL;
     free(name);
-    if (!addr) return MW_ENOMEM;
+    if (!addr) return MW_NOMEM;
     int rc;
     w.root = input;
     w.root_addr = addr;

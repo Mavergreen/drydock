@@ -226,6 +226,16 @@ static void walk_ar_members(void) {
     clear(&l);
 }
 
+static void walk_ar_empty(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    put_s("empty-lib.a", "!<arch>\n");
+    int rc = walk_logged("empty-lib.a", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 1 && l.s[0].kind == MW_AR && !l.s[0].problem,
+          "walk_ar_empty: a bare !<arch> is one MW_AR member, no problem (rc %d, n %d, problem '%s')",
+          rc, l.n, l.n && l.s[0].problem ? l.s[0].problem : "");
+    clear(&l);
+}
+
 static void walk_bang_escaped(void) {
     log_t l; memset(&l, 0, sizeof l);
     md("bang"); put_s("bang/a!b", "x");
@@ -394,6 +404,7 @@ int main(int argc, char **argv) {
     walk_bundle_order(fixture);
     walk_fat_slices();
     walk_ar_members();
+    walk_ar_empty();
     walk_bang_escaped();
     walk_symlink_escape();
     walk_symlink_cycle();

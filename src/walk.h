@@ -27,6 +27,7 @@ extern const mw_limits MW_DEFAULT_LIMITS;            /* 8; 1000000; 4 GiB; 64 Gi
 typedef int (*mw_visit)(const mw_member *m, void *ctx);   /* nonzero stops the walk and is returned */
 #define MW_OK 0
 #define MW_UNREADABLE (-2)                            /* the input itself */
+#define MW_NOMEM (-3)
 int mw_walk(const char *input, const mw_limits *lim, mw_visit visit, void *ctx);
 const char *mw_kind_name(mw_kind k);                  /* "dir","link","macho","fat","slice","ar","zip","asar","opaque" */
 
