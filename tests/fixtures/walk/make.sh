@@ -1,10 +1,10 @@
 #!/bin/sh
 # platform: macOS-only -- writes the committed fixtures with python3 -I's zipfile; tests only read them
-# usage: sh tests/fixtures/walk/make.sh   (from anywhere; rewrites the *.zip and *.jar beside it)
+# usage: sh tests/fixtures/walk/make.sh   (from anywhere; rewrites the *.zip, *.jar and *.asar beside it)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 python3 -I - "$here" "$here/../../fixture.macho" <<'PY'
-import io, struct, sys, zipfile, zlib
+import io, json, struct, sys, zipfile, zlib
 
 out, macho = sys.argv[1], open(sys.argv[2], 'rb').read()
 EPOCH = (1980, 1, 1, 0, 0, 0)
@@ -114,4 +114,56 @@ put('member-problems.zip', raw([
     {'name': b'extra.txt', 'data': b'its extra field overruns\n', 'cextra': struct.pack('<HH', 1, 0xffff)},
     {'name': b'ok.txt', 'data': b'fine\n', 'method': 8},
 ]))
+def asar(files, data, raw_json=None, pad=True):
+    """An ASAR: the size pickle, the header pickle holding the JSON index, then
+    data. files is the index's "files" object, unless raw_json gives the whole
+    index (for duplicate keys and escapes json.dumps will not write)."""
+    j = (raw_json or json.dumps({'files': files}, separators=(',', ':'))).encode()
+    payload = struct.pack('<I', len(j)) + j
+    if pad:
+        payload += b'\0' * (-len(payload) % 4)
+    header = struct.pack('<I', len(payload)) + payload
+    return struct.pack('<II', 4, len(header)) + header + data
+
+class Blob:
+    def __init__(self):
+        self.b = b''
+    def add(self, data, **extra):
+        e = {'size': len(data), 'offset': str(len(self.b))}
+        self.b += data
+        e.update(extra)
+        return e
+
+tiny_macho = struct.pack('<I', 0xfeedfacf) + bytes(28)
+bl = Blob()
+a_js = bl.add(b'console.log("a")\n', integrity={'algorithm': 'SHA256', 'hash': '00', 'blockSize': 4194304, 'blocks': ['00']})
+members = {'dir': {'files': {'a.js': a_js}}, 'top.txt': bl.add(b'top\n', executable=True), 'lib.dylib': bl.add(tiny_macho)}
+members['inner.zip'] = bl.add(zf([('leaf.txt', b'leaf in an asar\n', S)]))
+members_asar = asar(members, bl.b)
+put('members.asar', members_asar)
+
+bl = Blob()
+put('links.asar', asar({'dir': {'files': {'a.js': bl.add(b'a\n'), 'back': {'link': 'dir'}}}, 'alias': {'link': 'dir/a.js'},
+                        'dot': {'link': './dir/../dir/a.js'}, 'up': {'link': '../x'}, 'abs': {'link': '/etc/passwd'},
+                        'gone': {'link': 'nope'}, 'self': {'link': 'self'}, 'todir': {'link': 'dir'}}, bl.b))
+
+bl = Blob()
+unpacked_asar = asar({'dir': {'files': {'u.txt': {'size': 99, 'unpacked': True}}},
+                      'native.node': {'size': 4000, 'unpacked': True, 'executable': True}, 'p.txt': bl.add(b'packed\n')},
+                     bl.b, pad=False)
+put('unpacked.asar', unpacked_asar)
+
+put('range.asar', asar({'ok': {'size': 3, 'offset': '0'}, 'numoff': {'size': 3, 'offset': 0}, 'edge': {'size': 0, 'offset': '3'},
+                        'past': {'size': 0, 'offset': '4'}, 'far': {'size': 1, 'offset': '100'}, 'long': {'size': 100, 'offset': '0'},
+                        'big': {'size': 1, 'offset': '99999999999999999999'}, 'neg': {'size': -1, 'offset': '0'},
+                        'nosize': {'offset': '0'}, 'notobj': 5}, b'ok\n'))
+
+put('hostile.asar', asar(None, b'ABC', raw_json=r'{"files":{"..":{"files":{"x":{"size":4,"unpacked":true}}},'
+    r'"d":{"files":{"..":{"files":{"y":{"size":2,"unpacked":true}}}}},"a!b":{"size":1,"offset":"0"},'
+    r'"":{"size":1,"offset":"0"},"n\u0000ul":{"size":1,"offset":"0"},"/abs":{"size":1,"offset":"0"},'
+    r'"s/l":{"size":1,"offset":"0"},"e\u0301":{"size":1,"offset":"1"},"\ud83d\ude00":{"size":1,"offset":"2"},'
+    r'"q\"\\\t":{"size":1,"offset":"0"},"dup":{"size":1,"offset":"0"},"dup":{"size":1,"offset":"1"},'
+    r'"bad\u0000dir":{"files":{"inner":{"size":1,"offset":"0"}}}}}'))
+
+put('asar-in.zip', zf([('app.asar', unpacked_asar, S), ('m.asar', members_asar, D)]))
 PY

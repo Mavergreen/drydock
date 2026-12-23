@@ -2,7 +2,7 @@
  * tests/walk_test.c -- src/walk.c over trees built here in a scratch
  * directory: addresses, kinds, visit order, links, digests and limits.
  * argv[1] is a thin x86_64 Mach-O (tests/fixture.macho); argv[2] is
- * tests/fixtures/walk, the zips and jars its make.sh wrote.
+ * tests/fixtures/walk, the zips, jars and ASARs its make.sh wrote.
  */
 #include "walk.h"
 
@@ -646,6 +646,318 @@ static void zip_malformed_sweep(void) {
     }
 }
 
+static void expect_link(const log_t *l, const char *test, const char *addr, const char *target, const char *problem) {
+    expect_member(l, test, addr, MW_LINK, problem, NULL, 0);
+    const seen *s = find(l, addr);
+    if (!s) return;
+    if (target)
+        CHECK(s->link_target && strcmp(s->link_target, target) == 0, "%s: '%s' links to '%s' (got '%s')", test, addr,
+              target, s->link_target ? s->link_target : "(NULL)");
+    else
+        CHECK(!s->link_target, "%s: '%s' has no link target (got '%s')", test, addr, s->link_target);
+    CHECK(s->size == 0 && !s->had_data, "%s: '%s' has no size or bytes", test, addr);
+}
+
+static void asar_members(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    int rc = walk_fixture("members.asar", NULL, &l);
+    CHECK(rc == MW_OK, "asar_members: returns MW_OK (got %d)", rc);
+    static const char *const want[] = {
+        "members.asar", "members.asar!dir", "members.asar!dir/a.js", "members.asar!inner.zip",
+        "members.asar!inner.zip!leaf.txt", "members.asar!lib.dylib", "members.asar!top.txt",
+    };
+    static const mw_kind kinds[] = { MW_ASAR, MW_DIR, MW_OPAQUE, MW_ZIP, MW_OPAQUE, MW_MACHO, MW_OPAQUE };
+    expect_order(&l, "asar_members", want, kinds, 7);
+    expect_member(&l, "asar_members", "members.asar!dir/a.js", MW_OPAQUE, NULL, "console.log(\"a\")\n", 17);
+    expect_member(&l, "asar_members", "members.asar!top.txt", MW_OPAQUE, NULL, "top\n", 4);
+    expect_member(&l, "asar_members", "members.asar!inner.zip!leaf.txt", MW_OPAQUE, NULL, "leaf in an asar\n", 16);
+    const seen *d = find(&l, "members.asar!dir"), *m = find(&l, "members.asar!lib.dylib");
+    CHECK(d && d->size == 0 && !d->had_data, "asar_members: a directory has no size or bytes");
+    CHECK(m && m->size == 32, "asar_members: the Mach-O member is its 32 bytes");
+    clear(&l);
+}
+
+static void asar_links(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    int rc = walk_fixture("links.asar", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 11, "asar_links: the archive and its ten members (rc %d, n %d)", rc, l.n);
+    expect_link(&l, "asar_links", "links.asar!alias", "links.asar!dir/a.js", NULL);
+    expect_link(&l, "asar_links", "links.asar!dot", "links.asar!dir/a.js", NULL);
+    expect_link(&l, "asar_links", "links.asar!todir", "links.asar!dir", NULL);
+    expect_link(&l, "asar_links", "links.asar!gone", "links.asar!nope", "link target is missing");
+    expect_link(&l, "asar_links", "links.asar!up", NULL, "link leaves the input");
+    expect_link(&l, "asar_links", "links.asar!abs", NULL, "link leaves the input");
+    expect_link(&l, "asar_links", "links.asar!self", NULL, "link leaves the input");
+    expect_link(&l, "asar_links", "links.asar!dir/back", NULL, "link leaves the input");
+    expect_member(&l, "asar_links", "links.asar!dir/a.js", MW_OPAQUE, NULL, "a\n", 2);
+    clear(&l);
+}
+
+/* d/app.asar from unpacked.asar, beside the app.asar.unpacked it names. */
+static void asar_unpacked_tree(const char *d, const char *node) {
+    char p[256];
+    md(d);
+    snprintf(p, sizeof p, "%s/app.asar", d); fixture_copy("unpacked.asar", p);
+    snprintf(p, sizeof p, "%s/app.asar.unpacked", d); md(p);
+    snprintf(p, sizeof p, "%s/app.asar.unpacked/dir", d); md(p);
+    snprintf(p, sizeof p, "%s/app.asar.unpacked/dir/u.txt", d); put_s(p, "unpacked u\n");
+    snprintf(p, sizeof p, "%s/app.asar.unpacked/native.node", d); put_s(p, node);
+}
+
+static void asar_unpacked(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    char *node = repeat("n", 4000);
+    asar_unpacked_tree("u", node);
+    int rc = walk_logged("u", NULL, &l);
+    CHECK(rc == MW_OK, "asar_unpacked: returns MW_OK (got %d)", rc);
+    expect_member(&l, "asar_unpacked", "u/app.asar", MW_ASAR, NULL, NULL, 0);
+    expect_member(&l, "asar_unpacked", "u/app.asar!dir/u.txt", MW_OPAQUE, NULL, "unpacked u\n", 11);
+    expect_member(&l, "asar_unpacked", "u/app.asar!p.txt", MW_OPAQUE, NULL, "packed\n", 7);
+    const seen *a = find(&l, "u/app.asar!native.node"), *f = find(&l, "u/app.asar.unpacked/native.node");
+    CHECK(a && !a->problem && a->size == 4000 && f && memcmp(a->sha256, f->sha256, 32) == 0,
+          "asar_unpacked: an unpacked member's size and digest are its file's");
+
+    mw_limits lim = MW_DEFAULT_LIMITS;
+    lim.max_member_bytes = 3999;
+    walk_logged("u", &lim, &l);
+    expect_member(&l, "asar_unpacked", "u/app.asar!native.node", MW_OPAQUE, "larger than the member size limit", NULL, 0);
+    expect_member(&l, "asar_unpacked", "u/app.asar!dir/u.txt", MW_OPAQUE, NULL, "unpacked u\n", 11);
+
+    lim = MW_DEFAULT_LIMITS;
+    lim.max_total_bytes = 182 + 11 + 4000 - 1;
+    walk_logged("u", &lim, &l);
+    expect_member(&l, "asar_unpacked", "u/app.asar!native.node", MW_OPAQUE, "past the input's total size limit", NULL, 0);
+    lim.max_total_bytes++;
+    walk_logged("u", &lim, &l);
+    expect_member(&l, "asar_unpacked", "u/app.asar!native.node", MW_OPAQUE, NULL, NULL, 0);
+
+    rc = walk_logged("u/app.asar", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 5, "asar_unpacked: an ASAR given as the input is it and its four members (rc %d, n %d)", rc, l.n);
+    expect_member(&l, "asar_unpacked", "u/app.asar!native.node", MW_OPAQUE, "unpacked file not reachable", NULL, 0);
+
+    rc = walk_fixture("asar-in.zip", NULL, &l);
+    CHECK(rc == MW_OK, "asar_unpacked: asar-in.zip returns MW_OK (got %d)", rc);
+    expect_member(&l, "asar_unpacked", "asar-in.zip!app.asar", MW_ASAR, NULL, NULL, 0);
+    expect_member(&l, "asar_unpacked", "asar-in.zip!app.asar!native.node", MW_OPAQUE, "unpacked file not reachable", NULL, 0);
+    expect_member(&l, "asar_unpacked", "asar-in.zip!app.asar!p.txt", MW_OPAQUE, NULL, "packed\n", 7);
+    expect_member(&l, "asar_unpacked", "asar-in.zip!m.asar!inner.zip!leaf.txt", MW_OPAQUE, NULL, "leaf in an asar\n", 16);
+    md("z"); md("z/asar-in.zip.unpacked");
+    fixture_copy("asar-in.zip", "z/asar-in.zip");
+    put_s("z/asar-in.zip.unpacked/native.node", "beside the zip\n");
+    walk_logged("z", NULL, &l);
+    expect_member(&l, "asar_unpacked", "z/asar-in.zip!app.asar!native.node", MW_OPAQUE, "unpacked file not reachable", NULL, 0);
+    lim = MW_DEFAULT_LIMITS;
+    lim.max_depth = 0;
+    walk_logged("asar-in.zip", &lim, &l);
+    expect_member(&l, "asar_unpacked", "asar-in.zip!app.asar", MW_ASAR, "nested too deep", NULL, 0);
+    CHECK(!find(&l, "asar-in.zip!app.asar!p.txt"), "asar_unpacked: an ASAR past the depth limit is not opened");
+    free(node);
+    clear(&l);
+}
+
+static void asar_unpacked_missing(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    md("um");
+    fixture_copy("unpacked.asar", "um/app.asar");
+    walk_logged("um", NULL, &l);
+    expect_member(&l, "asar_unpacked_missing", "um/app.asar!native.node", MW_OPAQUE, "unpacked file missing", NULL, 0);
+    expect_member(&l, "asar_unpacked_missing", "um/app.asar!p.txt", MW_OPAQUE, NULL, "packed\n", 7);
+
+    asar_unpacked_tree("um2", "node\n");
+    if (unlink("um2/app.asar.unpacked/dir/u.txt") != 0) { printf("FAIL: unlink\n"); fails++; }
+    if (unlink("um2/app.asar.unpacked/native.node") != 0) { printf("FAIL: unlink\n"); fails++; }
+    put_s("um2/secret", "outside\n");
+    ln("../../secret", "um2/app.asar.unpacked/dir/u.txt");
+    md("um2/app.asar.unpacked/native.node");
+    walk_logged("um2", NULL, &l);
+    expect_member(&l, "asar_unpacked_missing", "um2/app.asar!dir/u.txt", MW_OPAQUE, "unpacked file is behind a link", NULL, 0);
+    expect_member(&l, "asar_unpacked_missing", "um2/app.asar!native.node", MW_OPAQUE, "unpacked file is not a regular file", NULL, 0);
+
+    md("um3"); md("um3/real"); md("um3/real/dir");
+    fixture_copy("unpacked.asar", "um3/app.asar");
+    put_s("um3/real/native.node", "node\n");
+    ln("real", "um3/app.asar.unpacked");
+    walk_logged("um3", NULL, &l);
+    expect_member(&l, "asar_unpacked_missing", "um3/app.asar!native.node", MW_OPAQUE, "unpacked file is behind a link", NULL, 0);
+    clear(&l);
+}
+
+static void asar_offset_out_of_range(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    int rc = walk_fixture("range.asar", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 11, "asar_offset_out_of_range: the archive and its ten members (rc %d, n %d)", rc, l.n);
+    expect_member(&l, "asar_offset_out_of_range", "range.asar!ok", MW_OPAQUE, NULL, "ok\n", 3);
+    expect_member(&l, "asar_offset_out_of_range", "range.asar!numoff", MW_OPAQUE, NULL, "ok\n", 3);
+    expect_member(&l, "asar_offset_out_of_range", "range.asar!edge", MW_OPAQUE, NULL, "", 0);
+    static const char *const out[] = { "range.asar!past", "range.asar!far", "range.asar!long" };
+    for (int i = 0; i < 3; i++) {
+        expect_member(&l, "asar_offset_out_of_range", out[i], MW_OPAQUE, "member data out of range", NULL, 0);
+        const seen *s = find(&l, out[i]);
+        CHECK(s && !s->had_data, "asar_offset_out_of_range: '%s' gets no bytes", out[i]);
+    }
+    static const char *const bad[] = { "range.asar!big", "range.asar!neg", "range.asar!nosize", "range.asar!notobj" };
+    for (int i = 0; i < 4; i++)
+        expect_member(&l, "asar_offset_out_of_range", bad[i], MW_OPAQUE, "malformed asar entry", NULL, 0);
+    clear(&l);
+}
+
+static void asar_hostile_names(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    md("hn"); md("hn/app.asar.unpacked");
+    fixture_copy("hostile.asar", "hn/app.asar");
+    put_s("hn/app.asar.unpacked/y", "y\n");
+    put_s("hn/x", "outside\n");
+    int rc = walk_logged("hn", NULL, &l);
+    CHECK(rc == MW_OK, "asar_hostile_names: returns MW_OK (got %d)", rc);
+    expect_member(&l, "asar_hostile_names", "hn/app.asar!..", MW_DIR, NULL, NULL, 0);
+    expect_member(&l, "asar_hostile_names", "hn/app.asar!../x", MW_OPAQUE, "unpacked file escapes its directory", NULL, 0);
+    const seen *x = find(&l, "hn/app.asar!../x");
+    CHECK(x && !x->had_data, "asar_hostile_names: a key escaping the unpacked directory reads nothing");
+    expect_member(&l, "asar_hostile_names", "hn/app.asar!d/..", MW_DIR, NULL, NULL, 0);
+    expect_member(&l, "asar_hostile_names", "hn/app.asar!d/../y", MW_OPAQUE, NULL, "y\n", 2);
+    expect_member(&l, "asar_hostile_names", "hn/app.asar!a!!b", MW_OPAQUE, NULL, "A", 1);
+    expect_member(&l, "asar_hostile_names", "hn/app.asar!", MW_OPAQUE, "bad name", NULL, 0);
+    expect_member(&l, "asar_hostile_names", "hn/app.asar!n", MW_OPAQUE, "bad name", NULL, 0);
+    expect_member(&l, "asar_hostile_names", "hn/app.asar!/abs", MW_OPAQUE, "bad name", NULL, 0);
+    expect_member(&l, "asar_hostile_names", "hn/app.asar!s/l", MW_OPAQUE, "bad name", NULL, 0);
+    expect_member(&l, "asar_hostile_names", "hn/app.asar!\xc3\xa9", MW_OPAQUE, NULL, "B", 1);
+    expect_member(&l, "asar_hostile_names", "hn/app.asar!\xf0\x9f\x98\x80", MW_OPAQUE, NULL, "C", 1);
+    expect_member(&l, "asar_hostile_names", "hn/app.asar!q\"\\\t", MW_OPAQUE, NULL, "A", 1);
+    expect_member(&l, "asar_hostile_names", "hn/app.asar!bad", MW_DIR, "bad name", NULL, 0);
+    CHECK(!find(&l, "hn/app.asar!bad/inner"), "asar_hostile_names: a badly named directory's members are not visited");
+    int dups = 0;
+    for (int i = 0; i < l.n && i < 64; i++)
+        if (strcmp(l.s[i].address, "hn/app.asar!dup") == 0)
+            dups += l.s[i].problem && strcmp(l.s[i].problem, "duplicate name") == 0 ? 10 : 1;
+    CHECK(dups == 11, "asar_hostile_names: both 'dup' keys are visited, the second with 'duplicate name' (%d)", dups);
+    clear(&l);
+}
+
+/* An ASAR of index json and data: the pickles as Chromium writes them. */
+static size_t asar_bytes(uint8_t *out, const char *json, const char *data) {
+    size_t j = strlen(json), pl = (4 + j + 3) / 4 * 4, d = strlen(data);
+    memset(out, 0, 16 + pl + d);
+    uint32_t v[4] = { 4, (uint32_t)pl + 4, (uint32_t)pl, (uint32_t)j };
+    for (int i = 0; i < 4; i++)
+        for (int b = 0; b < 4; b++) out[4 * i + b] = (uint8_t)(v[i] >> 8 * b);
+    memcpy(out + 16, json, j);
+    memcpy(out + 12 + pl, data, d);
+    return 12 + pl + d;
+}
+
+static void asar_malformed_header(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    static uint8_t b[8192];
+    static const char *const bad[] = {
+        "{\"files\":{\"a\":{\"size\":1.5,\"offset\":\"0\"}}}",
+        "{\"files\":{\"a\":{\"size\":1e1,\"offset\":\"0\"}}}",
+        "{\"files\":{\"a\":",
+        "{\"files\":{\"\\ud800\":{\"size\":1,\"offset\":\"0\"}}}",
+        "{\"files\":{\"\\udc00x\":{\"size\":1,\"offset\":\"0\"}}}",
+        "{\"files\":{\"\\x\":{\"size\":1,\"offset\":\"0\"}}}",
+        "{\"files\":{\"\\u12\":{\"size\":1,\"offset\":\"0\"}}}",
+        "{\"files\":{\"a\tb\":{\"size\":1,\"offset\":\"0\"}}}",
+        "{\"files\":{}} x",
+        "{\"other\":1}",
+        "{\"files\":[]}",
+        "{\"files\":{\"a\":{\"size\":1,\"offset\":\"0\",\"x\":nul}}}",
+        "{\"files\":{\"a\" {\"size\":1}}}",
+        "{\"files\":{\"a\":{\"size\":1,\"offset\":\"0\"},}}",
+        "{\"files\":{\"a\":{\"size\":1,\"offset\":\"0\",\"x\":[1,]}}}",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        put("bad.asar", b, asar_bytes(b, bad[i], "A"));
+        int rc = walk_logged("bad.asar", NULL, &l);
+        CHECK(rc == MW_OK && l.n == 1 && l.s[0].kind == MW_ASAR && l.s[0].problem
+              && strcmp(l.s[0].problem, "malformed asar header") == 0,
+              "asar_malformed_header: %s is one MW_ASAR with 'malformed asar header' (rc %d, n %d, %s)", bad[i], rc, l.n,
+              l.n ? l.s[0].problem ? l.s[0].problem : "(none)" : "");
+    }
+    static const char *const cut[] = { "{\"files\":{\"\\u1\"", "{\"files\":{\"\\ud800\"", "{\"files\":{\"a\\" };
+    for (size_t i = 0; i < sizeof cut / sizeof *cut; i++) {
+        size_t j = strlen(cut[i]);
+        uint32_t v[4] = { 4, (uint32_t)j + 8, (uint32_t)j + 4, (uint32_t)j };
+        for (int k = 0; k < 4; k++)
+            for (int x = 0; x < 4; x++) b[4 * k + x] = (uint8_t)(v[k] >> 8 * x);
+        memcpy(b + 16, cut[i], j);
+        put("cut.asar", b, 16 + j);
+        int rc = walk_logged("cut.asar", NULL, &l);
+        CHECK(rc == MW_OK && l.n == 1 && l.s[0].problem && strcmp(l.s[0].problem, "malformed asar header") == 0,
+              "asar_malformed_header: %s, ending the file, is 'malformed asar header'", cut[i]);
+    }
+    put("ok.asar", b, asar_bytes(b, "{\"z\":[true,false,null,-1,{\"k\":\"\\u00e9\\n\"}],\"files\":{\"a\":{\"size\":1,\"offset\":\"0\"}}}", "A"));
+    int rc = walk_logged("ok.asar", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 2, "asar_malformed_header: other keys and every JSON value are read past (rc %d, n %d)", rc, l.n);
+    expect_member(&l, "asar_malformed_header", "ok.asar!a", MW_OPAQUE, NULL, "A", 1);
+
+    for (int deep = 0; deep < 2; deep++) {
+        int levels = deep ? 200 : 100;
+        char *j = malloc(32 * (size_t)levels + 64), *o = j;
+        o += sprintf(o, "{\"files\":");
+        for (int i = 0; i < levels; i++) o += sprintf(o, "{\"d\":{\"files\":");
+        o += sprintf(o, "{\"f\":{\"size\":1,\"offset\":\"0\"}}");
+        for (int i = 0; i < levels; i++) o += sprintf(o, "}}");
+        o += sprintf(o, "}");
+        put("deep.asar", b, asar_bytes(b, j, "A"));
+        free(j);
+        rc = walk_logged("deep.asar", NULL, &l);
+        if (deep)
+            CHECK(rc == MW_OK && l.n == 1 && l.s[0].problem && strcmp(l.s[0].problem, "malformed asar header") == 0,
+                  "asar_malformed_header: an index nested 400 deep is 'malformed asar header' (rc %d, n %d)", rc, l.n);
+        else
+            CHECK(rc == MW_OK && l.n == 102 && !l.s[0].problem && !l.s[63].problem,
+                  "asar_malformed_header: an index 100 directories deep is read (rc %d, n %d)", rc, l.n);
+    }
+
+    size_t n = asar_bytes(b, "{\"files\":{}}", "");
+    put("empty.asar", b, n);
+    rc = walk_logged("empty.asar", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 1 && l.s[0].kind == MW_ASAR && !l.s[0].problem, "asar_malformed_header: an empty ASAR is no problem");
+    static const struct { size_t at; uint8_t v; } near[] = { { 4, 0xff }, { 8, 0xfe }, { 12, 0xfd }, { 16, '[' }, { 0, 5 } };
+    for (size_t i = 0; i < sizeof near / sizeof *near; i++) {
+        uint8_t c[64];
+        memcpy(c, b, n);
+        c[near[i].at] = near[i].v;
+        put("near.asar", c, n);
+        rc = walk_logged("near.asar", NULL, &l);
+        CHECK(rc == MW_OK && l.n == 1 && l.s[0].kind == MW_OPAQUE,
+              "asar_malformed_header: inconsistent pickle byte %zu makes it opaque, not an ASAR (%s)", near[i].at,
+              l.n ? mw_kind_name(l.s[0].kind) : "");
+    }
+    clear(&l);
+}
+
+/* Every prefix of each ASAR fixture, and each with one byte inverted, walked
+ * beside an app.asar.unpacked: the walk completes with MW_OK. */
+static void asar_malformed_sweep(void) {
+    static const char *const files[] = { "members.asar", "links.asar", "unpacked.asar", "range.asar", "hostile.asar", "asar-in.zip" };
+    char *node = repeat("n", 4000);
+    asar_unpacked_tree("sw", node);
+    put_s("sw/app.asar.unpacked/y", "y\n");
+    free(node);
+    for (size_t f = 0; f < sizeof files / sizeof *files; f++) {
+        char path[PATH_MAX + 64];
+        size_t n;
+        snprintf(path, sizeof path, "%s/%s", fixdir, files[f]);
+        uint8_t *b = slurp(path, &n), *c = malloc(n);
+        int bad = 0;
+        for (size_t i = 0; i < 2 * n && !bad; i++) {
+            int seen_n = 0;
+            memcpy(c, b, n);
+            if (i >= n) c[i - n] ^= 0xff;
+            put("sw/app.asar", c, i < n ? i : n);
+            int rc = mw_walk("sw", &MW_DEFAULT_LIMITS, count_only, &seen_n);
+            if (rc != MW_OK || seen_n < 2) {
+                CHECK(0, "asar_malformed_sweep: %s %s at %zu: rc %d, %d visited", files[f],
+                      i < n ? "cut" : "inverted", i < n ? i : i - n, rc, seen_n);
+                bad = 1;
+            }
+        }
+        free(b);
+        free(c);
+    }
+}
+
 static void walk_kind_names(void) {
     static const char *const want[] = { "dir", "link", "macho", "fat", "slice", "ar", "zip", "asar", "opaque" };
     for (int k = MW_DIR; k <= MW_OPAQUE; k++)
@@ -684,6 +996,14 @@ int main(int argc, char **argv) {
     zip_truncated();
     zip_member_problems();
     zip_malformed_sweep();
+    asar_members();
+    asar_links();
+    asar_unpacked();
+    asar_unpacked_missing();
+    asar_offset_out_of_range();
+    asar_hostile_names();
+    asar_malformed_header();
+    asar_malformed_sweep();
     char cmd[4200];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (chdir("/") != 0 || system(cmd) != 0) printf("walk_test: could not remove %s\n", dir);
