@@ -979,106 +979,10 @@ static int metadata(Slice *s) {
 
 typedef ObjcIns Ins;
 
-/* 0 only when this instruction provably does not write register r. *known is 0 when the answer
- * is a guess: the default for an instruction this does not classify, or "may write any register". */
-static int write_rule(const Ins *x0, int r, int *known) {
-#define COARSE(c) ((c) ? (*known = 0, 1) : 0)   /* "may write any register" is not a classification */
-    Ins y = objc_x86_byte_regs(x0);
-    const Ins *x = &y;
-    int op = x->op, low3 = op & 7, dst_rm = x->modrm && x->mod == 3 && x->rm == r;
-    int dst_reg = x->modrm && x->reg == r, opreg = (op & 7) | (x->rex & 1 ? 8 : 0);
-    if (x->map == 0 && op >= 0xB0 && op <= 0xB7 && !x->rex && opreg >= 4) opreg -= 4;   /* mov ah..bh, imm8 */
-    if (x->map == 0) {
-        if (op <= 0x3F && low3 <= 5 && op != 0x0F && op != 0x26 && op != 0x2E && op != 0x36 && op != 0x3E) {
-            if (op >= 0x38 && op <= 0x3D) return 0;             /* cmp */
-            if (low3 <= 1) return dst_rm;
-            if (low3 <= 3) return dst_reg;
-            return r == REG_RAX;
-        }
-        switch (op) {
-        case 0x88: case 0x89: return dst_rm;
-        case 0x86: case 0x87: return dst_reg || dst_rm;   /* xchg */
-        case 0x8A: case 0x8B: case 0x8D: case 0x63: case 0x69: case 0x6B: return dst_reg;
-        case 0xC6: case 0xC7: return (x->reg & 7) ? COARSE(1) : dst_rm;
-        case 0x80: case 0x81: case 0x83: return (x->reg & 7) == 7 ? 0 : dst_rm;
-        case 0x84: case 0x85: case 0xA8: case 0xA9: return 0;
-        case 0xC0: case 0xC1: case 0xD0: case 0xD1: case 0xD2: case 0xD3: return dst_rm;
-        case 0xF6: case 0xF7:
-            if ((x->reg & 7) == 0) return 0;
-            if ((x->reg & 7) <= 3) return dst_rm;
-            return r == REG_RAX || r == REG_RDX || dst_rm;
-        case 0xFE: case 0xFF:
-            if ((x->reg & 7) <= 1) return dst_rm;
-            if ((x->reg & 7) == 6) return 0;
-            return COARSE(1);
-        case 0x90: return x->rex & 1 ? r == 8 || r == REG_RAX : 0;
-        case 0x98: return r == REG_RAX;
-        case 0x99: return r == REG_RDX;
-        case 0x68: case 0x6A: case 0x9C: case 0x9D: return 0;   /* push imm, pushf, popf */
-        case 0x8F: return (x->reg & 7) ? COARSE(1) : dst_rm;    /* pop r/m; XOP */
-        case 0xA0: case 0xA1: return r == REG_RAX;              /* mov rax, moffs */
-        case 0xA2: case 0xA3: case 0xE3: return 0;              /* mov moffs, rax; jrcxz */
-        case 0xA4: case 0xA5: return r == REG_RSI || r == REG_RDI || ((x->f3 || x->f2) && r == REG_RCX);
-        case 0xAA: case 0xAB: return r == REG_RDI || ((x->f3 || x->f2) && r == REG_RCX);
-        case 0xC9: return r == REG_RBP || r == REG_RSP;         /* leave */
-        }
-        if (op >= 0x91 && op <= 0x97) return r == REG_RAX || r == opreg;   /* xchg rax, r */
-        if (op >= 0x50 && op <= 0x57) return 0;
-        if (op >= 0x58 && op <= 0x5F) return opreg == r;
-        if (op >= 0xB0 && op <= 0xBF) return opreg == r;
-        if ((op >= 0x70 && op <= 0x7F) || op == 0xEB || op == 0xE9) return 0;
-        *known = 0;
-        return 1;
-    }
-    if (x->map == 1) {
-        if (op == 0x1F || op == 0x18 || op == 0x0D) return 0;
-        if (op >= 0x80 && op <= 0x8F) return 0;
-        if (op >= 0x40 && op <= 0x4F) return dst_reg;
-        if (op >= 0x90 && op <= 0x9F) return dst_rm;
-        if (op == 0xAF || op == 0xB6 || op == 0xB7 || op == 0xBE || op == 0xBF || op == 0xBC ||
-            op == 0xBD || op == 0xB8 || op == 0x50 || op == 0xD7 || op == 0xC5 || op == 0x2C || op == 0x2D)
-            return dst_reg;
-        if (op == 0x7E) return x->f3 ? 0 : dst_rm;
-        if (op == 0xA3 || op == 0xC4) return 0;                   /* bt; pinsrw writes a vector register */
-        if (op == 0xBA) return (x->reg & 7) == 4 ? 0 : dst_rm;   /* bt imm8 tests a bit; bts/btr/btc write it */
-        if (op == 0xAB || op == 0xB3 || op == 0xBB || op == 0xA4 || op == 0xA5 || op == 0xAC || op == 0xAD) return dst_rm;
-        if (op >= 0xC8 && op <= 0xCF) return opreg == r;
-        if ((op >= 0x10 && op <= 0x17) || (op >= 0x28 && op <= 0x2B) || op == 0x2E || op == 0x2F ||
-            (op >= 0x51 && op <= 0x7F && op != 0x77 && op != 0x7E) || (op >= 0xD0 && op <= 0xFE && op != 0xD7) ||
-            op == 0xC2 || op == 0xC6 || op == 0xAE)
-            return 0;
-        *known = 0;
-        return 1;
-    }
-    /* 0F 38 / 0F 3A and VEX: only these write a general-purpose register (movbe, crc32, pextr*,
-     * extractps, the BMI group, movmsk, movd/movq to r/m, pextrw, cvt*2si); treat them as
-     * writing any register. Everything else in these maps writes vector registers or memory. */
-    if (x->map == 2) return op == 0xF6 ? dst_reg : COARSE(op == 0xF0 || op == 0xF1);
-    if (x->map == 3) return COARSE(op >= 0x14 && op <= 0x17);
-    if (x->map == 4) {
-        if (x->vexmap == 1) return COARSE(op == 0x50 || op == 0xD7 || op == 0x7E || op == 0xC5 || op == 0x2C || op == 0x2D);
-        if (x->vexmap == 2) return COARSE(op >= 0xF0);
-        if (x->vexmap == 3) return COARSE((op >= 0x14 && op <= 0x17) || op == 0xF0);
-        *known = 0;
-        return 1;
-    }
-    /* EVEX: only these write a general-purpose register (movd/movq/movw to r/m, pextrw, pextr*,
-     * extractps, and the float-to-int conversions). EVEX has no other GPR destination. */
-    if (x->map == 5) {
-        if (x->vexmap == 1) return COARSE(op == 0x7E || op == 0xC5 || op == 0x2C || op == 0x2D || op == 0x78 || op == 0x79);
-        if (x->vexmap == 3) return COARSE(op >= 0x14 && op <= 0x17);
-        if (x->vexmap == 5) return COARSE(op == 0x7E || op == 0x2C || op == 0x2D || op == 0x78 || op == 0x79);
-        if (x->vexmap == 2 || x->vexmap == 6) return 0;
-    }
-    *known = 0;
-    return 1;
-#undef COARSE
-}
-
-static int may_write(const Ins *x, int r) { int known = 1; return write_rule(x, r, &known); }
+static int may_write(const Ins *x, int r) { int known = 1; return objc_x86_may_write(x, r, &known); }
 
 /* 0 when may_write's answer for x is a guess (its "writes" is not a classification). */
-static int may_write_known(const Ins *x) { int known = 1; write_rule(x, 0, &known); return known; }
+static int may_write_known(const Ins *x) { int known = 1; objc_x86_may_write(x, 0, &known); return known; }
 
 
 /* Per-function value propagation over the CFG that direct branches describe. A block nothing
