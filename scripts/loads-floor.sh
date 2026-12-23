@@ -36,19 +36,24 @@
 #          /usr/lib/libc++.1.dylib loads (LC_LOAD_DYLIB) /usr/lib/libc++abi.dylib; libc++abi has
 #          machinery and libc++ has none.
 #          capture-exports: the exports table beside the floor's, reference/loads/exports.tsv.gz. It
-#          refuses on the same hosts as capture, takes its images from FLOOR_TSV's image rows (default
-#          reference/loads/floor.tsv), so the two tables cover exactly the same images, and reads each
-#          override's BINARY, named by FLOOR_TSV's own "# override:" line, in its PATH's place (its
-#          SHA-256 must still match). It runs `exports` on each image and keeps the x86_64 rows. A gzip
-#          (-9n, one member) of: "drydock-exports TAB 1"; FLOOR_TSV's # lines but its capture date; "# exports
-#          captured: DATE" and "# exports tool: SHA-256 (git commit)"; then
-#          "export TAB PATH TAB SYMBOL TAB KIND TAB WEAK" rows, grouped by PATH in FLOOR_TSV's image order,
-#          SYMBOL, KIND and WEAK as `exports` prints them, rows LC_ALL=C sorted within a PATH. `exports`
-#          refuses a name with a tab or newline, so a row is split by tabs alone. LOADS_FLOOR_ONLY, a space-
-#          separated list of paths, narrows the images (for tests).
-#          verify-exports: FILE is one gzip member; its first line is the header; every row has five
-#          fields and a PATH that is an image row of FLOOR_TSV; libsystem_c exports _printf and does
-#          not export _clock_gettime (10.9 lacks it). The test pins FILE's SHA-256.
+#          refuses on the same hosts as capture, and then unless this host's images are FLOOR_TSV's: each
+#          image row's file (or its override's BINARY) must exist, with the same install name, loads and
+#          rpaths. It takes its images from FLOOR_TSV's image rows (default reference/loads/floor.tsv), so
+#          the two tables cover exactly the same images, and reads each override's BINARY, named by
+#          FLOOR_TSV's own "# override:" line, in its PATH's place (its SHA-256 must still match). It runs
+#          `exports` on each image and keeps the rows of its x86_64 slice, or of a thin file (arch "-").
+#          A gzip (-9n, one member) of: "drydock-exports TAB 1"; all of FLOOR_TSV's # lines; "# exports
+#          captured: DATE", "# exports tool: sha256 SHA, capabilities ..." (the tool has no --version);
+#          then, for each floor image in FLOOR_TSV's order, "image TAB PATH TAB COUNT" (COUNT may be 0)
+#          and COUNT rows "export TAB PATH TAB SYMBOL TAB KIND TAB WEAK", SYMBOL, KIND and WEAK as
+#          `exports` prints them, LC_ALL=C sorted. `exports` refuses a name with a tab or newline, so a row
+#          is split by tabs alone. LOADS_FLOOR_ONLY, a space-separated list of paths, narrows the images
+#          (for tests; the host check then covers those only).
+#          verify-exports: FILE is one gzip member; its first line is the header; exactly one image row per
+#          FLOOR_TSV image, in its order; each COUNT is the export rows that follow it, for that PATH,
+#          five fields each, none empty, no row twice, SYMBOLs sorted; the thin Safari image exports
+#          _SafariMain; libsystem_c exports _printf and not _clock_gettime (10.9 lacks it). The test
+#          pins FILE's SHA-256.
 #          Exit 0 done, 1 refused, 2 usage.
 set -eu
 SELF=$0
@@ -340,7 +345,7 @@ capture_exports() {
   parent=$(dirname -- "$out")
   [ -d "$parent" ] || fail "no such directory: $parent"
   toolsha=$(shasum -a 256 <"$tool" | cut -d' ' -f1)
-  commit=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)
+  caps=$("$tool" --capabilities 2>/dev/null | tr '\n' ';' | sed 's/;$//; s/;/; /g')
   PATH=/usr/bin:/bin:/usr/sbin:/sbin
   export PATH
   WORK=$(mktemp -d "$parent/.loads-floor.XXXXXX") || fail "cannot create beside $out"
@@ -364,6 +369,39 @@ capture_exports() {
     [ -f "$bin" ] && [ -r "$bin" ] || fail "override binary $bin (for $p) is not a readable file"
     [ "$(shasum -a 256 <"$bin" | cut -d' ' -f1)" = "$sha" ] || fail "override binary $bin is not the one $floor recorded (sha256 $sha)"
   done <"$WORK/overrides"
+  # This host's images must be the floor's: the same install name, loads and rpaths, or the exports
+  # read here are not the ones the floor's loads describe.
+  : >"$WORK/host" ; : >"$WORK/absent"
+  while IFS= read -r p; do
+    read_path=$(awk -F'\t' -v p="$p" '$1 == p { print $2; exit }' "$WORK/overrides")
+    [ -n "$read_path" ] || read_path=$p
+    if [ ! -f "$read_path" ] || ! "$tool" info "$read_path" >"$WORK/info" 2>&1; then
+      printf '%s\n' "$p" >>"$WORK/absent"; continue
+    fi
+    awk -v p="$p" -v OFS='\t' '
+      NR == 1 { fat = / slices$/; on = !fat; next }
+      fat && /^slice / { on = /^slice x86_64: / }
+      /^resign / { on = 0 }
+      !on { next }
+      /^LC\[[0-9]+\] / { lc = $2; next }
+      lc == "LC_ID_DYLIB" && /^  id=/ { print p, "image", substr($0, 6); next }
+      /^  ordinal=[0-9]+ path=/ { k = lc == "LC_LOAD_DYLIB" ? "load" : lc == "LC_LOAD_WEAK_DYLIB" ? "weak" : \
+          lc == "LC_REEXPORT_DYLIB" ? "reexport" : lc == "LC_LOAD_UPWARD_DYLIB" ? "upward" : "?"
+        sub(/^  ordinal=[0-9]+ path=/, ""); dep[++nd] = k OFS $0; next }
+      lc == "LC_RPATH" && /^  rpath=/ { rp[++nr] = substr($0, 9); next }
+      END { for (i = 1; i <= nd; i++) print p, "dep", dep[i]; for (i = 1; i <= nr; i++) print p, "rpath", rp[i] }' "$WORK/info" >>"$WORK/host"
+  done <"$WORK/images"
+  awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { want[$0] = 1; next }
+    !($2 in want) { next }
+    $1 == "image" { print $2, "image", $3 }
+    $1 == "dep" { print $2, "dep", $3, $4 }
+    $1 == "rpath" { print $2, "rpath", $3 }' "$WORK/images" "$floor" >"$WORK/expect"
+  { cat "$WORK/absent"; diff "$WORK/expect" "$WORK/host" | sed -n 's/^[<>] //p' | cut -f1; } | LC_ALL=C sort -u >"$WORK/differ"
+  if [ -s "$WORK/differ" ]; then
+    echo "loads-floor: this host's images are not $floor's, in $(wc -l <"$WORK/differ" | tr -d ' ') image(s), first:" >&2
+    head -40 "$WORK/differ" | sed 's/^/  /' >&2
+    fail "refusing to capture exports from a host that differs from the floor table's"
+  fi
   : >"$WORK/rows"
   n=0
   while IFS= read -r p; do
@@ -371,26 +409,31 @@ capture_exports() {
     read_path=$(awk -F'\t' -v p="$p" '$1 == p { print $2; exit }' "$WORK/overrides")
     [ -n "$read_path" ] || read_path=$p
     "$tool" exports "$read_path" >"$WORK/exp" 2>"$WORK/err" || fail "exports failed on $p: $(head -3 "$WORK/err")"
+    # x86_64 rows, or a thin file's ("-"); a column the header does not name refuses the capture.
     awk -F'\t' -v p="$p" -v OFS='\t' '
       NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i
                 if (!(("arch" in col) && ("symbol" in col) && ("kind" in col) && ("weak" in col))) bad = 1
                 next }
       bad { next }
-      $col["arch"] == "x86_64" { print "export", p, $col["symbol"], $col["kind"], $col["weak"] }
-      END { exit bad }' "$WORK/exp" | LC_ALL=C sort >>"$WORK/rows" ||
+      $col["arch"] == "x86_64" || $col["arch"] == "-" { print "export", p, $col["symbol"], $col["kind"], $col["weak"] }
+      END { exit bad }' "$WORK/exp" >"$WORK/exp.rows" ||
       fail "exports on $p did not print the arch, symbol, kind and weak columns"
+    LC_ALL=C sort "$WORK/exp.rows" >"$WORK/exp.sorted"
+    [ -z "$(LC_ALL=C uniq -d "$WORK/exp.sorted" | head -1)" ] || fail "exports on $p printed a row twice"
+    printf 'image\t%s\t%s\n' "$p" "$(wc -l <"$WORK/exp.sorted" | tr -d ' ')" >>"$WORK/rows"
+    cat "$WORK/exp.sorted" >>"$WORK/rows"
   done <"$WORK/images"
   {
     printf 'drydock-exports\t1\n'
     grep '^#' "$floor"
     printf '# exports captured: %s\n' "$(date -u +%Y-%m-%d)"
-    printf '# exports tool: drydock-macho-rewrite sha256 %s, built from this repository'"'"'s HEAD %s at capture\n' "$toolsha" "$commit"
-    printf '# exports images: those of %s, with its overrides; its signature check was not rerun\n' "${floor##*/}"
+    printf '# exports tool: drydock-macho-rewrite sha256 %s, capabilities: %s\n' "$toolsha" "$caps"
+    printf '# exports images: those of %s, with its overrides, checked against this host; its signature check was not rerun\n' "${floor##*/}"
     cat "$WORK/rows"
   } >"$WORK/exports.tsv"
   gzip -9n <"$WORK/exports.tsv" >"$WORK/exports.gz" || fail "gzip failed"
   mv "$WORK/exports.gz" "$out" || fail "cannot move the table into $out"
-  echo "loads-floor: $n images, $(wc -l <"$WORK/rows" | tr -d ' ') exports into $out"
+  echo "loads-floor: $n images, $(grep -c '^export	' "$WORK/rows" | tr -d ' ') exports into $out"
 }
 
 verify_exports() {
@@ -409,20 +452,45 @@ verify_exports() {
   V=$(mktemp -d "${TMPDIR:-/tmp}/loads-floor.XXXXXX") || fail "cannot make a temporary directory"
   trap 'rm -rf "$V"' EXIT
   gzip -dc <"$file" >"$V/t" 2>"$V/err" || fail "$file: not gzip: $(head -1 "$V/err")"
+  # One member: the trailing ISIZE is the whole payload's size (mod 2^32); a second member's would not be.
+  isize=$(tail -c 4 "$file" | od -An -tu1 | awk 'NR == 1 { print $1 + 256 * $2 + 65536 * $3 + 16777216 * $4 }')
+  size=$(wc -c <"$V/t" | tr -d ' ')
+  [ "$isize" = "$((size % 4294967296))" ] && [ "$(head -c 2 "$file" | od -An -tx1 | tr -d ' \n')" = 1f8b ] ||
+    fail "$file: not one gzip member"
   [ "$(head -1 "$V/t")" = "$(printf 'drydock-exports\t1')" ] || fail "$file: the first line is not 'drydock-exports 1'"
   awk -F'\t' '$1 == "image" { print $2 }' "$floor" >"$V/images"
-  awk -F'\t' -v c=/usr/lib/system/libsystem_c.dylib '
-    FILENAME == ARGV[1] { img[$0] = 1; next }
+  LC_ALL=C awk -F'\t' -v c=/usr/lib/system/libsystem_c.dylib -v t=/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari '
+    FILENAME == ARGV[1] { want[++nw] = $0; next }
+    function end_image() {
+      if (cur != "" && seen != cnt) { print cur ": its image row says " cnt " exports, " seen " rows follow"; bad = 1 }
+    }
     FNR == 1 { next }
     /^#/ { next }
-    $1 != "export" || NF != 5 { print "line " FNR ": not an export row of five fields"; bad = 1; next }
-    !($2 in img) { print "line " FNR ": " $2 " is not an image of the floor table"; bad = 1; next }
-    $2 == c && $3 == "_printf" { p = 1 }
-    $2 == c && $3 == "_clock_gettime" { print c " exports _clock_gettime, which 10.9 lacks"; bad = 1 }
-    { n++ }
+    $1 == "image" {
+      end_image()
+      if (NF != 3 || $2 == "" || $3 == "") { print "line " FNR ": an image row is not PATH COUNT"; bad = 1; cur = ""; next }
+      if ($3 !~ /^[0-9]+$/) { print "line " FNR ": " $2 ": the count is not a number"; bad = 1; cur = ""; next }
+      if (++ni > nw || want[ni] != $2) { print "line " FNR ": " $2 " is not the floor'"'"'s image " ni " (" want[ni] ")"; bad = 1 }
+      if ($2 in done) { print "line " FNR ": " $2 " has two image rows"; bad = 1 }
+      done[$2] = 1; cur = $2; cnt = $3; seen = 0; last = ""; lastrow = ""
+      next }
+    $1 == "export" {
+      if (NF != 5) { print "line " FNR ": not an export row of five fields"; bad = 1; next }
+      if ($2 == "" || $3 == "" || $4 == "" || $5 == "") { print "line " FNR ": an empty field"; bad = 1; next }
+      if ($2 != cur) { print "line " FNR ": " $2 " does not follow its image row"; bad = 1; next }
+      if ($0 == lastrow) { print "line " FNR ": a row twice"; bad = 1 }
+      if (last != "" && ($3 "") < (last "")) { print "line " FNR ": " $3 " is out of order"; bad = 1 }
+      last = $3; lastrow = $0; seen++
+      if ($2 == c && $3 == "_printf") p = 1
+      if ($2 == c && $3 == "_clock_gettime") { print c " exports _clock_gettime, which 10.9 lacks"; bad = 1 }
+      if ($2 == t && $3 == "_SafariMain") sm = 1
+      next }
+    { print "line " FNR ": not an image or export row"; bad = 1 }
     END {
+      end_image()
+      if (ni != nw) { print "the table has " ni " image rows, the floor " nw; bad = 1 }
       if (!p) { print c " does not export _printf"; bad = 1 }
-      if (!n) { print "no export rows"; bad = 1 }
+      if (!sm) { print t " (a thin image) does not export _SafariMain"; bad = 1 }
       exit bad
     }' "$V/images" "$V/t" 2>&1 | head -5 >"$V/why"
   [ ! -s "$V/why" ] || { cat "$V/why" >&2; fail "$file: refused (above)"; }
