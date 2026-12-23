@@ -736,6 +736,8 @@ int objc_image_in_proven_tail(const ObjcImage *im, uint64_t va);
 size_t objc_image_ntails(const ObjcImage *im);
 const char *objc_image_tail(const ObjcImage *im, size_t i, uint64_t *fn, uint64_t *start, uint64_t *end, uint64_t *site,
                             char *why, size_t n);
+/* For candidate tail i whose own lea tail-taint.h refused: the rule its prefix breaks, at its site; else NULL. */
+const char *objc_image_tail_taint(const ObjcImage *im, size_t i);
 /* Bound data slot i (in address order): its symbol, and its address in *va; NULL past the end. */
 size_t objc_image_nbinds(const ObjcImage *im);
 const char *objc_image_bind(const ObjcImage *im, size_t i, uint64_t *va);

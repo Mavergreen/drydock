@@ -52,6 +52,21 @@ kept() {
   case ",$w," in *",$kw,"*) ;; *) fail "$kn: _tail_f's tail is kept for '$w', not $kw" ;; esac
   [ "$w" != "$kw" ] || [ "$s" = "$ks" ] || fail "$kn: _tail_f's tail is kept for $kw at $s, want $ks"
 }
+# insn ART PATTERN: the address of _tail_f's first instruction whose otool text ("mnemonic operands") matches PATTERN.
+insn() {
+  ia=$("$OTOOL" -tv "$1" | P=$2 awk '/^_tail_f:$/ { on = 1; next } on && /:$/ { exit }
+    on { a = $1; $1 = ""; sub(/^[ \t]+/, ""); gsub(/\t/, " "); if ($0 ~ ENVIRON["P"]) { print a; exit } }')
+  [ -n "$ia" ] || fail "$1: no instruction of _tail_f matches $2"
+  hex "0x$ia"
+}
+# sunk NAME ART RULE PATTERN: _tail_f's tail stays code for its lea alone, which tail-taint.c's RULE lets out at the
+# instruction PATTERN matches.
+sunk() {
+  on "$1" standalone || return 0
+  r=$(row "$2" "$(sym "$2" _tail_f)")
+  [ "$(printf '%s' "$r" | cut -f5-)" = "$(printf '%s\tlea\t%s' "$(insn "$2" "$4")" "$3")" ] ||
+    fail "$1: _tail_f's tail is '$r', want lea let out by $3 at $(insn "$2" "$4") ($4)"
+}
 # u32 FILE OFF / u16 FILE OFF: little-endian, from the file; put32 FILE OFF VALUE: patched in place.
 u32() { od -An -tu4 -j "$2" -N4 "$1" | tr -d ' '; }
 u16() { od -An -tu2 -j "$2" -N2 "$1" | tr -d ' '; }
@@ -94,7 +109,67 @@ if [ "${TAIL_CASES:-}" != provider ]; then
   standalone lsda -DTAIL_LSDA
   kept 'tail_lsda_counts' "$T/s-lsda" lsda "$(sym "$T/s-lsda" _tail_f)"
   standalone leaown -DTAIL_LEA_OWN
-  kept 'tail_lea_conservative' "$T/s-leaown" lea "$(sym "$T/s-leaown" _tail_f)"
+  sunk 'tail_lea_returned' "$T/s-leaown" ret '^retq'
+  # spec: src/objc/tail-taint.c -- a lea of _tail_f's own range that only reads the table, as aws-lc's does, leaves
+  #       the tail proven; at a __PAGEZERO under 4 GiB its `and $0xff` no longer clears the address it stores.
+  standalone leatable -DTAIL_TAINT -DTAIL_LEA_TABLE
+  r=$(row "$T/s-leatable" "$(sym "$T/s-leatable" _tail_f)")
+  ! on tail_lea_table_not_foreign_entry standalone || [ "$(printf '%s' "$r" | cut -f5-)" = "$(printf '0x0\tproven')" ] ||
+    fail "tail_lea_table_not_foreign_entry: _tail_f's tail is '$r', want proven"
+  standalone leazero -DTAIL_TAINT -DTAIL_LEA_TABLE -Wl,-pagezero_size,0x1000
+  sunk 'tail_lea_and_small_pagezero' "$T/s-leazero" store '^movq %rax, .*\(%rip\)'
+  # spec: src/objc/tail-taint.c -- every other way a lea'd address of _tail_f's own range may leave keeps the tail code,
+  #       let out by the rule and at the instruction each names (TAIL_T_ in tests/objc/fixtures/tail-table.S).
+  while IFS='|' read -r tn td tr tp; do
+    on "$tn" standalone || continue
+    standalone "t-$td" -DTAIL_TAINT "-DTAIL_T_$td" </dev/null
+    sunk "$tn" "$T/s-t-$td" "$tr" "$tp" </dev/null
+  done <<'EOF'
+tail_lea_rdx_returned|RDX|ret|^retq
+tail_lea_stored_global|GLOBAL|store|^movq %rax, .*\(%rip\)
+tail_lea_pushed|PUSH|ret|^retq
+tail_lea_call_argument|ARG|call|^callq
+tail_lea_through_xmm|XMM|opaque|^movq %rax, %xmm0
+tail_lea_slot_unknown_offset|SLOT_INDEX|slot-offset|^movq %rax, \(%rsp,%rcx\)
+tail_lea_relative_entry|RELATIVE|store|^movq %rdx, .*\(%rip\)
+tail_lea_rsp_alias|ALIAS|rsp-alias|^movq %rsp, %rbp
+tail_lea_rsp_alias_lea|ALIAS_LEA|rsp-alias|^leaq 0x8\(%rsp\)
+tail_lea_rsp_alias_xmm|ALIAS_XMM|rsp-alias|^movq %rsp, %xmm1
+tail_lea_vector_unknown_offset|VEC_INDEX|slot-offset|^movdqu %xmm0, \(%rsp,%rcx\)
+tail_lea_vector_load_unknown_offset|VEC_INDEX_LOAD|slot-offset|^movdqu \(%rsp,%rcx\)
+tail_lea_mulx|MULX|store|^movq %r8, .*\(%rip\)
+tail_lea_adox|ADX|store|^movq %rcx, .*\(%rip\)
+tail_lea_opaque_read|OPAQUE|opaque|^popcntq
+tail_lea_opaque_slot|OPAQUE_SLOT|opaque|^movdqu \(%rsp\)
+tail_lea_opaque_base|OPAQUE_BASE|opaque|^movdqu \(%rax\)
+tail_lea_slot_load_unknown_offset|SLOT_LOAD_INDEX|slot-offset|^movq \(%rsp,%rcx,8\)
+tail_lea_and_negative|AND16|store|^movq %rax, .*\(%rip\)
+tail_lea_cmov|CMOV|store|^movq %rcx, .*\(%rip\)
+tail_lea_xor|XOR|store|^movq %rcx, .*\(%rip\)
+tail_lea_xchg_store|XCHG|store|^xchgq
+tail_lea_stos_store|STOS|opaque|^stosq
+tail_lea_tail_call|TAILCALL|exit|^jmp
+tail_lea_jcc_out|JCC_OUT|exit|^jne
+tail_lea_16bit_write|W16|store|^movq %rax, .*\(%rip\)
+tail_lea_32bit_mov|W32|store|^movq %rdx, .*\(%rip\)
+tail_lea_rsp_write|RSP_MOV|rsp-write|^movq %rbp, %rsp
+tail_lea_leave|LEAVE|rsp-write|^leave
+tail_lea_slot_above_entry|ABOVE|ret|^retq
+tail_lea_rsp_merge|MERGE|merge|^pushq %rbx
+tail_lea_slot_range|RANGE|slot-range|^movq %rax, \(%rsp\)
+tail_lea_call_own|CALL_OWN|call|^callq
+tail_lea_ud2|UD2|exit|^ud2
+tail_lea_got_tail_call|GOT|exit|^jmpq \*
+tail_lea_pop_slot|POP|store|^movq %rcx, .*\(%rip\)
+tail_lea_slot_load|SLOT_LOAD|store|^movq %rcx, .*\(%rip\)
+tail_lea_partial_clean|PART_CLEAN|store|^movq %rcx, .*\(%rip\)
+tail_lea_own_prefix|OWN_PREFIX|store|^movq %rax, .*\(%rip\)
+tail_lea_fs_never_slot|FS|store|^movq %rax, %fs:
+EOF
+  # spec: src/objc/macho-reader.c tails_compute -- a lea'd address called through is an indirect transfer, which keeps
+  #       the tail code before the taint is asked.
+  standalone t-callreg -DTAIL_TAINT -DTAIL_T_CALLREG
+  kept 'tail_lea_called' "$T/s-t-callreg" indirect-transfer "$(insn "$T/s-t-callreg" '^callq \*%rcx')"
   standalone leaother -DTAIL_LEA_OTHER
   kept 'tail_lea_elsewhere_counts' "$T/s-leaother" reference "$(sym "$T/s-leaother" _tail_other)"
   standalone jtable -DTAIL_JTABLE
@@ -326,6 +401,13 @@ if on provider provider; then
   [ "$rc" = 0 ] || fail "tail_table_not_foreign_entry: exit $rc: $(grep -F '"code"' "$T/report" | head -3)"
   ! grep -F provider-foreign-entry "$T/report" >/dev/null || fail 'tail_table_not_foreign_entry: a foreign entry is reported'
   for s in $TAB_SELS; do [ "$(tab_verdict "$s")" = "provided " ] || fail "tail_table_not_foreign_entry: $s is '$(tab_verdict "$s")', want provided"; done
+  # spec: src/objc/tail-taint.c -- so does a lea of it that only reads it, as aws-lc's does.
+  if on tail_lea_table_not_foreign_entry provider; then
+    consumer leatable -DTAIL_TAINT -DTAIL_LEA_TABLE; sweep leatable
+    [ "$rc" = 0 ] || fail "tail_lea_table_not_foreign_entry: exit $rc: $(grep -F '"code"' "$T/report" | head -3)"
+    ! grep -F provider-foreign-entry "$T/report" >/dev/null || fail 'tail_lea_table_not_foreign_entry: a foreign entry is reported'
+    for s in $TAB_SELS; do [ "$(tab_verdict "$s")" = "provided " ] || fail "tail_lea_table_not_foreign_entry: $s is '$(tab_verdict "$s")', want provided"; done
+  fi
   # Positive control: without the ret the table's jmp is _tail_f's own code.
   consumer fall -DTAIL_FALLTHROUGH; sweep fall
   entered 'tail_fallthrough_counts' "$(hex "$(tf fall) + 7")" 'branches to'

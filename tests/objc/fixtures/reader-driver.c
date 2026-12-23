@@ -13,7 +13,8 @@
  * --functions FILE prints objc_image_function's answers, one per line.
  * --rebased FILE VA prints 1 or 0: whether objc_image_rebased says a rebase entry covers the slot at VA.
  * --bound-lib FILE VA prints objc_image_bound_lib_at's library for the slot at VA, or "-".
- * --tails FILE [--bridge-root VA]... prints each candidate tail objc_image_tail answers: "tail FN START END SITE WHY".
+ * --tails FILE [--bridge-root VA]... prints each candidate tail objc_image_tail answers: "tail FN START END SITE WHY", and
+ *   for one its lea alone keeps, the rule objc_image_tail_taint names, its site SITE ("... lea RULE").
  * Exit 0 measured (and, with --close, every send closed), 4 cannot-measure, 2 usage. */
 #include "report.h"
 #include "linkmap.h"
@@ -161,8 +162,9 @@ static int tails(int argc, char **argv) {
         }
         if (pass == 1)
             for (i = 0; objc_image_tail(im, i, &fn, &start, &end, &site, why, sizeof why); i++)
-                printf("tail\t0x%llx\t0x%llx\t0x%llx\t0x%llx\t%s\n", (unsigned long long)fn, (unsigned long long)start,
-                       (unsigned long long)end, (unsigned long long)site, why);
+                printf("tail\t0x%llx\t0x%llx\t0x%llx\t0x%llx\t%s%s%s\n", (unsigned long long)fn, (unsigned long long)start,
+                       (unsigned long long)end, (unsigned long long)site, why, objc_image_tail_taint(im, i) ? "\t" : "",
+                       objc_image_tail_taint(im, i) ? objc_image_tail_taint(im, i) : "");
     }
     if (order) printf("refs\t%zu\tproven-bytes\t%zu\n", nref, nproven);
     objc_image_close(im);
