@@ -16,6 +16,13 @@
  *   LPSTART      with PAD, that LSDA has an lpStart
  *   IMP          a relative method list's IMP is the table
  *   PERSONALITY  _tail_p's CIE, whose personality the test re-points into the table (lld writes only indirect ones)
+ *   FDE          with PAD, _tail_g is DWARF-only (its CFA is rbx), so its LSDA is its FDE's
+ *
+ * And beside _tail_f, standalone only:
+ *   CYCLE        _tail_a's and _tail_b's tails each hold a window into the other's, and nothing else reaches them
+ *   CHAIN        _tail_c's tail, reached by a rebased pointer, jmps into _tail_d's, which jmps into _tail_e's;
+ *                _tail_u's, reached so too, holds a window into _tail_v's
+ *   JMP_OVER     _tail_j jmps over its table to the code after it
  */
 #ifdef TAIL_STANDALONE
 #define ROOT _tail_root
@@ -48,7 +55,7 @@ _tail_empty_next:
 _tail_open:             /* falls into bytes that do not decode: no terminator, so no candidate */
 	movq %rdi, %rax
 	.byte 0x06
-	.p2align 4
+	.p2align 4, 0x06        /* not a nop's bytes, whose windows land just past them */
 _tail_into:             /* falls into the next function */
 	movq %rdi, %rax
 _tail_into_next:
@@ -66,6 +73,9 @@ Lg:
 	.cfi_startproc
 	.cfi_personality 155, ___objc_personality_v0
 	.cfi_lsda 16, Lexc_g
+#ifdef TAIL_FDE
+	.cfi_def_cfa %rbx, 16
+#endif
 	retq
 	.cfi_endproc
 #else
@@ -132,6 +142,81 @@ Lwindow:                /* its disp32, at Lwindow + 3, is the window */
 _tail_next:
 	retq
 
+#ifdef TAIL_CYCLE
+	.p2align 4
+_tail_a:
+	retq
+La:
+	.byte 0x06
+	.long Lb - (. + 4)
+	.byte 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_b:
+	retq
+Lb:
+	.byte 0x06
+	.long La - (. + 4)
+	.byte 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_ab_end:
+	retq
+#endif
+#ifdef TAIL_CHAIN
+	.p2align 4
+_tail_c:
+	retq
+Lc:
+	jmp Ld
+	.byte 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_d:
+	retq
+Ld:
+	jmp Le
+	.byte 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_e:
+	retq
+Le:
+	.byte 0x06, 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_u:
+	retq
+Lu:
+	.byte 0x06
+	.long Lv - (. + 4)
+	.byte 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_v:
+	retq
+Lv:
+	.byte 0x06, 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_cv_end:
+	retq
+	.section __DATA,__data
+	.p2align 3
+_tail_c_pointer:
+	.quad Lc
+_tail_u_pointer:
+	.quad Lu
+	.text
+#endif
+#ifdef TAIL_JMP_OVER
+	.p2align 4
+_tail_j:
+	movq Ljtab(%rip), %rax
+	jmp Lover
+Ljtab:
+	.byte 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06
+Lover:                  /* _tail_j + 17: a symbol here would be a function start */
+	addq %rdi, %rax
+	retq
+	.byte 0x06, 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_j_end:
+	retq
+#endif
 #ifdef TAIL_LEA_OTHER
 	.p2align 4
 _tail_other:

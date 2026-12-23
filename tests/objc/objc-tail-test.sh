@@ -166,6 +166,98 @@ if [ "${TAIL_CASES:-}" != provider ]; then
   # spec: src/objc/macho-reader.c tails_compute -- without LC_FUNCTION_STARTS there is no candidate tail.
   standalone nofs -Wl,-no_function_starts
   ! on tail_no_function_starts_counts standalone || [ -z "$("$DRYDOCK_OBJC_READER_DRIVER" --tails "$T/s-nofs")" ] || fail "tail_no_function_starts_counts: $("$DRYDOCK_OBJC_READER_DRIVER" --tails "$T/s-nofs")"
+
+  # fnrow NAME ART FN WANT: FN's tail's site and ways in are WANT ("SITE\tWHY"; "proven" alone for a proven one).
+  fnrow() {
+    on "$1" standalone || return 0
+    r=$(row "$2" "$(sym "$2" "$3")")
+    case $4 in proven) got=$(printf '%s' "$r" | cut -f6) ;; *) got=$(printf '%s' "$r" | cut -f5,6) ;; esac
+    [ "$got" = "$4" ] || fail "$1: $3's tail is '$r', want '$4'"
+  }
+  # spec: src/objc/macho-reader.c tails_reach -- a tail only other unreached tails point into stays data, so two whose
+  #       bytes point into each other are both proven.
+  standalone cycle -DTAIL_CYCLE
+  fnrow 'tail_garbage_cycle' "$T/s-cycle" _tail_a proven
+  fnrow 'tail_garbage_cycle' "$T/s-cycle" _tail_b proven
+  # spec: src/objc/macho-reader.c tails_reach -- a tail a reached tail points into is reached: by a decoded jmp, and by
+  #       a window.
+  standalone chain -DTAIL_CHAIN
+  C=$(sym "$T/s-chain" _tail_c) U=$(sym "$T/s-chain" _tail_u)
+  fnrow 'tail_chain_reachable' "$T/s-chain" _tail_c "$(printf '%s\trebased-pointer' "$(sym "$T/s-chain" _tail_c_pointer)")"
+  fnrow 'tail_chain_reachable' "$T/s-chain" _tail_d "$(printf '%s\treference' "$(hex "$C + 1")")"
+  fnrow 'tail_chain_reachable' "$T/s-chain" _tail_e "$(printf '%s\treference' "$(hex "$(sym "$T/s-chain" _tail_d) + 1")")"
+  fnrow 'tail_chain_window_reachable' "$T/s-chain" _tail_u "$(printf '%s\trebased-pointer' "$(sym "$T/s-chain" _tail_u_pointer)")"
+  fnrow 'tail_chain_window_reachable' "$T/s-chain" _tail_v "$(printf '%s\tundecoded' "$(hex "$U + 2")")"
+  # spec: src/objc/macho-reader.c tails_of -- computed once, at the first query: the tails, the references and the
+  #       proven bytes are the same whichever is asked first.
+  if on tail_query_order standalone; then
+    "$DRYDOCK_OBJC_READER_DRIVER" --tails "$T/s-chain" --refs-first >"$T/order-1" || fail 'tail_query_order: refs first'
+    "$DRYDOCK_OBJC_READER_DRIVER" --tails "$T/s-chain" --refs-last >"$T/order-2" || fail 'tail_query_order: refs last'
+    cmp -s "$T/order-1" "$T/order-2" || fail "tail_query_order: $(diff "$T/order-1" "$T/order-2" | head -4)"
+    grep -q '	proven$' "$T/order-1" || fail 'tail_query_order: no proven tail'
+    tail -1 "$T/order-1" | grep -q '^refs	[1-9][0-9]*	proven-bytes	[1-9]' || fail "tail_query_order: $(tail -1 "$T/order-1")"
+  fi
+  # spec: src/objc/macho-reader.c scan_ins -- a jmp over a table to code after it is no terminator: nothing proven
+  #       holds that code.
+  standalone jmpover -DTAIL_JMP_OVER
+  J=$(sym "$T/s-jmpover" _tail_j)
+  if on tail_jmp_over standalone; then
+    "$DRYDOCK_OBJC_READER_DRIVER" --tails "$T/s-jmpover" >"$T/jmpover" || fail 'tail_jmp_over: the harness failed'
+    while IFS='	' read -r _ _ st en _ w; do
+      [ "$w" != proven ] || [ $((st)) -gt $((J + 17)) ] || [ $((J + 17)) -ge $((en)) ] ||
+        fail "tail_jmp_over: the code after the table, $(hex "$J + 17"), is in proven [$st, $en)"
+    done <"$T/jmpover"
+  fi
+  # spec: src/objc/macho-reader.c tail_unwind -- an FDE's LSDA's landing pad: _tail_g's, DWARF-only. lld names its LSDA
+  #       in __unwind_info too, so the first-level index's LSDA range is emptied: the FDE alone names it.
+  standalone fde -DTAIL_PAD -DTAIL_FDE
+  set -- $(sect "$T/s-fde" __unwind_info); [ $# = 2 ] || fail 'tail_fde_landing_pad_counts: no __unwind_info'
+  uo=$2 io=$(u32 "$T/s-fde" $(($2 + 20))) in=$(u32 "$T/s-fde" $(($2 + 24)))
+  put32 "$T/s-fde" $((uo + io + 8)) "$(u32 "$T/s-fde" $((uo + io + (in - 1) * 12 + 8)))"
+  kept 'tail_fde_landing_pad_counts' "$T/s-fde" landing-pad "$(hex "$(sym "$T/s-fde" _tail_f) + 14")"
+  # spec: src/objc/macho-reader.c tail_cie -- an __eh_frame CIE that does not read keeps every tail code: s-pers's zPR
+  #       CIE, its R made an augmentation the reader does not know.
+  if on tail_unread_eh_frame_counts standalone; then
+    standalone ehbad -DTAIL_PERSONALITY
+    set -- $(sect "$T/s-ehbad" __eh_frame); [ $# = 2 ] || fail 'tail_unread_eh_frame_counts: no __eh_frame'
+    eo=$2 o=0 done=
+    while [ -z "$done" ]; do
+      l=$(u32 "$T/s-ehbad" $((eo + o))); [ "$l" != 0 ] || fail 'tail_unread_eh_frame_counts: no zPR CIE'
+      if [ "$(u32 "$T/s-ehbad" $((eo + o + 4)))" = 0 ] &&
+         [ "$(dd if="$T/s-ehbad" bs=1 skip=$((eo + o + 9)) count=4 2>/dev/null | od -An -c | tr -d ' ')" = 'zPR\0' ]; then
+        printf 'Q' | dd of="$T/s-ehbad" bs=1 seek=$((eo + o + 11)) conv=notrunc 2>/dev/null
+        done=1
+      fi
+      o=$((o + 4 + l))
+    done
+    kept 'tail_unread_eh_frame_counts' "$T/s-ehbad" unreadable "$(hex "$(sym "$T/s-ehbad" _tail_f) + 8")"
+  fi
+  # unread_all NAME ART: ART has candidate tails, and every one is kept as unreadable.
+  unread_all() {
+    "$DRYDOCK_OBJC_READER_DRIVER" --tails "$2" >"$T/rows" || fail "$1: the harness failed"
+    [ -s "$T/rows" ] || fail "$1: no candidate tail"
+    ! grep -v ',*unreadable$' "$T/rows" >/dev/null || fail "$1: $(grep -v 'unreadable$' "$T/rows" | head -1)"
+  }
+  # dyld_info ART FIELD: LC_DYLD_INFO_ONLY's FIELD (rebase_off, export_off), from otool -l.
+  dyld_info() { "$OTOOL" -l "$1" | awk -v f="$2" '$1 == f { print $2; exit }'; }
+  # spec: src/objc/macho-reader.c tails_compute -- a rebase slot that does not read keeps every tail code: s-rebase's
+  #       one slot moved into __PAGEZERO (11 22 00 51: pointer, segment 2 offset 0, once; segment 2 made 0).
+  if on tail_unread_rebase_counts standalone; then
+    cp "$T/s-rebase" "$T/s-rbbad"
+    ro=$(dyld_info "$T/s-rbbad" rebase_off); [ -n "$ro" ] || fail 'tail_unread_rebase_counts: no rebase_off'
+    [ "$(od -An -tx1 -j "$ro" -N4 "$T/s-rbbad" | tr -d ' ')" = 11220051 ] ||
+      fail "tail_unread_rebase_counts: rebase opcodes $(od -An -tx1 -j "$ro" -N4 "$T/s-rbbad")"
+    printf '\040' | dd of="$T/s-rbbad" bs=1 seek=$((ro + 1)) conv=notrunc 2>/dev/null
+    unread_all 'tail_unread_rebase_counts' "$T/s-rbbad"
+  fi
+  # spec: src/objc/macho-reader.c tail_lc -- an export trie that does not read keeps every tail code: s-base's root
+  #       node given a terminal larger than the trie.
+  if on tail_unread_exports_counts standalone; then
+    cp "$T/s-base" "$T/s-exbad"
+    xo=$(dyld_info "$T/s-exbad" export_off); [ -n "$xo" ] || fail 'tail_unread_exports_counts: no export_off'
+    printf '\177' | dd of="$T/s-exbad" bs=1 seek="$xo" conv=notrunc 2>/dev/null
+    unread_all 'tail_unread_exports_counts' "$T/s-exbad"
+  fi
 fi
 
 # ---- the provider sweep -------------------------------------------------------------------------------------------
@@ -243,7 +335,7 @@ if on provider provider; then
   done
   # spec: src/objc/macho-reader.c tails_compute -- candidate tails only disprove: the hidden window into the table is
   #       no finding of its own.
-  ! grep -F "$(sym "$T/root/bin/t-hidden" _tail_hidden | sed 's/^0x//')" "$T/out/hidden.json" >/dev/null ||
+  ! grep -F "$(hex "$(sym "$T/root/bin/t-hidden" _tail_hidden) + 1" | sed 's/^0x//')" "$T/out/hidden.json" >/dev/null ||
     fail 'tail_hidden_no_new_finding: the report names _tail_hidden'
   consumer sym0 -DTAIL_SYM=0
   consumer sym "-DTAIL_SYM=$(hex "$(tf sym0) + 14")"; sweep sym
