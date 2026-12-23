@@ -716,15 +716,17 @@ target_compile_options(inflate_test PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(inflate_test PRIVATE drydockcore)
 drydock_add_test(NAME inflate_test COMMAND inflate_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/inflate/hello.gz")
 
-# src/walk.c over trees built in a scratch directory: addresses, kinds, order, links, digests, limits.
+# src/walk*.c over trees built in a scratch directory and the committed zips and jars of tests/fixtures/walk
+# (written by its make.sh): addresses, kinds, order, links, digests, limits.
 add_executable(walk_test tests/walk_test.c)
 target_compile_options(walk_test PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(walk_test PRIVATE drydockcore)
-drydock_add_test(NAME walk_test COMMAND walk_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixture.macho")
+drydock_add_test(NAME walk_test COMMAND walk_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixture.macho"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/walk")
 if(APPLE)
   # platform: Apple only -- guard malloc, where ASan is absent (10.9), catches a read past a member's last byte.
-  drydock_add_test(NAME walk_test_gmalloc COMMAND sh -c "[ -f /usr/lib/libgmalloc.dylib ] || { echo 'SKIP: no /usr/lib/libgmalloc.dylib'; exit 77; }; DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib MALLOC_STRICT_SIZE=1 exec \"$0\" \"$1\""
-    "$<TARGET_FILE:walk_test>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixture.macho")
+  drydock_add_test(NAME walk_test_gmalloc COMMAND sh -c "[ -f /usr/lib/libgmalloc.dylib ] || { echo 'SKIP: no /usr/lib/libgmalloc.dylib'; exit 77; }; DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib MALLOC_STRICT_SIZE=1 exec \"$0\" \"$1\" \"$2\""
+    "$<TARGET_FILE:walk_test>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixture.macho" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/walk")
   set_property(TEST walk_test_gmalloc APPEND PROPERTY LABELS macos-only)
 endif()
 

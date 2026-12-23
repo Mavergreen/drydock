@@ -1,7 +1,8 @@
 /*
  * tests/walk_test.c -- src/walk.c over trees built here in a scratch
  * directory: addresses, kinds, visit order, links, digests and limits.
- * argv[1] is a thin x86_64 Mach-O (tests/fixture.macho).
+ * argv[1] is a thin x86_64 Mach-O (tests/fixture.macho); argv[2] is
+ * tests/fixtures/walk, the zips and jars its make.sh wrote.
  */
 #include "walk.h"
 
@@ -24,6 +25,7 @@ typedef struct {
     uint64_t size;
     unsigned char sha256[32];
     int had_data;
+    uint8_t *data;          /* a copy of the bytes, when there are at most 4096 */
 } seen;
 
 typedef struct { int n, stop_after; seen s[64]; } log_t;
@@ -41,6 +43,9 @@ static int record(const mw_member *m, void *ctx) {
         s->size = m->size;
         memcpy(s->sha256, m->sha256, 32);
         s->had_data = m->data != NULL;
+        s->data = NULL;
+        if (m->data && m->size <= 4096 && (s->data = malloc(m->size ? m->size : 1)))
+            memcpy(s->data, m->data, m->size);
     }
     l->n++;
     return l->stop_after && l->n >= l->stop_after ? 42 : 0;
@@ -48,7 +53,7 @@ static int record(const mw_member *m, void *ctx) {
 
 static void clear(log_t *l) {
     for (int i = 0; i < l->n && i < 64; i++) {
-        free(l->s[i].address); free(l->s[i].link_target); free(l->s[i].problem);
+        free(l->s[i].address); free(l->s[i].link_target); free(l->s[i].problem); free(l->s[i].data);
     }
     memset(l, 0, sizeof *l);
 }
@@ -386,6 +391,261 @@ static void walk_limits(void) {
     clear(&l);
 }
 
+static char fixdir[PATH_MAX];
+
+/* Copies tests/fixtures/walk/<name> into the scratch directory, as <as>. */
+static void fixture_copy(const char *name, const char *as) {
+    char path[PATH_MAX + 64];
+    size_t n;
+    snprintf(path, sizeof path, "%s/%s", fixdir, name);
+    uint8_t *b = slurp(path, &n);
+    put(as, b, n);
+    free(b);
+}
+
+static int walk_fixture(const char *name, const mw_limits *lim, log_t *l) {
+    fixture_copy(name, name);
+    return walk_logged(name, lim, l);
+}
+
+static void expect_member(const log_t *l, const char *test, const char *addr, mw_kind kind, const char *problem,
+                          const void *bytes, size_t n) {
+    const seen *s = find(l, addr);
+    CHECK(s != NULL, "%s: '%s' is visited", test, addr);
+    if (!s) return;
+    CHECK(s->kind == kind, "%s: '%s' is %s, want %s", test, addr, mw_kind_name(s->kind), mw_kind_name(kind));
+    if (problem)
+        CHECK(s->problem && strcmp(s->problem, problem) == 0, "%s: '%s' has the problem '%s' (got '%s')", test, addr,
+              problem, s->problem ? s->problem : "(none)");
+    else
+        CHECK(!s->problem, "%s: '%s' has no problem (got '%s')", test, addr, s->problem ? s->problem : "");
+    if (bytes) {
+        CHECK(s->size == n, "%s: '%s' is %zu bytes (got %llu)", test, addr, n, (unsigned long long)s->size);
+        CHECK(s->data && s->size == n && memcmp(s->data, bytes, n) == 0, "%s: '%s' has its own bytes", test, addr);
+    }
+}
+
+static char *repeat(const char *s, int times) {
+    size_t k = strlen(s);
+    char *r = malloc(k * (size_t)times + 1);
+    for (int i = 0; i < times; i++) memcpy(r + k * (size_t)i, s, k);
+    r[k * (size_t)times] = '\0';
+    return r;
+}
+
+static void zip_stored_and_deflate(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    int rc = walk_fixture("stored-and-deflate.zip", NULL, &l);
+    CHECK(rc == MW_OK, "zip_stored_and_deflate: returns MW_OK (got %d)", rc);
+    static const char *const want[] = { "stored-and-deflate.zip", "stored-and-deflate.zip!a.txt", "stored-and-deflate.zip!b.txt" };
+    static const mw_kind kinds[] = { MW_ZIP, MW_OPAQUE, MW_OPAQUE };
+    expect_order(&l, "zip_stored_and_deflate", want, kinds, 3);
+    char *b = repeat("deflated text, ", 40);
+    strcat(b = realloc(b, strlen(b) + 2), "\n");
+    expect_member(&l, "zip_stored_and_deflate", "stored-and-deflate.zip!a.txt", MW_OPAQUE, NULL, "stored text\n", 12);
+    expect_member(&l, "zip_stored_and_deflate", "stored-and-deflate.zip!b.txt", MW_OPAQUE, NULL, b, strlen(b));
+    free(b);
+    clear(&l);
+}
+
+static void jar_nested_two_deep(const char *macho) {
+    log_t l; memset(&l, 0, sizeof l);
+    size_t n; uint8_t *m = slurp(macho, &n);
+    put("x.dylib", m, n);
+    walk_logged("x.dylib", NULL, &l);
+    unsigned char want_sha[32] = { 0 };
+    if (l.n == 1) memcpy(want_sha, l.s[0].sha256, 32);
+    int rc = walk_fixture("outer.jar", NULL, &l);
+    CHECK(rc == MW_OK, "jar_nested_two_deep: returns MW_OK (got %d)", rc);
+    static const char *const want[] = {
+        "outer.jar", "outer.jar!META-INF/MANIFEST.MF", "outer.jar!inner.jar", "outer.jar!inner.jar!lib",
+        "outer.jar!inner.jar!lib/x.dylib",
+    };
+    static const mw_kind kinds[] = { MW_ZIP, MW_OPAQUE, MW_ZIP, MW_DIR, MW_MACHO };
+    expect_order(&l, "jar_nested_two_deep", want, kinds, 5);
+    const seen *x = find(&l, "outer.jar!inner.jar!lib/x.dylib");
+    CHECK(x && x->size == n && memcmp(x->sha256, want_sha, 32) == 0, "jar_nested_two_deep: the dylib's size and digest");
+    const seen *d = find(&l, "outer.jar!inner.jar!lib");
+    CHECK(d && d->size == 0 && !d->had_data, "jar_nested_two_deep: a directory entry has no size or bytes");
+    free(m);
+    clear(&l);
+}
+
+static void zip64_member(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    int rc = walk_fixture("zip64.zip", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 2, "zip64_member: the archive and its member (rc %d, n %d)", rc, l.n);
+    char *z = repeat("zip64 member, ", 20);
+    expect_member(&l, "zip64_member", "zip64.zip", MW_ZIP, NULL, NULL, 0);
+    expect_member(&l, "zip64_member", "zip64.zip!z.txt", MW_OPAQUE, NULL, z, strlen(z));
+    free(z);
+    clear(&l);
+}
+
+static void zip_prefixed(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    static const char *const files[] = { "prefixed.zip", "prefixed-adjusted.zip" };
+    char *two = repeat("the second member, ", 10);
+    for (int i = 0; i < 2; i++) {
+        char a1[64], a2[64];
+        int rc = walk_fixture(files[i], NULL, &l);
+        CHECK(rc == MW_OK && l.n == 3, "zip_prefixed: %s is the archive and two members (rc %d, n %d)", files[i], rc, l.n);
+        snprintf(a1, sizeof a1, "%s!one.txt", files[i]);
+        snprintf(a2, sizeof a2, "%s!two.txt", files[i]);
+        expect_member(&l, "zip_prefixed", files[i], MW_ZIP, NULL, NULL, 0);
+        expect_member(&l, "zip_prefixed", a1, MW_OPAQUE, NULL, "the first member\n", 17);
+        expect_member(&l, "zip_prefixed", a2, MW_OPAQUE, NULL, two, strlen(two));
+    }
+    free(two);
+
+    int rc = walk_fixture("crossed.zip", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 3, "zip_prefixed: crossed.zip is the archive and two members (rc %d, n %d)", rc, l.n);
+    expect_member(&l, "zip_prefixed", "crossed.zip!a.txt", MW_OPAQUE, NULL, "member a\n", 9);
+    expect_member(&l, "zip_prefixed", "crossed.zip!b.txt", MW_OPAQUE, "local header disagrees with the central directory", NULL, 0);
+    const seen *b = find(&l, "crossed.zip!b.txt");
+    CHECK(b && !b->had_data, "zip_prefixed: an entry pointing at another member's local header gets none of its bytes");
+    clear(&l);
+}
+
+static void zip_hostile_names(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    md("h");
+    if (chdir("h") != 0) { printf("FAIL: chdir h\n"); fails++; return; }
+    int rc = walk_fixture("hostile.zip", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 6, "zip_hostile_names: the archive and its five members (rc %d, n %d)", rc, l.n);
+    static const char *const want[] = { "hostile.zip", "hostile.zip!", "hostile.zip!../x", "hostile.zip!/abs",
+                                        "hostile.zip!a", "hostile.zip!a!!b" };
+    for (int i = 0; i < 6 && i < l.n; i++)
+        CHECK(strcmp(l.s[i].address, want[i]) == 0, "zip_hostile_names: member %d is '%s', want '%s'", i, l.s[i].address, want[i]);
+    expect_member(&l, "zip_hostile_names", "hostile.zip!", MW_OPAQUE, "bad name", NULL, 0);
+    expect_member(&l, "zip_hostile_names", "hostile.zip!a", MW_OPAQUE, "bad name", NULL, 0);
+    expect_member(&l, "zip_hostile_names", "hostile.zip!../x", MW_OPAQUE, NULL, "../x\n", 5);
+    expect_member(&l, "zip_hostile_names", "hostile.zip!/abs", MW_OPAQUE, NULL, "/abs\n", 5);
+    expect_member(&l, "zip_hostile_names", "hostile.zip!a!!b", MW_OPAQUE, NULL, "a!b\n", 4);
+    struct stat st;
+    CHECK(lstat("../x", &st) != 0 && lstat("x", &st) != 0, "zip_hostile_names: nothing is written at a member's name");
+    if (chdir("..") != 0) { printf("FAIL: chdir ..\n"); fails++; }
+    clear(&l);
+}
+
+static void zip_bomb_ratio(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    int rc = walk_fixture("bomb.zip", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 3, "zip_bomb_ratio: the archive and both members (rc %d, n %d)", rc, l.n);
+    expect_member(&l, "zip_bomb_ratio", "bomb.zip!bomb.bin", MW_OPAQUE, "compression ratio over the limit", NULL, 0);
+    const seen *b = find(&l, "bomb.zip!bomb.bin");
+    CHECK(b && !b->had_data && b->size == 4u << 20, "zip_bomb_ratio: the bomb is never inflated; its declared size is given");
+    expect_member(&l, "zip_bomb_ratio", "bomb.zip!sib.txt", MW_OPAQUE, NULL, "a sibling\n", 10);
+
+    mw_limits lim = MW_DEFAULT_LIMITS;
+    lim.max_ratio = 10;
+    rc = walk_fixture("stored-and-deflate.zip", &lim, &l);
+    expect_member(&l, "zip_bomb_ratio", "stored-and-deflate.zip!b.txt", MW_OPAQUE, "compression ratio over the limit", NULL, 0);
+    expect_member(&l, "zip_bomb_ratio", "stored-and-deflate.zip!a.txt", MW_OPAQUE, NULL, "stored text\n", 12);
+
+    lim = MW_DEFAULT_LIMITS;
+    lim.max_member_bytes = 600;
+    rc = walk_logged("stored-and-deflate.zip", &lim, &l);
+    expect_member(&l, "zip_bomb_ratio", "stored-and-deflate.zip!b.txt", MW_OPAQUE, "larger than the member size limit", NULL, 0);
+
+    lim = MW_DEFAULT_LIMITS;
+    lim.max_total_bytes = 231 + 600;
+    rc = walk_logged("stored-and-deflate.zip", &lim, &l);
+    expect_member(&l, "zip_bomb_ratio", "stored-and-deflate.zip!b.txt", MW_OPAQUE, "past the input's total size limit", NULL, 0);
+    lim.max_total_bytes = 231 + 601;
+    rc = walk_logged("stored-and-deflate.zip", &lim, &l);
+    expect_member(&l, "zip_bomb_ratio", "stored-and-deflate.zip!b.txt", MW_OPAQUE, NULL, NULL, 0);
+    clear(&l);
+}
+
+static void zip_depth_limit(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    char a[256] = "deep.zip", d8[256] = "", sib[300], leaf[300];
+    int rc = walk_fixture("deep.zip", NULL, &l);
+    for (int k = 1; k <= 9; k++) {
+        if (k == 9) strcpy(d8, a);
+        snprintf(a + strlen(a), sizeof a - strlen(a), "!d%d.zip", k);
+    }
+    snprintf(sib, sizeof sib, "%s!sib.txt", d8);
+    snprintf(leaf, sizeof leaf, "%s!leaf.txt", a);
+    CHECK(rc == MW_OK && l.n == 11, "zip_depth_limit: deep.zip, d1..d9 and sib.txt (rc %d, n %d)", rc, l.n);
+    expect_member(&l, "zip_depth_limit", d8, MW_ZIP, NULL, NULL, 0);
+    expect_member(&l, "zip_depth_limit", a, MW_ZIP, "nested too deep", NULL, 0);
+    CHECK(find(&l, leaf) == NULL, "zip_depth_limit: the zip at depth 9 is not opened");
+    expect_member(&l, "zip_depth_limit", sib, MW_OPAQUE, NULL, "beside d9\n", 10);
+    clear(&l);
+}
+
+static void zip_duplicate_names(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    int rc = walk_fixture("dup.zip", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 3, "zip_duplicate_names: both same-named members are visited (rc %d, n %d)", rc, l.n);
+    if (l.n == 3) {
+        CHECK(strcmp(l.s[1].address, "dup.zip!same.txt") == 0 && !l.s[1].problem && l.s[1].data
+              && memcmp(l.s[1].data, "first\n", 6) == 0, "zip_duplicate_names: the first is examined");
+        CHECK(strcmp(l.s[2].address, "dup.zip!same.txt") == 0 && l.s[2].problem
+              && strcmp(l.s[2].problem, "duplicate name") == 0, "zip_duplicate_names: the second has the problem 'duplicate name'");
+    }
+    clear(&l);
+}
+
+static void zip_truncated(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    int rc = walk_fixture("truncated.zip", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 1 && l.s[0].kind == MW_ZIP && l.s[0].problem,
+          "zip_truncated: a zip cut mid-member is one MW_ZIP with a problem (rc %d, n %d)", rc, l.n);
+    rc = walk_fixture("truncated-inside.zip", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 3, "zip_truncated: the walk completes past a cut zip inside (rc %d, n %d)", rc, l.n);
+    const seen *c = find(&l, "truncated-inside.zip!cut.zip");
+    CHECK(c && c->kind == MW_ZIP && c->problem, "zip_truncated: the cut zip inside has a problem");
+    expect_member(&l, "zip_truncated", "truncated-inside.zip!ok.txt", MW_OPAQUE, NULL, "still visited\n", 14);
+    clear(&l);
+}
+
+static void zip_member_problems(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    int rc = walk_fixture("member-problems.zip", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 7, "zip_member_problems: the archive and its six members (rc %d, n %d)", rc, l.n);
+    expect_member(&l, "zip_member_problems", "member-problems.zip!crc.txt", MW_OPAQUE, "CRC mismatch", NULL, 0);
+    expect_member(&l, "zip_member_problems", "member-problems.zip!m12.bin", MW_OPAQUE, "unsupported method 12", NULL, 0);
+    expect_member(&l, "zip_member_problems", "member-problems.zip!enc.bin", MW_OPAQUE, "encrypted", NULL, 0);
+    expect_member(&l, "zip_member_problems", "member-problems.zip!lies.txt", MW_OPAQUE,
+                  "deflate data longer than its declared size", NULL, 0);
+    expect_member(&l, "zip_member_problems", "member-problems.zip!extra.txt", MW_OPAQUE, "malformed extra field", NULL, 0);
+    expect_member(&l, "zip_member_problems", "member-problems.zip!ok.txt", MW_OPAQUE, NULL, "fine\n", 5);
+    clear(&l);
+}
+
+static int count_only(const mw_member *m, void *ctx) { (void)m; ++*(int *)ctx; return 0; }
+
+/* Every prefix of each fixture, and each with one byte inverted: the walk
+ * completes with MW_OK. Under guard malloc a read past any buffer crashes. */
+static void zip_malformed_sweep(void) {
+    static const char *const files[] = { "stored-and-deflate.zip", "outer.jar", "zip64.zip", "prefixed.zip",
+                                         "hostile.zip", "dup.zip", "crossed.zip", "member-problems.zip", "deep.zip" };
+    for (size_t f = 0; f < sizeof files / sizeof *files; f++) {
+        char path[PATH_MAX + 64];
+        size_t n;
+        snprintf(path, sizeof path, "%s/%s", fixdir, files[f]);
+        uint8_t *b = slurp(path, &n), *c = malloc(n);
+        int bad = 0;
+        for (size_t i = 0; i < 2 * n && !bad; i++) {
+            int seen_n = 0;
+            memcpy(c, b, n);
+            if (i >= n) c[i - n] ^= 0xff;
+            put("sweep.zip", c, i < n ? i : n);
+            int rc = mw_walk("sweep.zip", &MW_DEFAULT_LIMITS, count_only, &seen_n);
+            if (rc != MW_OK || seen_n < 1) {
+                CHECK(0, "zip_malformed_sweep: %s %s at %zu: rc %d, %d visited", files[f],
+                      i < n ? "cut" : "inverted", i < n ? i : i - n, rc, seen_n);
+                bad = 1;
+            }
+        }
+        free(b);
+        free(c);
+    }
+}
+
 static void walk_kind_names(void) {
     static const char *const want[] = { "dir", "link", "macho", "fat", "slice", "ar", "zip", "asar", "opaque" };
     for (int k = MW_DIR; k <= MW_OPAQUE; k++)
@@ -393,9 +653,10 @@ static void walk_kind_names(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 2) { printf("usage: walk_test fixture.macho\n"); return 2; }
+    if (argc < 3) { printf("usage: walk_test fixture.macho fixtures/walk\n"); return 2; }
     char fixture[PATH_MAX];
     if (!realpath(argv[1], fixture)) { printf("FAIL: no fixture %s\n", argv[1]); return 1; }
+    if (!realpath(argv[2], fixdir)) { printf("FAIL: no fixtures %s\n", argv[2]); return 1; }
     const char *tmp = getenv("TMPDIR");
     char dir[4096];
     snprintf(dir, sizeof dir, "%s/walk_test.XXXXXX", tmp && *tmp ? tmp : "/tmp");
@@ -412,6 +673,17 @@ int main(int argc, char **argv) {
     walk_unreadable_input();
     walk_visitor_stops();
     walk_limits();
+    zip_stored_and_deflate();
+    jar_nested_two_deep(fixture);
+    zip64_member();
+    zip_prefixed();
+    zip_hostile_names();
+    zip_bomb_ratio();
+    zip_depth_limit();
+    zip_duplicate_names();
+    zip_truncated();
+    zip_member_problems();
+    zip_malformed_sweep();
     char cmd[4200];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (chdir("/") != 0 || system(cmd) != 0) printf("walk_test: could not remove %s\n", dir);
