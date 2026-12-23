@@ -13,6 +13,7 @@
  *   drydock-macho-rewrite loads [--root DIR] [--floor FLOOR] FILE
  *   drydock-macho-rewrite weak-defs [--root DIR] [--floor FLOOR] FILE [LIB...]
  *   drydock-macho-rewrite cxx-runtimes [--root DIR] [--floor FLOOR] FILE|DIR
+ *   drydock-macho-rewrite symbols [--root DIR] [--floor FLOOR] [--exports TABLE] FILE
  *
  * `drydock-macho-rewrite --capabilities` is the machine-readable truth about what this
  * build accepts, so a wrapper and this binary never have to move in lockstep
@@ -231,6 +232,7 @@ static int print_capabilities(void) {
     printf("verb loads flags=--root,--floor\n");
     printf("verb weak-defs flags=--root,--floor\n");
     printf("verb cxx-runtimes flags=--root,--floor\n");
+    printf("verb symbols flags=--root,--floor,--exports\n");
     {
         /* NOT a hand-maintained copy of ordinals.c's MO_KINDS. MO_KIND_CANDIDATES
          * (ordinals.h) is every LC_* mach-o/loader.h defines for a
@@ -293,8 +295,12 @@ static void usage(const char *prog) {
         "                                                    TSV: entry, root_kind, role,\n"
         "                                                    install_name, path, machinery,\n"
         "                                                    loaded_by -- exit 1 when a process\n"
-        "                                                    reaches two C++ ABI runtimes\n",
-        prog, prog, prog, prog, prog, prog, prog, prog, prog, prog);
+        "                                                    reaches two C++ ABI runtimes\n"
+        "       %s symbols [--root DIR] [--floor FLOOR] [--exports TABLE] FILE\n"
+        "                                                    TSV: arch, install_name, symbol,\n"
+        "                                                    weak, status -- each import against\n"
+        "                                                    10.9's exports\n",
+        prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog);
 }
 
 /* ---- verify: a thin shell over mg_plausible -----------------------------
@@ -759,6 +765,51 @@ static int cmd_loads(const char *path, const char *root, const char *floor_path)
     return rc == MLD_OK ? 0 : EX_LOADS_BAD;
 }
 
+/* ---- symbols: each import against the exports table ----------------------- */
+static void symbols_header(int *printed) {
+    if (!*printed) printf("arch\tinstall_name\tsymbol\tweak\tstatus\n");
+    *printed = 1;
+}
+
+static void symbols_row(const mld_sym_row *r, void *ctx) {
+    symbols_header(ctx);
+    printf("%s\t%s\t%s\t%d\t%s\n", r->arch, r->install_name, r->symbol, r->weak, r->status);
+}
+
+static int cmd_symbols(const char *path, const char *root, const char *floor_path, const char *exports_path) {
+    char where[PATH_MAX], beside[PATH_MAX];
+    mld_floor *floor;
+    mld_exports *ex;
+    struct stat st;
+    if (!floor_path && !(floor_path = mld_default_floor(where, sizeof where))) {
+        fprintf(stderr, "drydock-macho-rewrite symbols: no floor table beside this binary "
+                        "(share/drydock/loads/reference/floor.tsv); name one with --floor\n");
+        return EX_LOADS_BAD;
+    }
+    if (!exports_path) {
+        const char *slash = strrchr(floor_path, '/');
+        int dir = slash ? (int)(slash - floor_path) + 1 : 0;
+        if ((size_t)snprintf(beside, sizeof beside, "%.*sexports.tsv.gz", dir, floor_path) >= sizeof beside) {
+            fprintf(stderr, "drydock-macho-rewrite symbols: %s: the path is too long\n", floor_path);
+            return EX_LOADS_BAD;
+        }
+        if (stat(beside, &st) != 0) {
+            fprintf(stderr, "drydock-macho-rewrite symbols: no exports table %s beside the floor table; "
+                            "name one with --exports\n", beside);
+            return EX_LOADS_BAD;
+        }
+        exports_path = beside;
+    }
+    if (mld_floor_open(floor_path, &floor) != MLD_OK) return EX_LOADS_BAD;
+    if (mld_exports_open(exports_path, &ex) != MLD_OK) { mld_floor_free(floor); return EX_LOADS_BAD; }
+    int printed = 0;
+    int rc = mld_symbols(path, root, floor, ex, symbols_row, &printed);
+    if (rc == MLD_OK) symbols_header(&printed);
+    mld_exports_free(ex);
+    mld_floor_free(floor);
+    return rc == MLD_OK ? 0 : EX_LOADS_BAD;
+}
+
 /* ---- cxx-runtimes: one C++ ABI runtime per process -------------------------
  *
  * drydock-macho-rewrite(1) "C++ runtimes". */
@@ -1077,6 +1128,22 @@ int main(int argc, char **argv) {
             return EX_FAIL;
         }
         return cmd_cxx_runtimes(argv[ai], root, floor_path);
+    }
+    if (strcmp(verb, "symbols") == 0) {
+        const char *root = NULL, *floor_path = NULL, *exports_path = NULL;
+        int ai = 2;
+        while (ai + 1 < argc && (!strcmp(argv[ai], "--root") || !strcmp(argv[ai], "--floor") ||
+                                 !strcmp(argv[ai], "--exports"))) {
+            if (!strcmp(argv[ai], "--root")) root = argv[ai + 1];
+            else if (!strcmp(argv[ai], "--floor")) floor_path = argv[ai + 1];
+            else exports_path = argv[ai + 1];
+            ai += 2;
+        }
+        if (argc != ai + 1 || argv[ai][0] == '-') {
+            fprintf(stderr, "usage: %s symbols [--root DIR] [--floor FLOOR] [--exports TABLE] FILE\n", argv[0]);
+            return EX_FAIL;
+        }
+        return cmd_symbols(argv[ai], root, floor_path, exports_path);
     }
     /* The bare form: `drydock-macho-rewrite FILE OUT`, statements on stdin, and the
      * only way to change anything.

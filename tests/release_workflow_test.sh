@@ -353,7 +353,7 @@ has "a row that says SKIP or N/A in a test that ran fails the job unless allowed
   'row_allowed "$r" || { echo "::error::$r: a row did not run, and the runner does not allow that"; badrows=$((badrows + 1)); continue; }'
 has "the runner names every disallowed row before it fails, not only the first" "$su" \
   '[ "$badrows" -eq 0 ] || { echo "::error::$badrows row(s) did not run, and the runner does not allow them"; exit 1; }'
-for t in exec_arch_test loads_floor_test; do
+for t in exec_arch_test loads_floor_test loads_symbols_test; do
   lacks "modern-smoke allows no row of $t, which Linux runs, so modern-smoke does not" "$su" "\"$t: "
 done
 has "the row parse reads each test's whole SKIP and N/A lines from LastTest.log" "$su" \

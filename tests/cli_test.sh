@@ -556,14 +556,14 @@ echo "$caps" | grep -qxF "dylib-kinds load weak reexport upward" \
 ! grep -q 'lazy' "$T/caps" || bad "capabilities kinds" "advertises lazy as a kind"
 ok "capabilities: retype kinds do not advertise lazy"
 
-# Directives are not advertised, so only `info`'s `--thin` and `loads`',
-# `weak-defs`' and `cxx-runtimes`' `--root` and `--floor` may carry `flags=`. A wrapper cannot probe for
+# Directives are not advertised, so only `info`'s `--thin`, `loads`',
+# `weak-defs`' and `cxx-runtimes`' `--root` and `--floor`, and `symbols`' with `--exports`, may carry `flags=`. A wrapper cannot probe for
 # allow-unmatched; its behaviour is asserted per statement below.
 stray_flags=$(echo "$caps" | grep 'flags=' | grep -vxF -e 'verb info flags=--thin' \
     -e 'verb loads flags=--root,--floor' -e 'verb weak-defs flags=--root,--floor' \
-    -e 'verb cxx-runtimes flags=--root,--floor' || true)
+    -e 'verb cxx-runtimes flags=--root,--floor' -e 'verb symbols flags=--root,--floor,--exports' || true)
 [ -z "$stray_flags" ] \
-    && ok "capabilities: the only flags= fields advertised are info's, loads', weak-defs' and cxx-runtimes'" \
+    && ok "capabilities: the only flags= fields advertised are info's, loads', weak-defs', cxx-runtimes' and symbols'" \
     || bad "capabilities: flags=" "an unexpected flags= field survived the verb collapse: $stray_flags"
 
 echo "$caps" | grep -qxF "verb loads flags=--root,--floor" \
@@ -575,6 +575,9 @@ echo "$caps" | grep -qxF "verb weak-defs flags=--root,--floor" \
 echo "$caps" | grep -qxF "verb cxx-runtimes flags=--root,--floor" \
     && ok "capabilities: cxx-runtimes advertises --root and --floor" \
     || bad "capabilities: cxx-runtimes flags" "no 'verb cxx-runtimes flags=--root,--floor' line: $(echo "$caps" | grep '^verb cxx-runtimes')"
+grep -q "symbols \[--root DIR\] \[--floor FLOOR\] \[--exports TABLE\] FILE" "$T/usage.err" \
+    && ok "usage: symbols is listed with its flags and operand" \
+    || bad "usage: symbols" "$(cat "$T/usage.err")"
 grep -q "cxx-runtimes \[--root DIR\] \[--floor FLOOR\] FILE|DIR" "$T/usage.err" \
     && ok "usage: cxx-runtimes is listed with its flags and operand" \
     || bad "usage: cxx-runtimes" "$(cat "$T/usage.err")"

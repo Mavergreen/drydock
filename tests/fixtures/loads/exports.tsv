@@ -1,0 +1,14 @@
+drydock-exports	1
+# A hand-written exports table for tests/fixtures/loads/floor.tsv; the test gzips it (gzip -9n) as exports.tsv.gz.
+# libSystem.B exports nothing itself: every symbol is a re-exported library's.
+image	/usr/lib/libSystem.B.dylib	0
+image	/usr/lib/libz.1.dylib	1
+export	/usr/lib/libz.1.dylib	_zlibVersion	regular	0
+image	/usr/lib/system/libdyld.dylib	1
+export	/usr/lib/system/libdyld.dylib	dyld_stub_binder	regular	0
+image	/usr/lib/system/libsystem_c.dylib	3
+export	/usr/lib/system/libsystem_c.dylib	_printf	regular	0
+export	/usr/lib/system/libsystem_c.dylib	_printf_l	regular	0
+export	/usr/lib/system/libsystem_c.dylib	_puts	regular	0
+image	/usr/lib/system/libsystem_kernel.dylib	1
+export	/usr/lib/system/libsystem_kernel.dylib	___syscall	regular	0

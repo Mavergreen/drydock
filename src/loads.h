@@ -50,4 +50,31 @@ typedef struct {
 int mld_cxx_runtimes(const char *target, const char *root, const mld_floor *floor,
                      void (*row)(const mld_cxx_row *, void *), void *ctx);
 
+/* An exports table is TSV, the whole file or one gzip member of it; `#` lines
+ * are comments and the first line is `drydock-exports 1`. For each floor image,
+ * in the floor's order:
+ *   image  PATH COUNT
+ *   export PATH SYMBOL KIND WEAK   (COUNT rows, the image's export trie)
+ */
+typedef struct mld_exports mld_exports;
+
+int  mld_exports_open(const char *path, mld_exports **out); /* 0, MLD_MALFORMED or MLD_UNREADABLE, why on stderr */
+void mld_exports_free(mld_exports *ex);
+/* 0, or MLD_MALFORMED (why on stderr) unless the table has an image row for
+ * exactly the floor's images. */
+int  mld_exports_check(const mld_floor *floor, const mld_exports *ex);
+/* present, missing or not-floor (no floor image or alias is IMAGE_PATH); NULL
+ * out of memory. Present when IMAGE_PATH or an image it re-exports, its dep
+ * reexport rows followed through aliases, exports SYMBOL. */
+const char *mld_symbol_status(const mld_floor *floor, const mld_exports *ex,
+                              const char *image_path, const char *symbol);
+
+/* symbols: one row per (install_name, symbol) FILE's x86_64 slice binds by a
+ * library ordinal, in first-bind order. weak is 1 when every bind of it is a weak
+ * import. status is mld_symbol_status's, with missing weak-missing when weak, for
+ * a load that resolves (as mld_resolve) to the floor; else not-floor. */
+typedef struct { const char *arch, *install_name, *symbol, *status; int weak; } mld_sym_row;
+int mld_symbols(const char *file, const char *root, const mld_floor *floor, const mld_exports *ex,
+                void (*row)(const mld_sym_row *, void *), void *ctx);   /* 0, MLD_MALFORMED, MLD_UNREADABLE */
+
 #endif

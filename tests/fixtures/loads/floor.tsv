@@ -1,0 +1,16 @@
+drydock-floor	1
+# A hand-written floor for tests/loads_symbols_test.sh: libSystem re-exports libsystem_c and libsystem_kernel,
+# and libsystem_kernel re-exports libSystem back through an alias, a cycle.
+os	10.9.5	13F1911	x86_64
+image	/usr/lib/libSystem.B.dylib	/usr/lib/libSystem.B.dylib	no
+dep	/usr/lib/libSystem.B.dylib	reexport	/usr/lib/system/libdyld.dylib
+dep	/usr/lib/libSystem.B.dylib	reexport	/usr/lib/system/libsystem_c.dylib
+dep	/usr/lib/libSystem.B.dylib	reexport	/usr/lib/system/libsystem_kernel.dylib
+alias	/usr/lib/libSystem.dylib	/usr/lib/libSystem.B.dylib
+image	/usr/lib/libz.1.dylib	/usr/lib/libz.1.dylib	no
+dep	/usr/lib/libz.1.dylib	load	/usr/lib/libSystem.B.dylib
+alias	/usr/lib/libz.dylib	/usr/lib/libz.1.dylib
+image	/usr/lib/system/libdyld.dylib	/usr/lib/system/libdyld.dylib	no
+image	/usr/lib/system/libsystem_c.dylib	/usr/lib/system/libsystem_c.dylib	no
+image	/usr/lib/system/libsystem_kernel.dylib	/usr/lib/system/libsystem_kernel.dylib	no
+dep	/usr/lib/system/libsystem_kernel.dylib	reexport	/usr/lib/libSystem.dylib

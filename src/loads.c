@@ -20,6 +20,9 @@
 #include "fat.h"
 #include "ordinals.h"
 #include "exports.h"
+#include "imports.h"
+#include "gz.h"
+#include "arch_names.h"
 #include "mach_compat.h"
 
 #define WHAT "drydock-macho-rewrite loads"
@@ -1137,4 +1140,324 @@ int mld_cxx_runtimes(const char *target, const char *root, const mld_floor *floo
     free(x.reached);
     if (rc < 0) return rc;
     return x.unresolved ? MLD_UNRESOLVED : two;
+}
+
+/* ---- the exports table and symbols ---------------------------------------- */
+
+#define SY "drydock-macho-rewrite symbols"
+
+typedef struct { const char *path; size_t s0, n, count; } ex_img;
+
+struct mld_exports {
+    char *text;
+    ex_img *img; size_t nimg;
+    const char **sym; size_t nsym;
+};
+
+void mld_exports_free(mld_exports *ex) {
+    if (!ex) return;
+    free(ex->text); free(ex->img); free(ex->sym);
+    free(ex);
+}
+
+static int ex_bad(mld_exports *ex, const char *path, size_t line, const char *why) {
+    if (line) fprintf(stderr, SY ": %s:%zu: %s; refusing the exports table\n", path, line, why);
+    else fprintf(stderr, SY ": %s: %s; refusing the exports table\n", path, why);
+    mld_exports_free(ex);
+    return MLD_MALFORMED;
+}
+
+static int ex_img_cmp(const void *a, const void *b) {
+    return strcmp(((const ex_img *)a)->path, ((const ex_img *)b)->path);
+}
+static int str_cmp(const void *a, const void *b) {
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static int count_of(const char *s, size_t *out) {
+    size_t n = 0;
+    if (!*s) return -1;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9') return -1;
+        size_t d = (size_t)(*s - '0');
+        if (n > ((size_t)-1 - d) / 10) return -1;
+        n = n * 10 + d;
+    }
+    *out = n;
+    return 0;
+}
+
+int mld_exports_open(const char *path, mld_exports **out) {
+    uint8_t *buf;
+    size_t size;
+    if (read_whole(path, &buf, &size) != 0) {
+        fprintf(stderr, SY ": %s: cannot open or read the exports table\n", path);
+        return MLD_UNREADABLE;
+    }
+    if (size >= 2 && buf[0] == 0x1f && buf[1] == 0x8b) {
+        uint8_t *plain;
+        size_t n;
+        int r = mgz_gunzip(buf, size, &plain, &n);
+        free(buf);
+        if (r == MGZ_ENOMEM) { fprintf(stderr, SY ": out of memory\n"); return MLD_UNREADABLE; }
+        if (r != MGZ_OK) {
+            fprintf(stderr, SY ": %s: not one whole gzip member (%s); refusing the exports table\n", path,
+                    r == MGZ_ETRUNCATED ? "truncated" : "malformed");
+            return MLD_MALFORMED;
+        }
+        buf = plain;
+        size = n;
+    }
+    mld_exports *ex = calloc(1, sizeof *ex);
+    char *text = realloc(buf, size + 1);
+    if (!ex || !text) { free(ex); free(text ? (void *)text : (void *)buf); fprintf(stderr, SY ": out of memory\n"); return MLD_UNREADABLE; }
+    text[size] = '\0';
+    ex->text = text;
+    if (!size) return ex_bad(ex, path, 0, "it is empty");
+    if (memchr(text, '\0', size)) return ex_bad(ex, path, 0, "it holds a NUL byte");
+    size_t capi = 0, caps = 0, line = 0;
+    ex_img *cur = NULL;
+    char *p = text;
+    while (*p) {
+        char *nl = strchr(p, '\n'), *fld[6];
+        int n = 0;
+        if (nl) *nl = '\0';
+        line++;
+        if (line == 1) {
+            if (strcmp(p, "drydock-exports\t1") != 0)
+                return ex_bad(ex, path, 1, "the first line is not 'drydock-exports<TAB>1'");
+        } else if (*p != '#') {
+            char *q = p;
+            for (;;) {
+                char *t = strchr(q, '\t');
+                if (n == 6) break;
+                fld[n++] = q;
+                if (!t) break;
+                *t = '\0';
+                q = t + 1;
+            }
+            if (!strcmp(fld[0], "image")) {
+                if (n != 3 || !*fld[1]) return ex_bad(ex, path, line, "an image row is not PATH COUNT");
+                if (cur && cur->n != cur->count)
+                    return ex_bad(ex, path, line, "the image row before this one has a count its export rows do not match");
+                if (grow((void **)&ex->img, &capi, ex->nimg, sizeof *ex->img)) goto oom;
+                cur = &ex->img[ex->nimg++];
+                cur->path = fld[1]; cur->s0 = ex->nsym; cur->n = 0;
+                if (count_of(fld[2], &cur->count)) return ex_bad(ex, path, line, "an image row's count is not a number");
+            } else if (!strcmp(fld[0], "export")) {
+                if (n != 5) return ex_bad(ex, path, line, "an export row does not have five fields");
+                for (int i = 1; i < n; i++)
+                    if (!*fld[i]) return ex_bad(ex, path, line, "an export row has an empty field");
+                if (!cur || strcmp(cur->path, fld[1]))
+                    return ex_bad(ex, path, line, "an export row does not follow its image's image row");
+                if (++cur->n > cur->count)
+                    return ex_bad(ex, path, line, "an image has more export rows than its image row's count");
+                if (grow((void **)&ex->sym, &caps, ex->nsym, sizeof *ex->sym)) goto oom;
+                ex->sym[ex->nsym++] = fld[2];
+            } else {
+                return ex_bad(ex, path, line, "an unknown row kind");
+            }
+        }
+        if (!nl) break;
+        p = nl + 1;
+    }
+    if (cur && cur->n != cur->count)
+        return ex_bad(ex, path, 0, "the last image row has a count its export rows do not match");
+    for (size_t i = 0; i < ex->nimg; i++)
+        if (ex->img[i].n) qsort(ex->sym + ex->img[i].s0, ex->img[i].n, sizeof *ex->sym, str_cmp);
+    if (ex->img) qsort(ex->img, ex->nimg, sizeof *ex->img, ex_img_cmp);
+    for (size_t i = 1; i < ex->nimg; i++)
+        if (!strcmp(ex->img[i - 1].path, ex->img[i].path)) {
+            fprintf(stderr, SY ": %s: %s has an image row twice; refusing the exports table\n", path, ex->img[i].path);
+            mld_exports_free(ex);
+            return MLD_MALFORMED;
+        }
+    *out = ex;
+    return MLD_OK;
+oom:
+    fprintf(stderr, SY ": out of memory\n");
+    mld_exports_free(ex);
+    return MLD_UNREADABLE;
+}
+
+static const ex_img *ex_image(const mld_exports *ex, const char *path) {
+    ex_img key;
+    key.path = path;
+    return ex->img ? bsearch(&key, ex->img, ex->nimg, sizeof key, ex_img_cmp) : NULL;
+}
+
+int mld_exports_check(const mld_floor *floor, const mld_exports *ex) {
+    for (size_t i = 0; i < floor->nimg; i++)
+        if (!ex_image(ex, floor->img[i].path)) {
+            fprintf(stderr, SY ": the exports table has no image row for the floor's %s; refusing it\n",
+                    floor->img[i].path);
+            return MLD_MALFORMED;
+        }
+    for (size_t i = 0; i < ex->nimg; i++)
+        if (floor_image(floor, ex->img[i].path) < 0) {
+            fprintf(stderr, SY ": the exports table's %s is not an image of the floor table; refusing it\n",
+                    ex->img[i].path);
+            return MLD_MALFORMED;
+        }
+    return MLD_OK;
+}
+
+static int ex_has(const mld_exports *ex, const char *path, const char *symbol) {
+    const ex_img *im = ex_image(ex, path);
+    return im && im->n && bsearch(&symbol, ex->sym + im->s0, im->n, sizeof *ex->sym, str_cmp);
+}
+
+/* A re-exported library's floor image, or -1; only absolute names are followed. */
+static long reexport_image(const mld_floor *f, const char *name, int *oom) {
+    if (name[0] != '/') return -1;
+    char *p = one_slash(name);
+    if (!p) { *oom = 1; return -1; }
+    long i = floor_lookup(f, p);
+    free(p);
+    return i;
+}
+
+const char *mld_symbol_status(const mld_floor *floor, const mld_exports *ex,
+                              const char *image_path, const char *symbol) {
+    int oom = 0;
+    long top = reexport_image(floor, image_path, &oom);
+    if (oom) return NULL;
+    if (top < 0) return "not-floor";
+    size_t *todo = malloc(floor->nimg * sizeof *todo), n = 0;
+    unsigned char *seen = calloc(floor->nimg, 1);
+    const char *status = "missing";
+    if (!todo || !seen) { free(todo); free(seen); return NULL; }
+    todo[n++] = (size_t)top;
+    seen[top] = 1;
+    while (n) {
+        const fl_image *im = &floor->img[todo[--n]];
+        if (ex_has(ex, im->path, symbol)) { status = "present"; break; }
+        for (size_t d = im->d0; d < im->d0 + im->nd; d++) {
+            const fl_rec *r = &floor->dep[d];
+            if (strcmp(r->a, "reexport")) continue;
+            long j = reexport_image(floor, r->b, &oom);
+            if (oom) { status = NULL; n = 0; break; }
+            if (j >= 0 && !seen[j]) { seen[j] = 1; todo[n++] = (size_t)j; }
+        }
+    }
+    free(todo);
+    free(seen);
+    return status;
+}
+
+typedef struct { int ordinal, weak; char *symbol; size_t seq; } sy_bind;
+typedef struct { sy_bind *b; size_t n, cap; int oom; } sy_binds;
+
+static void sy_collect(const mimp_row *r, void *ctx) {
+    sy_binds *s = ctx;
+    if (s->oom || r->ordinal < 1) return;
+    if (grow((void **)&s->b, &s->cap, s->n, sizeof *s->b) || !(s->b[s->n].symbol = dup_s(r->symbol))) {
+        s->oom = 1;
+        return;
+    }
+    s->b[s->n].ordinal = r->ordinal;
+    s->b[s->n].weak = r->weak != 0;
+    s->b[s->n].seq = s->n;
+    s->n++;
+}
+
+static int sy_key_cmp(const void *a, const void *b) {
+    const sy_bind *x = a, *y = b;
+    if (x->ordinal != y->ordinal) return x->ordinal < y->ordinal ? -1 : 1;
+    int c = strcmp(x->symbol, y->symbol);
+    if (c) return c;
+    return x->seq < y->seq ? -1 : x->seq > y->seq;
+}
+static int sy_seq_cmp(const void *a, const void *b) {
+    const sy_bind *x = a, *y = b;
+    return x->seq < y->seq ? -1 : x->seq > y->seq;
+}
+
+int mld_symbols(const char *file, const char *root, const mld_floor *floor, const mld_exports *ex,
+                void (*row)(const mld_sym_row *, void *), void *ctx) {
+    if (mld_exports_check(floor, ex) != MLD_OK) return MLD_MALFORMED;
+    graph g;
+    memset(&g, 0, sizeof g);
+    g.file = file;
+    g.floor = floor;
+    char *rootdup = NULL, **at = NULL, arch[32];
+    uint8_t *buf = NULL;
+    size_t size;
+    node *top = NULL;
+    sy_binds s;
+    mi_image im;
+    memset(&s, 0, sizeof s);
+    if (root && *root) {
+        size_t rl = strlen(root);
+        while (rl > 1 && root[rl - 1] == '/') rl--;
+        if (!(rootdup = dup_n(root, rl))) { oom(&g); goto done; }
+    }
+    g.root = rootdup;
+    int r = load_host(file, &top);
+    if (r == SL_NONE) {
+        fprintf(stderr, SY ": %s: has no x86_64 slice\n", file);
+        r = MLD_MALFORMED;
+    }
+    if (r < 0) { fail(&g, r); goto done; }
+    if (read_whole(file, &buf, &size) != 0) {
+        fprintf(stderr, SY ": %s: cannot open or read\n", file);
+        fail(&g, MLD_UNREADABLE);
+        goto done;
+    }
+    if (x86_64_slice(buf, size, &im) != SL_FOUND) {
+        fprintf(stderr, SY ": %s: not a readable Mach-O\n", file);
+        fail(&g, MLD_MALFORMED);
+        goto done;
+    }
+    ma_describe(im.hdr->cputype, im.hdr->cpusubtype, arch);
+    if (mimp_report(im.buf, im.size, sy_collect, &s) != MIMP_OK) {
+        fprintf(stderr, SY ": %s: its x86_64 slice's binds are refused (see above)\n", file);
+        fail(&g, MLD_MALFORMED);
+        goto done;
+    }
+    if (s.oom) { oom(&g); goto done; }
+    if (top->nd && !(at = calloc(top->nd, sizeof *at))) { oom(&g); goto done; }
+    chain here = { top, NULL };
+    for (size_t i = 0; i < top->nd; i++) {
+        cand c;
+        char *via = NULL;
+        memset(&c, 0, sizeof c);
+        int rr = resolve(&g, top, &here, top->deps[i].name, &c, &via);
+        if (!rr && c.status == R_FLOOR) { at[i] = c.path; c.path = NULL; }
+        cand_drop(&c);
+        free(via);
+        if (rr) goto done;
+    }
+    if (s.n) qsort(s.b, s.n, sizeof *s.b, sy_key_cmp);
+    size_t kept = 0;
+    for (size_t i = 0; i < s.n; i++) {
+        if (kept && s.b[kept - 1].ordinal == s.b[i].ordinal && !strcmp(s.b[kept - 1].symbol, s.b[i].symbol)) {
+            s.b[kept - 1].weak &= s.b[i].weak;
+            free(s.b[i].symbol);
+            continue;
+        }
+        s.b[kept++] = s.b[i];
+    }
+    s.n = kept;
+    if (s.n) qsort(s.b, s.n, sizeof *s.b, sy_seq_cmp);
+    for (size_t i = 0; i < s.n; i++) {
+        const sy_bind *b = &s.b[i];
+        const char *st = "not-floor";
+        if ((size_t)b->ordinal > top->nd) continue;
+        if (at[b->ordinal - 1]) {
+            if (!(st = mld_symbol_status(floor, ex, at[b->ordinal - 1], b->symbol))) { oom(&g); goto done; }
+            if (!strcmp(st, "missing") && b->weak) st = "weak-missing";
+        }
+        mld_sym_row out = { arch, top->deps[b->ordinal - 1].name, b->symbol, st, b->weak };
+        row(&out, ctx);
+    }
+done:
+    if (at) for (size_t i = 0; i < top->nd; i++) free(at[i]);
+    free(at);
+    for (size_t i = 0; i < s.n; i++) free(s.b[i].symbol);
+    free(s.b);
+    free(buf);
+    node_free(top);
+    free(rootdup);
+    return g.rc;
 }
