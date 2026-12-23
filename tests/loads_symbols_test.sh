@@ -46,7 +46,7 @@ refused() {
 
 # The fixture: libSystem.B (stubbed here) supplies _printf, _clock_gettime,
 # a weak import, and dyld_stub_binder; libz through its alias; libvend is
-# not a system library.
+# not a system library; libabsent is a system library the floor lacks.
 cd "$T"
 cat >sys.c <<'EOF'
 int printf(const char *f, ...) { return 0; }
@@ -58,6 +58,8 @@ EOF
 "$CC" $FF -nodefaultlibs -dynamiclib -install_name /usr/lib/libSystem.B.dylib -o libSystem.B.dylib sys.c
 printf 'const char *zlibVersion(void) { return 0; }\n' >z.c
 "$CC" $FF -nodefaultlibs -dynamiclib -install_name /usr/lib/libz.dylib -o libz.dylib z.c libSystem.B.dylib
+printf 'int absent_strong(void) { return 0; }\nint absent_weak(void) { return 0; }\n' >absent.c
+"$CC" $FF -nodefaultlibs -dynamiclib -install_name /usr/lib/libabsent.dylib -o libabsent.dylib absent.c libSystem.B.dylib
 printf 'int vend(void) { return 1; }\n' >vend.c
 "$CC" $FF -dynamiclib -install_name @rpath/libvend.dylib -o libvend.dylib vend.c
 cat >s1.c <<'EOF'
@@ -66,12 +68,15 @@ int clock_gettime(int, void *);
 extern int mavericks_absent(void) __attribute__((weak_import));
 const char *zlibVersion(void);
 int vend(void);
+int absent_strong(void);
+extern int absent_weak(void) __attribute__((weak_import));
 int main(void) {
     printf("%s", zlibVersion());
-    return clock_gettime(0, 0) + (mavericks_absent ? mavericks_absent() : 0) + vend();
+    return clock_gettime(0, 0) + (mavericks_absent ? mavericks_absent() : 0) + vend() +
+        absent_strong() + (absent_weak ? absent_weak() : 0);
 }
 EOF
-"$CC" $FF -nodefaultlibs -o s1 s1.c libSystem.B.dylib libz.dylib libvend.dylib
+"$CC" $FF -nodefaultlibs -o s1 s1.c libSystem.B.dylib libz.dylib libvend.dylib libabsent.dylib
 
 mkdir tables
 cp "$FX/floor.tsv" tables/floor.tsv
@@ -90,8 +95,10 @@ expect symbols_missing_strong s1.tsv _clock_gettime x86_64 /usr/lib/libSystem.B.
 expect symbols_missing_weak s1.tsv _mavericks_absent x86_64 /usr/lib/libSystem.B.dylib 1 weak-missing
 expect symbols_not_floor s1.tsv _vend x86_64 @rpath/libvend.dylib 0 not-floor
 expect "symbols_alias: libz.dylib is libz.1.dylib" s1.tsv _zlibVersion x86_64 /usr/lib/libz.dylib 0 present
+expect "symbols_absent_system: a system library the floor lacks, strong" s1.tsv _absent_strong x86_64 /usr/lib/libabsent.dylib 0 missing
+expect "symbols_absent_system: a system library the floor lacks, weak" s1.tsv _absent_weak x86_64 /usr/lib/libabsent.dylib 1 weak-missing
 # _mavericks_absent is bound in the bind and the lazy stream: one row.
-[ "$(sed 1d s1.tsv | wc -l | tr -d ' ')" = 6 ] && ok "one row per (install_name, symbol)" \
+[ "$(sed 1d s1.tsv | wc -l | tr -d ' ')" = 8 ] && ok "one row per (install_name, symbol)" \
     || bad "row count" "$(cat s1.tsv)"
 [ ! -s s1.tsv.err ] && ok "nothing on stderr" || bad "stderr" "$(cat s1.tsv.err)"
 

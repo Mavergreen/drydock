@@ -58,21 +58,23 @@ int mld_cxx_runtimes(const char *target, const char *root, const mld_floor *floo
  */
 typedef struct mld_exports mld_exports;
 
-int  mld_exports_open(const char *path, mld_exports **out); /* 0, MLD_MALFORMED or MLD_UNREADABLE, why on stderr */
+/* 0, MLD_MALFORMED or MLD_UNREADABLE, why on stderr. Malformed too unless the
+ * table has an image row for exactly FLOOR's images; the table is bound to
+ * FLOOR, which must outlive it. */
+int  mld_exports_open(const char *path, const mld_floor *floor, mld_exports **out);
 void mld_exports_free(mld_exports *ex);
-/* 0, or MLD_MALFORMED (why on stderr) unless the table has an image row for
- * exactly the floor's images. */
-int  mld_exports_check(const mld_floor *floor, const mld_exports *ex);
 /* present, missing or not-floor (no floor image or alias is IMAGE_PATH); NULL
- * out of memory. Present when IMAGE_PATH or an image it re-exports, its dep
- * reexport rows followed through aliases, exports SYMBOL. */
+ * out of memory, or when FLOOR is not the one EX was opened against. Present
+ * when IMAGE_PATH or an image it re-exports, its dep reexport rows followed
+ * through aliases, exports SYMBOL. */
 const char *mld_symbol_status(const mld_floor *floor, const mld_exports *ex,
                               const char *image_path, const char *symbol);
 
 /* symbols: one row per (install_name, symbol) FILE's x86_64 slice binds by a
  * library ordinal, in first-bind order. weak is 1 when every bind of it is a weak
- * import. status is mld_symbol_status's, with missing weak-missing when weak, for
- * a load that resolves (as mld_resolve) to the floor; else not-floor. */
+ * import. status is mld_symbol_status's for a load that resolves (as mld_resolve)
+ * to the floor, and missing for an absolute system path absent from it; missing
+ * is weak-missing when weak. Any other load is not-floor. */
 typedef struct { const char *arch, *install_name, *symbol, *status; int weak; } mld_sym_row;
 int mld_symbols(const char *file, const char *root, const mld_floor *floor, const mld_exports *ex,
                 void (*row)(const mld_sym_row *, void *), void *ctx);   /* 0, MLD_MALFORMED, MLD_UNREADABLE */

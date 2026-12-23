@@ -801,7 +801,7 @@ static int cmd_symbols(const char *path, const char *root, const char *floor_pat
         exports_path = beside;
     }
     if (mld_floor_open(floor_path, &floor) != MLD_OK) return EX_LOADS_BAD;
-    if (mld_exports_open(exports_path, &ex) != MLD_OK) { mld_floor_free(floor); return EX_LOADS_BAD; }
+    if (mld_exports_open(exports_path, floor, &ex) != MLD_OK) { mld_floor_free(floor); return EX_LOADS_BAD; }
     int printed = 0;
     int rc = mld_symbols(path, root, floor, ex, symbols_row, &printed);
     if (rc == MLD_OK) symbols_header(&printed);

@@ -1218,8 +1218,14 @@ or an image it re-exports, exports the symbol; re-exports are its
 any depth, each image once.
 Otherwise it is \fBmissing\fR, or \fBweak-missing\fR for a weak import,
 which 10.9 binds to 0.
-A load that does not resolve to the floor table, a non-system library or
-one read from \fIDIR\fR, is \fBnot-floor\fR.
+A symbol of a system path, under \fB/usr/lib/\fR or \fB/System/\fR, that
+is in neither \fIDIR\fR nor the floor table, its aliases included, is
+\fBmissing\fR or \fBweak-missing\fR too.
+Any other load, a non-system library or a system one read from \fIDIR\fR,
+is \fBnot-floor\fR.
+Only a bind\[aq]s own weak-import flag makes it weak: a weak load
+(\fBLC_LOAD_WEAK_DYLIB\fR) does not, though 10.9\[aq]s dyld may treat its
+binds as weak; that is unmeasured.
 .PP
 \fBsymbols\fR exits 0 when it prints the rows, 3 when FILE, the floor
 table or the exports table is absent, unreadable or malformed, and 2 for a

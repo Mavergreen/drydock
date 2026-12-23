@@ -1149,6 +1149,7 @@ int mld_cxx_runtimes(const char *target, const char *root, const mld_floor *floo
 typedef struct { const char *path; size_t s0, n, count; } ex_img;
 
 struct mld_exports {
+    const mld_floor *floor;
     char *text;
     ex_img *img; size_t nimg;
     const char **sym; size_t nsym;
@@ -1187,7 +1188,9 @@ static int count_of(const char *s, size_t *out) {
     return 0;
 }
 
-int mld_exports_open(const char *path, mld_exports **out) {
+static int exports_cover(const mld_floor *floor, const mld_exports *ex, const char *path);
+
+int mld_exports_open(const char *path, const mld_floor *floor, mld_exports **out) {
     uint8_t *buf;
     size_t size;
     if (read_whole(path, &buf, &size) != 0) {
@@ -1272,6 +1275,8 @@ int mld_exports_open(const char *path, mld_exports **out) {
             mld_exports_free(ex);
             return MLD_MALFORMED;
         }
+    if (exports_cover(floor, ex, path) != MLD_OK) { mld_exports_free(ex); return MLD_MALFORMED; }
+    ex->floor = floor;
     *out = ex;
     return MLD_OK;
 oom:
@@ -1286,17 +1291,17 @@ static const ex_img *ex_image(const mld_exports *ex, const char *path) {
     return ex->img ? bsearch(&key, ex->img, ex->nimg, sizeof key, ex_img_cmp) : NULL;
 }
 
-int mld_exports_check(const mld_floor *floor, const mld_exports *ex) {
+static int exports_cover(const mld_floor *floor, const mld_exports *ex, const char *path) {
     for (size_t i = 0; i < floor->nimg; i++)
         if (!ex_image(ex, floor->img[i].path)) {
-            fprintf(stderr, SY ": the exports table has no image row for the floor's %s; refusing it\n",
-                    floor->img[i].path);
+            fprintf(stderr, SY ": %s: no image row for the floor's %s; refusing the exports table\n",
+                    path, floor->img[i].path);
             return MLD_MALFORMED;
         }
     for (size_t i = 0; i < ex->nimg; i++)
         if (floor_image(floor, ex->img[i].path) < 0) {
-            fprintf(stderr, SY ": the exports table's %s is not an image of the floor table; refusing it\n",
-                    ex->img[i].path);
+            fprintf(stderr, SY ": %s: %s is not an image of the floor table; refusing the exports table\n",
+                    path, ex->img[i].path);
             return MLD_MALFORMED;
         }
     return MLD_OK;
@@ -1320,6 +1325,7 @@ static long reexport_image(const mld_floor *f, const char *name, int *oom) {
 const char *mld_symbol_status(const mld_floor *floor, const mld_exports *ex,
                               const char *image_path, const char *symbol) {
     int oom = 0;
+    if (floor != ex->floor) return NULL;
     long top = reexport_image(floor, image_path, &oom);
     if (oom) return NULL;
     if (top < 0) return "not-floor";
@@ -1375,12 +1381,15 @@ static int sy_seq_cmp(const void *a, const void *b) {
 
 int mld_symbols(const char *file, const char *root, const mld_floor *floor, const mld_exports *ex,
                 void (*row)(const mld_sym_row *, void *), void *ctx) {
-    if (mld_exports_check(floor, ex) != MLD_OK) return MLD_MALFORMED;
+    if (floor != ex->floor) {
+        fprintf(stderr, SY ": the exports table was opened against another floor table\n");
+        return MLD_MALFORMED;
+    }
     graph g;
     memset(&g, 0, sizeof g);
     g.file = file;
     g.floor = floor;
-    char *rootdup = NULL, **at = NULL, arch[32];
+    char *rootdup = NULL, **at = NULL, *absent = NULL, arch[32];
     uint8_t *buf = NULL;
     size_t size;
     node *top = NULL;
@@ -1416,7 +1425,7 @@ int mld_symbols(const char *file, const char *root, const mld_floor *floor, cons
         goto done;
     }
     if (s.oom) { oom(&g); goto done; }
-    if (top->nd && !(at = calloc(top->nd, sizeof *at))) { oom(&g); goto done; }
+    if (top->nd && (!(at = calloc(top->nd, sizeof *at)) || !(absent = calloc(top->nd, 1)))) { oom(&g); goto done; }
     chain here = { top, NULL };
     for (size_t i = 0; i < top->nd; i++) {
         cand c;
@@ -1424,6 +1433,7 @@ int mld_symbols(const char *file, const char *root, const mld_floor *floor, cons
         memset(&c, 0, sizeof c);
         int rr = resolve(&g, top, &here, top->deps[i].name, &c, &via);
         if (!rr && c.status == R_FLOOR) { at[i] = c.path; c.path = NULL; }
+        if (!rr && c.status == R_UNRESOLVED && is_system(top->deps[i].name)) absent[i] = 1;
         cand_drop(&c);
         free(via);
         if (rr) goto done;
@@ -1446,14 +1456,17 @@ int mld_symbols(const char *file, const char *root, const mld_floor *floor, cons
         if ((size_t)b->ordinal > top->nd) continue;
         if (at[b->ordinal - 1]) {
             if (!(st = mld_symbol_status(floor, ex, at[b->ordinal - 1], b->symbol))) { oom(&g); goto done; }
-            if (!strcmp(st, "missing") && b->weak) st = "weak-missing";
+        } else if (absent[b->ordinal - 1]) {
+            st = "missing";
         }
+        if (!strcmp(st, "missing") && b->weak) st = "weak-missing";
         mld_sym_row out = { arch, top->deps[b->ordinal - 1].name, b->symbol, st, b->weak };
         row(&out, ctx);
     }
 done:
     if (at) for (size_t i = 0; i < top->nd; i++) free(at[i]);
     free(at);
+    free(absent);
     for (size_t i = 0; i < s.n; i++) free(s.b[i].symbol);
     free(s.b);
     free(buf);
