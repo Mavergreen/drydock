@@ -186,8 +186,10 @@ if [ "${TAIL_CASES:-}" != provider ]; then
   fnrow 'tail_chain_reachable' "$T/s-chain" _tail_c "$(printf '%s\trebased-pointer' "$(sym "$T/s-chain" _tail_c_pointer)")"
   fnrow 'tail_chain_reachable' "$T/s-chain" _tail_d "$(printf '%s\treference' "$(hex "$C + 1")")"
   fnrow 'tail_chain_reachable' "$T/s-chain" _tail_e "$(printf '%s\treference' "$(hex "$(sym "$T/s-chain" _tail_d) + 1")")"
+  fnrow 'tail_chain_two_targets' "$T/s-chain" _tail_w "$(printf '%s\treference' "$(hex "$C + 6")")"
   fnrow 'tail_chain_window_reachable' "$T/s-chain" _tail_u "$(printf '%s\trebased-pointer' "$(sym "$T/s-chain" _tail_u_pointer)")"
   fnrow 'tail_chain_window_reachable' "$T/s-chain" _tail_v "$(printf '%s\tundecoded' "$(hex "$U + 2")")"
+  fnrow 'tail_chain_two_windows' "$T/s-chain" _tail_x "$(printf '%s\tundecoded' "$(hex "$U + 6")")"
   # spec: src/objc/macho-reader.c tails_of -- computed once, at the first query: the tails, the references and the
   #       proven bytes are the same whichever is asked first.
   if on tail_query_order standalone; then
@@ -216,7 +218,8 @@ if [ "${TAIL_CASES:-}" != provider ]; then
   put32 "$T/s-fde" $((uo + io + 8)) "$(u32 "$T/s-fde" $((uo + io + (in - 1) * 12 + 8)))"
   kept 'tail_fde_landing_pad_counts' "$T/s-fde" landing-pad "$(hex "$(sym "$T/s-fde" _tail_f) + 14")"
   # spec: src/objc/macho-reader.c tail_cie -- an __eh_frame CIE that does not read keeps every tail code: s-pers's zPR
-  #       CIE, its R made an augmentation the reader does not know.
+  #       CIE, its R made an augmentation the reader does not know. Read through its FDE: a CIE no FDE references
+  #       carries no entry vector, so its parse failure cannot hide one.
   if on tail_unread_eh_frame_counts standalone; then
     standalone ehbad -DTAIL_PERSONALITY
     set -- $(sect "$T/s-ehbad" __eh_frame); [ $# = 2 ] || fail 'tail_unread_eh_frame_counts: no __eh_frame'

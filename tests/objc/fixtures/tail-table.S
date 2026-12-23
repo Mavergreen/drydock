@@ -20,8 +20,8 @@
  *
  * And beside _tail_f, standalone only:
  *   CYCLE        _tail_a's and _tail_b's tails each hold a window into the other's, and nothing else reaches them
- *   CHAIN        _tail_c's tail, reached by a rebased pointer, jmps into _tail_d's, which jmps into _tail_e's;
- *                _tail_u's, reached so too, holds a window into _tail_v's
+ *   CHAIN        _tail_c's tail, reached by a rebased pointer, jmps into _tail_d's (which jmps into _tail_e's), then
+ *                into _tail_w's; _tail_u's, reached so too, holds a window into _tail_v's, then one into _tail_x's
  *   JMP_OVER     _tail_j jmps over its table to the code after it
  */
 #ifdef TAIL_STANDALONE
@@ -167,6 +167,7 @@ _tail_c:
 	retq
 Lc:
 	jmp Ld
+	jmp Lw
 	.byte 0x06, 0x06, 0x06
 	.p2align 4, 0x06
 _tail_d:
@@ -180,16 +181,27 @@ _tail_e:
 Le:
 	.byte 0x06, 0x06, 0x06, 0x06
 	.p2align 4, 0x06
+_tail_w:
+	retq
+Lw:
+	.byte 0x06, 0x06, 0x06, 0x06
+	.p2align 4, 0x06
 _tail_u:
 	retq
 Lu:
 	.byte 0x06
 	.long Lv - (. + 4)
+	.long Lx - (. + 4)
 	.byte 0x06, 0x06, 0x06
 	.p2align 4, 0x06
 _tail_v:
 	retq
 Lv:
+	.byte 0x06, 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_x:
+	retq
+Lx:
 	.byte 0x06, 0x06, 0x06, 0x06
 	.p2align 4, 0x06
 _tail_cv_end:
