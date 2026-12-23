@@ -98,6 +98,7 @@ char *mwi_nfc_name(const char *raw, size_t len, const char **problem) {
 static int child_cmp(const void *a, const void *b) {
     const mw_child *x = a, *y = b;
     int c = strcmp(x->name, y->name);
+    if (!c && x->raw && y->raw) c = strcmp(x->raw, y->raw);
     return c ? c : (x->order > y->order) - (x->order < y->order);
 }
 
@@ -446,6 +447,7 @@ static int walk_dir(walker *w, const char *host, const char *addr, const char *r
         if (!(raws[k] = strdup(e->d_name))) { rc = MW_NOMEM; break; }
         if (!(kids[k].name = mwi_nfc_name(e->d_name, strlen(e->d_name), &kids[k].problem))) { free(raws[k]); rc = MW_NOMEM; break; }
         kids[k].order = k;
+        kids[k].raw = raws[k];
         k++;
     }
     closedir(d);

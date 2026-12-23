@@ -7,6 +7,7 @@
 #include "walk.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -576,6 +577,43 @@ static void zip_depth_limit(void) {
     clear(&l);
 }
 
+static int put_excl(const char *path, const char *body) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd < 0) return -1;
+    int ok = write(fd, body, strlen(body)) == (ssize_t)strlen(body);
+    close(fd);
+    return ok ? 0 : -1;
+}
+
+/* Two names equal after NFC but different in bytes: the one whose bytes sort first is examined,
+ * whichever readdir hands out first. A filesystem that merges the spellings (HFS+, APFS) skips this. */
+static void walk_nfc_tie(void) {
+    static const char *const dec = "e\xcc\x81", *const com = "\xc3\xa9";
+    static const char *const dirs[2] = { "nfc_dec_first", "nfc_com_first" };
+    for (int order = 0; order < 2; order++) {
+        char a[64], b[64];
+        md(dirs[order]);
+        snprintf(a, sizeof a, "%s/%s", dirs[order], order ? com : dec);
+        snprintf(b, sizeof b, "%s/%s", dirs[order], order ? dec : com);
+        if (put_excl(a, order ? "C" : "D") != 0 || put_excl(b, order ? "D" : "C") != 0) {
+            printf("SKIP: walk_nfc_tie: this filesystem does not hold both spellings of one name\n");
+            return;
+        }
+    }
+    for (int order = 0; order < 2; order++) {
+        log_t l; memset(&l, 0, sizeof l);
+        int rc = walk_logged(dirs[order], NULL, &l);
+        CHECK(rc == MW_OK && l.n == 3, "walk_nfc_tie: %s: both spellings are visited (rc %d, n %d)", dirs[order], rc, l.n);
+        if (l.n == 3) {
+            CHECK(!l.s[1].problem && l.s[1].data && l.s[1].data[0] == 'D',
+                  "walk_nfc_tie: %s: the byte-first spelling is examined, whatever the creation order", dirs[order]);
+            CHECK(l.s[2].problem && strcmp(l.s[2].problem, "duplicate name") == 0,
+                  "walk_nfc_tie: %s: the other has the problem 'duplicate name'", dirs[order]);
+        }
+        clear(&l);
+    }
+}
+
 static void zip_duplicate_names(void) {
     log_t l; memset(&l, 0, sizeof l);
     int rc = walk_fixture("dup.zip", NULL, &l);
@@ -1056,6 +1094,7 @@ int main(int argc, char **argv) {
     zip_bomb_ratio();
     zip_depth_limit();
     zip_duplicate_names();
+    walk_nfc_tie();
     zip_truncated();
     zip_member_problems();
     zip_malformed_sweep();

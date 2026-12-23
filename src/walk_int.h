@@ -30,7 +30,8 @@ typedef struct {
     const char *problem;
     const uint8_t *p;       /* NULL with load set, or when there are no bytes; n is then the declared size */
     size_t n;
-    size_t order;
+    size_t order;           /* the container's own order of members */
+    const char *raw;        /* a directory entry's name bytes; NULL elsewhere */
     int is_slice, is_dir, is_link;
     const char *link_target;    /* is_link: the target's address, or NULL */
     mwi_load load;
