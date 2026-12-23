@@ -34,7 +34,10 @@ scan() {
 #     that scripts/objc-reference-set.sh builds its capture tool with, so a new one reruns the reference tests.
 #   xcode_goldens_capture_test.sh: it runs no compiler or binutil, and no host xcrun; it writes a fake xcrun and
 #     xcodebuild for scripts/xcode-goldens.sh to run in their place.
-EXEMPT="tests/x86len_oracle_test.sh tests/objc/lib/reference_inputs.sh tests/xcode_goldens_capture_test.sh"
+#   electron/cli-baseline.sh: it characterizes the original Electron converter, whose host app upstream builds with
+#     Apple's /usr/bin/clang; its recorded environment (tests/electron/README.md) names that compiler. It is run by
+#     hand, never by ctest.
+EXEMPT="tests/x86len_oracle_test.sh tests/objc/lib/reference_inputs.sh tests/xcode_goldens_capture_test.sh tests/electron/cli-baseline.sh"
 
 hits() { # DIR: scans every tests/**.sh under DIR, except the helper, this test and EXEMPT
   (cd "$1" && find tests -name '*.sh' ! -path tests/lib/toolchain.sh ! -path "$SELF" | sort | while read -r f; do
