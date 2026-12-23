@@ -52,8 +52,7 @@
 #          verify-exports: FILE is one gzip member; its first line is the header; exactly one image row per
 #          FLOOR_TSV image, in its order; each COUNT is the export rows that follow it, for that PATH,
 #          five fields each, none empty, no row twice, SYMBOLs sorted; the thin Safari image exports
-#          _SafariMain; libsystem_c exports _printf and not _clock_gettime (10.9 lacks it). The test
-#          pins FILE's SHA-256.
+#          _SafariMain; libsystem_c exports _printf and not _clock_gettime (10.9 lacks it).
 #          Exit 0 done, 1 refused, 2 usage.
 set -eu
 SELF=$0
