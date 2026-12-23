@@ -17,6 +17,11 @@
  *   IMP          a relative method list's IMP is the table
  *   PERSONALITY  _tail_p's CIE, whose personality the test re-points into the table (lld writes only indirect ones)
  *   FDE          with PAD, _tail_g is DWARF-only (its CFA is rbx), so its LSDA is its FDE's
+ *   LEA_TABLE    _tail_f reads the table as aws-lc's edwards25519_scalarmulbase does: its lea'd address spilled to a
+ *                slot, reloaded in a loop a forward jmp enters and a backward jne closes, advanced by add $imm, and
+ *                read through while mulx, adcx and adox run; then every way to let go of it that leaves no address
+ *   T_*          _tail_f lea's its own range and lets it out one way each (tests/objc/objc-tail-test.sh names each)
+ *   TAIL_TAINT   with LEA_TABLE or a T_ case: _tail_global, which they store to
  *
  * And beside _tail_f, standalone only:
  *   CYCLE        _tail_a's and _tail_b's tails each hold a window into the other's, and nothing else reaches them
@@ -89,6 +94,280 @@ _tail_f:
 #endif
 #if defined(TAIL_LEA_OWN)
 	leaq Ltable(%rip), %rax
+#elif defined(TAIL_LEA_TABLE)
+	endbr64
+	pushq %rbx
+	pushq %rbp
+	subq $0x1e8, %rsp
+	movq (%rsp,%rcx,8), %rdx        /* at no constant offset, while no slot holds the table */
+	leaq Ltable(%rip), %rax
+	movq %rax, 0x1e0(%rsp)
+	movq (%rax), %rax
+	movl $4, %ecx
+	jmp Lt_test
+Lt_body:
+	movq 0x1e0(%rsp), %rbp
+	movq (%rbp), %rdx
+	mulxq 8(%rbp), %r8, %r9
+	mulxq 0x1d0(%rsp), %r10, %r11
+	adcxq %r8, %r10
+	adoxq %r9, %r11
+	addq $0x60, %rbp
+	movq %rbp, 0x1e0(%rsp)
+Lt_test:
+	decq %rcx
+	jne Lt_body
+	movq %rbp, %rax
+	andq $0xff, %rax
+	movq %rax, _tail_global(%rip)
+	movq %rbp, %rcx
+	andq $0x7f, %rcx
+	movq %rcx, _tail_global(%rip)
+	movq 0x1e0(%rsp), %rsi
+	movq (%rsi), %rsi
+	movq 0x1e0(%rsp), %rdi
+	xorl %edi, %edi
+	movq 0x1e0(%rsp), %r8
+	movl $1, %r8d
+	movq 0x1e0(%rsp), %r9
+	subq %r9, %r9
+	movq $0, 0x1e0(%rsp)
+	movq 0x1e0(%rsp), %r11
+	movq %r11, _tail_global(%rip)
+	movq %r10, %rax
+	addq $0x1e8, %rsp
+	popq %rbp
+	popq %rbx
+#elif defined(TAIL_T_RDX)
+	leaq Ltable(%rip), %rdx
+#elif defined(TAIL_T_CALLREG)
+	leaq Ltable(%rip), %rcx
+	callq *%rcx
+	xorl %ecx, %ecx
+#elif defined(TAIL_T_GLOBAL)
+	leaq Ltable(%rip), %rax
+	movq %rax, _tail_global(%rip)
+	xorl %eax, %eax
+#elif defined(TAIL_T_PUSH)
+	leaq Ltable(%rip), %rax
+	pushq %rax
+	xorl %eax, %eax
+#elif defined(TAIL_T_ARG)
+	leaq Ltable(%rip), %rdi
+	callq _main
+	xorl %edi, %edi
+#elif defined(TAIL_T_XMM)
+	leaq Ltable(%rip), %rax
+	movq %rax, %xmm0
+	xorl %eax, %eax
+	movq %xmm0, _tail_global(%rip)
+#elif defined(TAIL_T_SLOT_INDEX)
+	leaq Ltable(%rip), %rax
+	movq %rax, (%rsp,%rcx)
+	xorl %eax, %eax
+#elif defined(TAIL_T_RELATIVE)
+	leaq Ltable(%rip), %rax
+	movslq (%rax,%rdi,4), %rdx
+	addq %rax, %rdx
+	movq %rdx, _tail_global(%rip)
+	xorl %eax, %eax
+	xorl %edx, %edx
+#elif defined(TAIL_T_ALIAS)
+	subq $16, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rsp)
+	xorl %eax, %eax
+	movq %rsp, %rbp
+	movq 8(%rbp), %rcx
+	movq %rcx, _tail_global(%rip)
+	addq $16, %rsp
+#elif defined(TAIL_T_ALIAS_LEA)
+	subq $16, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rsp)
+	xorl %eax, %eax
+	leaq 8(%rsp), %rcx
+	movq (%rcx), %rcx
+	movq %rcx, _tail_global(%rip)
+	addq $16, %rsp
+#elif defined(TAIL_T_ALIAS_XMM)
+	subq $16, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rsp)
+	xorl %eax, %eax
+	movq %rsp, %xmm1
+	movq %xmm1, %rcx
+	movq 8(%rcx), %rcx
+	movq %rcx, _tail_global(%rip)
+	addq $16, %rsp
+#elif defined(TAIL_T_VEC_INDEX)
+	leaq Ltable(%rip), %rax
+	xorl %eax, %eax
+	movdqu %xmm0, (%rsp,%rcx)
+#elif defined(TAIL_T_VEC_INDEX_LOAD)
+	subq $16, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rsp)
+	xorl %eax, %eax
+	movdqu (%rsp,%rcx), %xmm0
+	addq $16, %rsp
+#elif defined(TAIL_T_MULX)
+	leaq Ltable(%rip), %rax
+	mulxq %rax, %r8, %r9
+	xorl %eax, %eax
+	xorl %r9d, %r9d
+	movq %r8, _tail_global(%rip)
+#elif defined(TAIL_T_ADX)
+	leaq Ltable(%rip), %rax
+	xorl %ecx, %ecx
+	adoxq %rax, %rcx
+	xorl %eax, %eax
+	movq %rcx, _tail_global(%rip)
+#elif defined(TAIL_T_OPAQUE)
+	leaq Ltable(%rip), %rax
+	popcntq %rax, %rcx
+	xorl %eax, %eax
+#elif defined(TAIL_T_OPAQUE_SLOT)
+	subq $16, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rsp)
+	xorl %eax, %eax
+	movdqu (%rsp), %xmm0
+	addq $16, %rsp
+#elif defined(TAIL_T_OPAQUE_BASE)
+	leaq Ltable(%rip), %rax
+	movdqu (%rax), %xmm0
+	xorl %eax, %eax
+#elif defined(TAIL_T_SLOT_LOAD_INDEX)
+	subq $16, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rsp)
+	xorl %eax, %eax
+	movq (%rsp,%rcx,8), %rdx
+	addq $16, %rsp
+#elif defined(TAIL_T_AND16)
+	leaq Ltable(%rip), %rax
+	andq $-16, %rax
+	movq %rax, _tail_global(%rip)
+	xorl %eax, %eax
+#elif defined(TAIL_T_CMOV)
+	leaq Ltable(%rip), %rax
+	xorl %ecx, %ecx
+	testq %rdi, %rdi
+	cmovneq %rax, %rcx
+	xorl %eax, %eax
+	movq %rcx, _tail_global(%rip)
+#elif defined(TAIL_T_XOR)
+	leaq Ltable(%rip), %rax
+	movq %rdi, %rcx
+	xorq %rax, %rcx
+	xorl %eax, %eax
+	movq %rcx, _tail_global(%rip)
+#elif defined(TAIL_T_XCHG)
+	leaq Ltable(%rip), %rax
+	xchgq %rax, _tail_global(%rip)
+	xorl %eax, %eax
+#elif defined(TAIL_T_STOS)
+	leaq Ltable(%rip), %rax
+	leaq _tail_global(%rip), %rdi
+	stosq
+	xorl %eax, %eax
+#elif defined(TAIL_T_TAILCALL)
+	leaq Ltable(%rip), %rax
+	movq %rax, %rdi
+	xorl %eax, %eax
+	jmp _main
+#elif defined(TAIL_T_JCC_OUT)
+	leaq Ltable(%rip), %rax
+	testq %rdi, %rdi
+	jne _main
+	xorl %eax, %eax
+#elif defined(TAIL_T_W16)
+	leaq Ltable(%rip), %rax
+	movw $0, %ax
+	movq %rax, _tail_global(%rip)
+	xorl %eax, %eax
+#elif defined(TAIL_T_W32)
+	leaq Ltable(%rip), %rax
+	movq %rax, %rdx
+	xorl %eax, %eax
+	movl %edx, %edx
+	movq %rdx, _tail_global(%rip)
+	xorl %edx, %edx
+#elif defined(TAIL_T_RSP_MOV)
+	pushq %rbp
+	leaq Ltable(%rip), %rax
+	xorl %eax, %eax
+	movq %rbp, %rsp
+#elif defined(TAIL_T_LEAVE)
+	pushq %rbp
+	leaq Ltable(%rip), %rax
+	xorl %eax, %eax
+	leave
+#elif defined(TAIL_T_ABOVE)
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rsp)
+	xorl %eax, %eax
+#elif defined(TAIL_T_MERGE)
+	leaq Ltable(%rip), %rax
+	xorl %eax, %eax
+	testq %rdi, %rdi
+	je Lt_merge
+	pushq %rbx
+Lt_merge:
+#elif defined(TAIL_T_RANGE)
+	subq $0x2000, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, (%rsp)
+	xorl %eax, %eax
+	addq $0x2000, %rsp
+#elif defined(TAIL_T_CALL_OWN)
+	xorl %eax, %eax
+Lt_own:
+	leaq Ltable(%rip), %rcx
+	xorl %ecx, %ecx
+	callq Lt_own
+#elif defined(TAIL_T_UD2)
+	leaq Ltable(%rip), %rax
+	ud2
+#elif defined(TAIL_T_GOT)
+	leaq Ltable(%rip), %rdi
+	jmpq *_objc_msgSend@GOTPCREL(%rip)
+#elif defined(TAIL_T_POP)
+	leaq Ltable(%rip), %rax
+	pushq %rax
+	xorl %eax, %eax
+	popq %rcx
+	movq %rcx, _tail_global(%rip)
+	xorl %ecx, %ecx
+#elif defined(TAIL_T_SLOT_LOAD)
+	subq $16, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rsp)
+	xorl %eax, %eax
+	movq 8(%rsp), %rcx
+	movq %rcx, _tail_global(%rip)
+	xorl %ecx, %ecx
+	addq $16, %rsp
+#elif defined(TAIL_T_PART_CLEAN)
+	subq $16, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rsp)
+	xorl %eax, %eax
+	movl $0, 8(%rsp)
+	movq 8(%rsp), %rcx
+	movq %rcx, _tail_global(%rip)
+	xorl %ecx, %ecx
+	addq $16, %rsp
+#elif defined(TAIL_T_OWN_PREFIX)
+	leaq _tail_f(%rip), %rax
+	addq $0x40, %rax
+	movq %rax, _tail_global(%rip)
+	xorl %eax, %eax
+#elif defined(TAIL_T_FS)
+	leaq Ltable(%rip), %rax
+	movq %rax, %fs:8(%rsp)
+	xorl %eax, %eax
 #elif defined(TAIL_JTABLE)
 	leaq Ljt(%rip), %rcx
 	movslq (%rcx,%rdi,4), %rax
@@ -229,6 +508,12 @@ Lover:                  /* _tail_j + 17: a symbol here would be a function start
 _tail_j_end:
 	retq
 #endif
+#ifdef TAIL_T_GLOBAL
+	.p2align 4
+_tail_caller:           /* calls through what _tail_f stored */
+	callq *_tail_global(%rip)
+	retq
+#endif
 #ifdef TAIL_LEA_OTHER
 	.p2align 4
 _tail_other:
@@ -264,6 +549,14 @@ _tail_p:                /* a DWARF-only FDE (its CFA is rbx), so its CIE names t
 #ifdef TAIL_EXP
 	.globl _tail_exp
 	.set _tail_exp, TAIL_EXP
+#endif
+
+#ifdef TAIL_TAINT
+	.section __DATA,__data
+	.p2align 3
+_tail_global:           /* where the T_ cases store */
+	.quad 0
+	.text
 #endif
 
 #ifdef TAIL_REBASE
