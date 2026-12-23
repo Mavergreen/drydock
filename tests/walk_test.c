@@ -5,6 +5,7 @@
  * tests/fixtures/walk, the zips, jars and ASARs its make.sh wrote.
  */
 #include "walk.h"
+#include "walk_int.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -614,6 +615,35 @@ static void walk_nfc_tie(void) {
     }
 }
 
+/* The tie between NFC-equal names, without a filesystem: whatever order the
+ * container lists them in, the byte-first raw spelling is examined. */
+static void walk_children_raw_tie(void) {
+    static const char *const dec = "e\xcc\x81", *const com = "\xc3\xa9";
+    for (int order = 0; order < 2; order++) {
+        log_t l; memset(&l, 0, sizeof l);
+        walker w; memset(&w, 0, sizeof w);
+        w.lim = &MW_DEFAULT_LIMITS; w.visit = record; w.ctx = &l;
+        mw_child kids[2]; memset(kids, 0, sizeof kids);
+        const char *raw[2] = { order ? com : dec, order ? dec : com };
+        for (int i = 0; i < 2; i++) {
+            kids[i].name = strdup(com);
+            kids[i].raw = raw[i];
+            kids[i].order = (size_t)i;
+            kids[i].p = (const uint8_t *)(raw[i] == dec ? "D" : "C");
+            kids[i].n = 1;
+        }
+        int rc = mwi_walk_children(&w, "d", kids, 2, 1);
+        CHECK(rc == MW_OK && l.n == 2, "walk_children_raw_tie: order %d: both visited (rc %d, n %d)", order, rc, l.n);
+        if (l.n == 2) {
+            CHECK(!l.s[0].problem && l.s[0].data && l.s[0].data[0] == 'D',
+                  "walk_children_raw_tie: order %d: the byte-first spelling is examined", order);
+            CHECK(l.s[1].problem && strcmp(l.s[1].problem, "duplicate name") == 0,
+                  "walk_children_raw_tie: order %d: the other has the problem 'duplicate name'", order);
+        }
+        clear(&l);
+    }
+}
+
 static void zip_duplicate_names(void) {
     log_t l; memset(&l, 0, sizeof l);
     int rc = walk_fixture("dup.zip", NULL, &l);
@@ -1095,6 +1125,7 @@ int main(int argc, char **argv) {
     zip_depth_limit();
     zip_duplicate_names();
     walk_nfc_tie();
+    walk_children_raw_tie();
     zip_truncated();
     zip_member_problems();
     zip_malformed_sweep();
