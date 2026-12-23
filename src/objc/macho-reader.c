@@ -99,6 +99,7 @@
 #include "fat.h"
 #include "x86len.h"
 #include "x86.h"
+#include "tail-taint.h"
 #include "ordinals.h"
 #include "objc_meth.h"
 #include "arch_names.h"
@@ -3378,7 +3379,7 @@ int objc_collect_artifacts(ObjcAnalysis *a) {
 /* ---- image view (report.h ObjcImage) ---------------------------------------------------------- */
 
 /* Function fn's candidate tail [start, end) (tails_compute), with the ways in found (why, TR_ bits; site, the first's). */
-typedef struct { uint64_t start, end, fn, site; uint32_t why; int proven; } Tail;
+typedef struct { uint64_t start, end, fn, site; uint32_t why; int proven, taint; } Tail;
 
 struct ObjcImage { Slice s; LcCtx c; uint8_t *buf; size_t size; Tail *tails; size_t ntails; int tails_done; };
 
@@ -3794,6 +3795,7 @@ typedef struct {
     TailEdge *e; size_t ne, ecap;
     uint8_t *bits; uint64_t blo, bhi;   /* one bit per byte of code: an instruction of some prefix starts there */
     uint64_t fs, maxt, site;            /* the function being walked, its prefix's farthest branch target */
+    uint64_t andmax;                    /* an `and` with an immediate below it leaves no address (tail-taint.h) */
     uint32_t why;
     int state;                          /* 1 in a prefix, 2 past one, 0 no prefix (not a function start, or it failed) */
     int oom;
@@ -3874,7 +3876,7 @@ static int scan_ins(void *ctx, uint64_t fs, uint64_t stop, uint64_t ip, const Ob
         c->t = g;
     }
     c->t[c->n].start = in->next; c->t[c->n].end = stop; c->t[c->n].fn = fs;
-    c->t[c->n].why = c->why; c->t[c->n].site = c->site; c->t[c->n].proven = 0;
+    c->t[c->n].why = c->why; c->t[c->n].site = c->site; c->t[c->n].proven = c->t[c->n].taint = 0;
     c->n++;
     return 0;
 }
@@ -4146,8 +4148,14 @@ static int tail_imps(TailScan *c) {
     return 0;
 }
 
-/* Whether a tail its own prefix takes the address of is only read as data: not yet decided, so never. */
-static int tail_lea_ok(const TailScan *c, const Tail *t) { (void)c; return !(t->why & TR_LEA); }
+/* Whether a tail its own prefix takes the address of is only read as data; if not, the rule and its site are kept. */
+static int tail_lea_ok(const TailScan *c, Tail *t) {
+    uint64_t sink;
+    if (!(t->why & TR_LEA)) return 1;
+    t->taint = objc_tail_taint(bytes_at(c->s, t->fn, t->start - t->fn), t->fn, t->start, t->end, c->andmax, &sink);
+    if (t->taint) t->site = sink;
+    return !t->taint;
+}
 
 static int cmp_tail(const void *x, const void *y) {
     const Tail *a = x, *b = y;
@@ -4184,7 +4192,7 @@ static int tails_reach(TailScan *c) {
 /* Every function's candidate tail, proven when no way in (TR_) reaches it; out of memory, none. */
 static void tails_compute(ObjcImage *im) {
     const Slice *s = &im->s;
-    const struct segment_command_64 *text = mi_find_segment(&s->im, "__TEXT");
+    const struct segment_command_64 *text = mi_find_segment(&s->im, "__TEXT"), *zero = mi_find_segment(&s->im, "__PAGEZERO");
     TailScan c;
     CodeWalk w;
     TailLc l;
@@ -4194,6 +4202,7 @@ static void tails_compute(ObjcImage *im) {
     if (!text || (s->im.hdr->filetype == MH_EXECUTE && !(s->im.hdr->flags & MH_PIE))) return;
     memset(&c, 0, sizeof c);
     c.s = s; c.fs = UINT64_MAX; c.blo = UINT64_MAX;
+    c.andmax = zero && !zero->vmaddr && zero->vmsize >= ((uint64_t)1 << 32) ? text->vmaddr : 0;
     for (i = 0; i < s->nsects; i++)
         if (is_code_sect(&s->sects[i])) {
             if (s->sects[i].addr < c.blo) c.blo = s->sects[i].addr;
@@ -4250,6 +4259,12 @@ static void tails_compute(ObjcImage *im) {
 
 size_t objc_image_ntails(const ObjcImage *im) { size_t n; tails_of(im, &n); return n; }
 
+const char *objc_image_tail_taint(const ObjcImage *im, size_t i) {
+    size_t n;
+    const Tail *t = tails_of(im, &n);
+    return i < n ? objc_tail_taint_rule(t[i].taint) : NULL;
+}
+
 const char *objc_image_tail(const ObjcImage *im, size_t i, uint64_t *fn, uint64_t *start, uint64_t *end, uint64_t *site,
                             char *why, size_t n) {
     const Tail *t;
@@ -4257,7 +4272,7 @@ const char *objc_image_tail(const ObjcImage *im, size_t i, uint64_t *fn, uint64_
     const Tail *ts = tails_of(im, &nt);
     if (i >= nt || !n) return NULL;
     t = &ts[i];
-    *fn = t->fn; *start = t->start; *end = t->end; *site = t->site;
+    *fn = t->fn; *start = t->start; *end = t->end; *site = t->proven ? 0 : t->site;
     why[0] = 0;
     if (t->proven) { snprintf(why, n, "proven"); return why; }
     for (k = 0; k < sizeof TR_NAME / sizeof *TR_NAME; k++)
