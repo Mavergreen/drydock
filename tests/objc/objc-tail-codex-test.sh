@@ -19,7 +19,7 @@ A=${DRYDOCK_CODEX_ARTIFACT:-}
   fail "$A is not the #52 artifact the excuses pin"
 REF=$ROOT/reference/objc
 X=$ROOT/tests/objc/fixtures/codex-tail-excuses.json
-REASON="constant table read by s2n-bignum hand-written asm; rdi frame pointer escapes through ret; prover limit, see drydock design 'Ruling (a)'"
+REASON="constant table read by s2n-bignum hand-written asm; rdi frame pointer escapes through ret; prover limit, see drydock-objc(1) LIMITS"
 IDS='curve25519_x25519base curve25519_x25519base_alt edwards25519_scalarmulbase edwards25519_scalarmulbase_alt'
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-tail-codex.XXXXXX")
