@@ -1,30 +1,30 @@
 /* Check 9: C++ and Swift runtimes, and weak-definition collisions, each image read through the lookup (lookup.h) in
  * the context the loads check judged it in. */
-/* platform: strdup and mkdir under -std=c99 on glibc */
+/* platform: strdup under -std=c99 on glibc */
 #define _XOPEN_SOURCE 700
 #include "checks.h"
 
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "lookup.h"
+#include "rewrite.h"
 #include "weakdef.h"
 
 #define MH_EXECUTE_ 0x2u
 #define MH_DYLIB_ 0x6u
 #define MH_BUNDLE_ 0x8u
 
+typedef struct { char **v; size_t n, cap; int oom; } strs;
+
 typedef struct {
     vd_ctx *c;
     vd_lookup *l;
-    char *rootdir, *exec_confine;
+    vd_resolve env;
+    strs *floor_of;   /* [input]: the floor images its images were not compared with */
+    size_t *floor_n;  /* [input]: how many of its images were */
 } rt;
-
-typedef struct { char **v; size_t n, cap; int oom; } strs;
 
 static void strs_add(strs *x, const char *s) {
     if (x->oom) return;
@@ -78,36 +78,60 @@ static const char *input_relative(const vd_inventory *inv, size_t mi) {
     return !strncmp(m->address, p, pl) && m->address[pl] ? m->address + pl : m->address;
 }
 
-/* The image MI (H) is not examined by CHECK, for mld's failure F (why 0: FALLBACK), said as the loads check says it. */
-static int not_examined(rt *s, size_t mi, int h, const char *check, const mld_failure *f, const char *fallback) {
-    char addr[4096], at[4096], why[4400];
+/* Why mld failed for image MI, said as the loads check says it: its fixed phrase (FALLBACK when it said none), after
+ * the address of the member it failed at when that is another one. */
+static void why_of(const rt *s, size_t mi, const mld_failure *f, const char *fallback, char *why, size_t n) {
+    char at[4096];
     size_t lm = f->name ? member_of(s, f->name) : VD_NONE;
     const char *text = f->why || !fallback ? mld_why_text(f->why ? f->why : MLD_WHY_OTHER) : fallback;
     if (lm != VD_NONE && lm != mi && vd_image_address(s->c->inv, lm, 0, at, sizeof at))
-        snprintf(why, sizeof why, "%s: %s", at, text);
+        snprintf(why, n, "%s: %s", at, text);
     else
-        snprintf(why, sizeof why, "%s", text);
-    return vd_image_address(s->c->inv, mi, h, addr, sizeof addr) ? vd_not_examined(s->c, addr, check, why) : 4;
+        snprintf(why, n, "%s", text);
+}
+
+/* Whether the loads check already blocks at ADDRESS: with an examined finding of its own (SUBJECT NULL), or with its
+ * finding for the load SUBJECT. */
+static int loads_blocks(const vd_ctx *c, const char *address, const char *subject) {
+    for (size_t i = 0; i < vd_findings_n(c->fs); i++) {
+        const vd_finding *f = vd_finding_at(c->fs, i);
+        if (f->severity != VD_BLOCKER || strcmp(f->address, address)) continue;
+        if (subject ? !strcmp(f->check, "loads") && !strcmp(f->subject, subject)
+                    : !strcmp(f->check, "examined") && !strncmp(f->subject, "loads: ", 7))
+            return 1;
+    }
+    return 0;
+}
+
+/* What CHECK could not judge at ADDRESS for a cause the loads blocker at each of AT already names: speculative, so one
+ * cause is one blocker. 0, or 4. */
+static int cite_loads(vd_ctx *c, const char *address, const char *check, const char *subject, const strs *at,
+                      const char *text) {
+    vd_finding *f = vd_add(c->fs, address, check, subject, VD_SPECULATIVE);
+    return !f || vd_ev_list(f, "loads_finding_at", (const char *const *)at->v, at->n) || vd_remedy(f, VD_R_TOOL, text, 0) ||
+           vd_remedy_tool(f, "drydock-verdict") ? 4 : 0;
+}
+
+static const char UNREAD_REMEDY[] = "the loads finding for each says how to supply it; drydock-verdict then compares it";
+static const char FAILED_REMEDY[] = "the loads finding says why its loads cannot be read; drydock-verdict then reads them";
+
+/* The graph of the image at ADDR could not be read, for WHY: speculative, LEAD and WHY, citing the loads check's own
+ * examined blocker there; examined when there is none. 0, or 4. */
+static int graph_failed(rt *s, const char *addr, const char *check, const char *lead, const char *why) {
+    char subject[4500];
+    if (!loads_blocks(s->c, addr, NULL)) return vd_not_examined(s->c, addr, check, why);
+    strs at = { NULL, 0, 0, 0 };
+    strs_add(&at, addr);
+    snprintf(subject, sizeof subject, "%s: %s", lead, why);
+    int rc = at.oom ? 4 : cite_loads(s->c, addr, check, subject, &at, FAILED_REMEDY);
+    strs_free(&at);
+    return rc;
 }
 
 /* The options the loads check resolved image MI (H) with. 0, or 4 out of memory. */
 static int opts_for(const rt *s, size_t mi, int h, char **exec_name, mld_opts *o) {
     const vd_judged *j = &s->c->judged[2 * mi + h];
-    memset(o, 0, sizeof *o);
-    o->root = s->rootdir;
-    o->exec_mode = j->mode;
-    o->lookup = vd_lookup_fn;
-    o->lookup_ctx = s->l;
-    *exec_name = NULL;
-    if (j->mode != MLD_EXEC_FILE) return 0;
-    if (j->exec_mi == VD_NONE) {
-        o->executable = s->c->executable;
-        o->exec_confine = s->exec_confine;
-        return 0;
-    }
-    if (!(o->executable = *exec_name = vd_lookup_name(s->l, j->exec_mi))) return 4;
-    o->exec_in_input = 1;
-    return 0;
+    return vd_resolve_opts(s->c, &s->env, s->l, j->mode, j->exec_mi, exec_name, o);
 }
 
 /* ---- cxx-runtimes ---- */
@@ -142,7 +166,12 @@ static int cxx_root(rt *s, size_t mi, int h) {
     free(exec_name);
     int out = 0;
     if (x.names.oom || x.where.oom) out = 4;
-    else if (rc == MLD_MALFORMED || rc == MLD_UNREADABLE) out = not_examined(s, mi, h, "cxx-runtimes", &why, NULL);
+    else if (rc == MLD_MALFORMED || rc == MLD_UNREADABLE) {
+        char text[4400];
+        why_of(s, mi, &why, NULL, text, sizeof text);
+        out = vd_image_address(s->c->inv, mi, h, addr, sizeof addr) ? graph_failed(s, addr, "cxx-runtimes", "not counted", text)
+                                                                    : 4;
+    }
     else if (x.where.n > 1) {   /* MLD_UNRESOLVED too: what it did reach; the loads check owns what it did not */
         strs_sort(&x.names);
         strs_sort(&x.where);
@@ -166,7 +195,7 @@ static int plural_subject(char *buf, size_t n, int count, const char *one, const
     return snprintf(buf, n, "%d %s", count, count == 1 ? one : many) < (int)n ? 0 : 4;
 }
 
-static int collisions(rt *s, size_t mi, int h, const char *addr, const mwd_collisions *cols) {
+static int collisions(rt *s, const char *addr, const mwd_collisions *cols) {
     strs syms, libs, rel;
     int any = 0, rc = 0;
     memset(&syms, 0, sizeof syms);
@@ -176,8 +205,7 @@ static int collisions(rt *s, size_t mi, int h, const char *addr, const mwd_colli
     for (size_t i = 0; i < cols->n && any && !rc; i++) {
         size_t lm = member_of(s, cols->v[i].library);
         if (lm == VD_NONE) {   /* every library is one the lookup gave a file for */
-            mld_failure none = { 0, NULL };
-            rc = not_examined(s, mi, h, "weak-defs", &none, "a library it loads has no address");
+            rc = vd_not_examined(s->c, addr, "weak-defs", "a library it loads has no address");
             break;
         }
         if (!cols->v[i].announced) strs_add(&syms, cols->v[i].symbol);
@@ -207,14 +235,54 @@ static int collisions(rt *s, size_t mi, int h, const char *addr, const mwd_colli
     return rc;
 }
 
+/* What one image's scan saw: the floor images, and the loader and install name of each load that failed the call. */
+typedef struct { strs floor, loaders, installs; } seen;
+
+static void seen_row(const mld_row *r, int needed, void *ctx) {
+    seen *x = ctx;
+    if (!needed) { strs_add(&x->floor, r->path); return; }
+    strs_add(&x->loaders, r->loader);
+    strs_add(&x->installs, r->install_name);
+}
+
+/* The loads that failed the call at the image at ADDR (member MI): when the loads check blocks each at its loader,
+ * speculative citing those; else examined. 0, or 4. */
+static int unread_needed(rt *s, size_t mi, const char *addr, const mwd_scan_info *info, const seen *x) {
+    char subject[64], at[4096];
+    strs where = { NULL, 0, 0, 0 };
+    int cited = 1, rc;
+    if (plural_subject(subject, sizeof subject, info->unread_needed, "load not read, so not compared",
+                       "loads not read, so not compared"))
+        return 4;
+    for (size_t i = 0; i < x->loaders.n && cited; i++) {
+        size_t lm = member_of(s, x->loaders.v[i]);
+        const char *la = lm == mi ? addr : lm != VD_NONE && vd_image_address(s->c->inv, lm, 0, at, sizeof at) ? at : NULL;
+        int found = 0;
+        for (size_t k = 0; la && k < x->installs.n && !found; k++) found = loads_blocks(s->c, la, x->installs.v[k]);
+        if ((cited = found)) strs_add(&where, la);
+    }
+    if (where.oom) rc = 4;
+    else if (cited && where.n) {
+        strs_sort(&where);
+        rc = cite_loads(s->c, addr, "weak-defs", subject, &where, UNREAD_REMEDY);
+    } else rc = vd_not_examined(s->c, addr, "weak-defs", subject);
+    strs_free(&where);
+    return rc;
+}
+
 static int weak_defs(rt *s, size_t mi, int h) {
     char addr[4096], subject[64], *exec_name;
     mld_opts o;
     mld_failure why = { 0, NULL };
     mwd_collisions cols;
     mwd_scan_info info;
+    seen x;
     vd_quiet k;
     memset(&cols, 0, sizeof cols);
+    memset(&info, 0, sizeof info);
+    memset(&x, 0, sizeof x);
+    info.row = seen_row;
+    info.row_ctx = &x;
     if (!vd_image_address(s->c->inv, mi, h, addr, sizeof addr)) return 4;
     char *name = vd_lookup_name(s->l, mi);
     if (!name || opts_for(s, mi, h, &exec_name, &o)) { free(name); return 4; }
@@ -226,17 +294,20 @@ static int weak_defs(rt *s, size_t mi, int h) {
     free(name);
     free(exec_name);
     int out = 0;
-    if (rc && info.unread_needed) {
-        mld_failure none = { 0, NULL };
-        out = plural_subject(subject, sizeof subject, info.unread_loads, "load not read, so not compared",
-                             "loads not read, so not compared");
-        if (!out) out = not_examined(s, mi, h, "weak-defs", &none, subject);
+    if (x.floor.oom || x.loaders.oom || x.installs.oom || rc == MR_FAIL) {
+        out = 4;   /* out of memory: the run's failure, which the driver says, never the image's */
+    } else if (rc && info.graph_failed) {
+        char text[4400];
+        why_of(s, mi, &why, NULL, text, sizeof text);
+        out = graph_failed(s, addr, "weak-defs", "not compared", text);
+    } else if (rc && info.unread_needed) {
+        out = unread_needed(s, mi, addr, &info, &x);
     } else if (rc) {
-        out = not_examined(s, mi, h, "weak-defs", &why, "its exports or weak-bind stream cannot be read");
+        out = vd_not_examined(s->c, addr, "weak-defs", "its exports or weak-bind stream cannot be read");
     } else {
         int unsure = info.unread_loads - info.unread_system;
         vd_finding *f;
-        out = collisions(s, mi, h, addr, &cols);
+        out = collisions(s, addr, &cols);
         if (!out && unsure > 0) {
             out = plural_subject(subject, sizeof subject, unsure, "load not read, so not compared",
                                  "loads not read, so not compared");
@@ -245,15 +316,36 @@ static int weak_defs(rt *s, size_t mi, int h) {
                                    "its definitions could not be compared; the loads check says why it was not read", 0)))
                 out = 4;
         }
-        if (!out && info.floor_skipped > 0) {
-            out = plural_subject(subject, sizeof subject, info.floor_skipped, "floor image not compared",
-                                 "floor images not compared");
-            if (!out && !vd_add(s->c->fs, addr, "weak-defs", subject, VD_NOTE)) out = 4;
+        if (!out && x.floor.n) {   /* said once for each INPUT, after every image */
+            size_t in = s->c->inv->m[mi].input;
+            for (size_t i = 0; i < x.floor.n; i++) strs_add(&s->floor_of[in], x.floor.v[i]);
+            s->floor_n[in]++;
+            if (s->floor_of[in].oom) out = 4;
         }
     }
     mld_failure_clear(&why);
     mwd_collisions_free(&cols);
+    strs_free(&x.floor);
+    strs_free(&x.loaders);
+    strs_free(&x.installs);
     return out;
+}
+
+/* One note for each INPUT: how many floor images its images were not compared with, and how many images. */
+static int floor_notes(rt *s) {
+    const vd_inventory *inv = s->c->inv;
+    char subject[64], count[32];
+    for (size_t k = 0; k < inv->ninputs; k++) {
+        vd_finding *f;
+        if (!s->floor_n[k]) continue;
+        snprintf(count, sizeof count, "%zu", s->floor_n[k]);
+        if (plural_subject(subject, sizeof subject, (int)s->floor_of[k].n, "floor image not compared",
+                           "floor images not compared") ||
+            !(f = vd_add(s->c->fs, inv->m[inv->inputs[k]].address, "weak-defs", subject, VD_NOTE)) ||
+            vd_ev_str(f, "images", count))
+            return 4;
+    }
+    return 0;
 }
 
 /* ---- swift-runtime ---- */
@@ -286,24 +378,11 @@ int vd_check_runtimes(vd_ctx *c) {
     memset(&s, 0, sizeof s);
     s.c = c;
     if (!c->judged) return 0;   /* the loads check did not run */
-    if (vd_lookup_new(inv, &s.l) != 0) return 4;
-    size_t sl = strlen(inv->stage) + sizeof "/root";
-    if (!(s.rootdir = malloc(sl))) rc = 4;
-    if (!rc) {
-        snprintf(s.rootdir, sl, "%s/root", inv->stage);
-        if (mkdir(s.rootdir, 0700) != 0) {
-            fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(errno));
-            free(s.rootdir);
-            s.rootdir = NULL;
-            rc = VD_SAID;
-        }
-    }
-    if (!rc && c->executable) {   /* as the loads check reads --executable */
-        const char *slash = strrchr(c->executable, '/');
-        size_t dl = slash ? (size_t)(slash - c->executable) : 1;
-        if (!(s.exec_confine = malloc(dl + 4))) rc = 4;
-        else snprintf(s.exec_confine, dl + 4, "%.*s/..", (int)dl, slash ? c->executable : ".");
-    }
+    size_t ni = inv->ninputs ? inv->ninputs : 1;
+    if (!(s.floor_of = calloc(ni, sizeof *s.floor_of)) || !(s.floor_n = calloc(ni, sizeof *s.floor_n)) ||
+        vd_lookup_new(inv, &s.l) != 0)
+        rc = 4;
+    if (!rc) rc = vd_resolve_open(c, &s.env);
     for (size_t i = 0; i < inv->n && !rc; i++) {
         const vd_member *m = &inv->m[i];
         uint32_t ft = m->filetype;
@@ -314,9 +393,12 @@ int vd_check_runtimes(vd_ctx *c) {
             if (!rc && (ft == MH_EXECUTE_ || ft == MH_DYLIB_ || ft == MH_BUNDLE_)) rc = weak_defs(&s, i, h);
         }
     }
+    if (!rc) rc = floor_notes(&s);
     if (!rc) rc = swift(c);
-    if (s.rootdir) { rmdir(s.rootdir); free(s.rootdir); }
-    free(s.exec_confine);
+    vd_resolve_close(&s.env);
     vd_lookup_free(s.l);
+    for (size_t k = 0; s.floor_of && k < ni; k++) strs_free(&s.floor_of[k]);
+    free(s.floor_of);
+    free(s.floor_n);
     return rc;
 }

@@ -30,6 +30,15 @@ typedef struct {
     vd_deps deps;                    /* filled by vd_check_loads, read by vd_check_objc and vd_check_runtimes */
     vd_judged *judged;               /* filled by vd_check_loads, read by vd_check_runtimes */
 } vd_ctx;
+/* Where every check that resolves loads resolves them, so each judges an image as the loads check did: the stage's
+ * empty system root, and --executable's confinement, its directory's parent. */
+struct vd_lookup;
+typedef struct { char *rootdir, *exec_confine; } vd_resolve;
+int  vd_resolve_open(const vd_ctx *c, vd_resolve *r);   /* 0, or 4 (a stage it cannot write, said on stderr) */
+void vd_resolve_close(vd_resolve *r);
+/* mld_opts through L in context MODE (an MLD_EXEC_) and EXEC_MI, as vd_judged holds them; *exec_name to free. 0, or 4. */
+int  vd_resolve_opts(const vd_ctx *c, const vd_resolve *r, struct vd_lookup *l, int mode, size_t exec_mi, char **exec_name,
+                     mld_opts *o);
 /* What mld says on stderr names stage and host paths: a check says why from structured data instead. */
 typedef struct { int saved; } vd_quiet;
 void vd_quiet_begin(vd_quiet *k);

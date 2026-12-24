@@ -601,12 +601,17 @@ static void mwd_scan_unread(struct mwd_scan_ctx *x, const mld_row *r) {
     fprintf(stderr, WDS ": %s loads %s, which is %s; its weak definitions cannot be compared (see `loads`)\n",
             r->loader, r->install_name, r->status);
     x->info->unread_needed++;
+    if (x->info->row) x->info->row(r, 1, x->info->row_ctx);
 }
 
 static void mwd_scan_row(const mld_row *r, void *ctx) {
     struct mwd_scan_ctx *x = ctx;
     if (r->depth == 0 || x->oom) return;
-    if (!strcmp(r->status, "floor")) { x->info->floor_skipped++; return; }
+    if (!strcmp(r->status, "floor")) {
+        x->info->floor_skipped++;
+        if (x->info->row) x->info->row(r, 0, x->info->row_ctx);
+        return;
+    }
     if (strcmp(r->status, "found")) { mwd_scan_unread(x, r); return; }
     int rc = mwd_scan_add(x, r->path);
     if (rc == MR_FAIL) x->oom = 1;
@@ -645,7 +650,11 @@ int mwd_scan(const char *file, const mld_floor *floor, const mld_opts *o, const 
     struct mwd_scan_ctx x;
     int rc = 0, oom;
     memset(&x, 0, sizeof x);
+    void (*hook)(const mld_row *, int, void *) = info->row;
+    void *hook_ctx = info->row_ctx;
     memset(info, 0, sizeof *info);
+    info->row = hook;
+    info->row_ctx = hook_ctx;
     x.o = o;
     x.info = info;
     char *prog_key = mwd_key(o, file, &oom);
@@ -658,7 +667,7 @@ int mwd_scan(const char *file, const mld_floor *floor, const mld_opts *o, const 
         if ((rc = mwd_scan_add(&x, libs[i])) == MR_REFUSED)
             fprintf(stderr, WDS ": %s: cannot open or read\n", libs[i]);
     if (!rc) {
-        if (mld_resolve_opts(file, floor, o, mwd_scan_row, &x) != MLD_OK) rc = MR_REFUSED;
+        if (mld_resolve_opts(file, floor, o, mwd_scan_row, &x) != MLD_OK) { rc = MR_REFUSED; info->graph_failed = 1; }
         else if (x.oom) rc = MR_FAIL;
         else if (info->unread_needed) rc = MR_REFUSED;
     }

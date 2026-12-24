@@ -53,13 +53,24 @@ finding() {
   printf '{"address":"%s","alternatives":[],"check":"%s","evidence":{%s},"lowered":false,"remedy":%s,"severity":"%s","subject":"%s"}' \
     "$1" "$2" "$5" "$6" "$4" "$3"
 }
-# remedy KIND TEXT SPECULATIVE [LINES [PROVIDER]]
+# remedy KIND TEXT SPECULATIVE [LINES [PROVIDER [TOOL]]]
 remedy() {
-  printf '{"kind":"%s","lines":[%s],"provider":%s,"speculative":%s,"text":"%s","tool":null}' \
-    "$1" "${4:-}" "${5:-null}" "$3" "$2"
+  printf '{"kind":"%s","lines":[%s],"provider":%s,"speculative":%s,"text":"%s","tool":%s}' \
+    "$1" "${4:-}" "${5:-null}" "$3" "$2" "${6:-null}"
 }
-# The committed floor's libSystem reaches 36 floor images, none of them compared.
-floor_note() { finding "$1" weak-defs "36 floor images not compared" note '' null; }
+# floor_note INPUT IMAGES: the one note for INPUT. The committed floor's libSystem reaches 36 floor images.
+floor_note() { finding "$1" weak-defs "36 floor images not compared" note "\"images\":\"$2\"" null; }
+blockers() {  # NAME LABEL N: NAME has N blockers
+  got=$(findings "$1" | grep -c '"severity":"blocker"')
+  [ "$got" = "$3" ] && ok "$2" || bad "$2" "$got blockers, wanted $3: $(findings "$1" | grep '"severity":"blocker"')"
+}
+# cites NAME LABEL ADDRESS CHECK SUBJECT AT TEXT: CHECK's speculative finding citing the loads blocker at each of AT
+cites() {
+  has "$1" "$2" "$(finding "$3" "$4" "$5" speculative "\"loads_finding_at\":[$6]" \
+    "$(remedy tool "$7" false "" null '"drydock-verdict"')")"
+}
+UNREAD="the loads finding for each says how to supply it; drydock-verdict then compares it"
+FAILED="the loads finding says why its loads cannot be read; drydock-verdict then reads them"
 
 mkdir "$T/run" "$T/build" "$T/stage"
 B=$T/build
@@ -95,8 +106,9 @@ exits w "collision: exit 1" 1
 has w "collision: a weak-defs blocker whose line names libw relative to the input" \
   "$(finding W/bin/p weak-defs "unannounced strong definitions" blocker '"libraries":["W/lib/libw.dylib"],"symbols":["__Znwm"]' \
      "$(remedy recipe "announce the definitions a library also defines weakly" false '"weak-def announce-colliding lib/libw.dylib"')")"
-has w "collision: a floor note at the program" "$(floor_note W/bin/p)"
-has w "collision: a floor note at the library" "$(floor_note W/lib/libw.dylib)"
+has w "collision: one floor note for the input, its two images counted" "$(floor_note W 2)"
+lacks w "collision: no floor note at an image" '"address":"W/[^"]*","alternatives":\[\],"check":"weak-defs".*floor images'
+
 lacks w "collision: no weak-defs blocker at libw, which collides with nothing" '"address":"W/lib/libw.dylib".*"check":"weak-defs".*"severity":"blocker"'
 
 # ---- two_cxxabi: two shipped libc++abi.1.dylib, each with ___cxa_throw, reached by one executable ----
@@ -165,9 +177,9 @@ has r2 "runtime_errors: zero-byte libz, the loads check's no-slice blocker" \
   "$(finding R2/x loads @rpath/libz.dylib blocker '"kind":"load","status":"no-slice","via":"rpath:@loader_path/."' \
      "$(remedy rebuild "rebuild it for x86_64" false)")"
 lacks r2 "runtime_errors: zero-byte libz, no cxx-runtimes finding" '"cxx-runtimes'
-has r2 "runtime_errors: zero-byte libz, weak-defs not examined" \
-  "$(finding R2/x examined "weak-defs: 1 load not read, so not compared" blocker \
-     '"check":"weak-defs","why":"1 load not read, so not compared"' "$(remedy none-known "the member could not be examined" false)")"
+cites r2 "runtime_errors: zero-byte libz, weak-defs speculative, citing the loads blocker" \
+  R2/x weak-defs "1 load not read, so not compared" '"R2/x"' "$UNREAD"
+blockers r2 "runtime_errors: zero-byte libz, one cause, one blocker" 1
 # A root whose graph cannot be read: its load of libbad.dylib, whose LC_LOAD_DYLIB's name lies outside it, as
 # verdict_loads_test's loads_fail_elsewhere builds it. cxx-runtimes is not examined at the root, naming libbad.
 mkdir -p run/R3
@@ -179,12 +191,15 @@ printf 'int bd(void);\nint main(void) { return bd(); }\n' >"$B/r3.c"
 verdict r3 R3
 exits r3 "runtime_errors: a root's graph unreadable, exit 1" 1
 LCNAME="a load command's name lies outside it"
-has r3 "runtime_errors: cxx-runtimes not examined at the root, naming the member it failed at" \
-  "$(finding R3/x examined "cxx-runtimes: R3/libbad.dylib: $LCNAME" blocker \
-     "\"check\":\"cxx-runtimes\",\"why\":\"R3/libbad.dylib: $LCNAME\"" "$(remedy none-known "the member could not be examined" false)")"
-has r3 "runtime_errors: weak-defs not examined there either" \
-  "$(finding R3/x examined "weak-defs: R3/libbad.dylib: $LCNAME" blocker \
-     "\"check\":\"weak-defs\",\"why\":\"R3/libbad.dylib: $LCNAME\"" "$(remedy none-known "the member could not be examined" false)")"
+cites r3 "runtime_errors: cxx-runtimes speculative at the root, citing its loads examined, naming the member" \
+  R3/x cxx-runtimes "not counted: R3/libbad.dylib: $LCNAME" '"R3/x"' "$FAILED"
+cites r3 "runtime_errors: weak-defs speculative there too" \
+  R3/x weak-defs "not compared: R3/libbad.dylib: $LCNAME" '"R3/x"' "$FAILED"
+cites r3 "runtime_errors: and at libbad itself" R3/libbad.dylib weak-defs "not compared: $LCNAME" '"R3/libbad.dylib"' "$FAILED"
+# The loads check's examined blockers at R3/x and at libbad are the only ones (verdict_loads' loads_fail_elsewhere).
+blockers r3 "runtime_errors: a malformed graph, the loads check's examined blockers only" 2
+lacks r3 "runtime_errors: no examined but the loads check's" '"check":"examined","evidence":\{"check":"(cxx-runtimes|weak-defs)"'
+
 
 # A weak load not shipped: not compared, speculative.
 mkdir -p run/R4
@@ -195,16 +210,46 @@ verdict r4 R4
 has r4 "runtime_errors: a weak load unread is speculative weak-defs" \
   "$(finding R4/x weak-defs "1 load not read, so not compared" speculative '' \
      "$(remedy none-known "its definitions could not be compared; the loads check says why it was not read" false)")"
-has r4 "runtime_errors: the floor note" "$(floor_note R4/x)"
+has r4 "runtime_errors: the floor note" "$(floor_note R4 1)"
 
 # A strong load not shipped: not examined.
 mkdir -p run/R5
 "$CC" $VT_FF -nodefaultlibs -o run/R5/x "$B/z.c" "$B/libz.dylib" -rpath @loader_path/. "$SYS" || exit 1
 verdict r5 R5
-has r5 "runtime_errors: a strong load unread is not examined" \
-  "$(finding R5/x examined "weak-defs: 1 load not read, so not compared" blocker \
-     '"check":"weak-defs","why":"1 load not read, so not compared"' \
-     "$(remedy none-known "the member could not be examined" false)")"
+cites r5 "runtime_errors: a strong load unread is speculative, citing its loads blocker" \
+  R5/x weak-defs "1 load not read, so not compared" '"R5/x"' "$UNREAD"
+blockers r5 "runtime_errors: a strong load unread, one blocker" 1
+
+# M3: the subject counts only the loads that failed the call, not a system library the floor lacks beside them.
+NETWORK=/System/Library/Frameworks/Network.framework/Versions/A/Network
+vt_stub "$B/sys" "$B/Network" "$NETWORK" nw || exit 1
+mkdir -p run/R7
+printf 'int z(void);\nint nw(void);\nint main(void) { return z() + nw(); }\n' >"$B/r7.c"
+"$CC" $VT_FF -nodefaultlibs -o run/R7/x "$B/r7.c" "$B/libz.dylib" "$B/Network" -rpath @loader_path/. "$SYS" || exit 1
+verdict r7 R7
+cites r7 "runtime_errors: one missing load beside a system one the floor lacks, 1 load" \
+  R7/x weak-defs "1 load not read, so not compared" '"R7/x"' "$UNREAD"
+# ... and a graph that fails after a missing load is said by its malformation, not by the count.
+mkdir -p run/R8
+cp run/R3/libbad.dylib run/R8/libbad.dylib
+printf 'int z(void);\nint bd(void);\nint main(void) { return z() + bd(); }\n' >"$B/r8.c"
+"$CC" $VT_FF -nodefaultlibs -o run/R8/x "$B/r8.c" "$B/libz.dylib" run/R8/libbad.dylib -rpath @loader_path/. "$SYS" || exit 1
+verdict r8 R8
+cites r8 "runtime_errors: a missing load, then a malformed one: the malformation" \
+  R8/x weak-defs "not compared: R8/libbad.dylib: $LCNAME" '"R8/x"' "$FAILED"
+
+# The reviewer's Swift app: @rpath/libswiftCore.dylib over LC_RPATH /usr/lib/swift and the app's Frameworks, which
+# ships none. The loads check's blocker is the only one.
+mkdir -p run/A.app/Contents/MacOS
+vt_stub "$B/sys" "$B/rswift.dylib" @rpath/libswiftCore.dylib swc || exit 1
+"$CC" $VT_FF -nodefaultlibs -o run/A.app/Contents/MacOS/a "$B/s.c" "$B/rswift.dylib" -rpath /usr/lib/swift \
+  -rpath @executable_path/../Frameworks "$SYS" || exit 1
+verdict aswift A.app
+exits aswift "swift_rpath: exit 1" 1
+blockers aswift "swift_rpath: one cause, one blocker" 1
+has_re aswift "swift_rpath: the loads check's" '"check":"loads".*"severity":"blocker","subject":"@rpath/libswiftCore.dylib"'
+cites aswift "swift_rpath: weak-defs speculative, citing it" \
+  A.app/Contents/MacOS/a weak-defs "1 load not read, so not compared" '"A.app/Contents/MacOS/a"' "$UNREAD"
 
 # A load by an absolute path off the system: outside the input, so not compared, speculative.
 mkdir -p run/R6

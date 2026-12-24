@@ -861,6 +861,7 @@ static int cmd_weak_defs(const char *path, const char *root, const char *floor_p
     mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0, NULL };
     mwd_collisions c;
     mwd_scan_info info;
+    memset(&info, 0, sizeof info);
     memset(&c, 0, sizeof c);
     int rc = mwd_scan(file, floor, &o, (const char *const *)libs, nlibs, &c, &info);
     mld_floor_free(floor);

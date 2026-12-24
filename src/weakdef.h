@@ -62,7 +62,10 @@ void mwd_collisions_free(mwd_collisions *c);
  * mwd_collide's refusal) or MR_FAIL; *info is filled whatever it returns. */
 typedef struct { int floor_skipped, unread_loads;
                  int unread_needed;   /* of unread_loads, those that fail the call */
-                 int unread_system;   /* of unread_loads, those of a system path */ } mwd_scan_info;
+                 int unread_system;   /* of unread_loads, those of a system path */
+                 int graph_failed;    /* mld_resolve_opts itself failed */
+                 /* Set by the caller, kept: called for each row past FILE's own, NEEDED 1 for one that fails the call. */
+                 void (*row)(const mld_row *r, int needed, void *ctx); void *row_ctx; } mwd_scan_info;
 int  mwd_scan(const char *file, const mld_floor *floor, const mld_opts *o, const char *const *libs, int nlib,
               mwd_collisions *out, mwd_scan_info *info);
 

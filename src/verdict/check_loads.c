@@ -35,7 +35,7 @@ typedef struct { srow *r; size_t n, cap; int oom; } srows;
 typedef struct {
     vd_ctx *c;
     vd_lookup *l;
-    char *rootdir, *exec_confine;
+    vd_resolve env;
     unsigned char *judged;   /* [2 * mi + h] */
     unsigned char *reached;  /* [mi] */
     vctx *ctx_of;            /* [2 * mi + h]: the context an image was judged in */
@@ -380,21 +380,49 @@ static int record_deps(st *s, size_t mi, int h, const lrows *rows, size_t from, 
 
 /* ---- contexts and graphs ---- */
 
-static void opts_for(const st *s, vctx v, char **exec_name, mld_opts *o) {
+int vd_resolve_opts(const vd_ctx *c, const vd_resolve *r, struct vd_lookup *l, int mode, size_t exec_mi, char **exec_name,
+                    mld_opts *o) {
     memset(o, 0, sizeof *o);
-    o->root = s->rootdir;
-    o->exec_mode = v.mode;
+    o->root = r->rootdir;
+    o->exec_mode = mode;
     o->lookup = vd_lookup_fn;
-    o->lookup_ctx = s->l;
+    o->lookup_ctx = l;
     *exec_name = NULL;
-    if (v.mode != MLD_EXEC_FILE) return;
-    if (v.exec_mi == VD_NONE) {
-        o->executable = s->c->executable;
-        o->exec_confine = s->exec_confine;
-    } else {
-        o->executable = *exec_name = vd_lookup_name(s->l, v.exec_mi);
-        o->exec_in_input = 1;
+    if (mode != MLD_EXEC_FILE) return 0;
+    if (exec_mi == VD_NONE) {
+        o->executable = c->executable;
+        o->exec_confine = r->exec_confine;
+        return 0;
     }
+    if (!(o->executable = *exec_name = vd_lookup_name(l, exec_mi))) return 4;
+    o->exec_in_input = 1;
+    return 0;
+}
+
+int vd_resolve_open(const vd_ctx *c, vd_resolve *r) {
+    size_t sl = strlen(c->inv->stage) + sizeof "/root";
+    memset(r, 0, sizeof *r);
+    if (!(r->rootdir = malloc(sl))) return 4;
+    snprintf(r->rootdir, sl, "%s/root", c->inv->stage);
+    if (mkdir(r->rootdir, 0700) != 0) {
+        fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(errno));
+        free(r->rootdir);
+        r->rootdir = NULL;
+        return 4;
+    }
+    if (c->executable) {   /* --executable FILE: read within FILE's directory's parent */
+        const char *slash = strrchr(c->executable, '/');
+        size_t dl = slash ? (size_t)(slash - c->executable) : 1;
+        if (!(r->exec_confine = malloc(dl + 4))) return 4;
+        snprintf(r->exec_confine, dl + 4, "%.*s/..", (int)dl, slash ? c->executable : ".");
+    }
+    return 0;
+}
+
+void vd_resolve_close(vd_resolve *r) {
+    if (r->rootdir) { rmdir(r->rootdir); free(r->rootdir); }
+    free(r->exec_confine);
+    memset(r, 0, sizeof *r);
 }
 
 /* The image H of member MI: its symbols, then both checks over its load rows. */
@@ -410,7 +438,7 @@ static int judge_image(st *s, size_t mi, int h, vctx v, lrows *rows, size_t from
     if (!vd_image_address(s->c->inv, mi, h, addr, sizeof addr)) return 4;
     char *name = vd_lookup_name(s->l, mi);
     if (!name) return 4;
-    opts_for(s, v, &exec_name, &o);
+    if (vd_resolve_opts(s->c, &s->env, s->l, v.mode, v.exec_mi, &exec_name, &o)) { free(name); return 4; }
     vd_lookup_top(s->l, mi, h);
     o.failure = &why;
     vd_quiet_begin(&k);
@@ -446,7 +474,7 @@ static int run_graph(st *s, size_t mi, int h, vctx v) {
     s->rooted[2 * mi + h] = 1;
     char *name = vd_lookup_name(s->l, mi);
     if (!name) return 4;
-    opts_for(s, v, &exec_name, &o);
+    if (vd_resolve_opts(s->c, &s->env, s->l, v.mode, v.exec_mi, &exec_name, &o)) { free(name); return 4; }
     vd_lookup_top(s->l, mi, h);
     o.failure = &why;
     vd_quiet_begin(&k);
@@ -514,29 +542,13 @@ int vd_check_loads(vd_ctx *c) {
     if (!(s.judged = calloc(2 * n, 1)) || !(s.reached = calloc(n, 1)) || !(s.ctx_of = calloc(2 * n, sizeof *s.ctx_of)) ||
         !(s.rooted = calloc(2 * n, 1)) || vd_lookup_new(inv, &s.l) != 0)
         rc = 4;
-    size_t sl = strlen(inv->stage) + sizeof "/root";
-    if (!rc && !(s.rootdir = malloc(sl))) rc = 4;
-    if (!rc) {
-        snprintf(s.rootdir, sl, "%s/root", inv->stage);
-        if (mkdir(s.rootdir, 0700) != 0) {
-            fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(errno));
-            free(s.rootdir);
-            s.rootdir = NULL;
-            rc = 4;
-        }
-    }
-    if (!rc && c->executable) {   /* --executable FILE: read within FILE's directory's parent */
-        const char *slash = strrchr(c->executable, '/');
-        size_t dl = slash ? (size_t)(slash - c->executable) : 1;
-        if (!(s.exec_confine = malloc(dl + 4))) rc = 4;
-        else snprintf(s.exec_confine, dl + 4, "%.*s/..", (int)dl, slash ? c->executable : ".");
-    }
+    if (!rc) rc = vd_resolve_open(c, &s.env);
     if (!rc && c->executable) {   /* said on stderr: what the user named, nothing of the stage */
         mld_opts xo;
         memset(&xo, 0, sizeof xo);
         xo.exec_mode = MLD_EXEC_FILE;
         xo.executable = c->executable;
-        xo.exec_confine = s.exec_confine;
+        xo.exec_confine = s.env.exec_confine;
         vd_quiet k;
         vd_quiet_begin(&k);
         int x = mld_executable_check(&xo);
@@ -581,8 +593,7 @@ int vd_check_loads(vd_ctx *c) {
         c->judged[i].exec_mi = s.ctx_of[i].exec_mi;
         c->judged[i].root = s.rooted[i];
     }
-    if (s.rootdir) { rmdir(s.rootdir); free(s.rootdir); }
-    free(s.exec_confine);
+    vd_resolve_close(&s.env);
     vd_lookup_free(s.l);
     free(s.rooted);
     free(s.judged);
