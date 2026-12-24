@@ -251,6 +251,11 @@ static const struct { const char *name; ImportRole role; } ROLES[] = {
      *       and class_getMethodImplementation_stret (the same, _objc_msgForward_stret). */
     { "_method_getImplementation", IMP_IMP_LOOKUP }, { "_class_getMethodImplementation", IMP_IMP_LOOKUP },
     { "_class_getMethodImplementation_stret", IMP_IMP_LOOKUP },
+    /* Plain C: each parses a C struct out of an NSString and produces no selector and no class.
+     * spec: the 10.9 SDK's Foundation NSGeometry.h (NSPointFromString, NSSizeFromString, NSRectFromString) and
+     *       NSRange.h (NSRangeFromString) declare them returning NSPoint, NSSize, NSRect and NSRange. */
+    { "_NSPointFromString", IMP_OTHER }, { "_NSRectFromString", IMP_OTHER },
+    { "_NSSizeFromString", IMP_OTHER }, { "_NSRangeFromString", IMP_OTHER },
 };
 
 static ImportRole role_of(const char *sym, const char *dylib) {

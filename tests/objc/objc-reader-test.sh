@@ -320,6 +320,18 @@ read_artifact "$T/unlisted"; refused 'an unlisted runtime import' unclassified-o
 grep '^error	unclassified-objc-runtime-import	.*	_objc_setHook_getClass$' "$T/out" >/dev/null ||
   fail 'an unlisted runtime import: not named'
 
+# spec: src/objc/macho-reader.c ROLES -- NSPointFromString, NSRectFromString, NSSizeFromString and NSRangeFromString
+#       are plain C (NSGeometry.h, NSRange.h): measured, never unclassified. Any other NS*FromString is still refused.
+fxcc "$FX/geometry-from-string.S" -o "$T/geometry" -framework Foundation
+"$NM" -u "$T/geometry" | grep -c 'FromString' | grep -qx 4 || fail 'geometry-from-string: does not import the four'
+read_artifact "$T/geometry"
+measured 'geometry-from-string'
+[ "$(grep -c '^error	unclassified-objc-runtime-import' "$T/out")" = 0 ] || fail 'geometry-from-string: unclassified'
+fxcc "$FX/unlisted-fromstring.S" -o "$T/unlisted-fs" -framework Foundation -Wl,-U,_NSWidgetFromString
+read_artifact "$T/unlisted-fs"; refused 'an unlisted NS*FromString' unclassified-objc-runtime-import
+grep '^error	unclassified-objc-runtime-import	.*	_NSWidgetFromString$' "$T/out" >/dev/null ||
+  fail 'an unlisted NS*FromString: not named'
+
 # spec: src/objc/macho-reader.c ROLES -- objc_loadWeak (objc4-551.1: objc_loadWeakRetained then objc_autorelease) is memory, not refused.
 fxcc "$FX/loadweak.S" -o "$T/loadweak" -lobjc
 "$NM" -u "$T/loadweak" | grep -qx _objc_loadWeak || fail 'loadweak: does not import _objc_loadWeak'
