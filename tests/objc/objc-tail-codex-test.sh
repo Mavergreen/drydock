@@ -2,8 +2,9 @@
 # platform: macOS-only -- runs the built drydock-objc on the codex-cli #52 artifact a maintainer names, a maintainer
 #       test: it skips with exit 77 unless DRYDOCK_CODEX_ARTIFACT names a readable file.
 # spec: src/objc/macho-reader.c tail_excuses -- aws-lc's four s2n-bignum tables, after a ret, are read through a lea
-#       whose address the walk cannot clear. Without excuses the activation group's sweep meets the edwards table as
-#       a foreign entry; with tests/objc/fixtures/codex-tail-excuses.json, pinned to these bytes, all four apply.
+#       whose address the walk cannot clear: it first refuses each at an indexed stack read (slot-offset). Without
+#       excuses the activation group's sweep meets the edwards table as a foreign entry; with
+#       tests/objc/fixtures/codex-tail-excuses.json, pinned to these bytes, all four apply and name that refusal.
 # With DRYDOCK_CODEX_INPUTS, a directory of its build's inputs (codex.json, its build evidence; recaulk, the Recaulk
 # prefix it linked; codex.dSYM; codex-src, the prepared tree; codex-crates), both strict analyses run as shipyard's
 # guard runs them; without it only the excuse lines are asserted.
@@ -19,8 +20,15 @@ A=${DRYDOCK_CODEX_ARTIFACT:-}
   fail "$A is not the #52 artifact the excuses pin"
 REF=$ROOT/reference/objc
 X=$ROOT/tests/objc/fixtures/codex-tail-excuses.json
-REASON="constant table read by s2n-bignum hand-written asm; rdi frame pointer escapes through ret; prover limit, see drydock-objc(1) LIMITS"
+REASON="constant table read by s2n-bignum hand-written asm; table address in a stack slot at an indexed stack read (slot-offset); prover limit, see drydock-objc(1) LIMITS"
 IDS='curve25519_x25519base curve25519_x25519base_alt edwards25519_scalarmulbase edwards25519_scalarmulbase_alt'
+# sink ID: the movq (%rsp,%rax,8), %rax at which the walk first refuses ID's tail.
+sink() {
+  case $1 in
+    curve25519_x25519base) echo 0x10f632d9a ;; curve25519_x25519base_alt) echo 0x10f6419d5 ;;
+    edwards25519_scalarmulbase) echo 0x10f656fdd ;; edwards25519_scalarmulbase_alt) echo 0x10f665e1a ;;
+  esac
+}
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-tail-codex.XXXXXX")
 passed=
@@ -75,7 +83,7 @@ else
 fi
 for id in $IDS; do
   grep -F "objc-compat: deviation: $id applies to the tail of _aws_lc_0_45_0_$id " "$T/excused.err" |
-    grep -F 'its prefix leaves unreached padding 0, other 0; it also proves 44 other tails' >/dev/null ||
+    grep -F "it waives the walk's slot-offset at $(sink "$id"); its prefix leaves unreached padding 0, other 0; it also proves 44 other tails" >/dev/null ||
     fail "with the excuses: stderr says $(grep -F "deviation: $id " "$T/excused.err")"
 done
 if [ -n "$I" ]; then
