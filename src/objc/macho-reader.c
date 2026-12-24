@@ -4184,6 +4184,13 @@ static void tail_why_names(uint32_t why, char *out, size_t n) {
         if (why & (1u << k) && used < n) used += (size_t)snprintf(out + used, n - used, "%s%s", used ? "," : "", TR_NAME[k]);
 }
 
+/* E as no read of the artifact's tails has judged it, not applied for WHY. */
+static void tail_excuse_reset(ObjcTailExcuse *e, const char *why) {
+    e->applied = 0; e->why_not = why; e->disprovers[0] = 0; e->rule = NULL;
+    e->fn = e->start = e->first_other = e->sink = 0; e->padding = e->other = 0;
+    free(e->also); e->also = NULL; e->n_also = 0;
+}
+
 /* Each declared excuse's function and tail, when its symbol, bytes and ways in let it waive that tail's lea walk. */
 static void tail_excuses(TailScan *c) {
     const Slice *s = c->s;
@@ -4196,8 +4203,8 @@ static void tail_excuses(TailScan *c) {
         uint64_t f = 0, sink;
         size_t n = 0;
         Tail *t = NULL;
-        e->applied = 0; e->disprovers[0] = 0; e->fn = e->start = e->first_other = 0; e->padding = e->other = 0;
-        free(e->also); e->also = NULL; e->n_also = 0; e->why_not = "out-of-memory";
+        int rule;
+        tail_excuse_reset(e, "out-of-memory");
         for (i = 0; i < s->nsyms; i++) {
             const struct nlist_64 *nl = &s->nl[i];
             if ((nl->n_type & N_STAB) || (nl->n_type & N_TYPE) != N_SECT || nl->n_un.n_strx >= s->strsize ||
@@ -4214,8 +4221,10 @@ static void tail_excuses(TailScan *c) {
         for (i = 0; i < sizeof d; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);
         if (strcmp(hex, e->sha256)) { e->why_not = "hash-mismatch"; continue; }
         if (!(t->why & TR_LEA)) { e->why_not = "no-lea"; continue; }
-        if (!objc_tail_taint(b, f, t->start, t->end, c->andmax, &sink)) { e->why_not = "walk-passes"; continue; }
+        if (!(rule = objc_tail_taint(b, f, t->start, t->end, c->andmax, &sink))) { e->why_not = "walk-passes"; continue; }
         if (objc_tail_unreached(b, f, t->start, t->end, &e->padding, &e->other, &e->first_other)) e->padding = e->other = -1;
+        e->rule = objc_tail_taint_rule(rule); e->sink = sink;
+        if (e->other != e->declared_other) { e->why_not = "unreached-other"; continue; }
         e->fn = f; e->start = t->start; e->why_not = "out-of-memory";
         t->excuse = k + 1; t->why0 = t->why;
     }
@@ -4291,10 +4300,7 @@ out:
 static void tail_excuses_oom(ObjcImage *im) {
     size_t k;
     if (!im->artifact) return;
-    for (k = 0; k < im->s.a->n_tail_excuses; k++) {
-        ObjcTailExcuse *e = &im->s.a->tail_excuses[k];
-        e->applied = 0; e->why_not = "out-of-memory"; free(e->also); e->also = NULL; e->n_also = 0;
-    }
+    for (k = 0; k < im->s.a->n_tail_excuses; k++) tail_excuse_reset(&im->s.a->tail_excuses[k], "out-of-memory");
 }
 
 /* Every function's candidate tail, proven when no way in (TR_) reaches it; out of memory, none. */
@@ -4307,6 +4313,7 @@ static void tails_compute(ObjcImage *im) {
     size_t i, k;
     int unread = 0;
     im->tails_done = 1;
+    for (k = 0; im->artifact && k < s->a->n_tail_excuses; k++) tail_excuse_reset(&s->a->tail_excuses[k], "not-evaluated");
     if (!text || (s->im.hdr->filetype == MH_EXECUTE && !(s->im.hdr->flags & MH_PIE))) return;
     memset(&c, 0, sizeof c);
     c.s = s; c.fs = UINT64_MAX; c.blo = UINT64_MAX;
@@ -4317,7 +4324,7 @@ static void tails_compute(ObjcImage *im) {
             if (s->sects[i].addr + s->sects[i].size > c.bhi) c.bhi = s->sects[i].addr + s->sects[i].size;
         }
     if (c.blo >= c.bhi || c.bhi - c.blo > ((uint64_t)1 << 34)) return;
-    if (!(c.bits = calloc((size_t)((c.bhi - c.blo + 7) / 8), 1))) return;
+    if (!(c.bits = calloc((size_t)((c.bhi - c.blo + 7) / 8), 1))) { tail_excuses_oom(im); return; }
     w.ins = scan_ins; w.bad = scan_bad; w.dice = scan_dice; w.ctx = &c;
     code_walk(s, &w);
     if (c.n) qsort(c.t, c.n, sizeof *c.t, cmp_tail);

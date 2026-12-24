@@ -745,9 +745,12 @@ const char *objc_image_tail_taint(const ObjcImage *im, size_t i);
 typedef struct ObjcTailExcuse {
     const char *id, *symbol, *sha256;
     int applied;              /* 1: the tail of fn is proven through it */
+    int declared_other;       /* the record's count of unreached other code (0 unless it declares one) */
     const char *why_not;      /* when not applied: symbol-absent, symbol-not-unique, not-a-function-start, no-tail,
-                                 unreadable, hash-mismatch, no-lea, walk-passes, other-disprover, out-of-memory,
-                                 not-evaluated */
+                                 unreadable, hash-mismatch, no-lea, walk-passes, unreached-other (other is not
+                                 declared_other), other-disprover, out-of-memory, not-evaluated */
+    const char *rule;         /* the walk's refusal it waives (objc_tail_taint_rule), at sink; NULL before the walk */
+    uint64_t sink;
     char disprovers[256];     /* for other-disprover, the other ways in */
     uint64_t fn, start;
     int padding, other;       /* applied: the prefix instructions no path from fn reaches, padding and not (both -1:
