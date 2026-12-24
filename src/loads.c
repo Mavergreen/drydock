@@ -755,7 +755,7 @@ static int try_beside(graph *g, const char *p, int exec_space, cand *c) {
 
 /* *out: the host path of `v`, an absolute path on the target system, under
  * --root, with each symlink resolved inside the root: an absolute target
- * re-rooted, a relative one beside the link. */
+ * re-rooted, a relative one beside the link. *out NULL: absent. */
 static int under_root(graph *g, const char *v, char **out) {
     char path[PATH_MAX], todo[PATH_MAX], link[PATH_MAX], next[PATH_MAX];
     size_t rl = strlen(g->root), len = rl;
@@ -790,7 +790,7 @@ static int under_root(graph *g, const char *v, char **out) {
         p += n;
         struct stat st;
         if (lstat(path, &st) != 0) {
-            if (len + strlen(p) >= sizeof path) goto toolong;
+            if (len + strlen(p) >= sizeof path) return 0;   /* absent, however long the rest */
             strcpy(path + len, p);
             break;
         }
@@ -840,7 +840,7 @@ static int try_path(graph *g, const char *p, int virt, int exec_space, cand *c) 
             char *hp;
             struct stat st;
             if (under_root(g, p, &hp)) return g->rc;
-            if (stat(hp, &st) == 0 && S_ISREG(st.st_mode)) {
+            if (hp && stat(hp, &st) == 0 && S_ISREG(st.st_mode)) {
                 int r = try_host(g, hp, c);
                 free(hp);
                 return r;
@@ -863,6 +863,7 @@ static int try_path(graph *g, const char *p, int virt, int exec_space, cand *c) 
     }
     char *hp;
     if (under_root(g, p, &hp)) return g->rc;
+    if (!hp) { c->status = R_MISSING; return 0; }
     int r = try_host(g, hp, c);
     free(hp);
     return r;

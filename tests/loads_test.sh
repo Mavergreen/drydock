@@ -169,6 +169,16 @@ loads "$T/e5a.tsv" --floor "$FLOOR" "$R/bin/e5a"
 expect "system: a floor alias names its target" "$T/e5a.tsv" /usr/lib/libc++.1.dylib \
     1 "$R/bin/e5a" load /usr/lib/libc++.1.dylib floor absolute
 
+# A root so deep that a path under it would pass PATH_MAX: an absent directory makes the path absent, not too long.
+DEEP=$T/deep
+while [ ${#DEEP} -lt 930 ]; do DEEP=$DEEP/dddddddddddddddddddddddddddddddddddddddddddddddddddddddd; done
+DEEP=$DEEP/$(awk -v n=$((1010 - ${#DEEP})) 'BEGIN { while (n-- > 0) printf "e" }')
+mkdir -p "$DEEP"
+loads "$T/e5d.tsv" --root "$DEEP" --floor "$FLOOR" "$R/bin/e5"
+[ "$loads_rc" -eq 0 ] && ok "system: a ${#DEEP}-byte empty --root, exit 0" || bad "system: deep root" "exit $loads_rc: $(cat "$T/e5d.tsv.err")"
+expect "system: a deep empty --root falls to the floor" "$T/e5d.tsv" /usr/lib/libc++.1.dylib \
+    1 "$R/bin/e5" load /usr/lib/libc++.1.dylib floor absolute
+
 # A symlink under --root resolves under the root, never on the host.
 mkdir -p "$T/lnk/usr/lib"
 cp "$T/stubs/libc++.1.dylib" "$T/lnk/usr/lib/libc++.1.real.dylib"
