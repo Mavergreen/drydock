@@ -1,0 +1,1 @@
+In an Electron app, drydock-verdict makes blockers at images only the Electron runtime loads speculative, citing the Electron blocker, unless something its load graph cannot model is present.

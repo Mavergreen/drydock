@@ -64,7 +64,7 @@ The walk\(aqs limits, as under \fBLimits\fR.
 Ends the options, for an \fBINPUT\fR whose name starts with \fB\-\fR.
 .SH CHECKS
 Every member is walked once, and each member a check reads is copied into a private temporary directory, removed before the program exits.
-Those copies are x86_64 images and the resources the checks read (\fBInfo.plist\fR, nibs, what a \fB.storyboardc\fR holds, \fBAssets.car\fR), each in one flat directory under a name taken from its position in the walk, never from its path; directories and links are not copied.
+Those copies are x86_64 images and the resources the checks read (each \fB.plist\fR, nibs, what a \fB.storyboardc\fR holds, \fBAssets.car\fR), each in one flat directory under a name taken from its position in the walk, never from its path; directories and links are not copied.
 Each member\(aqs address is kept apart from its copy, and every finding is reported at the address, so loads are resolved by name within the input, never by where a copy lies.
 A fat file is copied as its x86_64 slice.
 When it also holds an x86_64h slice, which 10.9 runs, a second copy holds that slice, and the checks judge both, each at its own address.
@@ -147,6 +147,7 @@ The last alternative is \fBback-fill\fR from \fBrecaulk\fR.
 \fBexamined\fR, a blocker: a member the walk could not open or read, whose kind a check reads: a directory, container or Mach-O by its content, or by its extension (\fB.zip\fR, \fB.jar\fR, \fB.asar\fR, \fB.dylib\fR, \fB.so\fR, \fB.node\fR, \fB.bundle\fR, \fB.jnilib\fR, \fB.plist\fR, \fB.nib\fR) when its bytes were not read.
 The subject is the walk\(aqs problem, and the remedy \fBnone-known\fR.
 An ASAR\(aqs member that is \fBunpacked file not reachable\fR is a note instead, when its \fB.asar.unpacked\fR sibling was walked in the same container, which is judged at its own address.
+An ASAR\(aqs unpacked member that the input lacks is a note too when a directory on its path names another platform or architecture as a Node.js prebuild directory does, such as \fBlinux-x64\fR or \fBdarwin-arm64\fR, its evidence \fBplatform\fR that name; \fBdarwin-x64\fR, a darwin name holding \fBx64\fR or \fBuniversal\fR, or none, keeps the blocker.
 A link with a problem is a note.
 A verdict never depends on a member\(aqs name being long or differing from another\(aqs only in case, nor on where the temporary directory is: images are copied there under names of their own.
 When a check fails on one image, that image gets an \fBexamined\fR blocker whose subject is the check and why, and every other image is still judged.
@@ -185,6 +186,9 @@ An image whose graph cannot be read is \fBnot compared:\fR and why, as \fBcxx-ru
 A load of a \fBlibswiftCore.dylib\fR the input ships, found, is a note, its evidence \fBresolved_to\fR the member.
 .IP \[bu] 2
 \fBinfo-plist\fR: each \fBInfo.plist\fR, binary, XML or ASCII, of a key twice the last read, as CoreFoundation keeps it.
+It is found as CFBundle finds it: a file or link named \fBInfo.plist\fR, or, when nothing beside it is named so exactly, one whose name differs only in ASCII case, such as \fBinfo.plist\fR.
+A link is followed within the input and judged at its own address, each finding there naming the member it ends at as its evidence \fBtarget\fR; 10.9.5\(aqs LaunchServices enforced the plist a linked \fBInfo.plist\fR, or an \fBinfo.plist\fR, held.
+A link that leaves the input, is a cycle, or ends at nothing or at a member not read as a property list (one whose name does not end \fB.plist\fR) is an \fBexamined\fR blocker at the link, subject \fBinfo-plist:\fR and why, instead of its note.
 A top-level \fBLSMinimumSystemVersion\fR above 10.9.5, compared as numbers, is a blocker whose subject is \fBLSMinimumSystemVersion\fR and the version, remedy \fBnone-known\fR: set it to 10.9 by hand.
 10.9.5\(aqs LaunchServices launched an app whose value was 10.8, 10.9 or 10.9.5 and refused 10.9.6, 10.10 and 11 (error \-10825).
 A value that is not a version, or not a string, and a plist that cannot be read or is not a dictionary, are \fBexamined\fR blockers, subject \fBinfo-plist:\fR and why.
@@ -204,6 +208,10 @@ Any other outcome, exit 2 or 4, a signal, a report that cannot be read, that hol
 The bundle of an \fBapp.asar\fR is the outermost directory holding a \fBContents\fR it lies in, else the directory or container it is in.
 The Electron runtime, that framework and each \fB* Helper*.app\fR beside it, gets no other check: a note at the bundle counts its \fBimages\fR and \fBresources\fR (plists, nibs and \fBAssets.car\fR).
 Native addons and the bundle\(aqs other executables are judged as usual.
+A blocker at an image of the bundle that only the runtime reaches in the load graph, or at a member of the framework such an image lies in that no other image reaches, is speculative instead, its evidence \fBelectron_finding_at\fR the bundle: a converted app no longer loads it.
+The graph is every image of the bundle resolved as the \fBloads\fR check resolves them, with the bundle\(aqs main executable as \fB@executable_path\fR.
+A load from outside the runtime that the graph cannot place, missing, outside the input or by a load command it does not follow, keeps its blockers at every image of that file name.
+When the bundle holds what the graph does not model (a member the walk did not read; an image whose load commands or graph cannot be read, or that has an x86_64h slice; an executable with an \fBLC_DYLD_ENVIRONMENT\fR; an \fBInfo.plist\fR in a \fBContents\fR directory that cannot be read, or whose \fBLSEnvironment\fR sets a \fBDYLD_\fR variable; or a load it cannot place through a link or by a name with a byte outside ASCII), no blocker is made speculative, and a note at the bundle, subject \fBno blocker made speculative\fR, gives the first such \fBreason\fR and the \fBmember\fR it was found at.
 .IP \[bu] 2
 \fBrecaulk\fR, a note: without \fB\-\-recaulk\fR, Recaulk remedies were not checked.
 .SH REPORT
