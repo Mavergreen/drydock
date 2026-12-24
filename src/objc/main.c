@@ -1274,6 +1274,8 @@ static const char *LIMITS[] = {
     LIMIT_ALONE,
     "a provider's registration is attested from its archive member's bytes, relocation targets and strings; "
     "its add-only runtime behaviour is the provider's own tested claim, not re-derived here",
+    "a function's bytes after its last reachable terminator are data when no way in is found, as drydock-objc(1) "
+    "describes under Proven tails; ways in it does not model are hand-built only",
 };
 
 /* ---- objc-api scoped deviations ------------------------------------------------------------
@@ -1459,10 +1461,11 @@ static int load_exceptions(ObjcAnalysis *a, const char *list) {
 
 /* The tail excuses whose artifact_glob matches the artifact, for the reader, before any image is read. */
 static ObjcTailExcuse *g_tx;
+static int g_tx_scoped;   /* every tail excuse was scoped; else one without a tail was never evaluated */
 static int scope_tail_excuses(ObjcAnalysis *a, const char *rel) {
     size_t k, n = 0;
     for (k = 0; k < g_nexc; k++) if (g_exc[k].symbol) n++;
-    if (!n) return OBJC_OK;
+    if (!n) { g_tx_scoped = 1; return OBJC_OK; }
     if (!(g_tx = calloc(n, sizeof *g_tx))) return objc_fail(a, "out-of-memory", NULL, 0, "exceptions");
     for (k = 0; k < g_nexc; k++) {
         ObjcException *e = &g_exc[k];
@@ -1476,6 +1479,7 @@ static int scope_tail_excuses(ObjcAnalysis *a, const char *rel) {
         e->tail->id = e->id; e->tail->symbol = e->symbol; e->tail->sha256 = e->fsha;
     }
     a->tail_excuses = g_tx;
+    g_tx_scoped = 1;
     return OBJC_OK;
 }
 
@@ -1491,7 +1495,7 @@ static void say_tail_excuse(const ObjcException *e) {
         fprintf(stderr, "; it also proves %zu other tail%s\n", t->n_also, t->n_also == 1 ? "" : "s");
     } else
         fprintf(stderr, "objc-compat: deviation: %s applies to no tail (%s%s%s)\n", e->id,
-                !t ? "its artifact_glob does not match this artifact" : t->why_not ? t->why_not : "not-evaluated",
+                !t ? (g_tx_scoped ? "its artifact_glob does not match this artifact" : "not-evaluated") : t->why_not ? t->why_not : "not-evaluated",
                 t && *t->disprovers ? ": " : "", t ? t->disprovers : "");
 }
 
@@ -1559,7 +1563,7 @@ static void write_deviations(Out *o) {
                 }
                 raw(o, "]}");
             } else {
-                kstr(o, "reason", !t ? "artifact-glob-mismatch" : t->why_not ? t->why_not : "not-evaluated", 0);
+                kstr(o, "reason", !t ? (g_tx_scoped ? "artifact-glob-mismatch" : "not-evaluated") : t->why_not ? t->why_not : "not-evaluated", 0);
                 if (t && *t->disprovers) kstr(o, "disprovers", t->disprovers, 0);
             }
             raw(o, "}");

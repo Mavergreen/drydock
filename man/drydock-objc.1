@@ -74,6 +74,35 @@ If the code no path reaches holds anything but padding, another function may ent
 Two such records naming one symbol for the same artifact cannot be measured.
 .PP
 A report is written for exit statuses 0, 1 and 4, never for 2, and never over an existing file.
+.SS Proven tails
+A function\(aqs bytes after its last reachable terminator, up to the next function start, are its tail.
+A tail is read as data, and no reference from it counts, only when nothing reaches it: no branch, symbol, rebase, unwind entry, landing pad, export or method implementation points into it, and no address of it taken inside the function can escape.
+Anything the reader cannot decide leaves the tail code.
+These are the ways in it does not model, each hand-built only; a tail excuse whose reason cites Ruling (a) means these limits:
+.IP \[bu] 2
+an address of the function or its prefix, got elsewhere (another function\(aqs lea, the GOT, a rebased pointer, an argument), offset into the tail;
+.IP \[bu] 2
+relative offsets in data outside the Swift metadata sections, and another function\(aqs relative jump table;
+.IP \[bu] 2
+a branch into the middle of the prefix that arrives with another frame, or a decode that falls out of step into the prefix;
+.IP \[bu] 2
+return\-address arithmetic, and a pointer rebuilt through flags;
+.IP \[bu] 2
+a pointer rebuilt from halves that an \fBand\fR mask each made look harmless, since the mask is judged per register, not per bit;
+.IP \[bu] 2
+a lea of the next function\(aqs start, indexed backwards into the tail;
+.IP \[bu] 2
+an 8\-bit branch found only in bytes that do not decode;
+.IP \[bu] 2
+a table address left in a dead stack slot below the entry stack pointer at the return;
+.IP \[bu] 2
+a stack read wider than 64 bytes by an instruction the walk does not list, such as fxrstor or xrstor;
+.IP \[bu] 2
+a rebase in an image without LC_DYLD_INFO (a dylib linked for 10.5 or earlier, a kext), which the reader does not see;
+.IP \[bu] 2
+LC_ROUTINES_64\(aqs initializer address, which is not counted as a way in.
+.PP
+The report\(aqs \fBlimits\fR name this section.
 .SS Verdicts
 .IP \[bu] 2
 \fBfloor\-supported\fR: the floor runtime resolves the selector on the receiver\(aqs class chain, or the artifact or a shipped image of its closure implements it there.
