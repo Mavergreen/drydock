@@ -319,15 +319,32 @@ endif()
 # drydock-verdict: whether an input runs on 10.9, from the walker's members (--walk lists them).
 add_library(drydock_verdict_core OBJECT src/verdict/jcs.c src/verdict/finding.c src/verdict/inventory.c
   src/verdict/report.c src/verdict/check_arch.c src/verdict/check_examined.c src/verdict/check_image.c
-  src/verdict/lookup.c src/verdict/recaulk.c src/verdict/check_loads.c)
+  src/verdict/lookup.c src/verdict/recaulk.c src/verdict/check_loads.c src/verdict/child.c)
 target_include_directories(drydock_verdict_core PRIVATE src)
 set_target_properties(drydock_verdict_core PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock_verdict_core PRIVATE -O2 -Wall -Wextra -Werror)
+# Check 8 runs drydock-objc's analyzer, src/objc/main.c as objc_compat_main, built as drydock-objc builds it.
+add_library(drydock_objc_main OBJECT src/objc/main.c)
+target_include_directories(drydock_objc_main PRIVATE src/objc)
+target_compile_definitions(drydock_objc_main PRIVATE
+  OBJC_SOURCE_INVENTORY_SHA256="${OBJC_SOURCE_INVENTORY_SHA256}"
+  DRYDOCK_OBJC_ANALYZER_ID="${DRYDOCK_OBJC_ANALYZER_ID}")
+set_target_properties(drydock_objc_main PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(drydock_objc_main PRIVATE -O2 -Wall ${DRYDOCK_POINTER_CHECK})
+target_link_libraries(drydock_objc_main PRIVATE drydock_jansson)
+add_library(drydock_verdict_objc OBJECT src/verdict/check_objc.c)
+target_include_directories(drydock_verdict_objc PRIVATE src)
+target_compile_definitions(drydock_verdict_objc PRIVATE DRYDOCK_OBJC_ANALYZER_ID="${DRYDOCK_OBJC_ANALYZER_ID}")
+set_target_properties(drydock_verdict_objc PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(drydock_verdict_objc PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(drydock_verdict_objc PRIVATE drydock_jansson)
+set(DRYDOCK_VERDICT_LIBS drydock_verdict_core drydock_verdict_objc drydock_objc_main drydock_objc_core drydock_jansson
+  drydockcore ${CMAKE_DL_LIBS})
 add_executable(drydock-verdict cli/drydock-verdict.c)
 set_target_properties(drydock-verdict PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock-verdict PRIVATE -O2 -Wall -Wextra -Werror)
 target_compile_definitions(drydock-verdict PRIVATE DRYDOCK_VERDICT_VERSION="${MAVERICKS_VERSION}")
-target_link_libraries(drydock-verdict PRIVATE drydock_verdict_core drydockcore)
+target_link_libraries(drydock-verdict PRIVATE ${DRYDOCK_VERDICT_LIBS})
 if(APPLE)
   mavericks_assert_binary_compatible(drydock-verdict)
 endif()
@@ -768,6 +785,17 @@ target_link_libraries(verdict-inventory-driver PRIVATE drydock_verdict_core dryd
 drydock_add_test(NAME verdict_core COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_core_test.sh "${DRYDOCK_BIN}"
   "$<TARGET_FILE:verdict-inventory-driver>")
 set_tests_properties(verdict_core PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
+# The verdict's forked child, and how one drydock-objc run's exit and report become findings.
+add_executable(verdict_child_test tests/verdict_child_test.c)
+set_target_properties(verdict_child_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(verdict_child_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_include_directories(verdict_child_test PRIVATE src)
+target_link_libraries(verdict_child_test PRIVATE ${DRYDOCK_VERDICT_LIBS})
+drydock_add_test(NAME verdict_child COMMAND verdict_child_test)
+# platform: host-agnostic -- check 8, drydock-objc's strict analysis at --depth full, on objc fixtures built here.
+drydock_add_test(NAME verdict_objc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_objc_test.sh)
+set_tests_properties(verdict_objc PROPERTIES ENVIRONMENT
+  "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE};DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>;SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS}")
 # The CodeDirectory shapes the code-signature check recognises, and its reading of a signature.
 add_executable(verdict_codesig_test tests/verdict_codesig_test.c)
 set_target_properties(verdict_codesig_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)

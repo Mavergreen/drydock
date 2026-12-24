@@ -485,6 +485,16 @@ done
 VTMP=$LONG verdict jarbad.long --executable "$T/jbad/bin/java" jni.jar
 cmp -s "$T/jarbad.json" "$T/jarbad.long.json" && ok "long_tmpdir: --executable malformed, the same report" \
   || bad "long_tmpdir: --executable malformed" "$(cat "$T/jarbad.long.json")"
+# At --depth full each image's drydock-objc report is read back too: the same report under either TMPDIR, and into
+# the no_host_path sweep below.
+for run in app:X.app zl:app-links.zip jarx:jni.jar; do
+  n=full-${run%%:*}
+  VTMP=$T/stage verdict "$n" --depth full --references "$ROOT/reference/objc" --executable "$T/jni/J/bin/java" "${run#*:}"
+  VTMP=$LONG verdict "$n.long" --depth full --references "$ROOT/reference/objc" --executable "$T/jni/J/bin/java" "${run#*:}"
+  cmp -s "$T/$n.json" "$T/$n.long.json" && grep -qF '"check":"objc","evidence"' "$T/$n.json" \
+    && ok "long_tmpdir: ${run#*:} at full depth, objc findings, the same report" \
+    || bad "long_tmpdir: ${run#*:} at full depth" "exit $vrc: $(cat "$T/$n.err" "$T/$n.json")"
+done
 [ -z "$(ls -A "$LONG")" ] && ok "long_tmpdir: no stage left" || bad "long_tmpdir: stage left" "$(ls -A "$LONG")"
 
 # ---- parity: one table, read from the host within the tree's directory and by name, as a directory and as a zip ----
@@ -522,7 +532,7 @@ for w in parity.zip parity; do
     || bad "parity: walk boundary $w" "32: [$p32], 33: [$p33]"
 done
 
-# ---- no_host_path: no report or summary of this file names a host path or a lookup name ----
+# ---- no_host_path: no report or summary of this file, at either depth, names a host path or a lookup name ----
 leaky() {  # FILE: what in it names a host path or a lookup name, a line each kind
   grep -qF -e "$T" "$1" && echo "$1: \$T"
   grep -qF -e /private/ "$1" && echo "$1: /private/"

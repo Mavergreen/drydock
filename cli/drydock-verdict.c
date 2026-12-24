@@ -25,6 +25,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 #include "atomic_write.h"
 #include "loads.h"
@@ -179,6 +182,30 @@ static int sha256_file(const char *path, unsigned char out[32]) {
     return 0;
 }
 
+/* The reference set beside the real binary, <realpath(binary)>/../../share/drydock/objc/reference as drydock-objc
+ * finds it, or NULL when that is not a directory. */
+static const char *default_references(char *out, size_t outlen) {
+    char self[PATH_MAX], real[PATH_MAX];
+    struct stat st;
+    int found;
+#ifdef __APPLE__
+    uint32_t len = sizeof self;
+    found = _NSGetExecutablePath(self, &len) == 0;
+#else
+    /* platform: Linux names the running binary in /proc. */
+    ssize_t len = readlink("/proc/self/exe", self, sizeof self - 1);
+    if ((found = len > 0)) self[len] = 0;
+#endif
+    if (!found || !realpath(self, real)) return NULL;
+    for (int up = 0; up < 2; up++) {
+        char *slash = strrchr(real, '/');
+        if (!slash) return NULL;
+        *slash = '\0';
+    }
+    if ((size_t)snprintf(out, outlen, "%s/share/drydock/objc/reference", real) >= outlen) return NULL;
+    return stat(out, &st) == 0 && S_ISDIR(st.st_mode) ? out : NULL;
+}
+
 /* Writes BUF as REPORT, a new file: never over one that exists, and never half-written. 0, or -1 said on stderr. */
 static int write_report(const char *report, const uint8_t *buf, size_t n) {
     struct wa_staged s;
@@ -215,9 +242,22 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
             return 2;
         }
     }
-    if (o->references && (stat(o->references, &st) != 0 || !S_ISDIR(st.st_mode))) {
-        fprintf(stderr, "drydock-verdict: --references %s: not a directory that can be read\n", o->references);
-        return 4;
+    int full = !strcmp(o->depth, "full");
+    char refs_where[PATH_MAX], manifest[PATH_MAX];
+    unsigned char manifest_sha[32];
+    const char *refs = o->references;
+    if (full) {
+        if (!refs && !(refs = default_references(refs_where, sizeof refs_where))) {
+            fprintf(stderr, "drydock-verdict: no Objective-C reference set beside this binary "
+                            "(share/drydock/objc/reference); name one with --references\n");
+            return 4;
+        }
+        if (stat(refs, &st) != 0 || !S_ISDIR(st.st_mode) ||
+            (size_t)snprintf(manifest, sizeof manifest, "%s/manifest.json", refs) >= sizeof manifest ||
+            sha256_file(manifest, manifest_sha) != 0) {
+            fprintf(stderr, "drydock-verdict: --references %s: not a reference set that can be read (its manifest.json)\n", refs);
+            return 4;
+        }
     }
     unsigned char exe_sha[32], floor_sha[32], exports_sha[32];
     const char *exe_name = NULL;
@@ -267,13 +307,13 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
     if (rc == MW_UNREADABLE) fprintf(stderr, "drydock-verdict: %s: cannot be read\n", inputs[inv.bad_input]);
     else if (rc == MW_NOMEM) fprintf(stderr, "drydock-verdict: out of memory\n");
     else if (rc == MW_OK) {
-        vd_ctx c = { &inv, fs, floor, ex, !strcmp(o->depth, "full"), rk, o->executable, o->references };
-        if (vd_check_arch(&c) || vd_check_image(&c) || vd_check_loads(&c) || vd_check_examined(&c) ||
+        vd_ctx c = { &inv, fs, floor, ex, full, rk, o->executable, refs };
+        if (vd_check_arch(&c) || vd_check_image(&c) || vd_check_loads(&c) || vd_check_objc(&c) || vd_check_examined(&c) ||
             vd_check_skipped(&c) || vd_mark_lowered(&c) || vd_findings_sort(fs))
             fprintf(stderr, "drydock-verdict: out of memory\n");
         else {
             vd_report_meta meta = { "drydock-verdict " DRYDOCK_VERDICT_VERSION, c.full, exe_name, exe_sha, floor_sha,
-                                    exports_sha, NULL, rk ? vd_recaulk_exports_sha256(rk) : NULL,
+                                    exports_sha, full ? manifest_sha : NULL, rk ? vd_recaulk_exports_sha256(rk) : NULL,
                                     rk ? vd_recaulk_dylibs(rk) : 0 };
             uint8_t *json = NULL;
             size_t n = 0;

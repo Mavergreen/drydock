@@ -187,8 +187,8 @@ verdict fatbad fatbad.dylib
 findings fatbad | grep -F '"address":"fatbad.dylib!x86_64"' | grep -qF '"check":"examined","evidence":{"check":"chained-fixups"' \
   && ok "fat_slices: a refused x86_64 slice not examined at !x86_64" || bad "fat_slices: refused slice" "$(findings fatbad)"
 has fatbad "fat_slices: the x86_64h slice beside it judged at !x86_64h" "$(floor 'fatbad.dylib!x86_64h' LC_BUILD_VERSION 11.0)"
-has fatbad "fat_slices: the objc check skipped for the x86_64h slice is listed" \
-  '{"address":"fatbad.dylib","alternatives":[],"check":"objc","evidence":{"depth":"light"},"lowered":false,"remedy":null,"severity":"speculative","subject":"not checked at light depth"}'
+has fatbad "fat_slices: the objc check skipped for the x86_64h slice is listed at its address" \
+  '{"address":"fatbad.dylib!x86_64h","alternatives":[],"check":"objc","evidence":{"depth":"light"},"lowered":false,"remedy":null,"severity":"speculative","subject":"not checked at light depth"}'
 "$MAKEFAT" build/fatchained.dylib build/chained.dylib 0x1000007 3 12 build/h11.dylib 0x1000007 8 12 || exit 1
 verdict fatchained fatchained.dylib
 findings fatchained | grep -F '"address":"fatchained.dylib!x86_64"' >"$T/fc.at"

@@ -1,0 +1,185 @@
+/*
+ * tests/verdict_child_test.c -- the verdict's forked child (vd_child_run), and how one drydock-objc run's wait status
+ * and report become findings (vd_objc_ingest): every outcome but a clean report is one `examined` blocker.
+ */
+/* platform: mkdtemp under -std=c99: _XOPEN_SOURCE on glibc, _DARWIN_C_SOURCE keeps it visible on a Mac */
+#define _XOPEN_SOURCE 700
+#define _DARWIN_C_SOURCE
+#include "verdict/checks.h"
+#include "verdict/child.h"
+
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static int fails = 0;
+static char dir[512];
+
+static void check(const char *name, int ok, const char *why) {
+    if (ok) printf("PASS %s\n", name);
+    else { printf("FAIL %s: %s\n", name, why); fails++; }
+}
+
+static int killed(int argc, char **argv) { (void)argc; (void)argv; raise(SIGKILL); return 0; }
+static int usage2(int argc, char **argv) { (void)argc; printf("out %s\n", argv[1]); fprintf(stderr, "err\n"); return 2; }
+static int exits(int argc, char **argv) { (void)argc; return atoi(argv[1]); }
+
+static char *path(const char *name) {
+    static char b[4][700];
+    static int k;
+    char *p = b[k++ % 4];
+    snprintf(p, 700, "%s/%s", dir, name);
+    return p;
+}
+
+static void write_file(const char *name, const char *s) {
+    FILE *f = fopen(path(name), "w");
+    if (!f || fputs(s, f) < 0 || fclose(f)) { perror(name); exit(1); }
+}
+
+static char *slurp(const char *p) {
+    static char b[4096];
+    FILE *f = fopen(p, "r");
+    size_t n = f ? fread(b, 1, sizeof b - 1, f) : 0;
+    if (f) fclose(f);
+    b[n] = 0;
+    return b;
+}
+
+/* vd_child_run with its output to a new file NAME; the status is never -1. */
+static int run(int (*fn)(int, char **), int argc, char **argv, const char *name) {
+    unlink(path(name));
+    int st = vd_child_run(fn, argc, argv, path(name));
+    if (st == -1) { printf("FAIL %s: vd_child_run gave -1\n", name); fails++; }
+    return st;
+}
+
+static int status_of(int code) {
+    char arg[8], *argv[] = { "exits", arg, NULL };
+    snprintf(arg, sizeof arg, "%d", code);
+    return run(exits, 2, argv, "status.out");
+}
+
+/* Ingests (STATUS, REPORT) at "a.dylib" into fresh findings: N of them, the first copied to *F's fields. */
+typedef struct { size_t n; char check[64], subject[512], ev[1024]; vd_severity sev; } got;
+static got ingest(int status, const char *report, int *rc) {
+    got g;
+    memset(&g, 0, sizeof g);
+    vd_inventory inv;
+    memset(&inv, 0, sizeof inv);
+    inv.stage = dir;
+    vd_ctx c;
+    memset(&c, 0, sizeof c);
+    c.inv = &inv;
+    c.fs = vd_findings_new();
+    c.full = 1;
+    c.references = dir;
+    *rc = vd_objc_ingest(&c, "a.dylib", status, report);
+    g.n = vd_findings_n(c.fs);
+    if (g.n) {
+        const vd_finding *f = vd_finding_at(c.fs, 0);
+        snprintf(g.check, sizeof g.check, "%s", f->check);
+        snprintf(g.subject, sizeof g.subject, "%s", f->subject);
+        g.sev = f->severity;
+        for (size_t i = 0; i < f->nev; i++)
+            if (!f->ev[i].list) {
+                size_t l = strlen(g.ev);
+                snprintf(g.ev + l, sizeof g.ev - l, "%s=%s;", f->ev[i].key, f->ev[i].values[0]);
+            }
+    }
+    vd_findings_free(c.fs);
+    return g;
+}
+
+static void expect_examined(const char *name, int status, const char *report) {
+    int rc;
+    got g = ingest(status, report, &rc);
+    char why[700];
+    snprintf(why, sizeof why, "rc %d, %zu findings, first %s/%s", rc, g.n, g.check, g.subject);
+    check(name, rc == 0 && g.n == 1 && !strcmp(g.check, "examined") && !strncmp(g.subject, "objc: ", 6) &&
+                g.sev == VD_BLOCKER && !strstr(g.subject, dir), why);
+}
+
+static const char FINDING_HEAD[] = "{\"findings\": [{\"id\": \"F1\", \"path\": \"m0\", \"site\": \"0x10\", \"function\": \"_go\", "
+                                   "\"receiver\": \"NSWorkspace\", \"selector\": \"openURLs:\", ";
+
+int main(void) {
+    const char *tmp = getenv("TMPDIR");
+    snprintf(dir, sizeof dir, "%s/verdict-child.XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
+    int st;
+
+    char *argv1[] = { "killed", NULL };
+    st = run(killed, 1, argv1, "k.out");
+    check("child_run: a child that raises SIGKILL is signalled", st != -1 && WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL, "status");
+    char *argv2[] = { "usage2", "hello", NULL };
+    st = run(usage2, 2, argv2, "u.out");
+    check("child_run: one returning 2 exits 2", st != -1 && WIFEXITED(st) && WEXITSTATUS(st) == 2, "status");
+    check("child_run: its stdout and stderr go to the file", strstr(slurp(path("u.out")), "out hello") && strstr(slurp(path("u.out")), "err"),
+          slurp(path("u.out")));
+    check("child_run: an output file that cannot be made is -1", vd_child_run(exits, 1, argv2, "/nonexistent/x.out") == -1, "status");
+
+    write_file("clean.json", "{\"findings\": [], \"errors\": []}");
+    expect_examined("ingest: signalled", run(killed, 1, argv1, "k.out"), path("clean.json"));
+    expect_examined("ingest: -1, never started", -1, path("clean.json"));
+    expect_examined("ingest: exit 2", status_of(2), path("clean.json"));
+    expect_examined("ingest: exit 3", status_of(3), path("clean.json"));
+    expect_examined("ingest: exit 4, a missing report", status_of(4), path("missing.json"));
+    write_file("cut.json", "{\"errors\":");
+    expect_examined("ingest: exit 4, a cut report", status_of(4), path("cut.json"));
+    write_file("noerr.json", "{\"findings\": [], \"errors\": []}");
+    expect_examined("ingest: exit 4, no errors", status_of(4), path("noerr.json"));
+    char b[2048];
+    snprintf(b, sizeof b, "%s\"verdict\": \"wobbly\", \"proof\": \"p\"}], \"errors\": []}", FINDING_HEAD);
+    write_file("unknown.json", b);
+    expect_examined("ingest: exit 1, a finding of unknown verdict", status_of(1), path("unknown.json"));
+    snprintf(b, sizeof b, "%s\"verdict\": \"unsupported\", \"proof\": \"p\"}, {\"verdict\": \"wobbly\"}], \"errors\": []}", FINDING_HEAD);
+    write_file("unknown2.json", b);
+    expect_examined("ingest: exit 1, one good finding then one unknown: nothing of the good one", status_of(1), path("unknown2.json"));
+    expect_examined("ingest: exit 1, no open send", status_of(1), path("clean.json"));
+    expect_examined("ingest: exit 0, a missing report", status_of(0), path("missing.json"));
+
+    int rc;
+    got g = ingest(status_of(0), path("clean.json"), &rc);
+    check("ingest: exit 0, a clean report: nothing", rc == 0 && g.n == 0, g.subject);
+
+    snprintf(b, sizeof b, "%s\"verdict\": \"unsupported\", \"proof\": \"absent on 10.9\"}], \"errors\": []}", FINDING_HEAD);
+    write_file("open.json", b);
+    g = ingest(status_of(1), path("open.json"), &rc);
+    check("ingest: exit 1, an open send is an objc blocker", rc == 0 && g.n == 1 && !strcmp(g.check, "objc") &&
+          !strcmp(g.subject, "openURLs: on NSWorkspace @0x10") && g.sev == VD_BLOCKER, g.subject);
+    check("ingest: its evidence is drydock-objc's classification", !strcmp(g.ev, "function=_go;proof=absent on 10.9;verdict=unsupported;"), g.ev);
+
+    snprintf(b, sizeof b, "%s\"verdict\": \"floor-supported\", \"proof\": \"ok\"}, %s\"verdict\": \"unresolved\", \"proof\": \"q\", "
+             "\"deviation\": \"X1\"}], \"errors\": []}", FINDING_HEAD, strchr(FINDING_HEAD, '[') + 1);
+    write_file("closed.json", b);
+    g = ingest(status_of(0), path("closed.json"), &rc);
+    check("ingest: exit 0, closed and excepted sends: nothing", rc == 0 && g.n == 0, g.subject);
+
+    snprintf(b, sizeof b, "{\"findings\": [], \"errors\": [{\"code\": \"escaping-dependency\", \"slice\": \"x86_64\", \"address\": \"0x0\", "
+             "\"detail\": \"@rpath/x.dylib: %s/m7 and %s/sub is outside the shipped root, %s/floor.tsv\"}]}", dir, dir, dir);
+    write_file("err.json", b);
+    g = ingest(status_of(4), path("err.json"), &rc);
+    check("ingest: exit 4, an error is an objc blocker, CODE @ADDRESS", rc == 0 && g.n == 1 && !strcmp(g.check, "objc") &&
+          !strcmp(g.subject, "escaping-dependency @0x0"), g.subject);
+    check("ingest: its detail names no stage or reference path", !strstr(g.ev, dir) && strstr(g.ev, "detail=@rpath/x.dylib: "), g.ev);
+    char cut[1100];
+    memset(cut, 'x', sizeof cut);
+    cut[1023 - strlen(dir) / 2] = 0;
+    snprintf(b, sizeof b, "{\"findings\": [], \"errors\": [{\"code\": \"c\", \"address\": \"0x1\", \"detail\": \"%s%.*s\"}]}", cut,
+             (int)(strlen(dir) / 2 + 1), dir);
+    write_file("long.json", b);
+    g = ingest(status_of(4), path("long.json"), &rc);
+    check("ingest: a detail drydock-objc cut short is not shown", rc == 0 && g.n == 1 && !strstr(g.ev, "xxx"), g.ev);
+
+    char cmd[700];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+    if (system(cmd) != 0) fails++;
+    printf("verdict_child_test: %d failure(s)\n", fails);
+    if (fails) return 1;
+    printf("PASS verdict_child_test\n");
+    return 0;
+}

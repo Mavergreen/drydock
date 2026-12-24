@@ -158,13 +158,18 @@ int vd_check_examined(vd_ctx *c) {
 
 int vd_check_skipped(vd_ctx *c) {
     const vd_inventory *inv = c->inv;
-    for (size_t i = 0; i < inv->n; i++) {
+    for (size_t i = 0; i < inv->n && !c->full; i++) {
         const vd_member *m = &inv->m[i];
-        if (m->problem || !(m->staged || m->staged_h) || !vd_is_image(m)) continue;
-        vd_finding *f = vd_add(c->fs, m->address, "objc",
-                               c->full ? "not checked: this build has no Objective-C check" : "not checked at light depth",
-                               VD_SPECULATIVE);
-        if (!f || vd_ev_str(f, "depth", c->full ? "full" : "light")) return 4;
+        if (m->problem || !vd_is_image(m)) continue;
+        for (int h = 0; h < 2; h++) {
+            if (!(h ? m->staged_h : m->staged)) continue;
+            size_t need = strlen(m->address) + sizeof "!x86_64h";
+            char *addr = malloc(need);
+            vd_finding *f = addr && vd_image_address(inv, i, h, addr, need)
+                                ? vd_add(c->fs, addr, "objc", "not checked at light depth", VD_SPECULATIVE) : NULL;
+            free(addr);
+            if (!f || vd_ev_str(f, "depth", "light")) return 4;
+        }
     }
     if (!c->recaulk) {
         if (!vd_add(c->fs, "", "recaulk", "Recaulk remedies were not checked", VD_NOTE)) return 4;

@@ -1,0 +1,1 @@
+drydock-verdict --depth full also runs drydock-objc's strict Objective-C analysis on each image, and blocks on every send it leaves open.

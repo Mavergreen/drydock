@@ -185,7 +185,9 @@ cp "$T/build/fath.dylib" "$T/run/fath.dylib"
 verdict fath fath.dylib
 exits fath "x86_64h_slices: exit 1, for the x86_64h slice's floor" 1
 lacks fath "x86_64h_slices: no arch finding" '"check":"arch"'
-lacks fath "x86_64h_slices: no finding at !x86_64" '"address":"fath\.dylib!x86_64"'
+lacks fath "x86_64h_slices: no finding at !x86_64 but the objc note" '"address":"fath\.dylib!x86_64","alternatives":\[\],"check":"[^o]'
+has fath "x86_64h_slices: the objc note at each slice's address, !x86_64" "$(objc 'fath.dylib!x86_64')"
+has fath "x86_64h_slices: the objc note at each slice's address, !x86_64h" "$(objc 'fath.dylib!x86_64h')"
 has fath "x86_64h_slices: the x86_64h slice judged at its own address (built at 11.0)" \
   '{"address":"fath.dylib!x86_64h","alternatives":[],"check":"floor","evidence":{"load_command":"LC_BUILD_VERSION","minos":"11.0"},"lowered":false,"remedy":{"kind":"retarget","lines":["target 10.9"],"provider":null,"speculative":false,"text":"retarget the image to 10.9","tool":null},"severity":"blocker","subject":"11.0"}'
 lacks fath "x86_64h_slices: neither slice out of scope" '"check":"out-of-scope"'
@@ -322,6 +324,22 @@ grep -qF '{"address":"in/app","alternatives":[],"check":"loads","evidence":{"kin
   || bad "report_independent_of_location: loads" "$(cat "$T/loc1.json")"
 [ "$rc1" = 1 ] && [ -z "$(ls -A "$T/s")" ] && [ -z "$(ls -A "$LONG")" ] && ok "report_independent_of_location: both TMPDIRs (${#LONG} and ${#T}+2 bytes) empty afterwards" \
   || bad "report_independent_of_location: stage left behind" "$(ls -AR "$T/s" "$LONG")"
+
+# ---- report_independent_of_location, at --depth full: drydock-objc runs on each image, its reports read back ----
+FULL="--depth full --references $ROOT/reference/objc"
+(cd "$T/elsewhere" && TMPDIR=$T/s "$V" $TABLES $FULL --report "$T/locf1.json" "$T/a/in") >"$T/locf1.out" 2>"$T/locf1.err"; rc1=$?
+(cd / && TMPDIR=$LONG "$V" $TABLES $FULL --report "$T/locf2.json" "$T/deeper/x/y/in/") >"$T/locf2.out" 2>"$T/locf2.err"; rc2=$?
+[ "$rc1" = 1 ] && [ "$rc2" = 1 ] && cmp -s "$T/locf1.json" "$T/locf2.json" && cmp -s "$T/locf1.out" "$T/locf2.out" \
+  && ok "report_independent_of_location: full depth, identical report and summary" \
+  || bad "report_independent_of_location: full depth" "exit $rc1/$rc2, $(cat "$T/locf1.err" "$T/locf2.err"); $(cmp "$T/locf1.json" "$T/locf2.json")"
+if [ ! -s "$T/locf1.json" ]; then bad "report_independent_of_location: full depth, no host path" "no report"
+elif grep -qF "$T" "$T/locf1.json" "$T/locf2.json" "$T/locf1.out" "$T/locf2.out"; then
+  bad "report_independent_of_location: full depth, no host path" "$(grep -F "$T" "$T/locf1.json" | head -c 300)"
+else ok "report_independent_of_location: full depth, no host path, no TMPDIR"; fi
+grep -qF '"check":"objc","evidence"' "$T/locf1.json" && ! grep -qF 'not checked at light depth' "$T/locf1.json" \
+  && ok "report_independent_of_location: full depth, the objc check ran" || bad "report_independent_of_location: objc" "$(cat "$T/locf1.json")"
+[ -z "$(ls -A "$T/s")" ] && [ -z "$(ls -A "$LONG")" ] && ok "report_independent_of_location: full depth, both TMPDIRs empty afterwards" \
+  || bad "report_independent_of_location: full depth, stage left behind" "$(ls -AR "$T/s" "$LONG")"
 
 # ---- deterministic ----
 mkdir "$T/det"

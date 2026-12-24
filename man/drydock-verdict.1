@@ -19,6 +19,7 @@ For identical inputs the report is identical, byte for byte, on every host, from
 .TP
 \fB\-\-depth light\fR|\fBfull\fR
 \fBlight\fR, the default, checks everything but the strict Objective-C analysis, and lists that as not checked.
+\fBfull\fR also runs it, \fBdrydock\-objc analyze \-\-mode strict\fR, on each image, as under \fBobjc\fR in \fBCHECKS\fR; it is slower.
 .TP
 \fB\-\-recaulk\fR \fIDIR\fR
 An unpacked Recaulk installation, whose exports a remedy may redirect to.
@@ -48,7 +49,9 @@ The 10.9 floor and exports tables.
 By default, \fBshare/drydock/loads/reference/floor.tsv\fR beside the installed binary, and \fBexports.tsv.gz\fR beside the floor table.
 .TP
 \fB\-\-references\fR \fIDIR\fR
-The Objective-C reference set, a directory.
+The Objective-C reference set, a directory, read only at \fB\-\-depth full\fR.
+By default, \fBshare/drydock/objc/reference\fR beside the installed binary, as \fBdrydock\-objc\fR finds it.
+The report records its \fBmanifest.json\fR\(aqs SHA-256.
 .TP
 \fB\-\-limits\fR \fIL\fR
 The walk\(aqs limits, as under \fBLimits\fR.
@@ -148,7 +151,13 @@ The why is a fixed phrase, after the address of the member the check failed at w
 \fBout-of-scope\fR, a note for each \fBINPUT\fR: the members no check covers, counted by lowercased extension, \fB(none)\fR or \fB(other)\fR, and as \fBobject\fR (Mach-O objects and archive members), \fBdsym\fR, \fBkext\fR, and \fBslice:\fIARCH\fR for a fat file\(aqs slices other than x86_64 and x86_64h.
 10.9\(aqs dyld loads none of them.
 .IP \[bu] 2
-\fBobjc\fR, speculative: at \fBlight\fR depth, each Mach-O image, as not checked.
+\fBobjc\fR, speculative: at \fBlight\fR depth, each Mach-O image, as not checked, at each slice\(aqs address.
+.IP \[bu] 2
+\fBobjc\fR, a blocker, at \fBfull\fR depth: each image (each slice of a fat file) analysed by \fBdrydock\-objc analyze \-\-mode strict\fR with the reference set, in a child process, and its report read back.
+Each send it leaves open, \fBunsupported\fR or \fBunresolved\fR, is a blocker whose subject is \fISELECTOR\fB on \fIRECEIVER\fB @\fISITE\fR, its evidence drydock-objc\(aqs own \fBverdict\fR, \fBproof\fR and \fBfunction\fR.
+When drydock-objc cannot measure the image (its exit 4), each of its errors is a blocker whose subject is \fICODE\fB @\fIADDRESS\fR, its evidence the error\(aqs \fBdetail\fR, any stage or reference-set path in it said as \fB(stage)\fR, the image\(aqs address, or \fB(references)\fR; a detail drydock-objc may have cut short is not shown.
+The remedy is \fBnone-known\fR.
+Any other outcome, a signal, exit 2, or a report that cannot be read or does not match the exit status, is an \fBexamined\fR blocker at that image, subject \fBobjc:\fR and why; every other image is still judged.
 .IP \[bu] 2
 \fBrecaulk\fR, a note: without \fB\-\-recaulk\fR, Recaulk remedies were not checked.
 .SH REPORT
@@ -163,7 +172,7 @@ Its keys:
 .IP \[bu] 2
 \fBoptions\fR: \fBdepth\fR; \fBrecaulk\fR, its \fBdylibs\fR, how many, and \fBexports_sha256\fR, over its sorted \fIPROVIDER\fR TAB \fISYMBOL\fR lines, or null; and \fBexecutable\fR, its \fBname\fR and \fBsha256\fR, or null.
 .IP \[bu] 2
-\fBreferences\fR: \fBfloor_sha256\fR, \fBexports_sha256\fR and \fBobjc_manifest_sha256\fR (null without one).
+\fBreferences\fR: \fBfloor_sha256\fR, \fBexports_sha256\fR and \fBobjc_manifest_sha256\fR (null at \fBlight\fR depth).
 .IP \[bu] 2
 \fBfindings\fR, in bytewise order of \fBaddress\fR, \fBcheck\fR and \fBsubject\fR, each key unique: of findings that share one, the second and later add \fB #2\fR, \fB #3\fR... to their subject.
 A finding holds \fBseverity\fR (\fBblocker\fR, \fBspeculative\fR or \fBnote\fR), \fBlowered\fR (measured after the classic lowering of chained fixups), \fBevidence\fR (each value a string or a list of strings), \fBremedy\fR and \fBalternatives\fR.
@@ -378,6 +387,10 @@ Zip names are read as UTF-8, whether or not the zip\(aqs language-encoding flag 
 .IP \[bu] 2
 When two members of one container have the same name, in any kind of container, static archives included, the second is \fBduplicate name\fR and is not examined.
 .IP \[bu] 2
+At \fBfull\fR depth drydock-objc reads each image alone: a library it loads that the input ships is not beside it, so drydock-objc says \fBmissing-dependency\fR, a blocker, even where the \fBloads\fR check finds the library.
+.IP \[bu] 2
+drydock-objc reads an image by its real path, so the analysis would depend on how long the temporary directory\(aqs path is; at \fBfull\fR depth each image is analysed from a directory of a fixed name in \fB/tmp\fR, whatever \fBTMPDIR\fR is, eight empty directories below it, and removed afterwards.
+.IP \[bu] 2
 Inputs are taken to be what a vendor shipped.
 Malformed input never makes the walk read out of bounds, but an input crafted to hide a member from it is out of scope.
 .SH EXIT STATUS
@@ -395,7 +408,7 @@ drydock\-verdict does not read tarballs: unpack it and name the directory
 \fR
 .fi
 .IP \[bu] 2
-4: a required input cannot be measured: an \fBINPUT\fR, the floor or exports table, \fB\-\-references\fR, \fB\-\-recaulk\fR or \fB\-\-executable\fR cannot be read, the temporary directory or the report cannot be written, or out of memory.
+4: a required input cannot be measured: an \fBINPUT\fR, the floor or exports table, \fB\-\-recaulk\fR or \fB\-\-executable\fR cannot be read, or at \fB\-\-depth full\fR the reference set or its \fBmanifest.json\fR, the temporary directory or the report cannot be written, or out of memory.
 It is said on stderr.
 .PP
 \fB\-\-walk\fR:

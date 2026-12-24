@@ -16,13 +16,18 @@ typedef struct {
     int full;                        /* --depth full */
     const struct vd_recaulk *recaulk; /* NULL without --recaulk */
     const char *executable;
-    const char *references;
+    const char *references;          /* the Objective-C reference set, at --depth full */
 } vd_ctx;
 int vd_check_arch(vd_ctx *c);      /* 0, or 4 out of memory */
 int vd_check_examined(vd_ctx *c);  /* unexamined and out-of-scope members */
-int vd_check_skipped(vd_ctx *c);   /* what this run did not check: objc at light depth, Recaulk remedies */
+int vd_check_skipped(vd_ctx *c);   /* what this run did not check: objc at light depth, each image, Recaulk remedies */
 int vd_check_image(vd_ctx *c);     /* checks 2-5: floor, chained-fixups, format, code-signature; 0, or 4 */
 int vd_check_loads(vd_ctx *c);     /* checks 6 and 7: loads and symbol; 0, or 4 */
+/* Check 8, at --depth full: drydock-objc's strict analysis of each staged image, run in a forked child; 0, or 4. */
+int vd_check_objc(vd_ctx *c);
+/* Turns one child's wait status and report into findings at ADDRESS; every outcome that is not a clean report
+ * becomes vd_not_examined. Split from the run so tests can feed it any status and any report file. 0, or 4. */
+int vd_objc_ingest(vd_ctx *c, const char *address, int wait_status, const char *report_path);
 /* Marks every finding at a lowered image's address "measured after the classic lowering". Run after every check.
  * 0, or 4 out of memory. */
 int vd_mark_lowered(vd_ctx *c);
