@@ -17,7 +17,7 @@ typedef struct { uint16_t r; uint8_t on; int64_t d; uint8_t s[NB]; } St;
 /* The allowlist, by opcode map (4: VEX, with vexmap), opcode range and the modrm.reg values covered (a bit each). */
 enum { F_ALU, F_CMP, F_GRP1, F_MOV_RM, F_MOV_REG, F_MOV_IMM, F_MOVI, F_EXT, F_LEA, F_UNARY, F_MUL, F_SHIFT, F_IMUL,
        F_BSWAP, F_CMOV, F_SETCC, F_XCHG, F_XCHG_AX, F_XADD, F_CMPXCHG, F_BT, F_PUSH, F_POP, F_PUSHI, F_POPF, F_PUSHM,
-       F_POPM, F_NOP, F_ENDBR, F_ADX, F_MULX, F_JCC, F_JMP, F_CALL, F_RET };
+       F_POPM, F_NOP, F_ENDBR, F_ADX, F_MULX, F_RET };
 typedef struct { uint8_t map, vexmap, lo, hi, regs, form; } Form;
 #define ANY 0xFF
 static const Form ALLOW[] = {
@@ -33,10 +33,8 @@ static const Form ALLOW[] = {
     { 0, 0, 0x6B, 0x6B, ANY, F_IMUL }, { 0, 0, 0x86, 0x87, ANY, F_XCHG }, { 0, 0, 0x90, 0x97, ANY, F_XCHG_AX },
     { 0, 0, 0x50, 0x57, ANY, F_PUSH }, { 0, 0, 0x58, 0x5F, ANY, F_POP }, { 0, 0, 0x68, 0x68, ANY, F_PUSHI },
     { 0, 0, 0x6A, 0x6A, ANY, F_PUSHI }, { 0, 0, 0x9C, 0x9C, ANY, F_PUSHI }, { 0, 0, 0x9D, 0x9D, ANY, F_POPF },
-    { 0, 0, 0xFF, 0xFF, 0x40, F_PUSHM }, { 0, 0, 0x8F, 0x8F, 0x01, F_POPM }, { 0, 0, 0x70, 0x7F, ANY, F_JCC },
-    { 0, 0, 0xE3, 0xE3, ANY, F_JCC }, { 0, 0, 0xEB, 0xEB, ANY, F_JMP }, { 0, 0, 0xE9, 0xE9, ANY, F_JMP },
-    { 0, 0, 0xE8, 0xE8, ANY, F_CALL }, { 0, 0, 0xC2, 0xC3, ANY, F_RET },
-    { 1, 0, 0x80, 0x8F, ANY, F_JCC }, { 1, 0, 0x40, 0x4F, ANY, F_CMOV }, { 1, 0, 0x90, 0x9F, ANY, F_SETCC },
+    { 0, 0, 0xFF, 0xFF, 0x40, F_PUSHM }, { 0, 0, 0x8F, 0x8F, 0x01, F_POPM }, { 0, 0, 0xC2, 0xC3, ANY, F_RET },
+    { 1, 0, 0x40, 0x4F, ANY, F_CMOV }, { 1, 0, 0x90, 0x9F, ANY, F_SETCC },
     { 1, 0, 0xA3, 0xA3, ANY, F_BT }, { 1, 0, 0xBA, 0xBA, 0x10, F_BT }, { 1, 0, 0xA4, 0xA5, ANY, F_SHIFT },
     { 1, 0, 0xAC, 0xAD, ANY, F_SHIFT }, { 1, 0, 0xAF, 0xAF, ANY, F_IMUL }, { 1, 0, 0xB0, 0xB1, ANY, F_CMPXCHG },
     { 1, 0, 0xB6, 0xB7, ANY, F_EXT }, { 1, 0, 0xBE, 0xBF, ANY, F_EXT }, { 1, 0, 0xC0, 0xC1, ANY, F_XADD },
@@ -126,7 +124,8 @@ static int step(const Ctx *k, St *c, size_t i, int *fall, long *to) {
     const ObjcIns *x = &y;
     uint64_t ip = x0->next - (uint64_t)x0->len;
     const uint8_t *at = k->code + (ip - k->fn);
-    int f = form_of(x0), op = x->op, rg = x->reg & 7, w, t, e = 0, mk;
+    int f = form_of(x0), op = x->op, rg = x->reg & 7, w, t, e = 0, mk, rk;
+    uint64_t tg;
     int opreg = (op & 7) | (x->rex & 1 ? 8 : 0);
     uint16_t rd = objc_x86_gpr_reads(x0, 0);
     int64_t off = 0;
@@ -135,6 +134,16 @@ static int step(const Ctx *k, St *c, size_t i, int *fall, long *to) {
         (x->map == 0 && op == 0xFF && x->modrm && rg >= 2 && rg <= 5)) {
         *fall = x->map == 0 && op == 0xFF && rg <= 3;
         return live(c) ? (*fall ? T_CALL : T_EXIT) : 0;
+    }
+    if ((rk = objc_x86_rel_transfer(x0, &tg))) {
+        size_t lo = 0, hi = k->n;
+        *fall = rk != OBJC_REL_JMP;
+        if (rk == OBJC_REL_CALL) return tg >= k->fn && tg < k->end ? T_CALL : live(c) ? T_CALL : 0;
+        if (tg < k->fn || tg >= k->end) return live(c) ? T_EXIT : 0;
+        while (lo < hi) { size_t m = lo + (hi - lo) / 2; if (k->x[m].next <= tg) lo = m + 1; else hi = m; }
+        if (lo >= k->n || k->x[lo].next - (uint64_t)k->x[lo].len != tg) return T_UNDECIDABLE;
+        *to = (long)lo;
+        return 0;
     }
     mk = mem(x, at, c, &off);
     if (f < 0) {
@@ -222,17 +231,6 @@ static int step(const Ctx *k, St *c, size_t i, int *fall, long *to) {
         if (f == F_POP) return wr(c, opreg, w, t);
         mk = mem(x, at, c, &off);
         return mk ? store(c, mk, off, w, t) : wr(c, x->rm, w, t);
-    case F_JCC: case F_JMP: case F_CALL: {
-        uint64_t tg = (uint64_t)objc_x86_rel_target(at, x0, ip);
-        size_t lo = 0, hi = k->n;
-        *fall = f != F_JMP;
-        if (f == F_CALL) return tg >= k->fn && tg < k->end ? T_CALL : live(c) ? T_CALL : 0;
-        if (tg < k->fn || tg >= k->end) return live(c) ? T_EXIT : 0;
-        while (lo < hi) { size_t m = lo + (hi - lo) / 2; if (k->x[m].next <= tg) lo = m + 1; else hi = m; }
-        if (lo >= k->n || k->x[lo].next - (uint64_t)k->x[lo].len != tg) return T_UNDECIDABLE;
-        *to = (long)lo;
-        return 0;
-    }
     case F_RET:
         *fall = 0;
         return c->r || sany(c, c->d < 0 ? c->d : 0) ? T_RET : 0;

@@ -103,6 +103,9 @@ if [ "${TAIL_CASES:-}" != provider ]; then
   proven 'tail_jcc_extends' "$T/s-jcc" "$(hex "$F + 18")" "$(sym "$T/s-jcc" _tail_next)"
   standalone call -DTAIL_CALL_AFTER
   proven 'tail_call_extends' "$T/s-call" "$(hex "$F + 18")" "$(sym "$T/s-call" _tail_next)"
+  # spec: src/objc/macho-reader.c scan_ins -- an xbegin's abort target, after the ret, extends the prefix.
+  standalone xbegin -DTAIL_XBEGIN
+  proven 'tail_xbegin_extends' "$T/s-xbegin" "$(hex "$(insn "$T/s-xbegin" '^callq') + 6")" "$(sym "$T/s-xbegin" _tail_next)"
 
   standalone jmpreg -DTAIL_JMP_REG
   kept 'tail_after_indirect_jump_counts' "$T/s-jmpreg" indirect-transfer "$(hex "$F + 7")"
@@ -167,6 +170,8 @@ tail_lea_own_prefix|OWN_PREFIX|store|^movq %rax, .*\(%rip\)
 tail_lea_fs_never_slot|FS|store|^movq %rax, %fs:
 tail_lea_unreached_block|UNREACHED|unreached|^leaq
 tail_lea_join_union|JOIN|store|^movq %rax, .*\(%rip\)
+tail_lea_loop_back_edge|LOOP|store|^movq %rbx, .*\(%rip\)
+tail_lea_xbegin_abort|XBEGIN|store|^movq %rbx, .*\(%rip\)
 EOF
   # spec: src/objc/tail-taint.c -- padding no path from _tail_f's entry reaches (nops, int3, ud2) leaves it proven.
   if on tail_lea_unreached_padding standalone; then

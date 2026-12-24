@@ -3618,8 +3618,8 @@ static int refs_ins(void *ctx, uint64_t fs, uint64_t stop, uint64_t ip, const Ob
     int kind = -1;
     (void)stop;
     if (ip >= proven_from(r, fs)) return 0;
-    if (objc_x86_is_call_rel(in) || objc_x86_is_jmp_rel(in) || objc_x86_is_jcc(in)) {
-        t = (uint64_t)objc_x86_rel_target(at, in, ip); kind = OBJC_REF_BRANCH;
+    if (objc_x86_rel_transfer(in, &t)) {
+        kind = OBJC_REF_BRANCH;
     } else if (in->riprel) {
         t = in->riptarget;
         kind = (objc_x86_is_ff(in, 2) || objc_x86_is_ff(in, 4)) ? OBJC_REF_BRANCH :
@@ -3835,18 +3835,6 @@ static int prefix_start(const TailScan *c, uint64_t va) {
     return va >= c->blo && va < c->bhi && (c->bits[(va - c->blo) >> 3] >> ((va - c->blo) & 7) & 1);
 }
 
-/* A relative call, jmp, jcc or loop, and its target. */
-static int rel_branch(const ObjcIns *in, const uint8_t *at, uint64_t ip, uint64_t *t) {
-    if (in->map == 0 && in->op >= 0xE0 && in->op <= 0xE2) {
-        int8_t d;
-        memcpy(&d, at + in->len - 1, 1);
-        *t = in->next + (uint64_t)(int64_t)d;
-        return 1;
-    }
-    if (!objc_x86_is_call_rel(in) && !objc_x86_is_jmp_rel(in) && !objc_x86_is_jcc(in)) return 0;
-    *t = (uint64_t)objc_x86_rel_target(at, in, ip);
-    return 1;
-}
 static int got_tail_call(const ObjcIns *in) { return objc_x86_is_ff(in, 4) && in->riprel; }
 
 static void scan_enter(TailScan *c, uint64_t fs) {
@@ -3867,7 +3855,7 @@ static int scan_ins(void *ctx, uint64_t fs, uint64_t stop, uint64_t ip, const Ob
     scan_enter(c, fs);
     if (c->state != 1) return 0;
     c->bits[(ip - c->blo) >> 3] |= (uint8_t)(1u << ((ip - c->blo) & 7));
-    if (rel_branch(in, at, ip, &tg) && tg >= fs && tg < stop && tg > c->maxt) c->maxt = tg;
+    if (objc_x86_rel_transfer(in, &tg) && tg >= fs && tg < stop && tg > c->maxt) c->maxt = tg;
     if (((in->map == 0 && (in->op == 0xCA || in->op == 0xCB || in->op == 0xCF)) || objc_x86_is_ff(in, 2) ||
          objc_x86_is_ff(in, 3) || objc_x86_is_ff(in, 4) || objc_x86_is_ff(in, 5)) && !got_tail_call(in))
         scan_why(c, TR_INDIRECT, ip);
@@ -3905,7 +3893,7 @@ static int check_ins(void *ctx, uint64_t fs, uint64_t stop, uint64_t ip, const O
     TailScan *c = ctx;
     Tail *t;
     uint64_t tg;
-    int rel = rel_branch(in, at, ip, &tg), lea = !rel && in->riprel && in->map == 0 && in->op == 0x8D;
+    int rel = objc_x86_rel_transfer(in, &tg), lea = !rel && in->riprel && in->map == 0 && in->op == 0x8D;
     (void)fs; (void)stop;
     if (!rel && !in->riprel) return 0;
     if (!rel) tg = in->riptarget;
