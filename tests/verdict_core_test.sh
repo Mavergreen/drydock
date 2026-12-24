@@ -179,9 +179,11 @@ has fatlim "arch_unreadable_slice: not examined at the slice" \
 # ---- x86_64h_slices ----
 cp "$T/build/fath.dylib" "$T/run/fath.dylib"
 verdict fath fath.dylib
-exits fath "x86_64h_slices: exit 0" 0
+exits fath "x86_64h_slices: exit 1, for the x86_64h slice's floor" 1
 lacks fath "x86_64h_slices: no arch finding" '"check":"arch"'
 lacks fath "x86_64h_slices: no finding at !x86_64" '"address":"fath\.dylib!x86_64"'
+has fath "x86_64h_slices: the x86_64h slice judged at its own address (built at 11.0)" \
+  '{"address":"fath.dylib!x86_64h","alternatives":[],"check":"floor","evidence":{"load_command":"LC_BUILD_VERSION","minos":"11.0"},"lowered":false,"remedy":{"kind":"retarget","lines":["target 10.9"],"provider":null,"speculative":false,"text":"retarget the image to 10.9","tool":null},"severity":"blocker","subject":"11.0"}'
 lacks fath "x86_64h_slices: neither slice out of scope" '"check":"out-of-scope"'
 "$DRV" "$T/run/fath.dylib" >"$T/inv.out" 2>"$T/inv.err"; rc=$?
 want=$(printf 'fath.dylib\tfat\t0\tm0\t3\tm0h\t8\t6')

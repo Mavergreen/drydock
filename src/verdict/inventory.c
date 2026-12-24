@@ -14,6 +14,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "declassify.h"
+#include "image.h"
+
 #define CPU_X86_64 0x01000007u
 #define SUB_MASK 0x00ffffffu
 #define SUB_X86_64_H 8u
@@ -124,6 +127,109 @@ static int stage_member(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n, 
     char name[32];
     snprintf(name, sizeof name, "m%zu%s", mi, h ? "h" : "");
     return stage(b, name, p, n, out);
+}
+
+static int unread(vd_image *im, const char *check, const char *why) {
+    im->unread_check = check;
+    return (im->unread_why = strdup(why)) ? 0 : MW_NOMEM;
+}
+
+/* What a 64-bit image's load commands, which mi_malformed_64 accepted, say about its fixups and exports. */
+static void scan_lcs(const uint8_t *p, int *chained, int *trie, int *info_exports) {
+    uint32_t ncmds = rd32(p + 16, 0);
+    const uint8_t *lc = p + 32;
+    for (uint32_t i = 0; i < ncmds; lc += rd32(lc + 4, 0), i++) {
+        uint32_t cmd = rd32(lc, 0);
+        if (cmd == 0x80000034u) *chained = 1;
+        else if (cmd == 0x80000033u) *trie = 1;
+        else if ((cmd & 0x7fffffffu) == 0x22u && rd32(lc + 4, 0) >= 48 && rd32(lc + 44, 0))   /* export_size */
+            *info_exports = 1;
+    }
+}
+
+/* The refusal md_declassify_buf printed, its lines joined by "; ", each without a leading "ERROR: ". */
+static char *refusal(const char *raw) {
+    size_t n = strlen(raw);
+    char *s = malloc(2 * n + 64), *q = s;
+    if (!s) return NULL;
+    for (const char *p = raw; *p;) {
+        size_t l = strcspn(p, "\n");
+        if (!strncmp(p, "ERROR: ", 7) && l >= 7) { p += 7; l -= 7; }
+        while (l && (p[l - 1] == ' ' || p[l - 1] == '\r')) l--;
+        if (l) {
+            if (q != s) { *q++ = ';'; *q++ = ' '; }
+            memcpy(q, p, l);
+            q += l;
+        }
+        p += strcspn(p, "\n");
+        if (*p) p++;
+    }
+    if (q == s) strcpy(s, "the classic lowering refused it");
+    else *q = '\0';
+    return s;
+}
+
+/* md_declassify_buf over buf, its standard output discarded and its standard error, where a refusal is said, kept
+ * in why[0..whysz). The verdict is single-threaded, so nothing else writes while the two are redirected. */
+static int declassify_quietly(uint8_t *buf, size_t n, size_t cap, size_t *outn, char *why, size_t whysz) {
+    int pfd[2], so = -1, se = -1, null = -1, rc;
+    fflush(stdout);
+    fflush(stderr);
+    if (pipe(pfd) != 0) return VD_STAGE_FAIL;
+    if (fcntl(pfd[0], F_SETFL, O_NONBLOCK) != 0 || fcntl(pfd[1], F_SETFL, O_NONBLOCK) != 0 ||
+        (null = open("/dev/null", O_WRONLY)) < 0 || (so = dup(1)) < 0 || (se = dup(2)) < 0 ||
+        dup2(null, 1) < 0 || dup2(pfd[1], 2) < 0)
+        rc = VD_STAGE_FAIL;
+    else {
+        rc = md_declassify_buf(buf, n, cap, outn, NULL);
+        fflush(stdout);
+        fflush(stderr);
+    }
+    if ((so >= 0 && dup2(so, 1) < 0) || (se >= 0 && dup2(se, 2) < 0)) rc = VD_STAGE_FAIL;
+    ssize_t k = read(pfd[0], why, whysz - 1);
+    why[k > 0 ? k : 0] = '\0';
+    close(pfd[0]); close(pfd[1]);
+    if (so >= 0) close(so);
+    if (se >= 0) close(se);
+    if (null >= 0) close(null);
+    return rc;
+}
+
+/* Stages member MI's x86_64 image (H: its x86_64h one) as mN (mNh): a chained image as its classic lowering, and
+ * none whose load commands are malformed or whose lowering is refused, which is recorded as unread instead. */
+static int stage_image(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n) {
+    vd_member *m = &b->inv->m[mi];
+    vd_image *im = &m->img[h];
+    char **out = h ? &m->staged_h : &m->staged;
+    if (n < 32 || n > SIZE_MAX - MDCL_SLACK || rd32(p, 0) != 0xfeedfacfu || mi_malformed_64(p, (size_t)n))
+        return unread(im, "format", "malformed load commands");
+    int chained = 0, trie = 0, info_exports = 0;
+    scan_lcs(p, &chained, &trie, &info_exports);
+    im->exports_trie_only = trie && !info_exports;
+    if (!chained) return stage_member(b, mi, h, p, n, out);
+    uint8_t *buf = calloc((size_t)n + MDCL_SLACK, 1);
+    if (!buf) return MW_NOMEM;
+    memcpy(buf, p, (size_t)n);
+    char why[2048];
+    size_t outn = 0;
+    int rc = declassify_quietly(buf, (size_t)n, (size_t)n + MDCL_SLACK, &outn, why, sizeof why);
+    if (rc == MDCL_CONVERTED) {
+        im->lowered = 1;
+        rc = stage_member(b, mi, h, buf, outn, out);
+    } else if (rc == MDCL_PASSTHROUGH) {
+        rc = stage_member(b, mi, h, p, n, out);
+    } else if (rc == MDCL_REFUSED || rc == MDCL_NOT_MACHO) {
+        char *r = rc == MDCL_REFUSED ? refusal(why) : NULL;
+        rc = rc == MDCL_NOT_MACHO ? unread(im, "format", "malformed load commands")
+           : r ? unread(im, "chained-fixups", r) : MW_NOMEM;
+        free(r);
+    } else if (rc == MDCL_ERROR) {
+        rc = MW_NOMEM;
+    } else if (rc == VD_STAGE_FAIL) {
+        fprintf(stderr, "drydock-verdict: cannot set up the lowering's output: %s\n", strerror(errno));
+    }
+    free(buf);
+    return rc;
 }
 
 static int new_root(bld *b, const char *prefix, const char *address, size_t *idx) {
@@ -251,13 +357,12 @@ static int visit(const mw_member *mm, void *ctx) {
         vd_member *fat = &inv->m[c->member];
         int is_main = !strcmp(rel, "x86_64"), is_h = !strcmp(rel, "x86_64h");
         if (!fat->filetype || is_main) fat->filetype = ft;
-        if ((is_main || is_h) && c->stage && !m->problem && mm->data && image_ft) {
-            if (is_main || !fat->staged) rc = stage_member(b, c->member, 0, mm->data, mm->size, &fat->staged);
-            else rc = stage_member(b, c->member, 1, mm->data, mm->size, &fat->staged_h);
-        }
+        if ((is_main || is_h) && c->stage && !m->problem && mm->data && image_ft)
+            rc = stage_image(b, c->member, !is_main && (fat->staged || fat->img[0].unread_check), mm->data, mm->size);
     } else if (stageable && !(c && (c->kind == MW_FAT || c->kind == MW_AR)) && mm->data) {
-        if ((m->kind == MW_MACHO && m->cputype == CPU_X86_64 && image_ft && m->filetype) ||
-            (m->kind == MW_OPAQUE && staged_resource(rel)))
+        if (m->kind == MW_MACHO && m->cputype == CPU_X86_64 && image_ft && m->filetype)
+            rc = stage_image(b, mi, 0, mm->data, mm->size);
+        else if (m->kind == MW_OPAQUE && staged_resource(rel))
             rc = stage_member(b, mi, 0, mm->data, mm->size, &m->staged);
     }
     return rc;
@@ -287,9 +392,13 @@ const char *vd_address_of(const vd_inventory *inv, const char *host_path, char *
     const ix *x = inv->index;
     ix_ent key = { host_path, 0, 0 };
     const ix_ent *e = x ? bsearch(&key, x->e, x->n, sizeof *x->e, ix_cmp) : NULL;
-    if (!e) return NULL;
-    const vd_member *m = &inv->m[e->m];
-    int n = snprintf(buf, bufsz, "%s%s", m->address, e->h ? "!x86_64h" : m->staged_h ? "!x86_64" : "");
+    return e ? vd_image_address(inv, e->m, e->h, buf, bufsz) : NULL;
+}
+
+const char *vd_image_address(const vd_inventory *inv, size_t mi, int h, char *buf, size_t bufsz) {
+    const vd_member *m = &inv->m[mi];
+    int both = m->staged_h || m->img[1].unread_check;
+    int n = snprintf(buf, bufsz, "%s%s", m->address, h ? "!x86_64h" : both ? "!x86_64" : "");
     return n >= 0 && (size_t)n < bufsz ? buf : NULL;
 }
 
@@ -344,6 +453,7 @@ void vd_inventory_free(vd_inventory *inv) {
     for (size_t i = 0; i < inv->n; i++) {
         vd_member *m = &inv->m[i];
         free(m->address); free(m->problem); free(m->link_target); free(m->staged); free(m->staged_h);
+        free(m->img[0].unread_why); free(m->img[1].unread_why);
     }
     for (size_t r = 0; r < inv->nroots; r++) { free(inv->roots[r].address_prefix); free(inv->roots[r].address); }
     if (inv->index) free(((ix *)inv->index)->e);

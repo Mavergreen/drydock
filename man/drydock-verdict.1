@@ -55,6 +55,26 @@ The subject names its slices.
 The remedy is \fBrebuild\fR, for x86_64.
 A thin x86_64h image is judged as it is.
 .IP \[bu] 2
+\fBfloor\fR, a blocker: an \fBLC_VERSION_MIN_MACOSX\fR or macOS \fBLC_BUILD_VERSION\fR whose minimum is above 10.9, compared as numbers, so 10.9.5 passes and 10.10 does not.
+The subject is that version, and the remedy \fBretarget\fR, with the line \fBtarget 10.9\fR.
+An \fBLC_BUILD_VERSION\fR for another platform, with no macOS one beside it, is a blocker whose subject is \fBplatform\fR and its number, and whose remedy is \fBnone-known\fR.
+.IP \[bu] 2
+\fBchained-fixups\fR, a blocker: an image with \fBLC_DYLD_CHAINED_FIXUPS\fR.
+It is judged as its classic lowering, the one \fBtarget 10.9\fR makes (\fBfixups set classic\fR in \fBdrydock-macho-rewrite\fR(1)), and every finding at its address is marked \fBlowered\fR.
+The remedy is \fBretarget\fR, \fBtarget 10.9\fR.
+When the lowering refuses the image, it is an \fBexamined\fR blocker whose subject is \fBchained-fixups:\fR and the lowering\(aqs message, and no other check reads it.
+.IP \[bu] 2
+\fBformat\fR, a blocker: what 10.9\(aqs dyld cannot read.
+An \fBLC_DYLD_EXPORTS_TRIE\fR in an image that, as found, has no export trie in \fBLC_DYLD_INFO\fR or \fBLC_DYLD_INFO_ONLY\fR; its remedy is \fBtarget 10.9\fR when the lowering leaves one there, else \fBnone-known\fR.
+Relative method lists, subject \fBrelative-method-lists\fR, remedy \fBtarget 10.9\fR.
+A required load command (\fBLC_REQ_DYLD\fR set) that the 10.9 SDK\(aqs \fI<mach-o/loader.h>\fR does not define, subject \fBload command\fR and its value, remedy \fBnone-known\fR: 10.9.5\(aqs dyld refused an executable and a \fBdlopen\fR(3) of a dylib with such a command (\(lqload command 0x80000099 is unknown\(rq).
+An image whose load commands are malformed is an \fBexamined\fR blocker, subject \fBformat: malformed load commands\fR, and no other check reads it.
+.IP \[bu] 2
+\fBcode-signature\fR, speculative: an \fBLC_CODE_SIGNATURE\fR whose first CodeDirectory has a shape none of 10.9\(aqs own signatures has.
+Those shapes, measured on the Apple-signed images of the floor table on 10.9.5, are version 0x20100 or 0x20200, SHA-1 (hash type 1), 4096-byte pages, and one CodeDirectory.
+Which shapes 10.9 refuses is not known: an ad-hoc SHA-256 signature, version 0x20400, loaded on 10.9.5.
+The remedy is the recipe line \fBload-command delete codesig\fR.
+.IP \[bu] 2
 \fBexamined\fR, a blocker: a member the walk could not open or read, whose kind a check reads: a directory, container or Mach-O by its content, or by its extension (\fB.zip\fR, \fB.jar\fR, \fB.asar\fR, \fB.dylib\fR, \fB.so\fR, \fB.node\fR, \fB.bundle\fR, \fB.jnilib\fR, \fB.plist\fR, \fB.nib\fR) when its bytes were not read.
 The subject is the walk\(aqs problem, and the remedy \fBnone-known\fR.
 An ASAR\(aqs member that is \fBunpacked file not reachable\fR is a note instead, when its \fB.asar.unpacked\fR sibling was walked in the same container, which is judged at its own address.

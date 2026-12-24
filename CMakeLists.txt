@@ -318,7 +318,7 @@ endif()
 
 # drydock-verdict: whether an input runs on 10.9, from the walker's members (--walk lists them).
 add_library(drydock_verdict_core OBJECT src/verdict/jcs.c src/verdict/finding.c src/verdict/inventory.c
-  src/verdict/report.c src/verdict/check_arch.c src/verdict/check_examined.c)
+  src/verdict/report.c src/verdict/check_arch.c src/verdict/check_examined.c src/verdict/check_image.c)
 target_include_directories(drydock_verdict_core PRIVATE src)
 set_target_properties(drydock_verdict_core PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock_verdict_core PRIVATE -O2 -Wall -Wextra -Werror)
@@ -767,6 +767,22 @@ target_link_libraries(verdict-inventory-driver PRIVATE drydock_verdict_core dryd
 drydock_add_test(NAME verdict_core COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_core_test.sh "${DRYDOCK_BIN}"
   "$<TARGET_FILE:verdict-inventory-driver>")
 set_tests_properties(verdict_core PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
+# The CodeDirectory shapes the code-signature check recognises, and its reading of a signature.
+add_executable(verdict_codesig_test tests/verdict_codesig_test.c)
+set_target_properties(verdict_codesig_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(verdict_codesig_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_include_directories(verdict_codesig_test PRIVATE src)
+target_link_libraries(verdict_codesig_test PRIVATE drydock_verdict_core drydockcore)
+drydock_add_test(NAME verdict_codesig COMMAND verdict_codesig_test)
+# platform: host-agnostic -- checks 2-5 on dylibs clang22 builds and images the fixture writers lay out by hand.
+foreach(h mkchained mkminos mkrelmeth)
+  add_executable(verdict-${h} tests/${h}.c)
+  target_include_directories(verdict-${h} PRIVATE src tests)
+  target_compile_options(verdict-${h} PRIVATE -O2)
+endforeach()
+drydock_add_test(NAME verdict_image COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_image_test.sh
+  "$<TARGET_FILE:verdict-mkchained>" "$<TARGET_FILE:verdict-mkminos>" "$<TARGET_FILE:verdict-mkrelmeth>" "${DRYDOCK_DMR}")
+set_tests_properties(verdict_image PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE};DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>")
 if(APPLE)
   # platform: Apple only -- the same under guard malloc, so modern-smoke runs it on the installed arm64 tool.
   drydock_add_test(NAME verdict_walk_gmalloc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_walk_test.sh)

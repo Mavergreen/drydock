@@ -260,7 +260,8 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
     else if (rc == MW_NOMEM) fprintf(stderr, "drydock-verdict: out of memory\n");
     else if (rc == MW_OK) {
         vd_ctx c = { &inv, fs, floor, ex, !strcmp(o->depth, "full"), NULL, o->executable, o->references };
-        if (vd_check_arch(&c) || vd_check_examined(&c) || vd_check_skipped(&c) || vd_findings_sort(fs))
+        if (vd_check_arch(&c) || vd_check_image(&c) || vd_check_examined(&c) || vd_check_skipped(&c) ||
+            vd_mark_lowered(&c) || vd_findings_sort(fs))
             fprintf(stderr, "drydock-verdict: out of memory\n");
         else {
             vd_report_meta meta = { "drydock-verdict " DRYDOCK_VERDICT_VERSION, c.full, exe_name, exe_sha, floor_sha,

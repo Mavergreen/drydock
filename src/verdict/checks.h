@@ -2,6 +2,9 @@
 #ifndef DRYDOCK_VERDICT_CHECKS_H
 #define DRYDOCK_VERDICT_CHECKS_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include "finding.h"
 #include "inventory.h"
 #include "loads.h"
@@ -18,6 +21,17 @@ typedef struct {
 int vd_check_arch(vd_ctx *c);      /* 0, or 4 out of memory */
 int vd_check_examined(vd_ctx *c);  /* unexamined and out-of-scope members */
 int vd_check_skipped(vd_ctx *c);   /* what this run did not check: objc at light depth, Recaulk remedies */
+int vd_check_image(vd_ctx *c);     /* checks 2-5: floor, chained-fixups, format, code-signature; 0, or 4 */
+/* Marks every finding at a lowered image's address "measured after the classic lowering". Run after every check.
+ * 0, or 4 out of memory. */
+int vd_mark_lowered(vd_ctx *c);
+
+/* A code signature's first CodeDirectory: its version, hash type and log2 page size, and how many CodeDirectories
+ * the signature holds. */
+typedef struct { uint32_t version, hash_type, page_log2, ncd; } vd_cd_shape;
+int vd_codesig_recognised(const vd_cd_shape *s);   /* 1 when 10.9's own signatures have this shape */
+/* Reads the shape of the SuperBlob blob[0..n): 0, or -1 when it is malformed or holds no CodeDirectory. */
+int vd_codesig_shape(const uint8_t *blob, size_t n, vd_cd_shape *s);
 
 /* The image at ADDRESS was not examined by CHECK, for WHY: a blocker, remedy none-known. 0, or 4 out of memory. */
 int vd_not_examined(vd_ctx *c, const char *address, const char *check, const char *why);

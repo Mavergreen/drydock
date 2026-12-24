@@ -181,6 +181,11 @@ int vd_remedy_provider(vd_finding *f, const char *p) { return set_field(f, 1, p)
 
 void vd_lowered(vd_finding *f) { if (f) f->lowered = 1; }
 
+void vd_lowered_at(vd_findings *fs, const char *address) {
+    for (size_t i = 0; i < fs->n; i++)
+        if (!strcmp(fs->f[i]->address, address)) fs->f[i]->lowered = 1;
+}
+
 size_t vd_count(const vd_findings *fs, vd_severity s) {
     size_t c = 0;
     for (size_t i = 0; i < fs->n; i++) c += fs->f[i]->severity == s;

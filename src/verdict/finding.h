@@ -18,6 +18,7 @@ int vd_remedy_line(vd_finding *f, const char *fmt, ...);   /* a statement line o
 int vd_remedy_tool(vd_finding *f, const char *tool);       /* VD_R_TOOL */
 int vd_remedy_provider(vd_finding *f, const char *p);      /* VD_R_BACKFILL: "recaulk" or "swift-runtime" */
 void vd_lowered(vd_finding *f);                            /* "measured after the classic lowering" */
+void vd_lowered_at(vd_findings *fs, const char *address);   /* vd_lowered on every finding at ADDRESS */
 size_t vd_count(const vd_findings *fs, vd_severity s);
 void vd_findings_free(vd_findings *fs);
 
