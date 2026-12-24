@@ -29,8 +29,9 @@
  *                into _tail_w's; _tail_u's, reached so too, holds a window into _tail_v's, then one into _tail_x's
  *   JMP_OVER     _tail_j jmps over its table to the code after it
  *   DUP          _tail_dup, which lea's its table and returns it, as tests/objc/fixtures/tail-dup.S's _tail_dup does
- *   XCHAIN       _tail_xa lea's its table, whose window alone keeps _tail_xb's tail; _tail_xc's, reached by a rebased
- *                pointer, holds the window into _tail_xd's, which lea's its own; _tail_xe's table no lea takes
+ *   XCHAIN       _tail_xa lea's its table, whose window alone keeps _tail_xf's tail, whose window keeps _tail_xb's;
+ *                _tail_xc's, reached by a rebased pointer, holds the window into _tail_xd's, which lea's its own;
+ *                _tail_xe's table no lea takes
  *
  * And in _tail_f's prefix:
  *   INNER        with LEA_OWN, a local _tail_f_inner after the lea (the test drops its function start)
@@ -243,7 +244,11 @@ Lt_unreached_end:
 	xorl %eax, %eax
 #elif defined(TAIL_T_PADDING)
 	leaq Ltable(%rip), %rax
+#ifdef TAIL_T_ESCAPE
+	movq %rax, _tail_global(%rip)   /* the table's address escapes, so only an excuse proves the tail */
+#else
 	movq (%rax), %rax
+#endif
 	jmp Lt_padding_end
 	nop
 	.byte 0x66, 0x90
@@ -557,7 +562,7 @@ _tail_xa:
 	retq
 Lxa:
 	.byte 0x06
-	.long Lxb - (. + 4)
+	.long Lxf - (. + 4)
 	.byte 0x06, 0x06, 0x06
 	.p2align 4, 0x06
 _tail_xb:
@@ -582,6 +587,13 @@ _tail_xe:
 	retq
 Lxe:
 	.byte 0x06, 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_xf:
+	retq
+Lxf:
+	.byte 0x06
+	.long Lxb - (. + 4)
+	.byte 0x06, 0x06, 0x06
 	.p2align 4, 0x06
 _tail_x_end:
 	retq

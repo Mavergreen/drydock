@@ -414,26 +414,43 @@ if [ "${TAIL_CASES:-}" != provider ]; then
     'not-applied other-disprover rebased-pointer'
   standalone t-unreached -DTAIL_TAINT -DTAIL_T_UNREACHED
   excused tail_excuse_unreached_other "$T/s-t-unreached" _tail_f "$(fhash "$T/s-t-unreached" _tail_f)" 'applied padding 0 other 3'
-  standalone t-padding -DTAIL_TAINT -DTAIL_T_PADDING
-  excused tail_excuse_unreached_padding "$T/s-t-padding" _tail_f "$(fhash "$T/s-t-padding" _tail_f)" 'applied padding 6 other 0'
+  standalone t-padesc -DTAIL_TAINT -DTAIL_T_PADDING -DTAIL_T_ESCAPE
+  excused tail_excuse_unreached_padding "$T/s-t-padesc" _tail_f "$(fhash "$T/s-t-padesc" _tail_f)" 'applied padding 6 other 0'
   standalone xchain -DTAIL_XCHAIN
   # spec: src/objc/macho-reader.c tail_excuses_attribute -- a tail only an excused table's window kept is proven with
   #       it, and names the excuse, so retiring the excuse visibly re-blocks it.
   if on tail_excuse_attributes excuse; then
-    xa=$(sym "$T/s-xchain" _tail_xa) xb=$(sym "$T/s-xchain" _tail_xb)
+    xa=$(sym "$T/s-xchain" _tail_xa) xb=$(sym "$T/s-xchain" _tail_xb) xf=$(sym "$T/s-xchain" _tail_xf)
     [ "$(row "$T/s-xchain" "$xb" | cut -f6)" = undecoded ] || fail "tail_excuse_attributes: without the excuse _tail_xb's tail is '$(row "$T/s-xchain" "$xb")'"
     "$DRYDOCK_OBJC_READER_DRIVER" --tails "$T/s-xchain" --tail-excuse x _tail_xa "$(fhash "$T/s-xchain" _tail_xa)" >"$T/xout"
     [ "$(awk -F '\t' -v f="$xa" '$1 == "tail" && $2 == f' "$T/xout" | cut -f5-)" = "$(printf '0x0\tproven\texcused:x')" ] ||
       fail "tail_excuse_attributes: _tail_xa's tail is '$(awk -F '\t' -v f="$xa" '$2 == f' "$T/xout")'"
     [ "$(awk -F '\t' -v f="$xb" '$1 == "tail" && $2 == f' "$T/xout" | cut -f5-)" = "$(printf '0x0\tproven\texcused-via:x')" ] ||
       fail "tail_excuse_attributes: _tail_xb's tail is '$(awk -F '\t' -v f="$xb" '$2 == f' "$T/xout")', want proven, excused-via:x"
-    awk -F '\t' '$1 == "excuse" && $3 == "applied" && $11 == "also" && $12 == 1 { ok = 1 } END { exit !ok }' "$T/xout" ||
-      fail "tail_excuse_attributes: the excuse says '$(grep '^excuse' "$T/xout")', want also 1"
+    [ "$(awk -F '\t' -v f="$xf" '$1 == "tail" && $2 == f' "$T/xout" | cut -f5-)" = "$(printf '0x0\tproven\texcused-via:x')" ] ||
+      fail "tail_excuse_attributes: _tail_xf's tail is '$(awk -F '\t' -v f="$xf" '$2 == f' "$T/xout")', want proven, excused-via:x"
+    awk -F '\t' '$1 == "excuse" && $3 == "applied" && $11 == "also" && $12 == 2 { ok = 1 } END { exit !ok }' "$T/xout" ||
+      fail "tail_excuse_attributes: the excuse says '$(grep '^excuse' "$T/xout")', want also 2"
   fi
   # spec: src/objc/macho-reader.c tail_excuses_settle -- an excused tail a reached tail's window still reaches keeps
   #       its row as without the excuse, its rule and site too.
   excused tail_excuse_reached_by_window "$T/s-xchain" _tail_xd "$(fhash "$T/s-xchain" _tail_xd)" 'not-applied other-disprover undecoded' _tail_xd
   excused tail_excuse_no_lea "$T/s-xchain" _tail_xe "$(fhash "$T/s-xchain" _tail_xe)" 'not-applied no-lea' _tail_xe
+  # spec: src/objc/macho-reader.c tail_excuses -- an excuse the walk does not need is no excuse, and claims nothing.
+  excused tail_excuse_walk_passes "$T/s-leatable" _tail_f "$(fhash "$T/s-leatable" _tail_f)" 'not-applied walk-passes'
+  # A prefix of more instructions than the walk decodes: the excuse applies, and what it leaves unreached is unknown.
+  if on tail_excuse_undecidable excuse; then
+    printf '\t.text\n\t.globl _main\n_main:\n\txorl %%eax, %%eax\n\tretq\n\t.p2align 4\n_tail_big:\n\t.rept 262145\n\tnop\n\t.endr\n%s\n' \
+      '	leaq Lbig(%rip), %rax
+	retq
+Lbig:
+	.byte 6, 6, 6, 6
+	.p2align 4, 0x06
+_tail_big_end:
+	retq' >"$T/big.S"
+    fxcc "$T/big.S" -o "$T/s-big" || fail 'building s-big'
+    excused tail_excuse_undecidable "$T/s-big" _tail_big "$(fhash "$T/s-big" _tail_big)" 'applied padding undecidable other undecidable' _tail_big
+  fi
   # A symbol inside _tail_f's prefix, its function start dropped after the link, names no function start.
   if on tail_excuse_interior_symbol excuse; then
     standalone inner -DTAIL_LEA_OWN -DTAIL_INNER
@@ -523,18 +540,21 @@ if on provider provider; then
     XR='constant table read by hand-written asm; prover limit'
     consumer xleaown -DTAIL_LEA_OWN
     XA="$T/root/bin/t-xleaown"
-    # xrecord HASH [EXTRA-KEYS]: the evidence file $T/x.json with the one record "x", and its --exceptions list.
+    XN=xleaown XS=_tail_f
+    # xrecord HASH [EXTRA-KEYS]: the evidence file $T/x.json with the one record "x" for $XS in t-$XN, and its
+    #       --exceptions list.
     xrecord() {
-      printf '{"schema":1,"kind":"objc-exceptions","records":[{"record":"tail-excuse","id":"x","artifact_glob":"bin/t-xleaown",'"${2:-}"'"symbol":"_tail_f","function_sha256":"%s","basis":{"kind":"prover-limit","proof":"p"},"reviewer":"r","review_reason":"%s","retire_when":"w"}]}\n' "$1" "$XR" >"$T/x.json"
+      printf '{"schema":1,"kind":"objc-exceptions","records":[{"record":"tail-excuse","id":"x","artifact_glob":"bin/t-%s",'"${2:-}"'"symbol":"%s","function_sha256":"%s","basis":{"kind":"prover-limit","proof":"p"},"reviewer":"r","review_reason":"%s","retire_when":"w"}]}\n' "$XN" "$XS" "$1" "$XR" >"$T/x.json"
       printf '%s\tx\t%s\n' "$T/x.json" "$XR" >"$T/x.list"
     }
-    # xsweep: sweep xleaown, with the exceptions list.
+    # xsweep NAME: sweep t-$XN, with the exceptions list, to the report $T/out/xNAME.json.
     xsweep() {
-      rc=0; [ -f "$T/ev/xleaown.json" ] || "$DRYDOCK_OBJC" evidence --artifact "$XA" --prestrip "$XA" --source-root "$FX" --link-map "$XA.map" \
-        --provider-prefix "$P" --references "$REF" --output "$T/ev/xleaown.json" 2>"$T/err" || rc=$?
-      [ "$rc" = 0 ] || fail "xleaown: build evidence exit $rc"
+      XA="$T/root/bin/t-$XN"
+      rc=0; [ -f "$T/ev/$XN.json" ] || "$DRYDOCK_OBJC" evidence --artifact "$XA" --prestrip "$XA" --source-root "$FX" --link-map "$XA.map" \
+        --provider-prefix "$P" --references "$REF" --output "$T/ev/$XN.json" 2>"$T/err" || rc=$?
+      [ "$rc" = 0 ] || fail "$XN: build evidence exit $rc"
       rc=0; "$DRYDOCK_OBJC" analyze --artifact "$XA" --root "$T/root" --references "$REF" --report "$T/out/x$1.json" --mode strict \
-        --build-evidence "$T/ev/xleaown.json" --provider-prefix "$P" --exceptions "$T/x.list" 2>"$T/err" || rc=$?
+        --build-evidence "$T/ev/$XN.json" --provider-prefix "$P" --exceptions "$T/x.list" 2>"$T/err" || rc=$?
       ln -sf "$T/out/x$1.json" "$T/report"
     }
     XH=$(fhash "$XA" _tail_f)
@@ -568,6 +588,15 @@ if on provider provider; then
     xsweep dup
     [ "$rc" = 4 ] && grep -F '"code": "malformed-exception"' "$T/report" | grep -F 'two tail excuses' >/dev/null ||
       fail "tail_excuse_duplicate_symbol: exit $rc: $(grep -F '"code"' "$T/report" | head -2)"
+    # The report lists each tail only the excused one keeps proven, in address order.
+    consumer xchain -DTAIL_XCHAIN
+    XN=xchain XS=_tail_xa; xrecord "$(fhash "$T/root/bin/t-xchain" _tail_xa)"; xsweep chain
+    xb=$(sym "$T/root/bin/t-xchain" _tail_xb) xf=$(sym "$T/root/bin/t-xchain" _tail_xf)
+    grep -F '"record": "tail-excuse"' "$T/report" | grep -F '"outcome": "applied"' |
+      grep -F "\"also_proves_count\": 2, \"also_proves\": [{\"function\": \"$xb\", \"start\": \"$(hex "$xb + 1")\"}, {\"function\": \"$xf\", \"start\": \"$(hex "$xf + 1")\"}]}" >/dev/null ||
+      fail "tail_excuse_also_proves: the report says $(grep -F tail-excuse "$T/report")"
+    grep -F 'objc-compat: deviation: x applies to the tail of _tail_xa ' "$T/err" | grep -F '; it also proves 2 other tails' >/dev/null ||
+      fail "tail_excuse_also_proves: stderr says $(grep -F deviation "$T/err")"
   fi
   # Positive control: without the ret the table's jmp is _tail_f's own code.
   consumer fall -DTAIL_FALLTHROUGH; sweep fall
