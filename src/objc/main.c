@@ -1297,11 +1297,22 @@ static const char *LIMITS[] = {
  * the declared one, an absent record -- is cannot-measure. A record applies only to a blocking
  * (unsupported or unresolved) finding that matches every field; nothing else inherits it. The
  * finding keeps its verdict and is marked with the record id; strict mode no longer counts it as
- * blocking; the report lists every declared record with what it applied to, and stderr says so. */
+ * blocking; the report lists every declared record with what it applied to, and stderr says so.
+ *
+ * A record with "record": "tail-excuse" is a tail excuse instead (report.h ObjcTailExcuse), with exactly
+ *   record, id, artifact_glob     as above
+ *   symbol                        the one non-debug symbol naming the function F; no wildcard characters
+ *   function_sha256               the lowercase hex SHA-256 of F's bytes [F, end), end F's next function start
+ *   basis {kind, proof}           kind prover-limit, with its proof
+ *   reviewer, review_reason, retire_when   as above
+ * and any other "record" value is cannot-measure. It waives the lea-taint walk for F's tail alone (macho-reader.c
+ * tail_excuses); the report and stderr say what it applied to, with the prefix code no path reaches, or why not. */
 typedef struct {
     char *evidence, *id, *reason, *glob, *cls, *kind, *sel, *fid, *site, *fn, *asha, *besha, *srcrev, *patches;
     char *basis, *proof, *reviewer, *retire, sha[65];
     char **applied; size_t n_applied;
+    char *symbol, *fsha;           /* a tail excuse's; NULL for an objc-api record */
+    ObjcTailExcuse *tail;          /* its entry in the analysis, or NULL when its artifact_glob does not match */
 } ObjcException;
 static ObjcException *g_exc;
 static size_t g_nexc;
@@ -1319,10 +1330,40 @@ static int str_or_null(const json_t *d, const char *k, int null_ok, const char *
 }
 static int same(const char *x, const char *y) { return (!x && !y) || (x && y && !strcmp(x, y)); }
 
+static int load_tail_excuse(ObjcAnalysis *a, ObjcException *e, const json_t *r) {
+    const json_t *ba;
+    const char *g, *h;
+    if (only_keys_as(a, "malformed-exception", r, "tail excuse record", KEYS("record", "id", "artifact_glob", "symbol", "function_sha256", "basis", "reviewer", "review_reason", "retire_when")))
+        return OBJC_CANNOT_MEASURE;
+    if (!nonempty(r, "artifact_glob") || !nonempty(r, "symbol") || !nonempty(r, "function_sha256") || !nonempty(r, "reviewer") ||
+        !nonempty(r, "review_reason") || !nonempty(r, "retire_when") || !(ba = obj(r, "basis")))
+        return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: a required field is missing, empty or of the wrong type", e->evidence, e->id);
+    if (only_keys_as(a, "malformed-exception", ba, "tail excuse basis", KEYS("kind", "proof"))) return OBJC_CANNOT_MEASURE;
+    if (!nonempty(ba, "kind") || !nonempty(ba, "proof") || strcmp(S(ba, "kind"), "prover-limit"))
+        return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: a tail excuse's basis is prover-limit, with its proof", e->evidence, e->id);
+    h = S(r, "function_sha256");
+    if (strlen(h) != 64 || strspn(h, "0123456789abcdef") != 64)
+        return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: function_sha256 is not a lowercase hex SHA-256", e->evidence, e->id);
+    g = S(r, "artifact_glob");
+    if (strspn(g, "*?[]/") == strlen(g) || has_wildcard(S(r, "symbol")))
+        return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: a wildcard scope or symbol; a tail excuse names one artifact and one function", e->evidence, e->id);
+    if (strcmp(S(r, "review_reason"), e->reason))
+        return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: its review_reason is not the declared reason \"%s\"", e->evidence, e->id, e->reason);
+    e->glob = strdup(g); e->symbol = strdup(S(r, "symbol")); e->fsha = strdup(h);
+    e->basis = dup_or_null(S(ba, "kind")); e->proof = dup_or_null(S(ba, "proof"));
+    e->reviewer = dup_or_null(str(r, "reviewer")); e->retire = dup_or_null(str(r, "retire_when"));
+    return OBJC_OK;
+}
+
 static int load_exception(ObjcAnalysis *a, ObjcException *e, const json_t *r) {
     const json_t *fd, *ev, *ba;
     const char *cls, *kind, *fn, *besha, *srcrev, *patches;
     const char *g;
+    if (member(r, "record")) {
+        if (!is(r, "record", "tail-excuse"))
+            return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: record is not tail-excuse", e->evidence, e->id);
+        return load_tail_excuse(a, e, r);
+    }
     if (only_keys_as(a, "malformed-exception", r, "objc-api exception record", KEYS("id", "artifact_glob", "class", "kind", "selector", "finding", "evidence", "basis", "reviewer", "review_reason", "retire_when")))
         return OBJC_CANNOT_MEASURE;
     if (!nonempty(r, "artifact_glob") || !nonempty(r, "selector") || !nonempty(r, "reviewer") || !nonempty(r, "review_reason") ||
@@ -1406,12 +1447,45 @@ static int load_exceptions(ObjcAnalysis *a, const char *list) {
     return OBJC_OK;
 }
 
+/* The tail excuses whose artifact_glob matches the artifact, for the reader, before any image is read. */
+static ObjcTailExcuse *g_tx;
+static int scope_tail_excuses(ObjcAnalysis *a, const char *rel) {
+    size_t k, n = 0;
+    for (k = 0; k < g_nexc; k++) if (g_exc[k].symbol) n++;
+    if (!n) return OBJC_OK;
+    if (!(g_tx = calloc(n, sizeof *g_tx))) return objc_fail(a, "out-of-memory", NULL, 0, "exceptions");
+    for (k = 0; k < g_nexc; k++) {
+        ObjcException *e = &g_exc[k];
+        if (!e->symbol || fnmatch(e->glob, rel, 0)) continue;
+        e->tail = &g_tx[a->n_tail_excuses++];
+        e->tail->id = e->id; e->tail->symbol = e->symbol; e->tail->sha256 = e->fsha;
+    }
+    a->tail_excuses = g_tx;
+    return OBJC_OK;
+}
+
+static void say_tail_excuse(const ObjcException *e) {
+    const ObjcTailExcuse *t = e->tail;
+    if (t && t->applied) {
+        fprintf(stderr, "objc-compat: deviation: %s applies to the tail of %s at 0x%llx (0x%llx, %s, reviewed by %s): %s; "
+                        "its prefix leaves unreached padding %d, other ", e->id, e->symbol, (unsigned long long)t->fn,
+                (unsigned long long)t->start, e->basis, e->reviewer, e->reason, t->padding);
+        if (t->other < 0) fprintf(stderr, "undecidable\n");
+        else if (t->other) fprintf(stderr, "%d, the first at 0x%llx\n", t->other, (unsigned long long)t->first_other);
+        else fprintf(stderr, "0\n");
+    } else
+        fprintf(stderr, "objc-compat: deviation: %s applies to no tail (%s%s%s)\n", e->id,
+                !t ? "its artifact_glob does not match this artifact" : t->why_not ? t->why_not : "not-evaluated",
+                t && *t->disprovers ? ": " : "", t ? t->disprovers : "");
+}
+
 /* Mark each blocking finding that a record names exactly; say what applied. */
 static int apply_exceptions(ObjcAnalysis *a, const char *rel, const char *be_sha) {
     size_t i, k;
     for (k = 0; k < g_nexc; k++) {
         ObjcException *e = &g_exc[k];
         int scoped = fnmatch(e->glob, rel, 0) == 0;
+        if (e->symbol) continue;
         int digest = same(e->asha, a->artifact_sha256) && same(e->besha, be_sha) && same(e->srcrev, a->be_source_revision) &&
                      same(e->patches, a->be_patches_sha256);
         for (i = 0; scoped && digest && i < a->n_findings; i++) {
@@ -1443,6 +1517,30 @@ static void write_deviations(Out *o) {
     for (k = 0; k < g_nexc; k++) {
         const ObjcException *e = &g_exc[k];
         raw(o, k ? ",\n  " : "\n  ");
+        if (e->symbol) {
+            const ObjcTailExcuse *t = e->tail;
+            char buf[64];
+            raw(o, "{"); kstr(o, "id", e->id, 1); kstr(o, "record", "tail-excuse", 0); kstr(o, "evidence_sha256", e->sha, 0);
+            kstr(o, "artifact_glob", e->glob, 0); kstr(o, "symbol", e->symbol, 0); kstr(o, "function_sha256", e->fsha, 0);
+            kstr(o, "basis", e->basis, 0); kstr(o, "proof", e->proof, 0); kstr(o, "reviewer", e->reviewer, 0);
+            kstr(o, "review_reason", e->reason, 0); kstr(o, "retire_when", e->retire, 0);
+            kstr(o, "outcome", t && t->applied ? "applied" : "not-applied", 0);
+            if (t && t->applied) {
+                key(o, "tail", 0); raw(o, "{");
+                snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)t->fn); kstr(o, "function", buf, 1);
+                snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)t->start); kstr(o, "start", buf, 0);
+                key(o, "unreached_padding", 0); fmt(o, "%d", t->padding);
+                key(o, "unreached_other", 0); if (t->other < 0) raw(o, "null"); else fmt(o, "%d", t->other);
+                snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)t->first_other);
+                kstr(o, "first_unreached_other", t->other > 0 ? buf : NULL, 0);
+                raw(o, "}");
+            } else {
+                kstr(o, "reason", !t ? "artifact-glob-mismatch" : t->why_not ? t->why_not : "not-evaluated", 0);
+                if (t && *t->disprovers) kstr(o, "disprovers", t->disprovers, 0);
+            }
+            raw(o, "}");
+            continue;
+        }
         raw(o, "{"); kstr(o, "id", e->id, 1); kstr(o, "evidence_sha256", e->sha, 0); kstr(o, "artifact_glob", e->glob, 0);
         kstr(o, "basis", e->basis, 0); kstr(o, "proof", e->proof, 0); kstr(o, "reviewer", e->reviewer, 0);
         kstr(o, "review_reason", e->reason, 0); kstr(o, "retire_when", e->retire, 0);
@@ -2797,6 +2895,7 @@ int main(int argc, char **argv) {
     if (!rc && !dsym) rc = rows_without_inlining(a);
     if (!rc && receipt) rc = objc_load_source_receipt(a, receipt);
     if (!rc && exceptions) rc = load_exceptions(a, exceptions);
+    if (!rc && exceptions) rc = scope_tail_excuses(a, rel);
     if (!rc) rc = objc_load_references(a);
     if (!rc) rc = objc_load_reference_set(a);
     for (k = 0; k < a->n_providers; k++) if (!a->providers[k].legacy) a->defer_computed_selectors = 1;   /* objc_verify_providers decides them */
@@ -2816,6 +2915,7 @@ int main(int argc, char **argv) {
         if (!rc) rc = objc_provide_findings(a);
     }
     if (!rc && exceptions) rc = apply_exceptions(a, rel, evidence ? be_sha : NULL);
+    for (k = 0; k < g_nexc; k++) if (g_exc[k].symbol) say_tail_excuse(&g_exc[k]);
     if (a->n_errors) rc = OBJC_CANNOT_MEASURE;
     for (k = 0; k < a->n_findings; k++)
         if ((a->findings[k].verdict == OBJC_UNSUPPORTED || a->findings[k].verdict == OBJC_UNRESOLVED) && !a->findings[k].deviation) blocking = 1;

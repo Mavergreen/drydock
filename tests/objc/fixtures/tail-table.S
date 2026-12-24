@@ -28,6 +28,7 @@
  *   CHAIN        _tail_c's tail, reached by a rebased pointer, jmps into _tail_d's (which jmps into _tail_e's), then
  *                into _tail_w's; _tail_u's, reached so too, holds a window into _tail_v's, then one into _tail_x's
  *   JMP_OVER     _tail_j jmps over its table to the code after it
+ *   DUP          _tail_dup, which lea's its table and returns it, as tests/objc/fixtures/tail-dup.S's _tail_dup does
  */
 #ifdef TAIL_STANDALONE
 #define ROOT _tail_root
@@ -538,6 +539,17 @@ Lover:                  /* _tail_j + 17: a symbol here would be a function start
 	.byte 0x06, 0x06, 0x06, 0x06
 	.p2align 4, 0x06
 _tail_j_end:
+	retq
+#endif
+#ifdef TAIL_DUP
+	.p2align 4
+_tail_dup:
+	leaq Ldup_table(%rip), %rax
+	retq
+Ldup_table:
+	.byte 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_dup_next:
 	retq
 #endif
 #ifdef TAIL_T_UNREACHED

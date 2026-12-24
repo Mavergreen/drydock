@@ -309,6 +309,7 @@ typedef struct {
     int metadata_only;            /* read only load commands and Objective-C metadata, no code */
     int defer_computed_selectors; /* a computed sel_registerName is OBJC_EV_SEL_COMPUTED, not refused (analyze, with a group) */
     uint64_t *bridge_roots; size_t n_bridge_roots; /* own-absent roots' final addresses: calls to them are OBJC_EV_BRIDGE_CALL */
+    struct ObjcTailExcuse *tail_excuses; size_t n_tail_excuses;   /* the caller's, read when the artifact's tails are */
     uint64_t *self_callers; size_t n_self_callers; /* schema-2 group members' implementations: their calls are OBJC_EV_SELF_CALL */
     char **rpaths; size_t n_rpaths;               /* the measured slice's LC_RPATHs */
     ObjcShipped *shipped; size_t n_shipped;       /* the shipped closure beyond the artifact (main.m) */
@@ -738,6 +739,21 @@ const char *objc_image_tail(const ObjcImage *im, size_t i, uint64_t *fn, uint64_
                             char *why, size_t n);
 /* For candidate tail i whose own lea tail-taint.h refused: the rule its prefix breaks, at its site; else NULL. */
 const char *objc_image_tail_taint(const ObjcImage *im, size_t i);
+/* A declared tail excuse (main.c "objc-api scoped deviations"): it waives the lea-taint walk for the tail of the one
+ * function a non-debug symbol SYMBOL names, while the SHA-256 of that function's bytes [F, end) is SHA256 and TR_LEA
+ * is the tail's only way in; the reader fills in the outcome when it computes the artifact's tails. */
+typedef struct ObjcTailExcuse {
+    const char *id, *symbol, *sha256;
+    int applied;              /* 1: the tail of fn is proven through it */
+    const char *why_not;      /* when not applied: symbol-absent, symbol-not-unique, not-a-function-start, no-tail,
+                                 unreadable, hash-mismatch, no-lea, other-disprover, not-evaluated */
+    char disprovers[256];     /* for other-disprover, the other ways in */
+    uint64_t fn, start;
+    int padding, other;       /* applied: the prefix instructions no path from fn reaches, padding and not (-1: undecidable) */
+    uint64_t first_other;
+} ObjcTailExcuse;
+/* For candidate tail i: the id of the excuse that proved it, else NULL. */
+const char *objc_image_tail_excuse(const ObjcImage *im, size_t i);
 /* Bound data slot i (in address order): its symbol, and its address in *va; NULL past the end. */
 size_t objc_image_nbinds(const ObjcImage *im);
 const char *objc_image_bind(const ObjcImage *im, size_t i, uint64_t *va);
