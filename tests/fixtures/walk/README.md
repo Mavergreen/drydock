@@ -3,6 +3,7 @@
 `make.sh` writes every fixture here except `electron-asar-4.3.4.asar` and the `*.expected` files.
 
 It also writes `tests/fixtures/verdict/`'s `app-links.zip`, `parity.zip` and `jni.jar`, zipping the trees `tests/lib/verdict-trees.sh` builds with clang22; `verdict_loads` builds the parity tree again and checks `parity.zip` still holds it.
+And it writes `misaligned-chain.dylib`, a chained-fixups dylib whose two rebases sit at 4 mod 8, so the sanitized sweep (`verdict_asan`) lowers a chain no 8-byte load may assume aligned.
 
 `fat.macho` holds `tests/fixture.macho` twice, as its x86_64 and arm64 slices: the walker names a slice by its fat entry, not its contents.
 

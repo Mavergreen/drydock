@@ -13,6 +13,7 @@ vt_system "$trees/sys"
 vt_parity "$trees/sys" "$trees/parity"
 vt_app_links "$trees/sys" "$trees/app"
 vt_jni "$trees/sys" "$trees/jni"
+vt_misaligned_chain "$trees/sys" "$trees/mis"
 mkdir -p "$here/../verdict"
 python3 -I - "$here" "$here/../../fixture.macho" "$trees" "$here/../verdict" <<'PY'
 import io, json, os, struct, sys, zipfile, zlib
@@ -266,4 +267,5 @@ def vput(name, data):
 vput('app-links.zip', tree_zip(trees + '/app', ['X.app']))
 vput('parity.zip', tree_zip(trees + '/parity', ['t']))
 vput('jni.jar', tree_zip(trees + '/jni', ['lib']))
+vput('misaligned-chain.dylib', open(trees + '/mis/libmis.dylib', 'rb').read())
 PY

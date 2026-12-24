@@ -139,3 +139,16 @@ vt_jni() {
   printf 'int main(void) { return 0; }\n' >"$2/java.c"
   "$CC" $VT_FF -nodefaultlibs -o "$2/J/bin/java" "$2/java.c" "$_sys/libSystem.B.dylib" && rm -f "$2/j.c" "$2/java.c"
 }
+
+# vt_misaligned_chain SYS DIR: DIR/libmis.dylib, linked with chained fixups, whose two rebases sit at 4 mod 8 in a
+# packed struct, so a chain walk loads and stores its 8-byte pointers at file offsets no 8-byte load may assume.
+vt_misaligned_chain() {
+  mkdir -p "$2" || return 1
+  cat >"$2/m.c" <<'C'
+int g(void) { return 1; }
+struct __attribute__((packed, aligned(4))) s { int a; void *p; int (*f)(void); };
+struct s v = { 7, &v, g };
+C
+  "$CC" -mmacosx-version-min=12.0 -Wl,-fixup_chains -nodefaultlibs -dynamiclib -install_name @rpath/libmis.dylib \
+    -o "$2/libmis.dylib" "$2/m.c" "$1/libSystem.B.dylib" && rm -f "$2/m.c"
+}

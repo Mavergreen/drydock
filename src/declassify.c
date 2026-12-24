@@ -209,13 +209,13 @@ static int md_collect_lc(const struct load_command *lc_, void *ctx_) {
         }
         ctx->segs[ctx->nsegs++] = seg;
     } else if (lc->cmd == LC_DYLD_EXPORTS_TRIE) {
-        uint32_t *d = (uint32_t *)lc;
-        ctx->exports_off = d[2]; ctx->exports_size = d[3];
+        memcpy(&ctx->exports_off, (const uint8_t *)lc + 8, 4);
+        memcpy(&ctx->exports_size, (const uint8_t *)lc + 12, 4);
         if (md_remove_push(ctx, (uint8_t *)lc, lc->cmdsize, lc->cmd)) return 1;
         printf("Exports trie: off=%u size=%u\n", ctx->exports_off, ctx->exports_size);
     } else if (lc->cmd == LC_DYLD_CHAINED_FIXUPS) {
-        uint32_t *d = (uint32_t *)lc;
-        ctx->fixups_off = d[2]; ctx->fixups_size = d[3];
+        memcpy(&ctx->fixups_off, (const uint8_t *)lc + 8, 4);
+        memcpy(&ctx->fixups_size, (const uint8_t *)lc + 12, 4);
         if (md_remove_push(ctx, (uint8_t *)lc, lc->cmdsize, lc->cmd)) return 1;
         printf("Chained fixups: off=%u size=%u\n", ctx->fixups_off, ctx->fixups_size);
     } else if (lc->cmd == LC_DYLD_INFO_ONLY) {
@@ -574,8 +574,9 @@ int md_declassify_buf(uint8_t *buf, size_t fsize, size_t cap, size_t *out_len,
                     fprintf(stderr, "Fixup out of bounds at seg %u off 0x%llx\n", si, off_in_seg);
                     break;
                 }
-                uint64_t *ptr = (uint64_t *)(buf + file_pos);
-                uint64_t raw = *ptr;
+                uint8_t *ptr = buf + file_pos;
+                uint64_t raw;
+                memcpy(&raw, ptr, 8);
                 int is_bind = (raw >> 63) & 1;
                 uint32_t next;
 
@@ -630,7 +631,7 @@ int md_declassify_buf(uint8_t *buf, size_t fsize, size_t cap, size_t *out_len,
                     ob_uleb(&bind, off_in_seg);
                     ob_byte(&bind, BIND_OPCODE_DO_BIND);
 
-                    *ptr = 0; /* dyld will fill in */
+                    memset(ptr, 0, 8); /* dyld will fill in */
                     total_binds++;
                 } else {
                     /* Rebase. CF_PTR_64 stores a full VM address (with 8 high
@@ -646,7 +647,7 @@ int md_declassify_buf(uint8_t *buf, size_t fsize, size_t cap, size_t *out_len,
                     ob_uleb(&rebase, off_in_seg);
                     ob_byte(&rebase, REBASE_OPCODE_DO_REBASE_IMM_TIMES | 1);
 
-                    *ptr = target;
+                    memcpy(ptr, &target, 8);
                     total_rebases++;
                 }
 
