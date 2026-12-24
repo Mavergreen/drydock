@@ -250,39 +250,46 @@ static int join(St *to, const St *from) {
     return grew;
 }
 
-int objc_tail_taint(const uint8_t *code, uint64_t fn, uint64_t start, uint64_t end, uint64_t andmax, uint64_t *sink) {
-    Ctx k;
-    size_t cap = 0, i, nb = 0, *blk = NULL, *first = NULL, *work = NULL, nw = 0;
-    uint8_t *lead = NULL, *queued = NULL;
-    St *st = NULL, cur;
+/* K's prefix decoded, its blocks split at branch targets and after transfers (lead, blk, *nb); -1, *sink at the
+ * instruction, when an instruction does not decode or a branch lands inside one. */
+static int blocks(Ctx *k, uint8_t **lead, size_t **blk, size_t *nb, uint64_t *sink) {
+    size_t cap = 0, i;
     uint64_t ip;
-    int rule = T_UNDECIDABLE;
-    memset(&k, 0, sizeof k);
-    k.code = code; k.fn = fn; k.start = start; k.end = end; k.andmax = andmax;
-    *sink = fn;
-    for (ip = fn; code && ip < start; ip = k.x[k.n++].next) {
-        if (k.n == cap) {
-            ObjcIns *g = cap < MAXINS ? realloc(k.x, (cap = cap ? cap * 2 : 256) * sizeof *g) : NULL;
-            if (!g) goto out;
-            k.x = g;
+    for (ip = k->fn; k->code && ip < k->start; ip = k->x[k->n++].next) {
+        if (k->n == cap) {
+            ObjcIns *g = cap < MAXINS ? realloc(k->x, (cap = cap ? cap * 2 : 256) * sizeof *g) : NULL;
+            if (!g) return -1;
+            k->x = g;
         }
-        if (objc_x86_decode(code + (ip - fn), (size_t)(start - ip), ip, &k.x[k.n])) { *sink = ip; goto out; }
+        if (objc_x86_decode(k->code + (ip - k->fn), (size_t)(k->start - ip), ip, &k->x[k->n])) { *sink = ip; return -1; }
     }
-    if (!code || !k.n || ip != start) goto out;
-    lead = calloc(k.n + 1, 1); blk = malloc(k.n * sizeof *blk);
-    if (!lead || !blk) goto out;
-    lead[0] = 1;
-    for (i = 0; i < k.n; i++) {
+    if (!k->code || !k->n || ip != k->start) return -1;
+    *lead = calloc(k->n + 1, 1); *blk = malloc(k->n * sizeof **blk);
+    if (!*lead || !*blk) return -1;
+    (*lead)[0] = 1;
+    for (i = 0; i < k->n; i++) {
         St z;
         int fall;
         long to;
         memset(&z, 0, sizeof z);
-        if (step(&k, &z, i, &fall, &to) == T_UNDECIDABLE) { *sink = k.x[i].next - (uint64_t)k.x[i].len; goto out; }
-        if (to >= 0) lead[to] = 1;
-        if (to >= 0 || !fall) lead[i + 1] = 1;
+        if (step(k, &z, i, &fall, &to) == T_UNDECIDABLE) { *sink = k->x[i].next - (uint64_t)k->x[i].len; return -1; }
+        if (to >= 0) (*lead)[to] = 1;
+        if (to >= 0 || !fall) (*lead)[i + 1] = 1;
     }
-    for (i = 0; i < k.n; i++) { if (lead[i]) nb++; blk[i] = nb - 1; }
-    if (nb > MAXBLK) goto out;
+    for (i = 0; i < k->n; i++) { if ((*lead)[i]) (*nb)++; (*blk)[i] = *nb - 1; }
+    return 0;
+}
+
+int objc_tail_taint(const uint8_t *code, uint64_t fn, uint64_t start, uint64_t end, uint64_t andmax, uint64_t *sink) {
+    Ctx k;
+    size_t i, nb = 0, *blk = NULL, *first = NULL, *work = NULL, nw = 0;
+    uint8_t *lead = NULL, *queued = NULL;
+    St *st = NULL, cur;
+    int rule = T_UNDECIDABLE;
+    memset(&k, 0, sizeof k);
+    k.code = code; k.fn = fn; k.start = start; k.end = end; k.andmax = andmax;
+    *sink = fn;
+    if (blocks(&k, &lead, &blk, &nb, sink) || nb > MAXBLK) goto out;
     st = calloc(nb, sizeof *st); first = malloc(nb * sizeof *first); work = malloc(nb * sizeof *work);
     queued = calloc(nb, 1);
     if (!st || !first || !work || !queued) goto out;
@@ -312,4 +319,43 @@ int objc_tail_taint(const uint8_t *code, uint64_t fn, uint64_t start, uint64_t e
 out:
     free(k.x); free(lead); free(blk); free(st); free(first); free(work); free(queued);
     return rule;
+}
+
+int objc_tail_unreached(const uint8_t *code, uint64_t fn, uint64_t start, uint64_t end, int *padding_n, int *other_n,
+                        uint64_t *first_other) {
+    Ctx k;
+    size_t i, nb = 0, *blk = NULL, *work = NULL, nw = 0;
+    uint8_t *lead = NULL, *seen = NULL;
+    uint64_t sink;
+    int rc = -1;
+    memset(&k, 0, sizeof k);
+    k.code = code; k.fn = fn; k.start = start; k.end = end;
+    *padding_n = *other_n = 0; *first_other = 0;
+    if (blocks(&k, &lead, &blk, &nb, &sink) || !(seen = calloc(nb, 1)) || !(work = malloc(nb * sizeof *work))) goto out;
+    seen[0] = 1; work[nw++] = 0;
+    while (nw) {
+        size_t b = work[--nw];
+        for (i = 0; i < k.n && blk[i] != b; i++) {}
+        for (; i < k.n && blk[i] == b; i++) {
+            St z;
+            int fall, q, ns = 0;
+            long to;
+            size_t s[2];
+            memset(&z, 0, sizeof z);
+            step(&k, &z, i, &fall, &to);
+            if (fall && i + 1 >= k.n) goto out;
+            if (fall && lead[i + 1]) s[ns++] = blk[i + 1];
+            if (to >= 0) s[ns++] = blk[to];
+            for (q = 0; q < ns; q++) if (!seen[s[q]]) { seen[s[q]] = 1; work[nw++] = s[q]; }
+        }
+    }
+    for (i = 0; i < k.n; i++)
+        if (!seen[blk[i]]) {
+            if (padding(&k.x[i])) (*padding_n)++;
+            else if (!(*other_n)++) *first_other = k.x[i].next - (uint64_t)k.x[i].len;
+        }
+    rc = 0;
+out:
+    free(k.x); free(lead); free(blk); free(seen); free(work);
+    return rc;
 }

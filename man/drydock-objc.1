@@ -65,6 +65,9 @@ On Linux, using \fBreceipt\fR needs a host with glibc 2.35 or newer (Ubuntu 22.0
 \fBanalyze\fR takes \fB\-\-mode inventory|strict\fR; inventory is the default.
 In strict mode \fBanalyze\fR exits 1 when any send is unsupported or unresolved that no \fB\-\-exceptions\fR record accepts, and names each one on standard error.
 \fB\-\-exceptions FILE\fR names reviewed objc\-api deviation records; a blocking send that one of them names exactly keeps its verdict, is marked in the report, and no longer blocks.
+A record with \fB"record": "tail\-excuse"\fR names instead one function, by its symbol and the SHA\-256 of its bytes up to the next function start.
+For that function's tail alone it waives the check that the table address it takes cannot escape, while the hash matches and nothing else reaches the tail.
+The report and standard error say which tail it proved, how much of the function no path reaches, or why it did not apply.
 .PP
 A report is written for exit statuses 0, 1 and 4, never for 2, and never over an existing file.
 .SS Verdicts
