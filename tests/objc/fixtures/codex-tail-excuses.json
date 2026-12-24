@@ -13,7 +13,7 @@
     "proof": "aws-lc's s2n-bignum hand-written asm reads the constant table after its ret through a lea of the table, whose address it keeps in a stack slot. The walk first refuses it at 0x10f632d9a, movq (%rsp,%rax,8), %rax: a stack read at an index computed from a bit position (shrq $0x6), which the walk cannot tell from the slot holding the address (slot-offset, drydock-objc(1) LIMITS); it stops there, so later ways out are not measured. The prefix [0x10f632bed, 0x10f635a68) was inspected, measured with the drydock-objc that introduces tail excuses: unreached padding 0, unreached other 0, so it holds no unvisited code that builds an address."
    },
    "reviewer": "drydock objc tail-excuse review, objc-unreachable-tail branch",
-   "review_reason": "constant table read by s2n-bignum hand-written asm; table address in a stack slot at an indexed stack read (slot-offset); prover limit, see drydock-objc(1) LIMITS",
+   "review_reason": "first refusal: indexed stack read (slot-offset); later sinks not evaluated; constant table read by s2n-bignum hand-written asm; prover limit; see drydock-objc(1) LIMITS",
    "retire_when": "these function bytes change (an aws-lc bump re-blocks the tail by hash), or a walk that bounds an indexed stack read proves the tail"
   },
   {
@@ -27,7 +27,7 @@
     "proof": "aws-lc's s2n-bignum hand-written asm reads the constant table after its ret through a lea of the table, whose address it keeps in a stack slot. The walk first refuses it at 0x10f6419d5, movq (%rsp,%rax,8), %rax: a stack read at an index computed from a bit position (shrq $0x6), which the walk cannot tell from the slot holding the address (slot-offset, drydock-objc(1) LIMITS); it stops there, so later ways out are not measured. The prefix [0x10f641828, 0x10f644778) was inspected, measured with the drydock-objc that introduces tail excuses: unreached padding 0, unreached other 0, so it holds no unvisited code that builds an address."
    },
    "reviewer": "drydock objc tail-excuse review, objc-unreachable-tail branch",
-   "review_reason": "constant table read by s2n-bignum hand-written asm; table address in a stack slot at an indexed stack read (slot-offset); prover limit, see drydock-objc(1) LIMITS",
+   "review_reason": "first refusal: indexed stack read (slot-offset); later sinks not evaluated; constant table read by s2n-bignum hand-written asm; prover limit; see drydock-objc(1) LIMITS",
    "retire_when": "these function bytes change (an aws-lc bump re-blocks the tail by hash), or a walk that bounds an indexed stack read proves the tail"
   },
   {
@@ -41,7 +41,7 @@
     "proof": "aws-lc's s2n-bignum hand-written asm reads the constant table after its ret through a lea of the table, whose address it keeps in a stack slot. The walk first refuses it at 0x10f656fdd, movq (%rsp,%rax,8), %rax: a stack read at an index computed from a bit position (shrq $0x6), which the walk cannot tell from the slot holding the address (slot-offset, drydock-objc(1) LIMITS); it stops there, so later ways out are not measured. The prefix [0x10f656dd6, 0x10f659e53) was inspected, measured with the drydock-objc that introduces tail excuses: unreached padding 0, unreached other 0, so it holds no unvisited code that builds an address."
    },
    "reviewer": "drydock objc tail-excuse review, objc-unreachable-tail branch",
-   "review_reason": "constant table read by s2n-bignum hand-written asm; table address in a stack slot at an indexed stack read (slot-offset); prover limit, see drydock-objc(1) LIMITS",
+   "review_reason": "first refusal: indexed stack read (slot-offset); later sinks not evaluated; constant table read by s2n-bignum hand-written asm; prover limit; see drydock-objc(1) LIMITS",
    "retire_when": "these function bytes change (an aws-lc bump re-blocks the tail by hash), or a walk that bounds an indexed stack read proves the tail"
   },
   {
@@ -55,7 +55,7 @@
     "proof": "aws-lc's s2n-bignum hand-written asm reads the constant table after its ret through a lea of the table, whose address it keeps in a stack slot. The walk first refuses it at 0x10f665e1a, movq (%rsp,%rax,8), %rax: a stack read at an index computed from a bit position (shrq $0x6), which the walk cannot tell from the slot holding the address (slot-offset, drydock-objc(1) LIMITS); it stops there, so later ways out are not measured. The prefix [0x10f665c13, 0x10f668d8e) was inspected, measured with the drydock-objc that introduces tail excuses: unreached padding 0, unreached other 0, so it holds no unvisited code that builds an address."
    },
    "reviewer": "drydock objc tail-excuse review, objc-unreachable-tail branch",
-   "review_reason": "constant table read by s2n-bignum hand-written asm; table address in a stack slot at an indexed stack read (slot-offset); prover limit, see drydock-objc(1) LIMITS",
+   "review_reason": "first refusal: indexed stack read (slot-offset); later sinks not evaluated; constant table read by s2n-bignum hand-written asm; prover limit; see drydock-objc(1) LIMITS",
    "retire_when": "these function bytes change (an aws-lc bump re-blocks the tail by hash), or a walk that bounds an indexed stack read proves the tail"
   }
  ]
