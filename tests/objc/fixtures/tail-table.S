@@ -8,6 +8,7 @@
  *   LSDA         _tail_f has an LSDA                         LEA_OTHER   another function takes the table's address
  *   LEA_OWN      _tail_f takes it by lea, not a load         JTABLE      the relative jump-table idiom into the table
  *   JCC_AFTER    a jcc to a block after the ret              CALL_AFTER  a call to that block
+ *   XBEGIN       an xbegin whose abort block, after the ret, calls method_setImplementation
  *   HIDDEN       another function's undecodable bytes may encode a rel32 into the table
  *   REBASE       a rebased pointer into the table            FSTART      _tail_mid, a function start in the table
  *   SYM=VA       a local absolute symbol at VA               EXP=VA      a global one, which is exported
@@ -98,6 +99,9 @@ _tail_f:
 	.cfi_startproc
 	.cfi_personality 155, ___objc_personality_v0
 	.cfi_lsda 16, Lexc_f
+#endif
+#ifdef TAIL_XBEGIN
+	xbegin Lx_abort
 #endif
 #if defined(TAIL_LEA_OWN)
 	leaq Ltable(%rip), %rax
@@ -415,6 +419,22 @@ Lt_own:
 	leaq Ltable(%rip), %rax
 	movq %rax, %fs:8(%rsp)
 	xorl %eax, %eax
+#elif defined(TAIL_T_LOOP)
+Lt_loop:
+	movq %rbx, _tail_global(%rip)
+	leaq Ltable(%rip), %rbx
+	loop Lt_loop
+	xorl %ebx, %ebx
+#elif defined(TAIL_T_XBEGIN)
+	leaq Ltable(%rip), %rbx
+	xbegin Lt_xabort
+	xorl %ebx, %ebx
+	xend
+	jmp Lt_xdone
+Lt_xabort:
+	movq %rbx, _tail_global(%rip)
+	xorl %ebx, %ebx
+Lt_xdone:
 #elif defined(TAIL_JTABLE)
 	leaq Ljt(%rip), %rcx
 	movslq (%rcx,%rdi,4), %rax
@@ -439,7 +459,15 @@ Lt_own:
 #ifdef TAIL_CALL_AFTER
 	callq Lblock
 #endif
+#ifdef TAIL_XBEGIN
+	xend
+#endif
 #ifndef TAIL_FALLTHROUGH
+	retq
+#endif
+#ifdef TAIL_XBEGIN
+Lx_abort:
+	callq _method_setImplementation
 	retq
 #endif
 #ifdef TAIL_LSDA

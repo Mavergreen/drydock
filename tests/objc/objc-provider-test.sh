@@ -816,6 +816,8 @@ group_refused 'entry: a root whose own run stores into the image' provider-forei
 second pastentry -DSTATELESS -DPAST_ENTRY
 group_refused 'entry: a call into the root past its entry' provider-foreign-entry 'branches to 0x'
 ! grep -F 'from its own entry' "$T/report" >/dev/null || fail 'entry: a call into the root past its entry: it was run as an entry'
+second pastxbegin -DSTATELESS -DPAST_ENTRY_XBEGIN
+group_refused 'entry: an xbegin aborting into the root past its entry' provider-foreign-entry 'branches to 0x'
 second rootptr -DSTATELESS -DROOT_POINTER
 group_refused 'entry: a pointer to the root in data' provider-foreign-entry 'points to 0x'
 second rootalt -DROOT_ALT=1

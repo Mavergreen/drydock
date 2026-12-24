@@ -886,6 +886,16 @@ target_compile_options(uuid_test PRIVATE -O2 -Wall)
 target_link_libraries(uuid_test PRIVATE drydockcore)
 drydock_add_test(NAME uuid_test COMMAND uuid_test)
 
+add_executable(objc_x86_rel_test tests/objc/x86_rel_test.c $<TARGET_OBJECTS:drydock_objc_core>)
+target_include_directories(objc_x86_rel_test PRIVATE src/objc)
+set_target_properties(objc_x86_rel_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(objc_x86_rel_test PRIVATE -O2 -Wall -Wextra)
+target_link_libraries(objc_x86_rel_test PRIVATE drydockcore drydock_jansson)
+if(NOT APPLE)
+  target_compile_definitions(objc_x86_rel_test PRIVATE _XOPEN_SOURCE=700)
+endif()
+drydock_add_test(NAME objc_x86_rel_test COMMAND objc_x86_rel_test)
+
 # Hermetic tests for src/x86len.c's instruction-length decoder: hand-assembled
 # instructions and where their operands lie. tests/x86len_oracle_test.sh
 # checks the same decoder against otool over real images.
