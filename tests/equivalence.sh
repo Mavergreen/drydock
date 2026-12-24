@@ -2,7 +2,9 @@
 # platform: host-agnostic -- builds its Mach-O inputs with clang22 and its llvm-ar and llvm-libtool-darwin; produce runs BINDIR's tools, so only where they execute
 #   usage: equivalence.sh inputs DIR                 build the Mach-O inputs into DIR (needs clang22)
 #          equivalence.sh produce BINDIR INPUTS OUT  run BINDIR's drydock-macho-rewrite, wrappers, drydock-objc,
-#                                                    drydock-resources and drydock-xcode over INPUTS, into OUT
+#                                                    drydock-resources and drydock-xcode over INPUTS, and its
+#                                                    drydock-verdict over the committed walk and verdict fixtures,
+#                                                    into OUT
 #          equivalence.sh compare A B                every output in A is byte-identical to its namesake in B
 set -eu
 usage='usage: equivalence.sh inputs DIR | produce BINDIR INPUTS OUT | compare A B'
@@ -225,6 +227,30 @@ produce() {
   sed "s|$work|WORK|g" "$work/xcode-inputs-refuse-missing-file.err" > "$out/xcode-inputs-refuse-missing-file.err.txt"
   [ -s "$out/xcode-inputs-refuse-missing-file.err.txt" ] || fail "xcode-inputs-refuse-missing-file: refused without saying why"
 
+  # drydock-verdict's report over every committed walk and verdict fixture, at both depths, each run in the fixture's
+  # own directory so the input is named as itself; verdict-exits.txt holds each run's exit, 0 or 1.
+  [ -x "$bin/drydock-verdict" ] || fail "no $bin/drydock-verdict"
+  : >"$out/verdict-exits.txt"
+  runs=0
+  for f in "$HERE"/fixtures/walk/* "$HERE"/fixtures/verdict/*; do
+    [ -f "$f" ] || continue
+    case $f in *.expected | */README.md | */make.sh | */*.report.json) continue ;; esac
+    b=$(basename "$f")
+    for d in light full; do
+      rc=0
+      (cd "$(dirname "$f")" && TMPDIR=$work "$bin/drydock-verdict" --floor "$REF/loads/floor.tsv" \
+        --exports "$REF/loads/exports.tsv.gz" --references "$REF/objc" --resource-references "$REF/resources" \
+        --depth "$d" --report "$work/verdict-$b-$d.json" "$b" >/dev/null 2>"$work/verdict.err") || rc=$?
+      [ "$rc" -le 128 ] || { cat "$work/verdict.err" >&2
+        fail "verdict-$b-$d: drydock-verdict died of signal $((rc - 128)) ($(kill -l $((rc - 128)) 2>/dev/null || echo unknown))"; }
+      case $rc in 0 | 1) ;; *) cat "$work/verdict.err" >&2; fail "verdict-$b-$d: drydock-verdict exited $rc" ;; esac
+      cp "$work/verdict-$b-$d.json" "$out/verdict-$b-$d.json"
+      echo "$b $d $rc" >>"$out/verdict-exits.txt"
+      cases=$((cases + 1)) runs=$((runs + 1))
+    done
+  done
+  [ "$runs" -ge 64 ] || fail "only $runs verdict runs, so the verdict's fixtures were not all found"
+
   echo "equivalence: $cases outputs of $bin/drydock-macho-rewrite ($(cat "$out/drydock.sha256")) in $out"
 }
 
@@ -249,7 +275,7 @@ compare() {
       bad=$((bad + 1))
     fi
   done
-  [ "$n" -ge 39 ] || fail "only $n outputs compared"
+  [ "$n" -ge 104 ] || fail "only $n outputs compared"
   [ "$bad" -eq 0 ] || fail "$bad of $n outputs differ between $a and $b"
   echo "equivalence: all $n outputs byte-identical ($a, $b)"
 }

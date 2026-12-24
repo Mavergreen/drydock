@@ -1,0 +1,1 @@
+drydock-verdict judges a file, bundle, jar or Electron archive for 10.9: every blocker found, each with a remedy, as a summary and canonical JSON.

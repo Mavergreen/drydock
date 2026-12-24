@@ -2,6 +2,7 @@
 # platform: host-agnostic -- runs equivalence.sh produce over stub tools and placeholder inputs
 # spec: tests/equivalence.sh produce -- drydock-objc's and drydock-resources' findings exit (1) is an output, any
 #   other exit, or the findings exit where none is expected, fails produce, and a tool killed by a signal is named as one: an arm64-only crash must read as a crash.
+#   drydock-verdict's reports over the committed fixtures, and its exits, 0 or 1, are outputs; any other exit fails.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/eqprod.XXXXXX") || exit 1
@@ -39,6 +40,16 @@ case $* in
 esac
 echo "xcode $*"
 EOF
+# The stub drydock-verdict writes its --report and then exits with what $T/verdict.how says, or kills itself for SEGV.
+cat > "$T/bin/drydock-verdict" <<EOF
+#!/bin/sh
+while [ \$# -gt 1 ]; do [ "\$1" = --report ] && echo '{}' > "\$2"; shift; done
+how=\$(cat "$T/verdict.how")
+[ "\$how" != SEGV ] || kill -SEGV \$\$
+exit "\$how"
+EOF
+verdict() { echo "$1" > "$T/verdict.how"; }  # EXIT, or SEGV
+verdict 1
 objc() {  # BODY: the stub drydock-objc
   printf '#!/bin/sh\n%s\n' "$1" > "$T/bin/drydock-objc"
   chmod +x "$T/bin"/*
@@ -67,6 +78,22 @@ objc 'case $1 in evidence) exit 1 ;; *) while [ $# -gt 1 ]; do [ "$1" = --report
 if produce; then flunk "produce accepted the digest exiting 1, as a usage error would on every slice"
 elif grep -qF 'objc-tree-digest: drydock-objc exited 1, not 0' "$T/log"; then pass "each case's exit is pinned, so one failing alike on every slice still fails"
 else flunk "the digest's exit 1 was not named: $(tail -3 "$T/log")"; fi
+
+objc 'case $1 in evidence) echo digest ;; *) while [ $# -gt 1 ]; do [ "$1" = --report ] && echo "{}" > "$2"; shift; done; exit 1 ;; esac'
+if produce; then
+  n=$(ls "$T/out" | grep -c '^verdict-.*-light\.json$')
+  [ "$n" -ge 32 ] && [ -s "$T/out/verdict-parity.zip-full.json" ] && grep -qx 'parity.zip full 1' "$T/out/verdict-exits.txt" \
+    && pass "drydock-verdict's reports over $n fixtures, and each exit, are outputs" \
+    || flunk "the verdict's outputs: $n light reports; exits $(head -3 "$T/out/verdict-exits.txt" | tr '\n' ' ')"
+else flunk "produce failed with drydock-verdict exiting 1: $(tail -3 "$T/log")"; fi
+verdict 4
+if produce; then flunk "produce accepted drydock-verdict exiting 4"
+elif grep -qE 'verdict-[^ ]*: drydock-verdict exited 4' "$T/log"; then pass "a verdict exit above 1 fails, saying so"
+else flunk "the verdict's exit 4 was not named: $(tail -3 "$T/log")"; fi
+verdict SEGV
+if produce; then flunk "produce accepted a drydock-verdict killed by SIGSEGV"
+elif grep -qE 'verdict-[^ ]*: drydock-verdict died of signal 11 \(SEGV\)' "$T/log"; then pass "a verdict crash is named as a signal"
+else flunk "the verdict's crash was not named: $(tail -3 "$T/log")"; fi
 
 [ "$fails" = 0 ] || exit 1
 passed=1
