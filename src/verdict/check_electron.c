@@ -65,12 +65,20 @@ static void add_leaf(names *nm, const char *install) {
     nm->n++;
 }
 
-typedef struct { const vd_inventory *inv; const vd_lookup *l; edges *x; size_t root; const char *root_name; names *leaf; }
-    graph_ctx;
+/* Whether S holds a byte outside ASCII: the lookup and the pins fold ASCII case alone. */
+static int non_ascii(const char *s) {
+    for (; *s; s++)
+        if ((unsigned char)*s >= 0x80) return 1;
+    return 0;
+}
+
+typedef struct {
+    const vd_inventory *inv; const vd_lookup *l; edges *x; size_t root; const char *root_name; names *leaf; blind_t *bd;
+} graph_ctx;
 
 /* An edge for each load found. A load from outside the runtime that the graph cannot place (not found, and not a
  * system library or outside the input) adds its install name's last component to LEAF: whatever it could name ends
- * at a file of that name, or at a link of it. */
+ * at a file of that name, or at a link of it. BD when that component holds a byte outside ASCII. */
 static void row_cb(const mld_row *r, void *ctx) {
     graph_ctx *g = ctx;
     size_t lm = VD_NONE, tm = VD_NONE;
@@ -86,6 +94,7 @@ static void row_cb(const mld_row *r, void *ctx) {
     }
     if ((lm != VD_NONE && g->inv->m[lm].electron) || mld_is_system(r->install_name)) return;
     add_leaf(g->leaf, r->install_name);
+    if (!g->leaf->oom && non_ascii(g->leaf->v[g->leaf->n - 1])) blind(g->bd, "a load the graph cannot place names a file with a non-ASCII byte, which case folding does not cover", g->root);
 }
 
 static uint32_t le32_at(const uint8_t *p) {
@@ -209,8 +218,8 @@ static const char *ungraphed(const vd_inventory *inv, const vd_member *m) {
 }
 
 /* Pins each image of B outside the runtime whose install id another image of the input has too, or that is a path
- * (a system library's, or a name the graph keys an image without one by): the graph keeps one image of each id, so
- * a load of the other gives no edge. Into LEAF, what the load commands of each image of B outside the runtime that the
+ * (a system library's, or a name the graph keys an image without one by), and each without an id when any image's
+ * id is a path outside the system: the graph keeps one image of each id, so a load of the other gives no edge. Into LEAF, what the load commands of each image of B outside the runtime that the
  * graph does not follow name. BD when such an image's load commands cannot be read, or when it is an executable with
  * an LC_DYLD_ENVIRONMENT. 0, or 4. */
 static int pin_ids(const vd_ctx *c, const char *b, size_t bl, names *leaf, char *pin, blind_t *bd) {
@@ -221,15 +230,24 @@ static int pin_ids(const vd_ctx *c, const char *b, size_t bl, names *leaf, char 
         const vd_member *m = &inv->m[i];
         int ours = !strncmp(m->address, b, bl) && m->address[bl] == '/' && !m->electron;
         if (!graph_image(m)) continue;
+        size_t n0 = leaf->n;
         int env, r = scan_lcs(m, &ids[i], ours ? leaf : NULL, &env);
+        for (size_t k = n0; k < leaf->n && !r; k++)
+            if (non_ascii(leaf->v[k])) blind(bd, "a load the graph cannot place names a file with a non-ASCII byte, which case folding does not cover", i);
         if (r == 4) rc = 4;
         else if (r && ours) blind(bd, "an image's load commands cannot be read", i);
         else if (env && ours && m->filetype == MH_EXECUTE_)
             blind(bd, "an executable has an LC_DYLD_ENVIRONMENT, which the graph does not model", i);
     }
+    /* an image without an id is keyed by the name it was asked for, which no id reaches unless it is a path */
+    int path_id = 0;
+    for (size_t j = 0; j < inv->n && !rc; j++)
+        if (ids[j] && ids[j][0] == '/' && !mld_is_system(ids[j])) path_id = 1;
     for (size_t i = 0; i < inv->n && !rc; i++) {
         const vd_member *m = &inv->m[i];
-        if (!ids[i] || m->electron || strncmp(m->address, b, bl) || m->address[bl] != '/') continue;
+        if (m->electron || strncmp(m->address, b, bl) || m->address[bl] != '/') continue;
+        if (!ids[i] && path_id && graph_image(m)) pin[i] = 1;
+        if (!ids[i]) continue;
         if (ids[i][0] == '/') pin[i] = 1;
         for (size_t j = 0; j < inv->n && !pin[i]; j++)
             if (j != i && ids[j] && !strcmp(ids[i], ids[j])) pin[i] = 1;
@@ -258,13 +276,19 @@ static int resolve_app(vd_ctx *c, const char *b, size_t bl, edges *x, char *pin,
         const char *why;
         if (strncmp(m->address, b, bl) || m->address[bl] != '/') continue;
         if (unread_file(m)) blind(bd, "a member was not read", i);
+        if (m->kind != MW_LINK && m->staged && strlen(m->address) >= sizeof "/Contents/Info.plist" &&
+            !strcmp(m->address + strlen(m->address) - (sizeof "/Contents/Info.plist" - 1), "/Contents/Info.plist")) {
+            int e = vd_plist_dyld_env(m);
+            if (e > 0) blind(bd, "an Info.plist's LSEnvironment sets a DYLD_ variable, which the graph does not model", i);
+            else if (e < 0) blind(bd, "an Info.plist cannot be read for its LSEnvironment", i);
+        }
         if ((why = ungraphed(inv, m)) != NULL) blind(bd, why, i);
         if (!graph_image(m)) continue;
         char *name = vd_lookup_name(l, i), *exec_name = NULL;
         mld_opts o;
         int mode = m->filetype == MH_EXECUTE_ ? MLD_EXEC_SELF : mx != VD_NONE ? MLD_EXEC_FILE : MLD_EXEC_UNKNOWN;
         if (!name || vd_resolve_opts(c, &env, l, mode, mx, &exec_name, &o)) { free(name); rc = 4; break; }
-        graph_ctx g = { inv, l, x, i, name, &leaf };
+        graph_ctx g = { inv, l, x, i, name, &leaf, bd };
         vd_quiet k;
         vd_lookup_top(l, i, 0);
         vd_quiet_begin(&k);

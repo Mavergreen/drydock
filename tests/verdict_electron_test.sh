@@ -193,15 +193,28 @@ mkexpath() {  # APP EXEC OTHER ESCAPE: APP.app, its Info.plist naming CFBundleEx
   #   10: the addon loads Dup1's libdup by @rpath, which the main executable's LC_RPATH resolves; Electron Framework
   #       loads Dup2's libdup
   #   11: the main executable has an LC_DYLD_ENVIRONMENT setting DYLD_LIBRARY_PATH
+  #   12: the addon loads NonAscii-\303\204.dylib (an A with a diaeresis), which the app lacks
+  #   13: Info.plist's LSEnvironment sets DYLD_INSERT_LIBRARIES
+  #   14: an XPC service's Info.plist's LSEnvironment sets DYLD_LIBRARY_PATH
+  #   15: the addon loads D, whose install id is the name the graph asks e.node by, then e.node, a bundle with no
+  #       install id; Electron Framework loads e.node
+  #   16: as 12, that load the addon's last, made LC_LAZY_LOAD_DYLIB
   A="$T/run/$1.app/Contents"
   FW=$A/Frameworks
   EF="$FW/Electron Framework.framework/Versions/A"
   SQ=$FW/Squirrel.framework/Versions/A
   DC=$FW/Decoy.framework/Versions/A
   mkdir -p "$A/MacOS" "$A/Resources" "$EF" "$SQ" "$DC/Libraries" "$T/build/nw" "$T/build/gone" "$T/build/esc"
+  plenv='<key>LSEnvironment</key><dict><key>MallocNanoZone</key><string>0</string></dict>'
+  [ "$4" = 13 ] && plenv='<key>LSEnvironment</key><dict><key>DYLD_INSERT_LIBRARIES</key><string>x.dylib</string></dict>'
   [ -n "$2" ] && printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
-    '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>'"$2"'</string></dict></plist>' >"$A/Info.plist"
+    '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>'"$2"'</string>'"$plenv"'</dict></plist>' \
+    >"$A/Info.plist"
+  [ "$4" = 14 ] && { mkdir -p "$A/XPCServices/Svc.xpc/Contents"
+    printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
+      '<key>LSEnvironment</key><dict><key>DYLD_LIBRARY_PATH</key><string>/x</string></dict></dict></plist>' \
+      >"$A/XPCServices/Svc.xpc/Contents/Info.plist"; }
   lib() {  # FILE INSTALL-NAME SYMBOL: a dylib at macOS 11 defining SYMBOL
     printf 'int %s(void) { return 1; }\n' "$3" >"$T/build/$3.c"
     "$CC" -mmacosx-version-min=11.0 -nodefaultlibs -dynamiclib -install_name "$2" -o "$1" "$T/build/$3.c" "$SYS" || exit 1
@@ -234,8 +247,24 @@ mkexpath() {  # APP EXEC OTHER ESCAPE: APP.app, its Info.plist naming CFBundleEx
     lib "$FW/Dup2/libdup.dylib" @rpath/Dup2/libdup.dylib Dup2
     efx="$FW/Dup2/libdup.dylib"; efc=' + Dup2()'; adx="$FW/Dup1/libdup.dylib"; adc=' + Dup1()'
   fi
+  case $4 in
+    12|16)
+      mkdir -p "$T/build/stub"
+      lib "$T/build/stub/na.dylib" "$(printf '@executable_path/../Frameworks/NonAscii-\303\204.dylib')" NonA
+      [ "$4" = 12 ] && { adx="$T/build/stub/na.dylib"; adc=' + NonA()'; };;
+    15)
+      mkdir -p "$T/build/stub"
+      lib "$T/build/stub/D.dylib" @executable_path/../Frameworks/D.dylib Dd
+      lib "$FW/D.dylib" /0/Contents/MacOS/../Resources/e.node Dd
+      lib "$T/build/stub/E.dylib" @executable_path/../Resources/e.node En
+      printf 'int En(void) { return 1; }\n' >"$T/build/en.c"
+      "$CC" -mmacosx-version-min=11.0 -nodefaultlibs -bundle -o "$A/Resources/e.node" "$T/build/en.c" "$SYS" || exit 1
+      efx="$T/build/stub/E.dylib"; efc=' + En()'
+      adx="$T/build/stub/D.dylib $T/build/stub/E.dylib"; adc=' + Dd() + En()';;
+  esac
   printf 'int Squirrel(void);\nint Decoy(void);\nint Rt(void);\nint Foo(void);\nint Nw(void);\nint T2(void);\n' \
     >"$T/build/xef.c"
+  printf 'int En(void);\n' >>"$T/build/xef.c"
   printf 'int Zv(void);\nint Dup2(void);\nint ef(void) { return Squirrel() + Decoy() + Rt() + Foo() + Nw()%s; }\n' \
     "$efc" >>"$T/build/xef.c"
   "$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name '@rpath/Electron Framework.framework/Versions/A/Electron Framework' \
@@ -255,12 +284,18 @@ mkexpath() {  # APP EXEC OTHER ESCAPE: APP.app, its Info.plist naming CFBundleEx
     >"$T/build/addon.c"
   sqc='Squirrel() + '
   case $4 in 6|7|8) sqc=;; esac
-  printf 'int Zv(void);\nint Dup1(void);\nint addon(void) { return %sFoo() + Gone()%s; }\n' "$sqc" "$adc" >>"$T/build/addon.c"
+  printf 'int Zv(void);\nint Dup1(void);\nint NonA(void);\nint Dd(void);\nint En(void);\n' >>"$T/build/addon.c"
+  printf 'int addon(void) { return %sFoo() + Gone()%s; }\n' "$sqc" "$adc" >>"$T/build/addon.c"
   [ "$4" = 2 ] && printf 'char pad[100000] = { 1 };\n' >>"$T/build/addon.c"
   "$CC" -mmacosx-version-min=11.0 -nodefaultlibs -bundle -o "$A/Resources/addon.node" \
     "$T/build/addon.c" "$SQ/Squirrel" "$FW/libfoo.1.dylib" "$T/build/gone/Squirrel" $esc $adx "$SYS" || exit 1
   case $4 in
     4) lcpatch "$A/Resources/addon.node" nsects || exit 1;;
+    16)
+      "$CC" -mmacosx-version-min=11.0 -nodefaultlibs -bundle -o "$A/Resources/addon.node" \
+        "$T/build/addon.c" "$SQ/Squirrel" "$FW/libfoo.1.dylib" "$T/build/gone/Squirrel" "$SYS" "$T/build/stub/na.dylib" \
+        || exit 1
+      lcpatch "$A/Resources/addon.node" retype NonAscii- 0x20 || exit 1;;
     6|7|8)
       "$CC" -mmacosx-version-min=11.0 -nodefaultlibs -bundle -o "$A/Resources/addon.node" "$T/build/addon.c" \
         "$FW/libfoo.1.dylib" "$T/build/gone/Squirrel" "$SYS" "$SQ/Squirrel" || exit 1
@@ -366,6 +401,20 @@ for k in 6:LC_LAZY_LOAD_DYLIB 7:LC_PREBOUND_DYLIB 8:LC_LOADFVMLIB; do
   mkexpath L L 1 "${k%%:*}"; verdict L L.app; unplaced L "${k#*:}, a load the graph does not follow"
   rm -rf "$T/run/L.app"
 done
+NA="a load the graph cannot place names a file with a non-ASCII byte, which case folding does not cover"
+mkexpath A A 1 12; verdict A A.app; blinded A "non-ASCII load" Contents/Resources/addon.node "$NA"; rm -rf "$T/run/A.app"
+mkexpath B B 1 16; verdict B B.app; blinded B "non-ASCII lazy load" Contents/Resources/addon.node "$NA"; rm -rf "$T/run/B.app"
+mkexpath C C 1 13; verdict C C.app
+blinded C "LSEnvironment" Contents/Info.plist "an Info.plist's LSEnvironment sets a DYLD_ variable, which the graph does not model"
+rm -rf "$T/run/C.app"
+mkexpath D D 1 14; verdict D D.app
+blinded D "an XPC service's LSEnvironment" Contents/XPCServices/Svc.xpc/Contents/Info.plist \
+  "an Info.plist's LSEnvironment sets a DYLD_ variable, which the graph does not model"
+rm -rf "$T/run/D.app"
+mkexpath K K 1 15; verdict K K.app; expath K "id-less"
+floor_is K "id-less: e.node, which has no install id and is asked for by the name D's install id is, keeps its floor blocker" \
+  K.app/Contents/Resources/e.node blocker
+rm -rf "$T/run/K.app"
 mkexpath N N 1 11; verdict N N.app
 blinded N "dyld environment" Contents/MacOS/N \
   "an executable has an LC_DYLD_ENVIRONMENT, which the graph does not model"

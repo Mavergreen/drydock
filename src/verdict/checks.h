@@ -85,6 +85,8 @@ int vd_check_electron(vd_ctx *c);
  * one, else the one executable image in Contents/MacOS; readable for the load graph (staged or graph-copied).
  * VD_NONE when there is none, the plist cannot be read, or it names what is not such an image. */
 size_t vd_bundle_main(const vd_ctx *c, const char *b, size_t bl);
+/* Whether the staged property list M's LSEnvironment holds a key starting DYLD_: 1, 0, or -1 when it cannot be read. */
+int vd_plist_dyld_env(const vd_member *m);
 
 /* A code signature's first CodeDirectory: its version, hash type and log2 page size, and how many CodeDirectories
  * the signature holds. */

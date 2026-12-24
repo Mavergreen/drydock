@@ -236,6 +236,25 @@ size_t vd_bundle_main(const vd_ctx *c, const char *b, size_t bl) {
     return nexec == 1 ? only : VD_NONE;
 }
 
+int vd_plist_dyld_env(const vd_member *m) {
+    uint8_t *buf;
+    size_t n = 0;
+    BpNode *root;
+    char why[256];
+    if (!m->staged || read_staged(m->staged, &buf, &n) != 0) return -1;
+    int bad = read_plist(buf, n, &root, why, sizeof why), r = 0;
+    free(buf);
+    if (bad) return -1;
+    const BpNode *env = bp_type(root) == BP_DICT ? last_get(root, "LSEnvironment") : NULL;
+    for (size_t i = 0; env && bp_type(env) == BP_DICT && i < bp_count(env) && !r; i++) {
+        size_t l;
+        const uint8_t *k = bp_bytes(bp_key_at(env, i), &l);
+        r = k && l >= 5 && !memcmp(k, "DYLD_", 5);
+    }
+    bp_free(root);
+    return r;
+}
+
 /* ---- Electron ---- */
 
 typedef struct { char *bundle; char **found; size_t nfound; size_t images, resources; } eapp;
