@@ -3,6 +3,12 @@
 #include "x86.h"
 #include <stdlib.h>
 #include <string.h>
+#ifndef R1
+#define R1 0
+#endif
+#ifndef R2
+#define R2 0
+#endif
 
 enum { RSP = 4, SLO = 4096, SHI = 256, NB = (SLO + SHI) / 8, MAXBLK = 1 << 14, MAXINS = 1 << 18 };
 enum { T_OK, T_OPAQUE, T_RSP_WRITE, T_RSP_ALIAS, T_STORE, T_SLOT_OFFSET, T_SLOT_RANGE, T_RET, T_EXIT, T_CALL, T_MERGE,
@@ -12,7 +18,8 @@ static const char *const RULE[] = { "", "opaque", "rsp-write", "rsp-alias", "sto
 const char *objc_tail_taint_rule(int rule) { return rule > 0 && rule <= T_UNDECIDABLE ? RULE[rule] : NULL; }
 
 /* Tainted registers, the rsp delta from entry, and one bit per stack byte in [entry rsp - SLO, entry rsp + SHI). */
-typedef struct { uint16_t r; uint8_t on; int64_t d; uint8_t s[NB]; } St;
+typedef struct { int64_t off, d; int pz; } Fs;
+typedef struct { uint16_t r, fp, pz; uint8_t on; int64_t d; int64_t fd[16]; Fs fs[16]; int nfs; uint8_t s[NB]; } St;
 
 /* The allowlist, by opcode map (4: VEX, with vexmap), opcode range and the modrm.reg values covered (a bit each). */
 enum { F_ALU, F_CMP, F_GRP1, F_MOV_RM, F_MOV_REG, F_MOV_IMM, F_MOVI, F_EXT, F_LEA, F_UNARY, F_MUL, F_SHIFT, F_IMUL,
@@ -79,7 +86,27 @@ static int sset(St *c, int64_t o, int w, int t) {
     }
     return 0;
 }
-static int live(const St *c) { return c->r || sany(c, -SLO); }
+static int live(const St *c) { return c->r || c->fp || c->pz || c->nfs || sany(c, -SLO); }
+static int fs_hit(const St *c, int64_t off, int w) { int i; for (i = 0; i < c->nfs; i++) if (c->fs[i].off < off + w && off < c->fs[i].off + 8) return i; return -1; }
+static int fs_store(St *c, int64_t off, int w, int isfp, int64_t d) {
+    int i;
+    for (i = 0; i < c->nfs;) {
+        if (c->fs[i].off < off + w && off < c->fs[i].off + 8) {
+            if (c->fs[i].off == off && w == 8) { c->fs[i] = c->fs[--c->nfs]; continue; }
+            c->fs[i].pz = 1;
+        }
+        i++;
+    }
+    if (!isfp) return 0;
+    if (c->nfs == 16) return T_UNDECIDABLE;
+    c->fs[c->nfs].off = off; c->fs[c->nfs].d = d; c->fs[c->nfs].pz = 0; c->nfs++;
+    return 0;
+}
+static int setfp(St *c, int r, int64_t d) {
+    if (r == RSP) return T_RSP_WRITE;
+    c->r &= (uint16_t)~(1u << r); c->pz &= (uint16_t)~(1u << r); c->fp |= (uint16_t)(1u << r); c->fd[r] = d;
+    return 0;
+}
 
 /* A memory operand: 0 none, 1 a slot at *off from the entry rsp, 2 rsp-based at no constant offset, 3 anywhere else. */
 static int mem(const ObjcIns *x, const uint8_t *at, const St *c, int64_t *off) {
@@ -92,22 +119,33 @@ static int mem(const ObjcIns *x, const uint8_t *at, const St *c, int64_t *off) {
                    at[i] == 0x3E || at[i] == 0x26)) break;
     }
     base = x->sib ? x->sibbase : (x->mod == 0 && (x->rm & 7) == 5) ? -1 : x->rm;
-    if (seg || x->riprel || base != RSP) return 3;
+    if (base >= 0 && (c->pz >> base & 1)) return 4;
+    if (x->sib && x->sibindex >= 0 && ((c->pz | c->fp) >> x->sibindex & 1)) return 4;
+    if (seg || x->riprel || base < 0 || (base != RSP && !(c->fp >> base & 1))) return 3;
     if ((x->sib && x->sibindex >= 0) || a32 || x->dispscaled || (x->map == 1 && x->op == 0xA3)) return 2;
-    *off = c->d + x->mdisp;
+    *off = (base == RSP ? c->d : c->fd[base]) + x->mdisp;
     return 1;
 }
 static int load(const St *c, int k, int64_t off, int w, int *t) {
+    if (k == 4) return T_RSP_ALIAS;
+    if (k == 1 && fs_hit(c, off, w) >= 0) return T_RSP_ALIAS;
     if (k == 1 && sget(c, off, w)) *t = 1;
+    if (k == 2 && c->nfs) return T_RSP_ALIAS;
+    if (R1 && k == 2) { if (sany(c, -SLO)) *t = 1; return 0; }
     return k == 2 && sany(c, -SLO) ? T_SLOT_OFFSET : 0;
 }
 static int store(St *c, int k, int64_t off, int w, int t) {
-    if (k == 1) return sset(c, off, w, t);
+    if (k == 4) return T_RSP_ALIAS;
+    if (k == 1) { fs_store(c, off, w, 0, 0); return sset(c, off, w, t); }
     if (k == 2) return T_SLOT_OFFSET;
     return k == 3 && t ? T_STORE : 0;
 }
 static int wr(St *c, int r, int w, int t) {
     if (r == RSP) return T_RSP_WRITE;
+    if ((c->fp | c->pz) >> r & 1) {
+        c->fp &= (uint16_t)~(1u << r);
+        if (w < 4) c->pz |= (uint16_t)(1u << r); else c->pz &= (uint16_t)~(1u << r);
+    }
     if (w < 4) t |= c->r >> r & 1;
     c->r = (uint16_t)(t ? c->r | 1u << r : c->r & ~(1u << r));
     return 0;
@@ -132,6 +170,10 @@ static int step(const Ctx *k, St *c, size_t i, int *fall, long *to) {
     }
     mk = mem(x, at, c, &off);
     if (f < 0) {
+        if (mk == 4 || (objc_x86_gpr_reads(x0, 1) & (c->fp | c->pz) & ~(mk == 1 ? 0xFFFF : 0))) return T_RSP_ALIAS;
+        if (mk == 1 && fs_hit(c, off, 64) >= 0) return T_RSP_ALIAS;
+        if (objc_x86_gpr_reads(x0, 0) & (c->fp | c->pz)) return T_RSP_ALIAS;
+        { uint16_t gw = objc_x86_gpr_writes(x0); if (gw != 0xFFFF) { c->pz |= (uint16_t)(gw & c->fp); c->fp &= (uint16_t)~gw; } }
         if (objc_x86_gpr_reads(x0, 1) & c->r) return T_OPAQUE;
         if (mk == 1 && sget(c, off, 64)) return T_OPAQUE;
         if (rd & 1u << RSP) return T_RSP_ALIAS;
@@ -143,6 +185,27 @@ static int step(const Ctx *k, St *c, size_t i, int *fall, long *to) {
         return 0;
     }
     if (f == F_NOP || f == F_ENDBR) return 0;
+    if (R2 && (x->rex & 8) && !x->p66) {
+        uint16_t src = (uint16_t)(c->fp | 1u << RSP);
+        if (f == F_MOV_RM && x->mod == 3 && (src >> x->reg & 1)) return setfp(c, x->rm, x->reg == RSP ? c->d : c->fd[x->reg]);
+        if (f == F_MOV_REG && x->mod == 3 && (src >> x->rm & 1)) return setfp(c, x->reg, x->rm == RSP ? c->d : c->fd[x->rm]);
+        if (f == F_MOV_RM && mk && (c->fp >> x->reg & 1)) {
+            if (mk != 1) return T_RSP_ALIAS;
+            if ((e = sset(c, off, 8, 0))) return e;
+            return fs_store(c, off, 8, 1, c->fd[x->reg]);
+        }
+        if (f == F_MOV_REG && mk == 1) {
+            int h = fs_hit(c, off, 8);
+            if (h >= 0 && c->fs[h].off == off && !c->fs[h].pz) return setfp(c, x->reg, c->fs[h].d);
+        }
+        if (f == F_LEA && mk == 1) return setfp(c, x->reg, off);
+        if (f == F_GRP1 && op != 0x80 && x->mod == 3 && (c->fp >> x->rm & 1) && (rg == 0 || rg == 5)) {
+            c->fd[x->rm] += rg == 0 ? x->imm : -x->imm;
+            return 0;
+        }
+    }
+    if (mk == 4 || (objc_x86_gpr_reads(x0, 0) & (c->fp | c->pz))) return T_RSP_ALIAS;
+    if (f == F_LEA && mk == 2) return T_RSP_ALIAS;
     if (rd & 1u << RSP) return T_RSP_ALIAS;
     t = (rd & c->r) != 0;
     w = (op & 1) ? osz(x) : 1;
@@ -184,7 +247,7 @@ static int step(const Ctx *k, St *c, size_t i, int *fall, long *to) {
     case F_LEA: {
         int base = x->sib ? x->sibbase : x->rm, idx = x->sib ? x->sibindex : -1;
         if (x->riprel) t = x->riptarget >= k->fn && x->riptarget < k->end;
-        else if (base == RSP) return T_RSP_ALIAS;
+        else if (base == RSP || (base >= 0 && ((c->fp | c->pz) >> base & 1))) return T_RSP_ALIAS;
         else t = (base >= 0 && (c->r >> base & 1)) || (idx >= 0 && (c->r >> idx & 1));
         return wr(c, x->reg, osz(x), t);
     }
@@ -207,9 +270,11 @@ static int step(const Ctx *k, St *c, size_t i, int *fall, long *to) {
         if (f == F_PUSHI) t = 0;
         if (mk && (e = load(c, mk, off, w, &t))) return e;
         c->d -= w;
+        fs_store(c, c->d, w, 0, 0);
         return sset(c, c->d, w, t);
     case F_POP: case F_POPF: case F_POPM:
         w = x->p66 ? 2 : 8;
+        if (fs_hit(c, c->d, w) >= 0) return T_RSP_ALIAS;
         t = sget(c, c->d, w);
         c->d += w;
         if (f == F_POPF) return 0;
@@ -229,7 +294,8 @@ static int step(const Ctx *k, St *c, size_t i, int *fall, long *to) {
     }
     case F_RET:
         *fall = 0;
-        return c->r || sany(c, c->d < 0 ? c->d : 0) ? T_RET : 0;
+        { int q; for (q = 0; q < c->nfs; q++) if (c->fs[q].off + 8 > (c->d < 0 ? c->d : 0)) return T_RET; }
+        return c->r || c->fp || c->pz || sany(c, c->d < 0 ? c->d : 0) ? T_RET : 0;
     }
     return T_UNDECIDABLE;
 }
@@ -240,6 +306,26 @@ static int join(St *to, const St *from) {
     if (!to->on) { *to = *from; return 1; }
     if (to->d != from->d) return -T_MERGE;
     if ((to->r | from->r) != to->r) { to->r |= from->r; grew = 1; }
+    {
+        int r, a, b2;
+        uint16_t pz = (uint16_t)(to->pz | from->pz);
+        for (r = 0; r < 16; r++) {
+            int ft = to->fp >> r & 1, ff = from->fp >> r & 1;
+            if ((ft || ff) && !(ft && ff && to->fd[r] == from->fd[r])) { pz |= (uint16_t)(1u << r); }
+        }
+        if (pz != to->pz || (to->fp & ~pz) != to->fp) { to->fp &= (uint16_t)~pz; to->pz = pz; grew = 1; }
+        for (a = 0; a < to->nfs; a++) {
+            int same = 0;
+            for (b2 = 0; b2 < from->nfs; b2++)
+                if (from->fs[b2].off == to->fs[a].off && from->fs[b2].d == to->fs[a].d && from->fs[b2].pz == to->fs[a].pz) same = 1;
+            if (!same && !to->fs[a].pz) { to->fs[a].pz = 1; grew = 1; }
+        }
+        for (b2 = 0; b2 < from->nfs; b2++) {
+            int found = 0;
+            for (a = 0; a < to->nfs; a++) if (to->fs[a].off == from->fs[b2].off) found = 1;
+            if (!found) { if (to->nfs == 16) return -T_UNDECIDABLE; to->fs[to->nfs] = from->fs[b2]; to->fs[to->nfs++].pz = 1; grew = 1; }
+        }
+    }
     for (i = 0; i < NB; i++) if ((to->s[i] | from->s[i]) != to->s[i]) { to->s[i] |= from->s[i]; grew = 1; }
     return grew;
 }

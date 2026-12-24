@@ -166,6 +166,21 @@ tail_lea_partial_clean|PART_CLEAN|store|^movq %rcx, .*\(%rip\)
 tail_lea_own_prefix|OWN_PREFIX|store|^movq %rax, .*\(%rip\)
 tail_lea_fs_never_slot|FS|store|^movq %rax, %fs:
 EOF
+  # Unadopted prototype: with tail-taint.c built -DR1=1 -DR2=1 and TAIL_R1R2 set, R1's and R2's controls.
+  if [ -n "${TAIL_R1R2:-}" ]; then
+    while IFS='|' read -r tn td tr tp; do
+      on "$tn" standalone || continue
+      standalone "t-$td" -DTAIL_TAINT "-DTAIL_T_$td" </dev/null
+      sunk "$tn" "$T/s-t-$td" "$tr" "$tp" </dev/null
+    done <<'EOF'
+x_r1_union_stored|X_R1|store|^movq %rdx, .*\(%rip\)
+x_fp_call_argument|X_FP_ARG|call|^callq
+x_fp_stored_global|X_FP_GLOBAL|rsp-alias|^movq %rcx, .*\(%rip\)
+x_fp_unknown_adjust|X_FP_UNKNOWN|rsp-alias|^addq %rdi, %rcx
+x_fp_slot_then_rsp|X_FP_SLOT|store|^movq %rdx, .*\(%rip\)
+x_fp_saved_reloaded|X_FP_SAVE|store|^movq %rsi, .*\(%rip\)
+EOF
+  fi
   # spec: src/objc/macho-reader.c tails_compute -- a lea'd address called through is an indirect transfer, which keeps
   #       the tail code before the taint is asked.
   standalone t-callreg -DTAIL_TAINT -DTAIL_T_CALLREG

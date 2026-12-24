@@ -223,6 +223,68 @@ Lt_test:
 	adoxq %rax, %rcx
 	xorl %eax, %eax
 	movq %rcx, _tail_global(%rip)
+#elif defined(TAIL_T_X_R1)
+	subq $16, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rsp)
+	xorl %eax, %eax
+	movq (%rsp,%rcx,8), %rdx
+	movq %rdx, _tail_global(%rip)
+	xorl %edx, %edx
+	addq $16, %rsp
+#elif defined(TAIL_T_X_FP_ARG)
+	subq $16, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rsp)
+	xorl %eax, %eax
+	leaq 8(%rsp), %rdi
+	callq _main
+	xorl %edi, %edi
+	addq $16, %rsp
+#elif defined(TAIL_T_X_FP_GLOBAL)
+	subq $16, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rsp)
+	xorl %eax, %eax
+	movq %rsp, %rcx
+	movq %rcx, _tail_global(%rip)
+	xorl %ecx, %ecx
+	addq $16, %rsp
+#elif defined(TAIL_T_X_FP_UNKNOWN)
+	subq $16, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rsp)
+	xorl %eax, %eax
+	movq %rsp, %rcx
+	addq %rdi, %rcx
+	movq (%rcx), %rdx
+	xorl %ecx, %ecx
+	addq $16, %rsp
+#elif defined(TAIL_T_X_FP_SLOT)
+	subq $16, %rsp
+	movq %rsp, %rcx
+	leaq Ltable(%rip), %rax
+	movq %rax, 8(%rcx)
+	xorl %eax, %eax
+	xorl %ecx, %ecx
+	movq 8(%rsp), %rdx
+	movq %rdx, _tail_global(%rip)
+	xorl %edx, %edx
+	addq $16, %rsp
+#elif defined(TAIL_T_X_FP_SAVE)
+	subq $16, %rsp
+	leaq Ltable(%rip), %rax
+	movq %rax, (%rsp)
+	xorl %eax, %eax
+	leaq (%rsp), %rcx
+	movq %rcx, 8(%rsp)
+	xorl %ecx, %ecx
+	movq 8(%rsp), %rdx
+	movq (%rdx), %rsi
+	xorl %edx, %edx
+	movq %rsi, _tail_global(%rip)
+	xorl %esi, %esi
+	addq $16, %rsp
 #elif defined(TAIL_T_OPAQUE)
 	leaq Ltable(%rip), %rax
 	popcntq %rax, %rcx
