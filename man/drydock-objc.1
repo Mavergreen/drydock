@@ -80,7 +80,8 @@ A function\(aqs bytes after its last reachable terminator, up to the next functi
 A tail is read as data, and no reference from it counts, only when nothing reaches it: no branch, symbol, rebase, unwind entry, landing pad, export or method implementation points into it, and no address of it taken inside the function can escape.
 Anything the reader cannot decide leaves the tail code.
 The walk that decides whether such an address can escape refuses it, among other ways out, when it may still be in a register or a tracked stack slot at a call or a branch out of the function, or in a register or a stack slot at or above the stack pointer at a return; a tail excuse waives that walk for one reviewed function, whose bytes it pins.
-These are the ways in it does not model, each hand-built only:
+The walk assumes the function\(aqs callers follow the System V x86\-64 ABI: they enter it only at its start, by a call, and read nothing it leaves below the stack pointer once it returns; and that each function it calls returns to the instruction after the call.
+These are the ways in it does not model, none known to be compiler\-generated:
 .IP \[bu] 2
 an address of the function or its prefix, got elsewhere (another function\(aqs lea, the GOT, a rebased pointer, an argument), offset into the tail;
 .IP \[bu] 2
