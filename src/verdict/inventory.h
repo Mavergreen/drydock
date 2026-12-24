@@ -1,10 +1,14 @@
-/* inventory.h -- every member of a verdict's INPUTs, walked once, and the members a check reads staged into one
- * private temporary tree: $TMPDIR/drydock-verdict.XXXXXX/rN/<path inside its root>, one directory per root.
+/* inventory.h -- every member of a verdict's INPUTs, walked once, and the bytes a check reads staged into one
+ * private temporary directory, $TMPDIR/drydock-verdict.XXXXXX.
  *
- * A root is an INPUT directory, a single-file INPUT, or a zip, jar or ASAR. Staged are x86_64 Mach-O images (a fat file
- * as its x86_64 slice, thin), links (as relative symlinks to a target in the same root), Info.plist, *.nib,
- * what a *.storyboardc holds, and Assets.car. When a fat member holds both an x86_64 and an x86_64h slice, its root gets a
- * twin, rN.h, where that member is its x86_64h slice and every other member is as in rN. */
+ * A staged file is named for its member's index, mN (and mNh for a fat file's x86_64h slice), never for its path:
+ * no name's length, case or shape can change what is staged, on any host. Staged are x86_64 Mach-O images (a fat
+ * file as its x86_64 slice, thin, or its x86_64h slice when that is its only x86 slice), Info.plist, *.nib, what a
+ * *.storyboardc holds, and Assets.car. Directories and links are not staged; the tree is the members' addresses.
+ *
+ * A root is an INPUT directory, a single-file INPUT, or a zip, jar or ASAR: what an address inside it is relative
+ * to. When two INPUTs have the same name, each such INPUT's addresses start with "#N:", N its position among the
+ * INPUTs, counting from 1. */
 #ifndef DRYDOCK_VERDICT_INVENTORY_H
 #define DRYDOCK_VERDICT_INVENTORY_H
 
@@ -20,7 +24,7 @@ typedef struct {
     uint32_t filetype;     /* MH_* of the image staged (the x86_64 slice of a fat file), else 0 */
     int lowered;           /* 1 when `staged` holds the classic lowering of a chained image */
     size_t root;
-    char *staged_h;        /* host path of its x86_64h slice in the root's twin, or NULL */
+    char *staged_h;        /* host path of a fat file's x86_64h slice, when it also has an x86_64 one, or NULL */
     size_t input;          /* the INPUT it is in */
     size_t parent;         /* the fat, ar, zip or ASAR member it is in, or VD_NONE */
     uint32_t cputype, cpusubtype;   /* a thin Mach-O's or a slice's header, else 0 */
@@ -29,11 +33,8 @@ typedef struct {
 } vd_member;
 #define VD_NONE ((size_t)-1)
 typedef struct {
-    char *stage_dir;       /* this root as a directory */
     char *address_prefix;  /* what a path inside it is addressed after: "in/", "x.zip!", or "" for a single file */
     char *address;         /* the root's own address, or NULL for a single-file INPUT */
-    size_t twin;           /* the rN.h of rN, or rN of rN.h; VD_NONE without one */
-    int h;                 /* 1 for an rN.h */
 } vd_root;
 typedef struct { vd_member *m; size_t n; vd_root *roots; size_t nroots; char *stage;
                  size_t *inputs; size_t ninputs;   /* each INPUT's own member */
@@ -41,9 +42,9 @@ typedef struct { vd_member *m; size_t n; vd_root *roots; size_t nroots; char *st
                  void *index; } vd_inventory;
 #define VD_STAGE_FAIL (-5)
 int  vd_inventory_build(const char *const *inputs, int n, const mw_limits *lim, vd_inventory *out); /* MW_OK, MW_UNREADABLE, MW_NOMEM, VD_STAGE_FAIL */
-const char *vd_address_of(const vd_inventory *inv, const char *host_path, char *buf, size_t bufsz); /* NULL outside every root */
-/* 0 when a finding at HOST_PATH is not kept: a path in an rN.h at a member with no x86_64h slice of its own. */
-int  vd_keep(const vd_inventory *inv, const char *host_path);
+/* A staged path's address: its member's, except that a fat file's staged x86_64 slice is ADDRESS!x86_64 when it also
+ * has an x86_64h one, and its staged_h ADDRESS!x86_64h. NULL for a path that is not staged. */
+const char *vd_address_of(const vd_inventory *inv, const char *host_path, char *buf, size_t bufsz);
 void vd_inventory_free(vd_inventory *inv);   /* removes the stage */
 /* "dsym" or "kext" for an address inside a .dSYM or .kext bundle, which 10.9's dyld never loads, else NULL. */
 const char *vd_bundle_out_of_scope(const char *address);

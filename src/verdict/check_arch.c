@@ -48,7 +48,7 @@ int vd_check_arch(vd_ctx *c) {
         const char **names = NULL;
         for (size_t k = i + 1; k < inv->n && inv->m[k].parent == i; k++) {
             const char *name = inv->m[k].address + al + 1;
-            if (!inv->m[k].problem && (!strcmp(name, "x86_64") || !strcmp(name, "x86_64h"))) ok = 1;
+            if (!strcmp(name, "x86_64") || !strcmp(name, "x86_64h")) ok = 1;
             const char **nn = realloc(names, (n + 1) * sizeof *nn);
             if (!nn) { free(names); return 4; }
             names = nn;

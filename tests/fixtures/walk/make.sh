@@ -191,6 +191,11 @@ put('asar-unpacked-in.zip', zf([('app.asar', unpacked_asar, S), ('app.asar.unpac
 # Three members named a.dylib, an x86_64 MH_DYLIB header: the second and third are each a duplicate name.
 x86_dylib = struct.pack('<IiiIIIII', 0xfeedfacf, 0x01000007, 3, 6, 0, 0, 0, 0)
 put('dup-dylib.zip', raw([{'name': b'a.dylib', 'data': x86_dylib} for _ in range(3)]))
+# An x86_64 dylib under a directory 15 levels of 60 bytes deep, about 915 bytes: past a Mac's PATH_MAX under a long TMPDIR.
+deep_dir = '/'.join(['d' * 60] * 15)
+put('deep-path.zip', zf([(deep_dir + '/', b'', S), (deep_dir + '/x.dylib', x86_dylib, S)]))
+# A directory and a dylib whose names differ only in case.
+put('case-clash.zip', zf([('D.DYLIB/', b'', S), ('d.dylib', x86_dylib, S)]))
 # Members of kinds no check covers.
 put('out-of-scope.zip', zf([('A.class', b'\xca\xfe\xba\xbe\x00\x00\x00\x34', S), ('b.js', b'1\n', S), ('c.png', b'\x89PNG\r\n', S)]))
 

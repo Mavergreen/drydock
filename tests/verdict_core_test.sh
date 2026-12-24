@@ -169,6 +169,13 @@ has fat "fat_ok: arm64 slice out of scope" \
   '{"address":"fat.dylib","alternatives":[],"check":"out-of-scope","evidence":{"slice:arm64":"1"},"lowered":false,"remedy":null,"severity":"note","subject":"members of kinds no check covers"}'
 has fat "fat_ok: objc at the member's address" "$(objc fat.dylib)"
 
+# ---- arch_unreadable_slice: an x86_64 slice the walk could not read is not examined, not an arch blocker ----
+verdict fatlim --limits 8,2,4294967296,68719476736,1000 fat.dylib
+exits fatlim "arch_unreadable_slice: exit 1" 1
+lacks fatlim "arch_unreadable_slice: no arch finding" '"check":"arch"'
+has fatlim "arch_unreadable_slice: not examined at the slice" \
+  "{\"address\":\"fat.dylib!x86_64\",\"alternatives\":[],\"check\":\"examined\",\"evidence\":{\"kind\":\"slice\",\"problem\":\"too many members in the input\"},\"lowered\":false,\"remedy\":$NONE_KNOWN,\"severity\":\"blocker\",\"subject\":\"too many members in the input\"}"
+
 # ---- x86_64h_slices ----
 cp "$T/build/fath.dylib" "$T/run/fath.dylib"
 verdict fath fath.dylib
@@ -177,34 +184,27 @@ lacks fath "x86_64h_slices: no arch finding" '"check":"arch"'
 lacks fath "x86_64h_slices: no finding at !x86_64" '"address":"fath\.dylib!x86_64"'
 lacks fath "x86_64h_slices: neither slice out of scope" '"check":"out-of-scope"'
 "$DRV" "$T/run/fath.dylib" >"$T/inv.out" 2>"$T/inv.err"; rc=$?
-want=$(printf 'fath.dylib\tfat\t0\tr0/fath.dylib\t3\tr0.h/fath.dylib\t8\t6')
-[ "$rc" = 0 ] && grep -qxF "$want" "$T/inv.out" && ok "x86_64h_slices: x86_64 staged in r0, x86_64h in r0.h" \
+want=$(printf 'fath.dylib\tfat\t0\tm0\t3\tm0h\t8\t6')
+[ "$rc" = 0 ] && grep -qxF "$want" "$T/inv.out" && ok "x86_64h_slices: x86_64 staged as m0, x86_64h as m0h" \
   || bad "x86_64h_slices: staging" "exit $rc, $(cat "$T/inv.out" "$T/inv.err")"
+# Staged files are named for the member's index, never its path: only images and resources are staged, each
+# mapped back to its address.
 mkdir -p "$T/run/both/sub"
 cp "$T/build/fath.dylib" "$T/run/both/sub/fath.dylib"
 cp "$T/build/x86.dylib" "$T/run/both/lib.dylib"
 ln -s sub/fath.dylib "$T/run/both/alias.dylib"
 "$DRV" "$T/run/both" >"$T/inv.out" 2>"$T/inv.err"; rc=$?
-for row in 'map	r0/sub/fath.dylib	both/sub/fath.dylib!x86_64	1' 'map	r0.h/sub/fath.dylib	both/sub/fath.dylib!x86_64h	1' \
-           'map	r0/lib.dylib	both/lib.dylib	1' 'map	r0.h/lib.dylib	both/lib.dylib	0' 'map	r0/alias.dylib	both/alias.dylib	1' \
-           'map	r0.h/alias.dylib	both/alias.dylib	0' 'map	r0.h/sub	both/sub	0'; do
-  grep -qxF "$row" "$T/inv.out" && ok "x86_64h_slices: $row" || bad "x86_64h_slices: $row" "exit $rc, $(cat "$T/inv.out" "$T/inv.err")"
-done
-[ "$(readlink "$T/run/both/alias.dylib")" = sub/fath.dylib ] || bad "x86_64h_slices: the link fixture" "$(readlink "$T/run/both/alias.dylib")"
+want=$(printf 'map\tm2\tboth/lib.dylib\nmap\tm4\tboth/sub/fath.dylib!x86_64\nmap\tm4h\tboth/sub/fath.dylib!x86_64h')
+[ "$rc" = 0 ] && [ "$(grep '^map' "$T/inv.out")" = "$want" ] && ok "staging: images by index, mapped to their addresses" \
+  || bad "staging: the map" "exit $rc, $(cat "$T/inv.out" "$T/inv.err")"
 rm -rf "$T/run/both"
-"$DRV" "$FIX/links.zip" >"$T/inv.out" 2>"$T/inv.err"; rc=$?
-for row in 'links.zip!F.framework/F	link	1	r1/F.framework/F	Versions/Current/F	-	-	-' \
-           'links.zip!F.framework/Versions/Current	link	1	r1/F.framework/Versions/Current	A	-	-	-'; do
-  grep -qxF "$row" "$T/inv.out" && ok "staging: a zip's framework links, relative in its root: $row" \
-    || bad "staging: links.zip" "exit $rc, $(cat "$T/inv.out" "$T/inv.err")"
-done
 cp "$T/build/h.dylib" "$T/run/h.dylib"
 verdict thinh h.dylib
 lacks thinh "x86_64h_slices: a thin x86_64h dylib has no arch finding" '"check":"arch"'
 has thinh "x86_64h_slices: a thin x86_64h dylib is judged at its own address" "$(objc h.dylib)"
 "$DRV" "$T/run/fat.dylib" >"$T/inv.out" 2>&1
-want=$(printf 'fat.dylib\tfat\t0\tr0/fat.dylib\t3\t-\t-\t6')
-grep -qxF "$want" "$T/inv.out" && ok "x86_64h_slices: no r0.h without an x86_64h slice" || bad "fat_ok staging" "$(cat "$T/inv.out")"
+want=$(printf 'fat.dylib\tfat\t0\tm0\t3\t-\t-\t6')
+grep -qxF "$want" "$T/inv.out" && ok "x86_64h_slices: no m0h without an x86_64h slice" || bad "fat_ok staging" "$(cat "$T/inv.out")"
 
 # ---- link_elsewhere_note ----
 mkdir -p "$T/run/in/docs"
@@ -255,29 +255,67 @@ has dup "duplicate_member_findings: the third, its subject #2" \
 keys=$(findings dup | sed 's/^{"address":\("[^"]*"\).*"check":\("[^"]*"\).*"subject":\(".*"\)}$/\1 \2 \3/' | sort | uniq -d)
 [ -s "$T/dup.json" ] && [ -z "$keys" ] && ok "duplicate_member_findings: keys unique" || bad "duplicate_member_findings: keys" "$keys"
 
+# ---- same_name_inputs: two INPUTs named alike are told apart, each counting its own findings ----
+mkdir -p "$T/run/a" "$T/run/b"
+cp "$FIX/truncated-inside.zip" "$T/run/a/s.zip"
+cp "$FIX/out-of-scope.zip" "$T/run/b/s.zip"
+verdict same a/s.zip b/s.zip
+exits same "same_name_inputs: exit 1" 1
+[ "$(sed -n 1,2p "$T/same.out")" = "$(printf '#1:s.zip: 1 blockers, 0 speculative, 2 notes\n#2:s.zip: ready to try')" ] \
+  && ok "same_name_inputs: a summary line each, by position" || bad "same_name_inputs: summary" "$(cat "$T/same.out")"
+has same "same_name_inputs: the first's blocker at its own address" \
+  "{\"address\":\"#1:s.zip!cut.zip\",\"alternatives\":[],\"check\":\"examined\",\"evidence\":{\"kind\":\"zip\",\"problem\":\"no end of central directory\"},\"lowered\":false,\"remedy\":$NONE_KNOWN,\"severity\":\"blocker\",\"subject\":\"no end of central directory\"}"
+has same "same_name_inputs: the second's note at its own address" \
+  '{"address":"#2:s.zip","alternatives":[],"check":"out-of-scope","evidence":{"class":"1","js":"1","png":"1"},"lowered":false,"remedy":null,"severity":"note","subject":"members of kinds no check covers"}'
+grep -qF '"inputs":[{"address":"#1:s.zip","kind":"zip","sha256":' "$T/same.json" && grep -qF '{"address":"#2:s.zip","kind":"zip"' "$T/same.json" \
+  && ok "same_name_inputs: inputs addressed alike" || bad "same_name_inputs: inputs" "$(cat "$T/same.json")"
+verdict diff a/s.zip "$FIX/out-of-scope.zip"
+[ "$(sed -n 1,2p "$T/diff.out")" = "$(printf 's.zip: 1 blockers, 0 speculative, 2 notes\nout-of-scope.zip: ready to try')" ] \
+  && ok "same_name_inputs: distinct names keep their names" || bad "same_name_inputs: distinct" "$(cat "$T/diff.out")"
+rm -rf "$T/run/a" "$T/run/b"
+
+# ---- name_shape: a path past a Mac's PATH_MAX under a long TMPDIR, and a directory and file differing in case ----
+LONG=$T/l
+while [ ${#LONG} -lt 880 ]; do LONG=$LONG/llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll; done
+mkdir -p "$LONG" "$T/s"
+cp "$FIX/deep-path.zip" "$FIX/case-clash.zip" "$T/run/"
+for name in deep-path case-clash; do
+  (cd "$T/run" && TMPDIR=$LONG "$V" $TABLES --report "$T/$name.long.json" "$name.zip") >"$T/$name.long.out" 2>"$T/$name.long.err"
+  lrc=$?
+  verdict "$name" "$name.zip"
+  exits "$name" "name_shape: $name.zip is ready to try" 0
+  [ "$lrc" = 0 ] && cmp -s "$T/$name.json" "$T/$name.long.json" && ok "name_shape: $name.zip, the same report under a ${#LONG}-byte TMPDIR" \
+    || bad "name_shape: $name.zip under a long TMPDIR" "exit $lrc, $(cat "$T/$name.long.out" "$T/$name.long.err")"
+done
+has deep-path "name_shape: the deep dylib judged" "$(objc "deep-path.zip!$(awk 'BEGIN { for (i = 0; i < 15; i++) { for (j = 0; j < 60; j++) printf "d"; printf "/" } }')x.dylib")"
+has case-clash "name_shape: the dylib beside D.DYLIB/ judged" "$(objc case-clash.zip!d.dylib)"
+[ -z "$(ls -A "$LONG")" ] && ok "name_shape: no stage left in the long TMPDIR" || bad "name_shape: stage left" "$(ls -A "$LONG")"
+
 # ---- report_independent_of_location ----
-mkdir -p "$T/a/in/docs" "$T/deeper/x/y/in/docs" "$T/tmp1" "$T/tmp2" "$T/elsewhere"
+mkdir -p "$T/a/in/docs" "$T/deeper/x/y/in/docs" "$T/elsewhere"
 for d in "$T/a/in" "$T/deeper/x/y/in"; do
   cp "$T/build/x86.dylib" "$d/lib.dylib"
   cp "$T/build/arm.dylib" "$d/a.dylib"
   cp "$T/build/fath.dylib" "$d/fath.dylib"
-  cp "$FIX/asar-in.zip" "$FIX/out-of-scope.zip" "$d/"
+  cp "$FIX/asar-in.zip" "$FIX/out-of-scope.zip" "$FIX/deep-path.zip" "$FIX/case-clash.zip" "$d/"
   ln -s ../../outside "$d/docs/l"
   ln -s lib.dylib "$d/alias.dylib"
 done
-(cd "$T/elsewhere" && TMPDIR=$T/tmp1 "$V" $TABLES --report "$T/loc1.json" "$T/a/in") >"$T/loc1.out" 2>"$T/loc1.err"; rc1=$?
-(cd / && TMPDIR=$T/tmp2 "$V" $TABLES --report "$T/loc2.json" "$T/deeper/x/y/in/") >"$T/loc2.out" 2>"$T/loc2.err"; rc2=$?
+(cd "$T/elsewhere" && TMPDIR=$T/s "$V" $TABLES --report "$T/loc1.json" "$T/a/in") >"$T/loc1.out" 2>"$T/loc1.err"; rc1=$?
+(cd / && TMPDIR=$LONG "$V" $TABLES --report "$T/loc2.json" "$T/deeper/x/y/in/") >"$T/loc2.out" 2>"$T/loc2.err"; rc2=$?
 [ "$rc1" = 1 ] && [ "$rc2" = 1 ] && cmp -s "$T/loc1.json" "$T/loc2.json" && cmp -s "$T/loc1.out" "$T/loc2.out" \
   && ok "report_independent_of_location: identical report and summary" \
   || bad "report_independent_of_location" "exit $rc1/$rc2, $(cat "$T/loc1.err" "$T/loc2.err"); $(cmp "$T/loc1.json" "$T/loc2.json")"
 if [ ! -s "$T/loc1.json" ] || [ ! -s "$T/loc1.out" ]; then bad "report_independent_of_location: no host path" "no report"
 elif grep -qF "$T" "$T/loc1.json" "$T/loc2.json" "$T/loc1.out" "$T/loc2.out"; then bad "report_independent_of_location: no host path" "$(grep -F "$T" "$T/loc1.json" | head -c 300)"
 else ok "report_independent_of_location: no host path, no TMPDIR"; fi
-[ "$rc1" = 1 ] && [ -z "$(ls -A "$T/tmp1" "$T/tmp2" | grep -v ':$' | grep -v '^$')" ] && ok "report_independent_of_location: both TMPDIRs empty afterwards" \
-  || bad "report_independent_of_location: stage left behind" "$(ls -AR "$T/tmp1" "$T/tmp2")"
+[ "$rc1" = 1 ] && [ -z "$(ls -A "$T/s")" ] && [ -z "$(ls -A "$LONG")" ] && ok "report_independent_of_location: both TMPDIRs (${#LONG} and ${#T}+2 bytes) empty afterwards" \
+  || bad "report_independent_of_location: stage left behind" "$(ls -AR "$T/s" "$LONG")"
 
 # ---- deterministic ----
-(cd "$T/elsewhere" && "$V" $TABLES --report "$T/det.json" "$T/a/in") >/dev/null 2>&1
+mkdir "$T/det"
+(cd "$T/elsewhere" && TMPDIR=$T/det "$V" $TABLES --report "$T/det.json" "$T/a/in") >/dev/null 2>&1
+[ -z "$(ls -A "$T/det")" ] && ok "deterministic: no stage left behind" || bad "deterministic: stage left" "$(ls -A "$T/det")"
 cmp -s "$T/loc1.json" "$T/det.json" && ok "deterministic: two runs, identical bytes" || bad "deterministic" "$(cmp "$T/loc1.json" "$T/det.json")"
 [ "$(tail -c 1 "$T/det.json" | od -An -tx1 | tr -d ' ')" = 7d ] && ok "deterministic: ends at '}', no newline" \
   || bad "deterministic: last byte" "$(tail -c 1 "$T/det.json" | od -An -tx1)"

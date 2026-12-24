@@ -1,11 +1,9 @@
 /* verdict-inventory-driver.c -- test tool, never installed: what vd_inventory_build staged for INPUT..., a TSV row
- * per member: address, kind, root, staged path (from the stage), its cpusubtype (a staged link's text), staged_h
- * path, its cpusubtype, filetype; "-" for each absent. Then, for each staged path, vd_address_of and vd_keep, as "map PATH ADDRESS KEEP".
+ * per member: address, kind, root, staged path (from the stage), its cpusubtype, staged_h path, its cpusubtype,
+ * filetype; "-" for each absent. Then, for each staged path, vd_address_of, as "map PATH ADDRESS".
  *   verdict-inventory-driver INPUT... */
-#define _XOPEN_SOURCE 700
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "verdict/inventory.h"
 
@@ -31,10 +29,7 @@ int main(int argc, char **argv) {
         const vd_member *m = &inv.m[i];
         printf("%s\t%s\t%zu", m->address, mw_kind_name(m->kind), m->root);
         put_rel(&inv, m->staged);
-        char text[4096];
-        ssize_t k = m->kind == MW_LINK && m->staged ? readlink(m->staged, text, sizeof text - 1) : -1;
-        if (k >= 0) printf("\t%.*s", (int)k, text);
-        else sub(m->kind == MW_DIR ? NULL : m->staged);
+        sub(m->staged);
         put_rel(&inv, m->staged_h);
         sub(m->staged_h);
         if (m->filetype) printf("\t%u\n", m->filetype);
@@ -46,17 +41,8 @@ int main(int argc, char **argv) {
             const char *p = h ? inv.m[i].staged_h : inv.m[i].staged;
             if (!p) continue;
             const char *a = vd_address_of(&inv, p, buf, sizeof buf);
-            printf("map\t%s\t%s\t%d\n", p + strlen(inv.stage) + 1, a ? a : "-", vd_keep(&inv, p));
+            printf("map\t%s\t%s\n", p + strlen(inv.stage) + 1, a ? a : "-");
         }
-    for (size_t i = 0; i < inv.n; i++) {   /* each member's copy in its root's twin */
-        const vd_member *m = &inv.m[i];
-        size_t t = inv.roots[m->root].twin;
-        char twin[4096];
-        if (!m->staged || m->staged_h || t == VD_NONE) continue;
-        snprintf(twin, sizeof twin, "%s%s", inv.roots[t].stage_dir, m->staged + strlen(inv.roots[m->root].stage_dir));
-        const char *a = vd_address_of(&inv, twin, buf, sizeof buf);
-        printf("map\t%s\t%s\t%d\n", twin + strlen(inv.stage) + 1, a ? a : "-", vd_keep(&inv, twin));
-    }
     vd_inventory_free(&inv);
     return 0;
 }

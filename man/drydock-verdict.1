@@ -59,7 +59,7 @@ A thin x86_64h image is judged as it is.
 The subject is the walk\(aqs problem, and the remedy \fBnone-known\fR.
 An ASAR\(aqs member that is \fBunpacked file not reachable\fR is a note instead, when its \fB.asar.unpacked\fR sibling was walked in the same container, which is judged at its own address.
 A link with a problem is a note.
-A member that cannot be copied, for a name that is not a path inside its container, or that differs from another\(aqs only in case, is \fBcannot be staged:\fR and the reason.
+A verdict never depends on a member\(aqs name being long or differing from another\(aqs only in case, nor on where the temporary directory is: images are copied there under names of their own.
 When a check fails on one image, that image gets an \fBexamined\fR blocker whose subject is the check and why, and every other image is still judged.
 .IP \[bu] 2
 \fBout-of-scope\fR, a note for each \fBINPUT\fR: the members no check covers, counted by lowercased extension, \fB(none)\fR or \fB(other)\fR, and as \fBobject\fR (Mach-O objects and archive members), \fBdsym\fR, \fBkext\fR, and \fBslice:\fIARCH\fR for a fat file\(aqs slices other than x86_64 and x86_64h.
@@ -87,6 +87,7 @@ A finding holds \fBseverity\fR (\fBblocker\fR, \fBspeculative\fR or \fBnote\fR),
 A remedy holds \fBkind\fR (\fBretarget\fR, \fBrecipe\fR, \fBtool\fR, \fBback-fill\fR, \fBrebuild\fR or \fBnone-known\fR), \fBtext\fR, \fBlines\fR, \fBtool\fR, \fBprovider\fR and \fBspeculative\fR.
 A finding with nothing to do has a null remedy.
 An address is a member\(aqs, as under \fBAddresses\fR, with \fB!x86_64\fR or \fB!x86_64h\fR for a fat file judged by both slices; a finding about the whole run has the empty address.
+When two \fBINPUT\fRs have the same name, each of them is addressed, here and in the summary, with \fB#\fIN\fB:\fR before its name, \fIN\fR its position among the \fBINPUT\fRs from 1, as \fB#2:s.zip\fR.
 .IP \[bu] 2
 \fBdraft_recipe\fR: the recipe remedies\(aq lines, by address, and \fBdraft_recipe_note\fR, that they were derived from static findings and never tested.
 .SH SUMMARY
