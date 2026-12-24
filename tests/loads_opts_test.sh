@@ -265,6 +265,86 @@ drv s2.tsv --symbols --confine A A/bin/p
 symrow "symbols_unknown: and through an outside load" s2.tsv _x unknown
 
 # ============================================================================
+# opts_lookup: the input read by name through mld_opts.lookup, never from the host
+# ============================================================================
+# The images sit at host paths no name below spells; only the map ties a name to a file.
+mkdir -p L E
+printf 'int la(void) { return 1; }\n' >la.c
+printf 'int lb(void) { return 2; }\n' >lb.c
+printf 'int lr(void) { return 3; }\n' >lr.c
+dylib stash/libb.dylib @loader_path/libb.dylib lb.c
+printf 'int lb(void);\nint la(void) { return lb(); }\n' >la2.c
+dylib L/m1 @loader_path/../lib/liba.dylib la2.c stash/libb.dylib
+dylib L/m2 @loader_path/libb.dylib lb.c
+for n in up cyc nos gone; do dylib "stash/lib$n.dylib" "@loader_path/../lib/$n.dylib" lr.c; done
+dylib stash/librc.dylib @rpath/librc.dylib lr.c
+dylib stash/librs.dylib @rpath/librs.dylib lr.c
+dylib stash/libab.dylib /opt/drydock-test-absent/libab.dylib lr.c
+cat >lx.c <<'EOF2'
+int la(void); int lr(void);
+int main(void) { return la() + lr(); }
+EOF2
+"$CC" $FF -nodefaultlibs -o L/m0 lx.c L/m1 stash/libup.dylib stash/libcyc.dylib stash/libnos.dylib stash/libgone.dylib \
+    stash/librc.dylib stash/librs.dylib stash/libab.dylib -rpath @loader_path/../ra -rpath @loader_path/../rb libSystem.B.dylib
+cat >map.tsv <<EOF2
+/v/bin/x	found	$T/L/m0
+/v/bin/../lib/liba.dylib	found	$T/L/m1
+/v/bin/../lib/libb.dylib	found	$T/L/m2
+/v/bin/../lib/up.dylib	outside	/v/lib/up
+/v/bin/../lib/cyc.dylib	cycle	/v/lib/cyc
+/v/bin/../lib/nos.dylib	noslice	-
+/v/bin/../ra/librc.dylib	cycle	/v/ra
+/v/bin/../rb/librc.dylib	outside	-
+/v/bin/../rb/librs.dylib	found	$T/stash/librs.dylib
+/opt/drydock-test-absent/libab.dylib	found	$T/L/m2
+EOF2
+drv l0.tsv --lookup map.tsv --root E /v/bin/x
+[ "$drv_rc" -eq 0 ] && awk -F'\t' 'NR == 2' l0.tsv | grep -qxF "$(printf '0\t-\tentry\t-\t/v/bin/x\tfound\t-')" \
+    && ok "opts_lookup: FILE itself is read through the lookup, its row path the name" || bad "opts_lookup: FILE" "exit $drv_rc: $(cat l0.tsv l0.tsv.err)"
+row "opts_lookup: found, the row path the name asked" l0.tsv @loader_path/../lib/liba.dylib found /v/bin/../lib/liba.dylib loader_path
+row "opts_lookup: beside a found image, by its name" l0.tsv @loader_path/libb.dylib found /v/bin/../lib/libb.dylib loader_path
+row "opts_lookup: outside, the path where it stopped" l0.tsv @loader_path/../lib/up.dylib outside /v/lib/up loader_path
+row "opts_lookup: cycle, the path of the link" l0.tsv @loader_path/../lib/cyc.dylib cycle /v/lib/cyc loader_path
+row "opts_lookup: noslice" l0.tsv @loader_path/../lib/nos.dylib no-slice /v/bin/../lib/nos.dylib loader_path
+row "opts_lookup: a name the lookup lacks is missing" l0.tsv @loader_path/../lib/gone.dylib missing - loader_path
+row "opts_lookup: an @rpath with a cycle and an outside candidate is cycle, the cycle's path" l0.tsv @rpath/librc.dylib cycle /v/ra -
+row "opts_lookup: an @rpath found through its second candidate" l0.tsv @rpath/librs.dylib found /v/bin/../rb/librs.dylib "rpath:@loader_path/../rb"
+row "opts_lookup: an absolute name is read under root, never through the lookup" l0.tsv /opt/drydock-test-absent/libab.dylib missing - absolute
+grep -q '^lookup /opt/' l0.tsv.err && bad "opts_lookup: absolute name asked of the lookup" "$(cat l0.tsv.err)" \
+    || ok "opts_lookup: the lookup is never asked an absolute name"
+drv l1.tsv --lookup map.tsv /v/bin/x
+row "opts_lookup: without root, an absolute name off the system is outside" l1.tsv /opt/drydock-test-absent/libab.dylib outside - absolute
+drv l2.tsv --lookup map.tsv --root E /v/bin/nonesuch
+[ "$drv_rc" -eq 3 ] && grep -qF '/v/bin/nonesuch: cannot open or read' l2.tsv.err \
+    && ok "opts_lookup: a FILE the lookup lacks is unreadable" || bad "opts_lookup: FILE missing" "exit $drv_rc: $(cat l2.tsv l2.tsv.err)"
+drv l3.tsv --symbols --lookup map.tsv --root E /v/bin/x
+symrow "opts_lookup: symbols through an outside load are unknown" l3.tsv _lr unknown
+symrow "opts_lookup: symbols through a found load are not-floor" l3.tsv _la not-floor
+# The executable's tree is the host's, read within exec_confine, never through the lookup: what is beside it too.
+mkdir -p J/lib/s4
+printf 'int d4(void) { return 4; }\n' >d4.c
+dylib J/lib/s4/libd4.dylib @loader_path/libd4.dylib d4.c
+printf 'int d4(void);\nint jvm(void) { return d4(); }\n' >jvm4.c
+dylib J/lib/s4/libjvm4.dylib @executable_path/../lib/s4/libjvm4.dylib jvm4.c J/lib/s4/libd4.dylib
+printf 'int jvm(void);\nint jni4(void) { return jvm(); }\n' >jni4.c
+"$CC" $FF -nodefaultlibs -dynamiclib -install_name /opt/jni4.dylib -o L/m4 jni4.c J/lib/s4/libjvm4.dylib libSystem.B.dylib
+printf '/v/jni4.dylib\tfound\t%s\n' "$T/L/m4" >map4.tsv
+drv l4.tsv --lookup map4.tsv --root E --exec "$T/J/bin/java" --exec-confine J /v/jni4.dylib
+row "opts_lookup: --exec's tree is read from the host" l4.tsv @executable_path/../lib/s4/libjvm4.dylib found "$T/J/bin/../lib/s4/libjvm4.dylib" executable_path
+row "opts_lookup: and what is beside an image found there" l4.tsv @loader_path/libd4.dylib found "$T/J/bin/../lib/s4/libd4.dylib" loader_path
+grep -q "^lookup $T" l4.tsv.err && bad "opts_lookup: a host path asked of the lookup" "$(cat l4.tsv.err)" \
+    || ok "opts_lookup: no host path is asked of the lookup"
+# cxx-runtimes of one root named through the lookup
+printf 'int cx(void) { return 5; }\n' >cx.c
+dylib stash/libcxx.dylib /usr/lib/libc++.1.dylib cx.c
+printf 'int cx(void);\nint main(void) { return cx(); }\n' >cxm.c
+"$CC" $FF -nodefaultlibs -o L/m5 cxm.c stash/libcxx.dylib libSystem.B.dylib
+printf '/v/app/x\tfound\t%s\n' "$T/L/m5" >map5.tsv
+drv l5.tsv --cxx --lookup map5.tsv --root E /v/app/x
+[ "$drv_rc" -eq 0 ] && grep -qxF "$(printf '/v/app/x\texecutable\tlibc++\t/usr/lib/libc++.1.dylib\t/usr/lib/libc++.1.dylib\tno\t/v/app/x')" l5.tsv \
+    && ok "opts_lookup: cxx-runtimes of a root named through the lookup" || bad "opts_lookup: cxx" "exit $drv_rc: $(cat l5.tsv l5.tsv.err)"
+
+# ============================================================================
 # symbols_reads_once
 # ============================================================================
 drv r0.tsv --symbols p0
