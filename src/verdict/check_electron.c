@@ -2,9 +2,9 @@
  *
  * In an Electron app B, the images reachable in the load graph only through the runtime (Electron Framework.framework
  * and the Helper apps, vd_member.electron) would not be loaded at all once B is converted, so what blocks them is the
- * electron blocker at B: each of their blockers becomes speculative, citing it. The graph is each executable of B
- * resolved through the runtime (vd_lookup_graph reads an image staging could not lower by its load commands), plus
- * every load the loads check found. An image any image outside that set reaches, without passing through the
+ * electron blocker at B: each of their blockers becomes speculative, citing it. The graph is every image of B,
+ * resolved (vd_lookup_graph reads an image staging could not lower by its load commands, so a refused one is a root
+ * too), plus every load the loads check found. An image any image outside that set reaches, without passing through the
  * runtime, is judged as usual. So is every member of a framework one of them lives in, unless such an image reaches
  * it: that framework's helpers (Squirrel's ShipIt) go with it. */
 /* platform: strndup under -std=c99: _XOPEN_SOURCE on glibc, _DARWIN_C_SOURCE keeps the rest visible on a Mac */
@@ -61,7 +61,16 @@ static int at_member(const char *address, const char *member) {
     return !strncmp(address, member, l) && (!address[l] || address[l] == '!');
 }
 
-/* The executables of B, resolved through the runtime, into X. 0, or 4. */
+/* Whether member M is an image the load graph can read: staged, or with a graph copy of its load commands. */
+static int graph_image(const vd_member *m) {
+    if (m->problem || (m->kind != MW_MACHO && m->kind != MW_FAT) || m->in_ar || vd_bundle_out_of_scope(m->address))
+        return 0;
+    if (m->filetype == 0x1 || m->filetype == 0xa || m->filetype == 0xb) return 0;
+    return m->staged || m->img[0].graph_copy;
+}
+
+/* Every image of B, the runtime's among them, resolved into X: an executable as itself, any other image with
+ * @executable_path unknown. 0, or 4. */
 static int resolve_app(vd_ctx *c, const char *b, size_t bl, edges *x) {
     const vd_inventory *inv = c->inv;
     vd_lookup *l = NULL;
@@ -71,12 +80,11 @@ static int resolve_app(vd_ctx *c, const char *b, size_t bl, edges *x) {
     int rc = vd_resolve_open(c, &env);
     for (size_t i = 0; i < inv->n && !rc; i++) {
         const vd_member *m = &inv->m[i];
-        if (m->problem || !vd_is_image(m) || !m->staged || m->filetype != MH_EXECUTE_ || strncmp(m->address, b, bl) ||
-            m->address[bl] != '/')
-            continue;
+        if (!graph_image(m) || strncmp(m->address, b, bl) || m->address[bl] != '/') continue;
         char *name = vd_lookup_name(l, i), *exec_name = NULL;
         mld_opts o;
-        if (!name || vd_resolve_opts(c, &env, l, MLD_EXEC_SELF, VD_NONE, &exec_name, &o)) { free(name); rc = 4; break; }
+        int mode = m->filetype == MH_EXECUTE_ ? MLD_EXEC_SELF : MLD_EXEC_UNKNOWN;
+        if (!name || vd_resolve_opts(c, &env, l, mode, VD_NONE, &exec_name, &o)) { free(name); rc = 4; break; }
         graph_ctx g = { l, x, i, name };
         vd_quiet k;
         vd_lookup_top(l, i, 0);

@@ -104,6 +104,50 @@ matches both "runtime_only: once the main executable loads Dep, its floor is a b
 counts both "runtime_only: and nothing cites the electron blocker" '"electron_finding_at"' 0
 rm -rf "$T/run/E.app"
 
+# ---- refused: a main executable and an Electron Framework staging refuses for their chained fixups (more than 32
+#      segments) are read for the load graph by their load commands; what the main executable loads keeps its
+#      blockers even when the runtime loads it too, and what only the runtime loads cites the electron blocker ----
+segs() {  # FILE: C defining 33 ints, each in a segment of its own
+  i=0; : >"$1"
+  while [ $i -lt 33 ]; do printf 'int s%d __attribute__((section("__S%d,__d"))) = %d;\n' $i $i $i >>"$1"; i=$((i + 1)); done
+}
+A="$T/run/R.app/Contents"
+FW=$A/Frameworks
+EF="$FW/Electron Framework.framework/Versions/A"
+HA="$FW/R Helper.app/Contents/MacOS"
+mkdir -p "$A/MacOS" "$A/Resources" "$EF" "$HA" "$FW/Shared.framework/Versions/A" "$FW/RtOnly.framework/Versions/A"
+for d in Shared RtOnly; do
+  printf 'int %s(void) { return 1; }\n' "$d" >"$T/build/$d.c"
+  "$CC" -mmacosx-version-min=11.0 -nodefaultlibs -dynamiclib -install_name "@rpath/$d.framework/Versions/A/$d" \
+    -o "$FW/$d.framework/Versions/A/$d" "$T/build/$d.c" "$SYS" || exit 1
+done
+segs "$T/build/segs.c"
+printf 'int Shared(void);\nint RtOnly(void);\nint ef(void) { return Shared() + RtOnly(); }\n' >"$T/build/ref.c"
+"$CC" -mmacosx-version-min=12.0 -Wl,-fixup_chains -nodefaultlibs -dynamiclib \
+  -install_name '@rpath/Electron Framework.framework/Versions/A/Electron Framework' -o "$EF/Electron Framework" \
+  "$T/build/ref.c" "$T/build/segs.c" "$FW/Shared.framework/Versions/A/Shared" "$FW/RtOnly.framework/Versions/A/RtOnly" \
+  "$SYS" || exit 1
+printf 'int ef(void);\nint Shared(void);\nint main(void) { return ef() + Shared(); }\n' >"$T/build/rm.c"
+"$CC" -mmacosx-version-min=12.0 -Wl,-fixup_chains -nodefaultlibs -o "$A/MacOS/R" "$T/build/rm.c" "$T/build/segs.c" \
+  "$EF/Electron Framework" "$FW/Shared.framework/Versions/A/Shared" -rpath @executable_path/../Frameworks "$SYS" || exit 1
+printf 'int ef(void);\nint main(void) { return ef(); }\n' >"$T/build/rh.c"
+"$CC" $VT_FF -nodefaultlibs -o "$HA/R Helper" "$T/build/rh.c" "$EF/Electron Framework" \
+  -rpath @executable_path/../../.. "$SYS" || exit 1
+mkasar "$A/Resources/app.asar" '{"files":{"main.js":{"size":3,"offset":"0"}}}' 'x;
+'
+verdict rf R.app
+RF='R.app/Contents/Frameworks'
+# Electron Framework is built the same way, and as a runtime member has no finding of its own: RtOnly, which only
+# its load commands name, is the evidence that its graph copy was read.
+matches rf "refused: the main executable is refused for its chained fixups, so it is read by its load commands alone" \
+  '^\{"address":"R.app/Contents/MacOS/R",.*"check":"examined",.*"severity":"blocker","subject":"chained-fixups: more than 32 LC_SEGMENT_64 commands'
+matches rf "refused: Shared, which the refused main executable loads, keeps its floor blocker" \
+  "^\\{\"address\":\"$RF/Shared.framework/Versions/A/Shared\",.*\"check\":\"floor\",.*\"severity\":\"blocker\",\"subject\":\"11.0\"\\}\$"
+matches rf "refused: RtOnly, which only the refused Electron Framework loads, is speculative, citing the electron blocker" \
+  "^\\{\"address\":\"$RF/RtOnly.framework/Versions/A/RtOnly\",.*\"check\":\"floor\",.*\"electron_finding_at\":\"R.app\".*\"severity\":\"speculative\",\"subject\":\"11.0\"\\}\$"
+counts rf "refused: only RtOnly cites it" '"electron_finding_at"' 1
+rm -rf "$T/run/R.app"
+
 # ---- asar_platform: an unpacked entry the input lacks is a note when its prebuild directory names another
 #      platform or arch, and a blocker for darwin-x64, a darwin build holding x64, or a path naming none ----
 mkdir -p "$T/run/as"
