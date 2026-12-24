@@ -21,7 +21,7 @@ bad() { echo "FAIL $1: $2"; fails=$((fails + 1)); }
 TABLES="--floor $ROOT/reference/loads/floor.tsv --exports $ROOT/reference/loads/exports.tsv.gz"
 REFS="--references $ROOT/reference/objc --resource-references $ROOT/reference/resources"
 # The report's digest (tests/lib/report-digest.sh), one for every host.
-DIGEST=6184094e499da395aa021eebd2d11040d000bb727e827dc8c05f8e79ec1c8d08
+DIGEST=f05a8609037d19053ed7a1670686cce32d051d04ef5029a3e9b90a516d604524
 APP="$NAME!Paseo.app"
 RES="$APP/Contents/Resources"
 # app.asar's index names node-pty prebuilds for other platforms as unpacked, which the zip does not hold.
@@ -106,26 +106,30 @@ awk -F'\t' -v a="$ESB" '$1 == a && $2 == "floor" && $3 == "blocker" && $4 == "11
 
 # ---- app.asar and its unpacked sibling ----
 # Each app.asar member that says "unpacked file not reachable" is a note when app.asar.unpacked holds it, and a
-# blocker only when the zip holds no such file.
+# note too when the zip lacks it and its prebuilds/<platform>-<arch>/ directory is another than darwin-x64.
 awk -F'\t' -v p="$RES/app.asar!" 'index($1, p) == 1 && $2 == "examined"' "$T/rows" >"$T/asar"
 awk -F'\t' -v p="$RES/app.asar!" -v u="$RES/app.asar.unpacked/" -v m="$T/members" '
   BEGIN { while ((getline l < m) > 0) M[l] = 1 }
   { s = u substr($1, length(p) + 1)
     if ($4 != "unpacked file not reachable") print "subject " $0
     else if ((s in M) && $3 != "note") print "present, not a note: " $0
-    else if (!(s in M) && $3 != "blocker") print "absent, not a blocker: " $0
+    else if (!(s in M) && $3 != "note") print "absent, not a note: " $0
     else if (s in M) n++
     else a++ }
   END { print "present " n + 0 > (m ".present"); print "absent " a + 0 > (m ".absent") }' "$T/asar" >"$T/asar.bad"
-[ ! -s "$T/asar.bad" ] && ok "every unpacked member app.asar.unpacked holds is a note, every one it lacks a blocker" \
+[ ! -s "$T/asar.bad" ] && ok "every unpacked member is a note, held by app.asar.unpacked or not" \
   || bad "app.asar's unpacked members" "$(head -5 "$T/asar.bad")"
 [ "$(cat "$T/members.present")" != "present 0" ] && ok "app.asar: $(cat "$T/members.present") unpacked members found beside it" \
   || bad "app.asar" "no unpacked member found beside it, so the rule above proves nothing"
 [ "$(cat "$T/members.absent")" = "absent $ABSENT" ] && ok "app.asar: $ABSENT unpacked members the zip lacks" \
   || bad "app.asar's absent unpacked members" "$(cat "$T/members.absent"), pinned $ABSENT"
-awk -F'\t' -v p="$RES/app.asar!" '$2 == "examined" && $3 == "blocker" && index($1, p) == 1 &&
-    index($1, p "node_modules/node-pty/prebuilds/") != 1' "$T/rows" >"$T/absent.other"
-[ ! -s "$T/absent.other" ] && ok "each absent one is a node-pty prebuild" || bad "absent unpacked members" "$(cat "$T/absent.other")"
+grep -o '"address":"[^"]*","alternatives":\[\],"check":"examined","evidence":{[^}]*"platform":"[^"]*"' "$T/r.json" |
+  awk -v p="\"address\":\"$RES/app.asar!node_modules/node-pty/prebuilds/" '{
+    q = index($0, "\"platform\":\""); d = substr($0, q + 12, length($0) - q - 12)
+    if (index($0, p d "/") != 1 || d == "darwin-x64") print "not another platform'"'"'s node-pty prebuild: " $0; else n++ }
+  END { print "platform " n + 0 }' >"$T/plat"
+[ "$(cat "$T/plat")" = "platform $ABSENT" ] && ok "each absent one is a node-pty prebuild for another platform, saying which" \
+  || bad "absent unpacked members" "$(cat "$T/plat")"
 
 # ---- the zip's framework symlinks ----
 grep -q '	link	' "$T/walk" && ok "the zip holds symlinks" || bad "the walk" "no link in the zip"

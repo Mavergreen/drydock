@@ -86,6 +86,43 @@ static const char *scope_label(const vd_inventory *inv, const vd_member *m, char
     }
 }
 
+static int in_list(const char *s, size_t n, const char *const *list) {
+    for (; *list; list++)
+        if (strlen(*list) == n && !strncmp(s, *list, n)) return 1;
+    return 0;
+}
+
+/* The path component of ADDRESS naming another platform or arch than darwin x86_64, as node's
+   prebuilds/<platform>-<arch>[+<arch>...]/ does, into out; 0 if none does. */
+static int other_platform(const char *address, char out[64]) {
+    static const char *const os[] = {"darwin", "linux", "win32", "freebsd", "openbsd", "netbsd", "android",
+                                     "sunos", "aix", NULL};
+    static const char *const arch[] = {"x64", "ia32", "arm", "arm64", "armv7", "ppc64", "ppc64le", "s390x",
+                                       "riscv64", "loong64", "mips64el", "universal", NULL};
+    for (const char *c = address; *c;) {
+        const char *e = c + strcspn(c, "/!");
+        const char *dash = memchr(c, '-', (size_t)(e - c));
+        if (*e && dash && in_list(c, (size_t)(dash - c), os) && (size_t)(e - c) < 64) {
+            int ok = 1, ours = 0;
+            for (const char *a = dash + 1; ok && a <= e;) {
+                const char *ae = a + strcspn(a, "+/!");
+                if (ae > e) ae = e;
+                ok = in_list(a, (size_t)(ae - a), arch);
+                if (ok && ((ae - a == 3 && !strncmp(a, "x64", 3)) || (ae - a == 9 && !strncmp(a, "universal", 9)))) ours = 1;
+                a = ae + 1;
+            }
+            if (ok) {
+                if (!strncmp(c, "darwin", 6) && dash - c == 6 && ours) return 0;
+                memcpy(out, c, (size_t)(e - c));
+                out[e - c] = 0;
+                return 1;
+            }
+        }
+        c = *e ? e + 1 : e;
+    }
+    return 0;
+}
+
 typedef struct { char label[48]; size_t n; } tally;
 
 static int addr_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
@@ -121,9 +158,14 @@ int vd_check_examined(vd_ctx *c) {
                     const char *key = sib;
                     if (!bsearch(&key, sorted, inv->n, sizeof *sorted, addr_cmp)) { free(sib); sib = NULL; }
                 }
-                vd_finding *f = vd_add(c->fs, m->address, "examined", m->problem, sib ? VD_NOTE : VD_BLOCKER);
+                char plat[64];
+                int other = !sib && p && p->kind == MW_ASAR && (!strcmp(m->problem, "unpacked file not reachable") ||
+                                                       !strcmp(m->problem, "unpacked file missing")) &&
+                            other_platform(m->address + strlen(p->address), plat);
+                vd_finding *f = vd_add(c->fs, m->address, "examined", m->problem, sib || other ? VD_NOTE : VD_BLOCKER);
                 if (!f || vd_ev_str(f, "kind", mw_kind_name(m->kind)) || vd_ev_str(f, "problem", m->problem) ||
-                    (sib && vd_ev_str(f, "sibling", sib)) || (!sib && vd_remedy(f, VD_R_NONE_KNOWN, NONE_KNOWN, 0)))
+                    (sib && vd_ev_str(f, "sibling", sib)) || (other && vd_ev_str(f, "platform", plat)) ||
+                    (!sib && !other && vd_remedy(f, VD_R_NONE_KNOWN, NONE_KNOWN, 0)))
                     rc = 4;
                 free(sib);
                 continue;

@@ -845,7 +845,7 @@ drydock_add_test(NAME verdict_runtimes COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/te
 set_tests_properties(verdict_runtimes PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
 drydock_add_test(NAME verdict_members COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_members_test.sh)
 set_tests_properties(verdict_members PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE};DRYDOCK_MKBPLIST=$<TARGET_FILE:verdict-mkbplist>")
-# platform: host-agnostic -- one cause, one blocker for what only an Electron runtime loads.
+# platform: host-agnostic -- one cause, one blocker for what only an Electron runtime loads; other-platform ASAR entries.
 drydock_add_test(NAME verdict_electron COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_electron_test.sh)
 set_tests_properties(verdict_electron PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
 if(APPLE)

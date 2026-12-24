@@ -1,6 +1,6 @@
 #!/bin/sh
 # platform: host-agnostic -- drydock-verdict on Electron apps built here with clang22: one cause, one blocker for
-#   what only the runtime loads; nothing it builds is run
+#   what only the runtime loads, and an ASAR's unpacked entries for another platform; nothing it builds is run
 #   usage: verdict_electron_test.sh   (DRYDOCK_VERDICT names the drydock-verdict to run)
 # Report assertions are on the report's exact bytes: one finding per line.
 set -u
@@ -103,6 +103,24 @@ matches both "runtime_only: once the main executable loads Dep, its floor is a b
   "^\\{\"address\":\"$DEP/Dep\",.*\"check\":\"floor\",.*\"severity\":\"blocker\",\"subject\":\"11.0\"\\}\$"
 counts both "runtime_only: and nothing cites the electron blocker" '"electron_finding_at"' 0
 rm -rf "$T/run/E.app"
+
+# ---- asar_platform: an unpacked entry the input lacks is a note when its prebuild directory names another
+#      platform or arch, and a blocker for darwin-x64, a darwin build holding x64, or a path naming none ----
+mkdir -p "$T/run/as"
+e='{"size":4,"unpacked":true}'
+mkasar "$T/run/as/app.asar" "{\"files\":{\"prebuilds\":{\"files\":{\"linux-x64\":{\"files\":{\"a.node\":$e}},\"win32-arm64\":{\"files\":{\"a.node\":$e}},\"darwin-arm64\":{\"files\":{\"a.node\":$e}},\"darwin-x64\":{\"files\":{\"a.node\":$e}},\"darwin-x64+arm64\":{\"files\":{\"a.node\":$e}},\"weird\":{\"files\":{\"a.node\":$e}}}}}}"
+verdict asar as
+P='as/app.asar!prebuilds'
+for d in linux-x64 win32-arm64 darwin-arm64; do
+  matches asar "asar_platform: $d is a note, saying the platform" \
+    "^\\{\"address\":\"$P/$d/a.node\",.*\"check\":\"examined\",\"evidence\":\\{.*\"platform\":\"$d\".*\"severity\":\"note\""
+done
+for d in darwin-x64 'darwin-x64+arm64' weird; do
+  de=$(printf '%s' "$d" | sed 's/+/\\+/g')
+  matches asar "asar_platform: $d is a blocker" \
+    "^\\{\"address\":\"$P/$de/a.node\",.*\"check\":\"examined\",.*\"severity\":\"blocker\",\"subject\":\"unpacked file missing\"\\}\$"
+done
+counts asar "asar_platform: three examined blockers" '"check":"examined",.*"severity":"blocker"' 3
 
 echo "verdict_electron_test: $fails failure(s)"
 [ "$fails" -eq 0 ] || exit 1
