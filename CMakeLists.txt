@@ -719,6 +719,13 @@ foreach(t reference-set reference-rebuild iterm2-acceptance)
 endforeach()
 # platform: that repro is on one maintainer's Mac alone; elsewhere the test skips, which the guest's suite would refuse.
 set_property(TEST objc_attest_codex APPEND PROPERTY LABELS not-in-guest)
+# platform: the codex #52 artifact is on a maintainer's host, named by DRYDOCK_CODEX_ARTIFACT; elsewhere the test skips
+# (77), which the guest's suite would refuse; on Linux it is macos-only.
+drydock_macos_test(objc_tail_codex "a maintainer test: it measures the codex #52 artifact DRYDOCK_CODEX_ARTIFACT names"
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/objc/objc-tail-codex-test.sh")
+set_tests_properties(objc_tail_codex PROPERTIES TIMEOUT 7200 ENVIRONMENT
+  "DRYDOCK_OBJC=${DRYDOCK_OBJC_EXE};SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS}")
+set_property(TEST objc_tail_codex APPEND PROPERTY LABELS not-in-guest)
 
 # Hermetic: the grow, every base-relative re-baser, mg_verify and mg_plausible,
 # against synthetic images built in memory. -Wno-unused-function because
