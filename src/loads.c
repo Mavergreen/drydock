@@ -46,21 +46,29 @@ static int grow(void **v, size_t *cap, size_t n, size_t each) {
     return 0;
 }
 
+/* The whole of `path`, a regular file or a pipe: read to end of file, so a FIFO is read once. */
 static int read_whole(const char *path, uint8_t **out, size_t *outlen) {
     int fd = open(path, O_RDONLY);
     struct stat st;
     if (fd < 0) return -1;
     if (fstat(fd, &st) != 0 || st.st_size < 0) { close(fd); return -1; }
-    size_t size = (size_t)st.st_size, off = 0;
-    uint8_t *buf = malloc(size ? size : 1);
+    size_t cap = S_ISREG(st.st_mode) ? (size_t)st.st_size + 1 : 65536, off = 0;
+    uint8_t *buf = malloc(cap);
     if (!buf) { close(fd); return -1; }
-    while (off < size) {
-        ssize_t n = read(fd, buf + off, size - off);
-        if (n <= 0) { free(buf); close(fd); return -1; }
+    for (;;) {
+        if (off == cap) {
+            if (cap > SIZE_MAX / 2) { free(buf); close(fd); return -1; }
+            uint8_t *bigger = realloc(buf, cap * 2);
+            if (!bigger) { free(buf); close(fd); return -1; }
+            buf = bigger; cap *= 2;
+        }
+        ssize_t n = read(fd, buf + off, cap - off);
+        if (n < 0) { free(buf); close(fd); return -1; }
+        if (n == 0) break;
         off += (size_t)n;
     }
     close(fd);
-    *out = buf; *outlen = size;
+    *out = buf; *outlen = off;
     return 0;
 }
 
@@ -390,6 +398,7 @@ typedef struct { char *f[7]; int depth, machinery; } g_row;
 
 typedef struct {
     const char *file, *root;
+    mld_opts o;              /* o.root is root */
     const mld_floor *floor;
     node **nodes; size_t nn, capn;
     g_row *rows; size_t nr, capr;
@@ -447,7 +456,7 @@ mem:
 
 /* Reads a host file into a new node. SL_FOUND with *out set, SL_NONE, or an
  * MLD_ error already reported. */
-static int load_host(const char *path, node **out) {
+static int load_host_keep(const char *path, node **out, uint8_t **keep, size_t *keepsize) {
     uint8_t *buf;
     size_t size;
     mi_image im;
@@ -467,16 +476,19 @@ static int load_host(const char *path, node **out) {
     lc_ctx c = { n, path, 0 };
     mi_each_lc(&im, node_lc, &c);
     n->machinery = c.bad ? -1 : image_machinery(&im);
-    free(buf);
-    if (c.bad) { node_free(n); return c.bad; }
+    if (c.bad) { free(buf); node_free(n); return c.bad; }
     if (n->machinery < 0) {
         fprintf(stderr, WHAT ": %s: its symbol table or export trie is malformed\n", path);
+        free(buf);
         node_free(n);
         return MLD_MALFORMED;
     }
+    if (keep) { *keep = buf; *keepsize = size; } else free(buf);
     *out = n;
     return SL_FOUND;
 }
+
+static int load_host(const char *path, node **out) { return load_host_keep(path, out, NULL, NULL); }
 
 static node *floor_node(const mld_floor *f, long i) {
     const fl_image *im = &f->img[i];
@@ -500,7 +512,7 @@ mem:
 }
 
 /* One candidate path's outcome. */
-enum { R_FOUND, R_FLOOR, R_NOSLICE, R_MISSING, R_UNRESOLVED };
+enum { R_FOUND, R_FLOOR, R_NOSLICE, R_MISSING, R_UNRESOLVED, R_UNKNOWN, R_OUTSIDE };
 typedef struct { int status; char *path; node *n; } cand;
 
 static int is_system(const char *p) {
@@ -521,6 +533,58 @@ static char *join(const char *a, size_t alen, const char *b) {
 static char *beside(const char *base, const char *rest) {
     const char *slash = strrchr(base, '/');
     return slash ? join(base, (size_t)(slash - base) + 1, rest) : dup_s(rest);
+}
+
+/* `p` as an absolute path with '.', '..' and doubled slashes folded away, or NULL (out of memory). */
+static char *absnorm(const char *p) {
+    char cwd[PATH_MAX];
+    size_t pl = strlen(p), cl = 0;
+    if (p[0] != '/') {
+        if (!getcwd(cwd, sizeof cwd)) return NULL;
+        cl = strlen(cwd);
+    }
+    char *out = malloc(cl + pl + 3), *w;
+    if (!out) return NULL;
+    w = out;
+    *w = '\0';
+    for (int pass = 0; pass < 2; pass++) {
+        const char *q = pass == 0 ? (cl ? cwd : "") : p;
+        while (*q) {
+            while (*q == '/') q++;
+            if (!*q) break;
+            const char *e = strchr(q, '/');
+            size_t n = e ? (size_t)(e - q) : strlen(q);
+            if (n == 1 && q[0] == '.') { /* nothing */ }
+            else if (n == 2 && q[0] == '.' && q[1] == '.') { while (w > out && *--w != '/') ; }
+            else { *w++ = '/'; memcpy(w, q, n); w += n; }
+            *w = '\0';
+            q += n;
+        }
+    }
+    if (w == out) { out[0] = '/'; out[1] = '\0'; }
+    return out;
+}
+
+static int path_within(const char *dir, const char *p) {
+    size_t dl = strlen(dir);
+    if (dl == 1) return 1;
+    return !strncmp(p, dir, dl) && (p[dl] == '/' || p[dl] == '\0');
+}
+
+/* 1 when reading the host path `p` stays inside `confine`, as written and as the
+ * file system resolves it (a symlink cannot lead out); 0 when it does not or
+ * cannot be told (out of memory): then it is never read. */
+static int confined(const char *confine, const char *p) {
+    char rp[PATH_MAX], rc[PATH_MAX];
+    char *np = absnorm(p), *nc = absnorm(confine);
+    int ok = np && nc && path_within(nc, np);
+    if (ok && realpath(p, rp)) {
+        const char *base = realpath(confine, rc) ? rc : nc;
+        ok = path_within(base, rp);
+    }
+    free(np);
+    free(nc);
+    return ok;
 }
 
 static int try_host(graph *g, const char *hp, cand *c) {
@@ -610,10 +674,14 @@ static char *one_slash(const char *p) {
     return s;
 }
 
-/* `p` on the target system when `virt`, else on the host. */
-static int try_path(graph *g, const char *p, int virt, cand *c) {
+/* `p` on the target system when `virt`, else on the host, where a read outside
+ * `confine` (when set) is not made: status R_OUTSIDE. */
+static int try_path(graph *g, const char *p, int virt, const char *confine, cand *c) {
     memset(c, 0, sizeof *c);
-    if (!virt) return try_host(g, p, c);
+    if (!virt) {
+        if (confine && !confined(confine, p)) { c->status = R_OUTSIDE; return 0; }
+        return try_host(g, p, c);
+    }
     if (is_system(p)) {
         if (g->root) {
             char *hp;
@@ -636,7 +704,10 @@ static int try_path(graph *g, const char *p, int virt, cand *c) {
         c->status = R_FLOOR;
         return 0;
     }
-    if (!g->root) return try_host(g, p, c);
+    if (!g->root) {
+        if (confine && !confined(confine, p)) { c->status = R_OUTSIDE; return 0; }
+        return try_host(g, p, c);
+    }
     char *hp;
     if (under_root(g, p, &hp)) return g->rc;
     int r = try_host(g, hp, c);
@@ -646,13 +717,31 @@ static int try_path(graph *g, const char *p, int virt, cand *c) {
 
 static void cand_drop(cand *c) { free(c->path); node_free(c->n); memset(c, 0, sizeof *c); }
 
+/* Where @executable_path/REST is read, per the options: *p is malloc'd (NULL for
+ * MLD_EXEC_UNKNOWN, where it is read nowhere), *confine is the directory it is read within. */
+static int exec_path(graph *g, const char *rest, char **p, const char **confine) {
+    *p = NULL;
+    *confine = g->o.confine;
+    if (g->o.exec_mode == MLD_EXEC_UNKNOWN) return 0;
+    if (g->o.exec_mode == MLD_EXEC_FILE && g->o.executable) {
+        *confine = g->o.exec_confine;
+        *p = beside(g->o.executable, rest);
+    } else {
+        *p = beside(g->file, rest);
+    }
+    return *p ? 0 : oom(g);
+}
+
 /* Resolves `name` as `n` loads it; *via is malloc'd or NULL for "-". */
 static int resolve(graph *g, const node *n, const chain *ch, const char *name, cand *c, char **via) {
     *via = NULL;
     if (!strncmp(name, "@executable_path/", 17)) {
-        char *p = beside(g->file, name + 17);
-        if (!p) return oom(g);
-        int r = try_path(g, p, 0, c);
+        char *p;
+        const char *confine;
+        if (exec_path(g, name + 17, &p, &confine)) return g->rc;
+        int r;
+        if (!p) { memset(c, 0, sizeof *c); c->status = R_UNKNOWN; r = 0; }
+        else r = try_path(g, p, 0, confine, c);
         free(p);
         if (!(*via = dup_s("executable_path"))) return oom(g);
         return r;
@@ -660,7 +749,7 @@ static int resolve(graph *g, const node *n, const chain *ch, const char *name, c
     if (!strncmp(name, "@loader_path/", 13)) {
         char *p = beside(n->path, name + 13);
         if (!p) return oom(g);
-        int r = try_path(g, p, n->virt, c);
+        int r = try_path(g, p, n->virt, g->o.confine, c);
         free(p);
         if (!(*via = dup_s("loader_path"))) return oom(g);
         return r;
@@ -668,6 +757,7 @@ static int resolve(graph *g, const node *n, const chain *ch, const char *name, c
     if (!strncmp(name, "@rpath/", 7)) {
         cand noslice;
         char *noslice_via = NULL;
+        int unknown = 0, outside = 0;
         memset(&noslice, 0, sizeof noslice);
         memset(c, 0, sizeof *c);
         for (; ch; ch = ch->next) {
@@ -675,11 +765,13 @@ static int resolve(graph *g, const node *n, const chain *ch, const char *name, c
                 const char *rp = ch->n->rpaths[i];
                 char *dir;
                 int virt;
+                const char *confine = g->o.confine;
                 if (!strncmp(rp, "@loader_path/", 13)) {
                     dir = beside(ch->n->path, rp + 13);
                     virt = ch->n->virt;
                 } else if (!strncmp(rp, "@executable_path/", 17)) {
-                    dir = beside(g->file, rp + 17);
+                    if (exec_path(g, rp + 17, &dir, &confine)) { cand_drop(&noslice); free(noslice_via); return g->rc; }
+                    if (!dir) { unknown = 1; continue; }
                     virt = 0;
                 } else if (rp[0] == '/') {
                     dir = dup_s(rp);
@@ -691,7 +783,7 @@ static int resolve(graph *g, const node *n, const chain *ch, const char *name, c
                 char *p = join(dir, strlen(dir), name + 6);
                 free(dir);
                 if (!p) return oom(g);
-                int r = try_path(g, p, virt, c);
+                int r = try_path(g, p, virt, confine, c);
                 free(p);
                 if (r) { cand_drop(&noslice); free(noslice_via); return r; }
                 if (c->status == R_FOUND || c->status == R_FLOOR) {
@@ -705,17 +797,18 @@ static int resolve(graph *g, const node *n, const chain *ch, const char *name, c
                     if (!(noslice_via = join("rpath:", 6, rp))) return oom(g);
                     memset(c, 0, sizeof *c);
                 } else {
+                    if (c->status == R_OUTSIDE) outside = 1;
                     cand_drop(c);
                 }
             }
         }
         if (noslice.path) { *c = noslice; *via = noslice_via; return 0; }
-        c->status = R_MISSING;
+        c->status = unknown ? R_UNKNOWN : outside ? R_OUTSIDE : R_MISSING;
         return 0;
     }
     if (name[0] == '/') {
         if (!(*via = dup_s("absolute"))) return oom(g);
-        return try_path(g, name, 1, c);
+        return try_path(g, name, 1, g->o.confine, c);
     }
     memset(c, 0, sizeof *c);
     c->status = name[0] == '@' ? R_MISSING : R_UNRESOLVED;
@@ -758,7 +851,7 @@ static int adopt(graph *g, node *n) {
     return 0;
 }
 
-static const char *const STATUS[] = { "found", "floor", "no-slice", "missing", "unresolved" };
+static const char *const STATUS[] = { "found", "floor", "no-slice", "missing", "unresolved", "unknown-context", "outside" };
 
 static int visit(graph *g, node *n, const chain *up) {
     if (n->processed) return 0;
@@ -804,18 +897,33 @@ static int visit(graph *g, node *n, const chain *up) {
     return rc;
 }
 
+/* g's options from `o`; *rootdup is o->root without trailing slashes (NULL when empty). 0, or MLD_UNREADABLE. */
+static int graph_opts(graph *g, const mld_opts *o, char **rootdup) {
+    *rootdup = NULL;
+    g->o = *o;
+    if (o->root && *o->root) {
+        size_t rl = strlen(o->root);
+        while (rl > 1 && o->root[rl - 1] == '/') rl--;
+        if (!(*rootdup = dup_n(o->root, rl))) { fprintf(stderr, WHAT ": out of memory\n"); return MLD_UNREADABLE; }
+    }
+    g->root = g->o.root = *rootdup;
+    if (g->o.exec_mode == MLD_EXEC_FILE && !g->o.executable) g->o.exec_mode = MLD_EXEC_SELF;
+    return 0;
+}
+
 int mld_resolve(const char *file, const char *root, const mld_floor *floor,
                 void (*row)(const mld_row *, void *), void *ctx) {
+    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL };
+    return mld_resolve_opts(file, floor, &o, row, ctx);
+}
+
+int mld_resolve_opts(const char *file, const mld_floor *floor, const mld_opts *o,
+                     void (*row)(const mld_row *, void *), void *ctx) {
     graph g;
     memset(&g, 0, sizeof g);
     g.file = file;
     char *rootdup = NULL;
-    if (root && *root) {
-        size_t rl = strlen(root);
-        while (rl > 1 && root[rl - 1] == '/') rl--;
-        if (!(rootdup = dup_n(root, rl))) { fprintf(stderr, WHAT ": out of memory\n"); return MLD_UNREADABLE; }
-    }
-    g.root = rootdup;
+    if (graph_opts(&g, o, &rootdup)) return MLD_UNREADABLE;
     g.floor = floor;
     node *top = NULL;
     int r = load_host(file, &top);
@@ -857,6 +965,7 @@ typedef struct {
     cx_file *f; size_t n, cap;
     char **reached; size_t nreached, capreached;
     const char *entry, *kind, *root;
+    const mld_opts *o;
     void (*row)(const mld_cxx_row *, void *); void *ctx;
     int abis, unresolved, oom;
 } cx;
@@ -1038,6 +1147,7 @@ static int cx_system(const cx *x, const mld_row *r) {
 static void cx_row(const mld_row *r, void *ctx) {
     cx *x = ctx;
     int weak = !strcmp(r->kind, "weak");
+    if (!strcmp(r->status, "unknown-context") || !strcmp(r->status, "outside")) return;
     if (!strcmp(r->status, "no-slice")) {
         fprintf(stderr, CX ": %s: %s load %s has no x86_64 slice%s\n", x->entry, r->kind, r->path,
                 weak ? "; dyld skips it" : "");
@@ -1068,9 +1178,9 @@ static void cx_row(const mld_row *r, void *ctx) {
     }
 }
 
-static int cx_root(cx *x, const char *file, const char *kind, const char *root, const mld_floor *floor) {
-    x->entry = file; x->kind = kind; x->root = root; x->abis = 0;
-    int rc = mld_resolve(file, root, floor, cx_row, x);
+static int cx_root(cx *x, const char *file, const char *kind, const mld_opts *o, const mld_floor *floor) {
+    x->entry = file; x->kind = kind; x->root = o->root; x->abis = 0;
+    int rc = mld_resolve_opts(file, floor, o, cx_row, x);
     if (rc) return rc;
     if (x->oom) { fprintf(stderr, CX ": out of memory\n"); return MLD_UNREADABLE; }
     if (x->abis > 1) {
@@ -1088,6 +1198,12 @@ static const char *cx_kind(uint32_t filetype, int in_bundle) {
 
 int mld_cxx_runtimes(const char *target, const char *root, const mld_floor *floor,
                      void (*row)(const mld_cxx_row *, void *), void *ctx) {
+    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL };
+    return mld_cxx_runtimes_opts(target, floor, &o, row, ctx);
+}
+
+int mld_cxx_runtimes_opts(const char *target, const mld_floor *floor, const mld_opts *o,
+                          void (*row)(const mld_cxx_row *, void *), void *ctx) {
     cx x;
     struct stat st;
     int rc = 0, two = 0;
@@ -1106,7 +1222,7 @@ int mld_cxx_runtimes(const char *target, const char *root, const mld_floor *floo
             fprintf(stderr, CX ": %s: not an executable, bundle or dylib\n", target);
             return MLD_MALFORMED;
         }
-        rc = cx_root(&x, target, cx_kind(ft, 0), root, floor);
+        rc = cx_root(&x, target, cx_kind(ft, 0), o, floor);
         for (size_t i = 0; i < x.nreached; i++) free(x.reached[i]);
         free(x.reached);
         if (rc < 0) return rc;
@@ -1130,7 +1246,7 @@ int mld_cxx_runtimes(const char *target, const char *root, const mld_floor *floo
                 for (size_t j = 0; j < x.nreached && !seen; j++) seen = !strcmp(x.reached[j], real);
                 if (seen) continue;
             }
-            rc = cx_root(&x, f->path, cx_kind(f->filetype, f->in_bundle), root, floor);
+            rc = cx_root(&x, f->path, cx_kind(f->filetype, f->in_bundle), o, floor);
             if (rc == 1) { two = 1; rc = 0; }
         }
     }
@@ -1325,7 +1441,7 @@ static long reexport_image(const mld_floor *f, const char *name, int *oom) {
 const char *mld_symbol_status(const mld_floor *floor, const mld_exports *ex,
                               const char *image_path, const char *symbol) {
     int oom = 0;
-    if (floor != ex->floor) return NULL;
+    if (!floor || !ex || floor != ex->floor) return NULL;
     long top = reexport_image(floor, image_path, &oom);
     if (oom) return NULL;
     if (top < 0) return "not-floor";
@@ -1381,6 +1497,16 @@ static int sy_seq_cmp(const void *a, const void *b) {
 
 int mld_symbols(const char *file, const char *root, const mld_floor *floor, const mld_exports *ex,
                 void (*row)(const mld_sym_row *, void *), void *ctx) {
+    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL };
+    return mld_symbols_opts(file, floor, ex, &o, row, ctx);
+}
+
+int mld_symbols_opts(const char *file, const mld_floor *floor, const mld_exports *ex, const mld_opts *o,
+                     void (*row)(const mld_sym_row *, void *), void *ctx) {
+    if (!floor || !ex) {
+        fprintf(stderr, SY ": no exports table\n");
+        return MLD_MALFORMED;
+    }
     if (floor != ex->floor) {
         fprintf(stderr, SY ": the exports table was opened against another floor table\n");
         return MLD_MALFORMED;
@@ -1389,30 +1515,20 @@ int mld_symbols(const char *file, const char *root, const mld_floor *floor, cons
     memset(&g, 0, sizeof g);
     g.file = file;
     g.floor = floor;
-    char *rootdup = NULL, **at = NULL, *absent = NULL, arch[32];
+    char *rootdup = NULL, **at = NULL, *absent = NULL, *unknown = NULL, arch[32];
     uint8_t *buf = NULL;
     size_t size;
     node *top = NULL;
     sy_binds s;
     mi_image im;
     memset(&s, 0, sizeof s);
-    if (root && *root) {
-        size_t rl = strlen(root);
-        while (rl > 1 && root[rl - 1] == '/') rl--;
-        if (!(rootdup = dup_n(root, rl))) { oom(&g); goto done; }
-    }
-    g.root = rootdup;
-    int r = load_host(file, &top);
+    if (graph_opts(&g, o, &rootdup)) { fail(&g, MLD_UNREADABLE); goto done; }
+    int r = load_host_keep(file, &top, &buf, &size);
     if (r == SL_NONE) {
         fprintf(stderr, SY ": %s: has no x86_64 slice\n", file);
         r = MLD_MALFORMED;
     }
     if (r < 0) { fail(&g, r); goto done; }
-    if (read_whole(file, &buf, &size) != 0) {
-        fprintf(stderr, SY ": %s: cannot open or read\n", file);
-        fail(&g, MLD_UNREADABLE);
-        goto done;
-    }
     if (x86_64_slice(buf, size, &im) != SL_FOUND) {
         fprintf(stderr, SY ": %s: not a readable Mach-O\n", file);
         fail(&g, MLD_MALFORMED);
@@ -1425,7 +1541,8 @@ int mld_symbols(const char *file, const char *root, const mld_floor *floor, cons
         goto done;
     }
     if (s.oom) { oom(&g); goto done; }
-    if (top->nd && (!(at = calloc(top->nd, sizeof *at)) || !(absent = calloc(top->nd, 1)))) { oom(&g); goto done; }
+    if (top->nd && (!(at = calloc(top->nd, sizeof *at)) || !(absent = calloc(top->nd, 1)) ||
+                  !(unknown = calloc(top->nd, 1)))) { oom(&g); goto done; }
     chain here = { top, NULL };
     for (size_t i = 0; i < top->nd; i++) {
         cand c;
@@ -1434,6 +1551,7 @@ int mld_symbols(const char *file, const char *root, const mld_floor *floor, cons
         int rr = resolve(&g, top, &here, top->deps[i].name, &c, &via);
         if (!rr && c.status == R_FLOOR) { at[i] = c.path; c.path = NULL; }
         if (!rr && c.status == R_UNRESOLVED && is_system(top->deps[i].name)) absent[i] = 1;
+        if (!rr && (c.status == R_UNKNOWN || c.status == R_OUTSIDE)) unknown[i] = 1;
         cand_drop(&c);
         free(via);
         if (rr) goto done;
@@ -1458,6 +1576,8 @@ int mld_symbols(const char *file, const char *root, const mld_floor *floor, cons
             if (!(st = mld_symbol_status(floor, ex, at[b->ordinal - 1], b->symbol))) { oom(&g); goto done; }
         } else if (absent[b->ordinal - 1]) {
             st = "missing";
+        } else if (unknown[b->ordinal - 1]) {
+            st = "unknown";
         }
         if (!strcmp(st, "missing") && b->weak) st = "weak-missing";
         mld_sym_row out = { arch, top->deps[b->ordinal - 1].name, b->symbol, st, b->weak };
@@ -1467,6 +1587,7 @@ done:
     if (at) for (size_t i = 0; i < top->nd; i++) free(at[i]);
     free(at);
     free(absent);
+    free(unknown);
     for (size_t i = 0; i < s.n; i++) free(s.b[i].symbol);
     free(s.b);
     free(buf);

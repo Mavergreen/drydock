@@ -21,7 +21,8 @@
 #define MLD_UNREADABLE (-2)
 
 /* One row of the graph. status is found, floor, missing, unresolved or
- * no-slice; via is -, absolute, rpath:<LC_RPATH as written>, loader_path or
+ * no-slice (and, through the _opts calls only, unknown-context or outside, whose
+ * path is -); via is -, absolute, rpath:<LC_RPATH as written>, loader_path or
  * executable_path. Every pointer is valid for the duration of one call. */
 typedef struct {
     int depth; const char *loader, *kind, *install_name, *path, *status, *via;
@@ -37,6 +38,27 @@ int  mld_resolve(const char *file, const char *root, const mld_floor *floor,
 int  mld_is_system(const char *path);                  /* under /usr/lib/ or /System/ */
 const char *mld_default_floor(char *out, size_t outlen); /* share/drydock/loads/reference/floor.tsv beside the real binary, or NULL */
 
+/* Options for the _opts calls. mld_resolve, mld_symbols and mld_cxx_runtimes
+ * are these with {root, NULL, MLD_EXEC_SELF}.
+ *   confine   NULL, or a host directory: a path that would be read from the host
+ *             outside it is never read; its row has status `outside`.
+ *   exec_mode where @executable_path points. MLD_EXEC_UNKNOWN: nowhere known, so
+ *             an @executable_path name, or an @rpath no found candidate satisfies
+ *             while one candidate LC_RPATH uses @executable_path, is
+ *             `unknown-context`, not missing. MLD_EXEC_FILE: beside `executable`,
+ *             which is read within `exec_confine` (NULL: unconfined). */
+#define MLD_EXEC_SELF    0   /* @executable_path is beside FILE: mld_resolve's rule, unchanged */
+#define MLD_EXEC_UNKNOWN 1   /* the loading host is outside the input */
+#define MLD_EXEC_FILE    2   /* @executable_path is beside `executable`, read within `exec_confine` */
+typedef struct {
+    const char *root;
+    const char *confine;
+    int         exec_mode;
+    const char *executable, *exec_confine;
+} mld_opts;
+int mld_resolve_opts(const char *file, const mld_floor *floor, const mld_opts *o,
+                     void (*row)(const mld_row *, void *), void *ctx);
+
 /* cxx-runtimes: one row per image a root reaches that is a libc++ (install-name
  * basename libc++.) or a libc++abi (basename libc++abi, or machinery in an image
  * read from disk; a system image only by its name). */
@@ -49,6 +71,11 @@ typedef struct {
  * machinery, MLD_UNRESOLVED, MLD_MALFORMED or MLD_UNREADABLE. */
 int mld_cxx_runtimes(const char *target, const char *root, const mld_floor *floor,
                      void (*row)(const mld_cxx_row *, void *), void *ctx);
+
+int mld_cxx_runtimes_opts(const char *target, const mld_floor *floor, const mld_opts *o,
+                          void (*row)(const mld_cxx_row *, void *), void *ctx);
+/* A root that reaches an unknown-context or outside load is judged on what it
+ * does reach; that load is neither a runtime nor unresolved. */
 
 /* An exports table is TSV, the whole file or one gzip member of it; `#` lines
  * are comments and the first line is `drydock-exports 1`. For each floor image,
@@ -74,9 +101,13 @@ const char *mld_symbol_status(const mld_floor *floor, const mld_exports *ex,
  * library ordinal, in first-bind order. weak is 1 when every bind of it is a weak
  * import. status is mld_symbol_status's for a load that resolves (as mld_resolve)
  * to the floor, and missing for an absolute system path absent from it; missing
- * is weak-missing when weak. Any other load is not-floor. */
+ * is weak-missing when weak. A load that is unknown-context or outside (through
+ * mld_symbols_opts) is unknown. Any other load is not-floor. A NULL table is
+ * MLD_MALFORMED; mld_symbol_status of one is NULL. FILE is read once. */
 typedef struct { const char *arch, *install_name, *symbol, *status; int weak; } mld_sym_row;
 int mld_symbols(const char *file, const char *root, const mld_floor *floor, const mld_exports *ex,
                 void (*row)(const mld_sym_row *, void *), void *ctx);   /* 0, MLD_MALFORMED, MLD_UNREADABLE */
+int mld_symbols_opts(const char *file, const mld_floor *floor, const mld_exports *ex, const mld_opts *o,
+                     void (*row)(const mld_sym_row *, void *), void *ctx);
 
 #endif

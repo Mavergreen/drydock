@@ -1226,6 +1226,12 @@ drydock_add_test(NAME loads_floor_test
 # `symbols`: each import against an exports table, from clang22-built fixtures and hand-written tables; nothing is executed.
 drydock_add_test(NAME loads_symbols_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/loads_symbols_test.sh" "${DRYDOCK_BIN}")
+# mld_opts: a load graph confined to its input, with the executable named or unknown, through a test-only driver.
+add_executable(loads-opts-driver tests/loads-opts-driver.c)
+target_compile_options(loads-opts-driver PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(loads-opts-driver PRIVATE drydockcore)
+drydock_add_test(NAME loads_opts_test
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/loads_opts_test.sh" "${DRYDOCK_BIN}" "$<TARGET_FILE:loads-opts-driver>")
 # The exports table beside the floor table: verify on any host; capture on 10.9.5 13F1911, else only the verify half runs.
 drydock_add_test(NAME loads_exports_floor_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/loads_exports_floor_test.sh" "${DRYDOCK_BIN}")
