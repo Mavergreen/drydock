@@ -78,7 +78,7 @@
 static int usage(const char *why) {
     fprintf(stderr, "objc-compat: %s\nusage: objc-compat --artifact FILE --root SHIPPED_ROOT --references REF_DIR "
                     "--report NEW_FILE [--build-evidence FILE [--source-root DIR] [--crate-sources DIR] [--sdk-root DIR] [--link-map FILE [--object-dir DIR]...]] "
-                    "[--provider-prefix DIR [--source-receipt FILE]] [--mode inventory|strict] [--exceptions FILE] [--root-kind tree|volume] [--dsym DSYM]\n", why);
+                    "[--provider-prefix DIR [--source-receipt FILE]] [--mode inventory|strict] [--exceptions FILE] [--root-kind tree|volume] [--dsym DSYM] [--dependency-map FILE]\n", why);
     return 2;
 }
 
@@ -1109,6 +1109,102 @@ static int add_shipped(ObjcAnalysis *a, size_t loader, const ObjcDylib *d, const
     return rc ? OBJC_CANNOT_MEASURE : OBJC_OK;
 }
 
+/* --dependency-map FILE: where each non-system load resolves, decided by the caller instead of candidates().
+ * Its first line is "drydock-objc dependency map 1"; each other line LOADER TAB INSTALL TAB STATUS TAB FILE, LOADER
+ * and FILE paths relative to --root (as the report's own paths are), INSTALL the load command's path as written,
+ * STATUS found, missing, outside (resolved outside the root) or unknown-context (it depends on a loading context the
+ * caller does not know), FILE "-" unless found. Every field non-empty, no control byte, no key twice. */
+typedef struct { char *loader, *install, *status, *file; } DepRec;
+static DepRec *g_dep;
+static size_t g_ndep;
+static char g_dep_sha[65];
+#define DEP_MAP_MAX ((size_t)64 << 20)
+#define DEP_MAP_HEAD "drydock-objc dependency map 1\n"
+
+static int dep_field_ok(const char *f) {
+    if (!*f) return 0;
+    for (; *f; f++)
+        if ((unsigned char)*f < 0x20 || *f == 0x7f) return 0;
+    return 1;
+}
+
+static int load_dependency_map(ObjcAnalysis *a, const char *path) {
+    struct stat st;
+    FILE *f;
+    char *buf, *line, *next;
+    size_t n, ln = 1, i;
+    if (objc_file_sha256(path, g_dep_sha) || stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+        return objc_fail(a, "unreadable-input", NULL, 0, "dependency map %s", path);
+    if ((unsigned long long)st.st_size > DEP_MAP_MAX) return objc_fail(a, "malformed-dependency-map", NULL, 0, "over %zu bytes", DEP_MAP_MAX);
+    n = (size_t)st.st_size;
+    if (!(buf = malloc(n + 1))) return objc_fail(a, "out-of-memory", NULL, 0, "dependency map");
+    if (!(f = fopen(path, "rb")) || fread(buf, 1, n + 1, f) != n) { if (f) fclose(f); free(buf); return objc_fail(a, "unreadable-input", NULL, 0, "dependency map %s", path); }
+    fclose(f);
+    buf[n] = 0;
+    if (strlen(buf) != n || !utf8_ok((const unsigned char *)buf)) { free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "not UTF-8 text"); }
+    if (strncmp(buf, DEP_MAP_HEAD, sizeof DEP_MAP_HEAD - 1)) { free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "line 1: not \"drydock-objc dependency map 1\""); }
+    for (line = buf + sizeof DEP_MAP_HEAD - 1; *line; line = next) {
+        char *nl = strchr(line, '\n'), *fld[4];
+        int k = 0;
+        DepRec *g, r;
+        ln++;
+        if (!nl) { free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "line %zu: no line end", ln); }
+        *nl = 0; next = nl + 1;
+        for (fld[k++] = line; k <= 4; ) {
+            char *t = strchr(fld[k - 1], '\t');
+            if (!t) break;
+            *t = 0;
+            if (k == 4) { k = 5; break; }
+            fld[k++] = t + 1;
+        }
+        if (k != 4 || !dep_field_ok(fld[0]) || !dep_field_ok(fld[1]) || !dep_field_ok(fld[2]) || !dep_field_ok(fld[3])) {
+            free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "line %zu: not four non-empty fields", ln);
+        }
+        if (strcmp(fld[2], "found") && strcmp(fld[2], "missing") && strcmp(fld[2], "outside") && strcmp(fld[2], "unknown-context")) {
+            free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "line %zu: status is not found, missing, outside or unknown-context", ln);
+        }
+        if (!strcmp(fld[2], "found") == !strcmp(fld[3], "-") || fld[0][0] == '/' || (strcmp(fld[3], "-") && fld[3][0] == '/')) {
+            free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "line %zu: a found load names a file relative to the root, any other \"-\"", ln);
+        }
+        for (i = 0; i < g_ndep; i++)
+            if (!strcmp(g_dep[i].loader, fld[0]) && !strcmp(g_dep[i].install, fld[1])) {
+                free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "line %zu: the same loader and install name twice", ln);
+            }
+        r.loader = strdup(fld[0]); r.install = strdup(fld[1]); r.status = strdup(fld[2]); r.file = strdup(fld[3]);
+        if (!r.loader || !r.install || !r.status || !r.file || !(g = realloc(g_dep, (g_ndep + 1) * sizeof *g))) {
+            free(r.loader); free(r.install); free(r.status); free(r.file); free(buf);
+            return objc_fail(a, "out-of-memory", NULL, 0, "dependency map");
+        }
+        g_dep = g; g_dep[g_ndep++] = r;
+    }
+    free(buf);
+    return OBJC_OK;
+}
+
+/* Image K's load D by the dependency map: 1 with FOUND set, 0 when it is recorded as an error (the closure goes
+ * on without it), or OBJC_CANNOT_MEASURE. */
+static int mapped_dependency(ObjcAnalysis *a, size_t k, const ObjcDylib *d, const char *rroot, const char *rel, char found[PATH_MAX]) {
+    const char *loader = k ? a->shipped[k - 1].path : rel, *code = NULL, *why = NULL;
+    char joined[PATH_MAX], real[PATH_MAX];
+    struct stat st;
+    size_t i, nroot = strlen(rroot);
+    for (i = 0; i < g_ndep && (strcmp(g_dep[i].loader, loader) || strcmp(g_dep[i].install, d->path)); i++) ;
+    if (i == g_ndep) { code = "unmapped-dependency"; why = "not in the dependency map"; }
+    else if (!strcmp(g_dep[i].status, "missing")) { code = "missing-dependency"; why = "missing, by the dependency map"; }
+    else if (!strcmp(g_dep[i].status, "outside")) { code = "outside-dependency"; why = "resolved outside the shipped root, by the dependency map; not read"; }
+    else if (!strcmp(g_dep[i].status, "unknown-context")) { code = "unknown-context-dependency"; why = "it depends on a loading context the dependency map does not know; not read"; }
+    if (code) {
+        objc_fail(a, code, d->slice, 0, "%s: %s", d->path, why);
+        if (a->n_errors && objc_set_string(&a->errors[a->n_errors - 1].dependency, d->path)) return OBJC_CANNOT_MEASURE;
+        return 0;
+    }
+    if (snprintf(joined, sizeof joined, "%s/%s", rroot, g_dep[i].file) >= (int)sizeof joined || !realpath(joined, real) ||
+        strncmp(real, rroot, nroot) || (real[nroot] != '/' && strcmp(rroot, "/")) || stat(real, &st) != 0 || !S_ISREG(st.st_mode))
+        return objc_fail(a, "malformed-dependency-map", d->slice, 0, "%s: its file is not a regular file inside the shipped root", d->path);
+    snprintf(found, PATH_MAX, "%s", real);
+    return 1;
+}
+
 static int shipped_closure(ObjcAnalysis *a, const char *rroot, const char *rel, int volume) {
     size_t k, i, j, nroot = strlen(rroot);
     int status = OBJC_OK;
@@ -1123,6 +1219,17 @@ static int shipped_closure(ObjcAnalysis *a, const char *rroot, const char *rel, 
             if (strcmp(d->how, "load") && strcmp(d->how, "reexport")) {
                 status = objc_fail(a, "unsupported-dependency", d->slice, 0, "%s (%s): a shipped image loaded %s may not be loaded, or loaded late",
                                    d->path, d->how, d->how);
+                continue;
+            }
+            if (g_dep_sha[0]) {
+                int m = mapped_dependency(a, k, d, rroot, rel, found);
+                if (m == OBJC_CANNOT_MEASURE) { status = OBJC_CANNOT_MEASURE; continue; }
+                if (m == 0) continue;
+                if (!strcmp(found, a->artifact_path)) continue;
+                for (j = 0; j < a->n_shipped && strcmp(a->shipped[j].abs, found); j++) ;
+                if (j < a->n_shipped) continue;
+                if (add_shipped(a, k, d, found, rroot)) status = OBJC_CANNOT_MEASURE;
+                if (status && a->n_shipped == SHIPPED_MAX) return status;
                 continue;
             }
             if (candidates(a, k, d->path, cands, &nc, 32, volume ? rroot : NULL)) { status = OBJC_CANNOT_MEASURE; continue; }
@@ -1591,6 +1698,7 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
     if (a->src_sha256) { key(o, "source_receipt", 0); raw(o, "{"); kstr(o, "sha256", a->src_sha256, 1); raw(o, "}"); }
     if (a->map) { key(o, "link_map", 0); raw(o, "{"); kstr(o, "sha256", a->link_map_sha256, 1); raw(o, "}"); }
     if (a->dsym) { key(o, "dsym", 0); raw(o, "{"); kstr(o, "sha256", a->dsym->sha256, 1); raw(o, "}"); }
+    if (g_dep_sha[0]) { key(o, "dependency_map", 0); raw(o, "{"); kstr(o, "sha256", g_dep_sha, 1); raw(o, "}"); }
     kstr(o, "analyzer", analyzer_id, 0);
     kstr(o, "reader_profile", "objc2-0.6 caches; objc_msgSend family; x86_64", 0);
     key(o, "providers", 0); raw(o, "[");
@@ -1758,7 +1866,9 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
     for (i = 0; i < a->n_errors; i++) {
         raw(o, i ? ",\n  " : "\n  ");
         raw(o, "{"); kstr(o, "code", a->errors[i].code, 1); kstr(o, "slice", a->errors[i].slice, 0);
-        kaddr(o, "address", a->errors[i].address, 0); kstr(o, "detail", a->errors[i].detail, 0); raw(o, "}");
+        kaddr(o, "address", a->errors[i].address, 0); kstr(o, "detail", a->errors[i].detail, 0);
+        if (a->errors[i].dependency) kstr(o, "dependency", a->errors[i].dependency, 0);
+        raw(o, "}");
     }
     raw(o, "]}\n");
 }
@@ -2705,22 +2815,22 @@ int main(int argc, char **argv) {
     int i, rc = OBJC_OK, blocking = 0;
     size_t k;
     Out o;
-    int seen[17] = {0}, volume = 0;
+    int seen[18] = {0}, volume = 0;
     const char *root_kind = "tree", *prefix = NULL, *receipt = NULL, *exceptions = NULL, *source_root = NULL, *crate_sources = NULL, *sdk_root = NULL;
-    const char *link_map = NULL, *dsym = NULL;
+    const char *link_map = NULL, *dsym = NULL, *dep_map = NULL;
     char **object_dirs = NULL;
     size_t n_object_dirs = 0;
     static const char *OPT[] = { "--artifact", "--root", "--references", "--report", "--build-evidence", "--mode", "--analyzer-id",
                                  "--provider-prefix", "--source-receipt", "--exceptions", "--source-root", "--crate-sources",
-                                 "--sdk-root", "--root-kind", "--link-map", "--object-dir", "--dsym" };
+                                 "--sdk-root", "--root-kind", "--link-map", "--object-dir", "--dsym", "--dependency-map" };
     if (argc > 1 && !strcmp(argv[1], "provider-link-args")) return link_args_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "emit-build-evidence")) return build_evidence_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "resolve")) return resolve_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "refresh")) return refresh_main(argc - 1, argv + 1);
     for (i = 1; i < argc; i++) {
         int n;
-        for (n = 0; n < 17 && strcmp(argv[i], OPT[n]); n++) ;
-        if (n == 17) return usage("unknown argument");
+        for (n = 0; n < 18 && strcmp(argv[i], OPT[n]); n++) ;
+        if (n == 18) return usage("unknown argument");
         if (i + 1 >= argc || !*argv[i + 1]) return usage("option without a value");
         if (seen[n]++ && n != 15) return usage("option given twice");
         switch (n) {
@@ -2740,6 +2850,7 @@ int main(int argc, char **argv) {
         case 13: root_kind = argv[++i]; break;
         case 14: link_map = argv[++i]; break;
         case 16: dsym = argv[++i]; break;
+        case 17: dep_map = argv[++i]; break;
         default:
             if (stat(argv[++i], &st) != 0 || !S_ISDIR(st.st_mode)) return usage("--object-dir is not a directory");
             if (objc_strv_push(&object_dirs, &n_object_dirs, argv[i])) { fprintf(stderr, "objc-compat: out of memory\n"); return 4; }
@@ -2754,6 +2865,7 @@ int main(int argc, char **argv) {
         return usage("--source-root, --crate-sources and --sdk-root need --build-evidence");
     if (link_map && !evidence) return usage("--link-map needs --build-evidence");
     if (n_object_dirs && !link_map) return usage("--object-dir needs --link-map");
+    if (dep_map && volume) return usage("--dependency-map replaces a tree's own lookup; it does not take --root-kind volume");
     if (lstat(report, &st) == 0) return usage("the report destination already exists; it is never replaced");
     if (errno != ENOENT) return usage("the report destination's directory is not usable");
     {
@@ -2795,6 +2907,7 @@ int main(int argc, char **argv) {
     if (!rc && link_map) rc = load_link_map(a, link_map, evidence);
     if (!rc && dsym) rc = load_dsym(a, dsym);
     if (!rc && !dsym) rc = rows_without_inlining(a);
+    if (!rc && dep_map) rc = load_dependency_map(a, dep_map);
     if (!rc && receipt) rc = objc_load_source_receipt(a, receipt);
     if (!rc && exceptions) rc = load_exceptions(a, exceptions);
     if (!rc) rc = objc_load_references(a);

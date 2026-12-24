@@ -150,6 +150,7 @@ typedef struct {
     char *slice;        /* NULL when the failure is not slice-specific; resolve and refresh reuse it for a row's list name or "crates" */
     uint64_t address;
     char *detail;
+    char *dependency;   /* the install name a dependency error is about, under --dependency-map; else NULL */
 } ObjcError;
 
 /* A declared result, from the SDK signature companion (tools/objc-sdk-inventory.c header), with

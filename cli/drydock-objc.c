@@ -13,6 +13,7 @@
  *                                    [--source-receipt FILE]] [--mode inventory|strict]
  *                                    [--exceptions FILE] [--analyzer-id ID]
  *                                    [--root-kind tree|volume] [--dsym DSYM]
+ *                                    [--dependency-map FILE]
  *   drydock-objc evidence ARGS...    shipyard's scripts/objc-build-evidence.sh:
  *                                    --artifact FILE --prestrip FILE --source-root DIR
  *                                    [--link-map FILE [--provider-prefix DIR]]

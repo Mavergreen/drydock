@@ -163,7 +163,7 @@ void objc_analysis_destroy(ObjcAnalysis *a) {
         free(b->receiver); free(b->method_kind); free(b->provenance);
     }
     for (i = 0; i < a->n_errors; i++) {
-        free(a->errors[i].code); free(a->errors[i].slice); free(a->errors[i].detail);
+        free(a->errors[i].code); free(a->errors[i].slice); free(a->errors[i].detail); free(a->errors[i].dependency);
     }
     for (i = 0; i < a->n_signatures; i++) free_signature(&a->signatures[i]);
     for (i = 0; i < a->n_classes; i++) { free(a->classes[i].name); free(a->classes[i].super); }

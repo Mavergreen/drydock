@@ -3,7 +3,7 @@
 drydock\-objc \- report which Objective\-C message sends the Mavericks runtime and SDK can answer
 .SH SYNOPSIS
 .B drydock\-objc analyze
-.RI "\-\-artifact FILE \-\-root DIR \-\-report NEW_FILE [\-\-references DIR] [\-\-root\-kind tree|volume] [\-\-dsym DSYM] [option VALUE]..."
+.RI "\-\-artifact FILE \-\-root DIR \-\-report NEW_FILE [\-\-references DIR] [\-\-root\-kind tree|volume] [\-\-dsym DSYM] [\-\-dependency\-map FILE] [option VALUE]..."
 .br
 .B drydock\-objc evidence
 .RI "\-\-artifact FILE \-\-prestrip FILE \-\-source\-root DIR [\-\-link\-map FILE [\-\-provider\-prefix DIR]] [\-\-references DIR] \-\-output NEW_FILE"
@@ -32,6 +32,7 @@ It has six subcommands:
 \fBdrydock\-objc analyze\fR: analyze an artifact against the reference set and write a report.
 Non-system images the artifact loads are found inside \fB\-\-root\fR.
 With \fB\-\-root\-kind volume\fR, \fB\-\-root\fR is a staged volume as installed at \fB/\fR: an absolute install name such as \fB/usr/local/lib/libfuse.2.dylib\fR and every symlink resolve inside it, never on the host.
+With \fB\-\-dependency\-map FILE\fR, the caller says where each one is, as under \fBDependency maps\fR.
 .IP \[bu] 2
 \fBdrydock\-objc evidence\fR: write the source-side evidence an artifact\(aqs analysis is checked against, or with \fB\-\-tree\-digest\-only\fR or \fB\-\-sdk\-digest\-only\fR just print a digest of a source tree or an SDK.
 .IP \[bu] 2
@@ -172,6 +173,18 @@ Exit status of \fBrefresh\fR:
 2: usage error, or an output or report that exists.
 4: cannot measure: unreadable or malformed evidence, lock, crate sources or artifact, or a cite without its root option.
 .fi
+.SS Dependency maps
+\fBanalyze \-\-dependency\-map FILE\fR resolves each non-system load of the artifact and of the images it reaches by the map, not from the files under \fB\-\-root\fR, for a caller that has already resolved them, as \fBdrydock\-verdict\fR has.
+Its first line is \fBdrydock\-objc dependency map 1\fR.
+Every other line, each ended by a newline, is \fILOADER\fR TAB \fIINSTALL\fR TAB \fISTATUS\fR TAB \fIFILE\fR:
+\fILOADER\fR the loading image\(aqs real path relative to \fB\-\-root\fR, as the report names images; \fIINSTALL\fR the load command\(aqs path as written; \fISTATUS\fR \fBfound\fR, \fBmissing\fR, \fBoutside\fR (it resolves outside the root) or \fBunknown\-context\fR (it depends on a loading context the caller does not know); and \fIFILE\fR the found file relative to \fB\-\-root\fR, or \fB\-\fR for any other status.
+No field is empty or holds a control byte, and no \fILOADER\fR and \fIINSTALL\fR come twice.
+A \fBfound\fR file is read as a shipped image, and must be a regular file inside the root.
+Any other status, and a load the map does not name, is an error that names the install name under \fBdependency\fR: \fBmissing\-dependency\fR, \fBoutside\-dependency\fR, \fBunknown\-context\-dependency\fR or \fBunmapped\-dependency\fR.
+The analysis goes on without that image, so its sends are still classified, and exits 4.
+A map that cannot be read is \fBunreadable\-input\fR; one that breaks these rules, or a \fBfound\fR file that is not a regular file inside the root, is \fBmalformed\-dependency\-map\fR; each exits 4.
+It does not take \fB\-\-root\-kind volume\fR (exit 2).
+The report records the map\(aqs SHA-256 under \fBdependency_map\fR.
 .SS Functions the build inlined
 A build that inlines a reviewed function into others (ThinLTO, for one) leaves sends in the callers that no symbol of the function names.
 \fB\-\-dsym DSYM\fR, accepted by \fBanalyze\fR and \fBresolve\fR, names the link-time \fB\&.dSYM\fR, as the bundle or the DWARF file inside it (\fBContents/Resources/DWARF/NAME\fR), thin or fat.
