@@ -29,6 +29,11 @@
  *                into _tail_w's; _tail_u's, reached so too, holds a window into _tail_v's, then one into _tail_x's
  *   JMP_OVER     _tail_j jmps over its table to the code after it
  *   DUP          _tail_dup, which lea's its table and returns it, as tests/objc/fixtures/tail-dup.S's _tail_dup does
+ *   XCHAIN       _tail_xa lea's its table, whose window alone keeps _tail_xb's tail; _tail_xc's, reached by a rebased
+ *                pointer, holds the window into _tail_xd's, which lea's its own; _tail_xe's table no lea takes
+ *
+ * And in _tail_f's prefix:
+ *   INNER        with LEA_OWN, a local _tail_f_inner after the lea (the test drops its function start)
  */
 #ifdef TAIL_STANDALONE
 #define ROOT _tail_root
@@ -95,6 +100,10 @@ _tail_f:
 #endif
 #if defined(TAIL_LEA_OWN)
 	leaq Ltable(%rip), %rax
+#ifdef TAIL_INNER
+_tail_f_inner:
+	movq %rax, %rcx
+#endif
 #elif defined(TAIL_LEA_TABLE)
 	endbr64
 	pushq %rbx
@@ -540,6 +549,47 @@ Lover:                  /* _tail_j + 17: a symbol here would be a function start
 	.p2align 4, 0x06
 _tail_j_end:
 	retq
+#endif
+#ifdef TAIL_XCHAIN
+	.p2align 4
+_tail_xa:
+	leaq Lxa(%rip), %rax
+	retq
+Lxa:
+	.byte 0x06
+	.long Lxb - (. + 4)
+	.byte 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_xb:
+	retq
+Lxb:
+	.byte 0x06, 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_xc:
+	retq
+Lxc:
+	.byte 0x06
+	.long Lxd - (. + 4)
+	.byte 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_xd:
+	leaq Lxd(%rip), %rax
+	retq
+Lxd:
+	.byte 0x06, 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_xe:
+	retq
+Lxe:
+	.byte 0x06, 0x06, 0x06, 0x06
+	.p2align 4, 0x06
+_tail_x_end:
+	retq
+	.section __DATA,__data
+	.p2align 3
+_tail_xc_pointer:
+	.quad Lxc
+	.text
 #endif
 #ifdef TAIL_DUP
 	.p2align 4

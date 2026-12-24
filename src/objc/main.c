@@ -1459,8 +1459,10 @@ static const char *LIMITS[] = {
  *   function_sha256               the lowercase hex SHA-256 of F's bytes [F, end), end F's next function start
  *   basis {kind, proof}           kind prover-limit, with its proof
  *   reviewer, review_reason, retire_when   as above
- * and any other "record" value is cannot-measure. It waives the lea-taint walk for F's tail alone (macho-reader.c
- * tail_excuses); the report and stderr say what it applied to, with the prefix code no path reaches, or why not. */
+ * and any other "record" value is cannot-measure, as are two such records naming one symbol for one artifact. It
+ * waives the lea-taint walk for F's tail alone (macho-reader.c tail_excuses); the report and stderr say what it applied
+ * to, with the prefix code no path reaches and the other tails it alone keeps proven, or why not. An applied excuse
+ * with unreached "other" code above 0 means another function may enter F's prefix there; its reviewer must judge it. */
 typedef struct {
     char *evidence, *id, *reason, *glob, *cls, *kind, *sel, *fid, *site, *fn, *asha, *besha, *srcrev, *patches;
     char *basis, *proof, *reviewer, *retire, sha[65];
@@ -1506,6 +1508,8 @@ static int load_tail_excuse(ObjcAnalysis *a, ObjcException *e, const json_t *r) 
     e->glob = strdup(g); e->symbol = strdup(S(r, "symbol")); e->fsha = strdup(h);
     e->basis = dup_or_null(S(ba, "kind")); e->proof = dup_or_null(S(ba, "proof"));
     e->reviewer = dup_or_null(str(r, "reviewer")); e->retire = dup_or_null(str(r, "retire_when"));
+    if (!e->glob || !e->symbol || !e->fsha || !e->basis || !e->proof || !e->reviewer || !e->retire)
+        return objc_fail(a, "out-of-memory", NULL, 0, "exceptions");
     return OBJC_OK;
 }
 
@@ -1546,6 +1550,10 @@ static int load_exception(ObjcAnalysis *a, ObjcException *e, const json_t *r) {
     e->asha = dup_or_null(str(ev, "artifact_sha256")); e->besha = dup_or_null(besha); e->srcrev = dup_or_null(srcrev);
     e->patches = dup_or_null(patches); e->basis = dup_or_null(str(ba, "kind")); e->proof = dup_or_null(str(ba, "proof"));
     e->reviewer = dup_or_null(str(r, "reviewer")); e->retire = dup_or_null(str(r, "retire_when"));
+    if (!e->glob || (cls && !e->cls) || (kind && !e->kind) || !e->sel || !e->fid || !e->site || (fn && !e->fn) || !e->asha ||
+        (besha && !e->besha) || (srcrev && !e->srcrev) || (patches && !e->patches) || !e->basis || !e->proof || !e->reviewer ||
+        !e->retire)
+        return objc_fail(a, "out-of-memory", NULL, 0, "exceptions");
     return OBJC_OK;
 }
 
@@ -1591,6 +1599,7 @@ static int load_exceptions(ObjcAnalysis *a, const char *list) {
         e = &g_exc[g_nexc++];
         memset(e, 0, sizeof *e);
         e->evidence = strdup(line); e->id = strdup(t1 + 1); e->reason = strdup(t2 + 1);
+        if (!e->evidence || !e->id || !e->reason) { fclose(f); return objc_fail(a, "out-of-memory", NULL, 0, "exceptions"); }
         if (!(doc = read_json(a, e->evidence, JSON_MAX, "objc-api evidence"))) { fclose(f); return OBJC_CANNOT_MEASURE; }
         rc = exception_from(a, e, doc);
         json_decref(doc);
@@ -1610,7 +1619,12 @@ static int scope_tail_excuses(ObjcAnalysis *a, const char *rel) {
     if (!(g_tx = calloc(n, sizeof *g_tx))) return objc_fail(a, "out-of-memory", NULL, 0, "exceptions");
     for (k = 0; k < g_nexc; k++) {
         ObjcException *e = &g_exc[k];
+        size_t j;
         if (!e->symbol || fnmatch(e->glob, rel, 0)) continue;
+        for (j = 0; j < a->n_tail_excuses; j++)
+            if (!strcmp(g_tx[j].symbol, e->symbol))
+                return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: two tail excuses, %s and %s, name %s for this artifact",
+                                 e->evidence, e->id, g_tx[j].id, e->id, e->symbol);
         e->tail = &g_tx[a->n_tail_excuses++];
         e->tail->id = e->id; e->tail->symbol = e->symbol; e->tail->sha256 = e->fsha;
     }
@@ -1622,11 +1636,12 @@ static void say_tail_excuse(const ObjcException *e) {
     const ObjcTailExcuse *t = e->tail;
     if (t && t->applied) {
         fprintf(stderr, "objc-compat: deviation: %s applies to the tail of %s at 0x%llx (0x%llx, %s, reviewed by %s): %s; "
-                        "its prefix leaves unreached padding %d, other ", e->id, e->symbol, (unsigned long long)t->fn,
-                (unsigned long long)t->start, e->basis, e->reviewer, e->reason, t->padding);
-        if (t->other < 0) fprintf(stderr, "undecidable\n");
-        else if (t->other) fprintf(stderr, "%d, the first at 0x%llx\n", t->other, (unsigned long long)t->first_other);
-        else fprintf(stderr, "0\n");
+                        "its prefix leaves unreached ", e->id, e->symbol, (unsigned long long)t->fn,
+                (unsigned long long)t->start, e->basis, e->reviewer, e->reason);
+        if (t->other < 0) fprintf(stderr, "padding undecidable, other undecidable");
+        else if (t->other) fprintf(stderr, "padding %d, other %d, the first at 0x%llx", t->padding, t->other, (unsigned long long)t->first_other);
+        else fprintf(stderr, "padding %d, other 0", t->padding);
+        fprintf(stderr, "; it also proves %zu other tail%s\n", t->n_also, t->n_also == 1 ? "" : "s");
     } else
         fprintf(stderr, "objc-compat: deviation: %s applies to no tail (%s%s%s)\n", e->id,
                 !t ? "its artifact_glob does not match this artifact" : t->why_not ? t->why_not : "not-evaluated",
@@ -1683,11 +1698,19 @@ static void write_deviations(Out *o) {
                 key(o, "tail", 0); raw(o, "{");
                 snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)t->fn); kstr(o, "function", buf, 1);
                 snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)t->start); kstr(o, "start", buf, 0);
-                key(o, "unreached_padding", 0); fmt(o, "%d", t->padding);
+                key(o, "unreached_padding", 0); if (t->padding < 0) raw(o, "null"); else fmt(o, "%d", t->padding);
                 key(o, "unreached_other", 0); if (t->other < 0) raw(o, "null"); else fmt(o, "%d", t->other);
                 snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)t->first_other);
                 kstr(o, "first_unreached_other", t->other > 0 ? buf : NULL, 0);
-                raw(o, "}");
+                key(o, "also_proves_count", 0); fmt(o, "%zu", t->n_also);
+                key(o, "also_proves", 0); raw(o, "[");
+                for (i = 0; i < t->n_also; i++) {
+                    raw(o, i ? ", {" : "{");
+                    snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)t->also[i][0]); kstr(o, "function", buf, 1);
+                    snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)t->also[i][1]); kstr(o, "start", buf, 0);
+                    raw(o, "}");
+                }
+                raw(o, "]}");
             } else {
                 kstr(o, "reason", !t ? "artifact-glob-mismatch" : t->why_not ? t->why_not : "not-evaluated", 0);
                 if (t && *t->disprovers) kstr(o, "disprovers", t->disprovers, 0);

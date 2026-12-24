@@ -750,14 +750,18 @@ typedef struct ObjcTailExcuse {
     const char *id, *symbol, *sha256;
     int applied;              /* 1: the tail of fn is proven through it */
     const char *why_not;      /* when not applied: symbol-absent, symbol-not-unique, not-a-function-start, no-tail,
-                                 unreadable, hash-mismatch, no-lea, other-disprover, not-evaluated */
+                                 unreadable, hash-mismatch, no-lea, other-disprover, out-of-memory, not-evaluated */
     char disprovers[256];     /* for other-disprover, the other ways in */
     uint64_t fn, start;
-    int padding, other;       /* applied: the prefix instructions no path from fn reaches, padding and not (-1: undecidable) */
+    int padding, other;       /* applied: the prefix instructions no path from fn reaches, padding and not (both -1:
+                                 undecidable); other > 0 means code the walk never judged, for the reviewer to judge */
     uint64_t first_other;
+    uint64_t (*also)[2]; size_t n_also;   /* applied: the other tails (fn, start) proven only because this one is */
 } ObjcTailExcuse;
 /* For candidate tail i: the id of the excuse that proved it, else NULL. */
 const char *objc_image_tail_excuse(const ObjcImage *im, size_t i);
+/* For candidate tail i: the k-th excuse whose tail alone keeps it reachable when retired, else NULL. */
+const char *objc_image_tail_via(const ObjcImage *im, size_t i, size_t k);
 /* Bound data slot i (in address order): its symbol, and its address in *va; NULL past the end. */
 size_t objc_image_nbinds(const ObjcImage *im);
 const char *objc_image_bind(const ObjcImage *im, size_t i, uint64_t *va);
