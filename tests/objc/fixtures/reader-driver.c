@@ -15,8 +15,9 @@
  * --bound-lib FILE VA prints objc_image_bound_lib_at's library for the slot at VA, or "-".
  * --tails FILE [--bridge-root VA]... [--tail-excuse ID SYMBOL SHA256]... prints each candidate tail objc_image_tail
  *   answers: "tail FN START END SITE WHY", and for one its lea alone keeps, the rule objc_image_tail_taint names, its
- *   site SITE ("... lea RULE"), or for one an excuse proved, "... proven excused:ID"; then each excuse's outcome,
- *   "excuse ID applied FN START padding N other M FIRST" or "excuse ID not-applied REASON [DISPROVERS]".
+ *   site SITE ("... lea RULE"), or for one an excuse proved, "... proven excused:ID", or proven only through excused
+ *   tails, "... proven excused-via:ID[,ID]"; then each excuse's outcome, "excuse ID applied FN START padding N other M
+ *   FIRST also K" (N, M "undecidable" together) or "excuse ID not-applied REASON [DISPROVERS]".
  * Exit 0 measured (and, with --close, every send closed), 4 cannot-measure, 2 usage. */
 #include "report.h"
 #include "linkmap.h"
@@ -170,19 +171,28 @@ static int tails(int argc, char **argv) {
                     nproven += (size_t)objc_image_in_proven_tail(im, va);
         }
         if (pass == 1)
-            for (i = 0; objc_image_tail(im, i, &fn, &start, &end, &site, why, sizeof why); i++)
-                printf("tail\t0x%llx\t0x%llx\t0x%llx\t0x%llx\t%s%s%s%s%s\n", (unsigned long long)fn, (unsigned long long)start,
+            for (i = 0; objc_image_tail(im, i, &fn, &start, &end, &site, why, sizeof why); i++) {
+                printf("tail\t0x%llx\t0x%llx\t0x%llx\t0x%llx\t%s%s%s%s%s", (unsigned long long)fn, (unsigned long long)start,
                        (unsigned long long)end, (unsigned long long)site, why, objc_image_tail_taint(im, i) ? "\t" : "",
                        objc_image_tail_taint(im, i) ? objc_image_tail_taint(im, i) : "",
                        objc_image_tail_excuse(im, i) ? "\texcused:" : "", objc_image_tail_excuse(im, i) ? objc_image_tail_excuse(im, i) : "");
+                for (k = 0; objc_image_tail_via(im, i, (size_t)k); k++)
+                    printf("%s%s", k ? "," : "\texcused-via:", objc_image_tail_via(im, i, (size_t)k));
+                printf("\n");
+            }
     }
     if (order) printf("refs\t%zu\tproven-bytes\t%zu\n", nref, nproven);
     for (i = 0; i < nex; i++)
         if (ex[i].applied)
-            printf("excuse\t%s\tapplied\t0x%llx\t0x%llx\tpadding\t%d\tother\t%d\t0x%llx\n", ex[i].id, (unsigned long long)ex[i].fn,
-                   (unsigned long long)ex[i].start, ex[i].padding, ex[i].other, (unsigned long long)ex[i].first_other);
+            if (ex[i].other < 0)
+                printf("excuse\t%s\tapplied\t0x%llx\t0x%llx\tpadding\tundecidable\tother\tundecidable\t-\talso\t%zu\n", ex[i].id,
+                       (unsigned long long)ex[i].fn, (unsigned long long)ex[i].start, ex[i].n_also);
+            else printf("excuse\t%s\tapplied\t0x%llx\t0x%llx\tpadding\t%d\tother\t%d\t0x%llx\talso\t%zu\n", ex[i].id,
+                        (unsigned long long)ex[i].fn, (unsigned long long)ex[i].start, ex[i].padding, ex[i].other,
+                        (unsigned long long)ex[i].first_other, ex[i].n_also);
         else printf("excuse\t%s\tnot-applied\t%s%s%s\n", ex[i].id, ex[i].why_not ? ex[i].why_not : "not-evaluated",
                     *ex[i].disprovers ? "\t" : "", ex[i].disprovers);
+    for (i = 0; i < nex; i++) free(ex[i].also);
     a->tail_excuses = NULL; a->n_tail_excuses = 0;
     objc_image_close(im);
     a->bridge_roots = NULL; a->n_bridge_roots = 0;

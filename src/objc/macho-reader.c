@@ -3375,9 +3375,12 @@ int objc_collect_artifacts(ObjcAnalysis *a) {
 /* ---- image view (report.h ObjcImage) ---------------------------------------------------------- */
 
 /* Function fn's candidate tail [start, end) (tails_compute), with the ways in found (why, TR_ bits; site, the first's). */
-typedef struct { uint64_t start, end, fn, site; uint32_t why; int proven, taint; size_t excuse; } Tail;   /* excuse: 1 + its index */
+typedef struct { uint64_t start, end, fn, site; uint32_t why, why0; int proven, taint; size_t excuse; } Tail;   /* excuse: 1 + its index; why0: why before the fixpoint */
 
-struct ObjcImage { Slice s; LcCtx c; uint8_t *buf; size_t size; Tail *tails; size_t ntails; int tails_done, artifact; };
+struct ObjcImage {
+    Slice s; LcCtx c; uint8_t *buf; size_t size; Tail *tails; size_t ntails; int tails_done, artifact;
+    size_t (*via)[2]; size_t nvia;   /* (tail, excuse) pairs, sorted: the tail is proven only because that excuse's is */
+};
 
 static void tails_compute(ObjcImage *im);
 /* The image's candidate tails, computed at the first query (out of memory: none, so none proven). */
@@ -3439,6 +3442,7 @@ void objc_image_close(ObjcImage *im) {
     if (!im) return;
     slice_close(&im->s);
     free(im->tails);
+    free(im->via);
     free(im->buf);
     free(im);
 }
@@ -4205,6 +4209,7 @@ static void tail_excuses(TailScan *c) {
         size_t n = 0;
         Tail *t = NULL;
         e->applied = 0; e->disprovers[0] = 0; e->fn = e->start = e->first_other = 0; e->padding = e->other = 0;
+        free(e->also); e->also = NULL; e->n_also = 0; e->why_not = "out-of-memory";
         for (i = 0; i < s->nsyms; i++) {
             const struct nlist_64 *nl = &s->nl[i];
             if ((nl->n_type & N_STAB) || (nl->n_type & N_TYPE) != N_SECT || nl->n_un.n_strx >= s->strsize ||
@@ -4221,9 +4226,9 @@ static void tail_excuses(TailScan *c) {
         for (i = 0; i < sizeof d; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);
         if (strcmp(hex, e->sha256)) { e->why_not = "hash-mismatch"; continue; }
         if (!(t->why & TR_LEA)) { e->why_not = "no-lea"; continue; }
-        if (objc_tail_unreached(b, f, t->start, t->end, &e->padding, &e->other, &e->first_other)) e->other = -1;
-        e->fn = f; e->start = t->start; e->why_not = NULL;
-        t->excuse = k + 1;
+        if (objc_tail_unreached(b, f, t->start, t->end, &e->padding, &e->other, &e->first_other)) e->padding = e->other = -1;
+        e->fn = f; e->start = t->start; e->why_not = "out-of-memory";
+        t->excuse = k + 1; t->why0 = t->why;
     }
 }
 
@@ -4235,10 +4240,64 @@ static void tail_excuses_settle(TailScan *c) {
         ObjcTailExcuse *e;
         if (!t->excuse) continue;
         e = &c->s->a->tail_excuses[t->excuse - 1];
-        if (t->proven) { e->applied = 1; continue; }
+        if (t->proven) { e->applied = 1; e->why_not = NULL; continue; }
         e->why_not = "other-disprover";
         tail_why_names(t->why & ~TR_LEA, e->disprovers, sizeof e->disprovers);
         t->excuse = 0;
+        if (!(t->why0 & ~TR_LEA)) (void)tail_lea_ok(c, t);
+    }
+}
+
+static int cmp_via(const void *x, const void *y) {
+    const size_t *a = x, *b = y;
+    return a[0] != b[0] ? (a[0] < b[0] ? -1 : 1) : a[1] < b[1] ? -1 : a[1] > b[1];
+}
+
+/* Each tail proven only because an applied excuse's is: what retiring that excuse alone would make reachable, from
+ * the excused tail through tails the fixpoint left proven (reachability is a union, so one excuse always suffices). */
+static int tail_excuses_attribute(ObjcImage *im, TailScan *c) {
+    ObjcAnalysis *a = c->s->a;
+    size_t *first = malloc((c->n + 1) * sizeof *first), *work = malloc((c->n + 1) * sizeof *work), i, k, nw, cap = 0;
+    uint8_t *seen = malloc(c->n + 1);
+    int rc = -1;
+    if (!first || !work || !seen) goto out;
+    for (i = 0, k = 0; i <= c->n; i++) { while (k < c->ne && c->e[k].from < i) k++; first[i] = k; }
+    for (i = 0; i < c->n; i++) {
+        ObjcTailExcuse *e;
+        if (!c->t[i].excuse || !c->t[i].proven) continue;
+        e = &a->tail_excuses[c->t[i].excuse - 1];
+        memset(seen, 0, c->n); seen[i] = 1; nw = 0; work[nw++] = i;
+        while (nw) {
+            size_t g = work[--nw];
+            for (k = first[g]; k < first[g + 1]; k++) {
+                size_t to = c->e[k].to;
+                void *p;
+                if (seen[to] || !c->t[to].proven) continue;
+                seen[to] = 1; work[nw++] = to;
+                if (im->nvia == cap) {
+                    if (!(p = realloc(im->via, (cap = cap ? cap * 2 : 16) * sizeof *im->via))) goto out;
+                    im->via = p;
+                }
+                im->via[im->nvia][0] = to; im->via[im->nvia++][1] = c->t[i].excuse - 1;
+                if (!(p = realloc(e->also, (e->n_also + 1) * sizeof *e->also))) goto out;
+                e->also = p; e->also[e->n_also][0] = c->t[to].fn; e->also[e->n_also++][1] = c->t[to].start;
+            }
+        }
+    }
+    if (im->nvia) qsort(im->via, im->nvia, sizeof *im->via, cmp_via);
+    rc = 0;
+out:
+    free(first); free(work); free(seen);
+    return rc;
+}
+
+/* Out of memory: no tail is proven, and each declared excuse says so. */
+static void tail_excuses_oom(ObjcImage *im) {
+    size_t k;
+    if (!im->artifact) return;
+    for (k = 0; k < im->s.a->n_tail_excuses; k++) {
+        ObjcTailExcuse *e = &im->s.a->tail_excuses[k];
+        e->applied = 0; e->why_not = "out-of-memory"; free(e->also); e->also = NULL; e->n_also = 0;
     }
 }
 
@@ -4306,8 +4365,11 @@ static void tails_compute(ObjcImage *im) {
     if (!mi_each_lc(&s->im, tail_lc, &l) || tail_unwind(&c) || tail_imps(&c)) unread = 1;
     if (unread) for (i = 0; i < c.n; i++) tail_note(&c.t[i], TR_UNREAD, c.t[i].start);
     if (im->artifact) tail_excuses(&c);
-    if (c.oom || tails_reach(&c)) { free(c.t); free(c.e); return; }
-    if (im->artifact) tail_excuses_settle(&c);
+    if (c.oom || tails_reach(&c)) { free(c.t); free(c.e); tail_excuses_oom(im); return; }
+    if (im->artifact) {
+        tail_excuses_settle(&c);
+        if (tail_excuses_attribute(im, &c)) { free(c.t); free(c.e); free(im->via); im->via = NULL; im->nvia = 0; tail_excuses_oom(im); return; }
+    }
     free(c.e);
     im->tails = c.t; im->ntails = c.n;
 }
@@ -4318,6 +4380,14 @@ const char *objc_image_tail_excuse(const ObjcImage *im, size_t i) {
     size_t n;
     const Tail *t = tails_of(im, &n);
     return i < n && t[i].excuse && t[i].proven ? im->s.a->tail_excuses[t[i].excuse - 1].id : NULL;
+}
+
+const char *objc_image_tail_via(const ObjcImage *im, size_t i, size_t k) {
+    size_t n, lo = 0, hi;
+    tails_of(im, &n);
+    hi = im->nvia;
+    while (lo < hi) { size_t m = lo + (hi - lo) / 2; if (im->via[m][0] < i) lo = m + 1; else hi = m; }
+    return lo + k < im->nvia && im->via[lo + k][0] == i ? im->s.a->tail_excuses[im->via[lo + k][1]].id : NULL;
 }
 
 const char *objc_image_tail_taint(const ObjcImage *im, size_t i) {

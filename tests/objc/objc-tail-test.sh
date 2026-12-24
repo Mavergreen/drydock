@@ -350,6 +350,23 @@ fi
 # spec: src/objc/macho-reader.c tail_excuses -- an excuse waives only the lea-taint walk, for the one function its symbol
 #       names while that function's bytes [F, end) hash as declared and TR_LEA is its tail's only way in; otherwise
 #       the tail is as it was, and the outcome says why.
+# drop_start ART VA: ART's LC_FUNCTION_STARTS without VA, re-encoded in place and padded with zeros.
+drop_start() {
+  set -- "$1" "$(($2))" $("$OTOOL" -l "$1" | awk '/cmd LC_FUNCTION_STARTS/ { f = 1 } f && /dataoff/ { o = $2 } f && /datasize/ { print o, $2; exit }')
+  [ $# = 4 ] || return 1
+  tb=$(($("$OTOOL" -l "$1" | awk '/segname __TEXT$/ { getline; print $2; exit }')))
+  od -An -v -tu1 -j "$3" -N "$4" "$1" | awk -v drop="$2" -v base="$tb" -v size="$4" '
+    { for (i = 1; i <= NF; i++) b[n++] = $i }
+    END {
+      a = base; v = 0; sh = 1; m = 0
+      for (i = 0; i < n; i++) { v += (b[i] % 128) * sh; sh *= 128; if (b[i] < 128) { if (!v) break; a += v; if (a != drop) s[m++] = a; v = 0; sh = 1 } }
+      p = base; k = 0
+      for (j = 0; j < m; j++) { d = s[j] - p; p = s[j]; do { c = d % 128; d = int(d / 128); o[k++] = c + (d ? 128 : 0) } while (d) }
+      while (k < size) o[k++] = 0
+      for (j = 0; j < k; j++) printf "\\%03o", o[j]
+    }' >"$1.fs" || return 1
+  printf "$(cat "$1.fs")" | dd of="$1" bs=1 seek="$3" conv=notrunc 2>/dev/null
+}
 # fhash ART NAME: the SHA-256 of NAME's bytes from its start to its tail's end (__TEXT is file offset 0 here).
 fhash() {
   hf=$(sym "$1" "$2"); he=$(row "$1" "$hf" | cut -f4)
@@ -357,26 +374,26 @@ fhash() {
   dd if="$1" bs=1 skip=$((hf - 0x100000000)) count=$((he - hf)) 2>/dev/null | shasum -a 256 | cut -c1-64
 }
 if [ "${TAIL_CASES:-}" != provider ]; then
-  # excused NAME ART SYMBOL SHA OUTCOME [FN]: FN's (_tail_f's) row and SYMBOL's excuse "x" outcome, OUTCOME "applied
+  # excused NAME ART SYMBOL SHA OUTCOME [FN]: FN's (default _tail_f) row and SYMBOL's excuse "x" outcome, OUTCOME "applied
   #       padding N other M" (its tail proven and marked) or "not-applied REASON[ DISPROVERS]" (its row as without it).
   excused() {
-    en=$1 ea=$2 es=$3 eh=$4 eo=$5
+    en=$1 ea=$2 es=$3 eh=$4 eo=$5 ef=${6:-_tail_f}
     on "$en" excuse || return 0
     "$DRYDOCK_OBJC_READER_DRIVER" --tails "$ea" --tail-excuse x "$es" "$eh" >"$T/xout" || fail "$en: the harness failed"
-    f=$(sym "$ea" "${6:-_tail_f}")
+    f=$(sym "$ea" "$ef")
     r=$(awk -F '\t' -v f="$f" '$1 == "tail" && $2 == f' "$T/xout")
     x=$(awk -F '\t' '$1 == "excuse" { $1 = $2 = ""; sub(/^  /, ""); print }' "$T/xout")
     case $eo in
       applied*)
         set -- $eo
-        [ "$(printf '%s' "$r" | cut -f5-)" = "$(printf '0x0\tproven\texcused:x')" ] || fail "$en: _tail_f's tail is '$r', want proven, excused:x"
+        [ "$(printf '%s' "$r" | cut -f5-)" = "$(printf '0x0\tproven\texcused:x')" ] || fail "$en: $ef's tail is '$r', want proven, excused:x"
         printf '%s\n' "$x" | awk -v p="$3" -v o="$5" '$1 == "applied" && $4 == "padding" && $5 == p && $6 == "other" && $7 == o { ok = 1 } END { exit !ok }' ||
           fail "$en: the excuse says '$x', want applied, padding $3, other $5"
         ;;
       *)
         [ "$x" = "$eo" ] || fail "$en: the excuse says '$x', want '$eo'"
         "$DRYDOCK_OBJC_READER_DRIVER" --tails "$ea" | awk -F '\t' -v f="$f" '$1 == "tail" && $2 == f' >"$T/xbase"
-        [ "$r" = "$(cat "$T/xbase")" ] || fail "$en: _tail_f's tail is '$r' with the excuse, '$(cat "$T/xbase")' without it"
+        [ "$r" = "$(cat "$T/xbase")" ] || fail "$en: $ef's tail is '$r' with the excuse, '$(cat "$T/xbase")' without it"
         ;;
     esac
   }
@@ -399,6 +416,34 @@ if [ "${TAIL_CASES:-}" != provider ]; then
   excused tail_excuse_unreached_other "$T/s-t-unreached" _tail_f "$(fhash "$T/s-t-unreached" _tail_f)" 'applied padding 0 other 3'
   standalone t-padding -DTAIL_TAINT -DTAIL_T_PADDING
   excused tail_excuse_unreached_padding "$T/s-t-padding" _tail_f "$(fhash "$T/s-t-padding" _tail_f)" 'applied padding 6 other 0'
+  standalone xchain -DTAIL_XCHAIN
+  # spec: src/objc/macho-reader.c tail_excuses_attribute -- a tail only an excused table's window kept is proven with
+  #       it, and names the excuse, so retiring the excuse visibly re-blocks it.
+  if on tail_excuse_attributes excuse; then
+    xa=$(sym "$T/s-xchain" _tail_xa) xb=$(sym "$T/s-xchain" _tail_xb)
+    [ "$(row "$T/s-xchain" "$xb" | cut -f6)" = undecoded ] || fail "tail_excuse_attributes: without the excuse _tail_xb's tail is '$(row "$T/s-xchain" "$xb")'"
+    "$DRYDOCK_OBJC_READER_DRIVER" --tails "$T/s-xchain" --tail-excuse x _tail_xa "$(fhash "$T/s-xchain" _tail_xa)" >"$T/xout"
+    [ "$(awk -F '\t' -v f="$xa" '$1 == "tail" && $2 == f' "$T/xout" | cut -f5-)" = "$(printf '0x0\tproven\texcused:x')" ] ||
+      fail "tail_excuse_attributes: _tail_xa's tail is '$(awk -F '\t' -v f="$xa" '$2 == f' "$T/xout")'"
+    [ "$(awk -F '\t' -v f="$xb" '$1 == "tail" && $2 == f' "$T/xout" | cut -f5-)" = "$(printf '0x0\tproven\texcused-via:x')" ] ||
+      fail "tail_excuse_attributes: _tail_xb's tail is '$(awk -F '\t' -v f="$xb" '$2 == f' "$T/xout")', want proven, excused-via:x"
+    awk -F '\t' '$1 == "excuse" && $3 == "applied" && $11 == "also" && $12 == 1 { ok = 1 } END { exit !ok }' "$T/xout" ||
+      fail "tail_excuse_attributes: the excuse says '$(grep '^excuse' "$T/xout")', want also 1"
+  fi
+  # spec: src/objc/macho-reader.c tail_excuses_settle -- an excused tail a reached tail's window still reaches keeps
+  #       its row as without the excuse, its rule and site too.
+  excused tail_excuse_reached_by_window "$T/s-xchain" _tail_xd "$(fhash "$T/s-xchain" _tail_xd)" 'not-applied other-disprover undecoded' _tail_xd
+  excused tail_excuse_no_lea "$T/s-xchain" _tail_xe "$(fhash "$T/s-xchain" _tail_xe)" 'not-applied no-lea' _tail_xe
+  # A symbol inside _tail_f's prefix, its function start dropped after the link, names no function start.
+  if on tail_excuse_interior_symbol excuse; then
+    standalone inner -DTAIL_LEA_OWN -DTAIL_INNER
+    drop_start "$T/s-inner" "$(sym "$T/s-inner" _tail_f_inner)" || fail 'tail_excuse_interior_symbol: dropping the start failed'
+    hi=$(sym "$T/s-inner" _tail_f_inner) he=$(row "$T/s-inner" "$(sym "$T/s-inner" _tail_f)" | cut -f4)
+    [ -n "$he" ] || fail 'tail_excuse_interior_symbol: _tail_f has no candidate tail after the start is dropped'
+    excused tail_excuse_interior_symbol "$T/s-inner" _tail_f_inner \
+      "$(dd if="$T/s-inner" bs=1 skip=$((hi - 0x100000000)) count=$((he - hi)) 2>/dev/null | shasum -a 256 | cut -c1-64)" \
+      'not-applied not-a-function-start'
+  fi
 fi
 
 # ---- the provider sweep -------------------------------------------------------------------------------------------
@@ -497,8 +542,10 @@ if on provider provider; then
     [ "$rc" = 0 ] || fail "tail_excuse_end_to_end: exit $rc: $(grep -F '"code"' "$T/report" | head -3)"
     ! grep -F provider-foreign-entry "$T/report" >/dev/null || fail 'tail_excuse_end_to_end: a foreign entry is reported'
     grep -F "\"record\": \"tail-excuse\"" "$T/report" | grep -F '"outcome": "applied"' | grep -F "\"function\": \"$(tf xleaown)\"" |
-      grep -F '"unreached_padding": 0, "unreached_other": 0' >/dev/null || fail "tail_excuse_end_to_end: the report says $(grep -F tail-excuse "$T/report")"
-    grep -F "objc-compat: deviation: x applies to the tail of _tail_f at $(tf xleaown) " "$T/err" | grep -F 'unreached padding 0, other 0' >/dev/null ||
+      grep -F '"unreached_padding": 0, "unreached_other": 0' | grep -F '"also_proves_count": 0, "also_proves": []}' >/dev/null ||
+      fail "tail_excuse_end_to_end: the report says $(grep -F tail-excuse "$T/report")"
+    grep -F "objc-compat: deviation: x applies to the tail of _tail_f at $(tf xleaown) " "$T/err" |
+      grep -F 'unreached padding 0, other 0; it also proves 0 other tails' >/dev/null ||
       fail "tail_excuse_end_to_end: stderr says $(grep -F deviation "$T/err")"
     xrecord "$(printf '%s' "$XH" | tr 0-9a-f 1-9a-f0)"; xsweep hash
     entered 'tail_excuse_end_to_end_wrong_hash' "$(hex "$(tf xleaown) + 8")" 'branches to'
@@ -514,6 +561,13 @@ if on provider provider; then
     done
     xrecord "$(printf '%s' "$XH" | tr a-f A-F)"; xsweep upper
     [ "$rc" = 4 ] && grep -F '"code": "malformed-exception"' "$T/report" >/dev/null || fail "tail_excuse_malformed (uppercase hash): exit $rc"
+    # Two records for one symbol are cannot-measure.
+    xrecord "$XH"; sed 's/"records":\[\(.*\)\]}$/"records":[\1,\1]}/; s/"id":"x"/"id":"y"/2' "$T/x.json" >"$T/x2" && mv "$T/x2" "$T/x.json"
+    printf '%s\ty\t%s\n' "$T/x.json" "$XR" >>"$T/x.list"
+    [ "$(grep -o '"symbol":"_tail_f"' "$T/x.json" | wc -l | tr -d ' ')" = 2 ] || fail 'tail_excuse_duplicate_symbol: the evidence has no two records'
+    xsweep dup
+    [ "$rc" = 4 ] && grep -F '"code": "malformed-exception"' "$T/report" | grep -F 'two tail excuses' >/dev/null ||
+      fail "tail_excuse_duplicate_symbol: exit $rc: $(grep -F '"code"' "$T/report" | head -2)"
   fi
   # Positive control: without the ret the table's jmp is _tail_f's own code.
   consumer fall -DTAIL_FALLTHROUGH; sweep fall
