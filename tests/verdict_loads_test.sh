@@ -502,7 +502,7 @@ done
 [ "$vrc" != x ] && ! grep -qF '"check":"objc"' "$T/full-zl.json" && grep -qF '"result":"ready-to-try"' "$T/full-zl.json" \
   && ok "long_tmpdir: app-links.zip at full depth, its symlinked framework found: ready to try, no objc finding" \
   || bad "long_tmpdir: app-links.zip objc" "$(cat "$T/full-zl.json")"
-grep -qF '"check":"objc","evidence":{"detail":"@executable_path/../Frameworks/libCase.dylib: missing, by the dependency map"},"lowered":false,"remedy":{"kind":"none-known"' "$T/full-app.json" \
+grep -qF '"check":"objc","evidence":{"detail":"@executable_path/../Frameworks/libCase.dylib: missing, by the dependency map","loads_finding_at":"X.app/Contents/MacOS/x"},"lowered":false,"remedy":{"kind":"tool"' "$T/full-app.json" \
   && ! grep -q 'libA.dylib: \|libB.dylib: ' "$T/full-app.json" \
   && ok "long_tmpdir: X.app at full depth, objc missing only the library the loads check misses" \
   || bad "long_tmpdir: X.app objc" "$(cat "$T/full-app.json")"

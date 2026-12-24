@@ -35,8 +35,10 @@ int vd_check_loads(vd_ctx *c);     /* checks 6 and 7: loads and symbol; at --dep
 /* Check 8, at --depth full: drydock-objc's strict analysis of each staged image, run in a forked child from the
  * stage, its shipped loads resolved by c->deps; 0, 4 out of memory, or VD_SAID. */
 int vd_check_objc(vd_ctx *c);
-/* Turns one child's wait status and report into findings at ADDRESS; every outcome that is not a clean report
- * becomes vd_not_examined. Split from the run so tests can feed it any status and any report file. 0, or 4. */
+/* Turns one child's wait status and report into findings at ADDRESS. A child that never started, could not be set
+ * up or could not enter the stage is the run's failure, said on stderr: VD_SAID. Any other outcome that is not a
+ * clean report becomes vd_not_examined. Split from the run so tests can feed it any status and any report file.
+ * 0, 4, or VD_SAID. */
 int vd_objc_ingest(vd_ctx *c, const char *address, int wait_status, const char *report_path);
 /* Marks every finding at a lowered image's address "measured after the classic lowering". Run after every check.
  * 0, or 4 out of memory. */

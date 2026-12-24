@@ -1,6 +1,6 @@
 /*
  * tests/verdict_child_test.c -- the verdict's forked child (vd_child_run), and how one drydock-objc run's wait status
- * and report become findings (vd_objc_ingest): every outcome but a clean report is one `examined` blocker.
+ * and report become findings (vd_objc_ingest): every outcome but a clean report, or the run's own failure, is one `examined` blocker.
  */
 /* platform: mkdtemp under -std=c99: _XOPEN_SOURCE on glibc, _DARWIN_C_SOURCE keeps it visible on a Mac */
 #define _XOPEN_SOURCE 700
@@ -125,7 +125,13 @@ int main(void) {
 
     write_file("clean.json", "{\"findings\": [], \"errors\": []}");
     expect_examined("ingest: signalled", run(killed, 1, argv1, "k.out"), path("clean.json"));
-    expect_examined("ingest: -1, never started", -1, path("clean.json"));
+    for (int k = 0; k < 3; k++) {   /* the run's own failure, said on stderr, never a blocker on the image */
+        static const char *const what[] = { "ingest: -1, never started", "ingest: exit 125, the child cannot enter the stage",
+                                            "ingest: exit 127, the child cannot be set up" };
+        int rc;
+        got g = ingest(k == 0 ? -1 : status_of(k == 1 ? 125 : 127), path("clean.json"), &rc);
+        check(what[k], rc == VD_SAID && g.n == 0, g.subject);
+    }
     expect_examined("ingest: exit 2", status_of(2), path("clean.json"));
     expect_examined("ingest: exit 3", status_of(3), path("clean.json"));
     expect_examined("ingest: exit 4, a missing report", status_of(4), path("missing.json"));
@@ -197,11 +203,12 @@ int main(void) {
           !strcmp(g.subject, "openURLs: on NSWorkspace @0x10") && !strcmp(g.subject2, "unclassified-objc-runtime-import @0xb78"), g.subject2);
 
     snprintf(b, sizeof b, "{\"findings\": [], \"errors\": [{\"code\": \"missing-dependency\", \"slice\": \"x86_64\", \"address\": \"0x0\", "
-             "\"detail\": \"@rpath/libB.dylib: missing, by the dependency map\", \"dependency\": \"@rpath/libB.dylib\"}]}");
+             "\"detail\": \"@rpath/libB.dylib: missing, by the dependency map\", \"dependency\": \"@rpath/libB.dylib\", \"loader\": \"A.app/libA.dylib\"}]}");
     write_file("dep.json", b);
     g = ingest(status_of(4), path("dep.json"), &rc);
-    check("ingest: a dependency error names the library", rc == 0 && g.n == 1 && !strcmp(g.subject, "missing-dependency @rpath/libB.dylib") &&
-          g.sev == VD_BLOCKER, g.subject);
+    check("ingest: a dependency error names the library", rc == 0 && g.n == 1 && !strcmp(g.subject, "missing-dependency @rpath/libB.dylib"), g.subject);
+    check("ingest: a missing library is speculative, citing the loads finding at its loader", g.sev == VD_SPECULATIVE &&
+          strstr(g.ev, "loads_finding_at=A.app/libA.dylib;"), g.ev);
     for (int k = 0; k < 2; k++) {
         const char *code = k ? "outside-dependency" : "unknown-context-dependency";
         snprintf(b, sizeof b, "{\"findings\": [], \"errors\": [{\"code\": \"%s\", \"slice\": \"x86_64\", \"address\": \"0x0\", "

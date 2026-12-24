@@ -29,13 +29,16 @@ int objc_compat_main(int argc, char **argv);
 
 /* What check 8 writes in the stage, beside the staged images: the map, and each run's report and output. */
 static const char MAP_NAME[] = "objc-map.tsv";
-/* The child's exit when it cannot enter the stage: drydock-objc itself exits 0, 1, 2 or 4. */
+/* The child's exit when it cannot enter the stage, and vd_child_run's when it cannot set the child up: drydock-objc
+ * itself exits 0, 1, 2 or 4. */
 #define CHDIR_FAILED 125
+#define SETUP_FAILED 127
 
 static const char SEND_REMEDY[] = "no tool here closes an open Objective-C send";
 static const char ERROR_REMEDY[] = "drydock-objc could not measure the image";
 static const char CONTEXT_REMEDY[] = "the loading host is outside the input; name it with --executable";
 static const char OUTSIDE_REMEDY[] = "drydock-objc reads no library outside the input";
+static const char MISSING_REMEDY[] = "the loads finding for this library says how to supply it; drydock-verdict then reads it";
 
 typedef struct { char *b; size_t n, cap; int bad; } sbuf;
 
@@ -141,15 +144,19 @@ static int error_finding(vd_ctx *c, const char *address, const json_t *x, const 
     const char *code = jstr(x, "code"), *at = jstr(x, "address"), *dep = jstr(x, "dependency");
     const char *parts[] = { code, dep ? " " : at ? " @" : "", dep ? dep : at ? at : "" };
     int context = !strcmp(code, "unknown-context-dependency"), outside = !strcmp(code, "outside-dependency");
-    vd_finding *f = add(c, address, parts, sizeof parts / sizeof *parts, refs_real, context || outside ? VD_SPECULATIVE : VD_BLOCKER);
+    int missing = dep && !strcmp(code, "missing-dependency");   /* the loads check's blocker at its loader says it first */
+    vd_finding *f = add(c, address, parts, sizeof parts / sizeof *parts, refs_real,
+                        context || outside || missing ? VD_SPECULATIVE : VD_BLOCKER);
     if (!f || ev(c, f, "detail", jstr(x, "detail"), refs_real)) return 4;
+    if (missing)
+        return ev(c, f, "loads_finding_at", jstr(x, "loader"), refs_real) || vd_remedy(f, VD_R_TOOL, MISSING_REMEDY, 0) ||
+               vd_remedy_tool(f, "drydock-verdict") ? 4 : 0;
     if (context) return vd_remedy(f, VD_R_TOOL, CONTEXT_REMEDY, 0) || vd_remedy_tool(f, "drydock-verdict") ? 4 : 0;
     return vd_remedy(f, VD_R_NONE_KNOWN, outside ? OUTSIDE_REMEDY : ERROR_REMEDY, 0) ? 4 : 0;
 }
 
 /* Why the outcome is not one to read findings from, or NULL; the exit status in *code. */
 static const char *refusal(int st, int *code, char buf[64]) {
-    if (st == -1) return "the analysis could not be started";
     if (WIFSIGNALED(st)) return "the analysis was stopped by a signal";
     if (!WIFEXITED(st)) return "the analysis did not finish";
     *code = WEXITSTATUS(st);
@@ -163,7 +170,12 @@ static const char *refusal(int st, int *code, char buf[64]) {
 
 int vd_objc_ingest(vd_ctx *c, const char *address, int wait_status, const char *report_path) {
     char buf[64];
-    int code = 0;
+    int code = 0, e = errno;
+    if (wait_status == -1 || (WIFEXITED(wait_status) && (WEXITSTATUS(wait_status) == CHDIR_FAILED || WEXITSTATUS(wait_status) == SETUP_FAILED))) {
+        fprintf(stderr, "drydock-verdict: cannot run the Objective-C analysis in the stage%s%s\n", wait_status == -1 ? ": " : "",
+                wait_status == -1 ? strerror(e) : "");
+        return VD_SAID;
+    }
     const char *why = refusal(wait_status, &code, buf);
     if (why) return vd_not_examined(c, address, "objc", why);
     ObjcAnalysis *a = objc_analysis_create();
@@ -228,6 +240,15 @@ static int write_map(const vd_ctx *c, const char *path) {
     if (!f && fd >= 0) close(fd);
     if (!f) { fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(errno)); return VD_SAID; }
     fputs("drydock-objc dependency map 1\n", f);
+    for (size_t i = 0; i < inv->n; i++)   /* each staged image, named by its address */
+        for (int h = 0; h < 2; h++) {
+            const char *file = staged_name(inv, i, h);
+            char addr[4096];
+            if (!file) continue;
+            if (!vd_image_address(inv, i, h, addr, sizeof addr) || !map_field(addr))
+                snprintf(addr, sizeof addr, "(an image whose address a map cannot hold)");
+            fprintf(f, "image\t%s\t%s\n", file, addr);
+        }
     for (size_t i = 0; i < d->n; i++) {
         const vd_dep *x = &d->d[i];
         const char *loader = staged_name(inv, x->loader, x->h), *file = "-";
@@ -238,7 +259,7 @@ static int write_map(const vd_ctx *c, const char *path) {
         if (dup) continue;
         if (!strcmp(x->status, "found") && !(file = staged_name(inv, x->target, 0)) && !(file = staged_name(inv, x->target, 1)))
             continue;
-        fprintf(f, "%s\t%s\t%s\t%s\n", loader, x->install, x->status, file);
+        fprintf(f, "load\t%s\t%s\t%s\t%s\n", loader, x->install, x->status, file);
     }
     if (fflush(f) || ferror(f)) {
         fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(errno));
@@ -261,13 +282,8 @@ static int analyse(vd_ctx *c, const char *refs, size_t mi, int h, const char *ad
     char *argv[] = { "drydock-objc", "--artifact", (char *)staged_name(inv, mi, h), "--root", ".", "--references", (char *)refs,
                      "--report", report, "--dependency-map", (char *)MAP_NAME, "--mode", "strict", "--analyzer-id",
                      DRYDOCK_OBJC_ANALYZER_ID, NULL };
-    int rc, st = vd_child_run(objc_in_stage, (int)(sizeof argv / sizeof *argv) - 1, argv, opath);
-    if (st == -1 || (WIFEXITED(st) && WEXITSTATUS(st) == CHDIR_FAILED)) {
-        fprintf(stderr, "drydock-verdict: cannot run the Objective-C analysis in the stage%s%s\n", st == -1 ? ": " : "",
-                st == -1 ? strerror(errno) : "");
-        rc = VD_SAID;
-    } else
-        rc = vd_objc_ingest(c, addr, st, rpath);
+    int st = vd_child_run(objc_in_stage, (int)(sizeof argv / sizeof *argv) - 1, argv, opath);
+    int rc = vd_objc_ingest(c, addr, st, rpath);
     unlink(rpath);
     unlink(opath);
     free(rpath);

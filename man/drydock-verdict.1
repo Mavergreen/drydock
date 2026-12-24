@@ -154,11 +154,14 @@ The why is a fixed phrase, after the address of the member the check failed at w
 \fBobjc\fR, speculative: at \fBlight\fR depth, each Mach-O image, as not checked, at each slice\(aqs address.
 .IP \[bu] 2
 \fBobjc\fR, at \fBfull\fR depth: each image (each slice of a fat file) analysed by \fBdrydock\-objc analyze \-\-mode strict\fR with the reference set, in a child process in the temporary directory, and its report read back.
-Where each library the image loads is, the input\(aqs own included, is what the \fBloads\fR check found, given to drydock-objc as its \fB\-\-dependency\-map\fR.
+Where each library the image loads is, the input\(aqs own included, is what the \fBloads\fR check found, given to drydock-objc as its \fB\-\-dependency\-map\fR, with each image named by its address.
+A weak load of a library the input ships is read as any other load; one of a library it does not ship is no load.
 Each send it leaves open, \fBunsupported\fR or \fBunresolved\fR, is a blocker whose subject is \fISELECTOR\fB on \fIRECEIVER\fB @\fISITE\fR, its evidence drydock-objc\(aqs own \fBverdict\fR, \fBproof\fR and \fBfunction\fR, remedy \fBnone-known\fR.
+That includes a send into a class defined only in a library drydock-objc did not read.
 When drydock-objc cannot measure all of the image (its exit 4), each send it classified first is still one, and each of its errors is a finding whose subject is \fICODE\fR and the library it is about, or \fICODE\fB @\fIADDRESS\fR.
 Its evidence is the error\(aqs \fBdetail\fR up to the first stage or reference-set path, said as \fB(stage)\fR or \fB(references)\fR, and nothing after it; a detail of drydock-objc\(aqs longest that holds no such path is not shown.
-\fBunknown\-context\-dependency\fR (a library the \fBloads\fR check found only beside an unknown executable; the remedy names \fB\-\-executable\fR) and \fBoutside\-dependency\fR (one outside the input, which drydock-objc does not read) are speculative; every other error is a blocker, remedy \fBnone-known\fR.
+Three are speculative: \fBunknown\-context\-dependency\fR (a library the \fBloads\fR check found only beside an unknown executable; the remedy names \fB\-\-executable\fR), \fBoutside\-dependency\fR (one outside the input, which drydock-objc does not read), and \fBmissing\-dependency\fR, whose \fBloads_finding_at\fR names the image where the \fBloads\fR check\(aqs blocker for that library is.
+Every other error is a blocker, remedy \fBnone-known\fR.
 Any other outcome, a signal, exit 2, or a report that cannot be read or does not match the exit status, is an \fBexamined\fR blocker at that image, subject \fBobjc:\fR and why; every other image is still judged.
 .IP \[bu] 2
 \fBrecaulk\fR, a note: without \fB\-\-recaulk\fR, Recaulk remedies were not checked.

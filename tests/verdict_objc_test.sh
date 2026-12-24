@@ -82,6 +82,22 @@ printf '%s\n' '#include <objc/runtime.h>' '#include <objc/message.h>' 'int o(voi
 "$CC" -O1 -dynamiclib -install_name @rpath/plug.dylib -o plug.dylib own.c libx.dylib || exit 1
 mkdir "$T/run/own" "$T/run/send" "$T/run/ctx"
 cp own libo.dylib "$T/run/own/" && cp send libo.dylib "$T/run/send/" && cp plug.dylib "$T/run/ctx/" || exit 1
+# An app weak-linking the libo.dylib it ships; one weak-linking a libgone.dylib it does not ship, and one loading it
+# strongly; an app loading two libraries that each define the class Dup.
+"$CC" -O1 -o weak own.c -Wl,-weak_library,libo.dylib -Wl,-rpath,@loader_path/. || exit 1
+"$CC" -O1 -dynamiclib -install_name @rpath/libgone.dylib -o libgone.dylib o.c || exit 1
+"$CC" -O1 -o weakgone own.c -Wl,-weak_library,libgone.dylib -Wl,-rpath,@loader_path/. || exit 1
+"$CC" -O1 -o gone own.c libgone.dylib -Wl,-rpath,@loader_path/. || exit 1
+printf '%s\n' '__attribute__((objc_root_class)) @interface Dup { void *isa; } @end' '@implementation Dup @end' >dup.m
+"$CC" -O1 -x objective-c -dynamiclib -install_name @rpath/libd1.dylib -o libd1.dylib dup.m -lobjc || exit 1
+"$CC" -O1 -x objective-c -dynamiclib -install_name @rpath/libd2.dylib -o libd2.dylib dup.m -lobjc || exit 1
+printf 'int main(void) { return 0; }\n' >main.c
+"$CC" -O1 -o dup main.c -Wl,-needed_library,libd1.dylib -Wl,-needed_library,libd2.dylib -Wl,-rpath,@loader_path/. || exit 1
+"$OTOOL" -L weak | grep -q '@rpath/libo.dylib' && "$OTOOL" -l weak | grep -q LC_LOAD_WEAK_DYLIB \
+  && "$OTOOL" -l weakgone | grep -q LC_LOAD_WEAK_DYLIB && "$OTOOL" -L dup | grep -q libd2.dylib || { echo "FAIL: a fixture lacks its load"; exit 1; }
+mkdir "$T/run/weak" "$T/run/weakgone" "$T/run/gone" "$T/run/dup"
+cp weak libo.dylib "$T/run/weak/" && cp weakgone "$T/run/weakgone/" && cp gone "$T/run/gone/" && cp dup libd1.dylib libd2.dylib "$T/run/dup/" \
+  || exit 1
 
 # ---- unlisted_runtime_full ----
 verdict unlisted --depth full --references "$REFS" unlisted
@@ -147,17 +163,36 @@ verdict ctx --depth full --references "$REFS" ctx
 exits ctx "unknown_context: a library beside an unknown executable is not a blocker: exit 0" 0
 matches ctx "unknown_context: objc says it speculatively, naming the library" '^\{"address":"ctx/plug.dylib","alternatives":\[\],"check":"objc","evidence":\{"detail":"[^"]*"\},"lowered":false,"remedy":\{"kind":"tool",[^}]*\},"severity":"speculative","subject":"unknown-context-dependency @executable_path/libx.dylib"\}$'
 
+# ---- weak_loads: a weak load of what the input ships is a load; of what it does not, nothing ----
+verdict weak --depth full --references "$REFS" weak
+exits weak "weak_shipped: an app weak-linking the libo.dylib it ships is ready to try at full depth" 0
+grep -qF '"result":"ready-to-try"' "$T/weak.json" && ok "weak_shipped: ready to try" || bad "weak_shipped: verdict" "$(findings weak)"
+verdict weakgone --depth full --references "$REFS" weakgone
+lacks weakgone "weak_absent: no objc finding for a weak load the input does not ship" '"check":"objc"'
+
+# ---- missing_once: a missing library's blocker is the loads check's; the objc one cites it ----
+verdict gone --depth full --references "$REFS" gone
+exits gone "missing_once: exit 1" 1
+matches gone "missing_once: the loads blocker" '^\{"address":"gone/gone","alternatives":\[\],"check":"loads",.*"severity":"blocker","subject":"@rpath/libgone.dylib"\}$'
+has gone "missing_once: the objc finding is speculative and cites the loads finding" '{"address":"gone/gone","alternatives":[],"check":"objc","evidence":{"detail":"@rpath/libgone.dylib: missing, by the dependency map","loads_finding_at":"gone/gone"},"lowered":false,"remedy":{"kind":"tool","lines":[],"provider":null,"speculative":false,"text":"the loads finding for this library says how to supply it; drydock-verdict then reads it","tool":"drydock-verdict"},"severity":"speculative","subject":"missing-dependency @rpath/libgone.dylib"}'
+
+# ---- duplicate_class: two images defining one class are named by their addresses ----
+verdict dup --depth full --references "$REFS" dup
+matches dup "duplicate_class: the evidence names both images by address" \
+  '"check":"objc","evidence":\{"detail":"class Dup is defined by both dup/libd(1\.dylib and dup/libd2|2\.dylib and dup/libd1)\.dylib"\}'
+
 # ---- no_report_leak: no stage path, no stage file name ----
+STAGED='(^|[^0-9A-Za-z_])m[0-9]+h?([^0-9A-Za-z_]|$)'   # a staged image's name
 leaks=
 for f in "$T"/*.json "$T"/*.out; do
   grep -qF -e "$T" "$f" && leaks="$leaks $f:\$T"
-  grep -qE 'objc-[0-9]|/m[0-9]+h?([^0-9A-Za-z_]|$)|"m[0-9]+h?"' "$f" && leaks="$leaks $f:stage-name"
+  grep -qE "objc-[0-9]|$STAGED" "$f" && leaks="$leaks $f:stage-name"
 done
-printf '%s\n' "x $T/stage/drydock-verdict.1/m0" 'objc-3.json' >"$T/seeded.txt"
+printf '%s\n' "x $T/stage/drydock-verdict.1/q" 'objc-3.json' 'class Foo is defined by both m0 and m3' >"$T/seeded.txt"
 n=0
 grep -qF -e "$T" "$T/seeded.txt" && n=$((n + 1))
 grep -qE 'objc-[0-9]' "$T/seeded.txt" && n=$((n + 1))
-grep -qE '/m[0-9]+h?([^0-9A-Za-z_]|$)' "$T/seeded.txt" && n=$((n + 1))
+grep -E "$STAGED" "$T/seeded.txt" | grep -qxF 'class Foo is defined by both m0 and m3' && n=$((n + 1))
 [ "$n" = 3 ] && ok "no_report_leak: the sweep finds each kind in a seeded file" || bad "no_report_leak: positive control" "$n of 3"
 [ "$(ls "$T"/*.json | wc -l)" -ge 8 ] && [ -z "$leaks" ] && ok "no_report_leak: $(ls "$T"/*.json | wc -l | tr -d ' ') reports and summaries" \
   || bad "no_report_leak" "$leaks"
