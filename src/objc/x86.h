@@ -26,6 +26,11 @@ int64_t objc_x86_rel_target(const uint8_t *code, const ObjcIns *x, uint64_t ip);
 /* X with its modrm byte registers 4..7 named by the register they are part of when no REX makes
  * them spl, bpl, sil and dil (Intel SDM vol. 2, 2.1.5). */
 ObjcIns objc_x86_byte_regs(const ObjcIns *x);
+/* Every relative control transfer (Intel SDM vol. 2): OBJC_REL_CALL for call rel32, OBJC_REL_JMP for jmp rel8/rel32,
+ * OBJC_REL_COND for jcc, jrcxz, loop/loope/loopne and xbegin (whose abort target is taken with the registers it
+ * found), with its target at *t; OBJC_REL_NONE (0) for any other instruction. */
+enum { OBJC_REL_NONE, OBJC_REL_CALL, OBJC_REL_JMP, OBJC_REL_COND };
+int objc_x86_rel_transfer(const ObjcIns *x, uint64_t *t);
 int objc_x86_is_call_rel(const ObjcIns *x);
 int objc_x86_is_jmp_rel(const ObjcIns *x);
 int objc_x86_is_jcc(const ObjcIns *x);

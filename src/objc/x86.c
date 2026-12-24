@@ -78,6 +78,17 @@ int objc_x86_is_jcc(const ObjcIns *x) {
     return (x->map == 0 && ((x->op >= 0x70 && x->op <= 0x7F) || x->op == 0xE3)) ||
            (x->map == 1 && x->op >= 0x80 && x->op <= 0x8F);
 }
+int objc_x86_rel_transfer(const ObjcIns *x, uint64_t *t) {
+    int k = OBJC_REL_NONE;
+    if (x->map == 0 && x->op == 0xE8) k = OBJC_REL_CALL;
+    else if (x->map == 0 && (x->op == 0xE9 || x->op == 0xEB)) k = OBJC_REL_JMP;
+    else if ((x->map == 0 && ((x->op >= 0x70 && x->op <= 0x7F) || (x->op >= 0xE0 && x->op <= 0xE3))) ||
+             (x->map == 1 && x->op >= 0x80 && x->op <= 0x8F) ||
+             (x->map == 0 && x->op == 0xC7 && x->modrm && x->mod == 3 && (x->reg & 7) == 7 && (x->rm & 7) == 0))
+        k = OBJC_REL_COND;
+    if (k) *t = x->next + (uint64_t)x->imm;
+    return k;
+}
 int objc_x86_is_ff(const ObjcIns *x, int r) { return x->map == 0 && x->op == 0xFF && x->modrm && (x->reg & 7) == r; }
 
 int objc_x86_reads_only(const ObjcIns *x) {
