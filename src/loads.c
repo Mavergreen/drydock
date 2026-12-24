@@ -581,12 +581,21 @@ static const char *below(const char *dir, const char *path) {
     return !strncmp(path, dir, dl) && (path[dl] == '/' || path[dl] == '\0') ? path + dl : NULL;
 }
 
+/* `path` is `dir` or a directory above it. */
+static int above(const char *dir, const char *path) {
+    size_t pl = strlen(path), dl = strlen(dir);
+    if (pl == 0 || (pl == 1 && path[0] == '/')) return 1;
+    return pl <= dl && !strncmp(dir, path, pl) && (dir[pl] == '/' || dir[pl] == '\0');
+}
+
 /* Resolves the host path `p` physically, a component at a time, and tells whether
  * the file it names is inside `confine`. Links are expanded as they are met, and
  * '..' drops the last component of the path walked so far, so the result is what
  * the kernel opens. 1 with *phys the physical path (malloc'd); 0 when the walk
- * leaves `confine` or cannot be done. Once inside `confine`, the step that would
- * leave it ends the walk before anything beyond is looked at. */
+ * leaves `confine` or cannot be done. Only the directories above `confine` (as
+ * spelled, or as they are) and paths inside it are looked at: before the walk
+ * enters `confine` a step that is neither is outside, and once it has entered,
+ * any step that is not inside (a '..', a link target) is outside at once. */
 static int confine_resolve(const char *confine, const char *p, char **phys) {
     char rc[PATH_MAX], cur[PATH_MAX], link[PATH_MAX], todo[2 * PATH_MAX], next[2 * PATH_MAX];
     char *nc = absnorm(confine);
@@ -614,6 +623,7 @@ static int confine_resolve(const char *confine, const char *p, char **phys) {
             if (len > 0) len--;
             cur[len] = '\0';
             rest += n;
+            if (entered && !below(base, cur[0] ? cur : "/")) goto out;
             continue;
         }
         size_t dir = len;
@@ -624,7 +634,7 @@ static int confine_resolve(const char *confine, const char *p, char **phys) {
         cur[len] = '\0';
         rest += n;
         if (below(base, cur)) entered = 1;
-        else if (entered) goto out;   /* it has left the confine: nothing beyond is looked at */
+        else if (entered || (!above(base, cur) && !above(nc, cur))) goto out;   /* nothing else is looked at */
         struct stat st;
         if (lstat(cur, &st) != 0) {   /* nothing here; what follows cannot exist either */
             if (!below(base, cur) || len + strlen(rest) >= sizeof cur) goto out;
@@ -637,6 +647,7 @@ static int confine_resolve(const char *confine, const char *p, char **phys) {
         ssize_t ln = readlink(cur, link, sizeof link - 1);
         if (ln < 0) goto out;
         link[ln] = '\0';
+        if (entered && link[0] == '/' && !below(base, link) && !below(nc, link)) goto out;   /* leads out: not followed */
         int w = snprintf(next, sizeof next, "%s%s", link, rest);
         if (w < 0 || (size_t)w >= sizeof next) goto out;
         memcpy(todo, next, (size_t)w + 1);

@@ -143,6 +143,24 @@ printf 'int x(void);\nint main(void) { return x(); }\n' >pq2.c
 "$CC" $FF -nodefaultlibs -o W/I/p2 pq2.c W/I/s/x2.dylib libSystem.B.dylib
 drv k2.tsv --confine W/I W/I/p2
 row "opts_confine_outside: a link then '..' that stays inside is found" k2.tsv @loader_path/../libz3.dylib found "W/I/s/t/lnk2/../libz3.dylib" loader_path
+ln -s "$T/W" Wl   # the confine spelled through a link, as a symlinked TMPDIR is
+drv k3.tsv --confine "$T/Wl/I" "$T/Wl/I/p2"
+row "opts_confine_outside: a confine spelled through a link still finds inside" k3.tsv @loader_path/../libz3.dylib found "$T/Wl/I/s/t/lnk2/../libz3.dylib" loader_path
+# A link out of the confine ends the walk: a host link beyond it that leads back in changes nothing.
+mkdir -p W/O W/I/real
+printf 'int x(void) { return 1; }\n' >rx.c
+dylib W/I/real/libx.dylib @loader_path/l/d/libx.dylib rx.c
+printf 'int x(void);\nint main(void) { return x(); }\n' >p3.c
+"$CC" $FF -nodefaultlibs -o W/I/p3 p3.c W/I/real/libx.dylib libSystem.B.dylib
+ln -s "$T/W/O" W/I/l
+drv n0.tsv --confine W/I W/I/p3
+row "opts_confine_outside: an absolute link out of the confine is outside" n0.tsv @loader_path/l/d/libx.dylib outside - loader_path
+ln -s "$T/W/I/real" W/O/d
+drv n1.tsv --confine W/I W/I/p3
+row "opts_confine_outside: and the same with a host link beyond it leading back in" n1.tsv @loader_path/l/d/libx.dylib outside - loader_path
+drv n2.tsv W/I/p3
+row "opts_confine_outside: unconfined control reads through both links" n2.tsv @loader_path/l/d/libx.dylib found "W/I/l/d/libx.dylib" loader_path
+
 # An absolute path off the system, no root: a host read, so confined; free of a confine it is missing.
 dylib stash/libabs.dylib /opt/drydock-test-absent/libabs.dylib x.c
 printf 'int x(void);\nint main(void) { return x(); }\n' >pa.c
