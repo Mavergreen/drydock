@@ -46,9 +46,11 @@ The walk\(aqs limits, as under \fBLimits\fR.
 Ends the options, for an \fBINPUT\fR whose name starts with \fB\-\fR.
 .SH CHECKS
 Every member is walked once, and each member a check reads is copied into a private temporary directory, removed before the program exits.
-Each zip, jar or ASAR, each directory \fBINPUT\fR and each single-file \fBINPUT\fR is copied as a directory of its own, so a Mach-O\(aqs \fB@loader_path\fR finds its siblings in its own container.
+Those copies are x86_64 images and the resources the checks read (\fBInfo.plist\fR, nibs, what a \fB.storyboardc\fR holds, \fBAssets.car\fR), each in one flat directory under a name taken from its position in the walk, never from its path; directories and links are not copied.
+Each member\(aqs address is kept apart from its copy, and every finding is reported at the address, so loads are resolved by name within the input, never by where a copy lies.
 A fat file is copied as its x86_64 slice.
-When it also holds an x86_64h slice, which 10.9 runs, a second copy holds that slice, and the checks judge both.
+When it also holds an x86_64h slice, which 10.9 runs, a second copy holds that slice, and the checks judge both, each at its own address.
+An image with chained fixups is copied as its classic lowering; one whose load commands are malformed, or whose lowering is refused, is not copied, and no check reads it.
 .IP \[bu] 2
 \fBarch\fR, a blocker: a Mach-O with neither an x86_64 nor an x86_64h slice.
 The subject names its slices.

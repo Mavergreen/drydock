@@ -172,26 +172,34 @@ static char *refusal(const char *raw) {
 /* md_declassify_buf over buf, its standard output discarded and its standard error, where a refusal is said, kept
  * in why[0..whysz). The verdict is single-threaded, so nothing else writes while the two are redirected. */
 static int declassify_quietly(uint8_t *buf, size_t n, size_t cap, size_t *outn, char *why, size_t whysz) {
-    int pfd[2], so = -1, se = -1, null = -1, rc;
+    int pfd[2], so = -1, se = -1, null = -1, rc, err = 0;
     fflush(stdout);
     fflush(stderr);
-    if (pipe(pfd) != 0) return VD_STAGE_FAIL;
+    if (pipe(pfd) != 0) return VD_STAGE_FAIL;   /* errno is pipe's */
     if (fcntl(pfd[0], F_SETFL, O_NONBLOCK) != 0 || fcntl(pfd[1], F_SETFL, O_NONBLOCK) != 0 ||
         (null = open("/dev/null", O_WRONLY)) < 0 || (so = dup(1)) < 0 || (se = dup(2)) < 0 ||
-        dup2(null, 1) < 0 || dup2(pfd[1], 2) < 0)
+        dup2(null, 1) < 0 || dup2(pfd[1], 2) < 0) {
+        err = errno;
         rc = VD_STAGE_FAIL;
+    }
     else {
         rc = md_declassify_buf(buf, n, cap, outn, NULL);
         fflush(stdout);
         fflush(stderr);
     }
-    if ((so >= 0 && dup2(so, 1) < 0) || (se >= 0 && dup2(se, 2) < 0)) rc = VD_STAGE_FAIL;
+    if ((so >= 0 && dup2(so, 1) < 0) || (se >= 0 && dup2(se, 2) < 0)) {
+        if (!err) err = errno;
+        rc = VD_STAGE_FAIL;
+    }
+    clearerr(stdout);
+    clearerr(stderr);
     ssize_t k = read(pfd[0], why, whysz - 1);
     why[k > 0 ? k : 0] = '\0';
     close(pfd[0]); close(pfd[1]);
     if (so >= 0) close(so);
     if (se >= 0) close(se);
     if (null >= 0) close(null);
+    errno = err;
     return rc;
 }
 
@@ -214,8 +222,14 @@ static int stage_image(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n) {
     size_t outn = 0;
     int rc = declassify_quietly(buf, (size_t)n, (size_t)n + MDCL_SLACK, &outn, why, sizeof why);
     if (rc == MDCL_CONVERTED) {
+        size_t nlcs = 32 + (size_t)rd32(p + 20, 0);   /* mi_malformed_64 accepted sizeofcmds within the image */
         im->lowered = 1;
-        rc = stage_member(b, mi, h, buf, outn, out);
+        if (!(im->found_lcs = malloc(nlcs))) rc = MW_NOMEM;
+        else {
+            memcpy(im->found_lcs, p, nlcs);
+            im->nfound_lcs = nlcs;
+            rc = stage_member(b, mi, h, buf, outn, out);
+        }
     } else if (rc == MDCL_PASSTHROUGH) {
         rc = stage_member(b, mi, h, p, n, out);
     } else if (rc == MDCL_REFUSED || rc == MDCL_NOT_MACHO) {
@@ -454,6 +468,7 @@ void vd_inventory_free(vd_inventory *inv) {
         vd_member *m = &inv->m[i];
         free(m->address); free(m->problem); free(m->link_target); free(m->staged); free(m->staged_h);
         free(m->img[0].unread_why); free(m->img[1].unread_why);
+        free(m->img[0].found_lcs); free(m->img[1].found_lcs);
     }
     for (size_t r = 0; r < inv->nroots; r++) { free(inv->roots[r].address_prefix); free(inv->roots[r].address); }
     if (inv->index) free(((ix *)inv->index)->e);

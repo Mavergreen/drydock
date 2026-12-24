@@ -188,6 +188,23 @@ static int codesig_check(vd_ctx *c, const char *addr, const facts *f, const mi_i
            vd_remedy_line(fd, "load-command delete codesig") ? 4 : 0;
 }
 
+/* The floor's facts from a lowered image's load commands as found, which staging kept and mi_malformed_64 had
+ * accepted: the vendor's own version commands, not the one the lowering keeps. */
+static void found_floor(const vd_image *img, facts *f) {
+    const uint8_t *p = img->found_lcs;
+    facts g;
+    memset(&g, 0, sizeof g);
+    size_t off = 32;
+    for (uint32_t i = 0, n = le32(p + 16); i < n && off + 8 <= img->nfound_lcs; i++) {
+        uint32_t size = le32(p + off + 4);
+        if (size < 8 || size > img->nfound_lcs - off) break;
+        collect((const struct load_command *)(const void *)(p + off), &g);
+        off += size;
+    }
+    f->mac = g.mac; f->minos = g.minos; f->minos_lc = g.minos_lc;
+    f->other = g.other; f->other_platform = g.other_platform; f->other_minos = g.other_minos;
+}
+
 static int judge(vd_ctx *c, const char *addr, const char *path, const vd_image *img) {
     mi_image im;
     int rc = mi_open(path, &im);
@@ -199,6 +216,7 @@ static int judge(vd_ctx *c, const char *addr, const char *path, const vd_image *
     facts f;
     memset(&f, 0, sizeof f);
     mi_each_lc(&im, collect, &f);
+    if (img->found_lcs) found_floor(img, &f);
     rc = floor_check(c, addr, &f);
     if (!rc && img->lowered) {
         vd_finding *fd = vd_add(c->fs, addr, "chained-fixups", "LC_DYLD_CHAINED_FIXUPS", VD_BLOCKER);

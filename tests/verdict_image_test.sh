@@ -107,9 +107,10 @@ n=$(findings chained | grep -c '"address":"chained\.dylib"')
 unl=$(findings chained | grep '"address":"chained\.dylib"' | grep -vc '"lowered":true')
 [ "$n" -ge 3 ] && [ "$unl" = 0 ] && ok "chained: all $n findings at chained.dylib are lowered" \
   || bad "chained: lowered on every finding" "$unl of $n not: $(findings chained)"
-# mkchained's LC_BUILD_VERSION 12.0 is kept by the lowering as an LC_VERSION_MIN_MACOSX, which the floor reads.
-findings chained | grep -qF '"check":"floor","evidence":{"load_command":"LC_VERSION_MIN_MACOSX","minos":"12.0"},"lowered":true' \
-  && ok "chained: the floor read on the lowered copy" || bad "chained: floor" "$(findings chained)"
+# The floor's evidence is the vendor's own command, mkchained's LC_BUILD_VERSION 12.0, not the
+# LC_VERSION_MIN_MACOSX the lowering keeps it as.
+has chained "chained: the floor read on the image as found" \
+  "{\"address\":\"chained.dylib\",\"alternatives\":[],\"check\":\"floor\",\"evidence\":{\"load_command\":\"LC_BUILD_VERSION\",\"minos\":\"12.0\"},\"lowered\":true,\"remedy\":$RETARGET,\"severity\":\"blocker\",\"subject\":\"12.0\"}"
 
 # ---- chained_refused: mkchained make-badord, whose conversion fails its own verification ----
 "$MKCHAINED" make-badord build/badord.dylib || exit 1
@@ -186,6 +187,8 @@ verdict fatbad fatbad.dylib
 findings fatbad | grep -F '"address":"fatbad.dylib!x86_64"' | grep -qF '"check":"examined","evidence":{"check":"chained-fixups"' \
   && ok "fat_slices: a refused x86_64 slice not examined at !x86_64" || bad "fat_slices: refused slice" "$(findings fatbad)"
 has fatbad "fat_slices: the x86_64h slice beside it judged at !x86_64h" "$(floor 'fatbad.dylib!x86_64h' LC_BUILD_VERSION 11.0)"
+has fatbad "fat_slices: the objc check skipped for the x86_64h slice is listed" \
+  '{"address":"fatbad.dylib","alternatives":[],"check":"objc","evidence":{"depth":"light"},"lowered":false,"remedy":null,"severity":"speculative","subject":"not checked at light depth"}'
 "$MAKEFAT" build/fatchained.dylib build/chained.dylib 0x1000007 3 12 build/h11.dylib 0x1000007 8 12 || exit 1
 verdict fatchained fatchained.dylib
 findings fatchained | grep -F '"address":"fatchained.dylib!x86_64"' >"$T/fc.at"

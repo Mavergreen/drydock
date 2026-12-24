@@ -25,6 +25,8 @@ typedef struct {
     int exports_trie_only;    /* as found: an LC_DYLD_EXPORTS_TRIE, and no LC_DYLD_INFO[_ONLY] export trie */
     const char *unread_check; /* "format" or "chained-fixups": nothing staged, as that check found it unreadable */
     char *unread_why;
+    uint8_t *found_lcs;       /* a lowered image's header and load commands as found, which the floor reads */
+    size_t nfound_lcs;
 } vd_image;
 typedef struct {
     char *address; mw_kind kind; uint64_t size; unsigned char sha256[32];

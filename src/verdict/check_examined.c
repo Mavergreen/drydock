@@ -160,7 +160,7 @@ int vd_check_skipped(vd_ctx *c) {
     const vd_inventory *inv = c->inv;
     for (size_t i = 0; i < inv->n; i++) {
         const vd_member *m = &inv->m[i];
-        if (m->problem || !m->staged || !vd_is_image(m)) continue;
+        if (m->problem || !(m->staged || m->staged_h) || !vd_is_image(m)) continue;
         vd_finding *f = vd_add(c->fs, m->address, "objc",
                                c->full ? "not checked: this build has no Objective-C check" : "not checked at light depth",
                                VD_SPECULATIVE);
