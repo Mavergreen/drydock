@@ -339,8 +339,13 @@ target_compile_definitions(drydock_verdict_objc PRIVATE DRYDOCK_OBJC_ANALYZER_ID
 set_target_properties(drydock_verdict_objc PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock_verdict_objc PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(drydock_verdict_objc PRIVATE drydock_jansson)
-set(DRYDOCK_VERDICT_LIBS drydock_verdict_core drydock_verdict_objc drydock_objc_main drydock_objc_core drydock_jansson
-  drydockcore ${CMAKE_DL_LIBS})
+# Info.plist, read in XML as well as binary.
+add_library(drydock_verdict_members OBJECT src/verdict/xmlplist.c)
+target_include_directories(drydock_verdict_members PRIVATE src src/resources)
+set_target_properties(drydock_verdict_members PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(drydock_verdict_members PRIVATE -O2 -Wall -Wextra -Werror)
+set(DRYDOCK_VERDICT_LIBS drydock_verdict_core drydock_verdict_objc drydock_verdict_members drydock_resources_core
+  drydock_objc_main drydock_objc_core drydock_jansson drydockcore ${CMAKE_DL_LIBS})
 add_executable(drydock-verdict cli/drydock-verdict.c)
 set_target_properties(drydock-verdict PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock-verdict PRIVATE -O2 -Wall -Wextra -Werror)
@@ -804,6 +809,13 @@ target_compile_options(verdict_codesig_test PRIVATE -O2 -Wall -Wextra -Werror)
 target_include_directories(verdict_codesig_test PRIVATE src)
 target_link_libraries(verdict_codesig_test PRIVATE drydock_verdict_core drydockcore)
 drydock_add_test(NAME verdict_codesig COMMAND verdict_codesig_test)
+# The XML property list reader Info.plist is read with, and the malformed inputs it refuses.
+add_executable(verdict_xmlplist_test tests/verdict_xmlplist_test.c)
+set_target_properties(verdict_xmlplist_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(verdict_xmlplist_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_include_directories(verdict_xmlplist_test PRIVATE src)
+target_link_libraries(verdict_xmlplist_test PRIVATE ${DRYDOCK_VERDICT_LIBS})
+drydock_add_test(NAME verdict_xmlplist COMMAND verdict_xmlplist_test)
 # platform: host-agnostic -- checks 2-5 on dylibs clang22 builds and images the fixture writers lay out by hand.
 foreach(h mkchained mkminos mkrelmeth)
   add_executable(verdict-${h} tests/${h}.c)
