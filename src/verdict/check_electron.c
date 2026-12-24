@@ -10,6 +10,8 @@
 /* platform: strndup under -std=c99: _XOPEN_SOURCE on glibc, _DARWIN_C_SOURCE keeps the rest visible on a Mac */
 #define _XOPEN_SOURCE 700
 #define _DARWIN_C_SOURCE
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -18,6 +20,10 @@
 #include "lookup.h"
 
 #define MH_EXECUTE_ 0x2u
+#define LC_LOADFVMLIB_ 0x6u
+#define LC_ID_DYLIB_ 0xdu
+#define LC_PREBOUND_DYLIB_ 0x10u
+#define LC_LAZY_LOAD_DYLIB_ 0x20u
 
 typedef struct { size_t from, to; } edge;
 typedef struct { edge *e; size_t n, cap; int oom; } edges;
@@ -36,6 +42,27 @@ static void add_edge(edges *x, size_t from, size_t to) {
 }
 
 typedef struct { char **v; size_t n, cap; int oom; } names;
+
+/* Why demotion is off in a bundle, the first reason found, and the member it was found at. */
+typedef struct { const char *why; size_t at; } blind_t;
+static void blind(blind_t *bd, const char *why, size_t at) {
+    if (!bd->why) { bd->why = why; bd->at = at; }
+}
+
+/* INSTALL's last component, into NM. */
+static void add_leaf(names *nm, const char *install) {
+    const char *b = strrchr(install, '/');
+    if (nm->oom) return;
+    if (nm->n == nm->cap) {
+        size_t cap = nm->cap ? 2 * nm->cap : 16;
+        char **nv = realloc(nm->v, cap * sizeof *nv);
+        if (!nv) { nm->oom = 1; return; }
+        nm->v = nv;
+        nm->cap = cap;
+    }
+    if (!(nm->v[nm->n] = strdup(b ? b + 1 : install))) { nm->oom = 1; return; }
+    nm->n++;
+}
 
 typedef struct { const vd_inventory *inv; const vd_lookup *l; edges *x; size_t root; const char *root_name; names *leaf; }
     graph_ctx;
@@ -57,18 +84,52 @@ static void row_cb(const mld_row *r, void *ctx) {
         return;
     }
     if ((lm != VD_NONE && g->inv->m[lm].electron) || mld_is_system(r->install_name)) return;
-    const char *b = strrchr(r->install_name, '/');
-    names *nm = g->leaf;
-    if (nm->oom) return;
-    if (nm->n == nm->cap) {
-        size_t cap = nm->cap ? 2 * nm->cap : 16;
-        char **nv = realloc(nm->v, cap * sizeof *nv);
-        if (!nv) { nm->oom = 1; return; }
-        nm->v = nv;
-        nm->cap = cap;
+    add_leaf(g->leaf, r->install_name);
+}
+
+static uint32_t le32_at(const uint8_t *p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/* The lc_str at offset 8 of the load command P, SIZE bytes, or NULL when it does not end within it. */
+static const char *lc_name(const uint8_t *p, uint32_t size) {
+    uint32_t o = size >= 12 ? le32_at(p + 8) : 0;
+    if (o < 12 || o >= size || !memchr(p + o, 0, size - o)) return NULL;
+    return (const char *)p + o;
+}
+
+/* Image M's load commands as the graph reads them (its staged x86_64 image, or its graph copy): *id its
+ * LC_ID_DYLIB's name, malloc'd (NULL for none), and into LEAF, when not NULL, what each load command the graph does
+ * not follow names (LC_LAZY_LOAD_DYLIB, LC_PREBOUND_DYLIB, LC_LOADFVMLIB), a system name aside. 0, 1 when they
+ * cannot be read, or 4. */
+static int scan_lcs(const vd_member *m, char **id, names *leaf) {
+    const char *f = m->staged ? m->staged : m->img[0].graph_copy;
+    uint8_t h[32], *buf = NULL;
+    FILE *fp = f ? fopen(f, "rb") : NULL;
+    int rc = 1;
+    *id = NULL;
+    if (!fp) return 1;
+    if (fread(h, 1, sizeof h, fp) == sizeof h && le32_at(h) == 0xfeedfacfu) {
+        uint32_t ncmds = le32_at(h + 16), sz = le32_at(h + 20), off = 0;
+        if (!(buf = malloc(sz ? sz : 1))) rc = 4;
+        else if (fread(buf, 1, sz, fp) == sz) rc = 0;
+        for (uint32_t i = 0; i < ncmds && !rc; i++) {
+            if (sz - off < 8) { rc = 1; break; }
+            uint32_t cmd = le32_at(buf + off), cs = le32_at(buf + off + 4);
+            if (cs < 8 || cs > sz - off) { rc = 1; break; }
+            if (cmd == LC_ID_DYLIB_ || cmd == LC_LAZY_LOAD_DYLIB_ || cmd == LC_PREBOUND_DYLIB_ || cmd == LC_LOADFVMLIB_) {
+                const char *s = lc_name(buf + off, cs);
+                if (!s) rc = 1;
+                else if (cmd == LC_ID_DYLIB_) { if (!*id && !(*id = strdup(s))) rc = 4; }
+                else if (leaf && !mld_is_system(s)) { add_leaf(leaf, s); if (leaf->oom) rc = 4; }
+            }
+            off += cs;
+        }
     }
-    if (!(nm->v[nm->n] = strdup(b ? b + 1 : r->install_name))) { nm->oom = 1; return; }
-    nm->n++;
+    fclose(fp);
+    free(buf);
+    if (rc) { free(*id); *id = NULL; }
+    return rc;
 }
 
 /* The name of ADDRESS: what follows its last '/' or '!'. */
@@ -80,8 +141,8 @@ static const char *leaf_of(const char *address) {
 }
 
 /* PIN each member of B a load in LEAF could name: an image of that name, and the image a link of that name ends at;
- * *blind when such a link's end cannot be placed. 0, or 4. */
-static int pin_leaves(const vd_ctx *c, const char *b, size_t bl, vd_lookup *l, const names *leaf, char *pin, int *blind) {
+ * BD when such a link's end cannot be placed. 0, or 4. */
+static int pin_leaves(const vd_ctx *c, const char *b, size_t bl, vd_lookup *l, const names *leaf, char *pin, blind_t *bd) {
     const vd_inventory *inv = c->inv;
     for (size_t i = 0; i < inv->n; i++) {
         const vd_member *m = &inv->m[i];
@@ -94,11 +155,11 @@ static int pin_leaves(const vd_ctx *c, const char *b, size_t bl, vd_lookup *l, c
         char *name = vd_lookup_name(l, i), *file = NULL;
         size_t tm = VD_NONE;
         int folded;
-        if (!name) { *blind = 1; continue; }
+        if (!name) { blind(bd, "a link a load could name cannot be placed", i); continue; }
         int r = vd_lookup_fn(l, name, &file);
-        if (r < 0) { free(name); return 4; }
+        if (r < 0) { free(file); free(name); return 4; }
         if (vd_lookup_seen(l, name, &tm, &folded) && tm != VD_NONE) pin[tm] = 1;
-        else *blind = 1;
+        else blind(bd, "a link a load could name cannot be placed", i);
         free(file);
         free(name);
     }
@@ -134,10 +195,49 @@ static int unread_file(const vd_member *m) {
            strcmp(m->problem, "unpacked file missing") && strcmp(m->problem, "unpacked file not reachable");
 }
 
+/* Whether member M of B, outside the runtime, is an image the graph cannot read all of: one whose x86_64 load
+ * commands staging could not read, or the x86_64h slice of one, which dyld picks on a Haswell Mac. */
+static const char *ungraphed(const vd_inventory *inv, const vd_member *m) {
+    if (vd_is_image(m) && m->img[0].unread_check && !m->img[0].graph_copy)
+        return "an image's load commands cannot be read";
+    if (m->kind == MW_SLICE && m->x86_64h && m->parent != VD_NONE && vd_is_image(&inv->m[m->parent]))
+        return "an image has an x86_64h slice, whose loads are not graphed";
+    return NULL;
+}
+
+/* Pins each image of B outside the runtime whose install id another image of the input has too, or that is a path
+ * (a system library's, or a name the graph keys an image without one by): the graph keeps one image of each id, so
+ * a load of the other gives no edge. Into LEAF, what the load commands of each image of B outside the runtime that the
+ * graph does not follow name. BD when such an image's load commands cannot be read. 0, or 4. */
+static int pin_ids(const vd_ctx *c, const char *b, size_t bl, names *leaf, char *pin, blind_t *bd) {
+    const vd_inventory *inv = c->inv;
+    char **ids = calloc(inv->n ? inv->n : 1, sizeof *ids);
+    int rc = ids ? 0 : 4;
+    for (size_t i = 0; i < inv->n && !rc; i++) {
+        const vd_member *m = &inv->m[i];
+        int ours = !strncmp(m->address, b, bl) && m->address[bl] == '/' && !m->electron;
+        if (!graph_image(m)) continue;
+        int r = scan_lcs(m, &ids[i], ours ? leaf : NULL);
+        if (r == 4) rc = 4;
+        else if (r && ours) blind(bd, "an image's load commands cannot be read", i);
+    }
+    for (size_t i = 0; i < inv->n && !rc; i++) {
+        const vd_member *m = &inv->m[i];
+        if (!ids[i] || m->electron || strncmp(m->address, b, bl) || m->address[bl] != '/') continue;
+        if (ids[i][0] == '/') pin[i] = 1;
+        for (size_t j = 0; j < inv->n && !pin[i]; j++)
+            if (j != i && ids[j] && !strcmp(ids[i], ids[j])) pin[i] = 1;
+    }
+    for (size_t i = 0; ids && i < inv->n; i++) free(ids[i]);
+    free(ids);
+    return rc;
+}
+
 /* Every image of B, the runtime's among them, resolved into X: an executable as itself, any other image with
- * @executable_path B's main executable's (unknown without one). *blind as row_cb says, for a root outside the
- * runtime whose graph cannot be read, or for a member of B the walk left unread. 0, or 4. */
-static int resolve_app(vd_ctx *c, const char *b, size_t bl, edges *x, char *pin, int *blind) {
+ * @executable_path B's main executable's (unknown without one). BD as row_cb says, for a root outside the runtime
+ * whose graph cannot be read, for an image of B the graph cannot read all of, or for a member of B the walk left
+ * unread. 0, or 4. */
+static int resolve_app(vd_ctx *c, const char *b, size_t bl, edges *x, char *pin, blind_t *bd) {
     const vd_inventory *inv = c->inv;
     vd_lookup *l = NULL;
     vd_resolve env;
@@ -146,10 +246,13 @@ static int resolve_app(vd_ctx *c, const char *b, size_t bl, edges *x, char *pin,
     size_t mx = vd_bundle_main(c, b, bl);
     names leaf = { NULL, 0, 0, 0 };
     int rc = vd_resolve_open(c, &env);
+    if (!rc) rc = pin_ids(c, b, bl, &leaf, pin, bd);
     for (size_t i = 0; i < inv->n && !rc; i++) {
         const vd_member *m = &inv->m[i];
+        const char *why;
         if (strncmp(m->address, b, bl) || m->address[bl] != '/') continue;
-        if (unread_file(m)) *blind = 1;
+        if (unread_file(m)) blind(bd, "a member was not read", i);
+        if ((why = ungraphed(inv, m)) != NULL) blind(bd, why, i);
         if (!graph_image(m)) continue;
         char *name = vd_lookup_name(l, i), *exec_name = NULL;
         mld_opts o;
@@ -159,13 +262,14 @@ static int resolve_app(vd_ctx *c, const char *b, size_t bl, edges *x, char *pin,
         vd_quiet k;
         vd_lookup_top(l, i, 0);
         vd_quiet_begin(&k);
-        if (mld_resolve_opts(name, c->floor, &o, row_cb, &g) != 0 && !m->electron) *blind = 1;
+        if (mld_resolve_opts(name, c->floor, &o, row_cb, &g) != 0 && !m->electron)
+            blind(bd, "an image's load graph cannot be read", i);
         vd_quiet_end(&k);
         free(name);
         free(exec_name);
         if (x->oom || leaf.oom) rc = 4;
     }
-    if (!rc) rc = pin_leaves(c, b, bl, l, &leaf, pin, blind);
+    if (!rc) rc = pin_leaves(c, b, bl, l, &leaf, pin, bd);
     for (size_t k = 0; k < leaf.n; k++) free(leaf.v[k]);
     free(leaf.v);
     if (env.rootdir) vd_resolve_close(&env);
@@ -247,6 +351,16 @@ static int cite(vd_ctx *c, const char *b, size_t bl, const char *dep, const char
     return rc;
 }
 
+/* A note at B, the electron blocker's address, that no blocker in B was made speculative, and BD's reason. 0, or 4. */
+static int not_applied(vd_ctx *c, const char *b, size_t bl, const blind_t *bd) {
+    char *bundle = strndup(b, bl);
+    vd_finding *f = bundle ? vd_add(c->fs, bundle, "electron", "no blocker made speculative", VD_NOTE) : NULL;
+    int rc = !f || vd_ev_str(f, "reason", bd->why) ||
+             (bd->at != VD_NONE && vd_ev_str(f, "member", c->inv->m[bd->at].address)) ? 4 : 0;
+    free(bundle);
+    return rc;
+}
+
 int vd_check_electron(vd_ctx *c) {
     const vd_inventory *inv = c->inv;
     size_t n = inv->n;
@@ -264,11 +378,12 @@ int vd_check_electron(vd_ctx *c) {
         for (size_t k = 0; k < c->deps.n; k++)
             if (!strcmp(c->deps.d[k].status, "found") && c->deps.d[k].target != VD_NONE)
                 add_edge(&x, c->deps.d[k].loader, c->deps.d[k].target);
-        int blind = 0;
+        blind_t bd = { NULL, VD_NONE };
         memset(pin, 0, n);
-        rc = x.oom ? 4 : resolve_app(c, b, bl, &x, pin, &blind);
+        rc = x.oom ? 4 : resolve_app(c, b, bl, &x, pin, &bd);
         if (!rc) rc = dependents(c, b, bl, &x, pin, dep, kept);
-        if (!rc && !blind) rc = cite(c, b, bl, dep, kept);
+        if (!rc && !bd.why) rc = cite(c, b, bl, dep, kept);
+        if (!rc && bd.why) rc = not_applied(c, b, bl, &bd);
         free(x.e);
     }
     free(done); free(dep); free(kept); free(pin);

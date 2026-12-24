@@ -128,8 +128,9 @@ printf 'int Shared(void);\nint RtOnly(void);\nint ef(void) { return Shared() + R
   "$T/build/ref.c" "$T/build/segs.c" "$FW/Shared.framework/Versions/A/Shared" "$FW/RtOnly.framework/Versions/A/RtOnly" \
   "$SYS" || exit 1
 printf 'int ef(void);\nint Shared(void);\nint main(void) { return ef() + Shared(); }\n' >"$T/build/rm.c"
-"$CC" -mmacosx-version-min=12.0 -Wl,-fixup_chains -nodefaultlibs -o "$A/MacOS/R" "$T/build/rm.c" "$T/build/segs.c" \
-  "$EF/Electron Framework" "$FW/Shared.framework/Versions/A/Shared" -rpath @executable_path/../Frameworks "$SYS" || exit 1
+"$CC" -mmacosx-version-min=12.0 -Wl,-fixup_chains -nodefaultlibs -o "$A/MacOS/R" "$T/build/rm.c" \
+  "$T/build/segs.c" "$EF/Electron Framework" "$FW/Shared.framework/Versions/A/Shared" -rpath @executable_path/../Frameworks \
+  "$SYS" || exit 1
 printf 'int ef(void);\nint main(void) { return ef(); }\n' >"$T/build/rh.c"
 "$CC" $VT_FF -nodefaultlibs -o "$HA/R Helper" "$T/build/rh.c" "$EF/Electron Framework" \
   -rpath @executable_path/../../.. "$SYS" || exit 1
@@ -152,12 +153,45 @@ rm -rf "$T/run/R.app"
 #      an addon loads keeps its blockers though the runtime loads it too. unplaced: a load the graph cannot place
 #      keeps every image of its file name, and the image a link of that name ends at; a root whose graph cannot be
 #      read, or a member the walk could not read, keeps every blocker ----
+# lcpatch FILE nsects: one more section in a thin image's first LC_SEGMENT_64 than its cmdsize holds.
+# lcpatch FILE retype TEXT CMD: the LC_LOAD_DYLIB whose name holds TEXT made load command CMD. Fails when nothing
+# matched, so a fixture cannot go unpatched. Read with od, written with dd: nothing it builds is run.
+lcpatch() {
+  at=$(od -An -tu1 -v -N65536 "$1" | awk -v op="$2" -v text="${3:-}" '
+    function u32(o) { return b[o] + b[o + 1] * 256 + b[o + 2] * 65536 + b[o + 3] * 16777216 }
+    { for (i = 1; i <= NF; i++) b[n++] = $i }
+    END {
+      off = 32
+      for (i = 0; i < u32(16) && off + 12 <= n; i++) {
+        cmd = u32(off)
+        if (op == "nsects" && cmd == 25) { print off + 64, u32(off + 64) + 1; exit }
+        if (op == "retype" && cmd == 12) {
+          s = ""
+          for (k = off + u32(off + 8); k < n && b[k] != 0; k++) s = s sprintf("%c", b[k])
+          if (index(s, text)) { print off, -1; exit }
+        }
+        off += u32(off + 4)
+      }
+    }')
+  [ -n "$at" ] || return 1
+  v=${at#* }; [ "$2" = retype ] && v=$(($4))
+  le32 "$v" | dd of="$1" bs=1 seek="${at% *}" conv=notrunc 2>/dev/null
+}
 mkexpath() {  # APP EXEC OTHER ESCAPE: APP.app, its Info.plist naming CFBundleExecutable EXEC (none when empty), a
-  # second executable Other when OTHER is 1; Electron Framework loads Squirrel (an @executable_path install name),
-  # Decoy's Squirrel and Rt (@rpath), libfoo through its link, and a Squirrel nowhere in the app; Resources/addon.node
-  # loads Squirrel, libfoo, a system Squirrel the app lacks; app.asar names an unpacked gone.node the app
-  # lacks, which no image can load; when ESCAPE is 1, a library whose install name holds a
-  # TAB; when ESCAPE is 2, the addon holds 100000 bytes more; when ESCAPE is 3, it loads libbar, a link leaving the app
+  # second executable Other, with an LC_RPATH of its own, when OTHER is 1; Electron Framework loads Squirrel (an
+  # @executable_path install name), Decoy's Squirrel and Rt (@rpath), libfoo through its link, and a Squirrel nowhere
+  # in the app; Resources/addon.node loads Squirrel, libfoo, a system Squirrel the app lacks; app.asar names an
+  # unpacked gone.node the app lacks, which no image can load. ESCAPE:
+  #   1: the addon loads a library whose install name holds a TAB
+  #   2: the addon holds 100000 bytes more
+  #   3: the addon loads libbar, a link leaving the app
+  #   4: the addon's load commands are malformed
+  #   5: the addon loads T1 and T2, two files with one install id, and libz, whose install id is a system library's,
+  #      after that system library; Electron Framework loads T2 and libz
+  #   6, 7, 8: the addon's load of Squirrel, its last, is LC_LAZY_LOAD_DYLIB, LC_PREBOUND_DYLIB or LC_LOADFVMLIB
+  #   9: the addon is fat, and only its x86_64h slice loads Squirrel
+  #   10: the addon loads Dup1's libdup by @rpath, which the main executable's LC_RPATH resolves; Electron Framework
+  #       loads Dup2's libdup
   A="$T/run/$1.app/Contents"
   FW=$A/Frameworks
   EF="$FW/Electron Framework.framework/Versions/A"
@@ -179,23 +213,64 @@ mkexpath() {  # APP EXEC OTHER ESCAPE: APP.app, its Info.plist naming CFBundleEx
   lib "$T/build/nw/Squirrel" @loader_path/Nowhere/Squirrel Nw
   lib "$T/build/gone/Squirrel" /System/Library/Frameworks/Gone.framework/Versions/A/Squirrel Gone
   lib "$T/build/esc/Escape.dylib" "$(printf '@loader_path/Es\tcape.dylib')" Esc
-  printf 'int Squirrel(void);\nint Decoy(void);\nint Rt(void);\nint Foo(void);\nint Nw(void);\n' >"$T/build/xef.c"
-  printf 'int ef(void) { return Squirrel() + Decoy() + Rt() + Foo() + Nw(); }\n' >>"$T/build/xef.c"
+  efx=; efc=; adx=; adc=
+  if [ "$4" = 5 ]; then
+    mkdir -p "$T/build/stub"
+    for t in T1 T2; do
+      lib "$T/build/stub/$t.dylib" "@executable_path/../Frameworks/$t.dylib" $t
+      lib "$FW/$t.dylib" @rpath/Twin.dylib $t
+    done
+    lib "$T/build/stub/libz.dylib" /usr/lib/libz.1.dylib Zs
+    lib "$T/build/stub/Vz.dylib" @executable_path/../Frameworks/libz.dylib Zv
+    lib "$FW/libz.dylib" /usr/lib/libz.1.dylib Zv
+    efx="$T/build/stub/T2.dylib $T/build/stub/Vz.dylib"; efc=' + T2() + Zv()'
+    adx="$T/build/stub/T1.dylib $T/build/stub/T2.dylib $T/build/stub/libz.dylib $T/build/stub/Vz.dylib"
+    adc=' + T1() + T2() + Zs() + Zv()'
+  fi
+  if [ "$4" = 10 ]; then
+    mkdir -p "$FW/Dup1" "$FW/Dup2"
+    lib "$FW/Dup1/libdup.dylib" @rpath/Dup1/libdup.dylib Dup1
+    lib "$FW/Dup2/libdup.dylib" @rpath/Dup2/libdup.dylib Dup2
+    efx="$FW/Dup2/libdup.dylib"; efc=' + Dup2()'; adx="$FW/Dup1/libdup.dylib"; adc=' + Dup1()'
+  fi
+  printf 'int Squirrel(void);\nint Decoy(void);\nint Rt(void);\nint Foo(void);\nint Nw(void);\nint T2(void);\n' \
+    >"$T/build/xef.c"
+  printf 'int Zv(void);\nint Dup2(void);\nint ef(void) { return Squirrel() + Decoy() + Rt() + Foo() + Nw()%s; }\n' \
+    "$efc" >>"$T/build/xef.c"
   "$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name '@rpath/Electron Framework.framework/Versions/A/Electron Framework' \
     -o "$EF/Electron Framework" "$T/build/xef.c" "$SQ/Squirrel" "$DC/Squirrel" "$DC/Libraries/Rt.dylib" \
-    "$FW/libfoo.1.dylib" "$T/build/nw/Squirrel" "$SYS" || exit 1
+    "$FW/libfoo.1.dylib" "$T/build/nw/Squirrel" $efx "$SYS" || exit 1
   printf 'int ef(void);\nint main(void) { return ef(); }\n' >"$T/build/xm.c"
   "$CC" $VT_FF -nodefaultlibs -o "$A/MacOS/$1" "$T/build/xm.c" "$EF/Electron Framework" \
     -rpath @executable_path/../Frameworks "$SYS" || exit 1
-  [ "$3" = 1 ] && { "$CC" $VT_FF -nodefaultlibs -o "$A/MacOS/Other" "$T/build/helper.c" "$SYS" || exit 1; }
+  [ "$3" = 1 ] && { "$CC" $VT_FF -nodefaultlibs -o "$A/MacOS/Other" "$T/build/helper.c" -rpath @executable_path/../Wrong \
+    "$SYS" || exit 1; }
   esc=; [ "$4" = 1 ] && esc=$T/build/esc/Escape.dylib
   [ "$4" = 3 ] && { lib "$T/build/esc/libbar.dylib" @executable_path/../Frameworks/libbar.dylib Bar
     esc=$T/build/esc/libbar.dylib; ln -s /nonexistent/libbar.dylib "$FW/libbar.dylib"; }
-  printf 'int Squirrel(void);\nint Foo(void);\nint Gone(void);\nint addon(void) { return Squirrel() + Foo() + Gone(); }\n' \
+  printf 'int Squirrel(void);\nint Foo(void);\nint Gone(void);\nint T1(void);\nint T2(void);\nint Zs(void);\n' \
     >"$T/build/addon.c"
+  sqc='Squirrel() + '
+  case $4 in 6|7|8) sqc=;; esac
+  printf 'int Zv(void);\nint Dup1(void);\nint addon(void) { return %sFoo() + Gone()%s; }\n' "$sqc" "$adc" >>"$T/build/addon.c"
   [ "$4" = 2 ] && printf 'char pad[100000] = { 1 };\n' >>"$T/build/addon.c"
-  "$CC" -mmacosx-version-min=11.0 -nodefaultlibs -bundle -o "$A/Resources/addon.node" "$T/build/addon.c" \
-    "$SQ/Squirrel" "$FW/libfoo.1.dylib" "$T/build/gone/Squirrel" $esc "$SYS" || exit 1
+  "$CC" -mmacosx-version-min=11.0 -nodefaultlibs -bundle -o "$A/Resources/addon.node" \
+    "$T/build/addon.c" "$SQ/Squirrel" "$FW/libfoo.1.dylib" "$T/build/gone/Squirrel" $esc $adx "$SYS" || exit 1
+  case $4 in
+    4) lcpatch "$A/Resources/addon.node" nsects || exit 1;;
+    6|7|8)
+      "$CC" -mmacosx-version-min=11.0 -nodefaultlibs -bundle -o "$A/Resources/addon.node" "$T/build/addon.c" \
+        "$FW/libfoo.1.dylib" "$T/build/gone/Squirrel" "$SYS" "$SQ/Squirrel" || exit 1
+      lcpatch "$A/Resources/addon.node" retype Squirrel.framework \
+        "$(case $4 in (6) echo 0x20;; (7) echo 0x10;; (8) echo 0x6;; esac)" || exit 1;;
+    9)
+      printf 'int Foo(void);\nint addon(void) { return Foo(); }\n' >"$T/build/addon64.c"
+      "$CC" -mmacosx-version-min=11.0 -nodefaultlibs -bundle -o "$T/build/addon64.node" "$T/build/addon64.c" \
+        "$FW/libfoo.1.dylib" "$SYS" || exit 1
+      mv "$A/Resources/addon.node" "$T/build/addonh.node"
+      printf '\010\000\000\000' | dd of="$T/build/addonh.node" bs=1 seek=8 conv=notrunc 2>/dev/null || exit 1
+      "$LIPO" -create "$T/build/addon64.node" "$T/build/addonh.node" -output "$A/Resources/addon.node" || exit 1;;
+  esac
   mkasar "$A/Resources/app.asar" '{"files":{"main.js":{"size":3,"offset":"0"},"gone.node":{"size":4,"unpacked":true}}}' 'x;
 '
 }
@@ -212,6 +287,7 @@ expath() {  # APP LABEL: Squirrel, which the addon loads, and libfoo keep their 
     "$F/Decoy.framework/Versions/A/Squirrel" speculative
   floor_is "$1" "$2: so is Rt, which only the runtime loads" "$F/Decoy.framework/Versions/A/Libraries/Rt.dylib" speculative
   counts "$1" "$2: only Decoy's Squirrel and Rt cite it" '"electron_finding_at"' 2
+  counts "$1" "$2: no note that demotion was not applied" '"subject":"no blocker made speculative"' 0
 }
 unplaced() {  # APP LABEL: the addon's loads unplaced, Squirrel, Decoy's Squirrel and libfoo keep their blockers
   F="$1.app/Contents/Frameworks"
@@ -222,6 +298,15 @@ unplaced() {  # APP LABEL: the addon's loads unplaced, Squirrel, Decoy's Squirre
   floor_is "$1" "$2: Rt, which only the runtime loads, is speculative" \
     "$F/Decoy.framework/Versions/A/Libraries/Rt.dylib" speculative
   counts "$1" "$2: only Rt cites it" '"electron_finding_at"' 1
+  counts "$1" "$2: no note that demotion was not applied" '"subject":"no blocker made speculative"' 0
+}
+blinded() {  # APP LABEL MEMBER REASON: APP's electron blocker is there and nothing cites it, and one note at APP says
+  # demotion was not applied, for REASON at MEMBER, below APP.app
+  counts "$1" "$2: one electron blocker, at the bundle" "^\\{\"address\":\"$1.app\",.*\"check\":\"electron\",.*\"severity\":\"blocker\"" 1
+  counts "$1" "$2: nothing cites it" '"electron_finding_at"' 0
+  matches "$1" "$2: a note says demotion was not applied, and why" \
+    "^\\{\"address\":\"$1.app\",\"alternatives\":\\[\\],\"check\":\"electron\",\"evidence\":\\{\"member\":\"$1.app/$3\",\"reason\":\"$4\"\\},\"lowered\":false,\"remedy\":null,\"severity\":\"note\",\"subject\":\"no blocker made speculative\"\\}\$"
+  counts "$1" "$2: and only one" '"subject":"no blocker made speculative"' 1
 }
 mkexpath X X 1 0; verdict X X.app; expath X "expath, Info.plist naming the main executable"
 matches X "expath: app.asar's gone.node is missing, and nothing is cited the less" \
@@ -234,13 +319,18 @@ rm -rf "$T/run/W.app"
 mkexpath V V 1 1; verdict V V.app; exits V "unreadable: exit 1" 1
 floor_is V "unreadable: an addon whose graph cannot be read keeps Rt's floor blocker" \
   "V.app/Contents/Frameworks/Decoy.framework/Versions/A/Libraries/Rt.dylib" blocker
-counts V "unreadable: nothing cites it" '"electron_finding_at"' 0
+blinded V unreadable Contents/Resources/addon.node "an image's load graph cannot be read"
 rm -rf "$T/run/V.app"
 mkexpath Q '' 1 3; verdict Q Q.app
 floor_is Q "unplaced link: a load that ends at a link whose own end cannot be placed keeps Rt's floor blocker" \
   "Q.app/Contents/Frameworks/Decoy.framework/Versions/A/Libraries/Rt.dylib" blocker
-counts Q "unplaced link: nothing cites it" '"electron_finding_at"' 0
-rm -rf "$T/run/Q.app"
+blinded Q "unplaced link" Contents/Frameworks/libbar.dylib "a link a load could name cannot be placed"
+# The same app with a member over the size limit as well: the note names the reason found first, the unread member.
+mv "$T/run/Q.app" "$T/run/G.app"
+head -c 100000 /dev/zero >"$T/run/G.app/Contents/Resources/big.bin"
+verdict G --limits 8,1000000,90000,68719476736,1000 G.app
+blinded G "two reasons" Contents/Resources/big.bin "a member was not read"
+rm -rf "$T/run/G.app"
 # Every other member of U.app is under 90000 bytes, so the walk reads them all, Electron Framework among them.
 mkexpath U U 1 2; verdict U --limits 8,1000000,90000,68719476736,1000 U.app; exits U "unread member: exit 1" 1
 matches U "unread member: the addon is over the member size limit, so not examined" \
@@ -248,8 +338,42 @@ matches U "unread member: the addon is over the member size limit, so not examin
 counts U "unread member: it is the only member over the limit" '"check":"examined",.*"problem":"larger than the member size limit"' 1
 floor_is U "unread member: Squirrel, which the unread addon could load, keeps its floor blocker" \
   "U.app/Contents/Frameworks/Squirrel.framework/Versions/A/Squirrel" blocker
-counts U "unread member: nothing cites it" '"electron_finding_at"' 0
+blinded U "unread member" Contents/Resources/addon.node "a member was not read"
 rm -rf "$T/run/U.app"
+mkexpath M M 1 4; verdict M M.app
+matches M "malformed: the addon's load commands are malformed" \
+  '^\{"address":"M.app/Contents/Resources/addon.node",.*"check":"examined",.*"subject":"format: malformed load commands"'
+floor_is M "malformed: Squirrel, which the malformed addon could load, keeps its floor blocker" \
+  "M.app/Contents/Frameworks/Squirrel.framework/Versions/A/Squirrel" blocker
+blinded M malformed Contents/Resources/addon.node "an image's load commands cannot be read"
+rm -rf "$T/run/M.app"
+mkexpath H H 1 9; verdict H H.app
+floor_is H "x86_64h: Squirrel, which only the addon's x86_64h slice loads, keeps its floor blocker" \
+  "H.app/Contents/Frameworks/Squirrel.framework/Versions/A/Squirrel" blocker
+blinded H x86_64h 'Contents/Resources/addon.node!x86_64h' "an image has an x86_64h slice, whose loads are not graphed"
+rm -rf "$T/run/H.app"
+mkexpath S S 1 5; verdict S S.app; expath S "shared ids"
+floor_is S "shared ids: T1, which the addon loads, keeps its floor blocker" "S.app/Contents/Frameworks/T1.dylib" blocker
+floor_is S "shared ids: so does T2, which the addon loads too, though T1 has its install id" \
+  "S.app/Contents/Frameworks/T2.dylib" blocker
+floor_is S "shared ids: so does libz, which the addon loads, though a system library has its install id" \
+  "S.app/Contents/Frameworks/libz.dylib" blocker
+rm -rf "$T/run/S.app"
+for k in 6:LC_LAZY_LOAD_DYLIB 7:LC_PREBOUND_DYLIB 8:LC_LOADFVMLIB; do
+  mkexpath L L 1 "${k%%:*}"; verdict L L.app; unplaced L "${k#*:}, a load the graph does not follow"
+  rm -rf "$T/run/L.app"
+done
+# Other, which sorts before P, has an LC_RPATH of its own: the main executable is the one Info.plist names.
+mkexpath P P 1 10; verdict P P.app
+F=P.app/Contents/Frameworks
+floor_is P "exec rpath: Dup1's libdup, which the addon loads by @rpath through the main executable's LC_RPATH, keeps its floor blocker" \
+  "$F/Dup1/libdup.dylib" blocker
+floor_is P "exec rpath: Dup2's libdup, of that file name, which only the runtime loads, is speculative" \
+  "$F/Dup2/libdup.dylib" speculative
+floor_is P "exec rpath: so is Decoy's Squirrel" "$F/Decoy.framework/Versions/A/Squirrel" speculative
+counts P "exec rpath: only Dup2's libdup, Decoy's Squirrel and Rt cite it" '"electron_finding_at"' 3
+counts P "exec rpath: no note that demotion was not applied" '"subject":"no blocker made speculative"' 0
+rm -rf "$T/run/P.app"
 
 # ---- asar_platform: an unpacked entry the input lacks is a note when its prebuild directory names another
 #      platform or arch, and a blocker for darwin-x64, a darwin build holding x64, or a path naming none ----
