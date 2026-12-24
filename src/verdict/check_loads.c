@@ -89,81 +89,25 @@ static void srows_free(srows *x) {
     memset(x, 0, sizeof *x);
 }
 
-/* ---- what mld says on stderr, kept, and told without a host path ---- */
+/* ---- what mld says on stderr names stage and host paths: the verdict says why from mld_failure instead ---- */
 
-typedef struct { int fd, saved, ok; } capture;
+typedef struct { int saved; } quiet;
 
-static void capture_begin(capture *k) {
-    int p[2];
-    k->ok = 0;
+static void quiet_begin(quiet *k) {
+    int fd;
     fflush(stderr);
-    if (pipe(p) != 0) return;
-    if (fcntl(p[0], F_SETFL, O_NONBLOCK) != 0 || fcntl(p[1], F_SETFL, O_NONBLOCK) != 0 || (k->saved = dup(2)) < 0) {
-        close(p[0]); close(p[1]);
-        return;
-    }
-    if (dup2(p[1], 2) < 0) { close(p[0]); close(p[1]); close(k->saved); return; }
-    close(p[1]);
-    k->fd = p[0];
-    k->ok = 1;
+    k->saved = dup(2);
+    if (k->saved < 0) return;
+    if ((fd = open("/dev/null", O_WRONLY)) < 0 || dup2(fd, 2) < 0) { if (fd >= 0) close(fd); close(k->saved); k->saved = -1; return; }
+    close(fd);
 }
 
-/* Ends the capture: what was said, in out[0..n). */
-static void capture_end(capture *k, char *out, size_t n) {
-    out[0] = '\0';
-    if (!k->ok) return;
+static void quiet_end(quiet *k) {
+    if (k->saved < 0) return;
     fflush(stderr);
     dup2(k->saved, 2);
     close(k->saved);
     clearerr(stderr);
-    ssize_t got = read(k->fd, out, n - 1);
-    out[got > 0 ? got : 0] = '\0';
-    close(k->fd);
-}
-
-/* RAW's lines joined by "; ", without the tools' "drydock-macho-rewrite VERB: " prefixes, each stage path STAGE/mN
- * (mNh) as its member's address and the rest of the stage as nothing: what a finding or stderr may say. */
-static char *sanitize(const st *s, const char *raw) {
-    const vd_inventory *inv = s->c->inv;
-    size_t sl = strlen(inv->stage), cap = strlen(raw) * 4 + 64, w = 0;
-    char *o = malloc(cap);
-    if (!o) return NULL;
-    for (const char *p = raw; *p;) {
-        size_t l = strcspn(p, "\n");
-        const char *e = p + l;
-        if (!strncmp(p, "drydock-macho-rewrite ", 22)) {
-            const char *colon = memchr(p, ':', l);
-            if (colon && colon + 2 <= e) p = colon + 2;
-        }
-        if (p < e && w) { memcpy(o + w, "; ", 2); w += 2; }
-        while (p < e) {
-            if ((size_t)(e - p) > sl && !strncmp(p, inv->stage, sl) && p[sl] == '/') {
-                const char *q = p + sl + 1;
-                char buf[4096];
-                const char *addr = NULL;
-                if (*q == 'm') {
-                    char *end;
-                    unsigned long long mi = strtoull(q + 1, &end, 10);
-                    int h = *end == 'h';
-                    if (end > q + 1 && mi < inv->n && (h ? inv->m[mi].staged_h : inv->m[mi].staged))
-                        addr = vd_image_address(inv, (size_t)mi, h, buf, sizeof buf);
-                    if (addr) q = end + h;
-                }
-                if (!addr) addr = "";
-                size_t al = strlen(addr);
-                if (w + al + 8 > cap) { char *no = realloc(o, cap = cap * 2 + al); if (!no) { free(o); return NULL; } o = no; }
-                memcpy(o + w, addr, al);
-                w += al;
-                p = q;
-                continue;
-            }
-            if (w + 8 > cap) { char *no = realloc(o, cap *= 2); if (!no) { free(o); return NULL; } o = no; }
-            o[w++] = *p++;
-        }
-        p = *e ? e + 1 : e;
-    }
-    o[w] = '\0';
-    return o;
 }
 
 /* ---- findings ---- */
@@ -172,19 +116,19 @@ static const char NONE_KNOWN[] = "the member could not be examined";
 
 static int is_swift(const char *n) { return !strncmp(n, "/usr/lib/swift/", 15); }
 
-/* The image member MI (H) is not examined by CHECK, for what mld said in RAW. */
-static int not_examined(st *s, size_t mi, int h, const char *check, const char *raw, int rc) {
-    char addr[4096];
-    char *why = sanitize(s, raw);
-    if (!why) return 4;
-    if (!*why) {
-        free(why);
-        why = strdup(rc == MLD_MALFORMED ? "it cannot be read as a Mach-O" : "an image it needs cannot be read");
-        if (!why) return 4;
-    }
-    int r = vd_image_address(s->c->inv, mi, h, addr, sizeof addr) ? vd_not_examined(s->c, addr, check, why) : 4;
-    free(why);
-    return r;
+/* The image member MI (H) is not examined by CHECK, for mld's failure F: its fixed reason, after the address of the
+ * member it failed at when that is another of the input. */
+static int not_examined(st *s, size_t mi, int h, const char *check, const mld_failure *f) {
+    char addr[4096], at[4096], why[4400];
+    size_t lm;
+    int folded;
+    const char *text = mld_why_text(f->why);
+    if (f->name && f->name[0] == '/' && vd_lookup_seen(s->l, f->name, &lm, &folded) && lm != VD_NONE && lm != mi &&
+        vd_image_address(s->c->inv, lm, 0, at, sizeof at))
+        snprintf(why, sizeof why, "%s: %s", at, text);
+    else
+        snprintf(why, sizeof why, "%s", text);
+    return vd_image_address(s->c->inv, mi, h, addr, sizeof addr) ? vd_not_examined(s->c, addr, check, why) : 4;
 }
 
 static int loads_ev(vd_finding *f, const lrow *r) {
@@ -224,6 +168,10 @@ static const char *graph_status(const lrows *rows, size_t from, size_t to, const
 static int judge(st *s, const char *addr, int mode, const lrows *rows, size_t from, size_t to, const srows *sy, int have_sy) {
     vd_ctx *c = s->c;
     const vd_recaulk *rk = c->recaulk;
+    const char **replaced = calloc(2 * (to - from) + 1, sizeof *replaced);   /* pairs: the library, its provider */
+    size_t nrep = 0;
+    if (!replaced) return 4;
+#define return_(x) do { free(replaced); return (x); } while (0)
     for (size_t i = from; i < to; i++) {
         const lrow *r = &rows->r[i];
         int weak = !strcmp(r->kind, "weak");
@@ -235,14 +183,14 @@ static int judge(st *s, const char *addr, int mode, const lrows *rows, size_t fr
             f = vd_add(c->fs, addr, "loads", r->install, VD_NOTE);
             if (loads_ev(f, r) || vd_ev_str(f, "note", "resolved-case-insensitively") ||
                 !vd_image_address(c->inv, r->target, 0, buf, sizeof buf) || vd_ev_str(f, "resolved_to", buf))
-                return 4;
+                return_(4);
             continue;
         }
         if (!strcmp(r->status, "cycle")) {
             if (r->path[0] != '/') continue;
             size_t n = strlen(addr) + 16;
             char *subject = malloc(n);
-            if (!subject) return 4;
+            if (!subject) return_(4);
             snprintf(subject, n, "needed by %s", addr);
             int dup = 0;
             for (size_t k = 0; k < vd_findings_n(c->fs) && !dup; k++) {
@@ -253,14 +201,14 @@ static int judge(st *s, const char *addr, int mode, const lrows *rows, size_t fr
             free(subject);
             if (!dup && (!f || vd_ev_str(f, "problem", "link cycle") || vd_ev_str(f, "load", r->install) ||
                          vd_remedy(f, VD_R_NONE_KNOWN, NONE_KNOWN, 0)))
-                return 4;
+                return_(4);
             continue;
         }
         if (!strcmp(r->status, "unknown-context")) {
             f = vd_add(c->fs, addr, "loads", r->install, VD_SPECULATIVE);
             if (loads_ev(f, r) || vd_remedy(f, VD_R_TOOL, "the loading host is outside the input; name it with --executable", 0) ||
                 vd_remedy_tool(f, "drydock-verdict"))
-                return 4;
+                return_(4);
             continue;
         }
         if (!strcmp(r->status, "no-slice")) {
@@ -269,7 +217,7 @@ static int judge(st *s, const char *addr, int mode, const lrows *rows, size_t fr
                 if (t->problem || t->img[0].unread_check || t->img[1].unread_check) continue;   /* its own blocker says why */
             }
             f = vd_add(c->fs, addr, "loads", r->install, weak ? VD_NOTE : VD_BLOCKER);
-            if (loads_ev(f, r) || (!weak && vd_remedy(f, VD_R_REBUILD, "rebuild it for x86_64", 0))) return 4;
+            if (loads_ev(f, r) || (!weak && vd_remedy(f, VD_R_REBUILD, "rebuild it for x86_64", 0))) return_(4);
             continue;
         }
         int system = mld_is_system(r->install);
@@ -277,19 +225,22 @@ static int judge(st *s, const char *addr, int mode, const lrows *rows, size_t fr
             f = vd_add(c->fs, addr, "loads", r->install, VD_SPECULATIVE);
             if (loads_ev(f, r) || (r->path[0] == '/' && vd_ev_str(f, "link", r->path + 1)) ||
                 vd_remedy(f, VD_R_NONE_KNOWN, "depends on a file outside the input", 0))
-                return 4;
+                return_(4);
             continue;
         }
         /* missing or unresolved */
         if (weak) {
             f = vd_add(c->fs, addr, "loads", r->install, VD_NOTE);
-            if (loads_ev(f, r)) return 4;
+            if (loads_ev(f, r)) return_(4);
             continue;
         }
         if (!system) {
             if (!shipped(r->install, mode)) continue;
             f = vd_add(c->fs, addr, "loads", r->install, VD_BLOCKER);
-            if (loads_ev(f, r) || vd_remedy(f, VD_R_REBUILD, "the input does not ship it", 0)) return 4;
+            int exec_tree = mode == MLD_EXEC_FILE && !strncmp(r->install, "@executable_path/", 17);
+            if (loads_ev(f, r) || (exec_tree ? vd_remedy(f, VD_R_NONE_KNOWN, "the tree of --executable does not hold it", 0)
+                                             : vd_remedy(f, VD_R_REBUILD, "the input does not ship it", 0)))
+                return_(4);
             continue;
         }
         /* a system library 10.9 lacks */
@@ -304,26 +255,29 @@ static int judge(st *s, const char *addr, int mode, const lrows *rows, size_t fr
             else one = p;
         }
         f = vd_add(c->fs, addr, "loads", r->install, VD_BLOCKER);
-        if (loads_ev(f, r)) return 4;
+        if (loads_ev(f, r)) return_(4);
         if (have_sy && !strong) {
             if (vd_remedy(f, VD_R_RECIPE, "load it weakly: nothing from it is bound strongly", 0) ||
                 vd_remedy_line(f, "dylib retype %s weak", r->install))
-                return 4;
+                return_(4);
         } else if (have_sy && all_one && one) {
             if (vd_remedy(f, VD_R_RECIPE, "load Recaulk's library in its place: it exports every import from it", 0) ||
                 vd_remedy_line(f, "dylib replace %s %s", r->install, one))
-                return 4;
+                return_(4);
+            replaced[2 * nrep] = r->install;
+            replaced[2 * nrep++ + 1] = one;
         } else if (vd_remedy(f, VD_R_RECIPE, "load it weakly; what is bound to it strongly still needs a remedy", 1) ||
                    vd_remedy_line(f, "dylib retype %s weak", r->install) ||
                    vd_remedy_alt(f, VD_R_BACKFILL, "back-fill the library", 0) || vd_remedy_provider(f, "recaulk")) {
-            return 4;
+            return_(4);
         }
     }
-    if (!have_sy) return 0;
+#undef return_
+    if (!have_sy) { free(replaced); return 0; }
     /* check 7, in the order of the draft: by subject */
     const srow **miss = malloc((sy->n ? sy->n : 1) * sizeof *miss);
     size_t nm = 0;
-    if (!miss) return 4;
+    if (!miss) { free(replaced); return 4; }
     for (size_t k = 0; k < sy->n; k++) {
         const srow *y = &sy->r[k];
         const char *stt = y->status;
@@ -337,11 +291,11 @@ static int judge(st *s, const char *addr, int mode, const lrows *rows, size_t fr
         if (strcmp(stt, "weak-missing") && strcmp(stt, "unknown")) continue;
         size_t n = strlen(y->symbol) + strlen(y->install) + 8;
         char *subject = malloc(n);
-        if (!subject) { free(miss); return 4; }
+        if (!subject) { free(miss); free(replaced); return 4; }
         snprintf(subject, n, "%s from %s", y->symbol, y->install);
         vd_finding *f = vd_add(c->fs, addr, "symbol", subject, !strcmp(stt, "unknown") ? VD_SPECULATIVE : VD_NOTE);
         free(subject);
-        if (!f || vd_ev_str(f, "arch", y->arch) || vd_ev_str(f, "status", stt)) { free(miss); return 4; }
+        if (!f || vd_ev_str(f, "arch", y->arch) || vd_ev_str(f, "status", stt)) { free(miss); free(replaced); return 4; }
     }
     qsort(miss, nm, sizeof *miss, sub_cmp);
     char **appended = calloc(nm ? nm : 1, sizeof *appended);
@@ -357,8 +311,15 @@ static int judge(st *s, const char *addr, int mode, const lrows *rows, size_t fr
         free(subject);
         if (!f || vd_ev_str(f, "arch", y->arch) || vd_ev_str(f, "status", "missing")) { rc = 4; break; }
         const char *p = rk ? vd_recaulk_provider(rk, y->symbol) : NULL;
+        int gone = 0;
+        for (size_t a = 0; a < nrep && !gone; a++) gone = !strcmp(replaced[2 * a], y->install);
+        if (gone) {   /* the library's replacement exports it: its remedy is the loads finding's */
+            if (vd_remedy(f, VD_R_RECIPE, "Recaulk's library, loaded in the library's place, exports it", 0)) rc = 4;
+            continue;
+        }
         if (p) {
             int seen = loads_already(s, rows, from, to, p);
+            for (size_t a = 0; a < nrep && !seen; a++) seen = !strcmp(replaced[2 * a + 1], p);
             for (size_t a = 0; a < na && !seen; a++) seen = !strcmp(appended[a], p);
             if (vd_remedy(f, VD_R_RECIPE, "redirect the import to Recaulk's export", 0) ||
                 (!seen && (vd_remedy_line(f, "dylib append %s", p) || !(appended[na++] = (char *)p))) ||
@@ -374,6 +335,7 @@ static int judge(st *s, const char *addr, int mode, const lrows *rows, size_t fr
     }
     free(appended);
     free(miss);
+    free(replaced);
     return rc;
 }
 
@@ -398,10 +360,11 @@ static void opts_for(const st *s, vctx v, char **exec_name, mld_opts *o) {
 
 /* The image H of member MI: its symbols, then both checks over its load rows. */
 static int judge_image(st *s, size_t mi, int h, vctx v, lrows *rows, size_t from, size_t to) {
-    char addr[4096], raw[4096], *exec_name;
+    char addr[4096], *exec_name;
     mld_opts o;
+    mld_failure why = { 0, NULL };
     srows sy;
-    capture k;
+    quiet k;
     memset(&sy, 0, sizeof sy);
     s->judged[2 * mi + h] = 1;
     s->ctx_of[2 * mi + h] = v;
@@ -410,14 +373,16 @@ static int judge_image(st *s, size_t mi, int h, vctx v, lrows *rows, size_t from
     if (!name) return 4;
     opts_for(s, v, &exec_name, &o);
     vd_lookup_top(s->l, mi, h);
-    capture_begin(&k);
+    o.failure = &why;
+    quiet_begin(&k);
     int rc = mld_symbols_opts(name, s->c->floor, s->c->ex, &o, srow_cb, &sy);
-    capture_end(&k, raw, sizeof raw);
+    quiet_end(&k);
     free(name);
     free(exec_name);
     int out = 0;
     if (sy.oom) out = 4;
-    else if (rc != MLD_OK) out = not_examined(s, mi, h, "symbol", raw, rc);
+    else if (rc != MLD_OK) out = not_examined(s, mi, h, "symbol", &why);
+    mld_failure_clear(&why);
     if (!out) out = judge(s, addr, v.mode == MLD_EXEC_FILE && v.exec_mi != VD_NONE ? MLD_EXEC_SELF : v.mode, rows, from, to,
                           &sy, rc == MLD_OK);
     srows_free(&sy);
@@ -432,32 +397,32 @@ static int row_loader_cmp(const void *a, const void *b) {
 
 /* One root's graph: the image H of member MI, and every image it reaches not judged before, in context V. */
 static int run_graph(st *s, size_t mi, int h, vctx v) {
-    char raw[4096], *exec_name;
+    char *exec_name;
     mld_opts o;
+    mld_failure why = { 0, NULL };
     lrows rows;
-    capture k;
+    quiet k;
     memset(&rows, 0, sizeof rows);
     char *name = vd_lookup_name(s->l, mi);
     if (!name) return 4;
     opts_for(s, v, &exec_name, &o);
     vd_lookup_top(s->l, mi, h);
-    capture_begin(&k);
+    o.failure = &why;
+    quiet_begin(&k);
     int rc = mld_resolve_opts(name, s->c->floor, &o, lrow_cb, &rows);
-    capture_end(&k, raw, sizeof raw);
+    quiet_end(&k);
     free(exec_name);
-    if (rows.oom) { free(name); lrows_free(&rows); return 4; }
+    if (rows.oom) { free(name); lrows_free(&rows); mld_failure_clear(&why); return 4; }
     if (rc != MLD_OK) {
         free(name);
         lrows_free(&rows);
         s->judged[2 * mi + h] = 1;
         s->ctx_of[2 * mi + h] = v;
-        return not_examined(s, mi, h, "loads", raw, rc);
+        int r = not_examined(s, mi, h, "loads", &why);
+        mld_failure_clear(&why);
+        return r;
     }
-    if (*raw) {   /* mld's notes on --executable */
-        char *t = sanitize(s, raw);
-        if (t && *t) fprintf(stderr, "drydock-verdict: %s\n", t);
-        free(t);
-    }
+    mld_failure_clear(&why);
     /* Each row's loader, and the member a found row ends at. */
     for (size_t i = 0; i < rows.n; i++) {
         lrow *r = &rows.r[i];
@@ -526,13 +491,14 @@ int vd_check_loads(vd_ctx *c) {
         else snprintf(s.exec_confine, dl + 4, "%.*s/..", (int)dl, slash ? c->executable : ".");
     }
     vctx loose = { c->executable ? MLD_EXEC_FILE : MLD_EXEC_UNKNOWN, VD_NONE };
-    /* Roots as cxx-runtimes chooses them: each executable and bundle, then each image none of them reaches. */
-    for (int pass = 0; pass < 2 && !rc; pass++)
+    /* Roots as cxx-runtimes chooses them: each executable, then each bundle, then each image none of them reaches;
+     * executables first, so an image one reaches is judged with it as the executable, wherever a bundle sorts. */
+    for (int pass = 0; pass < 3 && !rc; pass++)
         for (size_t i = 0; i < inv->n && !rc; i++) {
             const vd_member *m = &inv->m[i];
-            int exe_or_bundle = m->filetype == MH_EXECUTE_ || m->filetype == MH_BUNDLE_;
-            if (!is_root_image(m) || !m->staged || s.judged[2 * i] || exe_or_bundle != (pass == 0)) continue;
-            if (pass == 1 && s.reached[i]) continue;
+            int kind = m->filetype == MH_EXECUTE_ ? 0 : m->filetype == MH_BUNDLE_ ? 1 : 2;
+            if (!is_root_image(m) || !m->staged || s.judged[2 * i] || kind != pass) continue;
+            if (pass == 2 && s.reached[i]) continue;
             vctx v = loose;
             if (m->filetype == MH_EXECUTE_) v.mode = MLD_EXEC_SELF;
             rc = run_graph(&s, i, 0, v);

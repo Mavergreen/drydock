@@ -3,7 +3,7 @@
  * filetype; "-" for each absent. Then, for each staged path, vd_address_of, as "map PATH ADDRESS".
  *   verdict-inventory-driver INPUT...
  * With --loads, the load graph of the image at ADDRESS read by name through the verdict's lookup (MLD_EXEC_SELF),
- * a row "INSTALL_NAME STATUS" per load:
+ * a row "INSTALL_NAME STATUS" per load, STATUS "found-folded" for one found only case-insensitively:
  *   verdict-inventory-driver --loads ADDRESS FLOOR INPUT... */
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,8 +16,10 @@
 #include "verdict/lookup.h"
 
 static void load_row(const mld_row *r, void *ctx) {
-    (void)ctx;
-    if (r->depth > 0) printf("%s\t%s\n", r->install_name, r->status);
+    size_t mi;
+    int folded = 0;
+    if (r->depth > 0 && !strcmp(r->status, "found") && r->path[0] == '/') vd_lookup_seen(ctx, r->path, &mi, &folded);
+    if (r->depth > 0) printf("%s\t%s%s\n", r->install_name, r->status, folded ? "-folded" : "");
 }
 
 static int loads(const char *address, const char *floor_path, const char *const *inputs, int n) {
@@ -37,7 +39,7 @@ static int loads(const char *address, const char *floor_path, const char *const 
         rc = 1;
     } else {
         mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, vd_lookup_fn, l, 0, NULL };
-        rc = mld_resolve_opts(name, floor, &o, load_row, NULL) == MLD_OK ? 0 : 1;
+        rc = mld_resolve_opts(name, floor, &o, load_row, l) == MLD_OK ? 0 : 1;
     }
     free(name);
     rmdir(root);

@@ -28,7 +28,10 @@ vt_stub() {
 
 # The parity table: a load of t/bin/x, then its status with the directory holding t read from the host, confined to
 # it (confine_resolve), and read by name (the verdict's lookup), as a directory or as a zip of t. They differ only
-# where the host cannot tell a link cycle from a way out.
+# where the host cannot tell a link cycle, or a path through more links than the budget, from a way out. A chain of
+# more links than the budget is the walk's "link leaves the input", so outside both ways. @fold: as the host's volume
+# compares case; the lookup finds a name differing only in case, flagged. 10.9.5's dyld loaded a path through 32
+# links and refused one through 33 ("stat() failed with errno=62").
 VT_PARITY='@loader_path/../lib/plain.dylib found found
 @loader_path/../lib/alias.dylib found found
 @loader_path/../ldir/../dot.dylib found found
@@ -40,7 +43,11 @@ VT_PARITY='@loader_path/../lib/plain.dylib found found
 @loader_path/../../../far.dylib outside outside
 @loader_path/../lib/gone.dylib missing missing
 @loader_path/../lib/dang.dylib missing missing
-@loader_path/../lib/cyc.dylib outside cycle'
+@loader_path/../lib/cyc.dylib outside cycle
+@loader_path/../lib/chain.dylib outside outside
+@loader_path/../h/l1/../l2/../l3/../l4/../l5/../l6/../l7/../l8/../l9/../l10/../l11/../l12/../l13/../l14/../l15/../l16/../l17/../l18/../l19/../l20/../l21/../l22/../l23/../l24/../l25/../l26/../l27/../l28/../l29/../l30/../l31/../l32/hop32.dylib found found
+@loader_path/../h/l1/../l2/../l3/../l4/../l5/../l6/../l7/../l8/../l9/../l10/../l11/../l12/../l13/../l14/../l15/../l16/../l17/../l18/../l19/../l20/../l21/../l22/../l23/../l24/../l25/../l26/../l27/../l28/../l29/../l30/../l31/../l32/../l33/hop.dylib outside cycle
+@loader_path/../lib/Fold.dylib @fold found-folded'
 
 # vt_parity SYS DIR: DIR/t, whose bin/x makes every load of VT_PARITY, each a dylib of its own install name.
 vt_parity() {
@@ -76,6 +83,18 @@ vt_parity() {
   ln -s /usr/lib/libSystem.B.dylib "$_d/lib/abs.dylib"
   ln -s nope.dylib "$_d/lib/dang.dylib"
   ln -s cyc.dylib "$_d/lib/cyc.dylib"
+  mkdir -p "$_d/lib/ch"
+  ln -s ch/c1 "$_d/lib/chain.dylib"
+  _c=1
+  while [ $_c -lt 40 ]; do ln -s c$((_c + 1)) "$_d/lib/ch/c$_c"; _c=$((_c + 1)); done
+  cp "$_base/stubs/s13.dylib" "$_d/lib/chain-real.dylib"
+  ln -s ../chain-real.dylib "$_d/lib/ch/c40"
+  mkdir -p "$_d/h/d"
+  _c=1
+  while [ $_c -le 33 ]; do ln -s d "$_d/h/l$_c"; _c=$((_c + 1)); done
+  cp "$_base/stubs/s14.dylib" "$_d/h/d/hop32.dylib"
+  cp "$_base/stubs/s15.dylib" "$_d/h/d/hop.dylib"
+  cp "$_base/stubs/s16.dylib" "$_d/lib/fold.dylib"
   rm -rf "$_base/stubs"
 }
 

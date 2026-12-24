@@ -23,6 +23,7 @@ For identical inputs the report is identical, byte for byte, on every host, from
 \fB\-\-recaulk\fR \fIDIR\fR
 An unpacked Recaulk installation, whose exports a remedy may redirect to.
 Its dylibs are the x86_64 Mach-O dylibs under \fIDIR\fB/lib\fR, links not followed, and a remedy names each as \fB@recaulk@/lib/\fIPATH\fR, its path under \fBlib\fR.
+Each provides what its export trie exports, symbols it re-exports included; a library one re-exports whole (\fBLC_REEXPORT_DYLIB\fR) provides its own exports when it, too, is under \fBlib\fR, and is not followed otherwise.
 The report records how many there are and a SHA-256 of their exports, never \fIDIR\fR.
 A file, a tarball included, is refused, said as
 .IP
@@ -89,7 +90,7 @@ The remedy is the recipe line \fBload-command delete codesig\fR.
 .IP \[bu] 2
 \fBloads\fR: each image\(aqs loads, resolved as 10.9\(aqs dyld resolves them, by name within the input: \fB@executable_path\fR, \fB@loader_path\fR, \fB@rpath\fR over the \fBLC_RPATH\fRs of the loaders and the executable, and each link the walk read, within the input.
 A system path is the floor table\(aqs; any other absolute path is outside the input, never read from the host.
-The images are resolved from roots: each executable and bundle, then each image none of them reaches.
+The images are resolved from roots: each executable, then each bundle, then each image none of them reaches.
 An image a root reaches is judged where the first such root\(aqs graph reaches it, with that root as the executable; a root that is not an executable is judged with the executable unknown, or as \fB\-\-executable\fR.
 The subject is the load\(aqs name as written, and the evidence its \fBkind\fR, \fBstatus\fR and \fBvia\fR.
 Loads under \fB/usr/lib/swift/\fR are not judged here.
@@ -101,6 +102,7 @@ When one of \fB\-\-recaulk\fR\(aqs dylibs exports every import from it, \fBdylib
 Otherwise \fBdylib retype \fIPATH\fB weak\fR, speculative, with the alternative \fBback-fill\fR from \fBrecaulk\fR.
 .IP \[bu] 2
 A load the input should ship (\fB@rpath\fR, \fB@loader_path\fR, a relative name, or \fB@executable_path\fR with the executable known) that it does not, a blocker, remedy \fBrebuild\fR.
+An \fB@executable_path\fR load that \fB\-\-executable\fR\(aqs tree lacks is a blocker too, remedy \fBnone-known\fR: the tree of \fB\-\-executable\fR does not hold it.
 .IP \[bu] 2
 Either of those, loaded weakly, a note: 10.9.5\(aqs dyld ran a program whose weak load was missing, and each import from it is judged by \fBsymbol\fR.
 .IP \[bu] 2
@@ -109,12 +111,13 @@ A load found with no x86_64 slice, a blocker, remedy \fBrebuild\fR; a weak one, 
 .IP \[bu] 2
 \fB@executable_path\fR with the executable unknown, speculative: the remedy is a \fBtool\fR, \fBdrydock\-verdict\fR with \fB\-\-executable\fR.
 .IP \[bu] 2
-A load outside the input, by an absolute path that is not a system one or through a link that leaves the input, speculative, remedy \fBnone-known\fR.
+A load outside the input, by an absolute path that is not a system one, through a link that leaves the input, or of an image in \fB\-\-executable\fR\(aqs tree that cannot be read, speculative, remedy \fBnone-known\fR.
+An unreadable \fB\-\-executable\fR is read as no executable at all.
 The verdict reads the same on every host, whatever it holds at that path.
 .IP \[bu] 2
 A load found only when names are compared without regard to ASCII case, a note, its evidence \fBresolved-case-insensitively\fR and the member it reached: 10.9.5\(aqs dyld, on a case-insensitive HFS+ volume, loaded \fBlibfoo.dylib\fR for \fBlibFoo.dylib\fR.
 .IP \[bu] 2
-A load whose path passes through a link cycle, an \fBexamined\fR blocker at the link, subject \fBneeded by \fIADDRESS\fR, the loader: 10.9.5\(aqs dyld refused the load (\(lqstat() failed with errno=62\(rq).
+A load whose path passes through a link cycle, or through more than 32 links, an \fBexamined\fR blocker at the link, subject \fBneeded by \fIADDRESS\fR, the loader: 10.9.5\(aqs dyld refused the load (\(lqstat() failed with errno=62\(rq), and loaded one through 32 links but not 33.
 The load itself gets no second finding.
 .RE
 .IP \[bu] 2
@@ -122,7 +125,8 @@ The load itself gets no second finding.
 .RS
 .IP \[bu] 2
 \fBmissing\fR, a blocker: a strong import no image exports.
-When one of \fB\-\-recaulk\fR\(aqs dylibs exports it, the remedy is the recipe lines \fBdylib append \fIPROVIDER\fR, once an image and only when it does not load that dylib already, and \fBimport redirect \fISYMBOL INSTALL_NAME PROVIDER\fR; then the next remedy is an alternative.
+When the library is replaced by a \fBloads\fR remedy, the remedy is a recipe with no lines: the dylib in its place exports it.
+Otherwise, when one of \fB\-\-recaulk\fR\(aqs dylibs exports it, the remedy is the recipe lines \fBdylib append \fIPROVIDER\fR, once an image and only when it does not load that dylib already, and \fBimport redirect \fISYMBOL INSTALL_NAME PROVIDER\fR; then the next remedy is an alternative.
 Otherwise the remedy is \fBimport weaken \fISYMBOL INSTALL_NAME\fR, speculative: whether the code checks a weak import before calling it is UNVERIFIED statically.
 The last alternative is \fBback-fill\fR from \fBrecaulk\fR.
 .IP \[bu] 2
@@ -137,6 +141,7 @@ An ASAR\(aqs member that is \fBunpacked file not reachable\fR is a note instead,
 A link with a problem is a note.
 A verdict never depends on a member\(aqs name being long or differing from another\(aqs only in case, nor on where the temporary directory is: images are copied there under names of their own.
 When a check fails on one image, that image gets an \fBexamined\fR blocker whose subject is the check and why, and every other image is still judged.
+The why is a fixed phrase, after the address of the member the check failed at when that is another one; it never holds a path.
 .IP \[bu] 2
 \fBout-of-scope\fR, a note for each \fBINPUT\fR: the members no check covers, counted by lowercased extension, \fB(none)\fR or \fB(other)\fR, and as \fBobject\fR (Mach-O objects and archive members), \fBdsym\fR, \fBkext\fR, and \fBslice:\fIARCH\fR for a fat file\(aqs slices other than x86_64 and x86_64h.
 10.9\(aqs dyld loads none of them.

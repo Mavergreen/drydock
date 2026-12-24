@@ -28,7 +28,7 @@ TABLES="--floor $FLOOR --exports $ROOT/reference/loads/exports.tsv.gz"
 verdict() {
   name=$1; shift
   rm -f "$T/$name.json"
-  (cd "$T/run" && TMPDIR=$T/stage "$V" $TABLES --report "$T/$name.json" "$@") >"$T/$name.out" 2>"$T/$name.err"
+  (cd "$T/run" && TMPDIR=${VTMP:-$T/stage} "$V" $TABLES --report "$T/$name.json" "$@") >"$T/$name.out" 2>"$T/$name.err"
   vrc=$?
 }
 findings() {  # NAME: the report's findings, one a line
@@ -64,6 +64,7 @@ MTL=_MTLCreateSystemDefaultDevice
 BACKFILL_LIB=$(remedy back-fill "back-fill the library" false "" '"recaulk"')
 BACKFILL_SYM=$(remedy back-fill "back-fill the symbol" false "" '"recaulk"')
 REBUILD_SHIP=$(remedy rebuild "the input does not ship it" false)
+NONE_KNOWN=$(remedy none-known "the member could not be examined" false)
 
 mkdir "$T/run" "$T/build" "$T/stage"
 B=$T/build
@@ -111,10 +112,11 @@ printf 'not a dylib\n' >"$T/R/lib/README"
 verdict rk --recaulk "$T/R" p2
 exits rk "recaulk_redirect: exit 1" 1
 RK=@recaulk@/lib/libRecaulkObjC.dylib
-has rk "recaulk_redirect: append then redirect, not speculative" \
+has rk "recaulk_redirect: the library replaced, the symbol's remedy adds no line" \
   "$(finding p2 symbol "$MTL from $METAL" blocker '"arch":"x86_64","status":"missing"' \
-     "$(remedy recipe "redirect the import to Recaulk's export" false "\"dylib append $RK\",\"import redirect $MTL $METAL $RK\"")" \
-     "$(remedy recipe "weaken the import; the guard is UNVERIFIED statically" true "\"import weaken $MTL $METAL\""),$BACKFILL_SYM")"
+     "$(remedy recipe "Recaulk's library, loaded in the library's place, exports it" false)")"
+grep -qF '"draft_recipe":[{"address":"p2","lines":["dylib replace '"$METAL $RK"'"]}]' "$T/rk.json" \
+  && ok "recaulk_redirect: the draft is the one replace" || bad "recaulk_redirect: draft" "$(cat "$T/rk.json")"
 has rk "recaulk_redirect: the loads remedy is dylib replace" \
   "$(finding p2 loads "$METAL" blocker '"kind":"load","status":"unresolved","via":"absolute"' \
      "$(remedy recipe "load Recaulk's library in its place: it exports every import from it" false "\"dylib replace $METAL $RK\"")")"
@@ -127,6 +129,44 @@ cp -R "$T/R" "$T/R2"
 verdict rk2 --recaulk "$T/R2" p2
 cmp -s "$T/rk.json" "$T/rk2.json" && ok "recaulk_redirect: the same Recaulk elsewhere, the same report" \
   || bad "recaulk_redirect: location" "$(cmp "$T/rk.json" "$T/rk2.json")"
+
+# ---- recaulk_still_loaded: an import Recaulk lacks keeps the library loaded, weakly, so the others are redirected ----
+printf 'void *MTLCreateSystemDefaultDevice(void) { return 0; }\nvoid *MTLOther(void) { return 0; }\n' >"$B/metal2.c"
+"$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name "$METAL" -o "$B/Metal2" "$B/metal2.c" "$SYS" || exit 1
+printf 'void *MTLCreateSystemDefaultDevice(void);\nvoid *MTLOther(void);\nint main(void) { return MTLCreateSystemDefaultDevice() != MTLOther(); }\n' >"$B/p2b.c"
+"$CC" $VT_FF -nodefaultlibs -o run/p2b "$B/p2b.c" "$B/Metal2" "$SYS" || exit 1
+verdict rkb --recaulk "$T/R" p2b
+has rkb "recaulk_still_loaded: append then redirect what Recaulk exports" \
+  "$(finding p2b symbol "$MTL from $METAL" blocker '"arch":"x86_64","status":"missing"' \
+     "$(remedy recipe "redirect the import to Recaulk's export" false "\"dylib append $RK\",\"import redirect $MTL $METAL $RK\"")" \
+     "$(remedy recipe "weaken the import; the guard is UNVERIFIED statically" true "\"import weaken $MTL $METAL\""),$BACKFILL_SYM")"
+has rkb "recaulk_still_loaded: weaken what it does not" \
+  "$(finding p2b symbol "_MTLOther from $METAL" blocker '"arch":"x86_64","status":"missing"' \
+     "$(remedy recipe "weaken the import; the guard is UNVERIFIED statically" true "\"import weaken _MTLOther $METAL\"")" "$BACKFILL_SYM")"
+has rkb "recaulk_still_loaded: the load retyped weak" \
+  "$(finding p2b loads "$METAL" blocker '"kind":"load","status":"unresolved","via":"absolute"' \
+     "$(remedy recipe "load it weakly; what is bound to it strongly still needs a remedy" true "\"dylib retype $METAL weak\"")" \
+     "$BACKFILL_LIB")"
+
+# ---- recaulk_reexport: a library another re-exports whole counts as itself, under lib/ ----
+mkdir -p "$T/R3/lib"
+"$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name /usr/local/mavergreen/recaulk/lib/libInner.dylib \
+  -o "$T/R3/lib/libInner.dylib" "$B/metal.c" "$SYS" || exit 1
+printf 'int outer(void) { return 0; }\n' >"$B/outer.c"
+"$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name /usr/local/mavergreen/recaulk/lib/libOuter.dylib \
+  -o "$T/R3/lib/libOuter.dylib" "$B/outer.c" -Wl,-reexport_library,"$T/R3/lib/libInner.dylib" "$SYS" || exit 1
+"$OTOOL" -l "$T/R3/lib/libOuter.dylib" | grep -q LC_REEXPORT_DYLIB || bad "recaulk_reexport: libOuter re-exports" "no LC_REEXPORT_DYLIB"
+verdict rk3 --recaulk "$T/R3" p2
+has rk3 "recaulk_reexport: the re-exported library is the provider, not the one re-exporting it" \
+  "$(finding p2 loads "$METAL" blocker '"kind":"load","status":"unresolved","via":"absolute"' \
+     "$(remedy recipe "load Recaulk's library in its place: it exports every import from it" false "\"dylib replace $METAL @recaulk@/lib/libInner.dylib\"")")"
+mkdir -p "$T/R4/lib" "$T/R4/other"
+cp "$T/R3/lib/libOuter.dylib" "$T/R4/lib/" && cp "$T/R3/lib/libInner.dylib" "$T/R4/other/"
+verdict rk4 --recaulk "$T/R4" p2
+has rk4 "recaulk_reexport: a whole-library re-export of one outside lib/ is not followed" \
+  "$(finding p2 loads "$METAL" blocker '"kind":"load","status":"unresolved","via":"absolute"' \
+     "$(remedy recipe "load it weakly; what is bound to it strongly still needs a remedy" true "\"dylib retype $METAL weak\"")" \
+     "$BACKFILL_LIB")"
 
 # ---- recaulk_tarball and an empty Recaulk ----
 printf 'not really\n' >"$T/run/r.tar.gz"
@@ -273,11 +313,9 @@ o=$(lcoff "$T/run/M/bad.dylib" LC_LOAD_DYLIB)
 vt_stub "$B/sys" "$T/run/M/good.dylib" @rpath/good.dylib gd "$B/Network" || exit 1
 verdict mal M
 exits mal "loads_malformed: exit 1" 1
-findings mal | grep '"address":"M/bad\.dylib"' >"$T/mal.at"
-grep -qF '"check":"examined"' "$T/mal.at" && grep -qF '"subject":"loads: ' "$T/mal.at" \
-  && ok "loads_malformed: examined, subject loads: ... ($(sed -n 's/.*"subject":"\(loads: [^"]*\)".*/\1/p' "$T/mal.at"))" \
-  || bad "loads_malformed: examined at it" "$(findings mal)"
-grep -qF "$T" "$T/mal.at" && bad "loads_malformed: no stage path in why" "$(cat "$T/mal.at")" || ok "loads_malformed: no host path in why"
+LCNAME="a load command's name lies outside it"
+has mal "loads_malformed: examined at it, a fixed reason" \
+  "$(finding M/bad.dylib examined "loads: $LCNAME" blocker "\"check\":\"loads\",\"why\":\"$LCNAME\"" "$NONE_KNOWN")"
 findings mal | grep -qF "{\"address\":\"M/good.dylib\",\"alternatives\":[],\"check\":\"loads\",\"evidence\":{\"kind\":\"load\",\"status\":\"unresolved\",\"via\":\"absolute\"}" \
   && ok "loads_malformed: the sibling still judged" || bad "loads_malformed: sibling" "$(findings mal)"
 
@@ -290,13 +328,80 @@ o=$(lcoff "$T/run/U/one.dylib" LC_DYLD_INFO_ONLY)
 [ -n "$o" ] && printf '\003\000\000\000' | dd of="$T/run/U/one.dylib" bs=1 seek=$((o + 20)) conv=notrunc 2>/dev/null || exit 1
 verdict um U
 exits um "one_image_unmeasurable: exit 1" 1
-findings um | grep '"address":"U/one\.dylib"' | grep -qF '"check":"examined"' \
-  && ok "one_image_unmeasurable: not examined at the broken one ($(findings um | grep '"address":"U/one\.dylib"' | grep '"check":"examined"' | sed 's/.*"subject":"\([^"]*\)".*/\1/'))" \
-  || bad "one_image_unmeasurable: examined" "$(findings um)"
+BINDS="its x86_64 slice's binds are refused"
+has um "one_image_unmeasurable: not examined at the broken one, a fixed reason" \
+  "$(finding U/one.dylib examined "symbol: $BINDS" blocker "\"check\":\"symbol\",\"why\":\"$BINDS\"" "$NONE_KNOWN")"
 has um "one_image_unmeasurable: the other's symbol finding still there" \
   "$(finding U/two.dylib symbol "_clock_gettime from /usr/lib/libSystem.B.dylib" blocker '"arch":"x86_64","status":"missing"' \
      "$(remedy recipe "weaken the import; the guard is UNVERIFIED statically" true "\"import weaken _clock_gettime /usr/lib/libSystem.B.dylib\"")" \
      "$BACKFILL_SYM")"
+
+# ---- bundle_before_executable: a bundle that sorts first does not claim what the executable reaches ----
+A2=$T/run/Y.app/Contents
+mkdir -p "$A2/MacOS" "$A2/Frameworks"
+vt_stub "$B/sys" "$B/libgone.dylib" @executable_path/../Frameworks/libgone.dylib fg || exit 1
+printf 'int fg(void);\nint fa(void) { return fg(); }\n' >"$B/ya.c"
+"$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name @executable_path/../Frameworks/libA.dylib -o "$A2/Frameworks/libA.dylib" \
+  "$B/ya.c" "$B/libgone.dylib" "$SYS" || exit 1
+printf 'int fa(void);\nint main(void) { return fa(); }\n' >"$B/yx.c"
+"$CC" $VT_FF -nodefaultlibs -o "$A2/MacOS/x" "$B/yx.c" "$A2/Frameworks/libA.dylib" "$SYS" || exit 1
+verdict yapp Y.app
+exits yapp "bundle_before_executable: without the bundle, exit 1" 1
+YGONE=$(finding Y.app/Contents/Frameworks/libA.dylib loads @executable_path/../Frameworks/libgone.dylib blocker \
+  '"kind":"load","status":"missing","via":"executable_path"' "$REBUILD_SHIP")
+has yapp "bundle_before_executable: without the bundle, libA's blocker" "$YGONE"
+printf 'int fa(void);\nint plug(void) { return fa(); }\n' >"$B/yp.c"
+vt_stub "$B/sys" "$B/libAl.dylib" @loader_path/libA.dylib fa || exit 1
+"$CC" $VT_FF -nodefaultlibs -bundle -o "$A2/Frameworks/P.bundle" "$B/yp.c" "$B/libAl.dylib" "$SYS" || exit 1
+verdict ybun Y.app
+exits ybun "bundle_before_executable: with P.bundle, still exit 1" 1
+has ybun "bundle_before_executable: with P.bundle, libA's blocker kept" "$YGONE"
+
+# ---- loads_fail_elsewhere: a graph that fails at another member names that member's address ----
+mkdir -p "$T/run/M2"
+cp "$T/run/M/bad.dylib" "$T/run/M2/bad.dylib"
+vt_stub "$B/sys" "$B/m2bad.dylib" @loader_path/bad.dylib bd || exit 1
+printf 'int bd(void);\nint main(void) { return bd(); }\n' >"$B/m2.c"
+"$CC" $VT_FF -nodefaultlibs -o "$T/run/M2/x" "$B/m2.c" "$B/m2bad.dylib" "$SYS" || exit 1
+verdict m2 M2
+has m2 "loads_fail_elsewhere: examined at the executable, naming the member it failed at" \
+  "$(finding M2/x examined "loads: M2/bad.dylib: $LCNAME" blocker "\"check\":\"loads\",\"why\":\"M2/bad.dylib: $LCNAME\"" "$NONE_KNOWN")"
+has m2 "loads_fail_elsewhere: and at the member itself" \
+  "$(finding M2/bad.dylib examined "loads: $LCNAME" blocker "\"check\":\"loads\",\"why\":\"$LCNAME\"" "$NONE_KNOWN")"
+
+# ---- executable_malformed: a malformed image in --executable's tree is context, outside the input ----
+cp -R "$T/jni/J" "$T/jbad"
+o=$(lcoff "$T/jbad/lib/server/libjvm.dylib" LC_ID_DYLIB)
+[ -n "$o" ] && printf '\377\000\000\000' | dd of="$T/jbad/lib/server/libjvm.dylib" bs=1 seek=$((o + 8)) conv=notrunc 2>/dev/null || exit 1
+verdict jarbad --executable "$T/jbad/bin/java" jni.jar
+exits jarbad "executable_malformed: exit 0" 0
+has jarbad "executable_malformed: libjvm speculative, a file outside the input" \
+  "$(finding jni.jar!lib/libj.jnilib loads @executable_path/../lib/server/libjvm.dylib speculative \
+     '"kind":"load","status":"outside","via":"executable_path"' "$(remedy none-known "depends on a file outside the input" false)")"
+lacks jarbad "executable_malformed: nothing examined" '"check":"examined"'
+
+# ---- executable_missing: what --executable's tree lacks is not the input's to ship ----
+cp -R "$T/jni/J" "$T/jgone" && rm "$T/jgone/lib/server/libjvm.dylib"
+verdict jargone --executable "$T/jgone/bin/java" jni.jar
+exits jargone "executable_missing: exit 1" 1
+has jargone "executable_missing: a blocker that names --executable's tree" \
+  "$(finding jni.jar!lib/libj.jnilib loads @executable_path/../lib/server/libjvm.dylib blocker \
+     '"kind":"load","status":"missing","via":"executable_path"' "$(remedy none-known "the tree of --executable does not hold it" false)")"
+
+# ---- long_tmpdir: the same reports under a TMPDIR over 900 bytes ----
+LONG=$T/l
+while [ ${#LONG} -lt 920 ]; do LONG=$LONG/llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll; done
+mkdir -p "$LONG"
+for run in mal m2 um; do
+  case $run in mal) in=M ;; m2) in=M2 ;; um) in=U ;; esac
+  VTMP=$LONG verdict "$run.long" "$in"
+  cmp -s "$T/$run.json" "$T/$run.long.json" && cmp -s "$T/$run.out" "$T/$run.long.out" \
+    && ok "long_tmpdir: $in, the same report under a ${#LONG}-byte TMPDIR" || bad "long_tmpdir: $in" "exit $vrc: $(cat "$T/$run.long.err" "$T/$run.long.json")"
+done
+VTMP=$LONG verdict jarbad.long --executable "$T/jbad/bin/java" jni.jar
+cmp -s "$T/jarbad.json" "$T/jarbad.long.json" && ok "long_tmpdir: --executable malformed, the same report" \
+  || bad "long_tmpdir: --executable malformed" "$(cat "$T/jarbad.long.json")"
+[ -z "$(ls -A "$LONG")" ] && ok "long_tmpdir: no stage left" || bad "long_tmpdir: stage left" "$(ls -A "$LONG")"
 
 # ---- parity: one table, read from the host within the tree's directory and by name, as a directory and as a zip ----
 vt_parity "$B/sys" "$T/run/parity" || exit 1
@@ -306,7 +411,10 @@ cp "$FIX/parity.zip" "$T/run/"
 "$DRV" --loads parity.zip!t/bin/x "$FLOOR" "$T/run/parity.zip" >"$T/pz.tsv" 2>"$T/pz.err"
 status_of() { awk -F'\t' -v n="$2" -v at="$3" -v col="$4" '$at == n { print $col; exit }' "$1"; }   # FILE NAME NAME_COL STATUS_COL
 [ -s "$T/pc.tsv" ] && [ -s "$T/pd.tsv" ] && [ -s "$T/pz.tsv" ] || bad "parity: the three runs" "$(cat "$T/pc.err" "$T/pd.err" "$T/pz.err")"
+# @fold: what the host's own volume does with a name differing only in case
+: >"$T/CaseProbe"; if [ -e "$T/caseprobe" ]; then FOLD=found; else FOLD=missing; fi; rm -f "$T/CaseProbe"
 printf '%s\n' "$VT_PARITY" | while read -r name host byname; do
+  [ "$host" = @fold ] && host=$FOLD
   c=$(status_of "$T/pc.tsv" "$name" 4 6)
   d=$(status_of "$T/pd.tsv" "$name" 1 2)
   z=$(status_of "$T/pz.tsv" "$name" 1 2)
@@ -322,6 +430,13 @@ fails=$((fails + $(grep -c '^FAIL' "$T/parity.out")))
 [ -s "$T/wz" ] && cmp -s "$T/wz" "$T/wd" && ok "parity: the committed zip holds the tree built here" \
   || bad "parity: zip and tree differ" "$(diff "$T/wz" "$T/wd")"
 
+# ---- no_host_path: no report or summary of this file names a host path or a lookup name ----
+leaks=$(for f in "$T"/*.json "$T"/*.out; do
+  grep -lF -e "$T" -e /private/ -e /var/folders "$f"
+  grep -lE '(^|[^A-Za-z0-9_.@-])/[0-9]+/' "$f"
+done 2>/dev/null | sort -u)
+[ "$(ls "$T"/*.json | wc -l)" -gt 20 ] && [ -z "$leaks" ] && ok "no_host_path: $(ls "$T"/*.json | wc -l | tr -d ' ') reports and summaries" \
+  || bad "no_host_path" "$leaks"
 [ -z "$(ls -A "$T/stage")" ] && ok "every run removed its stage" || bad "stage left behind" "$(ls -AR "$T/stage")"
 
 echo "verdict_loads_test: $fails failure(s)"
