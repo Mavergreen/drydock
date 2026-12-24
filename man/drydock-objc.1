@@ -68,6 +68,8 @@ A record with \fB"record": "tail\-excuse"\fR names instead one function, by its 
 For that function's tail alone it waives the check that the table address it takes cannot escape, while the hash matches and nothing else reaches the tail.
 The report and standard error say which tail it proved, how much of the function no path reaches, or why it did not apply.
 They also list every other tail proven only because that one is, so retiring the excuse visibly blocks them too.
+This list may over-attribute; it never under-attributes: a tail can name several excuses, and retiring any one of them blocks it again.
+An excuse for a tail the check already proves does not apply.
 If the code no path reaches holds anything but padding, another function may enter there; the reviewer who declared the excuse must judge that code.
 Two such records naming one symbol for the same artifact cannot be measured.
 .PP

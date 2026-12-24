@@ -1307,7 +1307,8 @@ static const char *LIMITS[] = {
  *   reviewer, review_reason, retire_when   as above
  * and any other "record" value is cannot-measure, as are two such records naming one symbol for one artifact. It
  * waives the lea-taint walk for F's tail alone (macho-reader.c tail_excuses); the report and stderr say what it applied
- * to, with the prefix code no path reaches and the other tails it alone keeps proven, or why not. An applied excuse
+ * to, with the prefix code no path reaches and the other tails it keeps proven (a list that may over-attribute but
+ * never under-attributes: retiring any one excuse a tail names re-blocks it), or why not. An applied excuse
  * with unreached "other" code above 0 means another function may enter F's prefix there; its reviewer must judge it. */
 typedef struct {
     char *evidence, *id, *reason, *glob, *cls, *kind, *sel, *fid, *site, *fn, *asha, *besha, *srcrev, *patches;

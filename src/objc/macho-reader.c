@@ -3876,7 +3876,7 @@ static int scan_ins(void *ctx, uint64_t fs, uint64_t stop, uint64_t ip, const Ob
         c->t = g;
     }
     c->t[c->n].start = in->next; c->t[c->n].end = stop; c->t[c->n].fn = fs;
-    c->t[c->n].why = c->why; c->t[c->n].site = c->site; c->t[c->n].proven = c->t[c->n].taint = 0; c->t[c->n].excuse = 0;
+    c->t[c->n].why = c->why; c->t[c->n].site = c->site; c->t[c->n].proven = c->t[c->n].taint = 0; c->t[c->n].excuse = 0; c->t[c->n].why0 = 0;
     c->n++;
     return 0;
 }
@@ -4205,7 +4205,7 @@ static void tail_excuses(TailScan *c) {
         unsigned char d[CC_SHA256_DIGEST_LENGTH];
         char hex[65];
         const uint8_t *b;
-        uint64_t f = 0;
+        uint64_t f = 0, sink;
         size_t n = 0;
         Tail *t = NULL;
         e->applied = 0; e->disprovers[0] = 0; e->fn = e->start = e->first_other = 0; e->padding = e->other = 0;
@@ -4226,6 +4226,7 @@ static void tail_excuses(TailScan *c) {
         for (i = 0; i < sizeof d; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);
         if (strcmp(hex, e->sha256)) { e->why_not = "hash-mismatch"; continue; }
         if (!(t->why & TR_LEA)) { e->why_not = "no-lea"; continue; }
+        if (!objc_tail_taint(b, f, t->start, t->end, c->andmax, &sink)) { e->why_not = "walk-passes"; continue; }
         if (objc_tail_unreached(b, f, t->start, t->end, &e->padding, &e->other, &e->first_other)) e->padding = e->other = -1;
         e->fn = f; e->start = t->start; e->why_not = "out-of-memory";
         t->excuse = k + 1; t->why0 = t->why;
@@ -4246,6 +4247,11 @@ static void tail_excuses_settle(TailScan *c) {
         t->excuse = 0;
         if (!(t->why0 & ~TR_LEA)) (void)tail_lea_ok(c, t);
     }
+}
+
+static int cmp_also(const void *x, const void *y) {
+    const uint64_t *a = x, *b = y;
+    return a[0] != b[0] ? (a[0] < b[0] ? -1 : 1) : a[1] < b[1] ? -1 : a[1] > b[1];
 }
 
 static int cmp_via(const void *x, const void *y) {
@@ -4285,6 +4291,8 @@ static int tail_excuses_attribute(ObjcImage *im, TailScan *c) {
         }
     }
     if (im->nvia) qsort(im->via, im->nvia, sizeof *im->via, cmp_via);
+    for (i = 0; i < a->n_tail_excuses; i++)
+        if (a->tail_excuses[i].n_also) qsort(a->tail_excuses[i].also, a->tail_excuses[i].n_also, sizeof *a->tail_excuses[i].also, cmp_also);
     rc = 0;
 out:
     free(first); free(work); free(seen);

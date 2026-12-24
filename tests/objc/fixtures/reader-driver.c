@@ -17,7 +17,7 @@
  *   answers: "tail FN START END SITE WHY", and for one its lea alone keeps, the rule objc_image_tail_taint names, its
  *   site SITE ("... lea RULE"), or for one an excuse proved, "... proven excused:ID", or proven only through excused
  *   tails, "... proven excused-via:ID[,ID]"; then each excuse's outcome, "excuse ID applied FN START padding N other M
- *   FIRST also K" (N, M "undecidable" together) or "excuse ID not-applied REASON [DISPROVERS]".
+ *   FIRST also K" (N or M "undecidable") or "excuse ID not-applied REASON [DISPROVERS]".
  * Exit 0 measured (and, with --close, every send closed), 4 cannot-measure, 2 usage. */
 #include "report.h"
 #include "linkmap.h"
@@ -183,13 +183,13 @@ static int tails(int argc, char **argv) {
     }
     if (order) printf("refs\t%zu\tproven-bytes\t%zu\n", nref, nproven);
     for (i = 0; i < nex; i++)
-        if (ex[i].applied)
-            if (ex[i].other < 0)
-                printf("excuse\t%s\tapplied\t0x%llx\t0x%llx\tpadding\tundecidable\tother\tundecidable\t-\talso\t%zu\n", ex[i].id,
-                       (unsigned long long)ex[i].fn, (unsigned long long)ex[i].start, ex[i].n_also);
-            else printf("excuse\t%s\tapplied\t0x%llx\t0x%llx\tpadding\t%d\tother\t%d\t0x%llx\talso\t%zu\n", ex[i].id,
-                        (unsigned long long)ex[i].fn, (unsigned long long)ex[i].start, ex[i].padding, ex[i].other,
-                        (unsigned long long)ex[i].first_other, ex[i].n_also);
+        if (ex[i].applied) {
+            char pad[16] = "undecidable", oth[16] = "undecidable";
+            if (ex[i].padding >= 0) snprintf(pad, sizeof pad, "%d", ex[i].padding);
+            if (ex[i].other >= 0) snprintf(oth, sizeof oth, "%d", ex[i].other);
+            printf("excuse\t%s\tapplied\t0x%llx\t0x%llx\tpadding\t%s\tother\t%s\t0x%llx\talso\t%zu\n", ex[i].id, (unsigned long long)ex[i].fn,
+                   (unsigned long long)ex[i].start, pad, oth, (unsigned long long)ex[i].first_other, ex[i].n_also);
+        }
         else printf("excuse\t%s\tnot-applied\t%s%s%s\n", ex[i].id, ex[i].why_not ? ex[i].why_not : "not-evaluated",
                     *ex[i].disprovers ? "\t" : "", ex[i].disprovers);
     for (i = 0; i < nex; i++) free(ex[i].also);
