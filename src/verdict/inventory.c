@@ -89,6 +89,73 @@ const char *vd_bundle_out_of_scope(const char *address) {
     }
 }
 
+static const char *base_of(const char *address) {
+    const char *b = address;
+    for (const char *p = address; *p; p++)
+        if (*p == '/' || *p == '!') b = p + 1;
+    return b;
+}
+
+int vd_resource_kind(const vd_inventory *inv, size_t mi) {
+    const vd_member *m = &inv->m[mi];
+    if (!m->staged || m->kind == MW_DIR || m->kind == MW_LINK || m->problem) return VD_RES_NONE;
+    const char *base = base_of(m->address);
+    if (!strcmp(base, "Info.plist")) return VD_RES_PLIST;
+    if (!strcmp(base, "Assets.car")) return VD_RES_CAR;
+    const char *pre = m->root < inv->nroots ? inv->roots[m->root].address_prefix : "";
+    size_t pl = strlen(pre);
+    const char *rel = strncmp(m->address, pre, pl) ? m->address : m->address + pl;
+    for (const char *p = rel;;) {
+        size_t l = strcspn(p, "/");
+        if (l >= 4 && !memcmp(p + l - 4, ".nib", 4)) return VD_RES_NIB;
+        if (!p[l]) return VD_RES_NONE;
+        p += l + 1;
+    }
+}
+
+/* A " Helper" app's name, as "* Helper*.app" matches it. */
+static int helper_app(const char *s, size_t l) {
+    if (l < 4 || memcmp(s + l - 4, ".app", 4)) return 0;
+    for (size_t i = 0; i + 7 <= l - 4; i++)
+        if (!memcmp(s + i, " Helper", 7)) return 1;
+    return 0;
+}
+
+size_t vd_electron_runtime(const char *address, char *const *bundles, size_t n) {
+    static const char fw[] = "/Contents/Frameworks/";
+    for (size_t k = 0; k < n; k++) {
+        size_t bl = strlen(bundles[k]);
+        if (strncmp(address, bundles[k], bl) || strncmp(address + bl, fw, sizeof fw - 1)) continue;
+        const char *c = address + bl + sizeof fw - 1;
+        size_t l = strcspn(c, "/");
+        if ((l == 28 && !memcmp(c, "Electron Framework.framework", 28)) || helper_app(c, l)) return bl;
+    }
+    return 0;
+}
+
+/* Sets each member's `electron`. 0, or MW_NOMEM. */
+static int mark_electron(vd_inventory *inv) {
+    char **b = NULL;
+    size_t nb = 0;
+    int rc = 0;
+    for (size_t i = 0; i < inv->n && !rc; i++) {
+        const char *a = inv->m[i].address, *p = strstr(a, VD_ELECTRON_FRAMEWORK);
+        char end = p ? p[sizeof VD_ELECTRON_FRAMEWORK - 1] : 0;
+        if (!p || p == a || (end && end != '/')) continue;
+        size_t bl = (size_t)(p - a), k = 0;
+        while (k < nb && (strlen(b[k]) != bl || strncmp(b[k], a, bl))) k++;
+        if (k < nb) continue;
+        char **nbp = realloc(b, (nb + 1) * sizeof *b);
+        if (!nbp || !(nbp[nb] = strndup(a, bl))) { if (nbp) b = nbp; rc = MW_NOMEM; break; }
+        b = nbp;
+        nb++;
+    }
+    for (size_t i = 0; i < inv->n && !rc; i++) inv->m[i].electron = vd_electron_runtime(inv->m[i].address, b, nb);
+    for (size_t k = 0; k < nb; k++) free(b[k]);
+    free(b);
+    return rc;
+}
+
 /* A resource a later check reads: Info.plist, *.nib, anything under *.nib/ or *.storyboardc/, Assets.car. */
 static int staged_resource(const char *rel) {
     for (const char *p = rel;;) {
@@ -559,5 +626,6 @@ int vd_inventory_build(const char *const *inputs, int n, const mw_limits *lim, v
     free(prefix);
     free(b.stk);
     if (rc == MW_OK) rc = build_index(out);
+    if (rc == MW_OK) rc = mark_electron(out);
     return rc;
 }

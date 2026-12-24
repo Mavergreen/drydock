@@ -3,7 +3,7 @@
 drydock\-verdict \- whether a file, bundle or directory is ready to try on OS X 10.9, or what stands in the way
 .SH SYNOPSIS
 .B drydock\-verdict
-.RI "[\-\-depth light|full] [\-\-recaulk DIR] [\-\-executable FILE] [\-\-report NEW_FILE] [\-\-floor FLOOR] [\-\-exports TABLE] [\-\-references DIR] [\-\-limits L] [\-\-] INPUT..."
+.RI "[\-\-depth light|full] [\-\-recaulk DIR] [\-\-executable FILE] [\-\-report NEW_FILE] [\-\-floor FLOOR] [\-\-exports TABLE] [\-\-references DIR] [\-\-resource\-references DIR] [\-\-limits L] [\-\-] INPUT..."
 .br
 .B drydock\-verdict \-\-walk
 .RI "[\-\-limits DEPTH,MEMBERS,MEMBER_BYTES,TOTAL_BYTES,RATIO] [\-\-] INPUT"
@@ -49,9 +49,13 @@ The 10.9 floor and exports tables.
 By default, \fBshare/drydock/loads/reference/floor.tsv\fR beside the installed binary, and \fBexports.tsv.gz\fR beside the floor table.
 .TP
 \fB\-\-references\fR \fIDIR\fR
-The Objective-C reference set, a directory, read only at \fB\-\-depth full\fR.
+The Objective-C reference set, a directory, read at \fB\-\-depth full\fR, and at either depth when \fBINPUT\fR holds a nib.
 By default, \fBshare/drydock/objc/reference\fR beside the installed binary, as \fBdrydock\-objc\fR finds it.
-The report records its \fBmanifest.json\fR\(aqs SHA-256.
+At \fB\-\-depth full\fR, the report records its \fBmanifest.json\fR\(aqs SHA-256.
+.TP
+\fB\-\-resource\-references\fR \fIDIR\fR
+\fBdrydock\-resources\fR\(aq reference set, read when \fBINPUT\fR holds a nib.
+By default, \fBshare/drydock/resources/reference\fR beside the installed binary, as \fBdrydock\-resources\fR finds it.
 .TP
 \fB\-\-limits\fR \fIL\fR
 The walk\(aqs limits, as under \fBLimits\fR.
@@ -179,6 +183,27 @@ An image whose graph cannot be read is \fBnot compared:\fR and why, as \fBcxx-ru
 .IP \[bu] 2
 \fBswift-runtime\fR: a load under \fB/usr/lib/swift/\fR is a blocker, subject its install name, remedy \fBback-fill\fR from \fBswift-runtime\fR, Mavergreen\(aqs: 10.9.5 has no \fB/usr/lib/swift\fR, and the floor table holds nothing under it.
 A load of a \fBlibswiftCore.dylib\fR the input ships, found, is a note, its evidence \fBresolved_to\fR the member.
+.IP \[bu] 2
+\fBinfo-plist\fR: each \fBInfo.plist\fR, binary, XML or ASCII, of a key twice the last read, as CoreFoundation keeps it.
+A top-level \fBLSMinimumSystemVersion\fR above 10.9.5, compared as numbers, is a blocker whose subject is \fBLSMinimumSystemVersion\fR and the version, remedy \fBnone-known\fR: set it to 10.9 by hand.
+10.9.5\(aqs LaunchServices launched an app whose value was 10.8, 10.9 or 10.9.5 and refused 10.9.6, 10.10 and 11 (error \-10825).
+A value that is not a version, or not a string, and a plist that cannot be read or is not a dictionary, are \fBexamined\fR blockers, subject \fBinfo-plist:\fR and why.
+\fBLSMinimumSystemVersionByArchitecture\fR\(aqs \fBx86_64\fR entry above 10.9.5 is a note: 10.9.5\(aqs LaunchServices launched a thin x86_64 app whose entry was 99.0.
+A fat executable with that key is UNVERIFIED.
+When the plist is a bundle\(aqs \fBContents/Info.plist\fR and \fBContents/MacOS/\fR\fICFBundleExecutable\fR is a link with a problem, that link\(aqs note is an \fBexamined\fR blocker instead, subject \fBthe bundle\(aqs executable\fR.
+.IP \[bu] 2
+\fBnibs\fR: \fBdrydock\-resources check\fR of each root\(aqs nibs, nib directories and \fB.storyboardc\fRs, in a child process, over a tree in the temporary directory that keeps only what \fBdrydock\-resources\fR reads of their names, with every image of the root as the binaries whose classes the nibs name.
+Each finding is a blocker at its nib, subject \fIKIND ITEM\fR, its evidence the \fBseverity\fR drydock-resources gave it.
+A \fBnibarchive-format\fR or \fBwill-adapt\fR finding\(aqs remedy is the \fBtool\fR \fBdrydock\-resources convert\fR; any other\(aqs is \fBnone-known\fR.
+A finding in a \fB.storyboardc\fR\(aqs nib, when the storyboard itself blocks, is speculative, its \fBstoryboard_finding_at\fR the storyboard\(aqs address.
+Any other outcome, exit 2 or 4, a signal, a report that cannot be read, that holds a kind or nib this build does not know, or that does not match the exit status, is an \fBexamined\fR blocker at each nib of that root, subject \fBnibs:\fR and why.
+.IP \[bu] 2
+\fBassets-car\fR, a note: each \fBAssets.car\fR, not checked, as no check exists yet.
+.IP \[bu] 2
+\fBelectron\fR: a bundle holding \fBContents/Frameworks/Electron Framework.framework\fR, or an \fBapp.asar\fR anywhere in it, is a blocker at the bundle, subject \fBElectron app\fR, its evidence \fBfound\fR, remedy \fBnone-known\fR: \fBdrydock\-electron convert\fR, which does not exist yet.
+The bundle of an \fBapp.asar\fR is the outermost directory holding a \fBContents\fR it lies in, else the directory or container it is in.
+The Electron runtime, that framework and each \fB* Helper*.app\fR beside it, gets no other check: a note at the bundle counts its \fBimages\fR and \fBresources\fR (plists, nibs and \fBAssets.car\fR).
+Native addons and the bundle\(aqs other executables are judged as usual.
 .IP \[bu] 2
 \fBrecaulk\fR, a note: without \fB\-\-recaulk\fR, Recaulk remedies were not checked.
 .SH REPORT
@@ -425,7 +450,7 @@ drydock\-verdict does not read tarballs: unpack it and name the directory
 \fR
 .fi
 .IP \[bu] 2
-4: a required input cannot be measured: an \fBINPUT\fR, the floor or exports table, \fB\-\-recaulk\fR or \fB\-\-executable\fR cannot be read; at \fB\-\-depth full\fR, the reference set or its \fBmanifest.json\fR cannot be read, or the Objective-C analysis cannot be run in the temporary directory; or the temporary directory or the report cannot be written, or out of memory.
+4: a required input cannot be measured: an \fBINPUT\fR, the floor or exports table, \fB\-\-recaulk\fR or \fB\-\-executable\fR cannot be read; when \fBINPUT\fR holds a nib, either reference set is not a directory, or \fBdrydock\-resources\fR cannot be run in the temporary directory; at \fB\-\-depth full\fR, the reference set or its \fBmanifest.json\fR cannot be read, or the Objective-C analysis cannot be run in the temporary directory; or the temporary directory or the report cannot be written, or out of memory.
 It is said on stderr.
 .PP
 \fB\-\-walk\fR:

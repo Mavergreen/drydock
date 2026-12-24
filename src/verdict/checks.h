@@ -26,7 +26,9 @@ typedef struct {
     int full;                        /* --depth full */
     const struct vd_recaulk *recaulk; /* NULL without --recaulk */
     const char *executable;
-    const char *references;          /* the Objective-C reference set, at --depth full */
+    const char *references;          /* the Objective-C reference set, at --depth full, and for nibs at either */
+    const char *resource_references; /* drydock-resources' reference set, for nibs; NULL when none was found */
+    unsigned char *promoted;         /* per member, set by vd_check_members: its link's note is a blocker instead */
     vd_deps deps;                    /* filled by vd_check_loads, read by vd_check_objc and vd_check_runtimes */
     vd_judged *judged;               /* filled by vd_check_loads, read by vd_check_runtimes */
 } vd_ctx;
@@ -61,6 +63,17 @@ int vd_check_objc(vd_ctx *c);
  * clean report becomes vd_not_examined. Split from the run so tests can feed it any status and any report file.
  * 0, 4, or VD_SAID. */
 int vd_objc_ingest(vd_ctx *c, const char *address, int wait_status, const char *report_path);
+/* Info.plist, a bundle's executable when it is a link with a problem, nibs, Assets.car and Electron apps; c->promoted
+ * too, which vd_check_examined reads, so run it first. Nibs are drydock-resources check of each root's, in a forked
+ * child, over a tree in the stage that keeps what drydock-resources reads of their names and nothing else, with the
+ * root's images as its binaries. 0, 4 out of memory, or VD_SAID. */
+int vd_check_members(vd_ctx *c);
+/* Turns the wait status and report of drydock-resources check over ROOT's nibs into findings, each at its nib. A child
+ * that never started or could not be set up is the run's failure, said on stderr: VD_SAID. Any other outcome that is
+ * not a clean report (exit 2 or 4, a signal, a missing or unparseable report, a finding of a kind or at a nib this
+ * build does not know, or one that does not match the exit status) is vd_not_examined at each nib of ROOT, check
+ * nibs. 0, 4, or VD_SAID. */
+int vd_resources_ingest(vd_ctx *c, size_t root, int wait_status, const char *report_path);
 /* Marks every finding at a lowered image's address "measured after the classic lowering". Run after every check.
  * 0, or 4 out of memory. */
 int vd_mark_lowered(vd_ctx *c);

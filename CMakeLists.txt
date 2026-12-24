@@ -339,13 +339,21 @@ target_compile_definitions(drydock_verdict_objc PRIVATE DRYDOCK_OBJC_ANALYZER_ID
 set_target_properties(drydock_verdict_objc PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock_verdict_objc PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(drydock_verdict_objc PRIVATE drydock_jansson)
-# Info.plist, read in XML as well as binary.
-add_library(drydock_verdict_members OBJECT src/verdict/xmlplist.c)
+# Info.plist, nibs, Assets.car and Electron; nibs through drydock-resources' own main, compiled a second time as
+# resources_main for a forked child.
+add_library(drydock_verdict_members OBJECT src/verdict/xmlplist.c src/verdict/check_members.c)
 target_include_directories(drydock_verdict_members PRIVATE src src/resources)
 set_target_properties(drydock_verdict_members PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock_verdict_members PRIVATE -O2 -Wall -Wextra -Werror)
-set(DRYDOCK_VERDICT_LIBS drydock_verdict_core drydock_verdict_objc drydock_verdict_members drydock_resources_core
-  drydock_objc_main drydock_objc_core drydock_jansson drydockcore ${CMAKE_DL_LIBS})
+target_link_libraries(drydock_verdict_members PRIVATE drydock_jansson)
+add_library(drydock_resources_main OBJECT cli/drydock-resources.c)
+target_include_directories(drydock_resources_main PRIVATE src/resources)
+set_target_properties(drydock_resources_main PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(drydock_resources_main PRIVATE -O2 -Wall -Wextra -Werror)
+target_compile_definitions(drydock_resources_main PRIVATE main=resources_main DRYDOCK_RESOURCES_VERSION="${MAVERICKS_VERSION}")
+target_link_libraries(drydock_resources_main PRIVATE drydockcore drydock_jansson)
+set(DRYDOCK_VERDICT_LIBS drydock_verdict_core drydock_verdict_objc drydock_verdict_members drydock_resources_main
+  drydock_resources_core drydock_objc_main drydock_objc_core drydock_jansson drydockcore ${CMAKE_DL_LIBS})
 add_executable(drydock-verdict cli/drydock-verdict.c)
 set_target_properties(drydock-verdict PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock-verdict PRIVATE -O2 -Wall -Wextra -Werror)
@@ -832,6 +840,8 @@ set_tests_properties(verdict_image PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRY
 # platform: host-agnostic -- check 9, C++ and Swift runtimes and weak-definition collisions, on images built here.
 drydock_add_test(NAME verdict_runtimes COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_runtimes_test.sh)
 set_tests_properties(verdict_runtimes PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
+drydock_add_test(NAME verdict_members COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_members_test.sh)
+set_tests_properties(verdict_members PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
 if(APPLE)
   # platform: Apple only -- the same under guard malloc, so modern-smoke runs it on the installed arm64 tool.
   drydock_add_test(NAME verdict_walk_gmalloc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_walk_test.sh)

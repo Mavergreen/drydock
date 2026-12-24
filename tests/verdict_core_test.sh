@@ -241,7 +241,10 @@ has trunc "unexamined: the truncated zip is a blocker" \
 # ---- asar_unpacked_sibling ----
 cp "$FIX/asar-unpacked-in.zip" "$FIX/asar-in.zip" "$T/run/"
 verdict sib asar-unpacked-in.zip
-exits sib "asar_unpacked_sibling: exit 0" 0
+exits sib "asar_unpacked_sibling: exit 1, as an app.asar is an Electron app" 1
+matches_n=$(findings sib | grep -c '"severity":"blocker"')
+[ "$matches_n" = 1 ] && findings sib | grep -q '^{"address":"asar-unpacked-in.zip","alternatives":\[\],"check":"electron",.*"severity":"blocker","subject":"Electron app"}$' \
+  && ok "asar_unpacked_sibling: its one blocker is the Electron app, at the zip" || bad "asar_unpacked_sibling: blockers" "$(findings sib | grep blocker)"
 has sib "asar_unpacked_sibling: a note, judged at the sibling" \
   '{"address":"asar-unpacked-in.zip!app.asar!native.node","alternatives":[],"check":"examined","evidence":{"kind":"opaque","problem":"unpacked file not reachable","sibling":"asar-unpacked-in.zip!app.asar.unpacked/native.node"},"lowered":false,"remedy":null,"severity":"note","subject":"unpacked file not reachable"}'
 has sib "asar_unpacked_sibling: text members counted" \
@@ -318,9 +321,15 @@ for d in "$T/a/in" "$T/deeper/x/y/in"; do
   ln -s lib.dylib "$d/alias.dylib"
   cp "$T/build/app" "$d/app"
   cp "$T/build/wp" "$T/build/libw.dylib" "$d/"
+  mkdir -p "$d/X.app/Contents/Resources/Base.lproj" "$d/E.app/Contents/Resources"
+  printf '<plist><dict><key>LSMinimumSystemVersion</key><string>10.10</string></dict></plist>' >"$d/X.app/Contents/Info.plist"
+  cp "$ROOT/tests/resources/fixtures/nib/values.nib" "$d/X.app/Contents/Resources/Base.lproj/M.nib"
+  printf 'BOMStore' >"$d/X.app/Contents/Resources/Assets.car"
+  cp "$FIX/electron-asar-4.3.4.asar" "$d/E.app/Contents/Resources/app.asar"
 done
-(cd "$T/elsewhere" && TMPDIR=$T/s "$V" $TABLES --report "$T/loc1.json" "$T/a/in") >"$T/loc1.out" 2>"$T/loc1.err"; rc1=$?
-(cd / && TMPDIR=$LONG "$V" $TABLES --report "$T/loc2.json" "$T/deeper/x/y/in/") >"$T/loc2.out" 2>"$T/loc2.err"; rc2=$?
+RES="--references $ROOT/reference/objc --resource-references $ROOT/reference/resources"
+(cd "$T/elsewhere" && TMPDIR=$T/s "$V" $TABLES $RES --report "$T/loc1.json" "$T/a/in") >"$T/loc1.out" 2>"$T/loc1.err"; rc1=$?
+(cd / && TMPDIR=$LONG "$V" $TABLES $RES --report "$T/loc2.json" "$T/deeper/x/y/in/") >"$T/loc2.out" 2>"$T/loc2.err"; rc2=$?
 [ "$rc1" = 1 ] && [ "$rc2" = 1 ] && cmp -s "$T/loc1.json" "$T/loc2.json" && cmp -s "$T/loc1.out" "$T/loc2.out" \
   && ok "report_independent_of_location: identical report and summary" \
   || bad "report_independent_of_location" "exit $rc1/$rc2, $(cat "$T/loc1.err" "$T/loc2.err"); $(cmp "$T/loc1.json" "$T/loc2.json")"
@@ -335,11 +344,18 @@ grep -qF '{"address":"in/wp","alternatives":[],"check":"weak-defs","evidence":{"
   && grep -qF '"lines":["weak-def announce-colliding libw.dylib"]' "$T/loc1.json" \
   && ok "report_independent_of_location: the weak-defs check ran, its line relative to the input" \
   || bad "report_independent_of_location: weak-defs" "$(cat "$T/loc1.json")"
+for want in '"address":"in/X.app/Contents/Info.plist","alternatives":[],"check":"info-plist"' \
+    '"address":"in/X.app/Contents/Resources/Base.lproj/M.nib","alternatives":[],"check":"nibs"' \
+    '"address":"in/X.app/Contents/Resources/Assets.car","alternatives":[],"check":"assets-car"' \
+    '"address":"in/E.app","alternatives":[],"check":"electron"'; do
+  grep -qF "$want" "$T/loc1.json" && ok "report_independent_of_location: $(echo "$want" | sed 's/.*"check":"//; s/"$//') ran" \
+    || bad "report_independent_of_location: members" "no $want"
+done
 [ "$rc1" = 1 ] && [ -z "$(ls -A "$T/s")" ] && [ -z "$(ls -A "$LONG")" ] && ok "report_independent_of_location: both TMPDIRs (${#LONG} and ${#T}+2 bytes) empty afterwards" \
   || bad "report_independent_of_location: stage left behind" "$(ls -AR "$T/s" "$LONG")"
 
 # ---- report_independent_of_location, at --depth full: drydock-objc runs on each image, its reports read back ----
-FULL="--depth full --references $ROOT/reference/objc"
+FULL="--depth full $RES"
 (cd "$T/elsewhere" && TMPDIR=$T/s "$V" $TABLES $FULL --report "$T/locf1.json" "$T/a/in") >"$T/locf1.out" 2>"$T/locf1.err"; rc1=$?
 (cd / && TMPDIR=$LONG "$V" $TABLES $FULL --report "$T/locf2.json" "$T/deeper/x/y/in/") >"$T/locf2.out" 2>"$T/locf2.err"; rc2=$?
 [ "$rc1" = 1 ] && [ "$rc2" = 1 ] && cmp -s "$T/locf1.json" "$T/locf2.json" && cmp -s "$T/locf1.out" "$T/locf2.out" \
@@ -356,7 +372,7 @@ grep -qF '"check":"objc","evidence"' "$T/locf1.json" && ! grep -qF 'not checked 
 
 # ---- deterministic ----
 mkdir "$T/det"
-(cd "$T/elsewhere" && TMPDIR=$T/det "$V" $TABLES --report "$T/det.json" "$T/a/in") >/dev/null 2>&1; drc=$?
+(cd "$T/elsewhere" && TMPDIR=$T/det "$V" $TABLES $RES --report "$T/det.json" "$T/a/in") >/dev/null 2>&1; drc=$?
 [ "$drc" = 1 ] && ok "deterministic: exit 1" || bad "deterministic: exit" "$drc"
 [ -z "$(ls -A "$T/det")" ] && ok "deterministic: no stage left behind" || bad "deterministic: stage left" "$(ls -A "$T/det")"
 cmp -s "$T/loc1.json" "$T/det.json" && ok "deterministic: two runs, identical bytes" || bad "deterministic" "$(cmp "$T/loc1.json" "$T/det.json")"

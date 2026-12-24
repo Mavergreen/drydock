@@ -1,6 +1,7 @@
 /*
  * tests/verdict_child_test.c -- the verdict's forked child (vd_child_run), and how one drydock-objc run's wait status
  * and report become findings (vd_objc_ingest): every outcome but a clean report, or the run's own failure, is one `examined` blocker.
+ * The same for one drydock-resources check of a root's nibs (vd_resources_ingest): an `examined` blocker at each nib.
  */
 /* platform: mkdtemp under -std=c99: _XOPEN_SOURCE on glibc, _DARWIN_C_SOURCE keeps it visible on a Mac */
 #define _XOPEN_SOURCE 700
@@ -219,6 +220,68 @@ int main(void) {
         snprintf(want, sizeof want, "%s @executable_path/libX.dylib", code);
         check(k ? "ingest: a library outside the input is speculative" : "ingest: a library loaded in an unknown context is speculative",
               rc == 0 && g.n == 1 && !strcmp(g.subject, want) && g.sev == VD_SPECULATIVE, g.subject);
+    }
+
+    {   /* drydock-resources check over root 0's nibs: every outcome but a clean report is examined at each nib of it */
+        vd_member m[4];
+        memset(m, 0, sizeof m);
+        static char a0[] = "X.app", a1[] = "X.app/Contents/Resources/A.nib", a2[] = "X.app/Contents/Resources/B.nib",
+                    a3[] = "y.zip!C.nib", s[] = "staged";
+        m[0].address = a0; m[0].kind = MW_DIR;
+        m[1].address = a1; m[1].kind = MW_OPAQUE; m[1].staged = s;
+        m[2].address = a2; m[2].kind = MW_OPAQUE; m[2].staged = s;
+        m[3].address = a3; m[3].kind = MW_OPAQUE; m[3].staged = s; m[3].root = 1;
+        static char p0[] = "X.app/", p1[] = "y.zip!";
+        vd_root roots[2] = { { p0, a0 }, { p1, NULL } };
+        vd_inventory inv;
+        memset(&inv, 0, sizeof inv);
+        inv.m = m; inv.n = 4; inv.roots = roots; inv.nroots = 2; inv.stage = dir;
+        write_file("res-clean.json", "{\"nibs\": [], \"findings\": []}");
+        write_file("res-frob.json", "{\"nibs\": [], \"findings\": [{\"kind\": \"frobnicate\", \"nib\": \"x.nib\", \"item\": \"i\", "
+                                    "\"detail\": \"d\", \"severity\": \"finding\", \"deviation\": null}]}");
+        write_file("res-stray.json", "{\"nibs\": [], \"findings\": [{\"kind\": \"no-nib\", \"nib\": \"elsewhere.nib\", \"item\": \"i\", "
+                                     "\"detail\": \"d\", \"severity\": \"finding\", \"deviation\": null}]}");
+        struct { const char *name; int status; const char *report; } cases[] = {
+            { "resources_ingest: exit 2", status_of(2), "res-clean.json" },
+            { "resources_ingest: exit 4", status_of(4), "res-clean.json" },
+            { "resources_ingest: signalled", run(killed, 1, argv1, "k.out"), "res-clean.json" },
+            { "resources_ingest: exit 1, a missing report", status_of(1), "missing.json" },
+            { "resources_ingest: exit 1, a finding of kind frobnicate", status_of(1), "res-frob.json" },
+            { "resources_ingest: exit 1, a finding at a nib the root does not hold", status_of(1), "res-stray.json" },
+            { "resources_ingest: exit 1, no finding", status_of(1), "res-clean.json" },
+        };
+        for (size_t k = 0; k < sizeof cases / sizeof *cases; k++) {
+            vd_ctx c;
+            memset(&c, 0, sizeof c);
+            c.inv = &inv;
+            c.fs = vd_findings_new();
+            int r = vd_resources_ingest(&c, 0, cases[k].status, path(cases[k].report));
+            int good = r == 0 && vd_findings_n(c.fs) == 2;
+            for (size_t i = 0; good && i < 2; i++) {
+                const vd_finding *f = vd_finding_at(c.fs, i);
+                good = !strcmp(f->address, i ? a2 : a1) && !strcmp(f->check, "examined") && !strncmp(f->subject, "nibs: ", 6) &&
+                       f->severity == VD_BLOCKER;
+            }
+            char why[700];
+            snprintf(why, sizeof why, "rc %d, %zu findings, first %s", r, vd_findings_n(c.fs),
+                     vd_findings_n(c.fs) ? vd_finding_at(c.fs, 0)->subject : "-");
+            check(cases[k].name, good, why);
+            vd_findings_free(c.fs);
+        }
+        vd_ctx c;
+        memset(&c, 0, sizeof c);
+        c.inv = &inv;
+        c.fs = vd_findings_new();
+        int r = vd_resources_ingest(&c, 0, status_of(0), path("res-clean.json"));
+        check("resources_ingest: exit 0, a clean report: nothing", r == 0 && vd_findings_n(c.fs) == 0, "findings");
+        vd_findings_free(c.fs);
+        for (int k = 0; k < 2; k++) {
+            c.fs = vd_findings_new();
+            r = vd_resources_ingest(&c, 0, k ? status_of(127) : -1, path("res-clean.json"));
+            check(k ? "resources_ingest: exit 127, the child cannot be set up: the run's failure" : "resources_ingest: -1, never started",
+                  r == VD_SAID && vd_findings_n(c.fs) == 0, "rc");
+            vd_findings_free(c.fs);
+        }
     }
 
     {   /* I/O: a stage check 8 cannot write is the run's failure, said, never a finding */

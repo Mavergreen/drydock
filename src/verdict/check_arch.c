@@ -9,7 +9,7 @@
 #define CPU_X86_64 0x01000007u
 
 int vd_is_image(const vd_member *m) {
-    if ((m->kind != MW_MACHO && m->kind != MW_FAT) || m->in_ar || vd_bundle_out_of_scope(m->address)) return 0;
+    if ((m->kind != MW_MACHO && m->kind != MW_FAT) || m->in_ar || m->electron || vd_bundle_out_of_scope(m->address)) return 0;
     return m->filetype != 0x1 && m->filetype != 0xa && m->filetype != 0xb;
 }
 

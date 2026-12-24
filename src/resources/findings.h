@@ -35,6 +35,7 @@ const char *rf_class_of(const RGraph *g, uint32_t obj, char buf[RF_CLASS_MAX]);
 /* 0, or -1 out of memory; detail is printf-formatted. */
 int rf_add(RFindings *f, const char *kind, const char *nib, const char *item, RfSeverity sev, const char *fmt, ...);
 const char *rf_severity_name(RfSeverity s);   /* blocks-write, finding, will-adapt, adapted */
+int rf_kind_known(const char *kind);          /* 1 for a finding kind above, "adapted" aside */
 void rf_free(RFindings *f);
 /* Sorts f by (nib, kind, item, detail). */
 void rf_sort(RFindings *f);

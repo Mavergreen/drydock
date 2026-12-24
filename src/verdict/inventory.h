@@ -42,6 +42,7 @@ typedef struct {
     uint32_t cputype, cpusubtype;   /* a thin Mach-O's or a slice's header, else 0 */
     int in_ar;             /* in a static archive, at any depth of fat files */
     int x86_64h;           /* a slice, or a thin image, whose cpusubtype is x86_64h */
+    size_t electron;       /* in an Electron app's runtime: the length of the app's address, its prefix; else 0 */
 } vd_member;
 #define VD_NONE ((size_t)-1)
 typedef struct {
@@ -62,6 +63,16 @@ const char *vd_image_address(const vd_inventory *inv, size_t mi, int h, char *bu
 void vd_inventory_free(vd_inventory *inv);   /* removes the stage */
 /* "dsym" or "kext" for an address inside a .dSYM or .kext bundle, which 10.9's dyld never loads, else NULL. */
 const char *vd_bundle_out_of_scope(const char *address);
+/* An Electron app is a bundle B holding B/Contents/Frameworks/Electron Framework.framework; its runtime is that
+ * framework and each B/Contents/Frameworks/<* Helper*.app> beside it. vd_inventory_build sets each member's
+ * `electron` from it. */
+#define VD_ELECTRON_FRAMEWORK "/Contents/Frameworks/Electron Framework.framework"
+/* The length of B when ADDRESS is in the runtime of an Electron app B, one of the N addresses BUNDLES; else 0. */
+size_t vd_electron_runtime(const char *address, char *const *bundles, size_t n);
+/* What the members check reads member MI as, a staged member and not a directory or link: Info.plist, Assets.car,
+ * or a part of a nib (a file whose name ends .nib, or one inside a directory whose name does, within its root). */
+enum { VD_RES_NONE, VD_RES_PLIST, VD_RES_CAR, VD_RES_NIB };
+int vd_resource_kind(const vd_inventory *inv, size_t mi);
 
 /* The directory to walk INPUT from (NULL: here) and its name, the root address: INPUT's last component, or for one
  * that is "." or "..", its real directory's name; "/" for the filesystem root. Both point into *buf, to be freed.

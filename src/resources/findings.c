@@ -370,6 +370,13 @@ static const char *const kinds[] = { "nibarchive-format", "class-missing", "unre
                                      "named-color-missing", "storyboard", "unencodable", "translate-autoresizing",
                                      "wrapping-width", "no-floor-nib", "no-nib" };
 
+int rf_kind_known(const char *kind) {
+    size_t k;
+    for (k = 0; k < sizeof kinds / sizeof *kinds; k++)
+        if (!strcmp(kinds[k], kind)) return 1;
+    return 0;
+}
+
 void rf_exceptions_free(RfExceptions *ex) {
     size_t i, j;
     for (i = 0; i < ex->n; i++) {
@@ -385,7 +392,7 @@ void rf_exceptions_free(RfExceptions *ex) {
 
 int rf_exceptions_read(const char *path, RfExceptions *out, char *why, size_t whysz) {
     char *buf, *line, *next, *f[5], *fields;
-    size_t k, no = 0;
+    size_t no = 0;
     out->v = NULL;
     out->n = 0;
     if (!(buf = slurp_path(path))) { snprintf(why, whysz, "%s: cannot read the exceptions", path); return 4; }
@@ -417,8 +424,7 @@ int rf_exceptions_read(const char *path, RfExceptions *out, char *why, size_t wh
             snprintf(why, whysz, "%s: line %lu: the nib glob %s is wildcards alone", path, (unsigned long)no, e->glob);
             goto bad;
         }
-        for (k = 0; k < sizeof kinds / sizeof *kinds && strcmp(kinds[k], e->kind); k++) ;
-        if (k == sizeof kinds / sizeof *kinds) {
+        if (!rf_kind_known(e->kind)) {
             snprintf(why, whysz, "%s: line %lu: %s is no finding kind", path, (unsigned long)no, e->kind);
             goto bad;
         }

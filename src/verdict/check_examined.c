@@ -105,6 +105,7 @@ int vd_check_examined(vd_ctx *c) {
             char buf[48];
             const char *label = NULL;
             if (m->input != in) continue;
+            if (c->promoted && c->promoted[i]) continue;   /* vd_check_members made its note a blocker */
             if (m->problem && m->kind == MW_LINK) {
                 vd_finding *f = vd_add(c->fs, m->address, "examined", m->problem, VD_NOTE);
                 if (!f || vd_ev_str(f, "kind", "link") || vd_ev_str(f, "problem", m->problem)) rc = 4;
@@ -127,7 +128,7 @@ int vd_check_examined(vd_ctx *c) {
                 free(sib);
                 continue;
             }
-            if (!(label = scope_label(inv, m, buf))) continue;
+            if (vd_resource_kind(inv, i) || !(label = scope_label(inv, m, buf))) continue;
             size_t k = 0;
             while (k < nt && strcmp(t[k].label, label)) k++;
             if (k == nt) {

@@ -2,7 +2,7 @@
  * drydock-verdict -- whether a file, bundle or directory runs on OS X 10.9, or everything that stands in the way.
  *
  *   drydock-verdict [--depth light|full] [--recaulk DIR] [--executable FILE] [--report NEW_FILE] [--floor FLOOR]
- *                   [--exports TABLE] [--references DIR] [--limits L] [--] INPUT...
+ *                   [--exports TABLE] [--references DIR] [--resource-references DIR] [--limits L] [--] INPUT...
  *     prints a summary, a line per INPUT and a line per finding, and with --report writes the findings as RFC 8785
  *     JSON to a new file. Exit 0 ready to try; 1 blockers; 2 usage; 4 a required input cannot be measured.
  *
@@ -43,7 +43,8 @@
 
 static int usage(void) {
     fprintf(stderr, "usage: drydock-verdict [--depth light|full] [--recaulk DIR] [--executable FILE] [--report NEW_FILE]\n"
-                    "                       [--floor FLOOR] [--exports TABLE] [--references DIR] [--limits L] [--] INPUT...\n"
+                    "                       [--floor FLOOR] [--exports TABLE] [--references DIR] [--resource-references DIR]\n"
+                    "                       [--limits L] [--] INPUT...\n"
                     "       drydock-verdict --walk [--limits DEPTH,MEMBERS,MEMBER_BYTES,TOTAL_BYTES,RATIO] [--] INPUT\n");
     return 2;
 }
@@ -182,9 +183,9 @@ static int sha256_file(const char *path, unsigned char out[32]) {
     return 0;
 }
 
-/* The reference set beside the real binary, <realpath(binary)>/../../share/drydock/objc/reference as drydock-objc
- * finds it, or NULL when that is not a directory. */
-static const char *default_references(char *out, size_t outlen) {
+/* A reference set beside the real binary, <realpath(binary)>/../../share/drydock/SUB/reference as drydock-objc and
+ * drydock-resources find theirs, or NULL when that is not a directory. */
+static const char *default_references(const char *sub, char *out, size_t outlen) {
     char self[PATH_MAX], real[PATH_MAX];
     struct stat st;
     int found;
@@ -202,7 +203,7 @@ static const char *default_references(char *out, size_t outlen) {
         if (!slash) return NULL;
         *slash = '\0';
     }
-    if ((size_t)snprintf(out, outlen, "%s/share/drydock/objc/reference", real) >= outlen) return NULL;
+    if ((size_t)snprintf(out, outlen, "%s/share/drydock/%s/reference", real, sub) >= outlen) return NULL;
     return stat(out, &st) == 0 && S_ISDIR(st.st_mode) ? out : NULL;
 }
 
@@ -220,7 +221,7 @@ static int write_report(const char *report, const uint8_t *buf, size_t n) {
 }
 
 typedef struct {
-    const char *depth, *recaulk, *executable, *report, *floor, *exports, *references;
+    const char *depth, *recaulk, *executable, *report, *floor, *exports, *references, *resource_references;
 } verdict_opts;
 
 static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o, const mw_limits *lim) {
@@ -243,11 +244,11 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
         }
     }
     int full = !strcmp(o->depth, "full");
-    char refs_where[PATH_MAX], manifest[PATH_MAX];
+    char refs_where[PATH_MAX], manifest[PATH_MAX], res_where[PATH_MAX];
     unsigned char manifest_sha[32];
     const char *refs = o->references;
     if (full) {
-        if (!refs && !(refs = default_references(refs_where, sizeof refs_where))) {
+        if (!refs && !(refs = default_references("objc", refs_where, sizeof refs_where))) {
             fprintf(stderr, "drydock-verdict: no Objective-C reference set beside this binary "
                             "(share/drydock/objc/reference); name one with --references\n");
             return 4;
@@ -258,7 +259,10 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
             fprintf(stderr, "drydock-verdict: --references %s: not a reference set that can be read (its manifest.json)\n", refs);
             return 4;
         }
-    }
+    } else if (!refs)
+        refs = default_references("objc", refs_where, sizeof refs_where);   /* for nibs, when there are any */
+    const char *resrefs = o->resource_references ? o->resource_references
+                                                 : default_references("resources", res_where, sizeof res_where);
     unsigned char exe_sha[32], floor_sha[32], exports_sha[32];
     const char *exe_name = NULL;
     if (o->executable) {
@@ -307,13 +311,15 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
     if (rc == MW_UNREADABLE) fprintf(stderr, "drydock-verdict: %s: cannot be read\n", inputs[inv.bad_input]);
     else if (rc == MW_NOMEM) fprintf(stderr, "drydock-verdict: out of memory\n");
     else if (rc == MW_OK) {
-        vd_ctx c = { &inv, fs, floor, ex, full, rk, o->executable, refs, { NULL, 0, 0 }, NULL };
+        vd_ctx c = { &inv, fs, floor, ex, full, rk, o->executable, refs, resrefs, NULL, { NULL, 0, 0 }, NULL };
         int (*const checks[])(vd_ctx *) = { vd_check_arch, vd_check_image, vd_check_loads, vd_check_objc,
-                                            vd_check_runtimes, vd_check_examined, vd_check_skipped, vd_mark_lowered };
+                                            vd_check_runtimes, vd_check_members, vd_check_examined, vd_check_skipped,
+                                            vd_mark_lowered };
         int crc = 0;
         for (size_t k = 0; k < sizeof checks / sizeof *checks && !crc; k++) crc = checks[k](&c);
         vd_deps_free(&c.deps);
         free(c.judged);
+        free(c.promoted);
         if (!crc && vd_findings_sort(fs)) crc = 4;
         if (crc == 4) fprintf(stderr, "drydock-verdict: out of memory\n");
         else if (crc) ;   /* said */
@@ -346,12 +352,13 @@ int main(int argc, char **argv) {
     const char *limits = NULL;
     const char **inputs = calloc((size_t)argc, sizeof *inputs);
     int ninputs = 0, mode_walk = 0, options = 1;
-    verdict_opts o = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+    verdict_opts o = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
     mw_limits lim = MW_DEFAULT_LIMITS;
     if (!inputs) { fprintf(stderr, "drydock-verdict: out of memory\n"); return 4; }
     struct { const char *flag; const char **slot; } valued[] = {
         { "--limits", &limits }, { "--depth", &o.depth }, { "--recaulk", &o.recaulk }, { "--executable", &o.executable },
         { "--report", &o.report }, { "--floor", &o.floor }, { "--exports", &o.exports }, { "--references", &o.references },
+        { "--resource-references", &o.resource_references },
     };
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -367,7 +374,8 @@ int main(int argc, char **argv) {
         inputs[ninputs++] = a;
     }
     if (!ninputs) return usage();
-    if (mode_walk && (ninputs > 1 || o.depth || o.recaulk || o.executable || o.report || o.floor || o.exports || o.references))
+    if (mode_walk && (ninputs > 1 || o.depth || o.recaulk || o.executable || o.report || o.floor || o.exports || o.references ||
+                      o.resource_references))
         return usage();
     if (!o.depth) o.depth = "light";
     if (strcmp(o.depth, "light") && strcmp(o.depth, "full")) return usage();
