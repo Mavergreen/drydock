@@ -772,7 +772,7 @@ static void asar_members(void) {
 static void asar_links(void) {
     log_t l; memset(&l, 0, sizeof l);
     int rc = walk_fixture("links.asar", NULL, &l);
-    CHECK(rc == MW_OK && l.n == 11, "asar_links: the archive and its ten members (rc %d, n %d)", rc, l.n);
+    CHECK(rc == MW_OK && l.n == 14, "asar_links: the archive and its thirteen members (rc %d, n %d)", rc, l.n);
     expect_link(&l, "asar_links", "links.asar!alias", "links.asar!dir/a.js", NULL);
     expect_link(&l, "asar_links", "links.asar!dot", "links.asar!dir/a.js", NULL);
     expect_link(&l, "asar_links", "links.asar!todir", "links.asar!dir", NULL);
@@ -781,6 +781,9 @@ static void asar_links(void) {
     expect_link(&l, "asar_links", "links.asar!abs", NULL, "link leaves the input");
     expect_link(&l, "asar_links", "links.asar!self", NULL, "link cycle");
     expect_link(&l, "asar_links", "links.asar!dir/back", NULL, "link cycle");
+    expect_link(&l, "asar_links", "links.asar!ca", NULL, "link cycle");
+    expect_link(&l, "asar_links", "links.asar!cb", NULL, "link cycle");
+    expect_link(&l, "asar_links", "links.asar!viaup", NULL, "link leaves the input");
     expect_member(&l, "asar_links", "links.asar!dir/a.js", MW_OPAQUE, NULL, "a\n", 2);
     clear(&l);
 }
@@ -1240,27 +1243,41 @@ static int tally_links(const mw_member *m, void *ctx) {
     return 0;
 }
 
-/* N members under t/ and N links to t/: the scan for cycles examines links, not
- * every member for every link. */
+/* N links to t/, which holds M links of its own and N more members: each of the
+ * N links scans exactly t's M links, however many other links and members the
+ * archive has; and the budget stops the count. */
 static void zip_scan_linear(void) {
-    enum { N = 3000 };
-    static char names[2 * N][24];
-    static zent e[2 * N];
+    enum { N = 2000, M = 10 };
+    static char names[2 * N + M][24];
+    static zent e[2 * N + M];
     for (int i = 0; i < N; i++) {
         snprintf(names[i], sizeof names[i], "t/f%d", i);
         e[i] = (zent){ names[i], "x", 0 };
         snprintf(names[N + i], sizeof names[N + i], "l/%d", i);
         e[N + i] = (zent){ names[N + i], "../t", 1 };
     }
+    for (int i = 0; i < M; i++) {
+        snprintf(names[2 * N + i], sizeof names[2 * N + i], "t/m%d", i);
+        e[2 * N + i] = (zent){ names[2 * N + i], "../x", 1 };
+    }
     size_t n;
-    uint8_t *z = build_zip(e, 2 * N, &n);
+    uint8_t *z = build_zip(e, 2 * N + M, &n);
     put("scan.zip", z, n);
     free(z);
     link_tally t = { 0, 0 };
     mwi_scan_steps = 0;
     int rc = mw_walk("scan.zip", &MW_DEFAULT_LIMITS, tally_links, &t);
-    CHECK(rc == MW_OK && t.links == N && t.problems == 0, "zip_scan_linear: %d links, none with a problem (rc %d, %d links, %d problems)", N, rc, t.links, t.problems);
-    CHECK(mwi_scan_steps < 4 * N, "zip_scan_linear: %llu entries examined for %d links", (unsigned long long)mwi_scan_steps, N);
+    CHECK(rc == MW_OK && t.links == N + M, "zip_scan_linear: %d links (rc %d, %d links)", N + M, rc, t.links);
+    CHECK(t.problems == M, "zip_scan_linear: only the %d links to a missing x have a problem (%d)", M, t.problems);
+    CHECK(mwi_scan_steps == (uint64_t)N * M, "zip_scan_linear: %d links scan %d each, %llu examined", N, M, (unsigned long long)mwi_scan_steps);
+    uint64_t was = mwi_link_budget;
+    mwi_link_budget = 1000;
+    mwi_scan_steps = 0;
+    t.links = t.problems = 0;
+    rc = mw_walk("scan.zip", &MW_DEFAULT_LIMITS, tally_links, &t);
+    mwi_link_budget = was;
+    CHECK(rc == MW_OK && mwi_scan_steps == 1000, "zip_scan_linear: a budget of 1000 stops the count there (rc %d, %llu)", rc,
+          (unsigned long long)mwi_scan_steps);
 }
 
 /* The scan visits a directory's entries in sorted order, so the budget runs out
@@ -1274,10 +1291,14 @@ static void walk_scan_order(void) {
     ln("../d", "ord/a/L");
     uint64_t was = mwi_link_budget;
     mwi_link_budget = 3;
-    int rc = walk_logged("ord", NULL, &l);
+    for (int reversed = 0; reversed < 2; reversed++) {
+        mwi_list_reversed = reversed;
+        int rc = walk_logged("ord", NULL, &l);
+        CHECK(rc == MW_OK, "walk_scan_order: the walk completes (got %d)", rc);
+        expect_no_target(&l, "walk_scan_order", "ord/a/L", "link cycle");
+    }
+    mwi_list_reversed = 0;
     mwi_link_budget = was;
-    CHECK(rc == MW_OK, "walk_scan_order: the walk completes (got %d)", rc);
-    expect_no_target(&l, "walk_scan_order", "ord/a/L", "link cycle");
     clear(&l);
 }
 

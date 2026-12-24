@@ -364,6 +364,8 @@ static int list_dir(const char *host, mw_child **kidsp, char ***rawsp, size_t *k
         k++;
     }
     closedir(d);
+    if (mwi_list_reversed)
+        for (size_t i = 0; i < k / 2; i++) { mw_child t = kids[i]; kids[i] = kids[k - 1 - i]; kids[k - 1 - i] = t; }
     if (k) qsort(kids, k, sizeof *kids, child_cmp);
     *kidsp = kids; *rawsp = raws; *kp = k;
     return rc;
@@ -497,6 +499,7 @@ static int emit_problem(walker *w, const char *addr, mw_kind kind, uint64_t size
 /* Reads all of fd, expected to be `size` bytes. NULL if it cannot. */
 void *(*mwi_alloc)(size_t) = malloc;
 uint64_t mwi_scan_steps;
+int mwi_list_reversed;
 uint64_t mwi_link_budget = 1000000;
 
 int mwi_read_all(int fd, uint64_t size, uint8_t **out, size_t *n) {
@@ -559,32 +562,11 @@ static int walk_entry(walker *w, const char *host, const char *addr, const char 
 }
 
 static int walk_dir(walker *w, const char *host, const char *addr, const char *rel, int is_root) {
-    DIR *d = opendir(host);
-    if (!d) return is_root ? MW_UNREADABLE : emit_problem(w, addr, MW_DIR, 0, "cannot be read");
-    mw_child *kids = NULL;
-    char **raws = NULL;
-    size_t k = 0, cap = 0;
-    int rc = 0;
-    struct dirent *e;
-    while ((e = readdir(d)) != NULL) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        if (k == cap) {
-            size_t nc = cap ? cap * 2 : 16;
-            mw_child *nk = realloc(kids, nc * sizeof *nk);
-            if (nk) kids = nk;
-            char **nr = nk ? realloc(raws, nc * sizeof *nr) : NULL;
-            if (nr) raws = nr;
-            if (!nk || !nr) { rc = MW_NOMEM; break; }
-            cap = nc;
-        }
-        memset(&kids[k], 0, sizeof kids[k]);
-        if (!(raws[k] = strdup(e->d_name))) { rc = MW_NOMEM; break; }
-        if (!(kids[k].name = mwi_nfc_name(e->d_name, strlen(e->d_name), &kids[k].problem))) { free(raws[k]); rc = MW_NOMEM; break; }
-        kids[k].order = k;
-        kids[k].raw = raws[k];
-        k++;
-    }
-    closedir(d);
+    mw_child *kids;
+    char **raws;
+    size_t k;
+    int rc = list_dir(host, &kids, &raws, &k);
+    if (rc == MW_UNREADABLE) return is_root ? MW_UNREADABLE : emit_problem(w, addr, MW_DIR, 0, "cannot be read");
     if (rc == 0) {
         mw_member m;
         memset(&m, 0, sizeof m);
@@ -592,7 +574,6 @@ static int walk_dir(walker *w, const char *host, const char *addr, const char *r
         m.kind = MW_DIR;
         rc = mwi_emit(w, &m);
     }
-    if (k) qsort(kids, k, sizeof *kids, child_cmp);
     for (size_t i = 0; i < k; i++) {
         if (!kids[i].problem && i > 0 && strcmp(kids[i].name, kids[i - 1].name) == 0) kids[i].problem = "duplicate name";
     }
@@ -602,9 +583,7 @@ static int walk_dir(walker *w, const char *host, const char *addr, const char *r
         rc = ch && ca && cr ? walk_entry(w, ch, ca, cr, kids[i].problem) : MW_NOMEM;
         free(ch); free(ca); free(cr);
     }
-    for (size_t i = 0; i < k; i++) { free(kids[i].name); free(raws[i]); }
-    free(kids);
-    free(raws);
+    free_dir_list(kids, raws, k);
     return rc;
 }
 

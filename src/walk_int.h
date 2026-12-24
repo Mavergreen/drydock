@@ -47,6 +47,7 @@ char *mwi_addr_join(const char *parent, const char *sep, const char *name);
 /* How file and inflated member bytes are allocated; a test points it at an allocator that fails. */
 extern void *(*mwi_alloc)(size_t);
 extern uint64_t mwi_scan_steps;        /* entries and links examined for link cycles; a test resets it */
+extern int mwi_list_reversed;          /* a test lists each directory back to front before sorting it */
 extern uint64_t mwi_link_budget;       /* how many a walk may examine; a test lowers it */
 int mwi_read_all(int fd, uint64_t size, uint8_t **out, size_t *n);   /* 0, MW_NOMEM, or MW_UNREADABLE */
 

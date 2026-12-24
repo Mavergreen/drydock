@@ -163,7 +163,8 @@ put('members.asar', members_asar)
 bl = Blob()
 put('links.asar', asar({'dir': {'files': {'a.js': bl.add(b'a\n'), 'back': {'link': 'dir'}}}, 'alias': {'link': 'dir/a.js'},
                         'dot': {'link': './dir/../dir/a.js'}, 'up': {'link': '../x'}, 'abs': {'link': '/etc/passwd'},
-                        'gone': {'link': 'nope'}, 'self': {'link': 'self'}, 'todir': {'link': 'dir'}}, bl.b))
+                        'gone': {'link': 'nope'}, 'self': {'link': 'self'}, 'todir': {'link': 'dir'}, 'ca': {'link': 'cb'}, 'cb': {'link': 'ca'},
+                        'viaup': {'link': 'up'}}, bl.b))
 
 bl = Blob()
 unpacked_asar = asar({'dir': {'files': {'u.txt': {'size': 99, 'unpacked': True}}},
