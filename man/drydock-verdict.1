@@ -22,10 +22,20 @@ For identical inputs the report is identical, byte for byte, on every host, from
 .TP
 \fB\-\-recaulk\fR \fIDIR\fR
 An unpacked Recaulk installation, whose exports a remedy may redirect to.
-A file, a tarball included, is refused: unpack it and name the directory.
+Its dylibs are the x86_64 Mach-O dylibs under \fIDIR\fB/lib\fR, links not followed, and a remedy names each as \fB@recaulk@/lib/\fIPATH\fR, its path under \fBlib\fR.
+The report records how many there are and a SHA-256 of their exports, never \fIDIR\fR.
+A file, a tarball included, is refused, said as
+.IP
+.nf
+drydock\-verdict: \-\-recaulk names a directory: unpack a standalone archive first
+\fR
+.fi
+.IP
+A directory with no dylib under \fBlib\fR cannot be measured.
 .TP
 \fB\-\-executable\fR \fIFILE\fR
 The program that loads the members of \fBINPUT\fR, such as a JVM\(aqs \fBjava\fR.
+A dylib or bundle that no executable of the input reaches is resolved with it as the executable: \fB@executable_path\fR, and its \fBLC_RPATH\fRs, are read in \fIFILE\fR\(aqs tree, within its directory\(aqs parent.
 The report records its name and SHA-256.
 .TP
 \fB\-\-report\fR \fINEW_FILE\fR
@@ -77,6 +87,50 @@ Those shapes, measured on the Apple-signed images of the floor table on 10.9.5, 
 Which shapes 10.9 refuses is not known: an ad-hoc SHA-256 signature, version 0x20400, loaded on 10.9.5.
 The remedy is the recipe line \fBload-command delete codesig\fR.
 .IP \[bu] 2
+\fBloads\fR: each image\(aqs loads, resolved as 10.9\(aqs dyld resolves them, by name within the input: \fB@executable_path\fR, \fB@loader_path\fR, \fB@rpath\fR over the \fBLC_RPATH\fRs of the loaders and the executable, and each link the walk read, within the input.
+A system path is the floor table\(aqs; any other absolute path is outside the input, never read from the host.
+The images are resolved from roots: each executable and bundle, then each image none of them reaches.
+An image a root reaches is judged where the first such root\(aqs graph reaches it, with that root as the executable; a root that is not an executable is judged with the executable unknown, or as \fB\-\-executable\fR.
+The subject is the load\(aqs name as written, and the evidence its \fBkind\fR, \fBstatus\fR and \fBvia\fR.
+Loads under \fB/usr/lib/swift/\fR are not judged here.
+.RS
+.IP \[bu] 2
+A system library the floor table lacks, a blocker.
+When nothing from it is bound strongly, the remedy is the recipe line \fBdylib retype \fIPATH\fB weak\fR.
+When one of \fB\-\-recaulk\fR\(aqs dylibs exports every import from it, \fBdylib replace \fIPATH PROVIDER\fR.
+Otherwise \fBdylib retype \fIPATH\fB weak\fR, speculative, with the alternative \fBback-fill\fR from \fBrecaulk\fR.
+.IP \[bu] 2
+A load the input should ship (\fB@rpath\fR, \fB@loader_path\fR, a relative name, or \fB@executable_path\fR with the executable known) that it does not, a blocker, remedy \fBrebuild\fR.
+.IP \[bu] 2
+Either of those, loaded weakly, a note: 10.9.5\(aqs dyld ran a program whose weak load was missing, and each import from it is judged by \fBsymbol\fR.
+.IP \[bu] 2
+A load found with no x86_64 slice, a blocker, remedy \fBrebuild\fR; a weak one, a note.
+10.9.5\(aqs dyld refused such a load (\(lqmach-o, but wrong architecture\(rq) and skipped it when weak.
+.IP \[bu] 2
+\fB@executable_path\fR with the executable unknown, speculative: the remedy is a \fBtool\fR, \fBdrydock\-verdict\fR with \fB\-\-executable\fR.
+.IP \[bu] 2
+A load outside the input, by an absolute path that is not a system one or through a link that leaves the input, speculative, remedy \fBnone-known\fR.
+The verdict reads the same on every host, whatever it holds at that path.
+.IP \[bu] 2
+A load found only when names are compared without regard to ASCII case, a note, its evidence \fBresolved-case-insensitively\fR and the member it reached: 10.9.5\(aqs dyld, on a case-insensitive HFS+ volume, loaded \fBlibfoo.dylib\fR for \fBlibFoo.dylib\fR.
+.IP \[bu] 2
+A load whose path passes through a link cycle, an \fBexamined\fR blocker at the link, subject \fBneeded by \fIADDRESS\fR, the loader: 10.9.5\(aqs dyld refused the load (\(lqstat() failed with errno=62\(rq).
+The load itself gets no second finding.
+.RE
+.IP \[bu] 2
+\fBsymbol\fR: each import, bound against the exports table for the floor and against the input\(aqs images, subject \fISYMBOL\fB from \fIINSTALL_NAME\fR, its evidence \fBarch\fR and \fBstatus\fR.
+.RS
+.IP \[bu] 2
+\fBmissing\fR, a blocker: a strong import no image exports.
+When one of \fB\-\-recaulk\fR\(aqs dylibs exports it, the remedy is the recipe lines \fBdylib append \fIPROVIDER\fR, once an image and only when it does not load that dylib already, and \fBimport redirect \fISYMBOL INSTALL_NAME PROVIDER\fR; then the next remedy is an alternative.
+Otherwise the remedy is \fBimport weaken \fISYMBOL INSTALL_NAME\fR, speculative: whether the code checks a weak import before calling it is UNVERIFIED statically.
+The last alternative is \fBback-fill\fR from \fBrecaulk\fR.
+.IP \[bu] 2
+\fBweak-missing\fR, a note: a weak import no image exports.
+.IP \[bu] 2
+\fBunknown\fR, speculative: an import from a library outside the input, or loaded from the executable when it is unknown.
+.RE
+.IP \[bu] 2
 \fBexamined\fR, a blocker: a member the walk could not open or read, whose kind a check reads: a directory, container or Mach-O by its content, or by its extension (\fB.zip\fR, \fB.jar\fR, \fB.asar\fR, \fB.dylib\fR, \fB.so\fR, \fB.node\fR, \fB.bundle\fR, \fB.jnilib\fR, \fB.plist\fR, \fB.nib\fR) when its bytes were not read.
 The subject is the walk\(aqs problem, and the remedy \fBnone-known\fR.
 An ASAR\(aqs member that is \fBunpacked file not reachable\fR is a note instead, when its \fB.asar.unpacked\fR sibling was walked in the same container, which is judged at its own address.
@@ -100,7 +154,7 @@ Its keys:
 .IP \[bu] 2
 \fBinputs\fR: each \fBINPUT\fR\(aqs \fBaddress\fR, \fBkind\fR and \fBsha256\fR (null for a directory).
 .IP \[bu] 2
-\fBoptions\fR: \fBdepth\fR, \fBrecaulk\fR, and \fBexecutable\fR, its \fBname\fR and \fBsha256\fR, or null.
+\fBoptions\fR: \fBdepth\fR; \fBrecaulk\fR, its \fBdylibs\fR, how many, and \fBexports_sha256\fR, over its sorted \fIPROVIDER\fR TAB \fISYMBOL\fR lines, or null; and \fBexecutable\fR, its \fBname\fR and \fBsha256\fR, or null.
 .IP \[bu] 2
 \fBreferences\fR: \fBfloor_sha256\fR, \fBexports_sha256\fR and \fBobjc_manifest_sha256\fR (null without one).
 .IP \[bu] 2

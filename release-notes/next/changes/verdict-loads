@@ -1,0 +1,1 @@
+drydock-verdict resolves each image's loads and imports within the input, as 10.9's dyld would, and offers Recaulk's exports as remedies under --recaulk.

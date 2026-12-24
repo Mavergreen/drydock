@@ -103,7 +103,13 @@ int vd_report_json(const vd_inventory *inv, const vd_findings *fs, const vd_repo
         set(options, "executable", e, &bad);
     } else
         set(options, "executable", jcs_null(), &bad);
-    set(options, "recaulk", jcs_null(), &bad);
+    if (meta->recaulk_exports_sha256) {
+        jcs *r = jcs_obj();
+        set(r, "dylibs", jcs_int((int64_t)meta->recaulk_dylibs), &bad);
+        set(r, "exports_sha256", str(meta->recaulk_exports_sha256), &bad);
+        set(options, "recaulk", r, &bad);
+    } else
+        set(options, "recaulk", jcs_null(), &bad);
     set(refs, "floor_sha256", hex(meta->floor_sha256), &bad);
     set(refs, "exports_sha256", hex(meta->exports_sha256), &bad);
     set(refs, "objc_manifest_sha256", hex(meta->objc_manifest_sha256), &bad);

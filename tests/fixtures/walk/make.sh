@@ -1,12 +1,24 @@
 #!/bin/sh
 # platform: macOS-only -- writes the committed fixtures with python3 -I's zipfile; tests only read them
-# usage: sh tests/fixtures/walk/make.sh   (from anywhere; rewrites every fixture beside it but electron-asar-4.3.4.asar, see README.md)
+# usage: sh tests/fixtures/walk/make.sh   (from anywhere; rewrites every fixture beside it but electron-asar-4.3.4.asar, see README.md,
+#   and tests/fixtures/verdict's zips, of trees tests/lib/verdict-trees.sh builds with clang22)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-python3 -I - "$here" "$here/../../fixture.macho" <<'PY'
-import io, json, struct, sys, zipfile, zlib
+ROOT=$(cd "$here/../../.." && pwd)
+. "$ROOT/tests/lib/toolchain.sh"
+. "$ROOT/tests/lib/verdict-trees.sh"
+trees=$(mktemp -d "${TMPDIR:-/tmp}/verdict-trees.XXXXXX")
+trap 'rc=$?; rm -rf "$trees"; exit $rc' EXIT
+vt_system "$trees/sys"
+vt_parity "$trees/sys" "$trees/parity"
+vt_app_links "$trees/sys" "$trees/app"
+vt_jni "$trees/sys" "$trees/jni"
+mkdir -p "$here/../verdict"
+python3 -I - "$here" "$here/../../fixture.macho" "$trees" "$here/../verdict" <<'PY'
+import io, json, os, struct, sys, zipfile, zlib
 
 out, macho = sys.argv[1], open(sys.argv[2], 'rb').read()
+trees, vout = sys.argv[3], sys.argv[4]
 EPOCH = (1980, 1, 1, 0, 0, 0)
 
 def put(name, data):
@@ -216,4 +228,42 @@ def ar_member(name, data):
     h = name.ljust(16) + b'0'.ljust(12) + b'0'.ljust(6) + b'0'.ljust(6) + b'100644'.ljust(8) + str(len(data)).encode().ljust(10) + b'`\n'
     return h + data + (b'\n' if len(data) % 2 else b'')
 put('lib.a', b'!<arch>\n' + ar_member(b'x.o', macho) + ar_member(b'long-member-name.txt', b'text in an archive\n'))
+
+def tree_zip(top, names):
+    """A zip of the trees `names` under `top`, as zip -ry writes one: each directory, file and link, in bytewise order
+    of its path; a link stored as its target."""
+    paths = []
+    for name in names:
+        for d, dirs, files in os.walk(os.path.join(top, name)):
+            rel = os.path.relpath(d, top)
+            paths.append(rel + '/')
+            for f in dirs + files:
+                p = os.path.join(d, f)
+                if os.path.islink(p) or not os.path.isdir(p):
+                    paths.append(os.path.relpath(p, top))
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, 'w') as z:
+        for rel in sorted(set(paths)):
+            p = os.path.join(top, rel)
+            i = zipfile.ZipInfo(rel, EPOCH)
+            i.create_system = 3
+            i.compress_type = S
+            if rel.endswith('/'):
+                i.external_attr = 0o40755 << 16 | 0x10
+                z.writestr(i, b'')
+            elif os.path.islink(p):
+                i.external_attr = 0o120755 << 16
+                z.writestr(i, os.readlink(p).encode())
+            else:
+                i.external_attr = 0o100755 << 16
+                z.writestr(i, open(p, 'rb').read())
+    return b.getvalue()
+
+def vput(name, data):
+    with open(vout + '/' + name, 'wb') as f:
+        f.write(data)
+
+vput('app-links.zip', tree_zip(trees + '/app', ['X.app']))
+vput('parity.zip', tree_zip(trees + '/parity', ['t']))
+vput('jni.jar', tree_zip(trees + '/jni', ['lib']))
 PY

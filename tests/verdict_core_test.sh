@@ -71,6 +71,10 @@ if ! "$CC_ARM64" -nodefaultlibs -dynamiclib -install_name @rpath/a.dylib -o arm.
   echo "note: $CC_ARM64 cannot build arm64 ($(head -1 arm.err)); arm.dylib is x86.dylib with arm64's cputype"
   cp x86.dylib arm.dylib && printf '\014\000\000\001\000\000\000\000' | dd of=arm.dylib bs=1 seek=4 conv=notrunc 2>/dev/null || exit 1
 fi
+printf 'int g(void) { return 0; }\n' >gone.c
+"$CC" -mmacosx-version-min=10.9 -nodefaultlibs -dynamiclib -install_name @loader_path/gone.dylib -o gone.dylib gone.c || exit 1
+printf 'int f(void);\nint g(void);\nint main(void) { return f() + g(); }\n' >app.c
+"$CC" -mmacosx-version-min=10.9 -nodefaultlibs -o app app.c x86.dylib gone.dylib -rpath @loader_path/. libSystem.B.dylib || exit 1
 cp x86-11.dylib h.dylib
 printf '\010\000\000\200' | dd of=h.dylib bs=1 seek=8 conv=notrunc 2>/dev/null || exit 1
 "$BIN/makefat" fat.dylib x86.dylib 0x1000007 3 12 arm.dylib 0x100000c 0 14 || exit 1
@@ -302,6 +306,7 @@ for d in "$T/a/in" "$T/deeper/x/y/in"; do
   cp "$FIX/asar-in.zip" "$FIX/out-of-scope.zip" "$FIX/deep-path.zip" "$FIX/case-clash.zip" "$d/"
   ln -s ../../outside "$d/docs/l"
   ln -s lib.dylib "$d/alias.dylib"
+  cp "$T/build/app" "$d/app"
 done
 (cd "$T/elsewhere" && TMPDIR=$T/s "$V" $TABLES --report "$T/loc1.json" "$T/a/in") >"$T/loc1.out" 2>"$T/loc1.err"; rc1=$?
 (cd / && TMPDIR=$LONG "$V" $TABLES --report "$T/loc2.json" "$T/deeper/x/y/in/") >"$T/loc2.out" 2>"$T/loc2.err"; rc2=$?
@@ -311,6 +316,10 @@ done
 if [ ! -s "$T/loc1.json" ] || [ ! -s "$T/loc1.out" ]; then bad "report_independent_of_location: no host path" "no report"
 elif grep -qF "$T" "$T/loc1.json" "$T/loc2.json" "$T/loc1.out" "$T/loc2.out"; then bad "report_independent_of_location: no host path" "$(grep -F "$T" "$T/loc1.json" | head -c 300)"
 else ok "report_independent_of_location: no host path, no TMPDIR"; fi
+grep -qF '{"address":"in/app","alternatives":[],"check":"loads","evidence":{"kind":"load","status":"missing","via":"loader_path"}' "$T/loc1.json" \
+  && ! grep -qE '"check":"loads"[^}]*"subject":"@rpath/lib.dylib"' "$T/loc1.json" \
+  && ok "report_independent_of_location: the loads check ran, @rpath found, @loader_path missing" \
+  || bad "report_independent_of_location: loads" "$(cat "$T/loc1.json")"
 [ "$rc1" = 1 ] && [ -z "$(ls -A "$T/s")" ] && [ -z "$(ls -A "$LONG")" ] && ok "report_independent_of_location: both TMPDIRs (${#LONG} and ${#T}+2 bytes) empty afterwards" \
   || bad "report_independent_of_location: stage left behind" "$(ls -AR "$T/s" "$LONG")"
 

@@ -1,11 +1,51 @@
 /* verdict-inventory-driver.c -- test tool, never installed: what vd_inventory_build staged for INPUT..., a TSV row
  * per member: address, kind, root, staged path (from the stage), its cpusubtype, staged_h path, its cpusubtype,
  * filetype; "-" for each absent. Then, for each staged path, vd_address_of, as "map PATH ADDRESS".
- *   verdict-inventory-driver INPUT... */
+ *   verdict-inventory-driver INPUT...
+ * With --loads, the load graph of the image at ADDRESS read by name through the verdict's lookup (MLD_EXEC_SELF),
+ * a row "INSTALL_NAME STATUS" per load:
+ *   verdict-inventory-driver --loads ADDRESS FLOOR INPUT... */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
+#include "loads.h"
 #include "verdict/inventory.h"
+#include "verdict/lookup.h"
+
+static void load_row(const mld_row *r, void *ctx) {
+    (void)ctx;
+    if (r->depth > 0) printf("%s\t%s\n", r->install_name, r->status);
+}
+
+static int loads(const char *address, const char *floor_path, const char *const *inputs, int n) {
+    vd_inventory inv;
+    mld_floor *floor;
+    vd_lookup *l = NULL;
+    if (mld_floor_open(floor_path, &floor) != MLD_OK) return 1;
+    int rc = vd_inventory_build(inputs, n, &MW_DEFAULT_LIMITS, &inv);
+    if (rc != MW_OK) { fprintf(stderr, "vd_inventory_build: %d\n", rc); vd_inventory_free(&inv); mld_floor_free(floor); return 1; }
+    size_t mi = 0;
+    while (mi < inv.n && strcmp(inv.m[mi].address, address)) mi++;
+    char root[4096];
+    snprintf(root, sizeof root, "%s/root", inv.stage);
+    char *name = NULL;
+    if (mi == inv.n || mkdir(root, 0700) != 0 || vd_lookup_new(&inv, &l) != 0 || !(name = vd_lookup_name(l, mi))) {
+        fprintf(stderr, "verdict-inventory-driver: %s: no such image, or out of memory\n", address);
+        rc = 1;
+    } else {
+        mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, vd_lookup_fn, l, 0 };
+        rc = mld_resolve_opts(name, floor, &o, load_row, NULL) == MLD_OK ? 0 : 1;
+    }
+    free(name);
+    rmdir(root);
+    vd_lookup_free(l);
+    vd_inventory_free(&inv);
+    mld_floor_free(floor);
+    return rc;
+}
 
 static void sub(const char *path) {
     unsigned char h[12];
@@ -22,6 +62,7 @@ static void put_rel(const vd_inventory *inv, const char *path) {
 }
 
 int main(int argc, char **argv) {
+    if (argc >= 5 && !strcmp(argv[1], "--loads")) return loads(argv[2], argv[3], (const char *const *)argv + 4, argc - 4);
     vd_inventory inv;
     int rc = vd_inventory_build((const char *const *)argv + 1, argc - 1, &MW_DEFAULT_LIMITS, &inv);
     if (rc != MW_OK) { fprintf(stderr, "vd_inventory_build: %d\n", rc); vd_inventory_free(&inv); return 1; }

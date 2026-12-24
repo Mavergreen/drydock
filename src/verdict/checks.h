@@ -22,6 +22,7 @@ int vd_check_arch(vd_ctx *c);      /* 0, or 4 out of memory */
 int vd_check_examined(vd_ctx *c);  /* unexamined and out-of-scope members */
 int vd_check_skipped(vd_ctx *c);   /* what this run did not check: objc at light depth, Recaulk remedies */
 int vd_check_image(vd_ctx *c);     /* checks 2-5: floor, chained-fixups, format, code-signature; 0, or 4 */
+int vd_check_loads(vd_ctx *c);     /* checks 6 and 7: loads and symbol; 0, or 4 */
 /* Marks every finding at a lowered image's address "measured after the classic lowering". Run after every check.
  * 0, or 4 out of memory. */
 int vd_mark_lowered(vd_ctx *c);

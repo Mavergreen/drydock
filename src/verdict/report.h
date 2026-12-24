@@ -15,6 +15,8 @@ typedef struct {
     const unsigned char *executable_sha256;
     const unsigned char *floor_sha256, *exports_sha256;
     const unsigned char *objc_manifest_sha256;   /* NULL without one */
+    const char *recaulk_exports_sha256;     /* NULL without --recaulk */
+    size_t recaulk_dylibs;
 } vd_report_meta;
 
 /* The report as RFC 8785 JSON. FS must be sorted (vd_findings_sort). 0, or -1 out of memory. */

@@ -1,0 +1,107 @@
+# platform: host-agnostic -- the trees behind tests/fixtures/verdict's zips, built with clang22 (toolchain.sh's $CC):
+#   tests/fixtures/walk/make.sh zips them, and tests/verdict_loads_test.sh builds the same trees to judge as directories.
+# Sourced, after tests/lib/toolchain.sh; each function builds into a directory that must not exist yet.
+
+VT_FF=-mmacosx-version-min=10.9
+
+# vt_system DIR: a stub libSystem under its real install name, DIR/libSystem.B.dylib, to link against.
+vt_system() {
+  mkdir -p "$1" || return 1
+  cat >"$1/sys.c" <<'EOF'
+int puts(const char *s) { return 0; }
+int clock_gettime(int c, void *t) { return 0; }
+int getentropy(void *b, unsigned long n) { return 0; }
+void binder(void) __asm__("dyld_stub_binder");
+void binder(void) {}
+EOF
+  "$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name /usr/lib/libSystem.B.dylib -o "$1/libSystem.B.dylib" "$1/sys.c"
+}
+
+# vt_stub SYS OUT INSTALL_NAME FN [LINK...]: a dylib defining int FN(void), linked to the stub libSystem in SYS.
+vt_stub() {
+  _sys=$1 _out=$2 _inst=$3 _fn=$4
+  shift 4
+  printf 'int %s(void) { return 1; }\n' "$_fn" >"$_out.c" || return 1
+  "$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name "$_inst" -o "$_out" "$_out.c" "$@" "$_sys/libSystem.B.dylib" \
+    && rm -f "$_out.c"
+}
+
+# The parity table: a load of t/bin/x, then its status with the directory holding t read from the host, confined to
+# it (confine_resolve), and read by name (the verdict's lookup), as a directory or as a zip of t. They differ only
+# where the host cannot tell a link cycle from a way out.
+VT_PARITY='@loader_path/../lib/plain.dylib found found
+@loader_path/../lib/alias.dylib found found
+@loader_path/../ldir/../dot.dylib found found
+@loader_path/../lib/sub/../plain2.dylib found found
+@rpath/rp.dylib found found
+@executable_path/../lib/ex.dylib found found
+@loader_path/../lib/up.dylib outside outside
+@loader_path/../lib/abs.dylib outside outside
+@loader_path/../../../far.dylib outside outside
+@loader_path/../lib/gone.dylib missing missing
+@loader_path/../lib/dang.dylib missing missing
+@loader_path/../lib/cyc.dylib outside cycle'
+
+# vt_parity SYS DIR: DIR/t, whose bin/x makes every load of VT_PARITY, each a dylib of its own install name.
+vt_parity() {
+  _sys=$1 _base=$2 _d=$2/t
+  mkdir -p "$_d/bin" "$_d/lib/sub" "$_d/lib/rr" "$_base/stubs" || return 1
+  printf 'kept\n' >"$_d/lib/sub/keep.txt"
+  _links= _calls= _decls= _k=0
+  _ifs=$IFS; IFS='
+'
+  for _row in $VT_PARITY; do
+    IFS=$_ifs
+    set -- $_row
+    _k=$((_k + 1))
+    vt_stub "$_sys" "$_base/stubs/s$_k.dylib" "$1" "s$_k" || return 1
+    _links="$_links $_base/stubs/s$_k.dylib"
+    _decls="${_decls}int s$_k(void); "
+    _calls="$_calls + s$_k()"
+  done
+  IFS=$_ifs
+  printf '%s\nint main(void) { return 0%s; }\n' "$_decls" "$_calls" >"$_base/stubs/x.c"
+  "$CC" $VT_FF -nodefaultlibs -o "$_d/bin/x" "$_base/stubs/x.c" $_links -rpath @loader_path/../rdir "$_sys/libSystem.B.dylib" \
+    || return 1
+  cp "$_base/stubs/s1.dylib" "$_d/lib/plain.dylib"
+  cp "$_base/stubs/s2.dylib" "$_d/lib/real-alias.dylib"
+  ln -s real-alias.dylib "$_d/lib/alias.dylib"
+  cp "$_base/stubs/s3.dylib" "$_d/lib/dot.dylib"
+  ln -s lib/sub "$_d/ldir"
+  cp "$_base/stubs/s4.dylib" "$_d/lib/plain2.dylib"
+  cp "$_base/stubs/s5.dylib" "$_d/lib/rr/rp.dylib"
+  ln -s lib/rr "$_d/rdir"
+  cp "$_base/stubs/s6.dylib" "$_d/lib/ex.dylib"
+  ln -s ../../../outside.dylib "$_d/lib/up.dylib"
+  ln -s /usr/lib/libSystem.B.dylib "$_d/lib/abs.dylib"
+  ln -s nope.dylib "$_d/lib/dang.dylib"
+  ln -s cyc.dylib "$_d/lib/cyc.dylib"
+  rm -rf "$_base/stubs"
+}
+
+# vt_app_links SYS DIR: DIR/X.app, a framework whose Versions/Current and F are links, loaded as @rpath/F.framework/F.
+vt_app_links() {
+  _sys=$1 _f=$2/X.app/Contents/Frameworks/F.framework
+  mkdir -p "$2/X.app/Contents/MacOS" "$_f/Versions/A" || return 1
+  vt_stub "$_sys" "$_f/Versions/A/F" @rpath/F.framework/F f || return 1
+  ln -s A "$_f/Versions/Current"
+  ln -s Versions/Current/F "$_f/F"
+  printf 'int f(void);\nint main(void) { return f(); }\n' >"$2/x.c"
+  "$CC" $VT_FF -nodefaultlibs -o "$2/X.app/Contents/MacOS/x" "$2/x.c" "$_f/Versions/A/F" \
+    -rpath @executable_path/../Frameworks "$_sys/libSystem.B.dylib" && rm -f "$2/x.c"
+}
+
+# vt_jni SYS DIR: DIR/lib/libj.jnilib, loading @loader_path/libdep.dylib (DIR/lib/libdep.dylib) and the JVM's
+# @executable_path/../lib/server/libjvm.dylib, which DIR does not hold; and DIR/J, a stub JVM: J/bin/java and that
+# libjvm.dylib.
+vt_jni() {
+  _sys=$1
+  mkdir -p "$2/lib" "$2/J/bin" "$2/J/lib/server" || return 1
+  vt_stub "$_sys" "$2/lib/libdep.dylib" @loader_path/libdep.dylib dep || return 1
+  vt_stub "$_sys" "$2/J/lib/server/libjvm.dylib" @executable_path/../lib/server/libjvm.dylib jvm || return 1
+  printf 'int dep(void);\nint jvm(void);\nint jni(void) { return dep() + jvm(); }\n' >"$2/j.c"
+  "$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name @loader_path/libj.jnilib -o "$2/lib/libj.jnilib" "$2/j.c" \
+    "$2/lib/libdep.dylib" "$2/J/lib/server/libjvm.dylib" "$_sys/libSystem.B.dylib" || return 1
+  printf 'int main(void) { return 0; }\n' >"$2/java.c"
+  "$CC" $VT_FF -nodefaultlibs -o "$2/J/bin/java" "$2/java.c" "$_sys/libSystem.B.dylib" && rm -f "$2/j.c" "$2/java.c"
+}

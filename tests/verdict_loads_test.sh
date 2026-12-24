@@ -1,0 +1,330 @@
+#!/bin/sh
+# platform: host-agnostic -- drydock-verdict's checks 6 and 7 (loads, symbol), --recaulk and --executable, on images
+#   built here with clang22 against stub system dylibs under their real install names, on tests/fixtures/verdict's
+#   zips, and against the committed floor tables; nothing it builds is run
+#   usage: verdict_loads_test.sh INVENTORY_DRIVER LOADS_OPTS_DRIVER   (DRYDOCK_VERDICT names the drydock-verdict to run)
+# Report assertions are on the report's exact bytes: one finding per line, compared whole.
+set -u
+: "${DRYDOCK_VERDICT:?names the built drydock-verdict (CTest sets it)}"
+V=$DRYDOCK_VERDICT
+DRV=${1:?usage: verdict_loads_test.sh INVENTORY_DRIVER LOADS_OPTS_DRIVER}
+LDRV=${2:?usage: verdict_loads_test.sh INVENTORY_DRIVER LOADS_OPTS_DRIVER}
+LC_ALL=C; export LC_ALL
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+FIX=$ROOT/tests/fixtures/verdict
+FLOOR=$ROOT/reference/loads/floor.tsv
+T=$(mktemp -d "${TMPDIR:-/tmp}/verdict-loads.XXXXXX") || exit 1
+T=$(cd "$T" && pwd -P)
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
+fails=0
+ok() { echo "PASS $1"; }
+bad() { echo "FAIL $1: $2"; fails=$((fails + 1)); }
+. "$ROOT/tests/lib/toolchain.sh"
+. "$ROOT/tests/lib/verdict-trees.sh"
+TABLES="--floor $FLOOR --exports $ROOT/reference/loads/exports.tsv.gz"
+
+# verdict NAME ARG...: run in $T/run, the report in $T/NAME.json; sets vrc.
+verdict() {
+  name=$1; shift
+  rm -f "$T/$name.json"
+  (cd "$T/run" && TMPDIR=$T/stage "$V" $TABLES --report "$T/$name.json" "$@") >"$T/$name.out" 2>"$T/$name.err"
+  vrc=$?
+}
+findings() {  # NAME: the report's findings, one a line
+  awk '{ s = s $0 } END {
+    i = index(s, "\"findings\":["); if (!i) exit; s = substr(s, i + 12)
+    j = index(s, "],\"inputs\":["); s = substr(s, 1, j - 1)
+    while ((k = index(s, "},{\"address\":")) > 0) { print substr(s, 1, k); s = substr(s, k + 2) }
+    if (s != "") print s }' "$T/$1.json"
+}
+has() {  # NAME LABEL FINDING: FINDING is one of NAME's findings, exactly
+  if findings "$1" | grep -qxF -- "$3"; then ok "$2"; else bad "$2" "no finding $3; findings: $(findings "$1")"; fi
+}
+lacks() {  # NAME LABEL PATTERN: NAME has findings, and none matches the extended regex PATTERN
+  if [ -z "$(findings "$1" 2>/dev/null)" ]; then bad "$2" "no findings at all"
+  elif findings "$1" | grep -qE -- "$3"; then bad "$2" "$(findings "$1" | grep -E -- "$3")"; else ok "$2"; fi
+}
+exits() {  # NAME LABEL RC
+  [ "$vrc" = "$3" ] && ok "$2" || bad "$2" "exit $vrc, wanted $3; stderr $(cat "$T/$1.err")"
+}
+# finding ADDRESS CHECK SUBJECT SEVERITY EVIDENCE REMEDY [ALTERNATIVES]: one finding as the report writes it
+finding() {
+  printf '{"address":"%s","alternatives":[%s],"check":"%s","evidence":{%s},"lowered":false,"remedy":%s,"severity":"%s","subject":"%s"}' \
+    "$1" "${7:-}" "$2" "$5" "$6" "$4" "$3"
+}
+# remedy KIND TEXT SPECULATIVE [LINES [PROVIDER [TOOL]]]
+remedy() {
+  printf '{"kind":"%s","lines":[%s],"provider":%s,"speculative":%s,"text":"%s","tool":%s}' \
+    "$1" "${4:-}" "${5:-null}" "$3" "$2" "${6:-null}"
+}
+NETWORK=/System/Library/Frameworks/Network.framework/Versions/A/Network
+METAL=/System/Library/Frameworks/Metal.framework/Versions/A/Metal
+MTL=_MTLCreateSystemDefaultDevice
+BACKFILL_LIB=$(remedy back-fill "back-fill the library" false "" '"recaulk"')
+BACKFILL_SYM=$(remedy back-fill "back-fill the symbol" false "" '"recaulk"')
+REBUILD_SHIP=$(remedy rebuild "the input does not ship it" false)
+
+mkdir "$T/run" "$T/build" "$T/stage"
+B=$T/build
+vt_system "$B/sys" || exit 1
+SYS=$B/sys/libSystem.B.dylib
+vt_stub "$B/sys" "$B/Network" "$NETWORK" nw || exit 1
+printf 'void *MTLCreateSystemDefaultDevice(void) { return 0; }\n' >"$B/metal.c"
+"$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name "$METAL" -o "$B/Metal" "$B/metal.c" "$SYS" || exit 1
+cd "$T" || exit 1
+
+# ---- missing_framework_no_imports ----
+printf 'int main(void) { return 0; }\n' >"$B/p1.c"
+"$CC" $VT_FF -nodefaultlibs -o run/p1 "$B/p1.c" "$B/Network" "$SYS" || exit 1
+verdict p1 p1
+exits p1 "missing_framework_no_imports: exit 1" 1
+has p1 "missing_framework_no_imports: a loads blocker, retype weak, not speculative" \
+  "$(finding p1 loads "$NETWORK" blocker '"kind":"load","status":"unresolved","via":"absolute"' \
+     "$(remedy recipe "load it weakly: nothing from it is bound strongly" false "\"dylib retype $NETWORK weak\"")")"
+
+# ---- weak_missing_system ----
+"$CC" $VT_FF -nodefaultlibs -o run/p1w "$B/p1.c" -Wl,-weak_library,"$B/Network" "$SYS" || exit 1
+verdict p1w p1w
+exits p1w "weak_missing_system: exit 0" 0
+has p1w "weak_missing_system: a note" \
+  "$(finding p1w loads "$NETWORK" note '"kind":"weak","status":"unresolved","via":"absolute"' null)"
+
+# ---- missing_strong_symbol ----
+printf 'void *MTLCreateSystemDefaultDevice(void);\nint main(void) { return MTLCreateSystemDefaultDevice() != 0; }\n' >"$B/p2.c"
+"$CC" $VT_FF -nodefaultlibs -o run/p2 "$B/p2.c" "$B/Metal" "$SYS" || exit 1
+verdict p2 p2
+exits p2 "missing_strong_symbol: exit 1" 1
+has p2 "missing_strong_symbol: a symbol blocker, weaken speculative, back-fill the alternative" \
+  "$(finding p2 symbol "$MTL from $METAL" blocker '"arch":"x86_64","status":"missing"' \
+     "$(remedy recipe "weaken the import; the guard is UNVERIFIED statically" true "\"import weaken $MTL $METAL\"")" "$BACKFILL_SYM")"
+has p2 "missing_strong_symbol: a loads blocker, retype speculative, back-fill the alternative" \
+  "$(finding p2 loads "$METAL" blocker '"kind":"load","status":"unresolved","via":"absolute"' \
+     "$(remedy recipe "load it weakly; what is bound to it strongly still needs a remedy" true "\"dylib retype $METAL weak\"")" \
+     "$BACKFILL_LIB")"
+
+# ---- recaulk_redirect ----
+mkdir -p "$T/R/lib/sub" "$T/R/bin"
+"$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name /usr/local/mavergreen/recaulk/lib/libRecaulkObjC.dylib \
+  -o "$T/R/lib/libRecaulkObjC.dylib" "$B/metal.c" "$SYS" || exit 1
+printf 'not a dylib\n' >"$T/R/lib/README"
+verdict rk --recaulk "$T/R" p2
+exits rk "recaulk_redirect: exit 1" 1
+RK=@recaulk@/lib/libRecaulkObjC.dylib
+has rk "recaulk_redirect: append then redirect, not speculative" \
+  "$(finding p2 symbol "$MTL from $METAL" blocker '"arch":"x86_64","status":"missing"' \
+     "$(remedy recipe "redirect the import to Recaulk's export" false "\"dylib append $RK\",\"import redirect $MTL $METAL $RK\"")" \
+     "$(remedy recipe "weaken the import; the guard is UNVERIFIED statically" true "\"import weaken $MTL $METAL\""),$BACKFILL_SYM")"
+has rk "recaulk_redirect: the loads remedy is dylib replace" \
+  "$(finding p2 loads "$METAL" blocker '"kind":"load","status":"unresolved","via":"absolute"' \
+     "$(remedy recipe "load Recaulk's library in its place: it exports every import from it" false "\"dylib replace $METAL $RK\"")")"
+grep -qE '"options":\{"depth":"light","executable":null,"recaulk":\{"dylibs":1,"exports_sha256":"[0-9a-f]{64}"\}\}' "$T/rk.json" \
+  && ok "recaulk_redirect: the report records the dylib count and exports digest" || bad "recaulk_redirect: options" "$(cat "$T/rk.json")"
+grep -qF "$T/R" "$T/rk.json" "$T/rk.out" && bad "recaulk_redirect: no R path" "$(cat "$T/rk.json")" \
+  || ok "recaulk_redirect: the report and summary name no --recaulk path"
+lacks rk "recaulk_redirect: no Recaulk-not-checked note" '"check":"recaulk"'
+cp -R "$T/R" "$T/R2"
+verdict rk2 --recaulk "$T/R2" p2
+cmp -s "$T/rk.json" "$T/rk2.json" && ok "recaulk_redirect: the same Recaulk elsewhere, the same report" \
+  || bad "recaulk_redirect: location" "$(cmp "$T/rk.json" "$T/rk2.json")"
+
+# ---- recaulk_tarball and an empty Recaulk ----
+printf 'not really\n' >"$T/run/r.tar.gz"
+verdict rtar --recaulk r.tar.gz p2
+[ "$vrc" = 2 ] && [ ! -e "$T/rtar.json" ] \
+  && grep -qxF 'drydock-verdict: --recaulk names a directory: unpack a standalone archive first' "$T/rtar.err" \
+  && ok "recaulk_tarball: exit 2 and the message" || bad "recaulk_tarball" "exit $vrc, $(cat "$T/rtar.err")"
+mkdir -p "$T/empty/lib"
+verdict rempty --recaulk "$T/empty" p2
+[ "$vrc" = 4 ] && [ ! -e "$T/rempty.json" ] && grep -qF 'holds no dylib under lib/' "$T/rempty.err" \
+  && ok "recaulk: a directory with no dylib under lib/ exits 4" || bad "recaulk: empty" "exit $vrc, $(cat "$T/rempty.err")"
+
+# ---- clock_gettime ----
+cat >"$B/p4.c" <<'EOF'
+int clock_gettime(int, void *);
+extern int getentropy(void *, unsigned long) __attribute__((weak_import));
+int main(void) { return clock_gettime(0, 0) + (getentropy ? getentropy(0, 0) : 0); }
+EOF
+"$CC" $VT_FF -nodefaultlibs -o run/p4 "$B/p4.c" "$SYS" || exit 1
+verdict p4 p4
+exits p4 "clock_gettime: exit 1" 1
+has p4 "clock_gettime: imported strongly, a blocker" \
+  "$(finding p4 symbol "_clock_gettime from /usr/lib/libSystem.B.dylib" blocker '"arch":"x86_64","status":"missing"' \
+     "$(remedy recipe "weaken the import; the guard is UNVERIFIED statically" true "\"import weaken _clock_gettime /usr/lib/libSystem.B.dylib\"")" \
+     "$BACKFILL_SYM")"
+has p4 "clock_gettime: a weak import of an absent symbol, a note" \
+  "$(finding p4 symbol "_getentropy from /usr/lib/libSystem.B.dylib" note '"arch":"x86_64","status":"weak-missing"' null)"
+lacks p4 "clock_gettime: libSystem itself loads" '"check":"loads"'
+
+# ---- outside_absolute ----
+vt_stub "$B/sys" "$B/libfoo.dylib" /usr/local/lib/libfoo.dylib foo || exit 1
+printf 'int foo(void);\nint main(void) { return foo(); }\n' >"$B/p6.c"
+"$CC" $VT_FF -nodefaultlibs -o run/p6 "$B/p6.c" "$B/libfoo.dylib" "$SYS" || exit 1
+verdict p6 p6
+exits p6 "outside_absolute: exit 0" 0
+has p6 "outside_absolute: speculative, a file outside the input" \
+  "$(finding p6 loads /usr/local/lib/libfoo.dylib speculative '"kind":"load","status":"missing","via":"absolute"' \
+     "$(remedy none-known "depends on a file outside the input" false)")"
+lacks p6 "outside_absolute: no symbol finding for it" '"check":"symbol"'
+
+# ---- app_reached ----
+A=$T/run/X.app/Contents
+mkdir -p "$A/MacOS" "$A/Frameworks"
+vt_stub "$B/sys" "$A/Frameworks/libB.dylib" @executable_path/../Frameworks/libB.dylib fb || exit 1
+printf 'int fb(void);\nint fa(void) { return fb(); }\n' >"$B/a.c"
+"$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name @rpath/libA.dylib -o "$A/Frameworks/libA.dylib" "$B/a.c" \
+  "$A/Frameworks/libB.dylib" "$SYS" || exit 1
+printf 'int fa(void);\nint main(void) { return fa(); }\n' >"$B/x.c"
+"$CC" $VT_FF -nodefaultlibs -o "$A/MacOS/x" "$B/x.c" "$A/Frameworks/libA.dylib" -rpath @executable_path/../Frameworks "$SYS" || exit 1
+verdict app X.app
+exits app "app_reached: exit 0" 0
+lacks app "app_reached: no loads or symbol finding" '"check":"(loads|symbol)"'
+
+# ---- case_folded: a name found only case-insensitively, as 10.9.5's HFS+ found it ----
+printf 'int fa(void);\nint fc(void);\nint main(void) { return fa() + fc(); }\n' >"$B/xc.c"
+vt_stub "$B/sys" "$B/libCase.dylib" @executable_path/../Frameworks/libCase.dylib fc || exit 1
+"$CC" $VT_FF -nodefaultlibs -o "$A/MacOS/x" "$B/xc.c" "$A/Frameworks/libA.dylib" "$B/libCase.dylib" \
+  -rpath @executable_path/../Frameworks "$SYS" || exit 1
+cp "$B/libCase.dylib" "$A/Frameworks/libcase.dylib.tmp" && mv "$A/Frameworks/libcase.dylib.tmp" "$A/Frameworks/libcase.dylib"
+verdict case X.app
+exits case "case_folded: exit 0" 0
+has case "case_folded: a note, resolved case-insensitively" \
+  "$(finding X.app/Contents/MacOS/x loads @executable_path/../Frameworks/libCase.dylib note \
+     '"kind":"load","note":"resolved-case-insensitively","resolved_to":"X.app/Contents/Frameworks/libcase.dylib","status":"found","via":"executable_path"' null)"
+rm -f "$A/Frameworks/libcase.dylib"
+
+# ---- missing_rpath_lib ----
+vt_stub "$B/sys" "$B/libgone.dylib" @rpath/libgone.dylib g1 || exit 1
+vt_stub "$B/sys" "$B/libgone2.dylib" @loader_path/libgone2.dylib g2 || exit 1
+printf 'int g1(void);\nint g2(void);\nint main(void) { return g1() + g2(); }\n' >"$B/g.c"
+mkdir -p "$T/run/G.app/Contents/MacOS"
+"$CC" $VT_FF -nodefaultlibs -o "$T/run/G.app/Contents/MacOS/x" "$B/g.c" "$B/libgone.dylib" "$B/libgone2.dylib" \
+  -rpath @executable_path/../Frameworks "$SYS" || exit 1
+verdict gone G.app
+exits gone "missing_rpath_lib: exit 1" 1
+has gone "missing_rpath_lib: @rpath, a blocker: rebuild" \
+  "$(finding G.app/Contents/MacOS/x loads @rpath/libgone.dylib blocker '"kind":"load","status":"missing"' "$REBUILD_SHIP")"
+has gone "missing_rpath_lib: @loader_path, a blocker: rebuild" \
+  "$(finding G.app/Contents/MacOS/x loads @loader_path/libgone2.dylib blocker '"kind":"load","status":"missing","via":"loader_path"' "$REBUILD_SHIP")"
+"$CC" $VT_FF -nodefaultlibs -o "$T/run/G.app/Contents/MacOS/x" "$B/g.c" -Wl,-weak_library,"$B/libgone.dylib" \
+  -Wl,-weak_library,"$B/libgone2.dylib" -rpath @executable_path/../Frameworks "$SYS" || exit 1
+verdict goneweak G.app
+exits goneweak "missing_rpath_lib: made weak, exit 0" 0
+has goneweak "missing_rpath_lib: weak @rpath, a note" \
+  "$(finding G.app/Contents/MacOS/x loads @rpath/libgone.dylib note '"kind":"weak","status":"missing"' null)"
+has goneweak "missing_rpath_lib: weak @loader_path, a note" \
+  "$(finding G.app/Contents/MacOS/x loads @loader_path/libgone2.dylib note '"kind":"weak","status":"missing","via":"loader_path"' null)"
+
+# ---- link_cycle_on_load_path ----
+mkdir -p "$T/run/C.app/Contents/MacOS" "$T/run/C.app/Contents/Frameworks/F.framework"
+vt_stub "$B/sys" "$B/F" @rpath/F.framework/F f || exit 1
+printf 'int f(void);\nint main(void) { return f(); }\n' >"$B/cf.c"
+"$CC" $VT_FF -nodefaultlibs -o "$T/run/C.app/Contents/MacOS/x" "$B/cf.c" "$B/F" -rpath @executable_path/../Frameworks "$SYS" || exit 1
+ln -s F "$T/run/C.app/Contents/Frameworks/F.framework/F"
+verdict cyc C.app
+exits cyc "link_cycle_on_load_path: exit 1" 1
+has cyc "link_cycle_on_load_path: a blocker at the link, needed by the executable" \
+  "$(finding C.app/Contents/Frameworks/F.framework/F examined "needed by C.app/Contents/MacOS/x" blocker \
+     '"load":"@rpath/F.framework/F","problem":"link cycle"' "$(remedy none-known "the member could not be examined" false)")"
+lacks cyc "link_cycle_on_load_path: the load itself gets no second finding" '"check":"(loads|symbol)"'
+
+# ---- app_in_zip_symlinked_framework ----
+cp "$FIX/app-links.zip" "$T/run/"
+verdict zl app-links.zip
+exits zl "app_in_zip_symlinked_framework: exit 0" 0
+lacks zl "app_in_zip_symlinked_framework: no loads, symbol or examined finding" '"check":"(loads|symbol|examined)"'
+
+# ---- jni_in_jar ----
+vt_jni "$B/sys" "$T/jni" || exit 1
+cp "$FIX/jni.jar" "$T/run/"
+verdict jar jni.jar
+exits jar "jni_in_jar: exit 0" 0
+has jar "jni_in_jar: libjvm is speculative: name the executable" \
+  "$(finding jni.jar!lib/libj.jnilib loads @executable_path/../lib/server/libjvm.dylib speculative \
+     '"kind":"load","status":"unknown-context","via":"executable_path"' \
+     "$(remedy tool "the loading host is outside the input; name it with --executable" false "" null '"drydock-verdict"')")"
+lacks jar "jni_in_jar: no loads or symbol finding for libdep" '"check":"(loads|symbol)".*libdep|libdep.*"check":"(loads|symbol)"'
+lacks jar "jni_in_jar: no missing anywhere" '"status":"missing"'
+verdict jarx --executable "$T/jni/J/bin/java" jni.jar
+exits jarx "jni_in_jar: --executable, exit 0" 0
+lacks jarx "jni_in_jar: --executable resolves libjvm" '"check":"(loads|symbol)"'
+grep -qE '"executable":\{"name":"java","sha256":"[0-9a-f]{64}"\}' "$T/jarx.json" \
+  && ok "jni_in_jar: the report records the executable's name and digest" || bad "jni_in_jar: options" "$(cat "$T/jarx.json")"
+grep -qF "$T" "$T/jarx.json" "$T/jarx.out" && bad "jni_in_jar: no host path" "$(cat "$T/jarx.json")" || ok "jni_in_jar: no host path"
+
+# ---- no_slice ----
+mkdir -p "$T/run/N.app/Contents/MacOS" "$T/run/N.app/Contents/Frameworks"
+vt_stub "$B/sys" "$B/libarm.dylib" @rpath/libarm.dylib fr || exit 1
+printf 'int fr(void);\nint main(void) { return fr(); }\n' >"$B/n.c"
+"$CC" $VT_FF -nodefaultlibs -o "$T/run/N.app/Contents/MacOS/x" "$B/n.c" "$B/libarm.dylib" -rpath @executable_path/../Frameworks "$SYS" || exit 1
+cp "$B/libarm.dylib" "$T/run/N.app/Contents/Frameworks/libarm.dylib"
+printf '\014\000\000\001\000\000\000\000' | dd of="$T/run/N.app/Contents/Frameworks/libarm.dylib" bs=1 seek=4 conv=notrunc 2>/dev/null
+verdict nos N.app
+has nos "no_slice: a loads blocker, rebuild" \
+  "$(finding N.app/Contents/MacOS/x loads @rpath/libarm.dylib blocker '"kind":"load","status":"no-slice","via":"rpath:@executable_path/../Frameworks"' \
+     "$(remedy rebuild "rebuild it for x86_64" false)")"
+
+# ---- loads_malformed: an LC_LOAD_DYLIB whose name offset lies past its cmdsize ----
+lcoff() { "$OTOOL" -l "$1" | awk -v want="$2" '$1 == "cmd" { c = $2 } $1 == "cmdsize" { if (c == want) { print 32 + off; exit } off += $2 }'; }
+mkdir -p "$T/run/M"
+vt_stub "$B/sys" "$T/run/M/bad.dylib" @rpath/bad.dylib bd "$B/Network" || exit 1
+o=$(lcoff "$T/run/M/bad.dylib" LC_LOAD_DYLIB)
+[ -n "$o" ] && printf '\377\000\000\000' | dd of="$T/run/M/bad.dylib" bs=1 seek=$((o + 8)) conv=notrunc 2>/dev/null || exit 1
+vt_stub "$B/sys" "$T/run/M/good.dylib" @rpath/good.dylib gd "$B/Network" || exit 1
+verdict mal M
+exits mal "loads_malformed: exit 1" 1
+findings mal | grep '"address":"M/bad\.dylib"' >"$T/mal.at"
+grep -qF '"check":"examined"' "$T/mal.at" && grep -qF '"subject":"loads: ' "$T/mal.at" \
+  && ok "loads_malformed: examined, subject loads: ... ($(sed -n 's/.*"subject":"\(loads: [^"]*\)".*/\1/p' "$T/mal.at"))" \
+  || bad "loads_malformed: examined at it" "$(findings mal)"
+grep -qF "$T" "$T/mal.at" && bad "loads_malformed: no stage path in why" "$(cat "$T/mal.at")" || ok "loads_malformed: no host path in why"
+findings mal | grep -qF "{\"address\":\"M/good.dylib\",\"alternatives\":[],\"check\":\"loads\",\"evidence\":{\"kind\":\"load\",\"status\":\"unresolved\",\"via\":\"absolute\"}" \
+  && ok "loads_malformed: the sibling still judged" || bad "loads_malformed: sibling" "$(findings mal)"
+
+# ---- one_image_unmeasurable: a bind stream cut short ----
+mkdir -p "$T/run/U"
+printf 'int clock_gettime(int, void *);\nint u(void) { return clock_gettime(0, 0); }\n' >"$B/u.c"
+"$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name @rpath/one.dylib -o "$T/run/U/one.dylib" "$B/u.c" "$SYS" || exit 1
+"$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name @rpath/two.dylib -o "$T/run/U/two.dylib" "$B/u.c" "$SYS" || exit 1
+o=$(lcoff "$T/run/U/one.dylib" LC_DYLD_INFO_ONLY)
+[ -n "$o" ] && printf '\003\000\000\000' | dd of="$T/run/U/one.dylib" bs=1 seek=$((o + 20)) conv=notrunc 2>/dev/null || exit 1
+verdict um U
+exits um "one_image_unmeasurable: exit 1" 1
+findings um | grep '"address":"U/one\.dylib"' | grep -qF '"check":"examined"' \
+  && ok "one_image_unmeasurable: not examined at the broken one ($(findings um | grep '"address":"U/one\.dylib"' | grep '"check":"examined"' | sed 's/.*"subject":"\([^"]*\)".*/\1/'))" \
+  || bad "one_image_unmeasurable: examined" "$(findings um)"
+has um "one_image_unmeasurable: the other's symbol finding still there" \
+  "$(finding U/two.dylib symbol "_clock_gettime from /usr/lib/libSystem.B.dylib" blocker '"arch":"x86_64","status":"missing"' \
+     "$(remedy recipe "weaken the import; the guard is UNVERIFIED statically" true "\"import weaken _clock_gettime /usr/lib/libSystem.B.dylib\"")" \
+     "$BACKFILL_SYM")"
+
+# ---- parity: one table, read from the host within the tree's directory and by name, as a directory and as a zip ----
+vt_parity "$B/sys" "$T/run/parity" || exit 1
+"$LDRV" --floor "$FLOOR" --confine "$T/run/parity" "$T/run/parity/t/bin/x" >"$T/pc.tsv" 2>"$T/pc.err"
+"$DRV" --loads parity/t/bin/x "$FLOOR" "$T/run/parity" >"$T/pd.tsv" 2>"$T/pd.err"
+cp "$FIX/parity.zip" "$T/run/"
+"$DRV" --loads parity.zip!t/bin/x "$FLOOR" "$T/run/parity.zip" >"$T/pz.tsv" 2>"$T/pz.err"
+status_of() { awk -F'\t' -v n="$2" -v at="$3" -v col="$4" '$at == n { print $col; exit }' "$1"; }   # FILE NAME NAME_COL STATUS_COL
+[ -s "$T/pc.tsv" ] && [ -s "$T/pd.tsv" ] && [ -s "$T/pz.tsv" ] || bad "parity: the three runs" "$(cat "$T/pc.err" "$T/pd.err" "$T/pz.err")"
+printf '%s\n' "$VT_PARITY" | while read -r name host byname; do
+  c=$(status_of "$T/pc.tsv" "$name" 4 6)
+  d=$(status_of "$T/pd.tsv" "$name" 1 2)
+  z=$(status_of "$T/pz.tsv" "$name" 1 2)
+  [ "$c" = "$host" ] && [ "$d" = "$byname" ] && [ "$z" = "$byname" ] && echo "PASS parity: $name: $host / $byname / $byname" \
+    || echo "FAIL parity: $name: host $c (want $host), directory $d, zip $z (want $byname)"
+done >"$T/parity.out"
+cat "$T/parity.out"
+fails=$((fails + $(grep -c '^FAIL' "$T/parity.out")))
+[ "$(grep -c '^PASS' "$T/parity.out")" = "$(printf '%s\n' "$VT_PARITY" | wc -l | tr -d ' ')" ] && ok "parity: every row run" \
+  || bad "parity: rows" "$(cat "$T/parity.out")"
+"$V" --walk "$T/run/parity.zip" | sed -n 's/^parity\.zip!\([^	]*\)	\([a-z]*\)	.*/\1 \2/p' | sort >"$T/wz"
+"$V" --walk "$T/run/parity" | sed -n 's/^parity\/\([^	]*\)	\([a-z]*\)	.*/\1 \2/p' | sort >"$T/wd"
+[ -s "$T/wz" ] && cmp -s "$T/wz" "$T/wd" && ok "parity: the committed zip holds the tree built here" \
+  || bad "parity: zip and tree differ" "$(diff "$T/wz" "$T/wd")"
+
+[ -z "$(ls -A "$T/stage")" ] && ok "every run removed its stage" || bad "stage left behind" "$(ls -AR "$T/stage")"
+
+echo "verdict_loads_test: $fails failure(s)"
+[ "$fails" -eq 0 ] || exit 1
+passed=1
+echo 'PASS: verdict_loads_test.sh'

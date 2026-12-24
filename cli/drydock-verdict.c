@@ -30,6 +30,7 @@
 #include "loads.h"
 #include "verdict/checks.h"
 #include "verdict/inventory.h"
+#include "verdict/recaulk.h"
 #include "verdict/report.h"
 #include "walk.h"
 
@@ -210,7 +211,7 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
     if (o->recaulk) {
         if (stat(o->recaulk, &st) != 0) { fprintf(stderr, "drydock-verdict: --recaulk %s: cannot be read\n", o->recaulk); return 4; }
         if (!S_ISDIR(st.st_mode)) {
-            fprintf(stderr, "drydock-verdict: --recaulk %s is not a directory: unpack it and name the directory\n", o->recaulk);
+            fprintf(stderr, "drydock-verdict: --recaulk names a directory: unpack a standalone archive first\n");
             return 2;
         }
     }
@@ -249,8 +250,10 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
     }
     mld_floor *floor = NULL;
     mld_exports *ex = NULL;
-    if (mld_floor_open(floor_path, &floor) != MLD_OK) return 4;
-    if (mld_exports_open(exports_path, floor, &ex) != MLD_OK) { mld_floor_free(floor); return 4; }
+    vd_recaulk *rk = NULL;
+    if (o->recaulk && vd_recaulk_open(o->recaulk, &rk) != 0) return 4;
+    if (mld_floor_open(floor_path, &floor) != MLD_OK) { vd_recaulk_free(rk); return 4; }
+    if (mld_exports_open(exports_path, floor, &ex) != MLD_OK) { mld_floor_free(floor); vd_recaulk_free(rk); return 4; }
 
     vd_inventory inv;
     vd_findings *fs = vd_findings_new();
@@ -259,13 +262,14 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
     if (rc == MW_UNREADABLE) fprintf(stderr, "drydock-verdict: %s: cannot be read\n", inputs[inv.bad_input]);
     else if (rc == MW_NOMEM) fprintf(stderr, "drydock-verdict: out of memory\n");
     else if (rc == MW_OK) {
-        vd_ctx c = { &inv, fs, floor, ex, !strcmp(o->depth, "full"), NULL, o->executable, o->references };
-        if (vd_check_arch(&c) || vd_check_image(&c) || vd_check_examined(&c) || vd_check_skipped(&c) ||
-            vd_mark_lowered(&c) || vd_findings_sort(fs))
+        vd_ctx c = { &inv, fs, floor, ex, !strcmp(o->depth, "full"), rk, o->executable, o->references };
+        if (vd_check_arch(&c) || vd_check_image(&c) || vd_check_loads(&c) || vd_check_examined(&c) ||
+            vd_check_skipped(&c) || vd_mark_lowered(&c) || vd_findings_sort(fs))
             fprintf(stderr, "drydock-verdict: out of memory\n");
         else {
             vd_report_meta meta = { "drydock-verdict " DRYDOCK_VERDICT_VERSION, c.full, exe_name, exe_sha, floor_sha,
-                                    exports_sha, NULL };
+                                    exports_sha, NULL, rk ? vd_recaulk_exports_sha256(rk) : NULL,
+                                    rk ? vd_recaulk_dylibs(rk) : 0 };
             uint8_t *json = NULL;
             size_t n = 0;
             if (o->report && vd_report_json(&inv, fs, &meta, &json, &n) != 0)
@@ -283,6 +287,7 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
     vd_findings_free(fs);
     mld_exports_free(ex);
     mld_floor_free(floor);
+    vd_recaulk_free(rk);
     return exit_rc;
 }
 
