@@ -6,10 +6,10 @@
 
 enum { RSP = 4, SLO = 4096, SHI = 256, NB = (SLO + SHI) / 8, MAXBLK = 1 << 14, MAXINS = 1 << 18 };
 enum { T_OK, T_OPAQUE, T_RSP_WRITE, T_RSP_ALIAS, T_STORE, T_SLOT_OFFSET, T_SLOT_RANGE, T_RET, T_EXIT, T_CALL, T_MERGE,
-       T_UNDECIDABLE };
+       T_UNDECIDABLE, T_UNREACHED };
 static const char *const RULE[] = { "", "opaque", "rsp-write", "rsp-alias", "store", "slot-offset", "slot-range", "ret",
-                                    "exit", "call", "merge", "undecidable" };
-const char *objc_tail_taint_rule(int rule) { return rule > 0 && rule <= T_UNDECIDABLE ? RULE[rule] : NULL; }
+                                    "exit", "call", "merge", "undecidable", "unreached" };
+const char *objc_tail_taint_rule(int rule) { return rule > 0 && rule <= T_UNREACHED ? RULE[rule] : NULL; }
 
 /* Tainted registers, the rsp delta from entry, and one bit per stack byte in [entry rsp - SLO, entry rsp + SHI). */
 typedef struct { uint16_t r; uint8_t on; int64_t d; uint8_t s[NB]; } St;
@@ -43,6 +43,12 @@ static const Form ALLOW[] = {
     { 1, 0, 0xC8, 0xCF, ANY, F_BSWAP }, { 1, 0, 0x1F, 0x1F, 0x01, F_NOP }, { 1, 0, 0x1E, 0x1E, 0x80, F_ENDBR },
     { 2, 0, 0xF6, 0xF6, ANY, F_ADX }, { 4, 2, 0xF6, 0xF6, ANY, F_MULX },
 };
+
+/* nop (90, 66 90, 0F 1F /0), int3 or ud2: padding no path needs to reach. */
+static int padding(const ObjcIns *x) {
+    return (x->map == 0 && ((x->op == 0x90 && !(x->rex & 1)) || x->op == 0xCC)) ||
+           (x->map == 1 && (x->op == 0x0B || (x->op == 0x1F && x->modrm && (x->reg & 7) == 0)));
+}
 
 static int form_of(const ObjcIns *x) {
     size_t i;
@@ -301,6 +307,8 @@ int objc_tail_taint(const uint8_t *code, uint64_t fn, uint64_t start, uint64_t e
             if (fall && i + 1 >= k.n) { rule = T_UNDECIDABLE; *sink = k.x[i].next - (uint64_t)k.x[i].len; }
         }
     }
+    for (i = 0; rule == T_OK && i < k.n; i++)
+        if (!st[blk[i]].on && !padding(&k.x[i])) { rule = T_UNREACHED; *sink = k.x[i].next - (uint64_t)k.x[i].len; }
 out:
     free(k.x); free(lead); free(blk); free(st); free(first); free(work); free(queued);
     return rule;
