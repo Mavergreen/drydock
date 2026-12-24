@@ -153,10 +153,12 @@ The why is a fixed phrase, after the address of the member the check failed at w
 .IP \[bu] 2
 \fBobjc\fR, speculative: at \fBlight\fR depth, each Mach-O image, as not checked, at each slice\(aqs address.
 .IP \[bu] 2
-\fBobjc\fR, a blocker, at \fBfull\fR depth: each image (each slice of a fat file) analysed by \fBdrydock\-objc analyze \-\-mode strict\fR with the reference set, in a child process, and its report read back.
-Each send it leaves open, \fBunsupported\fR or \fBunresolved\fR, is a blocker whose subject is \fISELECTOR\fB on \fIRECEIVER\fB @\fISITE\fR, its evidence drydock-objc\(aqs own \fBverdict\fR, \fBproof\fR and \fBfunction\fR.
-When drydock-objc cannot measure the image (its exit 4), each of its errors is a blocker whose subject is \fICODE\fB @\fIADDRESS\fR, its evidence the error\(aqs \fBdetail\fR, any stage or reference-set path in it said as \fB(stage)\fR, the image\(aqs address, or \fB(references)\fR; a detail drydock-objc may have cut short is not shown.
-The remedy is \fBnone-known\fR.
+\fBobjc\fR, at \fBfull\fR depth: each image (each slice of a fat file) analysed by \fBdrydock\-objc analyze \-\-mode strict\fR with the reference set, in a child process in the temporary directory, and its report read back.
+Where each library the image loads is, the input\(aqs own included, is what the \fBloads\fR check found, given to drydock-objc as its \fB\-\-dependency\-map\fR.
+Each send it leaves open, \fBunsupported\fR or \fBunresolved\fR, is a blocker whose subject is \fISELECTOR\fB on \fIRECEIVER\fB @\fISITE\fR, its evidence drydock-objc\(aqs own \fBverdict\fR, \fBproof\fR and \fBfunction\fR, remedy \fBnone-known\fR.
+When drydock-objc cannot measure all of the image (its exit 4), each send it classified first is still one, and each of its errors is a finding whose subject is \fICODE\fR and the library it is about, or \fICODE\fB @\fIADDRESS\fR.
+Its evidence is the error\(aqs \fBdetail\fR up to the first stage or reference-set path, said as \fB(stage)\fR or \fB(references)\fR, and nothing after it; a detail of drydock-objc\(aqs longest that holds no such path is not shown.
+\fBunknown\-context\-dependency\fR (a library the \fBloads\fR check found only beside an unknown executable; the remedy names \fB\-\-executable\fR) and \fBoutside\-dependency\fR (one outside the input, which drydock-objc does not read) are speculative; every other error is a blocker, remedy \fBnone-known\fR.
 Any other outcome, a signal, exit 2, or a report that cannot be read or does not match the exit status, is an \fBexamined\fR blocker at that image, subject \fBobjc:\fR and why; every other image is still judged.
 .IP \[bu] 2
 \fBrecaulk\fR, a note: without \fB\-\-recaulk\fR, Recaulk remedies were not checked.
@@ -387,10 +389,6 @@ Zip names are read as UTF-8, whether or not the zip\(aqs language-encoding flag 
 .IP \[bu] 2
 When two members of one container have the same name, in any kind of container, static archives included, the second is \fBduplicate name\fR and is not examined.
 .IP \[bu] 2
-At \fBfull\fR depth drydock-objc reads each image alone: a library it loads that the input ships is not beside it, so drydock-objc says \fBmissing-dependency\fR, a blocker, even where the \fBloads\fR check finds the library.
-.IP \[bu] 2
-drydock-objc reads an image by its real path, so the analysis would depend on how long the temporary directory\(aqs path is; at \fBfull\fR depth each image is analysed from a directory of a fixed name in \fB/tmp\fR, whatever \fBTMPDIR\fR is, eight empty directories below it, and removed afterwards.
-.IP \[bu] 2
 Inputs are taken to be what a vendor shipped.
 Malformed input never makes the walk read out of bounds, but an input crafted to hide a member from it is out of scope.
 .SH EXIT STATUS
@@ -408,7 +406,7 @@ drydock\-verdict does not read tarballs: unpack it and name the directory
 \fR
 .fi
 .IP \[bu] 2
-4: a required input cannot be measured: an \fBINPUT\fR, the floor or exports table, \fB\-\-recaulk\fR or \fB\-\-executable\fR cannot be read, or at \fB\-\-depth full\fR the reference set or its \fBmanifest.json\fR, the temporary directory or the report cannot be written, or out of memory.
+4: a required input cannot be measured: an \fBINPUT\fR, the floor or exports table, \fB\-\-recaulk\fR or \fB\-\-executable\fR cannot be read; at \fB\-\-depth full\fR, the reference set or its \fBmanifest.json\fR cannot be read, or the Objective-C analysis cannot be run in the temporary directory; or the temporary directory or the report cannot be written, or out of memory.
 It is said on stderr.
 .PP
 \fB\-\-walk\fR:

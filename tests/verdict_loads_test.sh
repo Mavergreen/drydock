@@ -476,25 +476,36 @@ verdict jlnk32 --executable "$T/jlnk/bin/java" jni.jar
 LONG=$T/l
 while [ ${#LONG} -lt 920 ]; do LONG=$LONG/llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll; done
 mkdir -p "$LONG"
+# long_verdict NAME ARG...: verdict under $LONG. Not "VTMP=$LONG verdict": an assignment before a function call
+# outlives it in POSIX sh (10.9's /bin/sh, dash), and every later row would run under $LONG.
+long_verdict() { VTMP=$LONG; verdict "$@"; VTMP=; }
 for run in mal m2 um; do
   case $run in mal) in=M ;; m2) in=M2 ;; um) in=U ;; esac
-  VTMP=$LONG verdict "$run.long" "$in"
+  long_verdict "$run.long" "$in"
   cmp -s "$T/$run.json" "$T/$run.long.json" && cmp -s "$T/$run.out" "$T/$run.long.out" \
     && ok "long_tmpdir: $in, the same report under a ${#LONG}-byte TMPDIR" || bad "long_tmpdir: $in" "exit $vrc: $(cat "$T/$run.long.err" "$T/$run.long.json")"
 done
-VTMP=$LONG verdict jarbad.long --executable "$T/jbad/bin/java" jni.jar
+long_verdict jarbad.long --executable "$T/jbad/bin/java" jni.jar
 cmp -s "$T/jarbad.json" "$T/jarbad.long.json" && ok "long_tmpdir: --executable malformed, the same report" \
   || bad "long_tmpdir: --executable malformed" "$(cat "$T/jarbad.long.json")"
 # At --depth full each image's drydock-objc report is read back too: the same report under either TMPDIR, and into
 # the no_host_path sweep below.
 for run in app:X.app zl:app-links.zip jarx:jni.jar; do
   n=full-${run%%:*}
-  VTMP=$T/stage verdict "$n" --depth full --references "$ROOT/reference/objc" --executable "$T/jni/J/bin/java" "${run#*:}"
-  VTMP=$LONG verdict "$n.long" --depth full --references "$ROOT/reference/objc" --executable "$T/jni/J/bin/java" "${run#*:}"
-  cmp -s "$T/$n.json" "$T/$n.long.json" && grep -qF '"check":"objc","evidence"' "$T/$n.json" \
-    && ok "long_tmpdir: ${run#*:} at full depth, objc findings, the same report" \
+  verdict "$n" --depth full --references "$ROOT/reference/objc" --executable "$T/jni/J/bin/java" "${run#*:}"
+  long_verdict "$n.long" --depth full --references "$ROOT/reference/objc" --executable "$T/jni/J/bin/java" "${run#*:}"
+  cmp -s "$T/$n.json" "$T/$n.long.json" && grep -qE '"objc_manifest_sha256":"[0-9a-f]{64}"' "$T/$n.json" \
+    && ok "long_tmpdir: ${run#*:} at full depth, the same report" \
     || bad "long_tmpdir: ${run#*:} at full depth" "exit $vrc: $(cat "$T/$n.err" "$T/$n.json")"
 done
+# app-links.zip ships its framework behind Versions/Current: drydock-objc reads it where the loads check found it.
+[ "$vrc" != x ] && ! grep -qF '"check":"objc"' "$T/full-zl.json" && grep -qF '"result":"ready-to-try"' "$T/full-zl.json" \
+  && ok "long_tmpdir: app-links.zip at full depth, its symlinked framework found: ready to try, no objc finding" \
+  || bad "long_tmpdir: app-links.zip objc" "$(cat "$T/full-zl.json")"
+grep -qF '"check":"objc","evidence":{"detail":"@executable_path/../Frameworks/libCase.dylib: missing, by the dependency map"},"lowered":false,"remedy":{"kind":"none-known"' "$T/full-app.json" \
+  && ! grep -q 'libA.dylib: \|libB.dylib: ' "$T/full-app.json" \
+  && ok "long_tmpdir: X.app at full depth, objc missing only the library the loads check misses" \
+  || bad "long_tmpdir: X.app objc" "$(cat "$T/full-app.json")"
 [ -z "$(ls -A "$LONG")" ] && ok "long_tmpdir: no stage left" || bad "long_tmpdir: stage left" "$(ls -A "$LONG")"
 
 # ---- parity: one table, read from the host within the tree's directory and by name, as a directory and as a zip ----

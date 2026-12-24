@@ -64,7 +64,7 @@ static int status_of(int code) {
 }
 
 /* Ingests (STATUS, REPORT) at "a.dylib" into fresh findings: N of them, the first copied to *F's fields. */
-typedef struct { size_t n; char check[64], subject[512], ev[1024]; vd_severity sev; } got;
+typedef struct { size_t n; char check[64], subject[512], subject2[512], ev[1024]; vd_severity sev; } got;
 static got ingest(int status, const char *report, int *rc) {
     got g;
     memset(&g, 0, sizeof g);
@@ -84,6 +84,7 @@ static got ingest(int status, const char *report, int *rc) {
         snprintf(g.check, sizeof g.check, "%s", f->check);
         snprintf(g.subject, sizeof g.subject, "%s", f->subject);
         g.sev = f->severity;
+        if (g.n > 1) snprintf(g.subject2, sizeof g.subject2, "%s", vd_finding_at(c.fs, 1)->subject);
         for (size_t i = 0; i < f->nev; i++)
             if (!f->ev[i].list) {
                 size_t l = strlen(g.ev);
@@ -173,7 +174,62 @@ int main(void) {
              (int)(strlen(dir) / 2 + 1), dir);
     write_file("long.json", b);
     g = ingest(status_of(4), path("long.json"), &rc);
-    check("ingest: a detail drydock-objc cut short is not shown", rc == 0 && g.n == 1 && !strstr(g.ev, "xxx"), g.ev);
+    char part[64];
+    snprintf(part, sizeof part, "%.*s", (int)(strlen(dir) / 2 < 40 ? strlen(dir) / 2 : 40), dir);
+    check("ingest: a detail cut inside a stage path keeps what precedes it, then (stage)", rc == 0 && g.n == 1 &&
+          !strstr(g.ev, part) && strstr(g.ev, "xxx(stage);"), g.ev);
+    cut[1030] = 0;
+    memset(cut, 'y', 1030);
+    snprintf(b, sizeof b, "{\"findings\": [], \"errors\": [{\"code\": \"c\", \"address\": \"0x1\", \"detail\": \"%s\"}]}", cut);
+    write_file("long2.json", b);
+    g = ingest(status_of(4), path("long2.json"), &rc);
+    check("ingest: a detail of 1023 bytes or more with no host path is not shown", rc == 0 && g.n == 1 && !strstr(g.ev, "yyy"), g.ev);
+    snprintf(b, sizeof b, "{\"findings\": [], \"errors\": [{\"code\": \"c\", \"address\": \"0x1\", \"detail\": \"read %s/m3: gone\"}]}", dir);
+    write_file("mid.json", b);
+    g = ingest(status_of(4), path("mid.json"), &rc);
+    check("ingest: nothing after a stage path is shown, as on another host it may be cut", rc == 0 && !strcmp(g.ev, "detail=read (stage);"), g.ev);
+
+    snprintf(b, sizeof b, "%s\"verdict\": \"unsupported\", \"proof\": \"absent on 10.9\"}], \"errors\": [{\"code\": \"unclassified-objc-runtime-import\", "
+             "\"slice\": \"x86_64\", \"address\": \"0xb78\", \"detail\": \"_objc_setHook_getClass\"}]}", FINDING_HEAD);
+    write_file("both.json", b);
+    g = ingest(status_of(4), path("both.json"), &rc);
+    check("ingest: exit 4, an open send before the error is still a blocker, beside it", rc == 0 && g.n == 2 &&
+          !strcmp(g.subject, "openURLs: on NSWorkspace @0x10") && !strcmp(g.subject2, "unclassified-objc-runtime-import @0xb78"), g.subject2);
+
+    snprintf(b, sizeof b, "{\"findings\": [], \"errors\": [{\"code\": \"missing-dependency\", \"slice\": \"x86_64\", \"address\": \"0x0\", "
+             "\"detail\": \"@rpath/libB.dylib: missing, by the dependency map\", \"dependency\": \"@rpath/libB.dylib\"}]}");
+    write_file("dep.json", b);
+    g = ingest(status_of(4), path("dep.json"), &rc);
+    check("ingest: a dependency error names the library", rc == 0 && g.n == 1 && !strcmp(g.subject, "missing-dependency @rpath/libB.dylib") &&
+          g.sev == VD_BLOCKER, g.subject);
+    for (int k = 0; k < 2; k++) {
+        const char *code = k ? "outside-dependency" : "unknown-context-dependency";
+        snprintf(b, sizeof b, "{\"findings\": [], \"errors\": [{\"code\": \"%s\", \"slice\": \"x86_64\", \"address\": \"0x0\", "
+                 "\"detail\": \"x\", \"dependency\": \"@executable_path/libX.dylib\"}]}", code);
+        write_file("ctx.json", b);
+        g = ingest(status_of(4), path("ctx.json"), &rc);
+        char want[128];
+        snprintf(want, sizeof want, "%s @executable_path/libX.dylib", code);
+        check(k ? "ingest: a library outside the input is speculative" : "ingest: a library loaded in an unknown context is speculative",
+              rc == 0 && g.n == 1 && !strcmp(g.subject, want) && g.sev == VD_SPECULATIVE, g.subject);
+    }
+
+    {   /* I/O: a stage check 8 cannot write is the run's failure, said, never a finding */
+        vd_inventory inv;
+        memset(&inv, 0, sizeof inv);
+        char nowhere[700];
+        snprintf(nowhere, sizeof nowhere, "%s/no-such-stage", dir);
+        inv.stage = nowhere;
+        vd_ctx c;
+        memset(&c, 0, sizeof c);
+        c.inv = &inv;
+        c.fs = vd_findings_new();
+        c.full = 1;
+        c.references = dir;
+        int r = vd_check_objc(&c);
+        check("check_objc: a stage it cannot write is VD_SAID (exit 4), with no finding", r == VD_SAID && vd_findings_n(c.fs) == 0, "rc");
+        vd_findings_free(c.fs);
+    }
 
     char cmd[700];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);

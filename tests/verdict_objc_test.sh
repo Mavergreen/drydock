@@ -69,6 +69,19 @@ printf '\010\000\000\200' | dd of=unlisted-h bs=1 seek=8 conv=notrunc 2>/dev/nul
 "$MAKEFAT" fat geometry 0x1000007 3 12 unlisted-h 0x1000007 8 12 || exit 1
 cp unlisted geometry chained fat "$T/run/" || exit 1
 mkdir "$T/run/both" && cp unlisted geometry "$T/run/both/" || exit 1
+# Images that load the input's own libraries: a plain app and one sending to a class 10.9 lacks, each loading its
+# own @rpath/libo.dylib, and a dylib no image of the input loads whose library sits beside an unknown executable.
+printf 'int o(void) { return 1; }\n' >o.c
+"$CC" -O1 -dynamiclib -install_name @rpath/libo.dylib -o libo.dylib o.c || exit 1
+printf 'int o(void);\nint main(void) { return o(); }\n' >own.c
+"$CC" -O1 -o own own.c libo.dylib -Wl,-rpath,@loader_path/. || exit 1
+printf '%s\n' '#include <objc/runtime.h>' '#include <objc/message.h>' 'int o(void);' \
+  'int main(void) { return ((void *(*)(void *, SEL))objc_msgSend)((void *)objc_getClass("NSVisualEffectView"), sel_registerName("new")) != 0 || o(); }' >send.c
+"$CC" -O1 -o send send.c libo.dylib -lobjc -Wl,-rpath,@loader_path/. || exit 1
+"$CC" -O1 -dynamiclib -install_name @executable_path/libx.dylib -o libx.dylib o.c || exit 1
+"$CC" -O1 -dynamiclib -install_name @rpath/plug.dylib -o plug.dylib own.c libx.dylib || exit 1
+mkdir "$T/run/own" "$T/run/send" "$T/run/ctx"
+cp own libo.dylib "$T/run/own/" && cp send libo.dylib "$T/run/send/" && cp plug.dylib "$T/run/ctx/" || exit 1
 
 # ---- unlisted_runtime_full ----
 verdict unlisted --depth full --references "$REFS" unlisted
@@ -121,6 +134,18 @@ verdict fatlight --depth light fat
 # ---- objc_lowered: an image analysed after the classic lowering says so ----
 verdict chained --depth full --references "$REFS" chained
 matches chained "objc_lowered: the blocker is measured after the lowering" "^\{$(blocker_at chained true | sed 's/[][{}().*+?^$|\\]/\\&/g')"
+
+# ---- own_dependency: what the input ships is found, as the loads check finds it ----
+verdict own --depth full --references "$REFS" own
+exits own "own_dependency: an app loading its own @rpath/libo.dylib is ready to try at full depth" 0
+lacks own "own_dependency: no objc finding, no missing-dependency" '"check":"objc"|missing-dependency'
+verdict send --depth full --references "$REFS" send
+exits send "open_send: a send to a class 10.9 lacks still blocks: exit 1" 1
+matches send "open_send: the objc blocker names the send" '^\{"address":"send/send","alternatives":\[\],"check":"objc","evidence":\{"function":"[^"]*","proof":"[^"]*","verdict":"un(supported|resolved)"\},"lowered":false,"remedy":\{"kind":"none-known",[^}]*\},"severity":"blocker","subject":"new on [^"]* @0x[0-9a-f]+"\}$'
+lacks send "open_send: no dependency finding beside it" 'dependency'
+verdict ctx --depth full --references "$REFS" ctx
+exits ctx "unknown_context: a library beside an unknown executable is not a blocker: exit 0" 0
+matches ctx "unknown_context: objc says it speculatively, naming the library" '^\{"address":"ctx/plug.dylib","alternatives":\[\],"check":"objc","evidence":\{"detail":"[^"]*"\},"lowered":false,"remedy":\{"kind":"tool",[^}]*\},"severity":"speculative","subject":"unknown-context-dependency @executable_path/libx.dylib"\}$'
 
 # ---- no_report_leak: no stage path, no stage file name ----
 leaks=

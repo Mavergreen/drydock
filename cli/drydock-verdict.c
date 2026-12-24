@@ -307,10 +307,15 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
     if (rc == MW_UNREADABLE) fprintf(stderr, "drydock-verdict: %s: cannot be read\n", inputs[inv.bad_input]);
     else if (rc == MW_NOMEM) fprintf(stderr, "drydock-verdict: out of memory\n");
     else if (rc == MW_OK) {
-        vd_ctx c = { &inv, fs, floor, ex, full, rk, o->executable, refs };
-        if (vd_check_arch(&c) || vd_check_image(&c) || vd_check_loads(&c) || vd_check_objc(&c) || vd_check_examined(&c) ||
-            vd_check_skipped(&c) || vd_mark_lowered(&c) || vd_findings_sort(fs))
-            fprintf(stderr, "drydock-verdict: out of memory\n");
+        vd_ctx c = { &inv, fs, floor, ex, full, rk, o->executable, refs, { NULL, 0, 0 } };
+        int (*const checks[])(vd_ctx *) = { vd_check_arch, vd_check_image, vd_check_loads, vd_check_objc,
+                                            vd_check_examined, vd_check_skipped, vd_mark_lowered };
+        int crc = 0;
+        for (size_t k = 0; k < sizeof checks / sizeof *checks && !crc; k++) crc = checks[k](&c);
+        vd_deps_free(&c.deps);
+        if (!crc && vd_findings_sort(fs)) crc = 4;
+        if (crc == 4) fprintf(stderr, "drydock-verdict: out of memory\n");
+        else if (crc) ;   /* said */
         else {
             vd_report_meta meta = { "drydock-verdict " DRYDOCK_VERDICT_VERSION, c.full, exe_name, exe_sha, floor_sha,
                                     exports_sha, full ? manifest_sha : NULL, rk ? vd_recaulk_exports_sha256(rk) : NULL,

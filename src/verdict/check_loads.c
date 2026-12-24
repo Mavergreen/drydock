@@ -351,6 +351,36 @@ static int judge(st *s, const char *addr, int mode, const lrows *rows, size_t fr
     return rc;
 }
 
+void vd_deps_free(vd_deps *d) {
+    for (size_t i = 0; i < d->n; i++) free(d->d[i].install);
+    free(d->d);
+    memset(d, 0, sizeof *d);
+}
+
+/* Row R's status as check 8's map says it, as the loads check judged it. */
+static const char *dep_status(const vd_inventory *inv, const lrow *r) {
+    if (!strcmp(r->status, "found"))
+        return r->target != VD_NONE && (inv->m[r->target].staged || inv->m[r->target].staged_h) ? "found" : "outside";
+    if (!strcmp(r->status, "unknown-context")) return "unknown-context";
+    if (!strcmp(r->status, "missing") || !strcmp(r->status, "unresolved"))
+        return r->install[0] == '/' && !mld_is_system(r->install) ? "outside" : "missing";
+    return "outside";
+}
+
+/* The image H of member MI's load rows [from, to), recorded for check 8. 0, or 4 out of memory. */
+static int record_deps(st *s, size_t mi, int h, const lrows *rows, size_t from, size_t to) {
+    vd_deps *d = &s->c->deps;
+    for (size_t i = from; i < to; i++) {
+        const lrow *r = &rows->r[i];
+        if (grow((void **)&d->d, &d->cap, d->n, sizeof *d->d)) return 4;
+        vd_dep *x = &d->d[d->n];
+        if (!(x->install = strdup(r->install))) return 4;
+        x->loader = mi; x->h = h; x->status = dep_status(s->c->inv, r); x->target = r->target;
+        d->n++;
+    }
+    return 0;
+}
+
 /* ---- contexts and graphs ---- */
 
 static void opts_for(const st *s, vctx v, char **exec_name, mld_opts *o) {
@@ -397,6 +427,7 @@ static int judge_image(st *s, size_t mi, int h, vctx v, lrows *rows, size_t from
     mld_failure_clear(&why);
     if (!out) out = judge(s, addr, v.mode == MLD_EXEC_FILE && v.exec_mi != VD_NONE ? MLD_EXEC_SELF : v.mode, rows, from, to,
                           &sy, rc == MLD_OK);
+    if (!out && s->c->full) out = record_deps(s, mi, h, rows, from, to);
     srows_free(&sy);
     return out;
 }

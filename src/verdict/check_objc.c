@@ -5,6 +5,7 @@
 #define _DARWIN_C_SOURCE
 #include "checks.h"
 #include "child.h"
+#include "jcs.h"
 #include "objc/json.h"
 
 #include <errno.h>
@@ -13,7 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -27,26 +27,15 @@ int objc_compat_main(int argc, char **argv);
 /* objc_fail formats a detail into 1024 bytes: one this long may have been cut, anywhere, a host path included. */
 #define DETAIL_CUT 1023
 
-/* drydock-objc reads every path by its real path into PATH_MAX buffers, and says a dependency too long for one is
- * "too long", so its analysis would depend on the stage's length, which is TMPDIR's: images are analysed from a
- * directory of a fixed short name in /tmp instead, whatever TMPDIR is. */
-static const char ROOT_TEMPLATE[] = "/tmp/drydock-verdict-objc.XXXXXX";
-/* The image sits this deep in it, so a dependency up to eight ".." above the image is looked for in empty directories
- * of the verdict's own, never in /tmp, and is missing on every host. */
-static const char DEEP[] = "/d/d/d/d/d/d/d/d";
-static char *g_root;   /* that directory's real path, while vd_check_objc runs */
+/* What check 8 writes in the stage, beside the staged images: the map, and each run's report and output. */
+static const char MAP_NAME[] = "objc-map.tsv";
+/* The child's exit when it cannot enter the stage: drydock-objc itself exits 0, 1, 2 or 4. */
+#define CHDIR_FAILED 125
 
 static const char SEND_REMEDY[] = "no tool here closes an open Objective-C send";
 static const char ERROR_REMEDY[] = "drydock-objc could not measure the image";
-
-/* The length of a stage file's name at S: what follows the stage directory's '/'. */
-static size_t name_len(const char *s) {
-    size_t n = 0;
-    while (s[n] && (s[n] == '.' || s[n] == '_' || s[n] == '-' || (s[n] >= '0' && s[n] <= '9') ||
-                    (s[n] >= 'a' && s[n] <= 'z') || (s[n] >= 'A' && s[n] <= 'Z')))
-        n++;
-    return n;
-}
+static const char CONTEXT_REMEDY[] = "the loading host is outside the input; name it with --executable";
+static const char OUTSIDE_REMEDY[] = "drydock-objc reads no library outside the input";
 
 typedef struct { char *b; size_t n, cap; int bad; } sbuf;
 
@@ -64,46 +53,35 @@ static void put(sbuf *s, const char *p, size_t n) {
     s->b[s->n] = '\0';
 }
 
-/* TEXT, from drydock-objc's report, with no host path: a staged image's path is said as its address, any other
- * stage path as "(stage)", and the reference set as "(references)". A text drydock-objc may have cut short is not
- * shown at all, as where it was cut depends on how long those paths were. NULL out of memory. */
-static char *scrub(const vd_ctx *c, const char *text, const char *refs_real) {
-    if (strlen(text) >= DETAIL_CUT) return strdup("(cut short by drydock-objc; not shown)");
-    const char *stage = c->inv ? c->inv->stage : NULL;
-    const char *dirs[2] = { stage, g_root };
-    const char *refs[2] = { refs_real, c->references };
-    sbuf s = { NULL, 0, 0, 0 };
-    put(&s, "", 0);
-    for (const char *p = text; *p && !s.bad;) {
-        int hit = 0;
-        for (int k = 0; k < 2 && !hit && !s.bad; k++) {
-            size_t l = dirs[k] ? strlen(dirs[k]) : 0;
-            if (!l || strncmp(p, dirs[k], l) || (p[l] != '/' && p[l])) continue;
-            const char *name = p[l] == '/' ? p + l + 1 : p + l;
-            size_t nl = name_len(name), hl = (stage ? strlen(stage) : 0) + nl + 2;
-            char *host = malloc(hl), addr[PATH_MAX];
-            const char *a = NULL;
-            if (!host) { s.bad = 1; break; }
-            snprintf(host, hl, "%s/%.*s", stage ? stage : "", (int)nl, name);
-            if (nl && stage && c->inv->index) a = vd_address_of(c->inv, host, addr, sizeof addr);
-            free(host);
-            put(&s, a ? a : "(stage)", strlen(a ? a : "(stage)"));
-            p = name + nl;
-            hit = 1;
-        }
-        if (hit) continue;
-        for (int k = 0; k < 2 && !hit; k++) {
-            size_t rl = refs[k] ? strlen(refs[k]) : 0;
-            if (rl && !strncmp(p, refs[k], rl)) {
-                put(&s, "(references)", 12);
-                p += rl;
-                hit = 1;
+/* Where in TEXT the first host path starts, the stage's or the reference set's, or NULL; *kind the placeholder that
+ * says it. A text drydock-objc cut at DETAIL_CUT bytes may end in part of one. */
+static const char *host_path(const vd_ctx *c, const char *text, const char *refs_real, const char **kind) {
+    const char *dirs[3] = { c->inv ? c->inv->stage : NULL, refs_real, c->references };
+    size_t tl = strlen(text);
+    for (const char *p = text; *p; p++)
+        for (int k = 0; k < 3; k++) {
+            size_t l = dirs[k] ? strlen(dirs[k]) : 0, rest = tl - (size_t)(p - text);
+            if (!l || *p != dirs[k][0]) continue;
+            if (!strncmp(p, dirs[k], l) || (tl >= DETAIL_CUT && rest < l && !strncmp(p, dirs[k], rest))) {
+                *kind = k ? "(references)" : "(stage)";
+                return p;
             }
         }
-        if (!hit) put(&s, p++, 1);
-    }
-    if (s.bad) { free(s.b); return NULL; }
-    return s.b;
+    return NULL;
+}
+
+/* TEXT, from drydock-objc's report, with no host path: up to its first one, then "(stage)" or "(references)", and
+ * nothing after it, as where drydock-objc cut a text at DETAIL_CUT bytes depends on how long that path is. A text
+ * that long with no host path in it is not shown. NULL out of memory. */
+static char *scrub(const vd_ctx *c, const char *text, const char *refs_real) {
+    const char *kind = NULL, *at = host_path(c, text, refs_real, &kind);
+    if (!at) return strdup(strlen(text) >= DETAIL_CUT ? "(cut short by drydock-objc; not shown)" : text);
+    size_t n = (size_t)(at - text), kl = strlen(kind);
+    char *o = malloc(n + kl + 1);
+    if (!o) return NULL;
+    memcpy(o, text, n);
+    memcpy(o + n, kind, kl + 1);
+    return o;
 }
 
 static const char *jstr(const json_t *o, const char *k) {
@@ -131,8 +109,8 @@ static int ev(const vd_ctx *c, vd_finding *f, const char *key, const char *text,
     return rc;
 }
 
-/* A finding SUBJECT built from PARTS, each scrubbed, at ADDRESS. NULL out of memory. */
-static vd_finding *add(vd_ctx *c, const char *address, const char *const *parts, size_t n, const char *refs_real) {
+/* A finding of severity SEV whose subject is PARTS, each scrubbed, at ADDRESS. NULL out of memory. */
+static vd_finding *add(vd_ctx *c, const char *address, const char *const *parts, size_t n, const char *refs_real, vd_severity sev) {
     sbuf s = { NULL, 0, 0, 0 };
     put(&s, "", 0);
     for (size_t i = 0; i < n && !s.bad; i++) {
@@ -141,7 +119,7 @@ static vd_finding *add(vd_ctx *c, const char *address, const char *const *parts,
         put(&s, p, strlen(p));
         free(p);
     }
-    vd_finding *f = s.bad ? NULL : vd_add(c->fs, address, "objc", s.b, VD_BLOCKER);
+    vd_finding *f = s.bad ? NULL : vd_add(c->fs, address, "objc", s.b, sev);
     free(s.b);
     return f;
 }
@@ -150,19 +128,23 @@ static int send_finding(vd_ctx *c, const char *address, const json_t *x, const c
     const char *sel = jstr(x, "selector"), *recv = jstr(x, "receiver"), *site = jstr(x, "site");
     const char *parts[] = { sel ? sel : "(unknown selector)", recv ? " on " : "", recv ? recv : "", site ? " @" : "",
                             site ? site : "" };
-    vd_finding *f = add(c, address, parts, sizeof parts / sizeof *parts, refs_real);
+    vd_finding *f = add(c, address, parts, sizeof parts / sizeof *parts, refs_real, VD_BLOCKER);
     if (!f || ev(c, f, "function", jstr(x, "function"), refs_real) || ev(c, f, "proof", jstr(x, "proof"), refs_real) ||
         ev(c, f, "verdict", jstr(x, "verdict"), refs_real) || vd_remedy(f, VD_R_NONE_KNOWN, SEND_REMEDY, 0))
         return 4;
     return 0;
 }
 
+/* An error: CODE and the library it is about, from drydock-objc's "dependency", else CODE @ADDRESS. One a dependency
+ * map left out of the analysis (outside the input, or loaded in a context the input does not say) is speculative. */
 static int error_finding(vd_ctx *c, const char *address, const json_t *x, const char *refs_real) {
-    const char *at = jstr(x, "address");
-    const char *parts[] = { jstr(x, "code"), at ? " @" : "", at ? at : "" };
-    vd_finding *f = add(c, address, parts, sizeof parts / sizeof *parts, refs_real);
-    if (!f || ev(c, f, "detail", jstr(x, "detail"), refs_real) || vd_remedy(f, VD_R_NONE_KNOWN, ERROR_REMEDY, 0)) return 4;
-    return 0;
+    const char *code = jstr(x, "code"), *at = jstr(x, "address"), *dep = jstr(x, "dependency");
+    const char *parts[] = { code, dep ? " " : at ? " @" : "", dep ? dep : at ? at : "" };
+    int context = !strcmp(code, "unknown-context-dependency"), outside = !strcmp(code, "outside-dependency");
+    vd_finding *f = add(c, address, parts, sizeof parts / sizeof *parts, refs_real, context || outside ? VD_SPECULATIVE : VD_BLOCKER);
+    if (!f || ev(c, f, "detail", jstr(x, "detail"), refs_real)) return 4;
+    if (context) return vd_remedy(f, VD_R_TOOL, CONTEXT_REMEDY, 0) || vd_remedy_tool(f, "drydock-verdict") ? 4 : 0;
+    return vd_remedy(f, VD_R_NONE_KNOWN, outside ? OUTSIDE_REMEDY : ERROR_REMEDY, 0) ? 4 : 0;
 }
 
 /* Why the outcome is not one to read findings from, or NULL; the exit status in *code. */
@@ -206,96 +188,119 @@ int vd_objc_ingest(vd_ctx *c, const char *address, int wait_status, const char *
     else if (code != 0) {
         char rr[PATH_MAX];
         const char *refs_real = c->references ? realpath(c->references, rr) : NULL;
-        if (code == 1) {
-            json_array_foreach(fs, i, x)
-                if (!rc && open_verdict(x) == 1) rc = send_finding(c, address, x, refs_real);
-        } else {
-            json_array_foreach(es, i, x)
-                if (!rc) rc = error_finding(c, address, x, refs_real);
-        }
+        json_array_foreach(fs, i, x)   /* at exit 4 too: what was classified before it stopped still blocks */
+            if (!rc && open_verdict(x) == 1) rc = send_finding(c, address, x, refs_real);
+        json_array_foreach(es, i, x)
+            if (!rc) rc = error_finding(c, address, x, refs_real);
     }
     json_decref(r);
     return rc;
 }
 
-/* FROM as TO, a new file: a hard link, or a copy where FROM's file system is another. 0, or -1. */
-static int place(const char *from, const char *to) {
-    if (link(from, to) == 0) return 0;
-    if (errno != EXDEV && errno != EPERM && errno != ENOTSUP) return -1;
-    int in = open(from, O_RDONLY), out = in < 0 ? -1 : open(to, O_WRONLY | O_CREAT | O_EXCL, 0600), rc = 0;
-    char b[65536];
-    ssize_t n;
-    if (in < 0 || out < 0) rc = -1;
-    while (!rc && (n = read(in, b, sizeof b)) != 0) {
-        if (n < 0) { if (errno != EINTR) rc = -1; continue; }
-        for (ssize_t w = 0, k; !rc && w < n; w += k > 0 ? k : 0)
-            if ((k = write(out, b + w, (size_t)(n - w))) < 0 && errno != EINTR) rc = -1;
-    }
-    if (in >= 0) close(in);
-    if (out >= 0 && close(out) != 0) rc = -1;
-    if (rc) unlink(to);
-    return rc;
+static const char *g_stage;   /* the child's working directory */
+
+static int objc_in_stage(int argc, char **argv) {
+    if (chdir(g_stage) != 0) return CHDIR_FAILED;
+    return objc_compat_main(argc, argv);
 }
 
-/* Member MI's image H, analysed from the root at ADDR. 0, or 4 out of memory. */
-static int analyse(vd_ctx *c, size_t mi, int h, const char *addr) {
+/* The base name of member MI's staged image H, as drydock-objc names it relative to the stage. */
+static const char *staged_name(const vd_inventory *inv, size_t mi, int h) {
+    const char *p = h ? inv->m[mi].staged_h : inv->m[mi].staged;
+    return p ? strrchr(p, '/') + 1 : NULL;
+}
+
+/* A field a map line may hold: non-empty UTF-8, no control byte. */
+static int map_field(const char *s) {
+    if (!*s || !jcs_utf8_valid(s, strlen(s))) return 0;
+    for (; *s; s++)
+        if ((unsigned char)*s < 0x20 || *s == 0x7f) return 0;
+    return 1;
+}
+
+/* c->deps as drydock-objc's --dependency-map, PATH. A load whose name a map cannot hold is left out: drydock-objc
+ * then says it is unmapped. 0, 4 out of memory, or VD_SAID. */
+static int write_map(const vd_ctx *c, const char *path) {
     const vd_inventory *inv = c->inv;
-    const char *staged = h ? inv->m[mi].staged_h : inv->m[mi].staged, *base = strrchr(staged, '/') + 1;
-    size_t rl = strlen(g_root) + sizeof DEEP + strlen(base) + 16, ol = strlen(inv->stage) + 48;
-    char *artifact = malloc(rl), *report = malloc(rl), *out = malloc(ol);
-    int rc = 4;
-    if (artifact && report && out) {
-        snprintf(artifact, rl, "%s%s/%s", g_root, DEEP, base);
-        snprintf(report, rl, "%s/%s.json", g_root, base);
-        snprintf(out, ol, "%s/objc-%zu%s.out", inv->stage, mi, h ? "h" : "");
-        int st = -1;
-        if (place(staged, artifact) == 0) {
-            char *argv[] = { "drydock-objc", "--artifact", artifact, "--root", g_root, "--references", (char *)c->references,
-                             "--report", report, "--mode", "strict", "--analyzer-id", DRYDOCK_OBJC_ANALYZER_ID, NULL };
-            st = vd_child_run(objc_compat_main, (int)(sizeof argv / sizeof *argv) - 1, argv, out);
-        }
-        rc = vd_objc_ingest(c, addr, st, report);
-        unlink(artifact);
-        unlink(report);
-        unlink(out);
+    const vd_deps *d = &c->deps;
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    FILE *f = fd < 0 ? NULL : fdopen(fd, "w");
+    if (!f && fd >= 0) close(fd);
+    if (!f) { fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(errno)); return VD_SAID; }
+    fputs("drydock-objc dependency map 1\n", f);
+    for (size_t i = 0; i < d->n; i++) {
+        const vd_dep *x = &d->d[i];
+        const char *loader = staged_name(inv, x->loader, x->h), *file = "-";
+        int dup = 0;
+        if (!loader || !map_field(x->install)) continue;
+        for (size_t k = 0; k < i && !dup; k++)
+            dup = d->d[k].loader == x->loader && d->d[k].h == x->h && !strcmp(d->d[k].install, x->install);
+        if (dup) continue;
+        if (!strcmp(x->status, "found") && !(file = staged_name(inv, x->target, 0)) && !(file = staged_name(inv, x->target, 1)))
+            continue;
+        fprintf(f, "%s\t%s\t%s\t%s\n", loader, x->install, x->status, file);
     }
-    free(artifact);
-    free(report);
-    free(out);
+    if (fflush(f) || ferror(f)) {
+        fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(errno));
+        fclose(f);
+        return VD_SAID;
+    }
+    return fclose(f) ? VD_SAID : 0;
+}
+
+/* Member MI's image H, analysed from the stage, at ADDR. 0, 4 out of memory, or VD_SAID. */
+static int analyse(vd_ctx *c, const char *refs, size_t mi, int h, const char *addr) {
+    const vd_inventory *inv = c->inv;
+    char report[64], out[64], *rpath, *opath;
+    snprintf(report, sizeof report, "objc-%zu%s.json", mi, h ? "h" : "");
+    snprintf(out, sizeof out, "objc-%zu%s.out", mi, h ? "h" : "");
+    size_t pl = strlen(inv->stage) + sizeof report + 2;
+    if (!(rpath = malloc(pl)) || !(opath = malloc(pl))) { free(rpath); return 4; }
+    snprintf(rpath, pl, "%s/%s", inv->stage, report);
+    snprintf(opath, pl, "%s/%s", inv->stage, out);
+    char *argv[] = { "drydock-objc", "--artifact", (char *)staged_name(inv, mi, h), "--root", ".", "--references", (char *)refs,
+                     "--report", report, "--dependency-map", (char *)MAP_NAME, "--mode", "strict", "--analyzer-id",
+                     DRYDOCK_OBJC_ANALYZER_ID, NULL };
+    int rc, st = vd_child_run(objc_in_stage, (int)(sizeof argv / sizeof *argv) - 1, argv, opath);
+    if (st == -1 || (WIFEXITED(st) && WEXITSTATUS(st) == CHDIR_FAILED)) {
+        fprintf(stderr, "drydock-verdict: cannot run the Objective-C analysis in the stage%s%s\n", st == -1 ? ": " : "",
+                st == -1 ? strerror(errno) : "");
+        rc = VD_SAID;
+    } else
+        rc = vd_objc_ingest(c, addr, st, rpath);
+    unlink(rpath);
+    unlink(opath);
+    free(rpath);
+    free(opath);
     return rc;
 }
 
 int vd_check_objc(vd_ctx *c) {
     const vd_inventory *inv = c->inv;
     if (!c->full) return 0;
-    char tmpl[sizeof ROOT_TEMPLATE];
-    memcpy(tmpl, ROOT_TEMPLATE, sizeof tmpl);
-    int made = mkdtemp(tmpl) != NULL;
-    g_root = made ? realpath(tmpl, NULL) : NULL;
-    int rc = made && !g_root ? 4 : 0;
-    char deep[sizeof tmpl + sizeof DEEP];
-    for (size_t k = 2; g_root && k <= sizeof DEEP - 1; k += 2) {   /* each "/d" in turn */
-        snprintf(deep, sizeof deep, "%s%.*s", tmpl, (int)k, DEEP);
-        if (mkdir(deep, 0700) != 0) { free(g_root); g_root = NULL; }
+    char refs[PATH_MAX];
+    if (!realpath(c->references, refs)) {   /* the child runs in the stage: the reference set by its absolute path */
+        fprintf(stderr, "drydock-verdict: --references %s: cannot be read: %s\n", c->references, strerror(errno));
+        return VD_SAID;
     }
+    size_t ml = strlen(inv->stage) + sizeof MAP_NAME + 1;
+    char *map = malloc(ml);
+    if (!map) return 4;
+    snprintf(map, ml, "%s/%s", inv->stage, MAP_NAME);
+    int rc = write_map(c, map);
+    g_stage = inv->stage;
     for (size_t i = 0; i < inv->n && !rc; i++) {
         const vd_member *m = &inv->m[i];
         if (m->problem || !vd_is_image(m)) continue;
         for (int h = 0; h < 2 && !rc; h++) {
-            if (!(h ? m->staged_h : m->staged)) continue;
+            if (!staged_name(inv, i, h)) continue;
             size_t al = strlen(m->address) + sizeof "!x86_64h";
             char *addr = malloc(al);
-            rc = addr && vd_image_address(inv, i, h, addr, al) ? 0 : 4;
-            if (!rc) rc = g_root ? analyse(c, i, h, addr) : vd_not_examined(c, addr, "objc", "the analysis could not be started");
+            rc = addr && vd_image_address(inv, i, h, addr, al) ? analyse(c, refs, i, h, addr) : 4;
             free(addr);
         }
     }
-    for (size_t k = sizeof DEEP - 1; made && k >= 2; k -= 2) {
-        snprintf(deep, sizeof deep, "%s%.*s", tmpl, (int)k, DEEP);
-        rmdir(deep);
-    }
-    if (made) rmdir(tmpl);
-    free(g_root);
-    g_root = NULL;
+    unlink(map);
+    free(map);
     return rc;
 }

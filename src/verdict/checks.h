@@ -10,6 +10,12 @@
 #include "loads.h"
 
 struct vd_recaulk;
+/* Where a judged image's load resolved, as the loads check found it: what check 8 gives drydock-objc as its
+ * --dependency-map. LOADER and H the image (its staged copy), STATUS "found" (TARGET the member, staged),
+ * "missing", "outside" (outside the input, or not readable as an image) or "unknown-context". */
+typedef struct { size_t loader; int h; char *install; const char *status; size_t target; } vd_dep;
+typedef struct { vd_dep *d; size_t n, cap; } vd_deps;
+void vd_deps_free(vd_deps *d);
 typedef struct {
     const vd_inventory *inv; vd_findings *fs;
     const mld_floor *floor; const mld_exports *ex;
@@ -17,13 +23,17 @@ typedef struct {
     const struct vd_recaulk *recaulk; /* NULL without --recaulk */
     const char *executable;
     const char *references;          /* the Objective-C reference set, at --depth full */
+    vd_deps deps;                    /* filled by vd_check_loads at --depth full, read by vd_check_objc */
 } vd_ctx;
+/* A check's return when it failed and said why on stderr (a stage it cannot write): the run exits 4. */
+#define VD_SAID 5
 int vd_check_arch(vd_ctx *c);      /* 0, or 4 out of memory */
 int vd_check_examined(vd_ctx *c);  /* unexamined and out-of-scope members */
 int vd_check_skipped(vd_ctx *c);   /* what this run did not check: objc at light depth, each image, Recaulk remedies */
 int vd_check_image(vd_ctx *c);     /* checks 2-5: floor, chained-fixups, format, code-signature; 0, or 4 */
-int vd_check_loads(vd_ctx *c);     /* checks 6 and 7: loads and symbol; 0, or 4 */
-/* Check 8, at --depth full: drydock-objc's strict analysis of each staged image, run in a forked child; 0, or 4. */
+int vd_check_loads(vd_ctx *c);     /* checks 6 and 7: loads and symbol; at --depth full, c->deps too; 0, or 4 */
+/* Check 8, at --depth full: drydock-objc's strict analysis of each staged image, run in a forked child from the
+ * stage, its shipped loads resolved by c->deps; 0, 4 out of memory, or VD_SAID. */
 int vd_check_objc(vd_ctx *c);
 /* Turns one child's wait status and report into findings at ADDRESS; every outcome that is not a clean report
  * becomes vd_not_examined. Split from the run so tests can feed it any status and any report file. 0, or 4. */
