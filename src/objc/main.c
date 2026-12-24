@@ -966,6 +966,8 @@ static int utf8_ok(const unsigned char *s);
 
 static int system_path(const char *p) { return !strncmp(p, "/usr/lib/", 9) || !strncmp(p, "/System/Library/", 16); }
 
+static char g_dep_sha[65];   /* the --dependency-map's SHA-256, empty without one */
+static const char *shown(const char *path);
 static const char *image_abs(ObjcAnalysis *a, size_t k) { return k ? a->shipped[k - 1].abs : a->artifact_path; }
 static size_t image_ndylibs(ObjcAnalysis *a, size_t k) { return k ? a->shipped[k - 1].n_dylibs : a->n_dylibs; }
 static ObjcDylib *image_dylib(ObjcAnalysis *a, size_t k, size_t i) { return k ? &a->shipped[k - 1].dylibs[i] : &a->dylibs[i]; }
@@ -1052,7 +1054,7 @@ static int candidates(ObjcAnalysis *a, size_t k, const char *p, char (*cands)[PA
                 } else
                     return objc_fail(a, "escaping-dependency", NULL, 0,
                                      "%s: run path %s of %s is not inside the shipped root, so dyld could find the image elsewhere first",
-                                     p, rp[i], j ? a->shipped[j - 1].path : a->image_paths[0]);
+                                     p, rp[i], shown(j ? a->shipped[j - 1].path : a->image_paths[0]));
                 if (under(cands[(*nc)++], PATH_MAX, base, p + 7)) return objc_fail(a, "escaping-dependency", NULL, 0, "%s: too long", p);
             }
             if (!j) break;
@@ -1073,7 +1075,8 @@ static int add_shipped(ObjcAnalysis *a, size_t loader, const ObjcDylib *d, const
     if (!(g = realloc(a->shipped, (a->n_shipped + 1) * sizeof *g))) return objc_fail(a, "out-of-memory", NULL, 0, "shipped image");
     a->shipped = g; im = &g[a->n_shipped]; memset(im, 0, sizeof *im);
     im->loader = loader;
-    if (objc_file_sha256(found, h)) return objc_fail(a, "unreadable-dependency", NULL, 0, "%s: %s", found, strerror(errno));
+    if (objc_file_sha256(found, h))
+        return objc_fail(a, "unreadable-dependency", NULL, 0, "%s: %s", g_dep_sha[0] ? shown(found + k + (strcmp(rroot, "/") ? 1 : 0)) : found, strerror(errno));
     if (objc_set_string(&im->abs, found) || objc_set_string(&im->path, found + k + (strcmp(rroot, "/") ? 1 : 0)) ||
         objc_set_string(&im->sha256, h) || objc_set_string(&im->install, d->path) || objc_set_string(&im->how, d->how) ||
         objc_strv_push(&a->image_paths, &a->n_image_paths, im->path))
@@ -1081,13 +1084,14 @@ static int add_shipped(ObjcAnalysis *a, size_t loader, const ObjcDylib *d, const
     a->n_shipped++;
     idx = a->n_shipped;
     if (!utf8_ok((const unsigned char *)im->path)) return objc_fail(a, "malformed-input", NULL, 0, "a shipped image path is not UTF-8");
-    if (!(sub = objc_analysis_create()) || objc_set_string(&sub->artifact_path, found)) { objc_analysis_destroy(sub); return objc_fail(a, "out-of-memory", NULL, 0, "shipped image"); }
+    if (!(sub = objc_analysis_create()) || objc_set_string(&sub->artifact_path, found) ||
+        (g_dep_sha[0] && objc_set_string(&sub->artifact_name, shown(im->path)))) { objc_analysis_destroy(sub); return objc_fail(a, "out-of-memory", NULL, 0, "shipped image"); }
     sub->metadata_only = 1;
     rc = objc_collect_artifacts(sub);
     for (i = 0; i < sub->n_errors; i++)
-        objc_fail(a, sub->errors[i].code, sub->errors[i].slice, sub->errors[i].address, "shipped image %s: %s", im->path,
+        objc_fail(a, sub->errors[i].code, sub->errors[i].slice, sub->errors[i].address, "shipped image %s: %s", shown(im->path),
                   sub->errors[i].detail ? sub->errors[i].detail : "");
-    if (!rc && !sub->n_evidence && !sub->n_dylibs) rc = objc_fail(a, "no-x86_64-slice", NULL, 0, "shipped image %s has no x86_64 slice", im->path);
+    if (!rc && !sub->n_evidence && !sub->n_dylibs) rc = objc_fail(a, "no-x86_64-slice", NULL, 0, "shipped image %s has no x86_64 slice", shown(im->path));
     for (i = 0; !rc && i < sub->n_evidence; i++) {
         ObjcEvidence e = sub->evidence[i];
         if (e.kind != OBJC_EV_CLASS_DEF && e.kind != OBJC_EV_CATEGORY_DEF && e.kind != OBJC_EV_METHOD_DEF) continue;
@@ -1109,15 +1113,20 @@ static int add_shipped(ObjcAnalysis *a, size_t loader, const ObjcDylib *d, const
     return rc ? OBJC_CANNOT_MEASURE : OBJC_OK;
 }
 
-/* --dependency-map FILE: where each non-system load resolves, decided by the caller instead of candidates().
- * Its first line is "drydock-objc dependency map 1"; each other line LOADER TAB INSTALL TAB STATUS TAB FILE, LOADER
- * and FILE paths relative to --root (as the report's own paths are), INSTALL the load command's path as written,
- * STATUS found, missing, outside (resolved outside the root) or unknown-context (it depends on a loading context the
- * caller does not know), FILE "-" unless found. Every field non-empty, no control byte, no key twice. */
-typedef struct { char *loader, *install, *status, *file; } DepRec;
+/* --dependency-map FILE: where each non-system load resolves, decided by the caller instead of candidates(), and what
+ * each image is called. Its first line is "drydock-objc dependency map 1"; each other line is one of
+ *   image TAB FILE TAB NAME
+ *   load TAB LOADER TAB INSTALL TAB STATUS TAB FILE
+ * FILE and LOADER paths relative to --root, NAME what every message and report field calls that image, INSTALL the
+ * load command's path as written, STATUS found, missing, outside (resolved outside the root) or unknown-context (it
+ * depends on a loading context the caller does not know), FILE "-" unless found. Every field non-empty, no control
+ * byte; no image twice, no load key twice, and every image a load names, and the artifact, named. */
+typedef struct { char *loader, *install, *status, *file; size_t line; } DepRec;
+typedef struct { char *file, *name; } DepName;
 static DepRec *g_dep;
 static size_t g_ndep;
-static char g_dep_sha[65];
+static DepName *g_name;
+static size_t g_nname;
 #define DEP_MAP_MAX ((size_t)64 << 20)
 #define DEP_MAP_HEAD "drydock-objc dependency map 1\n"
 
@@ -1128,61 +1137,94 @@ static int dep_field_ok(const char *f) {
     return 1;
 }
 
-static int load_dependency_map(ObjcAnalysis *a, const char *path) {
+static const char *dep_name(const char *file) {
+    size_t i;
+    for (i = 0; i < g_nname; i++)
+        if (!strcmp(g_name[i].file, file)) return g_name[i].name;
+    return NULL;
+}
+
+/* What messages and the report call the image at PATH, relative to the root: its map name, or PATH. */
+static const char *shown(const char *path) {
+    const char *n = g_dep_sha[0] ? dep_name(path) : NULL;
+    return n ? n : path;
+}
+
+static int load_dependency_map(ObjcAnalysis *a, const char *path, const char *rel) {
     struct stat st;
     FILE *f;
     char *buf, *line, *next;
     size_t n, ln = 1, i;
-    if (objc_file_sha256(path, g_dep_sha) || stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+#define BAD(...) do { free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, __VA_ARGS__); } while (0)
+    if (objc_file_sha256(path, g_dep_sha) || stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        g_dep_sha[0] = 0;
         return objc_fail(a, "unreadable-input", NULL, 0, "dependency map %s", path);
+    }
     if ((unsigned long long)st.st_size > DEP_MAP_MAX) return objc_fail(a, "malformed-dependency-map", NULL, 0, "over %zu bytes", DEP_MAP_MAX);
     n = (size_t)st.st_size;
     if (!(buf = malloc(n + 1))) return objc_fail(a, "out-of-memory", NULL, 0, "dependency map");
     if (!(f = fopen(path, "rb")) || fread(buf, 1, n + 1, f) != n) { if (f) fclose(f); free(buf); return objc_fail(a, "unreadable-input", NULL, 0, "dependency map %s", path); }
     fclose(f);
     buf[n] = 0;
-    if (strlen(buf) != n || !utf8_ok((const unsigned char *)buf)) { free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "not UTF-8 text"); }
-    if (strncmp(buf, DEP_MAP_HEAD, sizeof DEP_MAP_HEAD - 1)) { free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "line 1: not \"drydock-objc dependency map 1\""); }
+    if (strlen(buf) != n || !utf8_ok((const unsigned char *)buf)) BAD("not UTF-8 text");
+    if (strncmp(buf, DEP_MAP_HEAD, sizeof DEP_MAP_HEAD - 1)) BAD("line 1: not \"drydock-objc dependency map 1\"");
     for (line = buf + sizeof DEP_MAP_HEAD - 1; *line; line = next) {
-        char *nl = strchr(line, '\n'), *fld[4];
-        int k = 0;
-        DepRec *g, r;
+        char *nl = strchr(line, '\n'), *fld[6];
+        int k = 1, want;
         ln++;
-        if (!nl) { free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "line %zu: no line end", ln); }
+        if (!nl) BAD("line %zu: no line end", ln);
         *nl = 0; next = nl + 1;
-        for (fld[k++] = line; k <= 4; ) {
+        fld[0] = line;
+        for (;;) {
             char *t = strchr(fld[k - 1], '\t');
             if (!t) break;
             *t = 0;
-            if (k == 4) { k = 5; break; }
+            if (k == 6) { k = 7; break; }
             fld[k++] = t + 1;
         }
-        if (k != 4 || !dep_field_ok(fld[0]) || !dep_field_ok(fld[1]) || !dep_field_ok(fld[2]) || !dep_field_ok(fld[3])) {
-            free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "line %zu: not four non-empty fields", ln);
-        }
-        if (strcmp(fld[2], "found") && strcmp(fld[2], "missing") && strcmp(fld[2], "outside") && strcmp(fld[2], "unknown-context")) {
-            free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "line %zu: status is not found, missing, outside or unknown-context", ln);
-        }
-        if (!strcmp(fld[2], "found") == !strcmp(fld[3], "-") || fld[0][0] == '/' || (strcmp(fld[3], "-") && fld[3][0] == '/')) {
-            free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "line %zu: a found load names a file relative to the root, any other \"-\"", ln);
-        }
-        for (i = 0; i < g_ndep; i++)
-            if (!strcmp(g_dep[i].loader, fld[0]) && !strcmp(g_dep[i].install, fld[1])) {
-                free(buf); return objc_fail(a, "malformed-dependency-map", NULL, 0, "line %zu: the same loader and install name twice", ln);
+        want = !strcmp(fld[0], "image") ? 3 : !strcmp(fld[0], "load") ? 5 : 0;
+        if (!want) BAD("line %zu: neither an image nor a load line", ln);
+        if (k != want) BAD("line %zu: %s line is not %d fields", ln, want == 3 ? "an image" : "a load", want);
+        for (i = 1; i < (size_t)want; i++)
+            if (!dep_field_ok(fld[i])) BAD("line %zu: an empty field, or one with a control byte", ln);
+        if (want == 3) {
+            DepName *g, r;
+            if (fld[1][0] == '/') BAD("line %zu: an image names a file relative to the root", ln);
+            if (dep_name(fld[1])) BAD("line %zu: the same image twice", ln);
+            r.file = strdup(fld[1]); r.name = strdup(fld[2]);
+            if (!r.file || !r.name || !(g = realloc(g_name, (g_nname + 1) * sizeof *g))) {
+                free(r.file); free(r.name); free(buf);
+                return objc_fail(a, "out-of-memory", NULL, 0, "dependency map");
             }
-        r.loader = strdup(fld[0]); r.install = strdup(fld[1]); r.status = strdup(fld[2]); r.file = strdup(fld[3]);
-        if (!r.loader || !r.install || !r.status || !r.file || !(g = realloc(g_dep, (g_ndep + 1) * sizeof *g))) {
-            free(r.loader); free(r.install); free(r.status); free(r.file); free(buf);
-            return objc_fail(a, "out-of-memory", NULL, 0, "dependency map");
+            g_name = g; g_name[g_nname++] = r;
+        } else {
+            DepRec *g, r;
+            if (strcmp(fld[3], "found") && strcmp(fld[3], "missing") && strcmp(fld[3], "outside") && strcmp(fld[3], "unknown-context"))
+                BAD("line %zu: status is not found, missing, outside or unknown-context", ln);
+            if (!strcmp(fld[3], "found") == !strcmp(fld[4], "-") || fld[1][0] == '/' || (strcmp(fld[4], "-") && fld[4][0] == '/'))
+                BAD("line %zu: a found load names a file relative to the root, any other \"-\"", ln);
+            for (i = 0; i < g_ndep; i++)
+                if (!strcmp(g_dep[i].loader, fld[1]) && !strcmp(g_dep[i].install, fld[2])) BAD("line %zu: the same loader and install name twice", ln);
+            r.loader = strdup(fld[1]); r.install = strdup(fld[2]); r.status = strdup(fld[3]); r.file = strdup(fld[4]); r.line = ln;
+            if (!r.loader || !r.install || !r.status || !r.file || !(g = realloc(g_dep, (g_ndep + 1) * sizeof *g))) {
+                free(r.loader); free(r.install); free(r.status); free(r.file); free(buf);
+                return objc_fail(a, "out-of-memory", NULL, 0, "dependency map");
+            }
+            g_dep = g; g_dep[g_ndep++] = r;
         }
-        g_dep = g; g_dep[g_ndep++] = r;
     }
+    for (i = 0; i < g_ndep; i++)
+        if (!dep_name(g_dep[i].loader) || (strcmp(g_dep[i].file, "-") && !dep_name(g_dep[i].file)))
+            BAD("line %zu: an image it names has no image line", g_dep[i].line);
+    if (!dep_name(rel)) BAD("the artifact has no image line");
     free(buf);
+#undef BAD
+    if (objc_set_string(&a->artifact_name, dep_name(rel))) return objc_fail(a, "out-of-memory", NULL, 0, "dependency map");
     return OBJC_OK;
 }
 
-/* Image K's load D by the dependency map: 1 with FOUND set, 0 when it is recorded as an error (the closure goes
- * on without it), or OBJC_CANNOT_MEASURE. */
+/* Image K's load D by the dependency map: 1 with FOUND set, 0 when it is recorded as an error or, weak and missing,
+ * is nothing dyld needs (the closure goes on without it), or OBJC_CANNOT_MEASURE. */
 static int mapped_dependency(ObjcAnalysis *a, size_t k, const ObjcDylib *d, const char *rroot, const char *rel, char found[PATH_MAX]) {
     const char *loader = k ? a->shipped[k - 1].path : rel, *code = NULL, *why = NULL;
     char joined[PATH_MAX], real[PATH_MAX];
@@ -1190,12 +1232,17 @@ static int mapped_dependency(ObjcAnalysis *a, size_t k, const ObjcDylib *d, cons
     size_t i, nroot = strlen(rroot);
     for (i = 0; i < g_ndep && (strcmp(g_dep[i].loader, loader) || strcmp(g_dep[i].install, d->path)); i++) ;
     if (i == g_ndep) { code = "unmapped-dependency"; why = "not in the dependency map"; }
-    else if (!strcmp(g_dep[i].status, "missing")) { code = "missing-dependency"; why = "missing, by the dependency map"; }
+    else if (!strcmp(g_dep[i].status, "missing")) {
+        if (!strcmp(d->how, "weak")) return 0;
+        code = "missing-dependency"; why = "missing, by the dependency map";
+    }
     else if (!strcmp(g_dep[i].status, "outside")) { code = "outside-dependency"; why = "resolved outside the shipped root, by the dependency map; not read"; }
     else if (!strcmp(g_dep[i].status, "unknown-context")) { code = "unknown-context-dependency"; why = "it depends on a loading context the dependency map does not know; not read"; }
     if (code) {
         objc_fail(a, code, d->slice, 0, "%s: %s", d->path, why);
-        if (a->n_errors && objc_set_string(&a->errors[a->n_errors - 1].dependency, d->path)) return OBJC_CANNOT_MEASURE;
+        if (a->n_errors && (objc_set_string(&a->errors[a->n_errors - 1].dependency, d->path) ||
+                            objc_set_string(&a->errors[a->n_errors - 1].loader, shown(loader))))
+            return OBJC_CANNOT_MEASURE;
         return 0;
     }
     if (snprintf(joined, sizeof joined, "%s/%s", rroot, g_dep[i].file) >= (int)sizeof joined || !realpath(joined, real) ||
@@ -1216,7 +1263,7 @@ static int shipped_closure(ObjcAnalysis *a, const char *rroot, const char *rel, 
             size_t nc, c, nfound = 0;
             if (!*d->path) { status = objc_fail(a, "unsupported-dependency", d->slice, 0, "(malformed) (%s)", d->how); continue; }
             if (system_path(d->path)) continue;
-            if (strcmp(d->how, "load") && strcmp(d->how, "reexport")) {
+            if (strcmp(d->how, "load") && strcmp(d->how, "reexport") && (!g_dep_sha[0] || strcmp(d->how, "weak"))) {
                 status = objc_fail(a, "unsupported-dependency", d->slice, 0, "%s (%s): a shipped image loaded %s may not be loaded, or loaded late",
                                    d->path, d->how, d->how);
                 continue;
@@ -1278,7 +1325,7 @@ static int shipped_closure(ObjcAnalysis *a, const char *rroot, const char *rel, 
             const ObjcEvidence *y = &a->evidence[j];
             if (y->kind == OBJC_EV_CLASS_DEF && y->name && !strcmp(x->name, y->name))
                 status = objc_fail(a, "ambiguous-class", NULL, 0, "class %s is defined by both %s and %s", x->name,
-                                   a->image_paths[x->image], a->image_paths[y->image]);
+                                   shown(a->image_paths[x->image]), shown(a->image_paths[y->image]));
         }
     }
     return status;
@@ -1575,15 +1622,20 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
         if (i) raw(o, ", ");
         /* A report of one image keeps its bytes; a shipped closure says what it is and what it exempts. */
         if (a->n_shipped && !strcmp(LIMITS[i], LIMIT_ALONE)) {
-            jstr(o, "the shipped closure is the artifact and the non-system images it loads, found inside the shipped root "
-                    "through @rpath, @loader_path and @executable_path; one missing, outside the root, found twice, or loaded "
-                    "weak, lazy or upward is cannot-measure");
+            if (g_dep_sha[0])
+                jstr(o, "the shipped closure is the artifact and the non-system images it loads, where the dependency map "
+                        "resolves them; one the map does not find inside the root, or loaded lazy or upward, is cannot-measure, "
+                        "and a weak load the map finds missing is no load");
+            else
+                jstr(o, "the shipped closure is the artifact and the non-system images it loads, found inside the shipped root "
+                        "through @rpath, @loader_path and @executable_path; one missing, outside the root, found twice, or loaded "
+                        "weak, lazy or upward is cannot-measure");
             if (volume) { raw(o, ", "); jstr(o, "absolute paths were resolved inside the root as installed at /"); }
             for (j = 0; j < a->n_shipped; j++) {
                 char buf[4096];
                 snprintf(buf, sizeof buf, "shipped image %s (sha256 %s) is measured by its interface: its classes, categories, "
                          "methods and loads close the artifact's sends into it; its own code is not read, exempt by these pinned bytes",
-                         a->shipped[j].path, a->shipped[j].sha256);
+                         shown(a->shipped[j].path), a->shipped[j].sha256);
                 raw(o, ", "); jstr(o, buf);
             }
         } else jstr(o, LIMITS[i]);
@@ -1677,7 +1729,7 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
         key(o, "shipped_images", 0); raw(o, "[");
         for (i = 0; i < a->n_shipped; i++) {
             if (i) raw(o, ", ");
-            raw(o, "{"); kstr(o, "path", a->shipped[i].path, 1); kstr(o, "sha256", a->shipped[i].sha256, 0); raw(o, "}");
+            raw(o, "{"); kstr(o, "path", shown(a->shipped[i].path), 1); kstr(o, "sha256", a->shipped[i].sha256, 0); raw(o, "}");
         }
         raw(o, "]");
     }
@@ -1809,9 +1861,9 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
     /* Each shipped image: what loads it and how, its own loads, and its classes; its code is not read. */
     for (i = 0; i < a->n_shipped; i++) {
         const ObjcShipped *d = &a->shipped[i];
-        raw(o, ",\n  {"); kstr(o, "path", d->path, 1); kstr(o, "sha256", d->sha256, 0);
+        raw(o, ",\n  {"); kstr(o, "path", shown(d->path), 1); kstr(o, "sha256", d->sha256, 0);
         key(o, "slices", 0); raw(o, "[\"x86_64\"]");
-        kstr(o, "loaded_by", a->image_paths[d->loader], 0); kstr(o, "load", d->how, 0); kstr(o, "install_name", d->install, 0);
+        kstr(o, "loaded_by", shown(a->image_paths[d->loader]), 0); kstr(o, "load", d->how, 0); kstr(o, "install_name", d->install, 0);
         key(o, "dependencies", 0); raw(o, "[");
         for (j = 0; j < d->n_dylibs; j++) {
             const char *role = a->rt_image_role ? objc_floor_role(a, d->dylibs[j].path) : NULL;
@@ -1833,7 +1885,7 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
         const ObjcEvidence *e = &a->evidence[s->evidence];
         raw(o, i ? ",\n  " : "\n  ");
         raw(o, "{"); kstr(o, "id", f->id, 1); kstr(o, "path", artifact_rel, 0);
-        if (a->n_shipped) kstr(o, "image", f->image ? a->image_paths[f->image - 1] : NULL, 0);
+        if (a->n_shipped) kstr(o, "image", f->image ? shown(a->image_paths[f->image - 1]) : NULL, 0);
         kstr(o, "slice", e->slice, 0);
         kaddr(o, "site", e->address, 0);
         if (e->incoming) kaddr(o, "incoming", e->incoming, 0); else kstr(o, "incoming", NULL, 0);
@@ -1867,7 +1919,7 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
         raw(o, i ? ",\n  " : "\n  ");
         raw(o, "{"); kstr(o, "code", a->errors[i].code, 1); kstr(o, "slice", a->errors[i].slice, 0);
         kaddr(o, "address", a->errors[i].address, 0); kstr(o, "detail", a->errors[i].detail, 0);
-        if (a->errors[i].dependency) kstr(o, "dependency", a->errors[i].dependency, 0);
+        if (a->errors[i].dependency) { kstr(o, "dependency", a->errors[i].dependency, 0); kstr(o, "loader", a->errors[i].loader, 0); }
         raw(o, "}");
     }
     raw(o, "]}\n");
@@ -2892,9 +2944,10 @@ int main(int argc, char **argv) {
         return 4;
     }
     a->object_dirs = object_dirs; a->n_object_dirs = n_object_dirs;
+    if (dep_map) rc = load_dependency_map(a, dep_map, rel);
     {
         char h[65];
-        if (objc_file_sha256(rart, h)) rc = objc_fail(a, "unreadable-artifact", NULL, 0, "%s: %s", rart, strerror(errno));
+        if (objc_file_sha256(rart, h)) rc = objc_fail(a, "unreadable-artifact", NULL, 0, "%s: %s", g_dep_sha[0] ? shown(rel) : rart, strerror(errno));
         else if (objc_set_string(&a->artifact_sha256, h)) rc = OBJC_CANNOT_MEASURE;
     }
     if (!rc) rc = load_manifest(a, rrefs, &ref_inputs, manifest_sha);
@@ -2907,7 +2960,6 @@ int main(int argc, char **argv) {
     if (!rc && link_map) rc = load_link_map(a, link_map, evidence);
     if (!rc && dsym) rc = load_dsym(a, dsym);
     if (!rc && !dsym) rc = rows_without_inlining(a);
-    if (!rc && dep_map) rc = load_dependency_map(a, dep_map);
     if (!rc && receipt) rc = objc_load_source_receipt(a, receipt);
     if (!rc && exceptions) rc = load_exceptions(a, exceptions);
     if (!rc) rc = objc_load_references(a);
@@ -2933,7 +2985,7 @@ int main(int argc, char **argv) {
     for (k = 0; k < a->n_findings; k++)
         if ((a->findings[k].verdict == OBJC_UNSUPPORTED || a->findings[k].verdict == OBJC_UNRESOLVED) && !a->findings[k].deviation) blocking = 1;
     memset(&o, 0, sizeof o);
-    write_report(&o, a, mode, rel, manifest_sha, &ref_inputs, evidence, evidence ? be_sha : NULL, analyzer_id, rc == OBJC_OK, volume);
+    write_report(&o, a, mode, shown(rel), manifest_sha, &ref_inputs, evidence, evidence ? be_sha : NULL, analyzer_id, rc == OBJC_OK, volume);
     if (o.bad) {
         fprintf(stderr, "objc-compat: no report written: %s\n", o.why);
         free(o.b); objc_analysis_destroy(a);

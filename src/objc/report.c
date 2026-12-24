@@ -163,7 +163,7 @@ void objc_analysis_destroy(ObjcAnalysis *a) {
         free(b->receiver); free(b->method_kind); free(b->provenance);
     }
     for (i = 0; i < a->n_errors; i++) {
-        free(a->errors[i].code); free(a->errors[i].slice); free(a->errors[i].detail); free(a->errors[i].dependency);
+        free(a->errors[i].code); free(a->errors[i].slice); free(a->errors[i].detail); free(a->errors[i].dependency); free(a->errors[i].loader);
     }
     for (i = 0; i < a->n_signatures; i++) free_signature(&a->signatures[i]);
     for (i = 0; i < a->n_classes; i++) { free(a->classes[i].name); free(a->classes[i].super); }
@@ -171,7 +171,7 @@ void objc_analysis_destroy(ObjcAnalysis *a) {
     free(a->evidence); free(a->bindings); free(a->errors); free(a->signatures); free(a->classes);
     free(a->sends);
     destroy_pipeline(a);
-    free(a->artifact_path); free(a->binding_receipt_path); free(a->signatures_path); free(a->facts_path);
+    free(a->artifact_path); free(a->artifact_name); free(a->binding_receipt_path); free(a->signatures_path); free(a->facts_path);
     for (i = 0; i < a->n_rpaths; i++) free(a->rpaths[i]);
     free(a->rpaths);
     for (i = 0; i < a->n_image_paths; i++) free(a->image_paths[i]);

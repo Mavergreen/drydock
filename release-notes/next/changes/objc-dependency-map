@@ -1,1 +1,1 @@
-drydock-objc analyze --dependency-map takes where each shipped library a binary loads was found, instead of searching the root for it.
+drydock-objc analyze --dependency-map takes where each shipped library a binary loads was found, and what to call each image, instead of searching the root for it.

@@ -151,6 +151,7 @@ typedef struct {
     uint64_t address;
     char *detail;
     char *dependency;   /* the install name a dependency error is about, under --dependency-map; else NULL */
+    char *loader;       /* with dependency: the image that loads it, by its name in the map */
 } ObjcError;
 
 /* A declared result, from the SDK signature companion (tools/objc-sdk-inventory.c header), with
@@ -293,6 +294,8 @@ typedef struct {
 
 typedef struct {
     char *artifact_path;
+    char *artifact_name;          /* under --dependency-map: what messages call the artifact; else NULL */
+#define OBJC_ARTIFACT_NAME(a) ((a)->artifact_name ? (a)->artifact_name : (a)->artifact_path)
     char *binding_receipt_path;   /* optional */
     char *signatures_path;        /* optional: companion signatures, schema 1 */
     char *facts_path;             /* optional: eleven-column SDK facts, for superclasses */

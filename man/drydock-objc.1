@@ -175,14 +175,24 @@ Exit status of \fBrefresh\fR:
 .fi
 .SS Dependency maps
 \fBanalyze \-\-dependency\-map FILE\fR resolves each non-system load of the artifact and of the images it reaches by the map, not from the files under \fB\-\-root\fR, for a caller that has already resolved them, as \fBdrydock\-verdict\fR has.
+It also names each image.
 Its first line is \fBdrydock\-objc dependency map 1\fR.
-Every other line, each ended by a newline, is \fILOADER\fR TAB \fIINSTALL\fR TAB \fISTATUS\fR TAB \fIFILE\fR:
-\fILOADER\fR the loading image\(aqs real path relative to \fB\-\-root\fR, as the report names images; \fIINSTALL\fR the load command\(aqs path as written; \fISTATUS\fR \fBfound\fR, \fBmissing\fR, \fBoutside\fR (it resolves outside the root) or \fBunknown\-context\fR (it depends on a loading context the caller does not know); and \fIFILE\fR the found file relative to \fB\-\-root\fR, or \fB\-\fR for any other status.
-No field is empty or holds a control byte, and no \fILOADER\fR and \fIINSTALL\fR come twice.
+Every other line, each ended by a newline, is either \fBimage\fR TAB \fIFILE\fR TAB \fINAME\fR or \fBload\fR TAB \fILOADER\fR TAB \fIINSTALL\fR TAB \fISTATUS\fR TAB \fIFILE\fR.
+In an \fBimage\fR line, \fIFILE\fR is an image\(aqs real path relative to \fB\-\-root\fR, and \fINAME\fR is what every message and report field calls it.
+In a \fBload\fR line, \fILOADER\fR is the loading image\(aqs real path relative to \fB\-\-root\fR and \fIINSTALL\fR is the load command\(aqs path as written.
+\fISTATUS\fR is \fBfound\fR, \fBmissing\fR, \fBoutside\fR (it resolves outside the root) or \fBunknown\-context\fR (it depends on a loading context the caller does not know).
+\fIFILE\fR is the found file relative to \fB\-\-root\fR, or \fB\-\fR for any other status.
+No field is empty or holds a control byte.
+No image comes twice, and no \fILOADER\fR and \fIINSTALL\fR do.
+The artifact, each \fILOADER\fR and each found \fIFILE\fR has an \fBimage\fR line.
 A \fBfound\fR file is read as a shipped image, and must be a regular file inside the root.
-Any other status, and a load the map does not name, is an error that names the install name under \fBdependency\fR: \fBmissing\-dependency\fR, \fBoutside\-dependency\fR, \fBunknown\-context\-dependency\fR or \fBunmapped\-dependency\fR.
+A weak load is a load like any other, except that a weak load the map calls \fBmissing\fR is no load and no error.
+A lazy or upward load is \fBunsupported\-dependency\fR, as without a map.
+Any other status, and a load the map does not name, is an error that names the install name under \fBdependency\fR and its loader\(aqs name under \fBloader\fR.
+The error is \fBmissing\-dependency\fR, \fBoutside\-dependency\fR, \fBunknown\-context\-dependency\fR or \fBunmapped\-dependency\fR.
 The analysis goes on without that image, so its sends are still classified, and exits 4.
-A map that cannot be read is \fBunreadable\-input\fR; one that breaks these rules, or a \fBfound\fR file that is not a regular file inside the root, is \fBmalformed\-dependency\-map\fR; each exits 4.
+A map that cannot be read is \fBunreadable\-input\fR and exits 4.
+A map that breaks these rules, or a \fBfound\fR file that is not a regular file inside the root, is \fBmalformed\-dependency\-map\fR and also exits 4.
 It does not take \fB\-\-root\-kind volume\fR (exit 2).
 The report records the map\(aqs SHA-256 under \fBdependency_map\fR.
 .SS Functions the build inlined

@@ -3435,7 +3435,7 @@ static int collect_image(ObjcAnalysis *a, uint8_t *buf, size_t size) {
             return objc_fail(a, "malformed-macho", NULL, 0, "byte-swapped thin Mach-O");
         }
     } else {
-        return objc_fail(a, "malformed-macho", NULL, 0, "%s: not a Mach-O file", a->artifact_path);
+        return objc_fail(a, "malformed-macho", NULL, 0, "%s: not a Mach-O file", OBJC_ARTIFACT_NAME(a));
     }
     if (!measured && !status) status = objc_fail(a, "no-x86_64-slice", NULL, 0, "fat file without an x86_64 slice");
     if (status) return OBJC_CANNOT_MEASURE;
@@ -3452,17 +3452,17 @@ int objc_collect_artifacts(ObjcAnalysis *a) {
     if (!(f = fopen(a->artifact_path, "rb")) || fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode)) {
         int e = errno;
         if (f) fclose(f);
-        return objc_fail(a, "unreadable-artifact", NULL, 0, "%s: %s", a->artifact_path, strerror(e ? e : EINVAL));
+        return objc_fail(a, "unreadable-artifact", NULL, 0, "%s: %s", OBJC_ARTIFACT_NAME(a), strerror(e ? e : EINVAL));
     }
     if (st.st_size < 4 || (uint64_t)st.st_size > (uint64_t)SIZE_MAX / 2) {
         fclose(f);
-        return objc_fail(a, "malformed-macho", NULL, 0, "%s: implausible size", a->artifact_path);
+        return objc_fail(a, "malformed-macho", NULL, 0, "%s: implausible size", OBJC_ARTIFACT_NAME(a));
     }
     size = (size_t)st.st_size;
     if (!(buf = malloc(size))) { fclose(f); return objc_fail(a, "out-of-memory", NULL, 0, "artifact"); }
     if (fread(buf, 1, size, f) != size) {
         free(buf); fclose(f);
-        return objc_fail(a, "unreadable-artifact", NULL, 0, "%s: short read", a->artifact_path);
+        return objc_fail(a, "unreadable-artifact", NULL, 0, "%s: short read", OBJC_ARTIFACT_NAME(a));
     }
     fclose(f);
     status = collect_image(a, buf, size);
@@ -3481,22 +3481,23 @@ int objc_image_open(ObjcAnalysis *a, const char *path, ObjcImage **out) {
     uint8_t *buf, *slice = NULL;
     size_t size, len = 0;
     uint32_t magic, cpu = 0, sub = 0;
+    const char *name = a->artifact_path && !strcmp(path, a->artifact_path) ? OBJC_ARTIFACT_NAME(a) : path;
     *out = NULL;
     if (!(f = fopen(path, "rb")) || fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode)) {
         int e = errno;
         if (f) fclose(f);
-        return objc_fail(a, "unreadable-artifact", NULL, 0, "%s: %s", path, strerror(e ? e : EINVAL));
+        return objc_fail(a, "unreadable-artifact", NULL, 0, "%s: %s", name, strerror(e ? e : EINVAL));
     }
-    if (st.st_size < 4 || (uint64_t)st.st_size > (uint64_t)SIZE_MAX / 2) { fclose(f); return objc_fail(a, "malformed-macho", NULL, 0, "%s: implausible size", path); }
+    if (st.st_size < 4 || (uint64_t)st.st_size > (uint64_t)SIZE_MAX / 2) { fclose(f); return objc_fail(a, "malformed-macho", NULL, 0, "%s: implausible size", name); }
     size = (size_t)st.st_size;
     if (!(buf = malloc(size))) { fclose(f); return objc_fail(a, "out-of-memory", NULL, 0, "image"); }
-    if (fread(buf, 1, size, f) != size) { free(buf); fclose(f); return objc_fail(a, "unreadable-artifact", NULL, 0, "%s: short read", path); }
+    if (fread(buf, 1, size, f) != size) { free(buf); fclose(f); return objc_fail(a, "unreadable-artifact", NULL, 0, "%s: short read", name); }
     fclose(f);
     memcpy(&magic, buf, 4);
     if (magic == FAT_MAGIC || magic == FAT_CIGAM) {
         uint32_t narch, i;
         int swapped;
-        if (mfat_parse(buf, size, &narch, &swapped) != 0) { free(buf); return objc_fail(a, "malformed-macho", NULL, 0, "%s: fat header does not validate", path); }
+        if (mfat_parse(buf, size, &narch, &swapped) != 0) { free(buf); return objc_fail(a, "malformed-macho", NULL, 0, "%s: fat header does not validate", name); }
         for (i = 0; i < narch; i++) {
             mfat_arch ar;
             mfat_get(buf, swapped, i, &ar);
@@ -3506,13 +3507,13 @@ int objc_image_open(ObjcAnalysis *a, const char *path, ObjcImage **out) {
         memcpy(&cpu, buf + 4, 4); memcpy(&sub, buf + 8, 4);
         if (cpu == CPU_TYPE_X86_64) { slice = buf; len = size; }
     }
-    if (!slice) { free(buf); return objc_fail(a, "no-x86_64-slice", NULL, 0, "%s has no x86_64 slice", path); }
+    if (!slice) { free(buf); return objc_fail(a, "no-x86_64-slice", NULL, 0, "%s has no x86_64 slice", name); }
     if (!(im = calloc(1, sizeof *im))) { free(buf); return objc_fail(a, "out-of-memory", NULL, 0, "image"); }
     im->buf = buf; im->size = size; im->s.a = a; im->s.quiet = 1; im->c.s = &im->s;
     ma_describe(cpu, sub, im->s.slice);
     if (mi_wrap(slice, len, &im->s.im) != 0 || im->s.im.hdr->filetype == MH_OBJECT) {
         free(buf); free(im);
-        return objc_fail(a, "malformed-macho", "x86_64", 0, "%s: not a linked 64-bit Mach-O image", path);
+        return objc_fail(a, "malformed-macho", "x86_64", 0, "%s: not a linked 64-bit Mach-O image", name);
     }
     if (load_tables(&im->s, &im->c)) { objc_image_close(im); return OBJC_CANNOT_MEASURE; }
     *out = im;
