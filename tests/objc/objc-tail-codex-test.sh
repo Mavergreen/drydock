@@ -25,11 +25,16 @@ IDS='curve25519_x25519base curve25519_x25519base_alt edwards25519_scalarmulbase 
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-tail-codex.XXXXXX")
 passed=
 trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
-# The records scope the artifact by its path under --root, its own directory here.
-sed "s|\"artifact_glob\": \"codex\"|\"artifact_glob\": \"$(basename "$A")\"|" "$X" >"$T/x.json"
-[ "$(grep -c "\"artifact_glob\": \"$(basename "$A")\"" "$T/x.json")" = 4 ] || fail 'the fixture does not hold four records'
+# The records scope the artifact by its path under --root, its own directory here, a literal name.
+B=$(basename "$A")
+case $B in *[\"\\*?[]*) fail "the artifact's name '$B' is not a literal JSON string" ;; esac
+awk -v b="$B" -v k='"artifact_glob": "codex"' '{ i = index($0, k); if (i) $0 = substr($0, 1, i - 1) "\"artifact_glob\": \"" b "\"" substr($0, i + length(k)) } 1' \
+  "$X" >"$T/x.json"
+[ "$(grep -cF "\"artifact_glob\": \"$B\"" "$T/x.json")" = 4 ] || fail 'the fixture does not hold four records'
 for id in $IDS; do printf '%s\t%s\t%s\n' "$T/x.json" "$id" "$REASON"; done >"$T/x.list"
 
+# keys REPORT: each finding as SLICE@SITE[/INCOMING] SELECTOR, sorted; a receiver may close differently from one run to another.
+keys() { sed -n 's/^ *{"id": "\([^@"]*\)@\(0x[0-9a-fx/]*\):.* \([^ "]*\)\]", "path": .*/\1@\2 \3/p' "$1" | LC_ALL=C sort; }
 # analyze NAME [ARGS...]: a strict analysis of the artifact, report $T/NAME.json, stderr $T/NAME.err, exit $rc.
 analyze() {
   an=$1; shift
@@ -50,9 +55,19 @@ if [ -n "$I" ]; then
   [ "$rc" = 4 ] || fail "without the excuses: exit $rc, want 4"
   grep -F 'provider-foreign-entry' "$T/base.json" | grep -F '(in _aws_lc_0_45_0_edwards25519_scalarmulbase)' >/dev/null ||
     fail "without the excuses: no aws-lc provider-foreign-entry; $(grep -c '^objc-compat: blocking: ' "$T/base.err") blocking"
-  echo "without the excuses: exit $rc, $(grep -c '^objc-compat: blocking: ' "$T/base.err") blocking, the aws-lc foreign entry present"
+  [ "$(grep -c '^objc-compat: blocking: .* unresolved: ' "$T/base.err")" = 23 ] &&
+    [ "$(grep -c '^objc-compat: blocking: .* unsupported: ' "$T/base.err")" = 3 ] &&
+    [ "$(grep -c '^objc-compat: blocking: ' "$T/base.err")" = 26 ] ||
+    fail "without the excuses: $(grep -c '^objc-compat: blocking: ' "$T/base.err") blocking, want 23 unresolved and 3 unsupported"
+  echo "without the excuses: exit $rc, 26 blocking (23 unresolved, 3 unsupported), the aws-lc foreign entry present"
   analyze excused "$@" --exceptions "$T/x.list"
   ! grep -F 'provider-foreign-entry' "$T/excused.json" >/dev/null || fail 'with the excuses: a foreign entry is still reported'
+  grep -F '"errors": []' "$T/excused.json" >/dev/null || fail 'with the excuses: the report has errors'
+  # The excuses only change verdicts: every finding of the run without them is still there, now none blocking.
+  keys "$T/base.json" >"$T/base.keys"; keys "$T/excused.json" >"$T/excused.keys"
+  [ "$(wc -l <"$T/base.keys" | tr -d ' ')" = 438 ] || fail "without the excuses: $(wc -l <"$T/base.keys" | tr -d ' ') findings, want 438"
+  cmp -s "$T/base.keys" "$T/excused.keys" || fail "with the excuses: the findings differ: $(diff "$T/base.keys" "$T/excused.keys" | head -4 | tr '\n' ' ')"
+  grep -F '"unsupported": 0, "unresolved": 0}' "$T/excused.json" >/dev/null || fail 'with the excuses: a finding is still blocking'
   echo "with the excuses: exit $rc, $(grep -c '^objc-compat: blocking: ' "$T/excused.err") blocking, no foreign entry"
 else
   echo 'no DRYDOCK_CODEX_INPUTS: the excuse lines alone'
