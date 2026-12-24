@@ -113,12 +113,12 @@ A load found with no x86_64 slice, a blocker, remedy \fBrebuild\fR; a weak one, 
 .IP \[bu] 2
 A load outside the input, by an absolute path that is not a system one, through a link that leaves the input, or of an image in \fB\-\-executable\fR\(aqs tree that cannot be read, speculative, remedy \fBnone-known\fR.
 An unreadable \fB\-\-executable\fR is read as no executable at all.
-One that resolves outside its directory\(aqs parent, has no x86_64 slice, or is not a readable Mach-O is said so on stderr, and its \fBLC_RPATH\fRs are not searched.
+One that resolves outside its directory\(aqs parent, has no x86_64 slice, or is not a readable Mach-O is said so on stderr, and its \fBLC_RPATH\fRs are not searched; one whose path runs through more than 32 links cannot be read.
 The verdict reads the same on every host, whatever it holds at that path.
 .IP \[bu] 2
 A load found only when names are compared without regard to ASCII case, a note, its evidence \fBresolved-case-insensitively\fR and the member it reached: 10.9.5\(aqs dyld, on a case-insensitive HFS+ volume, loaded \fBlibfoo.dylib\fR for \fBlibFoo.dylib\fR.
 .IP \[bu] 2
-A load whose path passes through a link cycle, or through more than 32 links, an \fBexamined\fR blocker at the link, subject \fBneeded by \fIADDRESS\fR, the loader, its evidence \fBproblem\fR \fBlink cycle\fR or \fBmore than 32 links\fR: 10.9.5\(aqs dyld refused the load (\(lqstat() failed with errno=62\(rq), and loaded one through 32 links but not 33.
+A load whose path passes through a link cycle, or through more than 32 links in all, those of every component counted, an \fBexamined\fR blocker at the link, subject \fBneeded by \fIADDRESS\fR, the loader, its evidence \fBproblem\fR \fBlink cycle\fR or \fBmore than 32 links\fR: 10.9.5\(aqs dyld refused the load (\(lqstat() failed with errno=62\(rq), and loaded one through 32 links but not 33.
 In \fB\-\-executable\fR\(aqs tree, outside the input, such a load is speculative, its status \fBcycle\fR.
 The load itself gets no second finding.
 .RE

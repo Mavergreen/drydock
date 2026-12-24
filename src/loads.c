@@ -1167,7 +1167,10 @@ int mld_executable_check(const mld_opts *o) {
     node *n = NULL;
     int why = 0;
     if (!o->exec_confine) phys = dup_s(o->executable);
-    else if (confine_resolve(o->exec_confine, o->executable, &phys) <= 0) return MLD_XC_OUTSIDE;
+    else {
+        int in = confine_resolve(o->exec_confine, o->executable, &phys);
+        if (in <= 0) return in < 0 ? MLD_XC_LINKS : MLD_XC_OUTSIDE;
+    }
     if (!phys) return MLD_XC_UNREADABLE;
     int r = load_host(phys, &n, &why);
     free(phys);

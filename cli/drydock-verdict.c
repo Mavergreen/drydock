@@ -222,8 +222,13 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
     unsigned char exe_sha[32], floor_sha[32], exports_sha[32];
     const char *exe_name = NULL;
     if (o->executable) {
+        errno = 0;
         if (sha256_file(o->executable, exe_sha) != 0) {
-            fprintf(stderr, "drydock-verdict: --executable %s: cannot be read\n", o->executable);
+            if (errno == ELOOP)
+                fprintf(stderr, "drydock-verdict: --executable %s: it resolves through more than 32 links, so it cannot be read\n",
+                        o->executable);
+            else
+                fprintf(stderr, "drydock-verdict: --executable %s: cannot be read\n", o->executable);
             return 4;
         }
         exe_name = strrchr(o->executable, '/') ? strrchr(o->executable, '/') + 1 : o->executable;

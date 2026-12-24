@@ -31,6 +31,7 @@ typedef struct {
 typedef struct {
     char *address; mw_kind kind; uint64_t size; unsigned char sha256[32];
     char *problem, *link_target;
+    unsigned link_hops;    /* as mw_member's */
     char *staged;          /* host path of its staged copy, or NULL when its kind needs none */
     uint32_t filetype;     /* MH_* of the image staged (the x86_64 slice of a fat file), else 0 */
     vd_image img[2];       /* the image of `staged` and of `staged_h` */

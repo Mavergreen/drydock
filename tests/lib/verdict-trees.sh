@@ -29,7 +29,8 @@ vt_stub() {
 # The parity table: a load of t/bin/x, then its status with the directory holding t read from the host, confined to
 # it (confine_resolve), and read by name (the verdict's lookup), as a directory or as a zip of t. A link cycle, a
 # chain of more links than the budget, and a path through more of them are each a cycle all three ways; only a link
-# that leads out is outside. @fold: as the host's volume compares case; the lookup finds a name differing only in
+# that leads out is outside. A path counts every link the kernel crosses: pl and a 31-link chain are 32, found; pl
+# and a 32-link chain are 33, refused (10.9.5: "stat() failed with errno=62"). @fold: as the host's volume compares case; the lookup finds a name differing only in
 # case, flagged. 10.9.5's dyld loaded a path through 32
 # links and refused one through 33 ("stat() failed with errno=62").
 VT_PARITY='@loader_path/../lib/plain.dylib found found
@@ -47,6 +48,8 @@ VT_PARITY='@loader_path/../lib/plain.dylib found found
 @loader_path/../lib/chain.dylib cycle cycle
 @loader_path/../h/l1/../l2/../l3/../l4/../l5/../l6/../l7/../l8/../l9/../l10/../l11/../l12/../l13/../l14/../l15/../l16/../l17/../l18/../l19/../l20/../l21/../l22/../l23/../l24/../l25/../l26/../l27/../l28/../l29/../l30/../l31/../l32/hop32.dylib found found
 @loader_path/../h/l1/../l2/../l3/../l4/../l5/../l6/../l7/../l8/../l9/../l10/../l11/../l12/../l13/../l14/../l15/../l16/../l17/../l18/../l19/../l20/../l21/../l22/../l23/../l24/../l25/../l26/../l27/../l28/../l29/../l30/../l31/../l32/../l33/hop.dylib cycle cycle
+@loader_path/../lib/pl/c31.dylib found found
+@loader_path/../lib/pl/c32.dylib cycle cycle
 @loader_path/../lib/Fold.dylib @fold found-folded'
 
 # vt_parity SYS DIR: DIR/t, whose bin/x makes every load of VT_PARITY, each a dylib of its own install name.
@@ -94,7 +97,19 @@ vt_parity() {
   while [ $_c -le 33 ]; do ln -s d "$_d/h/l$_c"; _c=$((_c + 1)); done
   cp "$_base/stubs/s14.dylib" "$_d/h/d/hop32.dylib"
   cp "$_base/stubs/s15.dylib" "$_d/h/d/hop.dylib"
-  cp "$_base/stubs/s16.dylib" "$_d/lib/fold.dylib"
+  cp "$_base/stubs/s18.dylib" "$_d/lib/fold.dylib"
+  # pl -> pd, then chains of 31 and 32 links in pd (and one of 33, for the walk): 32 and 33 links through pl
+  mkdir -p "$_d/lib/pd/k"
+  ln -s pd "$_d/lib/pl"
+  for _n in 31 32 33; do
+    ln -s k/c${_n}x1 "$_d/lib/pd/c$_n.dylib"
+    _c=1
+    while [ $_c -lt $((_n - 1)) ]; do ln -s c${_n}x$((_c + 1)) "$_d/lib/pd/k/c${_n}x$_c"; _c=$((_c + 1)); done
+    ln -s ../r$_n.dylib "$_d/lib/pd/k/c${_n}x$_c"
+  done
+  cp "$_base/stubs/s16.dylib" "$_d/lib/pd/r31.dylib"
+  cp "$_base/stubs/s17.dylib" "$_d/lib/pd/r32.dylib"
+  cp "$_base/stubs/s17.dylib" "$_d/lib/pd/r33.dylib"
   rm -rf "$_base/stubs"
 }
 

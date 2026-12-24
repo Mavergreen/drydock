@@ -103,6 +103,7 @@ typedef struct {
 #define MLD_XC_OUTSIDE    1   /* it resolves outside exec_confine */
 #define MLD_XC_NO_SLICE   2   /* it has no x86_64 slice */
 #define MLD_XC_UNREADABLE 3   /* it cannot be read as a Mach-O */
+#define MLD_XC_LINKS      4   /* its path runs through more than 32 links */
 int mld_executable_check(const mld_opts *o);
 int mld_resolve_opts(const char *file, const mld_floor *floor, const mld_opts *o,
                      void (*row)(const mld_row *, void *), void *ctx);

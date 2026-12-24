@@ -295,6 +295,7 @@ static int visit(const mw_member *mm, void *ctx) {
     m->address = renamed(b, mm->address);
     m->problem = mm->problem ? strdup(mm->problem) : NULL;
     m->link_target = renamed(b, mm->link_target);
+    m->link_hops = mm->link_hops;
     if (!m->address || (mm->problem && !m->problem) || (mm->link_target && !m->link_target)) {
         free(m->address); free(m->problem); free(m->link_target);
         return MW_NOMEM;

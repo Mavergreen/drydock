@@ -404,6 +404,28 @@ has chain "link_budget: a blocker at the chain, more than 32 links" \
      "$(remedy none-known "the member could not be examined" false)")"
 lacks chain "link_budget: no load finding beside it" '"check":"loads"'
 
+# ---- link_budget_path: the links of every component count, as the kernel counts them ----
+mkchain() {  # DIR N: DIR/chain.dylib through N links to DIR/real.dylib
+  mkdir -p "$1/ch"
+  ln -s ch/c1 "$1/chain.dylib"
+  k=1; while [ $k -lt $(($2 - 1)) ]; do ln -s c$((k + 1)) "$1/ch/c$k"; k=$((k + 1)); done
+  ln -s ../real.dylib "$1/ch/c$k"
+  cp "$B/chain.dylib" "$1/real.dylib"
+}
+vt_stub "$B/sys" "$B/lchain.dylib" @loader_path/l/chain.dylib ch || exit 1
+for n in 31 32; do
+  mkdir -p "$T/run/P$n" && mkchain "$T/run/P$n/d" $n && ln -s d "$T/run/P$n/l"
+  "$CC" $VT_FF -nodefaultlibs -o "$T/run/P$n/x" "$B/c.c" "$B/lchain.dylib" "$SYS" || exit 1
+done
+verdict p31 P31
+exits p31 "link_budget_path: l and a 31-link chain, 32 links, exit 0" 0
+lacks p31 "link_budget_path: 32 links, no loads or examined blocker" '"check":"loads"|"severity":"blocker"'
+verdict p32 P32
+exits p32 "link_budget_path: l and a 32-link chain, 33 links, exit 1" 1
+has p32 "link_budget_path: a blocker at the chain, more than 32 links" \
+  "$(finding P32/d/chain.dylib examined "needed by P32/x" blocker '"load":"@loader_path/l/chain.dylib","problem":"more than 32 links"' \
+     "$(remedy none-known "the member could not be examined" false)")"
+
 # ---- executable_chain: past the link budget in --executable's tree is context, said as a cycle, not outside ----
 cp -R "$T/jni/J" "$T/jch"
 mv "$T/jch/lib/server/libjvm.dylib" "$T/jch/lib/real.dylib"
@@ -433,6 +455,13 @@ mkdir -p "$T/jtxt/bin" && printf 'not a program\n' >"$T/jtxt/bin/java"
 verdict jtxt --executable "$T/jtxt/bin/java" jni.jar
 grep -qxF "drydock-verdict: --executable $T/jtxt/bin/java: it cannot be read as a Mach-O; its LC_RPATHs are not searched" "$T/jtxt.err" \
   && ok "executable_hint: not a Mach-O" || bad "executable_hint: not a Mach-O" "exit $vrc: $(cat "$T/jtxt.err")"
+mkdir -p "$T/jlnk" && cp -R "$T/jni/J/bin" "$T/jni/J/lib" "$T/jlnk/" && mv "$T/jlnk/bin/java" "$T/jlnk/bin/real-java"
+mkdir -p "$T/jlnk/bin/ch" && ln -s ch/c1 "$T/jlnk/bin/java"
+k=1; while [ $k -lt 33 ]; do ln -s c$((k + 1)) "$T/jlnk/bin/ch/c$k"; k=$((k + 1)); done
+ln -s ../real-java "$T/jlnk/bin/ch/c33"
+verdict jlnk --executable "$T/jlnk/bin/java" jni.jar
+[ "$vrc" = 4 ] && grep -qxF "drydock-verdict: --executable $T/jlnk/bin/java: it resolves through more than 32 links, so it cannot be read" "$T/jlnk.err" \
+  && ok "executable_hint: more than 32 links, exit 4, said so" || bad "executable_hint: links" "exit $vrc: $(cat "$T/jlnk.err")"
 [ ! -s "$T/jarx.err" ] && ok "executable_hint: a good --executable, nothing said" || bad "executable_hint: good" "$(cat "$T/jarx.err")"
 
 # ---- long_tmpdir: the same reports under a TMPDIR over 900 bytes ----
@@ -476,6 +505,14 @@ fails=$((fails + $(grep -c '^FAIL' "$T/parity.out")))
 "$V" --walk "$T/run/parity" | sed -n 's/^parity\/\([^	]*\)	\([a-z]*\)	.*/\1 \2/p' | sort >"$T/wd"
 [ -s "$T/wz" ] && cmp -s "$T/wz" "$T/wd" && ok "parity: the committed zip holds the tree built here" \
   || bad "parity: zip and tree differ" "$(diff "$T/wz" "$T/wd")"
+for w in parity.zip parity; do
+  case $w in *.zip) pre=parity.zip! ;; *) pre=parity/ ;; esac
+  "$V" --walk "$T/run/$w" >"$T/wb" 2>/dev/null
+  p32=$(awk -F'\t' -v a="${pre}t/lib/pd/c32.dylib" '$1 == a { print $5 }' "$T/wb")
+  p33=$(awk -F'\t' -v a="${pre}t/lib/pd/c33.dylib" '$1 == a { print $5 }' "$T/wb")
+  [ "$p32" = - ] && [ "$p33" = "too many links" ] && ok "parity: the walk of $w, 32 links resolve, 33 are too many" \
+    || bad "parity: walk boundary $w" "32: [$p32], 33: [$p33]"
+done
 
 # ---- no_host_path: no report or summary of this file names a host path or a lookup name ----
 leaky() {  # FILE: what in it names a host path or a lookup name, a line each kind

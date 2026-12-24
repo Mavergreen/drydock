@@ -21,6 +21,8 @@ typedef struct {
     const uint8_t *data;         /* the bytes, valid during the callback; NULL for MW_DIR/MW_LINK */
     const char    *link_target;  /* MW_LINK: the target's address, or NULL if it leaves the root */
     const char    *problem;      /* NULL, or why it was not examined (and its children not visited) */
+    unsigned       link_hops;    /* MW_LINK with a target: the links the kernel crosses from it to link_target,
+                                  * itself included (never printed) */
 } mw_member;
 typedef struct { unsigned max_depth; uint64_t max_members, max_member_bytes, max_total_bytes; unsigned max_ratio; } mw_limits;
 extern const mw_limits MW_DEFAULT_LIMITS;            /* 8; 1000000; 4 GiB; 64 GiB; 1000 */

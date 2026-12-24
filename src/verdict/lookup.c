@@ -271,7 +271,7 @@ static int resolve(const vd_lookup *l, const char *name, lk_rec *rec) {
             free(cand);
             int oom = 0;
             char *t = NULL;
-            if (++hops > MW_MAX_LINKS || (m->problem && (!strcmp(m->problem, "link cycle") || !strcmp(m->problem, "too many links"))))
+            if ((hops += m->link_hops ? m->link_hops : 1) > MW_MAX_LINKS || (m->problem && (!strcmp(m->problem, "link cycle") || !strcmp(m->problem, "too many links"))))
                 rec->outcome = MLD_LOOKUP_CYCLE;
             else if (!m->link_target || !(t = rel_of(inv, (size_t)r, m->link_target, &oom)))
                 rec->outcome = oom ? MLD_LOOKUP_MISSING : MLD_LOOKUP_OUTSIDE;

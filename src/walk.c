@@ -126,6 +126,7 @@ int mwi_walk_children(walker *w, const char *parent, mw_child *kids, size_t k, u
             m.size = none ? 0 : n;
             m.data = none ? NULL : p;
             m.link_target = kids[i].is_link ? kids[i].link_target : NULL;
+            m.link_hops = m.link_target ? 1 : 0;   /* a container's link names its own target, one link away */
             m.problem = problem;
             rc = mwi_emit(w, &m);
         } else if (rc == 0) {
@@ -265,7 +266,7 @@ enum { LINK_INSIDE, LINK_MISSING, LINK_LEAVES, LINK_NOMEM, LINK_CYCLE, LINK_UNRE
  * LEAVES; one more than MW_MAX_LINKS hops away is TOO_MANY, as 10.9's kernel
  * refuses it (ELOOP); a chain that returns to a link already on it is a
  * CYCLE; a link that cannot be read is UNREADABLE. */
-static int resolve_chain(walker *w, const char *rel, char **out) {
+static int resolve_chain(walker *w, const char *rel, char **out, unsigned *nlinks) {
     char *host = path_join(w->root, rel), *todo = NULL;
     const char *slash = strrchr(rel, '/');
     char *cur = dupn(rel, slash ? (size_t)(slash - rel) : 0);
@@ -323,7 +324,7 @@ static int resolve_chain(walker *w, const char *rel, char **out) {
     }
     free(todo);
     for (int i = 0; i <= hops && i <= MW_MAX_LINKS; i++) free(chain[i]);
-    if (result == LINK_INSIDE || result == LINK_MISSING) *out = cur;
+    if (result == LINK_INSIDE || result == LINK_MISSING) { *out = cur; *nlinks = (unsigned)hops + 1; }
     else free(cur);
     return result;
 }
@@ -404,7 +405,8 @@ static int scan_for_cycle(walker *w, const char *origin, const char *dir, mwi_ps
                 result = scan_for_cycle(w, origin, crel, seen, depth + 1);
             } else if (S_ISLNK(st.st_mode)) {
                 char *t = NULL;
-                int r = resolve_chain(w, crel, &t);
+                unsigned nl;
+                int r = resolve_chain(w, crel, &t, &nl);
                 if (r == LINK_NOMEM) result = -1;
                 if (r == LINK_INSIDE) {
                     char *th = path_join(w->root, t);
@@ -430,8 +432,8 @@ static int scan_for_cycle(walker *w, const char *origin, const char *dir, mwi_ps
 
 /* resolve_chain, then: a target directory that holds the link, or leads back
  * to a directory that does through the links inside it, is a CYCLE. */
-static int resolve_link(walker *w, const char *rel, char **out) {
-    int r = resolve_chain(w, rel, out);
+static int resolve_link(walker *w, const char *rel, char **out, unsigned *nlinks) {
+    int r = resolve_chain(w, rel, out, nlinks);
     if (r != LINK_INSIDE) return r;
     struct stat st;
     char *h = path_join(w->root, *out);
@@ -472,7 +474,8 @@ static char *addr_of_rel(walker *w, const char *rel) {
 
 static int emit_link(walker *w, const char *addr, const char *rel) {
     char *target = NULL, *taddr = NULL;
-    int r = resolve_link(w, rel, &target);
+    unsigned nlinks = 0;
+    int r = resolve_link(w, rel, &target, &nlinks);
     if (r == LINK_NOMEM) return MW_NOMEM;
     if (target && !(taddr = addr_of_rel(w, target))) { free(target); return MW_NOMEM; }
     free(target);
@@ -481,6 +484,7 @@ static int emit_link(walker *w, const char *addr, const char *rel) {
     m.address = addr;
     m.kind = MW_LINK;
     m.link_target = taddr;
+    m.link_hops = taddr ? nlinks : 0;
     m.problem = r == LINK_UNREADABLE ? "link cannot be read" : r == LINK_CYCLE ? "link cycle" : r == LINK_LEAVES ? "link leaves the input" : r == LINK_TOO_MANY ? "too many links" : r == LINK_MISSING ? "link target is missing" : NULL;
     int rc = mwi_emit(w, &m);
     free(taddr);
