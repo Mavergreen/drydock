@@ -346,6 +346,61 @@ EOF
   fi
 fi
 
+# ---- declared tail excuses --------------------------------------------------------------------------------------
+# spec: src/objc/macho-reader.c tail_excuses -- an excuse waives only the lea-taint walk, for the one function its symbol
+#       names while that function's bytes [F, end) hash as declared and TR_LEA is its tail's only way in; otherwise
+#       the tail is as it was, and the outcome says why.
+# fhash ART NAME: the SHA-256 of NAME's bytes from its start to its tail's end (__TEXT is file offset 0 here).
+fhash() {
+  hf=$(sym "$1" "$2"); he=$(row "$1" "$hf" | cut -f4)
+  [ -n "$he" ] || fail "$1: $2 has no candidate tail"
+  dd if="$1" bs=1 skip=$((hf - 0x100000000)) count=$((he - hf)) 2>/dev/null | shasum -a 256 | cut -c1-64
+}
+if [ "${TAIL_CASES:-}" != provider ]; then
+  # excused NAME ART SYMBOL SHA OUTCOME [FN]: FN's (_tail_f's) row and SYMBOL's excuse "x" outcome, OUTCOME "applied
+  #       padding N other M" (its tail proven and marked) or "not-applied REASON[ DISPROVERS]" (its row as without it).
+  excused() {
+    en=$1 ea=$2 es=$3 eh=$4 eo=$5
+    on "$en" excuse || return 0
+    "$DRYDOCK_OBJC_READER_DRIVER" --tails "$ea" --tail-excuse x "$es" "$eh" >"$T/xout" || fail "$en: the harness failed"
+    f=$(sym "$ea" "${6:-_tail_f}")
+    r=$(awk -F '\t' -v f="$f" '$1 == "tail" && $2 == f' "$T/xout")
+    x=$(awk -F '\t' '$1 == "excuse" { $1 = $2 = ""; sub(/^  /, ""); print }' "$T/xout")
+    case $eo in
+      applied*)
+        set -- $eo
+        [ "$(printf '%s' "$r" | cut -f5-)" = "$(printf '0x0\tproven\texcused:x')" ] || fail "$en: _tail_f's tail is '$r', want proven, excused:x"
+        printf '%s\n' "$x" | awk -v p="$3" -v o="$5" '$1 == "applied" && $4 == "padding" && $5 == p && $6 == "other" && $7 == o { ok = 1 } END { exit !ok }' ||
+          fail "$en: the excuse says '$x', want applied, padding $3, other $5"
+        ;;
+      *)
+        [ "$x" = "$eo" ] || fail "$en: the excuse says '$x', want '$eo'"
+        "$DRYDOCK_OBJC_READER_DRIVER" --tails "$ea" | awk -F '\t' -v f="$f" '$1 == "tail" && $2 == f' >"$T/xbase"
+        [ "$r" = "$(cat "$T/xbase")" ] || fail "$en: _tail_f's tail is '$r' with the excuse, '$(cat "$T/xbase")' without it"
+        ;;
+    esac
+  }
+  standalone leaown -DTAIL_LEA_OWN
+  H=$(fhash "$T/s-leaown" _tail_f)
+  excused tail_excuse_applies "$T/s-leaown" _tail_f "$H" 'applied padding 0 other 0'
+  excused tail_excuse_wrong_hash "$T/s-leaown" _tail_f "$(printf '%s' "$H" | tr 0-9a-f 1-9a-f0)" 'not-applied hash-mismatch'
+  excused tail_excuse_wrong_symbol "$T/s-leaown" _tail_nosuch "$H" 'not-applied symbol-absent'
+  standalone leaown-data -DTAIL_LEA_OWN -DTAIL_TAINT
+  excused tail_excuse_not_a_function "$T/s-leaown-data" _tail_global "$H" 'not-applied not-a-function-start'
+  if on tail_excuse_two_symbols excuse; then
+    fxcc -DTAIL_STANDALONE -DTAIL_DUP "$FX/tail-dup.S" "$FX/tail-table.S" -o "$T/s-dup" -lobjc || fail 'building s-dup'
+    [ "$("$NM" "$T/s-dup" | awk '$3 == "_tail_dup"' | wc -l | tr -d ' ')" = 2 ] || fail 'tail_excuse_two_symbols: want two _tail_dup'
+    excused tail_excuse_two_symbols "$T/s-dup" _tail_dup "$(fhash "$T/s-dup" _tail_dup)" 'not-applied symbol-not-unique' _tail_dup
+  fi
+  standalone leaown-rebase -DTAIL_LEA_OWN -DTAIL_REBASE
+  excused tail_excuse_other_disprover "$T/s-leaown-rebase" _tail_f "$(fhash "$T/s-leaown-rebase" _tail_f)" \
+    'not-applied other-disprover rebased-pointer'
+  standalone t-unreached -DTAIL_TAINT -DTAIL_T_UNREACHED
+  excused tail_excuse_unreached_other "$T/s-t-unreached" _tail_f "$(fhash "$T/s-t-unreached" _tail_f)" 'applied padding 0 other 3'
+  standalone t-padding -DTAIL_TAINT -DTAIL_T_PADDING
+  excused tail_excuse_unreached_padding "$T/s-t-padding" _tail_f "$(fhash "$T/s-t-padding" _tail_f)" 'applied padding 6 other 0'
+fi
+
 # ---- the provider sweep -------------------------------------------------------------------------------------------
 if on provider provider; then
   mkdir -p "$T/root/bin" "$T/ev" "$T/out"
@@ -415,6 +470,50 @@ if on provider provider; then
     [ "$rc" = 0 ] || fail "tail_lea_table_not_foreign_entry: exit $rc: $(grep -F '"code"' "$T/report" | head -3)"
     ! grep -F provider-foreign-entry "$T/report" >/dev/null || fail 'tail_lea_table_not_foreign_entry: a foreign entry is reported'
     for s in $TAB_SELS; do [ "$(tab_verdict "$s")" = "provided " ] || fail "tail_lea_table_not_foreign_entry: $s is '$(tab_verdict "$s")', want provided"; done
+  fi
+  # spec: src/objc/main.c "objc-api scoped deviations" -- a declared tail excuse, through --exceptions, proves the
+  #       lea'd table the taint walk refuses, and says so; a wrong hash leaves it refused; a malformed record is
+  #       cannot-measure.
+  if on tail_excuse_end_to_end provider; then
+    XR='constant table read by hand-written asm; prover limit'
+    consumer xleaown -DTAIL_LEA_OWN
+    XA="$T/root/bin/t-xleaown"
+    # xrecord HASH [EXTRA-KEYS]: the evidence file $T/x.json with the one record "x", and its --exceptions list.
+    xrecord() {
+      printf '{"schema":1,"kind":"objc-exceptions","records":[{"record":"tail-excuse","id":"x","artifact_glob":"bin/t-xleaown",'"${2:-}"'"symbol":"_tail_f","function_sha256":"%s","basis":{"kind":"prover-limit","proof":"p"},"reviewer":"r","review_reason":"%s","retire_when":"w"}]}\n' "$1" "$XR" >"$T/x.json"
+      printf '%s\tx\t%s\n' "$T/x.json" "$XR" >"$T/x.list"
+    }
+    # xsweep: sweep xleaown, with the exceptions list.
+    xsweep() {
+      rc=0; [ -f "$T/ev/xleaown.json" ] || "$DRYDOCK_OBJC" evidence --artifact "$XA" --prestrip "$XA" --source-root "$FX" --link-map "$XA.map" \
+        --provider-prefix "$P" --references "$REF" --output "$T/ev/xleaown.json" 2>"$T/err" || rc=$?
+      [ "$rc" = 0 ] || fail "xleaown: build evidence exit $rc"
+      rc=0; "$DRYDOCK_OBJC" analyze --artifact "$XA" --root "$T/root" --references "$REF" --report "$T/out/x$1.json" --mode strict \
+        --build-evidence "$T/ev/xleaown.json" --provider-prefix "$P" --exceptions "$T/x.list" 2>"$T/err" || rc=$?
+      ln -sf "$T/out/x$1.json" "$T/report"
+    }
+    XH=$(fhash "$XA" _tail_f)
+    xrecord "$XH"; xsweep ok
+    [ "$rc" = 0 ] || fail "tail_excuse_end_to_end: exit $rc: $(grep -F '"code"' "$T/report" | head -3)"
+    ! grep -F provider-foreign-entry "$T/report" >/dev/null || fail 'tail_excuse_end_to_end: a foreign entry is reported'
+    grep -F "\"record\": \"tail-excuse\"" "$T/report" | grep -F '"outcome": "applied"' | grep -F "\"function\": \"$(tf xleaown)\"" |
+      grep -F '"unreached_padding": 0, "unreached_other": 0' >/dev/null || fail "tail_excuse_end_to_end: the report says $(grep -F tail-excuse "$T/report")"
+    grep -F "objc-compat: deviation: x applies to the tail of _tail_f at $(tf xleaown) " "$T/err" | grep -F 'unreached padding 0, other 0' >/dev/null ||
+      fail "tail_excuse_end_to_end: stderr says $(grep -F deviation "$T/err")"
+    xrecord "$(printf '%s' "$XH" | tr 0-9a-f 1-9a-f0)"; xsweep hash
+    entered 'tail_excuse_end_to_end_wrong_hash' "$(hex "$(tf xleaown) + 8")" 'branches to'
+    grep -F '"outcome": "not-applied", "reason": "hash-mismatch"' "$T/report" >/dev/null || fail "tail_excuse_end_to_end_wrong_hash: the report says $(grep -F tail-excuse "$T/report")"
+    grep -F 'objc-compat: deviation: x applies to no tail (hash-mismatch)' "$T/err" >/dev/null || fail "tail_excuse_end_to_end_wrong_hash: stderr says $(grep -F deviation "$T/err")"
+    xn=0
+    for m in '"selector":"s",' '"record":"tail",' ; do
+      xn=$((xn + 1))
+      case $m in '"record"'*) xrecord "$XH"; sed 's/"record":"tail-excuse"/"record":"tail"/' "$T/x.json" >"$T/x2" && mv "$T/x2" "$T/x.json" ;; *) xrecord "$XH" "$m" ;; esac
+      xsweep "bad$xn"
+      [ "$rc" = 4 ] || fail "tail_excuse_malformed ($m): exit $rc, want 4"
+      grep -F '"code": "malformed-exception"' "$T/report" >/dev/null || fail "tail_excuse_malformed ($m): no malformed-exception"
+    done
+    xrecord "$(printf '%s' "$XH" | tr a-f A-F)"; xsweep upper
+    [ "$rc" = 4 ] && grep -F '"code": "malformed-exception"' "$T/report" >/dev/null || fail "tail_excuse_malformed (uppercase hash): exit $rc"
   fi
   # Positive control: without the ret the table's jmp is _tail_f's own code.
   consumer fall -DTAIL_FALLTHROUGH; sweep fall
