@@ -1,0 +1,1 @@
+drydock-verdict also blocks a process reaching two C++ ABI runtimes, unannounced weak-definition collisions, and loads of the Swift runtime 10.9 lacks.

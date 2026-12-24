@@ -319,7 +319,8 @@ endif()
 # drydock-verdict: whether an input runs on 10.9, from the walker's members (--walk lists them).
 add_library(drydock_verdict_core OBJECT src/verdict/jcs.c src/verdict/finding.c src/verdict/inventory.c
   src/verdict/report.c src/verdict/check_arch.c src/verdict/check_examined.c src/verdict/check_image.c
-  src/verdict/lookup.c src/verdict/recaulk.c src/verdict/check_loads.c src/verdict/child.c)
+  src/verdict/lookup.c src/verdict/recaulk.c src/verdict/check_loads.c src/verdict/check_runtimes.c
+  src/verdict/child.c)
 target_include_directories(drydock_verdict_core PRIVATE src)
 set_target_properties(drydock_verdict_core PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock_verdict_core PRIVATE -O2 -Wall -Wextra -Werror)
@@ -816,6 +817,9 @@ set_tests_properties(verdict_loads PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRY
 drydock_add_test(NAME verdict_image COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_image_test.sh
   "$<TARGET_FILE:verdict-mkchained>" "$<TARGET_FILE:verdict-mkminos>" "$<TARGET_FILE:verdict-mkrelmeth>" "${DRYDOCK_DMR}")
 set_tests_properties(verdict_image PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE};DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>")
+# platform: host-agnostic -- check 9, C++ and Swift runtimes and weak-definition collisions, on images built here.
+drydock_add_test(NAME verdict_runtimes COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_runtimes_test.sh)
+set_tests_properties(verdict_runtimes PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
 if(APPLE)
   # platform: Apple only -- the same under guard malloc, so modern-smoke runs it on the installed arm64 tool.
   drydock_add_test(NAME verdict_walk_gmalloc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_walk_test.sh)

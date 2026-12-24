@@ -96,7 +96,7 @@ A system path is the floor table\(aqs; any other absolute path is outside the in
 The images are resolved from roots: each executable, then each bundle, then each image none of them reaches.
 An image a root reaches is judged where the first such root\(aqs graph reaches it, with that root as the executable; a root that is not an executable is judged with the executable unknown, or as \fB\-\-executable\fR.
 The subject is the load\(aqs name as written, and the evidence its \fBkind\fR, \fBstatus\fR and \fBvia\fR.
-Loads under \fB/usr/lib/swift/\fR are not judged here.
+Loads under \fB/usr/lib/swift/\fR are judged by \fBswift-runtime\fR instead.
 .RS
 .IP \[bu] 2
 A system library the floor table lacks, a blocker.
@@ -163,6 +163,19 @@ Its evidence is the error\(aqs \fBdetail\fR up to the first stage or reference-s
 Three are speculative: \fBunknown\-context\-dependency\fR (a library the \fBloads\fR check found only beside an unknown executable; the remedy names \fB\-\-executable\fR), \fBoutside\-dependency\fR (one outside the input, which drydock-objc does not read), and \fBmissing\-dependency\fR, whose \fBloads_finding_at\fR names the image where the \fBloads\fR check\(aqs blocker for that library is.
 Every other error is a blocker, remedy \fBnone-known\fR.
 Any other outcome, a signal, exit 2, or a report that cannot be read or does not match the exit status, is an \fBexamined\fR blocker at that image, subject \fBobjc:\fR and why; every other image is still judged.
+.IP \[bu] 2
+\fBcxx-runtimes\fR, a blocker: a process that reaches more than one C++ ABI runtime with machinery, as \fBcxx-runtimes\fR in \fBdrydock-macho-rewrite\fR(1) judges it, from each root the \fBloads\fR check resolved, in the same context.
+It is at the root\(aqs address; its subject is the runtimes\(aq install names, and its evidence \fBruntimes\fR where each is, an address or a system path; the remedy is \fBrebuild\fR.
+The floor\(aqs \fBlibSystem\fR reaches \fB/usr/lib/libc++abi.dylib\fR, through \fBlibxpc\fR and \fBlibobjc\fR, as 10.9.5\(aqs does, so one shipped libc++abi with machinery is already a second.
+A load it cannot resolve is the \fBloads\fR check\(aqs finding, not a second one here.
+.IP \[bu] 2
+\fBweak-defs\fR: each executable, dylib and bundle\(aqs strong definitions that a library it loads, in the input, defines weakly, as \fBweak-defs\fR in \fBdrydock-macho-rewrite\fR(1) compares them, in the context the \fBloads\fR check judged the image in.
+One the image does not announce is a blocker, subject \fBunannounced strong definitions\fR, its evidence \fBlibraries\fR (their addresses) and \fBsymbols\fR; the remedy is the recipe line \fBweak-def announce-colliding \fILIB\fR..., each \fILIB\fR the library\(aqs path relative to the \fBINPUT\fR directory, zip, jar or ASAR that holds it, quoted where the script reader needs it.
+The floor table records no exports, so floor images are not compared: a note, \fIN\fB floor images not compared\fR.
+A load not read, weak or outside the input, is speculative, \fIN\fB loads not read, so not compared\fR; one neither weak nor a system path that is missing or has no x86_64 slice is an \fBexamined\fR blocker of that subject, as is an image whose exports or weak-bind stream cannot be read.
+.IP \[bu] 2
+\fBswift-runtime\fR: a load under \fB/usr/lib/swift/\fR is a blocker, subject its install name, remedy \fBback-fill\fR from \fBswift-runtime\fR, Mavergreen\(aqs: 10.9.5 has no \fB/usr/lib/swift\fR, and the floor table holds nothing under it.
+A load of a \fBlibswiftCore.dylib\fR the input ships, found, is a note, its evidence \fBresolved_to\fR the member.
 .IP \[bu] 2
 \fBrecaulk\fR, a note: without \fB\-\-recaulk\fR, Recaulk remedies were not checked.
 .SH REPORT

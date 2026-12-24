@@ -16,6 +16,10 @@ struct vd_recaulk;
 typedef struct { size_t loader; int h; char *install; const char *status; size_t target; } vd_dep;
 typedef struct { vd_dep *d; size_t n, cap; } vd_deps;
 void vd_deps_free(vd_deps *d);
+/* How the loads check judged image H of member MI, at [2 * MI + H]: MODE the MLD_EXEC_ its graph had (-1: not
+ * judged) and EXEC_MI the member beside which @executable_path pointed, or VD_NONE for --executable; ROOT 1 when a
+ * graph was resolved from it. */
+typedef struct { int mode, root; size_t exec_mi; } vd_judged;
 typedef struct {
     const vd_inventory *inv; vd_findings *fs;
     const mld_floor *floor; const mld_exports *ex;
@@ -23,15 +27,23 @@ typedef struct {
     const struct vd_recaulk *recaulk; /* NULL without --recaulk */
     const char *executable;
     const char *references;          /* the Objective-C reference set, at --depth full */
-    vd_deps deps;                    /* filled by vd_check_loads at --depth full, read by vd_check_objc */
+    vd_deps deps;                    /* filled by vd_check_loads, read by vd_check_objc and vd_check_runtimes */
+    vd_judged *judged;               /* filled by vd_check_loads, read by vd_check_runtimes */
 } vd_ctx;
+/* What mld says on stderr names stage and host paths: a check says why from structured data instead. */
+typedef struct { int saved; } vd_quiet;
+void vd_quiet_begin(vd_quiet *k);
+void vd_quiet_end(vd_quiet *k);
 /* A check's return when it failed and said why on stderr (a stage it cannot write): the run exits 4. */
 #define VD_SAID 5
 int vd_check_arch(vd_ctx *c);      /* 0, or 4 out of memory */
 int vd_check_examined(vd_ctx *c);  /* unexamined and out-of-scope members */
 int vd_check_skipped(vd_ctx *c);   /* what this run did not check: objc at light depth, each image, Recaulk remedies */
 int vd_check_image(vd_ctx *c);     /* checks 2-5: floor, chained-fixups, format, code-signature; 0, or 4 */
-int vd_check_loads(vd_ctx *c);     /* checks 6 and 7: loads and symbol; at --depth full, c->deps too; 0, or 4 */
+int vd_check_loads(vd_ctx *c);     /* checks 6 and 7: loads and symbol; c->deps and c->judged too; 0, or 4 */
+/* Check 9: cxx-runtimes over each root the loads check resolved, weak-defs over each executable, dylib and bundle in
+ * the context it judged it in, and swift-runtime over c->deps; 0, or 4. */
+int vd_check_runtimes(vd_ctx *c);
 /* Check 8, at --depth full: drydock-objc's strict analysis of each staged image, run in a forked child from the
  * stage, its shipped loads resolved by c->deps; 0, 4 out of memory, or VD_SAID. */
 int vd_check_objc(vd_ctx *c);

@@ -307,12 +307,13 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
     if (rc == MW_UNREADABLE) fprintf(stderr, "drydock-verdict: %s: cannot be read\n", inputs[inv.bad_input]);
     else if (rc == MW_NOMEM) fprintf(stderr, "drydock-verdict: out of memory\n");
     else if (rc == MW_OK) {
-        vd_ctx c = { &inv, fs, floor, ex, full, rk, o->executable, refs, { NULL, 0, 0 } };
+        vd_ctx c = { &inv, fs, floor, ex, full, rk, o->executable, refs, { NULL, 0, 0 }, NULL };
         int (*const checks[])(vd_ctx *) = { vd_check_arch, vd_check_image, vd_check_loads, vd_check_objc,
-                                            vd_check_examined, vd_check_skipped, vd_mark_lowered };
+                                            vd_check_runtimes, vd_check_examined, vd_check_skipped, vd_mark_lowered };
         int crc = 0;
         for (size_t k = 0; k < sizeof checks / sizeof *checks && !crc; k++) crc = checks[k](&c);
         vd_deps_free(&c.deps);
+        free(c.judged);
         if (!crc && vd_findings_sort(fs)) crc = 4;
         if (crc == 4) fprintf(stderr, "drydock-verdict: out of memory\n");
         else if (crc) ;   /* said */

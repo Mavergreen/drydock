@@ -79,6 +79,13 @@ cp x86-11.dylib h.dylib
 printf '\010\000\000\200' | dd of=h.dylib bs=1 seek=8 conv=notrunc 2>/dev/null || exit 1
 "$BIN/makefat" fat.dylib x86.dylib 0x1000007 3 12 arm.dylib 0x100000c 0 14 || exit 1
 "$BIN/makefat" fath.dylib x86.dylib 0x1000007 3 12 h.dylib 0x1000007 8 12 || exit 1
+# wp defines operator new strongly, linked against a libw without it; the libw shipped beside it defines it weakly.
+printf 'int w(void) { return 0; }\n' >wlink.c
+"$CC" -mmacosx-version-min=10.9 -nodefaultlibs -dynamiclib -install_name @rpath/libw.dylib -o libw-link.dylib wlink.c libSystem.B.dylib || exit 1
+printf 'void *opnew(unsigned long) __asm__("__Znwm");\n__attribute__((weak)) void *opnew(unsigned long n) { return (void *)n; }\nint w(void) { return opnew(1) != 0; }\n' >w.c
+"$CC" -mmacosx-version-min=10.9 -nodefaultlibs -dynamiclib -install_name @rpath/libw.dylib -o libw.dylib w.c libSystem.B.dylib || exit 1
+printf 'void *opnew(unsigned long) __asm__("__Znwm");\nvoid *opnew(unsigned long n) { return (void *)(n + 1); }\nint w(void);\nint main(void) { return w() + (opnew(0) != 0); }\n' >wp.c
+"$CC" -mmacosx-version-min=10.9 -nodefaultlibs -o wp wp.c libw-link.dylib -rpath @loader_path/. libSystem.B.dylib || exit 1
 cd "$T" || exit 1
 
 # ---- usage: exit 2, nothing written ----
@@ -140,7 +147,7 @@ verdict ready lib.dylib
 exits ready "ready: exit 0" 0
 [ "$(sed -n 1p "$T/ready.out")" = 'lib.dylib: ready to try' ] && ok "ready: summary line 1" || bad "ready: summary" "$(cat "$T/ready.out")"
 grep -qF '"result":"ready-to-try"' "$T/ready.json" && ok "ready: result ready-to-try" || bad "ready: result" "$(cat "$T/ready.json")"
-count ready "ready: two findings" 2
+count ready "ready: three findings, the Recaulk, objc and weak-defs floor notes" 3
 has ready "ready: the recaulk note" "$RECAULK"
 has ready "ready: objc not checked at light depth" "$(objc lib.dylib)"
 grep -qE '"inputs":\[\{"address":"lib\.dylib","kind":"macho","sha256":"[0-9a-f]{64}"\}\]' "$T/ready.json" \
@@ -185,7 +192,8 @@ cp "$T/build/fath.dylib" "$T/run/fath.dylib"
 verdict fath fath.dylib
 exits fath "x86_64h_slices: exit 1, for the x86_64h slice's floor" 1
 lacks fath "x86_64h_slices: no arch finding" '"check":"arch"'
-lacks fath "x86_64h_slices: no finding at !x86_64 but the objc note" '"address":"fath\.dylib!x86_64","alternatives":\[\],"check":"[^o]'
+lacks fath "x86_64h_slices: no finding at !x86_64 but the objc note and the floor note" \
+  '"address":"fath\.dylib!x86_64","alternatives":\[\],"check":"([^ow]|weak-defs.*"severity":"(blocker|speculative))'
 has fath "x86_64h_slices: the objc note at each slice's address, !x86_64" "$(objc 'fath.dylib!x86_64')"
 has fath "x86_64h_slices: the objc note at each slice's address, !x86_64h" "$(objc 'fath.dylib!x86_64h')"
 has fath "x86_64h_slices: the x86_64h slice judged at its own address (built at 11.0)" \
@@ -309,6 +317,7 @@ for d in "$T/a/in" "$T/deeper/x/y/in"; do
   ln -s ../../outside "$d/docs/l"
   ln -s lib.dylib "$d/alias.dylib"
   cp "$T/build/app" "$d/app"
+  cp "$T/build/wp" "$T/build/libw.dylib" "$d/"
 done
 (cd "$T/elsewhere" && TMPDIR=$T/s "$V" $TABLES --report "$T/loc1.json" "$T/a/in") >"$T/loc1.out" 2>"$T/loc1.err"; rc1=$?
 (cd / && TMPDIR=$LONG "$V" $TABLES --report "$T/loc2.json" "$T/deeper/x/y/in/") >"$T/loc2.out" 2>"$T/loc2.err"; rc2=$?
@@ -322,6 +331,10 @@ grep -qF '{"address":"in/app","alternatives":[],"check":"loads","evidence":{"kin
   && ! grep -qE '"check":"loads"[^}]*"subject":"@rpath/lib.dylib"' "$T/loc1.json" \
   && ok "report_independent_of_location: the loads check ran, @rpath found, @loader_path missing" \
   || bad "report_independent_of_location: loads" "$(cat "$T/loc1.json")"
+grep -qF '{"address":"in/wp","alternatives":[],"check":"weak-defs","evidence":{"libraries":["in/libw.dylib"],"symbols":["__Znwm"]}' "$T/loc1.json" \
+  && grep -qF '"lines":["weak-def announce-colliding libw.dylib"]' "$T/loc1.json" \
+  && ok "report_independent_of_location: the weak-defs check ran, its line relative to the input" \
+  || bad "report_independent_of_location: weak-defs" "$(cat "$T/loc1.json")"
 [ "$rc1" = 1 ] && [ -z "$(ls -A "$T/s")" ] && [ -z "$(ls -A "$LONG")" ] && ok "report_independent_of_location: both TMPDIRs (${#LONG} and ${#T}+2 bytes) empty afterwards" \
   || bad "report_independent_of_location: stage left behind" "$(ls -AR "$T/s" "$LONG")"
 

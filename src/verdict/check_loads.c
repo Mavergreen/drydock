@@ -39,6 +39,7 @@ typedef struct {
     unsigned char *judged;   /* [2 * mi + h] */
     unsigned char *reached;  /* [mi] */
     vctx *ctx_of;            /* [2 * mi + h]: the context an image was judged in */
+    unsigned char *rooted;   /* [2 * mi + h]: a graph was resolved from it */
 } st;
 
 static char *dupz(const char *s) { return strdup(s ? s : "-"); }
@@ -89,11 +90,7 @@ static void srows_free(srows *x) {
     memset(x, 0, sizeof *x);
 }
 
-/* ---- what mld says on stderr names stage and host paths: the verdict says why from mld_failure instead ---- */
-
-typedef struct { int saved; } quiet;
-
-static void quiet_begin(quiet *k) {
+void vd_quiet_begin(vd_quiet *k) {
     int fd;
     fflush(stderr);
     k->saved = dup(2);
@@ -102,7 +99,7 @@ static void quiet_begin(quiet *k) {
     close(fd);
 }
 
-static void quiet_end(quiet *k) {
+void vd_quiet_end(vd_quiet *k) {
     if (k->saved < 0) return;
     fflush(stderr);
     dup2(k->saved, 2);
@@ -406,7 +403,7 @@ static int judge_image(st *s, size_t mi, int h, vctx v, lrows *rows, size_t from
     mld_opts o;
     mld_failure why = { 0, NULL };
     srows sy;
-    quiet k;
+    vd_quiet k;
     memset(&sy, 0, sizeof sy);
     s->judged[2 * mi + h] = 1;
     s->ctx_of[2 * mi + h] = v;
@@ -416,9 +413,9 @@ static int judge_image(st *s, size_t mi, int h, vctx v, lrows *rows, size_t from
     opts_for(s, v, &exec_name, &o);
     vd_lookup_top(s->l, mi, h);
     o.failure = &why;
-    quiet_begin(&k);
+    vd_quiet_begin(&k);
     int rc = mld_symbols_opts(name, s->c->floor, s->c->ex, &o, srow_cb, &sy);
-    quiet_end(&k);
+    vd_quiet_end(&k);
     free(name);
     free(exec_name);
     int out = 0;
@@ -427,7 +424,7 @@ static int judge_image(st *s, size_t mi, int h, vctx v, lrows *rows, size_t from
     mld_failure_clear(&why);
     if (!out) out = judge(s, addr, v.mode == MLD_EXEC_FILE && v.exec_mi != VD_NONE ? MLD_EXEC_SELF : v.mode, rows, from, to,
                           &sy, rc == MLD_OK);
-    if (!out && s->c->full) out = record_deps(s, mi, h, rows, from, to);
+    if (!out) out = record_deps(s, mi, h, rows, from, to);
     srows_free(&sy);
     return out;
 }
@@ -444,16 +441,17 @@ static int run_graph(st *s, size_t mi, int h, vctx v) {
     mld_opts o;
     mld_failure why = { 0, NULL };
     lrows rows;
-    quiet k;
+    vd_quiet k;
     memset(&rows, 0, sizeof rows);
+    s->rooted[2 * mi + h] = 1;
     char *name = vd_lookup_name(s->l, mi);
     if (!name) return 4;
     opts_for(s, v, &exec_name, &o);
     vd_lookup_top(s->l, mi, h);
     o.failure = &why;
-    quiet_begin(&k);
+    vd_quiet_begin(&k);
     int rc = mld_resolve_opts(name, s->c->floor, &o, lrow_cb, &rows);
-    quiet_end(&k);
+    vd_quiet_end(&k);
     free(exec_name);
     if (rows.oom) { free(name); lrows_free(&rows); mld_failure_clear(&why); return 4; }
     if (rc != MLD_OK) {
@@ -514,7 +512,7 @@ int vd_check_loads(vd_ctx *c) {
     size_t n = inv->n ? inv->n : 1;
     int rc = 0;
     if (!(s.judged = calloc(2 * n, 1)) || !(s.reached = calloc(n, 1)) || !(s.ctx_of = calloc(2 * n, sizeof *s.ctx_of)) ||
-        vd_lookup_new(inv, &s.l) != 0)
+        !(s.rooted = calloc(2 * n, 1)) || vd_lookup_new(inv, &s.l) != 0)
         rc = 4;
     size_t sl = strlen(inv->stage) + sizeof "/root";
     if (!rc && !(s.rootdir = malloc(sl))) rc = 4;
@@ -539,10 +537,10 @@ int vd_check_loads(vd_ctx *c) {
         xo.exec_mode = MLD_EXEC_FILE;
         xo.executable = c->executable;
         xo.exec_confine = s.exec_confine;
-        quiet k;
-        quiet_begin(&k);
+        vd_quiet k;
+        vd_quiet_begin(&k);
         int x = mld_executable_check(&xo);
-        quiet_end(&k);
+        vd_quiet_end(&k);
         if (x == MLD_XC_OUTSIDE)
             fprintf(stderr, "drydock-verdict: --executable %s: it resolves outside its directory's parent, so it is not read "
                             "and its LC_RPATHs are not searched\n", c->executable);
@@ -575,9 +573,18 @@ int vd_check_loads(vd_ctx *c) {
             rc = run_graph(&s, i, h, v);
         }
     }
+    free(c->judged);
+    c->judged = NULL;
+    if (!rc && !(c->judged = malloc(2 * n * sizeof *c->judged))) rc = 4;
+    for (size_t i = 0; i < 2 * n && !rc; i++) {
+        c->judged[i].mode = s.judged[i] ? s.ctx_of[i].mode : -1;
+        c->judged[i].exec_mi = s.ctx_of[i].exec_mi;
+        c->judged[i].root = s.rooted[i];
+    }
     if (s.rootdir) { rmdir(s.rootdir); free(s.rootdir); }
     free(s.exec_confine);
     vd_lookup_free(s.l);
+    free(s.rooted);
     free(s.judged);
     free(s.reached);
     free(s.ctx_of);
