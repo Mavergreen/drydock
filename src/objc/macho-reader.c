@@ -2062,6 +2062,10 @@ static void unwind_state(RS *e) {
     e->np = 0; memset(e->ls, 0, sizeof e->ls);
 }
 
+/* A relative jump or conditional transfer (objc_x86_rel_transfer) and its target. */
+static int rel_edge(const Ins *x, uint64_t *t) { int k = objc_x86_rel_transfer(x, t); return k == OBJC_REL_JMP || k == OBJC_REL_COND; }
+static int rel_cond(const Ins *x) { uint64_t t; return objc_x86_rel_transfer(x, &t) == OBJC_REL_COND; }
+
 /* The direct edges out of block b, given st, the state after its last instruction: up to two
  * successors (fallthrough first, then the branch target) and the state each edge carries. A BOOL
  * test -- `test r8, r8` of a register holding a recent dispatch's result (or a byte copy of it),
@@ -2072,7 +2076,7 @@ static int block_edges(const Slice *s, const Flow *f, const uint8_t *base, uint6
                        const Ins *ins, size_t n, size_t b, const RS *st, size_t succ[2], RS edge[2]) {
     size_t last = f->bstart[b + 1] - 1;
     int ns = 0, taken_val = -1, li = -1;
-    uint64_t gsite = 0;
+    uint64_t gsite = 0, tg;
     const Ins *x = &ins[last];
     if (last > f->bstart[b]) {
         const Ins *t = &ins[last - 1];
@@ -2091,9 +2095,8 @@ static int block_edges(const Slice *s, const Flow *f, const uint8_t *base, uint6
         if (taken_val >= 0) pred_add(&edge[ns], gsite, !taken_val, st->ls[li].k, st->ls[li].va);
         succ[ns++] = b + 1;
     }
-    if (objc_x86_is_jcc(x) || objc_x86_is_jmp_rel(x)) {
-        uint64_t t = (uint64_t)objc_x86_rel_target(base + (ips[last] - sect_addr), x, ips[last]);
-        long j = t >= ips[0] && t < ins[n - 1].next ? index_of(ips, n, t) : -1;
+    if (rel_edge(x, &tg)) {
+        long j = tg >= ips[0] && tg < ins[n - 1].next ? index_of(ips, n, tg) : -1;
         if (j >= 0) {
             edge[ns] = *st;
             if (taken_val >= 0) pred_add(&edge[ns], gsite, taken_val, st->ls[li].k, st->ls[li].va);
@@ -2115,15 +2118,15 @@ static int flow_build(const Slice *s, Flow *f, const uint8_t *base, uint64_t sec
     leader[0] = 1;
     for (i = 0; i < n; i++) {
         const Ins *x = &ins[i];
-        if (objc_x86_is_jcc(x) || objc_x86_is_jmp_rel(x)) {
-            uint64_t t = (uint64_t)objc_x86_rel_target(base + (ips[i] - sect_addr), x, ips[i]);
+        uint64_t t;
+        if (rel_edge(x, &t)) {
             if (t >= ips[0] && t < ins[n - 1].next) {
                 long j = index_of(ips, n, t);
                 if (j < 0) { free(leader); return 0; }
                 leader[j] = 1;
             }
         }
-        if (i + 1 < n && (objc_x86_is_jcc(x) || no_fallthrough(s, base, sect_addr, ips, ins, i))) leader[i + 1] = 1;
+        if (i + 1 < n && (rel_cond(x) || no_fallthrough(s, base, sect_addr, ips, ins, i))) leader[i + 1] = 1;
         if ((objc_x86_is_ff(x, 4) || objc_x86_is_ff(x, 5)) && !x->riprel && !jt_has(s, ips[i])) f->ijump = 1;
     }
     for (i = 0; i < s->njt; i++) {
@@ -2153,8 +2156,8 @@ static int flow_build(const Slice *s, Flow *f, const uint8_t *base, uint64_t sec
     for (b = 0; b < f->nb; b++) rs_all(&f->in[b], RS_UNDEF, LO_NONE);
     for (i = 0; i < n; i++) {   /* blocks something reaches by a direct edge or fallthrough */
         const Ins *x = &ins[i];
-        if (objc_x86_is_jcc(x) || objc_x86_is_jmp_rel(x)) {
-            uint64_t t = (uint64_t)objc_x86_rel_target(base + (ips[i] - sect_addr), x, ips[i]);
+        uint64_t t;
+        if (rel_edge(x, &t)) {
             long j = t >= ips[0] && t < ins[n - 1].next ? index_of(ips, n, t) : -1;
             if (j >= 0) direct[f->blk[j]] = 1;
         }
@@ -2853,8 +2856,7 @@ static int jt_settle(Slice *s, const Sect *x, const uint8_t *base, uint64_t lo, 
             if (pads.cs[i].pad > s->jt[g].first && pads.cs[i].pad <= s->jt[g].jmp) dead = 1;
         for (k = 0; k < n && !dead; k++) {
             uint64_t tg;
-            if (!objc_x86_is_jcc(&ins[k]) && !objc_x86_is_jmp_rel(&ins[k])) continue;
-            tg = (uint64_t)objc_x86_rel_target(base + (ips[k] - x->addr), &ins[k], ips[k]);
+            if (!rel_edge(&ins[k], &tg)) continue;
             if (tg > s->jt[g].first && tg <= s->jt[g].jmp) dead = 1;
         }
         if (trace && *trace)

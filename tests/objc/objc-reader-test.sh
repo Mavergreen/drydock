@@ -632,13 +632,17 @@ fxcc -DFORM=2 "$FX/jump-table-entry.S" -o "$T/table2" -lobjc
 read_artifact "$T/table2"; refused 'jump table form 2' indirect-objc-entry
 # spec: src/objc/macho-reader.c jt_settle, flow_build -- a table entered past its bound is not followed, but its jmp
 #       still reaches each of its entries: one also reached by a direct branch starts from the state at the jmp too,
-#       so the entry point held there is followed into it (FORM 3). An unfollowed indirect jump carries an entry
+#       so the entry point held there is followed into it (FORM 3; FORM 5 enters by a loop). An unfollowed indirect jump carries an entry
 #       point its own block loads to the blocks reached only indirectly (FORM 4).
-fxcc -DFORM=3 "$FX/jump-table-entry.S" -o "$T/table3" -lobjc
-read_artifact "$T/table3"; refused 'jump table form 3' indirect-objc-entry
-c0=$("$OTOOL" -tV "$T/table3" | awk '$2 == "callq" && $3 == "*%r12" { n++; if (n == 2) { print $1; exit } }' | sed 's/^0*/0x/')
-grep "^error	indirect-objc-entry	x86_64	$c0	objc entry point in r12 is called through where another path left a different value\$" "$T/out" >/dev/null ||
-  fail "jump table form 3: the direct-and-table case's call at $c0 is not refused"
+for n in 3 5; do
+  fxcc -DFORM=$n "$FX/jump-table-entry.S" -o "$T/table$n" -lobjc
+  read_artifact "$T/table$n"; refused "jump table form $n" indirect-objc-entry
+  c0=$("$OTOOL" -tV "$T/table$n" | awk '$2 == "callq" && $3 == "*%r12" { n++; if (n == 2) { print $1; exit } }' | sed 's/^0*/0x/')
+  grep "^error	indirect-objc-entry	x86_64	$c0	objc entry point in r12 is called through where another path left a different value\$" "$T/out" >/dev/null ||
+    fail "jump table form $n: the direct-and-table case's call at $c0 is not refused"
+  DRYDOCK_OBJC_JUMP_TABLES=1 "$DRYDOCK_OBJC_READER_DRIVER" --artifact "$T/table$n" 2>&1 >/dev/null |
+    awk -F '\t' '$1 == "drydock-objc-jump-table" && $7 == "data"' | grep . >/dev/null || fail "jump table form $n: the table entered past its bound is followed"
+done
 fxcc -DFORM=4 "$FX/jump-table-entry.S" -o "$T/table4" -lobjc
 read_artifact "$T/table4"; refused 'jump table form 4' indirect-objc-entry
 [ "$(grep -c '^error	indirect-objc-entry	' "$T/out")" = 3 ] || fail "jump table form 4: the three cases are not refused"
@@ -800,6 +804,18 @@ for n in 0 1 2 3; do
     3) row_is "$(at _merged 0x41)" 2 "result:$(at _merged 0x1b):- selref:*:count $(at _merged 0x21)" \
                                      "result:$(at _merged 0x31):- selref:*:count $(at _merged 0x31)" ;;
   esac
+done
+# spec: x86.h objc_x86_rel_transfer -- every conditional transfer, loop/loope/loopne, jrcxz and xbegin's abort among them,
+#       is an edge of the receiver dataflow (tests/objc/fixtures/branch-edges.S): the edge's receiver reaches the send as
+#       its jne control's does. An abort leaves rax unknown; xend writes no register.
+edge_rows() { awk -F '\t' '$2 == "dispatch-call" && $11 == "_edges" {print $12}' "$T/out" | sed 's/:0x[0-9a-f]*:/:/' | sort | tr '\n' ' '; }
+for n in 0 1 2 3 4 5 6 7 8 9; do
+  art="$T/edges$n"
+  fxcc -DFORM="$n" "$FX/branch-edges.S" -o "$art" -framework AppKit -framework Foundation -lobjc
+  read_artifact "$art"
+  measured "branch edges form $n"
+  case $n in 8) want='unknown:- ' ;; 9) want='classref:NSWindow ' ;; *) want='classref:NSString classref:NSWindow ' ;; esac
+  [ "$(edge_rows)" = "$want" ] || fail "branch edges form $n: the send's receivers are '$(edge_rows)', want '$want'"
 done
 # spec: src/objc/macho-reader.c entry_escapes -- at a merged send whose meet has no selector, the entry point's registers are
 #       weighed per incoming path against that path's own bound (tests/objc/fixtures/merged-send-arg.S, upstream iTerm2
