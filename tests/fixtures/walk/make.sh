@@ -86,6 +86,24 @@ with zipfile.ZipFile(b, 'a') as z:   # appended: offsets count from the file's s
         z.writestr(i, data, compresslevel=9)
 put('prefixed-adjusted.zip', b.getvalue())
 
+def zl(members):
+    """members: (name, bytes, is_link); a link is stored with its target as the data, as zip -y does."""
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, 'w') as z:
+        for name, data, is_link in members:
+            i = zipfile.ZipInfo(name, EPOCH)
+            i.compress_type = S
+            i.create_system = 3
+            i.external_attr = (0o120755 if is_link else 0o100644) << 16
+            z.writestr(i, data)
+    return b.getvalue()
+
+put('links.zip', zl([('F.framework/Versions/A/F', macho, False), ('F.framework/Versions/Current', b'A', True),
+                     ('F.framework/F', b'Versions/Current/F', True)]))
+put('links-escape.zip', zl([('d/x', b'x\n', False), ('d/up', b'../../etc/passwd', True), ('d/abs', b'/etc/passwd', True),
+                            ('d/ok', b'x', True), ('ca', b'cb', True), ('cb', b'ca', True),
+                            ('a/l', b'../b', True), ('b/l', b'../a', True)]))
+
 put('hostile.zip', raw([{'name': n, 'data': n + b'\n'} for n in (b'../x', b'/abs', b'a\0b', b'', b'a!b')]))
 
 put('bomb.zip', zf([('bomb.bin', bytes(4 << 20), D), ('sib.txt', b'a sibling\n', S)]))

@@ -17,8 +17,6 @@
 
 const mw_limits MW_DEFAULT_LIMITS = { 8, 1000000u, 4ull << 30, 64ull << 30, 1000 };
 
-#define MW_MAX_LINK_HOPS 32
-
 const char *mw_kind_name(mw_kind k) {
     static const char *const names[] = { "dir", "link", "macho", "fat", "slice", "ar", "zip", "asar", "opaque" };
     return (unsigned)k <= MW_OPAQUE ? names[k] : "unknown";
@@ -257,20 +255,22 @@ static char *read_link(const char *path) {
     }
 }
 
-enum { LINK_INSIDE, LINK_MISSING, LINK_LEAVES, LINK_NOMEM };
+enum { LINK_INSIDE, LINK_MISSING, LINK_LEAVES, LINK_NOMEM, LINK_CYCLE };
 
-/* Resolves the link at root-relative `rel` within the root, following any
- * links on the way; *out is the target's root-relative path. A target
- * outside the root, absolute, unresolvable within MW_MAX_LINK_HOPS, or a
- * directory containing the link, LEAVES. */
-static int resolve_link(walker *w, const char *rel, char **out) {
+/* Follows the link at root-relative `rel` through any links on the way; *out
+ * is the target's root-relative path. A target outside the root, absolute, or
+ * more than MW_MAX_LINKS hops away LEAVES; a chain that returns to a link
+ * already on it is a CYCLE. */
+static int resolve_chain(walker *w, const char *rel, char **out) {
     char *host = path_join(w->root, rel), *todo = host ? read_link(host) : NULL;
     const char *slash = strrchr(rel, '/');
     char *cur = dupn(rel, slash ? (size_t)(slash - rel) : 0);
+    char *chain[MW_MAX_LINKS + 1];
     int hops = 0, result = LINK_INSIDE;
     free(host);
     *out = NULL;
     if (!todo || !cur) { free(todo); free(cur); return LINK_NOMEM; }
+    if (!(chain[0] = strdup(rel))) { free(todo); free(cur); return LINK_NOMEM; }
     char *t = todo;
     while (result == LINK_INSIDE || result == LINK_MISSING) {
         if (*t == '/' && t == todo) { result = LINK_LEAVES; break; }
@@ -297,10 +297,15 @@ static int resolve_link(walker *w, const char *rel, char **out) {
         if (!h) { result = LINK_NOMEM; break; }
         if (lstat(h, &st) != 0) { free(h); result = LINK_MISSING; continue; }
         if (!S_ISLNK(st.st_mode)) { free(h); continue; }
-        char *l = ++hops > MW_MAX_LINK_HOPS ? NULL : read_link(h);
+        int seen = 0;
+        for (int i = 0; i <= hops; i++) if (strcmp(chain[i], cur) == 0) seen = 1;
+        if (seen) { free(h); result = LINK_CYCLE; break; }
+        char *l = hops >= MW_MAX_LINKS ? NULL : read_link(h);
         free(h);
         if (!l) { result = LINK_LEAVES; break; }
         if (l[0] == '/') { free(l); result = LINK_LEAVES; break; }
+        if (!(chain[hops + 1] = strdup(cur))) { free(l); result = LINK_NOMEM; break; }
+        hops++;
         char *nt = path_join(l, t);
         free(l);
         if (!nt) { result = LINK_NOMEM; break; }
@@ -310,19 +315,103 @@ static int resolve_link(walker *w, const char *rel, char **out) {
         if (s) *s = '\0'; else *cur = '\0';
     }
     free(todo);
-    if (result == LINK_INSIDE) {
-        struct stat st;
-        char *h = path_join(w->root, cur);
-        size_t cl = strlen(cur);
-        if (!h) result = LINK_NOMEM;
-        else if (stat(h, &st) == 0 && S_ISDIR(st.st_mode)
-                 && (!cl || (strncmp(rel, cur, cl) == 0 && rel[cl] == '/')))
-            result = LINK_LEAVES;
-        free(h);
-    }
+    for (int i = 0; i <= hops && i <= MW_MAX_LINKS; i++) free(chain[i]);
     if (result == LINK_INSIDE || result == LINK_MISSING) *out = cur;
     else free(cur);
     return result;
+}
+
+typedef struct { char **v; size_t n, cap; } pathset;
+
+static int pathset_add(pathset *s, const char *p) {
+    for (size_t i = 0; i < s->n; i++) if (strcmp(s->v[i], p) == 0) return 0;
+    if (s->n == s->cap) {
+        size_t nc = s->cap ? s->cap * 2 : 8;
+        char **nv = realloc(s->v, nc * sizeof *nv);
+        if (!nv) return -1;
+        s->v = nv;
+        s->cap = nc;
+    }
+    if (!(s->v[s->n] = strdup(p))) return -1;
+    s->n++;
+    return 1;
+}
+
+/* Whether directory `dir` (root-relative, "" the root) holds root-relative `rel`. */
+static int dir_holds(const char *dir, const char *rel) {
+    size_t cl = strlen(dir);
+    return !cl || (strncmp(rel, dir, cl) == 0 && rel[cl] == '/');
+}
+
+/* Whether, from the directory `dir` and through the links inside it, the
+ * directories reached include one holding `origin`. 1 or 0, or -1 when out of
+ * memory. Not followed past the scan budget or 64 directories deep. */
+static int scan_for_cycle(walker *w, const char *origin, const char *dir, pathset *seen, unsigned depth) {
+    if (depth > 64) return 0;
+    char *host = path_join(w->root, dir);
+    if (!host) return -1;
+    DIR *d = opendir(host);
+    free(host);
+    if (!d) return 0;
+    int result = 0;
+    struct dirent *e;
+    while (result == 0 && (e = readdir(d)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (w->link_scan == 0) break;
+        w->link_scan--;
+        char *crel = path_join(dir, e->d_name), *chost = crel ? path_join(w->root, crel) : NULL;
+        struct stat st;
+        if (!chost) { free(crel); result = -1; break; }
+        if (lstat(chost, &st) == 0 && S_ISDIR(st.st_mode)) {
+            result = scan_for_cycle(w, origin, crel, seen, depth + 1);
+        } else if (S_ISLNK(st.st_mode)) {
+            char *t = NULL;
+            int r = resolve_chain(w, crel, &t);
+            if (r == LINK_NOMEM) result = -1;
+            if (r == LINK_INSIDE) {
+                char *th = path_join(w->root, t);
+                if (!th) result = -1;
+                else if (stat(th, &st) == 0 && S_ISDIR(st.st_mode)) {
+                    if (dir_holds(t, origin)) result = 1;
+                    else {
+                        int added = pathset_add(seen, t);
+                        result = added < 0 ? -1 : added ? scan_for_cycle(w, origin, t, seen, depth + 1) : 0;
+                    }
+                }
+                free(th);
+            }
+            free(t);
+        }
+        free(chost);
+        free(crel);
+    }
+    closedir(d);
+    return result;
+}
+
+/* resolve_chain, then: a target directory that holds the link, or leads back
+ * to a directory that does through the links inside it, is a CYCLE. */
+static int resolve_link(walker *w, const char *rel, char **out) {
+    int r = resolve_chain(w, rel, out);
+    if (r != LINK_INSIDE) return r;
+    struct stat st;
+    char *h = path_join(w->root, *out);
+    if (!h) r = LINK_NOMEM;
+    else if (stat(h, &st) == 0 && S_ISDIR(st.st_mode)) {
+        if (dir_holds(*out, rel)) r = LINK_CYCLE;
+        else {
+            pathset seen = { NULL, 0, 0 };
+            int added = pathset_add(&seen, *out);
+            int hit = added < 0 ? -1 : scan_for_cycle(w, rel, *out, &seen, 0);
+            for (size_t i = 0; i < seen.n; i++) free(seen.v[i]);
+            free(seen.v);
+            if (hit < 0) r = LINK_NOMEM;
+            else if (hit) r = LINK_CYCLE;
+        }
+    }
+    free(h);
+    if (r != LINK_INSIDE) { free(*out); *out = NULL; }
+    return r;
 }
 
 /* The address of root-relative host path `rel`, each component NFC. */
@@ -353,7 +442,7 @@ static int emit_link(walker *w, const char *addr, const char *rel) {
     m.address = addr;
     m.kind = MW_LINK;
     m.link_target = taddr;
-    m.problem = r == LINK_LEAVES ? "link leaves the input" : r == LINK_MISSING ? "link target is missing" : NULL;
+    m.problem = r == LINK_CYCLE ? "link cycle" : r == LINK_LEAVES ? "link leaves the input" : r == LINK_MISSING ? "link target is missing" : NULL;
     int rc = mwi_emit(w, &m);
     free(taddr);
     return rc;
@@ -370,18 +459,23 @@ static int emit_problem(walker *w, const char *addr, mw_kind kind, uint64_t size
 }
 
 /* Reads all of fd, expected to be `size` bytes. NULL if it cannot. */
-uint8_t *mwi_read_all(int fd, uint64_t size, size_t *n) {
-    if (size > (uint64_t)SIZE_MAX - 1) return NULL;
-    uint8_t *b = malloc(size ? (size_t)size : 1);
+void *(*mwi_alloc)(size_t) = malloc;
+
+int mwi_read_all(int fd, uint64_t size, uint8_t **out, size_t *n) {
+    *out = NULL;
+    if (size > (uint64_t)SIZE_MAX - 1) return MW_NOMEM;
+    uint8_t *b = mwi_alloc(size ? (size_t)size : 1);
     size_t got = 0;
-    while (b && got < size) {
+    if (!b) return MW_NOMEM;
+    while (got < size) {
         ssize_t k = read(fd, b + got, (size_t)size - got > (1u << 30) ? (1u << 30) : (size_t)size - got);
-        if (k < 0) { free(b); return NULL; }
+        if (k < 0) { free(b); return MW_UNREADABLE; }
         if (k == 0) break;
         got += (size_t)k;
     }
+    *out = b;
     *n = got;
-    return b;
+    return 0;
 }
 
 static int walk_file(walker *w, const char *host, const char *addr, int is_root) {
@@ -397,9 +491,11 @@ static int walk_file(walker *w, const char *host, const char *addr, int is_root)
     else if (size > w->lim->max_total_bytes - w->bytes) problem = "past the input's total size limit";
     if (problem) { close(fd); return emit_problem(w, addr, MW_OPAQUE, size, problem); }
     size_t n = 0;
-    uint8_t *buf = mwi_read_all(fd, size, &n);
+    uint8_t *buf;
+    int rr = mwi_read_all(fd, size, &buf, &n);
     close(fd);
-    if (!buf) return is_root ? MW_UNREADABLE : emit_problem(w, addr, MW_OPAQUE, size, "cannot be read");
+    if (rr == MW_NOMEM) return MW_NOMEM;
+    if (rr) return is_root ? MW_UNREADABLE : emit_problem(w, addr, MW_OPAQUE, size, "cannot be read");
     w->bytes += n;
     const char *outer = w->file_host;
     w->file_host = is_root ? NULL : host;
@@ -490,6 +586,7 @@ int mw_walk(const char *input, const mw_limits *lim, mw_visit visit, void *ctx) 
     if (!addr) return MW_NOMEM;
     int rc;
     w.root = input;
+    w.link_scan = 1000000;
     w.root_addr = addr;
     if (S_ISDIR(st.st_mode)) rc = walk_dir(&w, input, addr, "", 1);
     else if (S_ISREG(st.st_mode)) rc = walk_file(&w, input, addr, 1);

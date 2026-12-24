@@ -32,14 +32,13 @@ static int mfat_validate(const uint8_t *buf, size_t size, int allow64, uint32_t 
                          int *swapped_out, mfat_arch64 **tab) {
     if (size < sizeof(struct fat_header)) return MFAT_MALFORMED;
 
-    uint32_t magic = *(const uint32_t *)buf;
+    uint32_t magic = mfat_rd32(buf, 0);
     int wide = allow64 && (magic == FAT_MAGIC_64 || magic == FAT_CIGAM_64);
     if (magic != FAT_MAGIC && magic != FAT_CIGAM && !wide) return MFAT_MALFORMED;
     int swap = (magic == FAT_CIGAM || magic == FAT_CIGAM_64);
     size_t entsz = wide ? 32 : sizeof(struct fat_arch);
 
-    const struct fat_header *fh = (const struct fat_header *)buf;
-    uint32_t narch = swap ? mfat_swap32(fh->nfat_arch) : fh->nfat_arch;
+    uint32_t narch = mfat_rd32(buf + 4, swap);
 
     /* Widen to uint64_t before multiplying, same reasoning as image.c's
      * LC_SEGMENT_64/nsects check: the maximum product fits easily in 64
@@ -117,14 +116,12 @@ int mfat_parse_any(const uint8_t *buf, size_t size, mfat_arch64 **archs, uint32_
 }
 
 void mfat_get(const uint8_t *buf, int swapped, uint32_t idx, mfat_arch *out) {
-    const struct fat_arch *ar =
-        (const struct fat_arch *)(buf + sizeof(struct fat_header));
-    const struct fat_arch *a = &ar[idx];
-    out->offset      = swapped ? mfat_swap32((uint32_t)a->offset)      : (uint32_t)a->offset;
-    out->size        = swapped ? mfat_swap32((uint32_t)a->size)        : (uint32_t)a->size;
-    out->cputype     = swapped ? mfat_swap32((uint32_t)a->cputype)     : (uint32_t)a->cputype;
-    out->cpusubtype  = swapped ? mfat_swap32((uint32_t)a->cpusubtype)  : (uint32_t)a->cpusubtype;
-    out->align       = swapped ? mfat_swap32(a->align)                 : a->align;
+    const uint8_t *a = buf + sizeof(struct fat_header) + (size_t)idx * sizeof(struct fat_arch);
+    out->cputype     = mfat_rd32(a, swapped);
+    out->cpusubtype  = mfat_rd32(a + 4, swapped);
+    out->offset      = mfat_rd32(a + 8, swapped);
+    out->size        = mfat_rd32(a + 12, swapped);
+    out->align       = mfat_rd32(a + 16, swapped);
 }
 
 int mfat_rewrite(uint8_t **pbuf, size_t *psize, uint32_t narch, int swapped,

@@ -14,6 +14,7 @@ typedef struct {
     int done;               /* the member-count limit was reached */
     const char *root;       /* the input's host path, when it is a directory */
     const char *root_addr;
+    uint64_t link_scan;     /* directory entries still allowed to be scanned for link cycles */
     const char *file_host;  /* the host path of the file being walked at depth 0, when it is in a directory input */
 } walker;
 
@@ -43,7 +44,9 @@ int mwi_walk_bytes(walker *w, const char *addr, const uint8_t *p, size_t n, unsi
 int mwi_walk_children(walker *w, const char *parent, mw_child *kids, size_t k, unsigned depth);
 char *mwi_nfc_name(const char *raw, size_t len, const char **problem);
 char *mwi_addr_join(const char *parent, const char *sep, const char *name);
-uint8_t *mwi_read_all(int fd, uint64_t size, size_t *n);
+/* How file and inflated member bytes are allocated; a test points it at an allocator that fails. */
+extern void *(*mwi_alloc)(size_t);
+int mwi_read_all(int fd, uint64_t size, uint8_t **out, size_t *n);   /* 0, MW_NOMEM, or MW_UNREADABLE */
 
 int mwi_is_zip(const uint8_t *p, size_t n);
 int mwi_open_zip(walker *w, const char *addr, const uint8_t *p, size_t n, unsigned depth, mw_member *m);

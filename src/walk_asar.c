@@ -437,10 +437,12 @@ static int unpacked_load(walker *w, asar_ent *e, const uint8_t **p, size_t *n, u
     const mw_limits *lim = w->lim;
     if (size > lim->max_member_bytes) *problem = "larger than the member size limit";
     else if (w->bytes > lim->max_total_bytes || size > lim->max_total_bytes - w->bytes) *problem = "past the input's total size limit";
-    uint8_t *buf = *problem ? NULL : mwi_read_all(fd, size, n);
+    uint8_t *buf = NULL;
+    int rr = *problem ? 0 : mwi_read_all(fd, size, &buf, n);
     close(fd);
     if (*problem) return 0;
-    if (!buf) { *problem = "unpacked file cannot be read"; return 0; }
+    if (rr == MW_NOMEM) return MW_NOMEM;
+    if (rr) { *problem = "unpacked file cannot be read"; return 0; }
     w->bytes += *n;
     *owned = buf;
     *p = buf;

@@ -4,6 +4,7 @@
  * argv[1] is a thin x86_64 Mach-O (tests/fixture.macho); argv[2] is
  * tests/fixtures/walk, the zips, jars and ASARs its make.sh wrote.
  */
+#include "fat.h"
 #include "walk.h"
 #include "walk_int.h"
 
@@ -252,16 +253,22 @@ static void walk_bang_escaped(void) {
     clear(&l);
 }
 
-static void expect_leaves(const log_t *l, const char *test, const char *addr) {
+static void expect_no_target(const log_t *l, const char *test, const char *addr, const char *why) {
     const seen *s = find(l, addr);
     CHECK(s != NULL, "%s: '%s' is visited", test, addr);
     if (!s) return;
     CHECK(s->kind == MW_LINK, "%s: '%s' is a link (got %s)", test, addr, mw_kind_name(s->kind));
     CHECK(s->link_target == NULL, "%s: '%s' has no target address (got '%s')", test, addr,
           s->link_target ? s->link_target : "");
-    CHECK(s->problem && strcmp(s->problem, "link leaves the input") == 0,
-          "%s: '%s' has the problem 'link leaves the input' (got '%s')", test, addr, s->problem ? s->problem : "(none)");
+    CHECK(s->problem && strcmp(s->problem, why) == 0,
+          "%s: '%s' has the problem '%s' (got '%s')", test, addr, why, s->problem ? s->problem : "(none)");
     CHECK(!s->had_data, "%s: '%s' has no bytes", test, addr);
+}
+
+static void expect_link(const log_t *l, const char *test, const char *addr, const char *target, const char *problem);
+
+static void expect_leaves(const log_t *l, const char *test, const char *addr) {
+    expect_no_target(l, test, addr, "link leaves the input");
 }
 
 static void walk_symlink_escape(void) {
@@ -307,10 +314,26 @@ static void walk_symlink_cycle(void) {
     int rc = walk_logged("cyc", NULL, &l);
     CHECK(rc == MW_OK, "walk_symlink_cycle: the walk completes (got %d)", rc);
     CHECK(l.n == 6, "walk_symlink_cycle: each entry visited once (%d)", l.n);
-    expect_leaves(&l, "walk_symlink_cycle", "cyc/self");
-    expect_leaves(&l, "walk_symlink_cycle", "cyc/d/up");
-    expect_leaves(&l, "walk_symlink_cycle", "cyc/a");
-    expect_leaves(&l, "walk_symlink_cycle", "cyc/b");
+    expect_no_target(&l, "walk_symlink_cycle", "cyc/self", "link cycle");
+    expect_no_target(&l, "walk_symlink_cycle", "cyc/d/up", "link cycle");
+    expect_no_target(&l, "walk_symlink_cycle", "cyc/a", "link cycle");
+    expect_no_target(&l, "walk_symlink_cycle", "cyc/b", "link cycle");
+    clear(&l);
+}
+
+/* a/l -> ../b and b/l -> ../a: neither link is a link to a link, yet each target
+ * leads back to the other. */
+static void walk_mutual_dir_links(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    md("mut"); md("mut/a"); md("mut/b"); md("mut/c"); put_s("mut/c/f", "f");
+    ln("../b", "mut/a/l");
+    ln("../a", "mut/b/l");
+    ln("../c", "mut/a/fine");
+    int rc = walk_logged("mut", NULL, &l);
+    CHECK(rc == MW_OK, "walk_mutual_dir_links: the walk completes (got %d)", rc);
+    expect_no_target(&l, "walk_mutual_dir_links", "mut/a/l", "link cycle");
+    expect_no_target(&l, "walk_mutual_dir_links", "mut/b/l", "link cycle");
+    expect_link(&l, "walk_mutual_dir_links", "mut/a/fine", "mut/c", NULL);
     clear(&l);
 }
 
@@ -1089,6 +1112,86 @@ static void asar_malformed_sweep(void) {
     }
 }
 
+static void zip_symlink(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    int rc = walk_fixture("links.zip", NULL, &l);
+    CHECK(rc == MW_OK && l.n == 4, "zip_symlink: the archive and its three members (rc %d, n %d)", rc, l.n);
+    expect_link(&l, "zip_symlink", "links.zip!F.framework/F", "links.zip!F.framework/Versions/Current/F", NULL);
+    expect_link(&l, "zip_symlink", "links.zip!F.framework/Versions/Current", "links.zip!F.framework/Versions/A", NULL);
+    expect_member(&l, "zip_symlink", "links.zip!F.framework/Versions/A/F", MW_MACHO, NULL, NULL, 0);
+    const seen *link = find(&l, "links.zip!F.framework/F");
+    CHECK(link && !link->had_data && link->size == 0, "zip_symlink: a link has no bytes of its own");
+    clear(&l);
+}
+
+static void zip_symlink_escape(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    int rc = walk_fixture("links-escape.zip", NULL, &l);
+    CHECK(rc == MW_OK, "zip_symlink_escape: the walk completes (got %d)", rc);
+    expect_no_target(&l, "zip_symlink_escape", "links-escape.zip!d/up", "link leaves the input");
+    expect_no_target(&l, "zip_symlink_escape", "links-escape.zip!d/abs", "link leaves the input");
+    expect_link(&l, "zip_symlink_escape", "links-escape.zip!d/ok", "links-escape.zip!d/x", NULL);
+    expect_no_target(&l, "zip_symlink_escape", "links-escape.zip!ca", "link cycle");
+    expect_no_target(&l, "zip_symlink_escape", "links-escape.zip!cb", "link cycle");
+    expect_no_target(&l, "zip_symlink_escape", "links-escape.zip!a/l", "link cycle");
+    expect_no_target(&l, "zip_symlink_escape", "links-escape.zip!b/l", "link cycle");
+    clear(&l);
+}
+
+/* A fat file copied to every offset in a malloc'd buffer parses to the slices
+ * of the aligned copy. On x86_64 this cannot see a misaligned load; it pins
+ * the result, and the sanitizer run is what sees the load. */
+static void fat_unaligned(void) {
+    char path[PATH_MAX + 64];
+    size_t n;
+    snprintf(path, sizeof path, "%s/fat.macho", fixdir);
+    uint8_t *fat = slurp(path, &n), *buf = malloc(n + 16);
+    mfat_arch64 *want = NULL;
+    uint32_t nwant = 0;
+    CHECK(mfat_parse_any(fat, n, &want, &nwant) == 0 && nwant == 2, "fat_unaligned: the fixture parses (%u slices)", nwant);
+    for (size_t off = 1; off < 8 && nwant == 2; off++) {
+        mfat_arch64 *got = NULL;
+        uint32_t ngot = 0;
+        memcpy(buf + off, fat, n);
+        int r = mfat_parse_any(buf + off, n, &got, &ngot);
+        int same = r == 0 && ngot == nwant;
+        for (uint32_t i = 0; same && i < nwant; i++)
+            same = got[i].cputype == want[i].cputype && got[i].cpusubtype == want[i].cpusubtype
+                   && got[i].offset == want[i].offset && got[i].size == want[i].size && got[i].align == want[i].align;
+        CHECK(same, "fat_unaligned: the copy at offset %zu parses to the same slices (rc %d)", off, r);
+        free(got);
+    }
+    free(want);
+    free(fat);
+    free(buf);
+}
+
+static int alloc_allowed;
+static void *fail_alloc(size_t n) { return alloc_allowed-- > 0 ? malloc(n) : NULL; }
+
+/* Out of memory ends the walk with MW_NOMEM: never a member's problem, and never
+ * "unreadable" for the input itself. */
+static void walk_nomem(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    md("oom"); md("oom/d");
+    put_s("oom/d/f", "some bytes\n");
+    put_s("oom/top.txt", "t\n");
+    mwi_alloc = fail_alloc;
+    alloc_allowed = 0;
+    int dir_rc = walk_logged("oom", NULL, &l);
+    clear(&l);
+    int file_rc = walk_logged("oom/top.txt", NULL, &l);
+    clear(&l);
+    fixture_copy("stored-and-deflate.zip", "oomz.zip");
+    alloc_allowed = 1;   /* the archive is read; its deflated member is not inflated */
+    int zip_rc = walk_logged("oomz.zip", NULL, &l);
+    clear(&l);
+    mwi_alloc = malloc;
+    CHECK(dir_rc == MW_NOMEM, "walk_nomem: a file read in a directory is MW_NOMEM (got %d)", dir_rc);
+    CHECK(file_rc == MW_NOMEM, "walk_nomem: the input file's read is MW_NOMEM (got %d)", file_rc);
+    CHECK(zip_rc == MW_NOMEM, "walk_nomem: inflating a member is MW_NOMEM (got %d)", zip_rc);
+}
+
 static void walk_kind_names(void) {
     static const char *const want[] = { "dir", "link", "macho", "fat", "slice", "ar", "zip", "asar", "opaque" };
     for (int k = MW_DIR; k <= MW_OPAQUE; k++)
@@ -1112,6 +1215,9 @@ int main(int argc, char **argv) {
     walk_bang_escaped();
     walk_symlink_escape();
     walk_symlink_cycle();
+    walk_mutual_dir_links();
+    walk_nomem();
+    fat_unaligned();
     walk_sha256();
     walk_unreadable_input();
     walk_visitor_stops();
@@ -1129,6 +1235,8 @@ int main(int argc, char **argv) {
     zip_truncated();
     zip_member_problems();
     zip_malformed_sweep();
+    zip_symlink();
+    zip_symlink_escape();
     asar_members();
     asar_links();
     asar_unpacked();

@@ -18,7 +18,7 @@ The kind of a member is decided by its content, never by its name or extension:
 .IP \[bu] 2
 \fBdir\fR: a directory, or a directory recorded inside a zip or an ASAR.
 .IP \[bu] 2
-\fBlink\fR: a symbolic link, or an ASAR's link entry.
+\fBlink\fR: a symbolic link, or an ASAR's or a zip's link entry.
 .IP \[bu] 2
 \fBmacho\fR: a thin Mach-O file, by its magic number.
 .IP \[bu] 2
@@ -84,7 +84,7 @@ a backslash is written \fB\e\e\fR, a tab \fB\et\fR, a newline \fB\en\fR, a carri
 A symbolic link is listed, never followed.
 A link whose target is inside \fBINPUT\fR has no problem.
 A link that leaves \fBINPUT\fR, or whose target does not exist, has a problem.
-The same holds for an ASAR's link entries, inside that ASAR.
+The same holds for an ASAR's link entries, inside that ASAR, and for a zip's: an entry made on Unix with a symbolic link's mode, whose bytes are its target.
 .SS Limits
 The walk's reading is bounded.
 Each limit is per input:
@@ -117,7 +117,7 @@ Problems in members of any kind:
 .IP \[bu] 2
 \fBcannot be read\fR, \fBnot a regular file\fR (a device, socket or FIFO in a directory)
 .IP \[bu] 2
-\fBlink leaves the input\fR, \fBlink target is missing\fR
+\fBlink leaves the input\fR, \fBlink target is missing\fR, \fBlink cycle\fR (a chain of links that returns to a link on it, or a link to a directory that leads back to one holding the link)
 .IP \[bu] 2
 \fBnested too deep\fR, \fBtoo many members in the input\fR, \fBlarger than the member size limit\fR, \fBpast the input\(aqs total size limit\fR
 .IP \[bu] 2
