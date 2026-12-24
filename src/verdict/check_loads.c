@@ -519,7 +519,7 @@ static int run_graph(st *s, size_t mi, int h, vctx v) {
     for (size_t i = 0; i < rows.n && !out; i++)
         if (rows.r[i].target != VD_NONE && !strcmp(rows.r[i].status, "found")) in_graph[rows.r[i].target] = 1;
     for (size_t t = 0; t < s->c->inv->n && !out; t++) {
-        if (!in_graph[t] || s->judged[2 * t] || (t == mi && h == 0)) continue;
+        if (!in_graph[t] || s->judged[2 * t] || (t == mi && h == 0) || !vd_is_image(&s->c->inv->m[t])) continue;
         size_t a = 0, b;
         while (a < rows.n && (rows.r[a].lmi != t || rows.r[a].lh != 0)) a++;
         for (b = a; b < rows.n && rows.r[b].lmi == t && rows.r[b].lh == 0; b++) ;

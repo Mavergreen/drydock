@@ -17,6 +17,7 @@ fails=0
 ok() { echo "PASS $1"; }
 bad() { echo "FAIL $1: $2"; fails=$((fails + 1)); }
 . "$ROOT/tests/lib/toolchain.sh"
+. "$ROOT/tests/lib/verdict-trees.sh"
 TABLES="--floor $ROOT/reference/loads/floor.tsv --exports $ROOT/reference/loads/exports.tsv.gz"
 REFS="--references $ROOT/reference/objc --resource-references $ROOT/reference/resources"
 NIBS=$ROOT/tests/resources/fixtures/nib
@@ -253,6 +254,42 @@ cp "$F/Electron Framework" "$F2/H Helper"
 verdict helper H.app
 matches helper "electron_dir: without Electron, a * Helper*.app is judged as usual" '"address":"H.app/Contents/Frameworks/H Helper.app/Contents/MacOS/H Helper","alternatives":\[\],"check":"floor"'
 lacks helper "electron_dir: and is no Electron app" '"check":"electron"'
+# A main executable that loads the runtime, which loads a system library the floor lacks: the load resolves, and
+# the runtime is still not judged, through the loads graph nor by any check over it.
+M="$T/run/M.app/Contents"
+MF="$M/Frameworks/Electron Framework.framework/Versions/A"
+mkdir -p "$MF" "$M/MacOS" "$M/Resources"
+vt_system "$T/build/sys" || exit 1
+printf 'void *MTLCreateSystemDefaultDevice(void) { return 0; }\n' >"$T/build/metal.c"
+"$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name /System/Library/Frameworks/Metal.framework/Versions/A/Metal \
+  -o "$T/build/Metal" "$T/build/metal.c" "$T/build/sys/libSystem.B.dylib" || exit 1
+printf 'void *MTLCreateSystemDefaultDevice(void);\nint ef(void) { return MTLCreateSystemDefaultDevice() != 0; }\n' \
+  >"$T/build/ef.c"
+"$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name '@rpath/Electron Framework.framework/Electron Framework' \
+  -o "$MF/Electron Framework" "$T/build/ef.c" "$T/build/Metal" "$T/build/sys/libSystem.B.dylib" || exit 1
+ln -s A "$M/Frameworks/Electron Framework.framework/Versions/Current"
+ln -s "Versions/Current/Electron Framework" "$M/Frameworks/Electron Framework.framework/Electron Framework"
+printf 'int ef(void);\nint main(void) { return ef(); }\n' >"$T/build/m.c"
+"$CC" $VT_FF -nodefaultlibs -o "$M/MacOS/M" "$T/build/m.c" "$MF/Electron Framework" \
+  -rpath @executable_path/../Frameworks "$T/build/sys/libSystem.B.dylib" || exit 1
+mkasar "$M/Resources/app.asar"
+verdict electron_main M.app
+exits electron_main "electron_dir: with a main executable, exit 1" 1
+counts electron_main "electron_dir: with a main executable, exactly one blocker, the Electron one" '"severity":"blocker"' 1
+counts electron_main "electron_dir: with a main executable, that blocker is electron's" \
+  '"check":"electron".*"severity":"blocker"' 1
+lacks electron_main "electron_dir: no finding inside the runtime it loads" '"address":"M.app/Contents/Frameworks/'
+lacks electron_main "electron_dir: no loads, symbol or runtime finding" \
+  '"check":"(loads|symbol|weak-defs|cxx-runtimes|swift-runtime)".*"severity":"(blocker|speculative)"'
+lacks electron_main "electron_dir: the main executable's load of the runtime is not missing" \
+  '"address":"M.app/Contents/MacOS/M".*"check":"(loads|examined)"'
+if grep -F 'M.app/Contents/Frameworks/' "$T/electron_main.out" >/dev/null; then
+  bad "electron_dir: no draft recipe line under the runtime" "$(cat "$T/electron_main.out")"
+elif grep -F 'M.app' "$T/electron_main.out" >/dev/null; then ok "electron_dir: no draft recipe line under the runtime"
+else bad "electron_dir: no draft recipe line under the runtime" "no summary: $(cat "$T/electron_main.out")"; fi
+verdict electron_full --depth full M.app
+counts electron_full "electron_dir: at full depth, exactly one blocker, the Electron one" '"severity":"blocker"' 1
+lacks electron_full "electron_dir: at full depth, no finding inside the runtime" '"address":"M.app/Contents/Frameworks/'
 
 # ---- no_report_leak: no host path, no stage file name, in any report or summary here ----
 STAGED='(^|[^0-9A-Za-z_])([mfbd][0-9]+h?|res-[0-9]+)([^0-9A-Za-z_]|$)'   # a staged file's or the nib tree's name
