@@ -165,7 +165,15 @@ tail_lea_slot_load|SLOT_LOAD|store|^movq %rcx, .*\(%rip\)
 tail_lea_partial_clean|PART_CLEAN|store|^movq %rcx, .*\(%rip\)
 tail_lea_own_prefix|OWN_PREFIX|store|^movq %rax, .*\(%rip\)
 tail_lea_fs_never_slot|FS|store|^movq %rax, %fs:
+tail_lea_unreached_block|UNREACHED|unreached|^leaq
+tail_lea_join_union|JOIN|store|^movq %rax, .*\(%rip\)
 EOF
+  # spec: src/objc/tail-taint.c -- padding no path from _tail_f's entry reaches (nops, int3, ud2) leaves it proven.
+  if on tail_lea_unreached_padding standalone; then
+    standalone t-padding -DTAIL_TAINT -DTAIL_T_PADDING
+    r=$(row "$T/s-t-padding" "$(sym "$T/s-t-padding" _tail_f)")
+    [ "$(printf '%s' "$r" | cut -f5-)" = "$(printf '0x0\tproven')" ] || fail "tail_lea_unreached_padding: _tail_f's tail is '$r', want proven"
+  fi
   # spec: src/objc/macho-reader.c tails_compute -- a lea'd address called through is an indirect transfer, which keeps
   #       the tail code before the taint is asked.
   standalone t-callreg -DTAIL_TAINT -DTAIL_T_CALLREG

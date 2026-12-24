@@ -223,6 +223,38 @@ Lt_test:
 	adoxq %rax, %rcx
 	xorl %eax, %eax
 	movq %rcx, _tail_global(%rip)
+#elif defined(TAIL_T_UNREACHED)
+	jmp Lt_unreached_end
+Lt_unreached:           /* _tail_enter jumps here; nothing in _tail_f does */
+	leaq Ltable(%rip), %rax
+	movq %rax, _tail_global(%rip)
+	retq
+Lt_unreached_end:
+	xorl %eax, %eax
+#elif defined(TAIL_T_PADDING)
+	leaq Ltable(%rip), %rax
+	movq (%rax), %rax
+	jmp Lt_padding_end
+	nop
+	.byte 0x66, 0x90
+	nopw 0(%rax,%rax)
+	.byte 0x2e, 0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00
+	int3
+	ud2
+Lt_padding_end:
+#elif defined(TAIL_T_JOIN)
+	leaq Ltable(%rip), %rax
+	testq %rdi, %rdi
+	jne Lt_join_other
+Lt_join:
+	movq %rax, _tail_global(%rip)
+	xorl %eax, %eax
+	xorl %ecx, %ecx
+	retq
+Lt_join_other:
+	xorl %eax, %eax
+	leaq Ltable(%rip), %rcx
+	jmp Lt_join
 #elif defined(TAIL_T_OPAQUE)
 	leaq Ltable(%rip), %rax
 	popcntq %rax, %rcx
@@ -507,6 +539,11 @@ Lover:                  /* _tail_j + 17: a symbol here would be a function start
 	.p2align 4, 0x06
 _tail_j_end:
 	retq
+#endif
+#ifdef TAIL_T_UNREACHED
+	.p2align 4
+_tail_enter:            /* enters _tail_f's prefix past its own entry */
+	jmp Lt_unreached
 #endif
 #ifdef TAIL_T_GLOBAL
 	.p2align 4
