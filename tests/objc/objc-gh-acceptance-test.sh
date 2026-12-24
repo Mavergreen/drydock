@@ -10,7 +10,7 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 . "$ROOT/build/msc.sh"
 : "${DRYDOCK_OBJC:?names the built drydock-objc (CTest sets it)}"
 V=2.105.0-mavericks.5
-GH_REPORT=e90b422180080a69617a9f4618304a6a370a045f958cbd7eef1b2ad268cda15e
+GH_REPORT=440e7a467d8254cca21601c5b6ab944572eb57ec8645488db14450e4043900f9
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-gh-acceptance-test.XXXXXX")
 passed=
 trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
