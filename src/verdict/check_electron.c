@@ -76,9 +76,10 @@ typedef struct {
     const vd_inventory *inv; const vd_lookup *l; edges *x; size_t root; const char *root_name; names *leaf; blind_t *bd;
 } graph_ctx;
 
-/* An edge for each load found. A load from outside the runtime that the graph cannot place (not found, and not a
- * system library or outside the input) adds its install name's last component to LEAF: whatever it could name ends
- * at a file of that name, or at a link of it. BD when that component holds a byte outside ASCII. */
+/* An edge for each load found. A load from outside the runtime that the graph cannot place (not found, or outside
+ * the input, which a path that leaves it and comes back can be, and not a system library) adds its install name's
+ * last component to LEAF: whatever it could name ends at a file of that name, or at a link of it. BD when that
+ * component holds a byte outside ASCII. */
 static void row_cb(const mld_row *r, void *ctx) {
     graph_ctx *g = ctx;
     size_t lm = VD_NONE, tm = VD_NONE;
@@ -86,7 +87,7 @@ static void row_cb(const mld_row *r, void *ctx) {
     if (r->depth <= 0) return;
     if (!strcmp(r->loader, g->root_name)) lm = g->root;
     else if (!vd_lookup_seen(g->l, r->loader, &lm, &folded)) lm = VD_NONE;
-    if (!strcmp(r->status, "floor") || !strcmp(r->status, "outside")) return;
+    if (!strcmp(r->status, "floor")) return;
     if (!strcmp(r->status, "found") && r->path[0] == '/' && vd_lookup_seen(g->l, r->path, &tm, &folded) &&
         lm != VD_NONE && tm != VD_NONE) {
         add_edge(g->x, lm, tm);

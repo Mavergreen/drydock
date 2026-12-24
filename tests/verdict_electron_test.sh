@@ -102,6 +102,22 @@ verdict both E.app
 matches both "runtime_only: once the main executable loads Dep, its floor is a blocker" \
   "^\\{\"address\":\"$DEP/Dep\",.*\"check\":\"floor\",.*\"severity\":\"blocker\",\"subject\":\"11.0\"\\}\$"
 counts both "runtime_only: and nothing cites the electron blocker" '"electron_finding_at"' 0
+# outside_reentry: the main executable loads Dep by a path that leaves the input and comes back into it, which 10.9's
+# dyld resolves to Dep while the app keeps its name: Dep keeps its blockers.
+"$CC" -mmacosx-version-min=11.0 -nodefaultlibs -dynamiclib \
+  -install_name '@loader_path/../../../E.app/Contents/Frameworks/Dep.framework/Versions/A/Dep' -o "$T/build/DepRe" \
+  "$T/build/Dep.c" "$SYS" || exit 1
+printf 'int ef(void);\nint Both(void);\nint Kept(void);\nint Dep(void);\nint main(void) { return ef() + Both() + Kept() + Dep(); }\n' \
+  >"$T/build/mre.c"
+"$CC" $VT_FF -nodefaultlibs -o "$A/MacOS/E" "$T/build/mre.c" "$EF/Electron Framework" "$FW/Both.framework/Versions/A/Both" \
+  "$FW/Dep.framework/Versions/A/Libraries/Kept.dylib" "$T/build/DepRe" -rpath @executable_path/../Frameworks "$SYS" || exit 1
+verdict re E.app
+matches re "outside_reentry: the main executable's load leaves the input" \
+  '^\{"address":"E.app/Contents/MacOS/E",.*"check":"loads",.*"severity":"speculative"'
+matches re "outside_reentry: Dep, which that load re-enters, keeps its floor blocker" \
+  "^\\{\"address\":\"$DEP/Dep\",.*\"check\":\"floor\",.*\"severity\":\"blocker\",\"subject\":\"11.0\"\\}\$"
+counts re "outside_reentry: nothing in Dep's framework cites the electron blocker" \
+  '^\{"address":"E.app/Contents/Frameworks/Dep\.framework/.*electron_finding_at' 0
 rm -rf "$T/run/E.app"
 
 # ---- refused: a main executable and an Electron Framework staging refuses for their chained fixups (more than 32
