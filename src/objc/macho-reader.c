@@ -1288,6 +1288,7 @@ static int64_t store_width(const Ins *x) {
 
 static void transfer_values(const Slice *s, const Flow *f, RS *r, const Ins *x, uint64_t ip, const uint8_t *at) {
     int i;
+    uint64_t tail;
     if (f->bounded && f->nwild) {   /* an escape frame_scan could not bound */
         int32_t w = wild_at(f, ip);
         if (w < r->wlo) r->wlo = w;
@@ -1440,7 +1441,7 @@ static void transfer_values(const Slice *s, const Flow *f, RS *r, const Ins *x, 
         r->k[REG_RAX] = (uint8_t)rk; r->va[REG_RAX] = va; r->def[REG_RAX] = def;
         return;
     }
-    if (objc_x86_is_jmp_rel(x) || objc_x86_is_ff(x, 4) || objc_x86_is_ff(x, 5)) kill_exposed(f, r);   /* a tail call */
+    if (objc_x86_rel_transfer(x, &tail) == OBJC_REL_JMP || objc_x86_is_ff(x, 4) || objc_x86_is_ff(x, 5)) kill_exposed(f, r);   /* a tail call */
     for (i = 0; i < 16; i++) if (may_write(x, i)) r->k[i] = RS_UNKNOWN;
 }
 
@@ -1738,7 +1739,7 @@ static int frame_scan(const Slice *s, Flow *f, const uint8_t *base, uint64_t sec
             }
             if (data) wild = 1;
             if ((objc_x86_is_ff(x, 2) || objc_x86_is_ff(x, 4)) && x->mod == 3 && (live & (1u << x->rm))) wild = 1;
-            if ((is_call_any(x) || objc_x86_is_ff(x, 4) || objc_x86_is_ff(x, 5) || (objc_x86_is_jmp_rel(x) && tail_jump(base, sect_addr, ips, ins, n, i))) &&
+            if ((is_call_any(x) || objc_x86_is_ff(x, 4) || objc_x86_is_ff(x, 5) || tail_jump(base, sect_addr, ips, ins, n, i)) &&
                 (live & ARG_REGS) && !(is_call_any(x) && enumeration_call(s, f, &st, x, ips[i], at, base, sect_addr, ips, ins)) &&
                 !(is_call_any(x) && super_call(s, &st, x, ips[i], at) && ++*supers) && !(is_call_any(x) && stret_call(s, f, &st, x, ips[i], at))) {
                 /* Given to a callee: it may write at and above each address it is given, never below
@@ -2392,10 +2393,12 @@ static int sel_named(const ObjcValue *v) {
 static const char *REGNAME[16] = { "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
                                    "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15" };
 
-/* Whether the direct jump at i leaves the function. */
+/* Whether the relative jump or conditional transfer at i may leave the function. */
 static int tail_jump(const uint8_t *base, uint64_t sect_addr, const uint64_t *ips, const Ins *ins, size_t n, size_t i) {
-    uint64_t t = (uint64_t)objc_x86_rel_target(base + (ips[i] - sect_addr), &ins[i], ips[i]);
-    return t < ips[0] || t >= ins[n - 1].next;
+    uint64_t t;
+    int k = objc_x86_rel_transfer(&ins[i], &t);
+    (void)base; (void)sect_addr;
+    return (k == OBJC_REL_JMP || k == OBJC_REL_COND) && (t < ips[0] || t >= ins[n - 1].next);
 }
 
 /* A function that loads an objc entry point from its GOT slot into a register (modern -Os code
@@ -2468,7 +2471,8 @@ static int call_arg_regs(const Slice *s, const RS *st, const Ins *x, uint64_t ip
     const Ptr *p;
     int recv, sr, arg, n;
     *sel = 0; *stret = 0; *why = 0;
-    if (objc_x86_is_call_rel(x) || objc_x86_is_jmp_rel(x)) target = (uint64_t)objc_x86_rel_target(at, x, ip);
+    (void)at;
+    if (objc_x86_rel_transfer(x, &target)) ;
     else if ((objc_x86_is_ff(x, 2) || objc_x86_is_ff(x, 4)) && x->riprel) target = x->riptarget;
     else if ((objc_x86_is_ff(x, 2) || objc_x86_is_ff(x, 4)) && x->mod == 3 && st->k[x->rm] == RS_ENTRY) target = st->va[x->rm];
     else return 6;
@@ -2590,7 +2594,7 @@ static void entry_escapes(Slice *s, Flow *f, const uint8_t *base, uint64_t sect_
                         snprintf(why, sizeof why, "stored to memory at 0x%llx", (unsigned long long)x->riptarget);
                 }
                 if (!how && (is_call_any(x) || (objc_x86_is_ff(x, 4) && !jt_has(s, ips[i])) || objc_x86_is_ff(x, 5) ||
-                             (objc_x86_is_jmp_rel(x) && tail_jump(base, sect_addr, ips, ins, n, i)))) {
+                             tail_jump(base, sect_addr, ips, ins, n, i))) {
                     const uint8_t *at = base + (ips[i] - sect_addr);
                     j = arg_escape(s, &st, live, through, x, ips[i], at, why, sizeof why);
                     if (j >= 0) {
@@ -2939,11 +2943,10 @@ static int scan_function(Slice *s, const Sect *x, uint64_t lo, uint64_t hi,
     for (k = 0; k < n; k++) {
         const Ins *in = &(*insbuf)[k];
         uint64_t site = (*ipbuf)[k], target = 0;
-        int call = 0, jump = 0, through_ptr = 0;
+        int call = 0, jump = 0, through_ptr = 0, rk;
         const Ptr *p = NULL;
-        if (objc_x86_is_call_rel(in) || (in->map == 0 && in->op == 0xE9)) {
-            target = (uint64_t)objc_x86_rel_target(base + (site - x->addr), in, site);
-            call = objc_x86_is_call_rel(in); jump = !call;
+        if ((rk = objc_x86_rel_transfer(in, &target))) {
+            call = rk == OBJC_REL_CALL; jump = !call;
         } else if ((objc_x86_is_ff(in, 2) || objc_x86_is_ff(in, 4)) && in->riprel) {
             target = in->riptarget; call = objc_x86_is_ff(in, 2); jump = !call; through_ptr = 1;
         } else if ((objc_x86_is_ff(in, 2) || objc_x86_is_ff(in, 4)) && in->mod == 3) {
