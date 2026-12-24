@@ -153,6 +153,39 @@ matches mal "plist_forms: a truncated XML plist is examined, at its address" '^\
 matches mal "plist_forms: a truncated binary plist is examined" '^\{"address":"mal/B.app/Contents/Info.plist","alternatives":\[\],"check":"examined","evidence":\{"check":"info-plist","why":"malformed-bplist: '
 has mal "plist_forms: a plist that is not a dictionary is examined" "$(examined mal/C.app/Contents/Info.plist info-plist "the property list is not a dictionary")"
 
+# ---- plist_as_cfbundle: an Info.plist that is a link is read where the link ends, and info.plist is read as
+#      Info.plist; one that cannot be resolved or read is examined. 10.9.5's LaunchServices refused (-10825) a bundle
+#      whose Info.plist, a link or named info.plist, said 10.15, and launched it when the link's plist said 10.9 ----
+mkdir -p "$T/run/pl/L.app/Contents/Resources" "$T/run/pl9/L.app/Contents/Resources"
+xml_plist "$T/run/pl/L.app/Contents/Resources/app-info.plist" '	<key>LSMinimumSystemVersion</key><string>10.15</string>'
+ln -s Resources/app-info.plist "$T/run/pl/L.app/Contents/Info.plist"
+verdict pl pl
+exits pl "plist_as_cfbundle: an Info.plist link to a plist at 10.15 blocks" 1
+has pl "plist_as_cfbundle: the blocker is at the link, naming the plist it ends at" "{\"address\":\"pl/L.app/Contents/Info.plist\",\"alternatives\":[],\"check\":\"info-plist\",\"evidence\":{\"target\":\"pl/L.app/Contents/Resources/app-info.plist\",\"value\":\"10.15\"},\"lowered\":false,\"remedy\":$PLIST_REMEDY,\"severity\":\"blocker\",\"subject\":\"LSMinimumSystemVersion 10.15\"}"
+xml_plist "$T/run/pl9/L.app/Contents/Resources/app-info.plist" '	<key>LSMinimumSystemVersion</key><string>10.9</string>'
+ln -s Resources/app-info.plist "$T/run/pl9/L.app/Contents/Info.plist"
+verdict pl9 pl9
+exits pl9 "plist_as_cfbundle: control, the same link to a plist at 10.9 is ready to try" 0
+lacks pl9 "plist_as_cfbundle: control, no finding at the link" '"address":"pl9/L.app/Contents/Info.plist"'
+xml_plist "$T/run/plf/F.app/Contents/info.plist" '	<key>LSMinimumSystemVersion</key><string>10.15</string>'
+verdict plf plf
+exits plf "plist_as_cfbundle: info.plist at 10.15 blocks" 1
+has plf "plist_as_cfbundle: the blocker is at info.plist" "{\"address\":\"plf/F.app/Contents/info.plist\",\"alternatives\":[],\"check\":\"info-plist\",\"evidence\":{\"value\":\"10.15\"},\"lowered\":false,\"remedy\":$PLIST_REMEDY,\"severity\":\"blocker\",\"subject\":\"LSMinimumSystemVersion 10.15\"}"
+lacks plf "plist_as_cfbundle: a checked info.plist is out of the out-of-scope count" '"plist":"'
+mkdir -p "$T/run/plb/O.app/Contents" "$T/run/plb/C.app/Contents" "$T/run/plb/N.app/Contents/Resources"
+ln -s ../../../nowhere.plist "$T/run/plb/O.app/Contents/Info.plist"
+ln -s Info.plist "$T/run/plb/C.app/Contents/Info.plist"
+xml_plist "$T/run/plb/N.app/Contents/Resources/meta" '	<key>LSMinimumSystemVersion</key><string>10.9</string>'
+ln -s Resources/meta "$T/run/plb/N.app/Contents/Info.plist"
+verdict plb plb
+exits plb "plist_as_cfbundle: Info.plist links that cannot be resolved or read block" 1
+has plb "plist_as_cfbundle: a link leaving the input is examined" "$(examined plb/O.app/Contents/Info.plist info-plist "its link leaves the input")"
+has plb "plist_as_cfbundle: a link cycle is examined" "$(examined plb/C.app/Contents/Info.plist info-plist "its link is a cycle")"
+has plb "plist_as_cfbundle: a link to a file not read as a property list is examined" "$(examined plb/N.app/Contents/Info.plist info-plist "its link ends at a member not read as a property list")"
+for a in O C N; do
+  counts plb "plist_as_cfbundle: $a.app's link has that blocker alone, no note beside it" "\"address\":\"plb/$a.app/Contents/Info.plist\"" 1
+done
+
 # ---- bundle_exec_link: a bundle's executable that is a link out of the input, or a cycle, blocks ----
 for kind in leaves cycle; do
   mkdir -p "$T/run/$kind/E.app/Contents/MacOS"

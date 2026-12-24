@@ -267,7 +267,7 @@ static int resolve_app(vd_ctx *c, const char *b, size_t bl, edges *x, char *pin,
     vd_resolve env;
     if (vd_lookup_new(inv, &l) != 0) return 4;
     vd_lookup_graph(l);
-    size_t mx = vd_bundle_main(c, b, bl);
+    size_t mx = vd_bundle_main(c, l, b, bl);
     names leaf = { NULL, 0, 0, 0 };
     int rc = vd_resolve_open(c, &env);
     if (!rc) rc = pin_ids(c, b, bl, &leaf, pin, bd);
@@ -276,12 +276,13 @@ static int resolve_app(vd_ctx *c, const char *b, size_t bl, edges *x, char *pin,
         const char *why;
         if (strncmp(m->address, b, bl) || m->address[bl] != '/') continue;
         if (unread_file(m)) blind(bd, "a member was not read", i);
-        if (m->kind != MW_LINK && m->staged && strlen(m->address) >= sizeof "/Contents/Info.plist" &&
-            !strcmp(m->address + strlen(m->address) - (sizeof "/Contents/Info.plist" - 1), "/Contents/Info.plist")) {
-            int e = vd_plist_dyld_env(m);
-            if (e > 0) blind(bd, "an Info.plist's LSEnvironment sets a DYLD_ variable, which the graph does not model", i);
-            else if (e < 0) blind(bd, "an Info.plist cannot be read for its LSEnvironment", i);
-        }
+        const char *base = leaf_of(m->address);
+        size_t from;
+        int p = base - m->address >= 10 && !strncmp(base - 10, "/Contents/", 10) ? vd_bundle_plist(inv, l, i, &from, &why) : 0;
+        if (p < 0) { rc = 4; break; }
+        int e = p == 1 ? vd_plist_dyld_env(&inv->m[from]) : p == 2 ? -1 : 0;
+        if (e > 0) blind(bd, "an Info.plist's LSEnvironment sets a DYLD_ variable, which the graph does not model", i);
+        else if (e < 0) blind(bd, "an Info.plist cannot be read for its LSEnvironment", i);
         if ((why = ungraphed(inv, m)) != NULL) blind(bd, why, i);
         if (!graph_image(m)) continue;
         char *name = vd_lookup_name(l, i), *exec_name = NULL;

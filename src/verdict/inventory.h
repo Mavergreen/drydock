@@ -3,7 +3,7 @@
  *
  * A staged file is named for its member's index, mN (and mNh for a fat file's x86_64h slice), never for its path:
  * no name's length, case or shape can change what is staged, on any host. Staged are x86_64 Mach-O images (a fat
- * file as its x86_64 slice, thin, or its x86_64h slice when that is its only x86 slice), Info.plist, *.nib, what a
+ * file as its x86_64 slice, thin, or its x86_64h slice when that is its only x86 slice), *.plist, *.nib, what a
  * *.storyboardc holds, and Assets.car. Directories and links are not staged; the tree is the members' addresses.
  * An image with chained fixups is staged as its classic lowering (drydock-macho-rewrite's `fixups set classic`); one
  * whose load commands are malformed, or whose lowering is refused, is not staged at all, so no check reads it.
@@ -71,10 +71,14 @@ const char *vd_bundle_out_of_scope(const char *address);
 #define VD_ELECTRON_FRAMEWORK "/Contents/Frameworks/Electron Framework.framework"
 /* The length of B when ADDRESS is in the runtime of an Electron app B, one of the N addresses BUNDLES; else 0. */
 size_t vd_electron_runtime(const char *address, char *const *bundles, size_t n);
-/* What the members check reads member MI as, a staged member and not a directory or link: Info.plist, Assets.car,
- * or a part of a nib (a file whose name ends .nib, or one inside a directory whose name does, within its root). */
+/* What the members check reads member MI as, a staged member and not a directory or link: Info.plist (as
+ * vd_info_plist_entry finds it), Assets.car, or a part of a nib (a file whose name ends .nib, or one inside a
+ * directory whose name does, within its root). */
 enum { VD_RES_NONE, VD_RES_PLIST, VD_RES_CAR, VD_RES_NIB };
 int vd_resource_kind(const vd_inventory *inv, size_t mi);
+/* Whether member MI, not a directory, is where CFBundle finds its directory's Info.plist: named Info.plist, or so but
+ * for ASCII case when nothing beside it is named Info.plist exactly. It may be a link. */
+int vd_info_plist_entry(const vd_inventory *inv, size_t mi);
 
 /* The directory to walk INPUT from (NULL: here) and its name, the root address: INPUT's last component, or for one
  * that is "." or "..", its real directory's name; "/" for the filesystem root. Both point into *buf, to be freed.

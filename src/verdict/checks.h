@@ -81,10 +81,15 @@ int vd_mark_lowered(vd_ctx *c);
  * image's framework, made speculative, citing the electron blocker (evidence electron_finding_at). Run after every
  * check that adds a finding at an image. 0, or 4 out of memory. */
 int vd_check_electron(vd_ctx *c);
-/* The main executable of the bundle at B (length BL): Contents/MacOS/<CFBundleExecutable> when its Info.plist names
- * one, else the one executable image in Contents/MacOS; readable for the load graph (staged or graph-copied).
- * VD_NONE when there is none, the plist cannot be read, or it names what is not such an image. */
-size_t vd_bundle_main(const vd_ctx *c, const char *b, size_t bl);
+/* Where the Info.plist entry MI (vd_info_plist_entry) is read from, as CFBundle reads it: 1 with *FROM the staged
+ * property list it is, or a link of it ends at through L; 2 with *WHY when it cannot be resolved or read; 0 when it is
+ * no such entry, or one the walk could not read, which vd_check_examined blocks; -1 out of memory. */
+int vd_bundle_plist(const vd_inventory *inv, struct vd_lookup *l, size_t mi, size_t *from, const char **why);
+/* The main executable of the bundle at B (length BL): Contents/MacOS/<CFBundleExecutable> when its Info.plist, found
+ * by vd_bundle_plist through L, names one, else the one executable image in Contents/MacOS; readable for the load
+ * graph (staged or graph-copied). VD_NONE when there is none, the plist cannot be resolved or read, or it names what
+ * is not such an image. */
+size_t vd_bundle_main(const vd_ctx *c, struct vd_lookup *l, const char *b, size_t bl);
 /* Whether the staged property list M's LSEnvironment holds a key starting DYLD_: 1, 0, or -1 when it cannot be read. */
 int vd_plist_dyld_env(const vd_member *m);
 

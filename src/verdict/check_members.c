@@ -10,6 +10,7 @@
 #include "resources/bplist.h"
 #include "resources/findings.h"
 #include "script.h"
+#include "lookup.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -141,10 +142,10 @@ static int addr_cmp(const void *a, const void *b) {
 /* A bundle's executable, Contents/MacOS/<CFBundleExecutable> beside the Info.plist at ADDRESS, that is a link with a
  * problem: that link's note becomes this blocker. */
 static int bundle_executable(vd_ctx *c, const vd_member **sorted, const char *address, const BpNode *root) {
-    static const char tail[] = "/Contents/Info.plist";
+    static const char contents[] = "/Contents/";   /* then the plist's own name, 10 bytes as Info.plist's */
     const char *e = string_of(last_get(root, "CFBundleExecutable"));
-    size_t al = strlen(address), tl = sizeof tail - 1;
-    if (!e || !*e || strchr(e, '/') || al <= tl || strcmp(address + al - tl, tail)) return 0;
+    size_t al = strlen(address), cl = sizeof contents - 1;
+    if (!e || !*e || strchr(e, '/') || al <= cl + 10 || strncmp(address + al - 10 - cl, contents, cl)) return 0;
     size_t n = al - 10 + 6 + strlen(e) + 1;
     char *x = malloc(n);
     if (!x) return 4;
@@ -159,11 +160,41 @@ static int bundle_executable(vd_ctx *c, const vd_member **sorted, const char *ad
     return !f || vd_ev_str(f, "problem", (*hit)->problem) || vd_remedy(f, VD_R_NONE_KNOWN, NONE_KNOWN, 0) ? 4 : 0;
 }
 
-static int info_plist(vd_ctx *c, const vd_member **sorted, size_t mi) {
+int vd_bundle_plist(const vd_inventory *inv, vd_lookup *l, size_t mi, size_t *from, const char **why) {
+    const vd_member *m = &inv->m[mi];
+    *from = VD_NONE;
+    *why = NULL;
+    if (m->in_ar || vd_bundle_out_of_scope(m->address) || !vd_info_plist_entry(inv, mi)) return 0;
+    if (m->kind != MW_LINK) {
+        if (m->problem) return 0;   /* the walk could not read it: vd_check_examined blocks it */
+        if (m->kind != MW_OPAQUE || !m->staged) { *why = "it is not a property list"; return 2; }
+        *from = mi;
+        return 1;
+    }
+    char *name = vd_lookup_name(l, mi), *file = NULL;
+    size_t tm = VD_NONE;
+    int folded = 0;
+    if (!name) { *why = "its link cannot be placed"; return 2; }
+    int r = vd_lookup_fn(l, name, &file);
+    free(file);
+    if (r >= 0 && !vd_lookup_seen(l, name, &tm, &folded)) tm = VD_NONE;
+    free(name);
+    if (r < 0) return -1;
+    if (r == MLD_LOOKUP_OUTSIDE) *why = "its link leaves the input";
+    else if (r == MLD_LOOKUP_CYCLE) *why = "its link is a cycle";
+    else if (tm == VD_NONE) *why = "its link ends at nothing in the input";
+    else if (inv->m[tm].kind != MW_OPAQUE || !inv->m[tm].staged || inv->m[tm].problem)
+        *why = "its link ends at a member not read as a property list";
+    if (*why) return 2;
+    *from = tm;
+    return 1;
+}
+
+static int info_plist_read(vd_ctx *c, const vd_member **sorted, size_t mi, size_t from) {
     const vd_member *m = &c->inv->m[mi];
     uint8_t *b;
     size_t n = 0;
-    int r = read_staged(m->staged, &b, &n);
+    int r = read_staged(c->inv->m[from].staged, &b, &n);
     if (r < 0) return said_stage();
     if (r > 0) return vd_not_examined(c, m->address, "info-plist", "larger than 64 MiB");
     BpNode *root;
@@ -191,27 +222,43 @@ static int info_plist(vd_ctx *c, const vd_member **sorted, size_t mi) {
     return rc;
 }
 
+/* The Info.plist entry MI, its bytes read from member FROM: each finding at MI names FROM when it is another. */
+static int info_plist(vd_ctx *c, const vd_member **sorted, size_t mi, size_t from) {
+    size_t n0 = vd_findings_n(c->fs);
+    int rc = info_plist_read(c, sorted, mi, from);
+    for (size_t i = n0; !rc && from != mi && i < vd_findings_n(c->fs); i++) {
+        vd_finding *f = vd_finding_edit(c->fs, i);
+        if (!strcmp(f->address, c->inv->m[mi].address) && vd_ev_str(f, "target", c->inv->m[from].address)) rc = 4;
+    }
+    return rc;
+}
+
 /* Whether member M is an executable image the load graph can read. */
 static int main_image(const vd_member *m) {
     return !m->problem && (m->kind == MW_MACHO || m->kind == MW_FAT) && !m->in_ar && m->filetype == 0x2 &&
            (m->staged || m->img[0].graph_copy);
 }
 
-size_t vd_bundle_main(const vd_ctx *c, const char *b, size_t bl) {
+size_t vd_bundle_main(const vd_ctx *c, vd_lookup *l, const char *b, size_t bl) {
     const vd_inventory *inv = c->inv;
-    static const char plist[] = "/Contents/Info.plist", macos[] = "/Contents/MacOS/";
+    static const char macos[] = "/Contents/MacOS/";
     size_t ml = sizeof macos - 1, only = VD_NONE, nexec = 0;
     int named = 0;
     for (size_t i = 0; i < inv->n; i++) {
         const vd_member *m = &inv->m[i];
         if (strncmp(m->address, b, bl)) continue;
         const char *r = m->address + bl;
-        if (!strcmp(r, plist) && m->kind != MW_LINK && m->staged) {
+        size_t from;
+        const char *unread;
+        int in_contents = !strncmp(r, "/Contents/", 10) && !strpbrk(r + 10, "/!");
+        int p = in_contents ? vd_bundle_plist(inv, l, i, &from, &unread) : 0;
+        if (p < 0 || p == 2) return VD_NONE;
+        if (p == 1) {
             uint8_t *buf;
             size_t n = 0;
             BpNode *root;
             char why[256];
-            if (read_staged(m->staged, &buf, &n) != 0) return VD_NONE;
+            if (read_staged(inv->m[from].staged, &buf, &n) != 0) return VD_NONE;
             int bad = read_plist(buf, n, &root, why, sizeof why);
             free(buf);
             if (bad) return VD_NONE;
@@ -623,19 +670,33 @@ static int nibs(vd_ctx *c) {
 int vd_check_members(vd_ctx *c) {
     const vd_inventory *inv = c->inv;
     const vd_member **sorted = malloc((inv->n ? inv->n : 1) * sizeof *sorted);
+    vd_lookup *l = NULL;
     int rc = 0;
     free(c->promoted);
-    if (!sorted || !(c->promoted = calloc(inv->n ? inv->n : 1, 1))) { free(sorted); return 4; }
+    if (!sorted || !(c->promoted = calloc(inv->n ? inv->n : 1, 1)) || vd_lookup_new(inv, &l) != 0) {
+        free(sorted);
+        vd_lookup_free(l);
+        return 4;
+    }
     for (size_t i = 0; i < inv->n; i++) sorted[i] = &inv->m[i];
     qsort(sorted, inv->n, sizeof *sorted, addr_cmp);
     for (size_t i = 0; i < inv->n && !rc; i++) {
         const vd_member *m = &inv->m[i];
+        size_t from;
+        const char *why;
         if (m->electron) continue;
-        int k = vd_resource_kind(inv, i);
-        if (k == VD_RES_PLIST) rc = info_plist(c, sorted, i);
-        else if (k == VD_RES_CAR && !add(c, m->address, "assets-car", "not checked: no check exists yet", VD_NOTE)) rc = 4;
+        int p = vd_bundle_plist(inv, l, i, &from, &why);
+        if (p < 0) rc = 4;
+        else if (p == 1) rc = info_plist(c, sorted, i, from);
+        else if (p == 2) {
+            if (m->kind == MW_LINK) c->promoted[i] = 1;   /* the link's note becomes this blocker */
+            rc = vd_not_examined(c, m->address, "info-plist", why);
+        } else if (vd_resource_kind(inv, i) == VD_RES_CAR &&
+                   !add(c, m->address, "assets-car", "not checked: no check exists yet", VD_NOTE))
+            rc = 4;
     }
     free(sorted);
+    vd_lookup_free(l);
     if (!rc) rc = electron(c);
     if (!rc) rc = nibs(c);
     return rc;

@@ -177,7 +177,7 @@ lcpatch() {
   v=${at#* }; [ "$2" = retype ] && v=$(($4))
   le32 "$v" | dd of="$1" bs=1 seek="${at% *}" conv=notrunc 2>/dev/null
 }
-mkexpath() {  # APP EXEC OTHER ESCAPE: APP.app, its Info.plist naming CFBundleExecutable EXEC (none when empty), a
+mkexpath() {  # APP EXEC OTHER ESCAPE [DYLD]: APP.app, its Info.plist naming CFBundleExecutable EXEC (none when empty), a
   # second executable Other, with an LC_RPATH of its own, when OTHER is 1; Electron Framework loads Squirrel (an
   # @executable_path install name), Decoy's Squirrel and Rt (@rpath), libfoo through its link, and a Squirrel nowhere
   # in the app; Resources/addon.node loads Squirrel, libfoo, a system Squirrel the app lacks; app.asar names an
@@ -199,6 +199,10 @@ mkexpath() {  # APP EXEC OTHER ESCAPE: APP.app, its Info.plist naming CFBundleEx
   #   15: the addon loads D, whose install id is the name the graph asks e.node by, then e.node, a bundle with no
   #       install id; Electron Framework loads e.node
   #   16: as 12, that load the addon's last, made LC_LAZY_LOAD_DYLIB
+  #   17: Info.plist is a link to Resources/info-env.plist
+  #   18: Info.plist is named info.plist
+  #   19: Info.plist is a link leaving the input
+  # DYLD: 1 when Info.plist's LSEnvironment sets DYLD_INSERT_LIBRARIES
   A="$T/run/$1.app/Contents"
   FW=$A/Frameworks
   EF="$FW/Electron Framework.framework/Versions/A"
@@ -206,11 +210,16 @@ mkexpath() {  # APP EXEC OTHER ESCAPE: APP.app, its Info.plist naming CFBundleEx
   DC=$FW/Decoy.framework/Versions/A
   mkdir -p "$A/MacOS" "$A/Resources" "$EF" "$SQ" "$DC/Libraries" "$T/build/nw" "$T/build/gone" "$T/build/esc"
   plenv='<key>LSEnvironment</key><dict><key>MallocNanoZone</key><string>0</string></dict>'
-  [ "$4" = 13 ] && plenv='<key>LSEnvironment</key><dict><key>DYLD_INSERT_LIBRARIES</key><string>x.dylib</string></dict>'
+  { [ "$4" = 13 ] || [ "${5:-}" = 1 ]; } && plenv='<key>LSEnvironment</key><dict><key>DYLD_INSERT_LIBRARIES</key><string>x.dylib</string></dict>'
   [ -n "$2" ] && printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
     '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>'"$2"'</string>'"$plenv"'</dict></plist>' \
     >"$A/Info.plist"
+  case $4 in
+    17) mv "$A/Info.plist" "$A/Resources/info-env.plist"; ln -s Resources/info-env.plist "$A/Info.plist";;
+    18) mv "$A/Info.plist" "$A/Info.tmp"; mv "$A/Info.tmp" "$A/info.plist";;
+    19) rm -f "$A/Info.plist"; ln -s ../../../outside.plist "$A/Info.plist";;
+  esac
   [ "$4" = 14 ] && { mkdir -p "$A/XPCServices/Svc.xpc/Contents"
     printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
       '<key>LSEnvironment</key><dict><key>DYLD_LIBRARY_PATH</key><string>/x</string></dict></dict></plist>' \
@@ -415,6 +424,25 @@ mkexpath K K 1 15; verdict K K.app; expath K "id-less"
 floor_is K "id-less: e.node, which has no install id and is asked for by the name D's install id is, keeps its floor blocker" \
   K.app/Contents/Resources/e.node blocker
 rm -rf "$T/run/K.app"
+# An Info.plist is found as CFBundle finds it: through a link, or named info.plist. Each names the main executable,
+# and its LSEnvironment is read; one that cannot be resolved turns demotion off.
+mkexpath LK LK 1 17; verdict LK LK.app; expath LK "plist link: the main executable an Info.plist link names"
+rm -rf "$T/run/LK.app"
+mkexpath LE LE 1 17 1; verdict LE LE.app
+blinded LE "plist link LSEnvironment" Contents/Info.plist \
+  "an Info.plist's LSEnvironment sets a DYLD_ variable, which the graph does not model"
+rm -rf "$T/run/LE.app"
+mkexpath FK FK 1 18; verdict FK FK.app; expath FK "info.plist: the main executable info.plist names"
+rm -rf "$T/run/FK.app"
+mkexpath FE FE 1 18 1; verdict FE FE.app
+blinded FE "info.plist LSEnvironment" Contents/info.plist \
+  "an Info.plist's LSEnvironment sets a DYLD_ variable, which the graph does not model"
+rm -rf "$T/run/FE.app"
+mkexpath OL OL 1 19; verdict OL OL.app; exits OL "plist link leaving the input: exit 1" 1
+matches OL "plist link leaving the input: an examined blocker at the link" \
+  '^\{"address":"OL.app/Contents/Info.plist",.*"check":"examined",.*"severity":"blocker","subject":"info-plist: its link leaves the input"\}$'
+blinded OL "plist link leaving the input" Contents/Info.plist "an Info.plist cannot be read for its LSEnvironment"
+rm -rf "$T/run/OL.app"
 mkexpath N N 1 11; verdict N N.app
 blinded N "dyld environment" Contents/MacOS/N \
   "an executable has an LC_DYLD_ENVIRONMENT, which the graph does not model"

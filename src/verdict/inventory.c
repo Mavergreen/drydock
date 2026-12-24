@@ -97,11 +97,24 @@ static const char *base_of(const char *address) {
     return b;
 }
 
+int vd_info_plist_entry(const vd_inventory *inv, size_t mi) {
+    const vd_member *m = &inv->m[mi];
+    const char *base = base_of(m->address);
+    size_t pl = (size_t)(base - m->address);
+    if (m->kind == MW_DIR || strlen(base) != 10 || !ends_ci(base, 10, "info.plist")) return 0;
+    if (!strcmp(base, "Info.plist")) return 1;
+    for (size_t i = 0; i < inv->n; i++) {
+        const char *a = inv->m[i].address;
+        if (i != mi && !strncmp(a, m->address, pl) && !strcmp(a + pl, "Info.plist")) return 0;
+    }
+    return 1;
+}
+
 int vd_resource_kind(const vd_inventory *inv, size_t mi) {
     const vd_member *m = &inv->m[mi];
     if (!m->staged || m->kind == MW_DIR || m->kind == MW_LINK || m->problem) return VD_RES_NONE;
     const char *base = base_of(m->address);
-    if (!strcmp(base, "Info.plist")) return VD_RES_PLIST;
+    if (vd_info_plist_entry(inv, mi)) return VD_RES_PLIST;
     if (!strcmp(base, "Assets.car")) return VD_RES_CAR;
     const char *pre = m->root < inv->nroots ? inv->roots[m->root].address_prefix : "";
     size_t pl = strlen(pre);
@@ -157,13 +170,14 @@ static int mark_electron(vd_inventory *inv) {
     return rc;
 }
 
-/* A resource a later check reads: Info.plist, *.nib, anything under *.nib/ or *.storyboardc/, Assets.car. */
+/* A resource a later check reads: *.plist (an Info.plist, or what a link named so can end at), *.nib, anything under
+ * *.nib/ or *.storyboardc/, Assets.car. */
 static int staged_resource(const char *rel) {
     for (const char *p = rel;;) {
         size_t l = strcspn(p, "/");
         int last = !p[l];
         if (ends_ci(p, l, ".nib") || (!last && ends_ci(p, l, ".storyboardc"))) return 1;
-        if (last) return (l == 10 && !memcmp(p, "Info.plist", 10)) || (l == 10 && !memcmp(p, "Assets.car", 10));
+        if (last) return ends_ci(p, l, ".plist") || (l == 10 && !memcmp(p, "Assets.car", 10));
         p += l + 1;
     }
 }
