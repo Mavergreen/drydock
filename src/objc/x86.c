@@ -244,7 +244,9 @@ int objc_x86_may_write(const ObjcIns *x0, int r, int *known) {
         case 0x88: case 0x89: return dst_rm;
         case 0x86: case 0x87: return dst_reg || dst_rm;   /* xchg */
         case 0x8A: case 0x8B: case 0x8D: case 0x63: case 0x69: case 0x6B: return dst_reg;
-        case 0xC6: case 0xC7: return (x->reg & 7) ? COARSE(1) : dst_rm;
+        case 0xC6: case 0xC7:
+            if (op == 0xC7 && x->mod == 3 && (x->reg & 7) == 7 && (x->rm & 7) == 0) return r == REG_RAX;   /* xbegin: an abort writes eax */
+            return (x->reg & 7) ? COARSE(1) : dst_rm;
         case 0x80: case 0x81: case 0x83: return (x->reg & 7) == 7 ? 0 : dst_rm;
         case 0x84: case 0x85: case 0xA8: case 0xA9: return 0;
         case 0xC0: case 0xC1: case 0xD0: case 0xD1: case 0xD2: case 0xD3: return dst_rm;
@@ -263,6 +265,7 @@ int objc_x86_may_write(const ObjcIns *x0, int r, int *known) {
         case 0x8F: return (x->reg & 7) ? COARSE(1) : dst_rm;    /* pop r/m; XOP */
         case 0xA0: case 0xA1: return r == REG_RAX;              /* mov rax, moffs */
         case 0xA2: case 0xA3: case 0xE3: return 0;              /* mov moffs, rax; jrcxz */
+        case 0xE0: case 0xE1: case 0xE2: return r == REG_RCX;   /* loopne, loope, loop */
         case 0xA4: case 0xA5: return r == REG_RSI || r == REG_RDI || ((x->f3 || x->f2) && r == REG_RCX);
         case 0xAA: case 0xAB: return r == REG_RDI || ((x->f3 || x->f2) && r == REG_RCX);
         case 0xC9: return r == REG_RBP || r == REG_RSP;         /* leave */
@@ -277,6 +280,7 @@ int objc_x86_may_write(const ObjcIns *x0, int r, int *known) {
     }
     if (x->map == 1) {
         if (op == 0x1F || op == 0x18 || op == 0x0D) return 0;
+        if (op == 0x01 && x->modrm && x->mod == 3 && (x->reg & 7) == 2 && (x->rm & 7) == 5) return 0;   /* xend */
         if (op >= 0x80 && op <= 0x8F) return 0;
         if (op >= 0x40 && op <= 0x4F) return dst_reg;
         if (op >= 0x90 && op <= 0x9F) return dst_rm;

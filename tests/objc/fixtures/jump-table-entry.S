@@ -16,6 +16,7 @@
  *   FORM 4  as FORM 2, with the entry point loaded into r12 only between the ja and the lea (no send
  *           before the switch), in the block that ends at the jmp: the cases reached only indirectly
  *           still get it: cannot-measure
+ *   FORM 5  as FORM 3, the branch into the sequence a loop
  */
 	.section __TEXT,__objc_methname,cstring_literals
 L_sel_description:
@@ -46,7 +47,7 @@ _main:
 	pushq %rbx
 	subq $16, %rsp
 	movl %edi, %ebx
-#if FORM == 3
+#if FORM == 3 || FORM == 5
 	testl %esi, %esi
 	je Lcase0
 #endif
@@ -106,6 +107,9 @@ Lcase2:
 #if FORM == 3
 	testl %edx, %edx
 	jne Lmid
+#elif FORM == 5
+	movl %edx, %ecx
+	loop Lmid
 #endif
 Ldefault:
 	xorl %eax, %eax
