@@ -26,15 +26,19 @@ REFS="--references $ROOT/reference/objc --resource-references $ROOT/reference/re
 # The report digests (tests/lib/report-digest.sh), one for every host.
 DIGEST_LIGHT=9308676ec75b73e1aa260e225380e53f692113dec164a2c42e707325352a03d1
 DIGEST_FULL=3c58a7c36f7df545b639ed3b115c20a2f9f913582767ad6b5d7172acfab21b3a
+# How many blockers set.recipe's decline of libprism_mtl.dylib answers, at each depth.
+DECLINED_LIGHT=13
+DECLINED_FULL=909
 
 jar=$(sh "$ROOT/tests/lib/pinned-input.sh" fetch "$NAME")
 prc=$?
 [ "$prc" -eq 0 ] || exit "$prc"
-# Blockers no recipe line answers: ADDRESS<TAB>CHECK<TAB>SUBJECT-PREFIX<TAB>REASON, an empty prefix taking any subject.
+# Blockers no recipe line answers: ADDRESS<TAB>CHECK<TAB>SUBJECT-PREFIX<TAB>COUNT<TAB>REASON, an empty prefix taking any
+# subject; COUNT is how many blockers at full depth the entry answers (none at light).
 cat >"$T/unaddressed" <<EOF
-$NAME!libglass.dylib	objc	indirect-objc-entry @	drydock-objc models no entry it reaches indirectly; the recipe's proof of glass is its run on 10.9
-$NAME!libglass.dylib	objc	computed-class-producer @	NSClassFromString of a computed name, which no static check resolves
-$NAME!libprism_es2.dylib	objc		open sends drydock-objc cannot close statically; no recipe statement answers a send
+$NAME!libglass.dylib	objc	indirect-objc-entry @	136	drydock-objc models no entry it reaches indirectly; the recipe's proof of glass is its run on 10.9
+$NAME!libglass.dylib	objc	computed-class-producer @	1	NSClassFromString of a computed name, which no static check resolves
+$NAME!libprism_es2.dylib	objc		19	open sends drydock-objc cannot close statically; no recipe statement answers a send
 EOF
 mkdir "$T/stage" || exit 1
 
@@ -114,21 +118,33 @@ for d in light full; do
   awk -F'\t' -v corr="$T/corr" -v dec="$T/declined" -v un="$T/unaddressed" -v jar="$NAME" -v used="$T/$d.used" '
     BEGIN { while ((getline l < corr) > 0) { split(l, f, "\t"); if (f[4] != "outside") R[f[3] "\t" f[4] "\t" f[5]] = 1 }
             while ((getline l < dec) > 0) D[jar "!" l] = 1
-            n = 0; while ((getline l < un) > 0) { n++; split(l, f, "\t"); UA[n] = f[1]; UC[n] = f[2]; UP[n] = f[3]; U[n] = 0 } }
+            n = 0; while ((getline l < un) > 0) { n++; split(l, f, "\t"); UA[n] = f[1]; UC[n] = f[2]; UP[n] = f[3]; UN[n] = f[4]; U[n] = 0 } }
     {
-      if (($1 "\t" $2 "\t" $4) in R || $1 in D) next
+      if (($1 "\t" $2 "\t" $4) in R) next
+      if ($1 in D) { nd++; next }
       for (i = 1; i <= n; i++) if ($1 == UA[i] && $2 == UC[i] && index($4, UP[i]) == 1) { U[i]++; next }
       print
     }
-    END { for (i = 1; i <= n; i++) print i "\t" UC[i] "\t" U[i] > used }' "$T/$d.blockers" >"$T/$d.unanswered"
+    END { for (i = 1; i <= n; i++) print i "\t" UC[i] "\t" U[i] "\t" UN[i] "\t" UA[i] " " UC[i] " " UP[i] > used
+          print nd + 0 > (used ".declined") }' "$T/$d.blockers" >"$T/$d.unanswered"
   [ ! -s "$T/$d.unanswered" ] && ok "$d: every blocker is answered by a row, a decline or UNADDRESSED" \
     || bad "$d: blockers nothing answers" "$(head -20 "$T/$d.unanswered")"
 done
 awk -F'\t' '$2 != "objc" || $3 != 0' "$T/light.used" >"$T/light.wrong"
-awk -F'\t' '$2 != "objc" || $3 == 0' "$T/full.used" >"$T/full.wrong"
+awk -F'\t' '$2 != "objc" || $3 != $4' "$T/full.used" >"$T/full.wrong"
 [ ! -s "$T/light.wrong" ] && [ ! -s "$T/full.wrong" ] \
-  && ok "UNADDRESSED holds only objc blockers, each found at full depth and none at light" \
+  && ok "UNADDRESSED holds only objc blockers, none at light and each its pinned count at full" \
   || bad "UNADDRESSED" "light: $(cat "$T/light.wrong"); full: $(cat "$T/full.wrong")"
+while IFS='	' read -r i c got want what; do
+  [ "$got" = "$want" ] && ok "full: UNADDRESSED's $what answers $want blockers" \
+    || bad "full: UNADDRESSED's $what" "answers $got blockers, pinned $want"
+done <"$T/full.used"
+for d in light full; do
+  got=$(cat "$T/$d.used.declined")
+  case $d in light) want=$DECLINED_LIGHT ;; *) want=$DECLINED_FULL ;; esac
+  [ "$got" = "$want" ] && ok "$d: the decline of libprism_mtl.dylib answers $want blockers" \
+    || bad "$d: the decline of libprism_mtl.dylib" "answers $got blockers, pinned $want"
+done
 
 # ---- ask 6a and 6b, at full depth ----
 G="$NAME!libglass.dylib"
