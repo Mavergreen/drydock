@@ -12,6 +12,7 @@
 #include <stdio.h>
 
 #include "binddata.h"
+#include "loads.h"
 
 typedef struct { int added, already; uint32_t weak_before, weak_after;
                  uint64_t linkedit_before, linkedit_after; int set_weak_defines; } mwd_report;
@@ -39,6 +40,7 @@ typedef struct { char arch[32]; char *symbol; const char *library; int announced
 typedef struct {
     mwd_collision *v; size_t n, cap;
     char (*arches)[32]; size_t narch;   /* every 64-bit slice of the program */
+    char **owned; size_t nowned;        /* the rows' library names, when mwd_scan made them */
 } mwd_collisions;
 typedef struct { const char *label; const uint8_t *buf; size_t size; } mwd_library;
 
@@ -48,6 +50,24 @@ typedef struct { const char *label; const uint8_t *buf; size_t size; } mwd_libra
 int  mwd_collide(const char *prog_label, const uint8_t *prog, size_t psize,
                  const mwd_library *libraries, int nlib, mwd_collisions *out);
 void mwd_collisions_free(mwd_collisions *c);
+
+/* `weak-defs`' comparison: FILE's strong definitions against the weak ones of each LIB and of every image
+ * mld_resolve_opts finds for FILE (status found), each library once, as mwd_collide's rows. Without o->lookup FILE
+ * and LIB are host paths, a library is taken once by its real path and named by its directory's real path and its
+ * own file name; with it they are names of the input, a library is taken once by the file the lookup gives and named
+ * by the name it was reached by. Floor images are counted, never compared: the floor table records no exports. A
+ * load not read is counted; one neither weak nor a system path, and not read because it is missing, unresolved or
+ * no-slice, is named on stderr and fails the call, as its definitions could not be compared. Says the counts on
+ * stderr, as `weak-defs` does. 0, MR_REFUSED (FILE, a LIB or a library unreadable, the graph unresolvable, or
+ * mwd_collide's refusal) or MR_FAIL; *info is filled whatever it returns. */
+typedef struct { int floor_skipped, unread_loads;
+                 int unread_needed;   /* of unread_loads, those that fail the call */
+                 int unread_system;   /* of unread_loads, those of a system path */ } mwd_scan_info;
+int  mwd_scan(const char *file, const mld_floor *floor, const mld_opts *o, const char *const *libs, int nlib,
+              mwd_collisions *out, mwd_scan_info *info);
+
+/* An operand as the script reader takes it back, as mwd_print writes each library: malloc'd, NULL out of memory. */
+char *mwd_quote(const char *s);
 
 /* `weak-def announce-colliding`: mwd_collide's rows for one thin 64-bit
  * slice, saying on stderr which library has no slice matching it. */

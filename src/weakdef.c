@@ -2,6 +2,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
 #include <mach-o/loader.h>
 #include <mach-o/fat.h>
 
@@ -389,6 +393,8 @@ void mwd_collisions_free(mwd_collisions *c) {
     for (size_t i = 0; i < c->n; i++) free(c->v[i].symbol);
     free(c->v);
     free(c->arches);
+    for (size_t i = 0; i < c->nowned; i++) free(c->owned[i]);
+    free(c->owned);
     memset(c, 0, sizeof *c);
 }
 
@@ -477,8 +483,26 @@ int mwd_colliding(const char *prog_label, const uint8_t *slice, size_t size,
 
 /* An operand as the script reader takes it back: quoted, with " and \\
  * escaped, when it is empty or holds a blank, either quote, a backslash or a #. */
+static int mwd_bare(const char *s) { return *s && !strpbrk(s, " \t\"'\\#"); }
+
+char *mwd_quote(const char *s) {
+    size_t n = 3;
+    for (const char *p = s; *p; p++) n += (*p == '"' || *p == '\\') ? 2 : 1;
+    char *q = malloc(n), *w = q;
+    if (!q) return NULL;
+    if (mwd_bare(s)) { memcpy(q, s, strlen(s) + 1); return q; }
+    *w++ = '"';
+    for (; *s; s++) {
+        if (*s == '"' || *s == '\\') *w++ = '\\';
+        *w++ = *s;
+    }
+    *w++ = '"';
+    *w = 0;
+    return q;
+}
+
 static void mwd_operand(FILE *o, const char *s) {
-    if (*s && !strpbrk(s, " \t\"'\\#")) { fprintf(o, " %s", s); return; }
+    if (mwd_bare(s)) { fprintf(o, " %s", s); return; }
     fputs(" \"", o);
     for (; *s; s++) {
         if (*s == '"' || *s == '\\') fputc('\\', o);
@@ -510,4 +534,165 @@ int mwd_print(const mwd_collisions *c, FILE *o) {
     fputc('\n', o);
     free(libs);
     return 1;
+}
+
+/* ---- weak-defs: what FILE loads, and the comparison ---------------------- */
+
+struct mwd_scan_ctx {
+    const mld_opts *o;
+    char **keys, **labels;   /* a library's real path, or the file the lookup gives; and its name */
+    size_t n, cap;
+    mwd_scan_info *info;
+    int oom;
+};
+
+/* The host file holding PATH, malloc'd: its real path, or with a lookup the file the lookup gives. NULL with *oom 0
+ * when there is none. */
+static char *mwd_key(const mld_opts *o, const char *path, int *oom) {
+    char real[PATH_MAX], *host = NULL;
+    *oom = 0;
+    if (o->lookup) {
+        int r = o->lookup(o->lookup_ctx, path, &host);
+        if (r < 0) { *oom = 1; return NULL; }
+        if (r != MLD_LOOKUP_FOUND) { free(host); return NULL; }
+        return host;
+    }
+    if (!realpath(path, real)) return NULL;
+    if (!(host = strdup(real))) *oom = 1;
+    return host;
+}
+
+/* PATH, once by its key. 0, MR_REFUSED when it has no file, or MR_FAIL. */
+static int mwd_scan_add(struct mwd_scan_ctx *x, const char *path) {
+    char dir[PATH_MAX], rdir[PATH_MAX], *label;
+    int oom;
+    char *key = mwd_key(x->o, path, &oom);
+    if (!key) return oom ? MR_FAIL : MR_REFUSED;
+    for (size_t i = 0; i < x->n; i++)
+        if (!strcmp(x->keys[i], key)) { free(key); return 0; }
+    if (x->o->lookup) {
+        label = strdup(path);
+    } else {
+        const char *slash = strrchr(path, '/'), *leaf = slash ? slash + 1 : path;
+        snprintf(dir, sizeof dir, "%.*s", slash ? (int)(slash - path) + 1 : 1, slash ? path : ".");
+        if (!realpath(dir, rdir)) { free(key); return MR_REFUSED; }
+        size_t len = strlen(rdir) + 1 + strlen(leaf) + 1;
+        if ((label = malloc(len))) snprintf(label, len, "%s%s%s", rdir, strcmp(rdir, "/") ? "/" : "", leaf);
+    }
+    if (!label) { free(key); return MR_FAIL; }
+    if (x->n == x->cap) {
+        size_t c = x->cap ? x->cap * 2 : 16;
+        char **v = realloc(x->keys, c * sizeof *v), **w;
+        if (v) x->keys = v;
+        if (!v || !(w = realloc(x->labels, c * sizeof *w))) { free(key); free(label); return MR_FAIL; }
+        x->labels = w;
+        x->cap = c;
+    }
+    x->keys[x->n] = key;
+    x->labels[x->n++] = label;
+    return 0;
+}
+
+static void mwd_scan_unread(struct mwd_scan_ctx *x, const mld_row *r) {
+    x->info->unread_loads++;
+    if (mld_is_system(r->install_name)) { x->info->unread_system++; return; }
+    if (!strcmp(r->kind, "weak") || (x->o->lookup && r->install_name[0] == '/')) return;   /* the latter outside the input */
+    if (strcmp(r->status, "missing") && strcmp(r->status, "unresolved") && strcmp(r->status, "no-slice")) return;
+    fprintf(stderr, WDS ": %s loads %s, which is %s; its weak definitions cannot be compared (see `loads`)\n",
+            r->loader, r->install_name, r->status);
+    x->info->unread_needed++;
+}
+
+static void mwd_scan_row(const mld_row *r, void *ctx) {
+    struct mwd_scan_ctx *x = ctx;
+    if (r->depth == 0 || x->oom) return;
+    if (!strcmp(r->status, "floor")) { x->info->floor_skipped++; return; }
+    if (strcmp(r->status, "found")) { mwd_scan_unread(x, r); return; }
+    int rc = mwd_scan_add(x, r->path);
+    if (rc == MR_FAIL) x->oom = 1;
+    else if (rc == MR_REFUSED && x->o->lookup) mwd_scan_unread(x, r);   /* found, but in no file the lookup gives */
+}
+
+static int mwd_read(const char *path, uint8_t **out, size_t *outlen) {
+    int fd = open(path, O_RDONLY);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) != 0 || st.st_size < 0) {
+        fprintf(stderr, WDS ": %s: cannot open or read\n", path);
+        if (fd >= 0) close(fd);
+        return MR_REFUSED;
+    }
+    size_t size = (size_t)st.st_size, off = 0;
+    uint8_t *buf = malloc(size ? size : 1);
+    if (!buf) { fprintf(stderr, WDS ": out of memory\n"); close(fd); return MR_REFUSED; }   /* as `weak-defs` always said */
+    while (off < size) {
+        ssize_t n = read(fd, buf + off, size - off);
+        if (n <= 0) {
+            fprintf(stderr, WDS ": %s: cannot open or read\n", path);
+            close(fd);
+            free(buf);
+            return MR_REFUSED;
+        }
+        off += (size_t)n;
+    }
+    close(fd);
+    *out = buf;
+    *outlen = size;
+    return 0;
+}
+
+int mwd_scan(const char *file, const mld_floor *floor, const mld_opts *o, const char *const *libs, int nlib,
+             mwd_collisions *out, mwd_scan_info *info) {
+    struct mwd_scan_ctx x;
+    int rc = 0, oom;
+    memset(&x, 0, sizeof x);
+    memset(info, 0, sizeof *info);
+    x.o = o;
+    x.info = info;
+    char *prog_key = mwd_key(o, file, &oom);
+    if (!prog_key) {
+        if (oom) fprintf(stderr, WDS ": out of memory\n");
+        else fprintf(stderr, WDS ": %s: cannot open or read\n", file);
+        return oom ? MR_FAIL : MR_REFUSED;
+    }
+    for (int i = 0; i < nlib && !rc; i++)
+        if ((rc = mwd_scan_add(&x, libs[i])) == MR_REFUSED)
+            fprintf(stderr, WDS ": %s: cannot open or read\n", libs[i]);
+    if (!rc) {
+        if (mld_resolve_opts(file, floor, o, mwd_scan_row, &x) != MLD_OK) rc = MR_REFUSED;
+        else if (x.oom) rc = MR_FAIL;
+        else if (info->unread_needed) rc = MR_REFUSED;
+    }
+    if (!rc)
+        fprintf(stderr, WDS ": %d floor image%s not compared: the floor table records no exports\n",
+                info->floor_skipped, info->floor_skipped == 1 ? "" : "s");
+    if (!rc && info->unread_loads)
+        fprintf(stderr, WDS ": %d load%s not compared: nothing was read for %s (see `loads`)\n", info->unread_loads,
+                info->unread_loads == 1 ? "" : "s", info->unread_loads == 1 ? "it" : "them");
+
+    mwd_library *lib = calloc(x.n ? x.n : 1, sizeof *lib);
+    uint8_t *prog = NULL;
+    size_t psize = 0, nl = 0;
+    if (!rc && !lib) rc = MR_FAIL;
+    if (rc == MR_FAIL) fprintf(stderr, WDS ": out of memory\n");
+    if (!rc) rc = mwd_read(prog_key, &prog, &psize);
+    for (size_t i = 0; i < x.n && !rc; i++) {
+        uint8_t *b;
+        size_t sz;
+        if (!strcmp(x.keys[i], prog_key)) continue;
+        if ((rc = mwd_read(x.keys[i], &b, &sz)) != 0) break;
+        lib[nl].label = x.labels[i];
+        lib[nl].buf = b;
+        lib[nl].size = sz;
+        nl++;
+    }
+    out->owned = x.labels;
+    out->nowned = x.n;
+    if (!rc) rc = mwd_collide(file, prog, psize, lib, (int)nl, out);
+    for (size_t i = 0; i < nl; i++) free((void *)lib[i].buf);
+    free(lib);
+    free(prog);
+    free(prog_key);
+    for (size_t i = 0; i < x.n; i++) free(x.keys[i]);
+    free(x.keys);
+    return rc;
 }

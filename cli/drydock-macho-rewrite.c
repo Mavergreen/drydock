@@ -836,63 +836,13 @@ static int cmd_cxx_runtimes(const char *target, const char *root, const char *fl
 
 /* ---- weak-defs: what FILE has not announced -------------------------------
  *
- * drydock-macho-rewrite(1) "Reporting unannounced definitions". Every LIB named,
- * and every image `loads` finds for FILE, once each by real path, named by its
- * directory's real path and its own file name, so a link such as
- * libc++.1.dylib keeps its name; floor images record no exports and are only
- * counted. */
-struct wds_ctx { char **paths, **labels; size_t n, cap; int floor_images, unread, unread_needed, oom; };
-
-static int wds_add(struct wds_ctx *x, const char *path) {
-    char real[PATH_MAX], dir[PATH_MAX], rdir[PATH_MAX];
-    if (!realpath(path, real)) return EX_LOADS_BAD;
-    for (size_t i = 0; i < x->n; i++)
-        if (!strcmp(x->paths[i], real)) return 0;
-    const char *slash = strrchr(path, '/'), *leaf = slash ? slash + 1 : path;
-    snprintf(dir, sizeof dir, "%.*s", slash ? (int)(slash - path) + 1 : 1, slash ? path : ".");
-    if (!realpath(dir, rdir)) return EX_LOADS_BAD;
-    if (x->n == x->cap) {
-        size_t c = x->cap ? x->cap * 2 : 16;
-        char **v = realloc(x->paths, c * sizeof *v), **w;
-        if (!v) return EX_FAIL;
-        x->paths = v;
-        if (!(w = realloc(x->labels, c * sizeof *w))) return EX_FAIL;
-        x->labels = w;
-        x->cap = c;
-    }
-    size_t len = strlen(rdir) + 1 + strlen(leaf) + 1;
-    char *label = malloc(len);
-    if (!label) return EX_FAIL;
-    snprintf(label, len, "%s%s%s", rdir, strcmp(rdir, "/") ? "/" : "", leaf);
-    if (!(x->paths[x->n] = strdup(real))) { free(label); return EX_FAIL; }
-    x->labels[x->n] = label;
-    x->n++;
-    return 0;
-}
-
-static void wds_row(const mld_row *r, void *ctx) {
-    struct wds_ctx *x = ctx;
-    if (r->depth == 0) return;
-    if (!strcmp(r->status, "floor")) x->floor_images++;
-    else if (strcmp(r->status, "found")) {
-        x->unread++;
-        if (strcmp(r->kind, "weak") && !mld_is_system(r->install_name)) {
-            fprintf(stderr, "drydock-macho-rewrite weak-defs: %s loads %s, which is %s; its weak "
-                            "definitions cannot be compared (see `loads`)\n",
-                    r->loader, r->install_name, r->status);
-            x->unread_needed++;
-        }
-    }
-    else if (wds_add(x, r->path) == EX_FAIL) x->oom = 1;
-}
-
+ * drydock-macho-rewrite(1) "Reporting unannounced definitions": mwd_scan
+ * (src/weakdef.h) over the host. Each LIB is checked before the floor table is
+ * opened, so an unreadable one is what is said. */
 static int cmd_weak_defs(const char *path, const char *root, const char *floor_path,
                          char *const *libs, int nlibs) {
-    char where[PATH_MAX], file[PATH_MAX];
+    char where[PATH_MAX], file[PATH_MAX], real[PATH_MAX];
     mld_floor *floor;
-    struct wds_ctx x;
-    int rc = 0;
-    memset(&x, 0, sizeof x);
     if (!realpath(path, file)) {
         fprintf(stderr, "drydock-macho-rewrite weak-defs: %s: cannot open or read\n", path);
         return EX_LOADS_BAD;
@@ -902,58 +852,25 @@ static int cmd_weak_defs(const char *path, const char *root, const char *floor_p
                         "(share/drydock/loads/reference/floor.tsv); name one with --floor\n");
         return EX_LOADS_BAD;
     }
-    for (int i = 0; i < nlibs && !rc; i++)
-        if ((rc = wds_add(&x, libs[i])) == EX_LOADS_BAD)
+    for (int i = 0; i < nlibs; i++)
+        if (!realpath(libs[i], real)) {
             fprintf(stderr, "drydock-macho-rewrite weak-defs: %s: cannot open or read\n", libs[i]);
-    if (!rc && mld_floor_open(floor_path, &floor) != MLD_OK) rc = EX_LOADS_BAD;
-    if (!rc) {
-        if (mld_resolve(file, root, floor, wds_row, &x) != MLD_OK) rc = EX_LOADS_BAD;
-        else if (x.oom) rc = EX_FAIL;
-        else if (x.unread_needed) rc = EX_LOADS_BAD;
-        mld_floor_free(floor);
-    }
-    if (!rc)
-        fprintf(stderr, "drydock-macho-rewrite weak-defs: %d floor image%s not compared: the floor "
-                        "table records no exports\n", x.floor_images, x.floor_images == 1 ? "" : "s");
-    if (!rc && x.unread)
-        fprintf(stderr, "drydock-macho-rewrite weak-defs: %d load%s not compared: nothing was read "
-                        "for %s (see `loads`)\n", x.unread, x.unread == 1 ? "" : "s",
-                x.unread == 1 ? "it" : "them");
-
-    mwd_library *lib = calloc(x.n ? x.n : 1, sizeof *lib);
-    uint8_t *prog = NULL;
-    size_t psize = 0, nlib = 0;
-    if (!rc && !lib) rc = EX_FAIL;
-    if (!rc) rc = read_file("weak-defs", file, &prog, &psize) ? EX_LOADS_BAD : 0;
-    for (size_t i = 0; i < x.n && !rc; i++) {
-        uint8_t *b;
-        size_t sz;
-        if (!strcmp(x.paths[i], file)) continue;
-        if (read_file("weak-defs", x.paths[i], &b, &sz)) { rc = EX_LOADS_BAD; break; }
-        lib[nlib].label = x.labels[i];
-        lib[nlib].buf = b;
-        lib[nlib].size = sz;
-        nlib++;
-    }
-    if (rc == EX_FAIL) fprintf(stderr, "drydock-macho-rewrite weak-defs: out of memory\n");
-    if (!rc) {
-        mwd_collisions c;
-        memset(&c, 0, sizeof c);
-        int crc = mwd_collide(file, prog, psize, lib, (int)nlib, &c);
-        if (crc == MR_REFUSED) rc = EX_LOADS_BAD;
-        else if (crc) rc = EX_FAIL;
-        else {
-            int any = mwd_print(&c, stdout);
-            rc = any < 0 ? EX_FAIL : any ? EX_REFUSED : 0;
+            return EX_LOADS_BAD;
         }
-        mwd_collisions_free(&c);
+    if (mld_floor_open(floor_path, &floor) != MLD_OK) return EX_LOADS_BAD;
+    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0, NULL };
+    mwd_collisions c;
+    mwd_scan_info info;
+    memset(&c, 0, sizeof c);
+    int rc = mwd_scan(file, floor, &o, (const char *const *)libs, nlibs, &c, &info);
+    mld_floor_free(floor);
+    if (rc == MR_REFUSED) rc = EX_LOADS_BAD;
+    else if (rc) rc = EX_FAIL;
+    else {
+        int any = mwd_print(&c, stdout);
+        rc = any < 0 ? EX_FAIL : any ? EX_REFUSED : 0;
     }
-    for (size_t i = 0; i < nlib; i++) free((void *)lib[i].buf);
-    free(lib);
-    free(prog);
-    for (size_t i = 0; i < x.n; i++) { free(x.paths[i]); free(x.labels[i]); }
-    free(x.paths);
-    free(x.labels);
+    mwd_collisions_free(&c);
     return rc;
 }
 
