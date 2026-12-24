@@ -15,7 +15,7 @@
 #define LC_CODE_SIGNATURE_ 0x1du
 #define LC_DYLD_INFO_ 0x22u
 #define LC_DYLD_EXPORTS_TRIE_ 0x80000033u
-#define PLATFORM_MACOS 1u
+#define PLATFORM_MACOS_ 1u
 #define MAX_UNKNOWN 16
 
 static uint32_t be32(const uint8_t *p) {
@@ -84,7 +84,7 @@ static int collect(const struct load_command *lc, void *ctx) {
     uint32_t cmd = le32(p), size = le32(p + 4);
     if (cmd == LC_VERSION_MIN_MACOSX_ && size >= 16) mac_minos(f, le32(p + 8), "LC_VERSION_MIN_MACOSX");
     else if (cmd == LC_BUILD_VERSION_ && size >= 24) {
-        if (le32(p + 8) == PLATFORM_MACOS) mac_minos(f, le32(p + 12), "LC_BUILD_VERSION");
+        if (le32(p + 8) == PLATFORM_MACOS_) mac_minos(f, le32(p + 12), "LC_BUILD_VERSION");
         else if (!f->other) { f->other = 1; f->other_platform = le32(p + 8); f->other_minos = le32(p + 12); }
     } else if (cmd == LC_CODE_SIGNATURE_ && size >= 16) {
         f->sig = 1; f->sig_off = le32(p + 8); f->sig_size = le32(p + 12);
