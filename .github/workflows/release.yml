@@ -416,7 +416,8 @@ jobs:
   # subject is an app in one maintainer's ~/Downloads, so it runs on that Mac alone; and jfx_natives_test, whose
   # inputs are JavaFX natives a maintainer names in DRYDOCK_JFX_EVIDENCE; and vnodeop_wrap_kxld_test, whose inputs
   # are RecaulkKPI and macFUSE kexts a maintainer names in DRYDOCK_RECAULK_KPI and DRYDOCK_MACFUSE_KEXT; and objc_attest_codex,
-  # whose input is codex's kept repro in that maintainer's ~/Library/Caches; and resources_instantiate, which
+  # whose input is codex's kept repro in that maintainer's ~/Library/Caches; and objc_tail_codex, whose input is the
+  # codex #52 artifact a maintainer names in DRYDOCK_CODEX_ARTIFACT; and resources_instantiate, which
   # instantiates converted nibs with AppKit and may need a window server session the guest's ctest lacks (unverified;
   # run on 10.9 by hand); and resources_macfuse_pane, whose input is macFUSE's pane nib, which a maintainer names in
   # DRYDOCK_RESOURCES_MACFUSE_NIB; and xcode_goldens_capture_test, which runs the capture script, and so python3, which
@@ -734,6 +735,7 @@ jobs:
           #   resources_instantiate: it instantiates nibs with 10.9's AppKit; on-mavericks's maintainer runs it
           #   resources_macfuse_pane: a maintainer test; macFUSE's pane nib is never committed, and nothing here names one
           #   objc_attest_codex: its input is codex's kept repro in one maintainer's ~/Library/Caches
+          #   objc_tail_codex: a maintainer test; the codex #52 artifact is never committed, and nothing here names it
           #   objc_reference_set: a maintainer test; this runner refuses its arm64 dylib in an arm64e process
           #   objc_reference_rebuild: a maintainer test; it regenerates reference/objc over the pinned SDKs
           #   objc_iterm2_acceptance: a maintainer test, on a cached upstream iTerm2
@@ -755,6 +757,7 @@ jobs:
               resources_instantiate) echo "SKIP resources_instantiate: AppKit on 10.9" ;;
               resources_macfuse_pane) echo "SKIP: resources_macfuse_pane: set DRYDOCK_RESOURCES_MACFUSE_NIB *" ;;
               objc_attest_codex) echo "SKIP objc_attest_codex: */Library/Caches/mm-build/codex-native-sweep-repro is absent" ;;
+              objc_tail_codex) echo "SKIP objc_tail_codex: DRYDOCK_CODEX_ARTIFACT does not name a readable file" ;;
               objc_reference_set) echo "SKIP objc_reference_set: a maintainer test -- it runs on 10.9, or here with DRYDOCK_OBJC_MAINTAINER=1" ;;
               objc_reference_rebuild) echo "SKIP objc_reference_rebuild: a maintainer test -- it runs on 10.9, or here with DRYDOCK_OBJC_MAINTAINER=1" ;;
               objc_iterm2_acceptance) echo "SKIP objc_iterm2_acceptance: a maintainer test -- it runs on 10.9, or here with DRYDOCK_OBJC_MAINTAINER=1" ;;
