@@ -1105,9 +1105,10 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS AND DRYDOCK_ASAN_UBSAN_RUNS)
   foreach(t runtimes members electron)
     drydock_add_test(NAME verdict_${t}_asan COMMAND ${asan_test} sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_${t}_test.sh)
   endforeach()
-  foreach(t walk core loads runtimes members electron)
+  foreach(t walk core loads runtimes electron)
     set_tests_properties(verdict_${t}_asan PROPERTIES ENVIRONMENT "${san}")
   endforeach()
+  set_tests_properties(verdict_members_asan PROPERTIES ENVIRONMENT "${san};DRYDOCK_MKBPLIST=$<TARGET_FILE:verdict-mkbplist>")
   set_tests_properties(verdict_asan PROPERTIES ENVIRONMENT
     "${san};DRYDOCK_VERDICT_PLAIN=${DRYDOCK_VERDICT_EXE};DRYDOCK_SANCONTROL=$<TARGET_FILE:verdict-sancontrol-asan>;DRYDOCK_SANCONTROL_PLAIN=$<TARGET_FILE:verdict-sancontrol>")
   foreach(t verdict_asan verdict_walk_asan verdict_core_asan verdict_loads_asan verdict_image_asan verdict_objc_asan
