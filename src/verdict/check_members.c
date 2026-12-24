@@ -191,6 +191,51 @@ static int info_plist(vd_ctx *c, const vd_member **sorted, size_t mi) {
     return rc;
 }
 
+/* Whether member M is an executable image the load graph can read. */
+static int main_image(const vd_member *m) {
+    return !m->problem && (m->kind == MW_MACHO || m->kind == MW_FAT) && !m->in_ar && m->filetype == 0x2 &&
+           (m->staged || m->img[0].graph_copy);
+}
+
+size_t vd_bundle_main(const vd_ctx *c, const char *b, size_t bl) {
+    const vd_inventory *inv = c->inv;
+    static const char plist[] = "/Contents/Info.plist", macos[] = "/Contents/MacOS/";
+    size_t ml = sizeof macos - 1, only = VD_NONE, nexec = 0;
+    int named = 0;
+    for (size_t i = 0; i < inv->n; i++) {
+        const vd_member *m = &inv->m[i];
+        if (strncmp(m->address, b, bl)) continue;
+        const char *r = m->address + bl;
+        if (!strcmp(r, plist) && m->kind != MW_LINK && m->staged) {
+            uint8_t *buf;
+            size_t n = 0;
+            BpNode *root;
+            char why[256];
+            if (read_staged(m->staged, &buf, &n) != 0) return VD_NONE;
+            int bad = read_plist(buf, n, &root, why, sizeof why);
+            free(buf);
+            if (bad) return VD_NONE;
+            const char *e = bp_type(root) == BP_DICT ? string_of(last_get(root, "CFBundleExecutable")) : NULL;
+            if (e && *e && !strchr(e, '/')) {
+                named = 1;
+                for (size_t j = 0; j < inv->n; j++) {
+                    const char *a = inv->m[j].address;
+                    if (!strncmp(a, b, bl) && !strncmp(a + bl, macos, ml) && !strcmp(a + bl + ml, e)) {
+                        bp_free(root);
+                        return main_image(&inv->m[j]) ? j : VD_NONE;
+                    }
+                }
+            }
+            bp_free(root);
+            if (named) return VD_NONE;
+        } else if (!strncmp(r, macos, ml) && !strchr(r + ml, '/') && main_image(m)) {
+            only = i;
+            nexec++;
+        }
+    }
+    return nexec == 1 ? only : VD_NONE;
+}
+
 /* ---- Electron ---- */
 
 typedef struct { char *bundle; char **found; size_t nfound; size_t images, resources; } eapp;

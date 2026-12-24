@@ -81,6 +81,10 @@ int vd_mark_lowered(vd_ctx *c);
  * image's framework, made speculative, citing the electron blocker (evidence electron_finding_at). Run after every
  * check that adds a finding at an image. 0, or 4 out of memory. */
 int vd_check_electron(vd_ctx *c);
+/* The main executable of the bundle at B (length BL): Contents/MacOS/<CFBundleExecutable> when its Info.plist names
+ * one, else the one executable image in Contents/MacOS; readable for the load graph (staged or graph-copied).
+ * VD_NONE when there is none, the plist cannot be read, or it names what is not such an image. */
+size_t vd_bundle_main(const vd_ctx *c, const char *b, size_t bl);
 
 /* A code signature's first CodeDirectory: its version, hash type and log2 page size, and how many CodeDirectories
  * the signature holds. */

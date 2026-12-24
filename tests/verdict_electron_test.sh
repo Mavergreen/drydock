@@ -148,6 +148,109 @@ matches rf "refused: RtOnly, which only the refused Electron Framework loads, is
 counts rf "refused: only RtOnly cites it" '"electron_finding_at"' 1
 rm -rf "$T/run/R.app"
 
+# ---- expath: a non-executable image's @executable_path loads resolve against the bundle's main executable, so what
+#      an addon loads keeps its blockers though the runtime loads it too. unplaced: a load the graph cannot place
+#      keeps every image of its file name, and the image a link of that name ends at; a root whose graph cannot be
+#      read, or a member the walk could not read, keeps every blocker ----
+mkexpath() {  # APP EXEC OTHER ESCAPE: APP.app, its Info.plist naming CFBundleExecutable EXEC (none when empty), a
+  # second executable Other when OTHER is 1; Electron Framework loads Squirrel (an @executable_path install name),
+  # Decoy's Squirrel and Rt (@rpath), libfoo through its link, and a Squirrel nowhere in the app; Resources/addon.node
+  # loads Squirrel, libfoo, a system Squirrel the app lacks; app.asar names an unpacked gone.node the app
+  # lacks, which no image can load; when ESCAPE is 1, a library whose install name holds a
+  # TAB; when ESCAPE is 2, the addon holds 100000 bytes more; when ESCAPE is 3, it loads libbar, a link leaving the app
+  A="$T/run/$1.app/Contents"
+  FW=$A/Frameworks
+  EF="$FW/Electron Framework.framework/Versions/A"
+  SQ=$FW/Squirrel.framework/Versions/A
+  DC=$FW/Decoy.framework/Versions/A
+  mkdir -p "$A/MacOS" "$A/Resources" "$EF" "$SQ" "$DC/Libraries" "$T/build/nw" "$T/build/gone" "$T/build/esc"
+  [ -n "$2" ] && printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+    '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>'"$2"'</string></dict></plist>' >"$A/Info.plist"
+  lib() {  # FILE INSTALL-NAME SYMBOL: a dylib at macOS 11 defining SYMBOL
+    printf 'int %s(void) { return 1; }\n' "$3" >"$T/build/$3.c"
+    "$CC" -mmacosx-version-min=11.0 -nodefaultlibs -dynamiclib -install_name "$2" -o "$1" "$T/build/$3.c" "$SYS" || exit 1
+  }
+  lib "$SQ/Squirrel" @executable_path/../Frameworks/Squirrel.framework/Versions/A/Squirrel Squirrel
+  lib "$DC/Squirrel" @rpath/Decoy.framework/Versions/A/Squirrel Decoy
+  lib "$DC/Libraries/Rt.dylib" @rpath/Decoy.framework/Versions/A/Libraries/Rt.dylib Rt
+  lib "$FW/libfoo.1.dylib" @executable_path/../Frameworks/libfoo.dylib Foo
+  ln -s libfoo.1.dylib "$FW/libfoo.dylib"
+  lib "$T/build/nw/Squirrel" @loader_path/Nowhere/Squirrel Nw
+  lib "$T/build/gone/Squirrel" /System/Library/Frameworks/Gone.framework/Versions/A/Squirrel Gone
+  lib "$T/build/esc/Escape.dylib" "$(printf '@loader_path/Es\tcape.dylib')" Esc
+  printf 'int Squirrel(void);\nint Decoy(void);\nint Rt(void);\nint Foo(void);\nint Nw(void);\n' >"$T/build/xef.c"
+  printf 'int ef(void) { return Squirrel() + Decoy() + Rt() + Foo() + Nw(); }\n' >>"$T/build/xef.c"
+  "$CC" $VT_FF -nodefaultlibs -dynamiclib -install_name '@rpath/Electron Framework.framework/Versions/A/Electron Framework' \
+    -o "$EF/Electron Framework" "$T/build/xef.c" "$SQ/Squirrel" "$DC/Squirrel" "$DC/Libraries/Rt.dylib" \
+    "$FW/libfoo.1.dylib" "$T/build/nw/Squirrel" "$SYS" || exit 1
+  printf 'int ef(void);\nint main(void) { return ef(); }\n' >"$T/build/xm.c"
+  "$CC" $VT_FF -nodefaultlibs -o "$A/MacOS/$1" "$T/build/xm.c" "$EF/Electron Framework" \
+    -rpath @executable_path/../Frameworks "$SYS" || exit 1
+  [ "$3" = 1 ] && { "$CC" $VT_FF -nodefaultlibs -o "$A/MacOS/Other" "$T/build/helper.c" "$SYS" || exit 1; }
+  esc=; [ "$4" = 1 ] && esc=$T/build/esc/Escape.dylib
+  [ "$4" = 3 ] && { lib "$T/build/esc/libbar.dylib" @executable_path/../Frameworks/libbar.dylib Bar
+    esc=$T/build/esc/libbar.dylib; ln -s /nonexistent/libbar.dylib "$FW/libbar.dylib"; }
+  printf 'int Squirrel(void);\nint Foo(void);\nint Gone(void);\nint addon(void) { return Squirrel() + Foo() + Gone(); }\n' \
+    >"$T/build/addon.c"
+  [ "$4" = 2 ] && printf 'char pad[100000] = { 1 };\n' >>"$T/build/addon.c"
+  "$CC" -mmacosx-version-min=11.0 -nodefaultlibs -bundle -o "$A/Resources/addon.node" "$T/build/addon.c" \
+    "$SQ/Squirrel" "$FW/libfoo.1.dylib" "$T/build/gone/Squirrel" $esc "$SYS" || exit 1
+  mkasar "$A/Resources/app.asar" '{"files":{"main.js":{"size":3,"offset":"0"},"gone.node":{"size":4,"unpacked":true}}}' 'x;
+'
+}
+floor_is() {  # NAME LABEL ADDRESS SEVERITY: ADDRESS's floor finding has SEVERITY, citing the electron blocker if speculative
+  fe=; [ "$4" = speculative ] && fe=".*\"electron_finding_at\":\"${3%%/*}\""
+  matches "$1" "$2" "^\\{\"address\":\"$3\",.*\"check\":\"floor\"$fe.*\"severity\":\"$4\",\"subject\":\"11.0\"\\}\$"
+}
+expath() {  # APP LABEL: Squirrel, which the addon loads, and libfoo keep their blockers; Decoy's Squirrel and Rt cite
+  F="$1.app/Contents/Frameworks"
+  floor_is "$1" "$2: Squirrel, which the addon loads through @executable_path, keeps its floor blocker" \
+    "$F/Squirrel.framework/Versions/A/Squirrel" blocker
+  floor_is "$1" "$2: so does libfoo, which the addon loads through a link" "$F/libfoo.1.dylib" blocker
+  floor_is "$1" "$2: Decoy's Squirrel, which only the runtime loads, is speculative" \
+    "$F/Decoy.framework/Versions/A/Squirrel" speculative
+  floor_is "$1" "$2: so is Rt, which only the runtime loads" "$F/Decoy.framework/Versions/A/Libraries/Rt.dylib" speculative
+  counts "$1" "$2: only Decoy's Squirrel and Rt cite it" '"electron_finding_at"' 2
+}
+unplaced() {  # APP LABEL: the addon's loads unplaced, Squirrel, Decoy's Squirrel and libfoo keep their blockers
+  F="$1.app/Contents/Frameworks"
+  floor_is "$1" "$2: Squirrel keeps its floor blocker" "$F/Squirrel.framework/Versions/A/Squirrel" blocker
+  floor_is "$1" "$2: so does Decoy's Squirrel, which has the same file name, though Rt in its framework cites" \
+    "$F/Decoy.framework/Versions/A/Squirrel" blocker
+  floor_is "$1" "$2: so does libfoo, which a link of the load's file name ends at" "$F/libfoo.1.dylib" blocker
+  floor_is "$1" "$2: Rt, which only the runtime loads, is speculative" \
+    "$F/Decoy.framework/Versions/A/Libraries/Rt.dylib" speculative
+  counts "$1" "$2: only Rt cites it" '"electron_finding_at"' 1
+}
+mkexpath X X 1 0; verdict X X.app; expath X "expath, Info.plist naming the main executable"
+matches X "expath: app.asar's gone.node is missing, and nothing is cited the less" \
+  '^\{"address":"X.app/Contents/Resources/app.asar!gone.node",.*"check":"examined",.*"subject":"unpacked file missing"\}$'
+rm -rf "$T/run/X.app"
+mkexpath Z '' 0 0; verdict Z Z.app; expath Z "expath, no Info.plist and one executable"; rm -rf "$T/run/Z.app"
+mkexpath Y '' 1 0; verdict Y Y.app; unplaced Y "unplaced, no Info.plist and two executables"; rm -rf "$T/run/Y.app"
+mkexpath W Gone 0 0; verdict W W.app; unplaced W "unplaced, Info.plist naming an executable the app lacks"
+rm -rf "$T/run/W.app"
+mkexpath V V 1 1; verdict V V.app; exits V "unreadable: exit 1" 1
+floor_is V "unreadable: an addon whose graph cannot be read keeps Rt's floor blocker" \
+  "V.app/Contents/Frameworks/Decoy.framework/Versions/A/Libraries/Rt.dylib" blocker
+counts V "unreadable: nothing cites it" '"electron_finding_at"' 0
+rm -rf "$T/run/V.app"
+mkexpath Q '' 1 3; verdict Q Q.app
+floor_is Q "unplaced link: a load that ends at a link whose own end cannot be placed keeps Rt's floor blocker" \
+  "Q.app/Contents/Frameworks/Decoy.framework/Versions/A/Libraries/Rt.dylib" blocker
+counts Q "unplaced link: nothing cites it" '"electron_finding_at"' 0
+rm -rf "$T/run/Q.app"
+# Every other member of U.app is under 90000 bytes, so the walk reads them all, Electron Framework among them.
+mkexpath U U 1 2; verdict U --limits 8,1000000,90000,68719476736,1000 U.app; exits U "unread member: exit 1" 1
+matches U "unread member: the addon is over the member size limit, so not examined" \
+  '^\{"address":"U.app/Contents/Resources/addon.node",.*"check":"examined",.*"severity":"blocker","subject":"larger than the member size limit"'
+counts U "unread member: it is the only member over the limit" '"check":"examined",.*"problem":"larger than the member size limit"' 1
+floor_is U "unread member: Squirrel, which the unread addon could load, keeps its floor blocker" \
+  "U.app/Contents/Frameworks/Squirrel.framework/Versions/A/Squirrel" blocker
+counts U "unread member: nothing cites it" '"electron_finding_at"' 0
+rm -rf "$T/run/U.app"
+
 # ---- asar_platform: an unpacked entry the input lacks is a note when its prebuild directory names another
 #      platform or arch, and a blocker for darwin-x64, a darwin build holding x64, or a path naming none ----
 mkdir -p "$T/run/as"
