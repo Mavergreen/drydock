@@ -1154,6 +1154,18 @@ Apple-signed.
 A load of an image left out is \fBunresolved\fR.
 A table captured with substitutes or omissions says it is interim; one
 captured on a clean host replaces it.
+Beside it, \fBexports.tsv.gz\fR is a gzip, one member, of every export of
+those same images, captured by \fBscripts/loads-floor.sh capture-exports\fR
+only on a host whose images are the floor table\[aq]s.
+Its first line is \fBdrydock-exports\fR, a tab and \fB1\fR.
+Its \fB#\fR lines are the floor table\[aq]s, then the exports capture\[aq]s own
+date, the tool\[aq]s SHA-256 and capabilities, and a note that the signature
+check was not rerun.
+Then, for each floor image in the floor table\[aq]s order, one
+\fBimage\fR row, PATH and COUNT (0 for an image that exports nothing),
+and COUNT \fBexport\fR rows: PATH, SYMBOL, \fBkind\fR and \fBweak\fR as
+\fBexports\fR prints them, for the x86_64 slice or a thin file, sorted by byte.
+\fBsymbols\fR reads it.
 .PP
 The columns are \fBdepth\fR, \fBloader\fR, \fBkind\fR,
 \fBinstall_name\fR, \fBpath\fR, \fBstatus\fR and \fBvia\fR.
@@ -1191,8 +1203,8 @@ error.
 each symbol the x86_64 slice of FILE binds against the exports table.
 Each load of FILE resolves as \fBloads\fR resolves it, with \fB--root\fR and
 \fB--floor\fR as there.
-\fB--exports\fR names the exports table, gzipped or not.
-No exports table ships yet, so \fBsymbols\fR needs it.
+\fB--exports\fR names the exports table, gzipped or not; without it,
+\fBsymbols\fR reads \fBexports.tsv.gz\fR beside the floor table.
 .PP
 The columns are \fBarch\fR, \fBinstall_name\fR, \fBsymbol\fR,
 \fBweak\fR and \fBstatus\fR, one row per library and symbol, in the order

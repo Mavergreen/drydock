@@ -35,7 +35,7 @@
 #          verify: FILE parses (`loads --floor FILE` on tests/fixture.macho), and
 #          /usr/lib/libc++.1.dylib loads (LC_LOAD_DYLIB) /usr/lib/libc++abi.dylib; libc++abi has
 #          machinery and libc++ has none.
-#          capture-exports: an exports table for the floor's images; none is committed yet. It
+#          capture-exports: the exports table beside the floor's, reference/loads/exports.tsv.gz. It
 #          refuses on the same hosts as capture, and then unless this host's images are FLOOR_TSV's: each
 #          image row's file (or its override's BINARY) must exist, with the same install name, loads and
 #          rpaths. It takes its images from FLOOR_TSV's image rows (default reference/loads/floor.tsv), so
@@ -52,7 +52,8 @@
 #          verify-exports: FILE is one gzip member; its first line is the header; exactly one image row per
 #          FLOOR_TSV image, in its order; each COUNT is the export rows that follow it, for that PATH,
 #          five fields each, none empty, no row twice, SYMBOLs sorted; the thin Safari image exports
-#          _SafariMain; libsystem_c exports _printf and not _clock_gettime (10.9 lacks it).
+#          _SafariMain; libsystem_c exports _printf and not _clock_gettime (10.9 lacks it). The test
+#          pins FILE's SHA-256.
 #          Exit 0 done, 1 refused, 2 usage.
 set -eu
 SELF=$0

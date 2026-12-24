@@ -50,6 +50,12 @@ for f in "$t/tree/bin/"*; do ln -s "$f" "$t/farm/${f##*/}"; done
 awk -F'\t' '$3 == "load" && $4 == "/usr/lib/libSystem.B.dylib" && $6 == "floor"' "$t/out" | grep -q . \
   || { cat "$t/out"; echo "FAIL: loads through the farm did not read libSystem from the installed floor table"; exit 1; }
 
+# spec: reached through the farm, symbols reads the installed exports table beside the floor table, unasked.
+"$t/farm/drydock-macho-rewrite" symbols "$here/fixture.macho" >"$t/out" 2>"$t/err" \
+  || { cat "$t/out" "$t/err"; echo "FAIL: symbols through the farm does not find the installed exports table"; exit 1; }
+awk -F'\t' '$3 == "_printf" && $5 == "present"' "$t/out" | grep -q . \
+  || { cat "$t/out"; echo "FAIL: symbols through the farm did not find _printf in the installed exports table"; exit 1; }
+
 # spec: reached through the farm, drydock-resources finds both reference sets beside its real binary, unasked.
 "$t/farm/drydock-resources" check "$here/resources/fixtures/nib/int64.nib" >"$t/out" 2>"$t/err" \
   || { cat "$t/out" "$t/err"; echo "FAIL: drydock-resources through the farm does not check int64.nib with its own references"; exit 1; }

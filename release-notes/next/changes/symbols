@@ -1,0 +1,1 @@
+drydock-macho-rewrite symbols checks each import against the exports of 10.9.5's system images: present, missing, weak-missing or not-floor.

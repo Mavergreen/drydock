@@ -180,6 +180,14 @@ symbols u.tsv --floor tables/floor.tsv notmacho
 "$DMR" --capabilities | grep -qxF "verb symbols flags=--root,--floor,--exports" \
     && ok "capabilities: symbols flags" || bad "capabilities" "$("$DMR" --capabilities | grep '^verb')"
 
+# ============================================================================
+# symbols_real_floor: tests/fixture.macho against the committed 10.9.5 tables
+# ============================================================================
+symbols real.tsv --floor "$ROOT/reference/loads/floor.tsv" "$ROOT/tests/fixture.macho"
+want=$(printf 'arch\tinstall_name\tsymbol\tweak\tstatus\nx86_64\t/usr/lib/libSystem.B.dylib\tdyld_stub_binder\t0\tpresent\nx86_64\t/usr/lib/libSystem.B.dylib\t_printf\t0\tpresent')
+[ "$sym_rc" -eq 0 ] && [ "$(cat real.tsv)" = "$want" ] && [ ! -s real.tsv.err ] && ok "symbols_real_floor: every row present" \
+    || bad "symbols_real_floor" "exit $sym_rc: $(cat real.tsv real.tsv.err)"
+
 reached_end=1
 echo "loads_symbols_test: $fails failure(s)"
 [ "$fails" -eq 0 ] || exit 1

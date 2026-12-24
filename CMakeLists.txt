@@ -1226,6 +1226,9 @@ drydock_add_test(NAME loads_floor_test
 # `symbols`: each import against an exports table, from clang22-built fixtures and hand-written tables; nothing is executed.
 drydock_add_test(NAME loads_symbols_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/loads_symbols_test.sh" "${DRYDOCK_BIN}")
+# The exports table beside the floor table: verify on any host; capture on 10.9.5 13F1911, else only the verify half runs.
+drydock_add_test(NAME loads_exports_floor_test
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/loads_exports_floor_test.sh" "${DRYDOCK_BIN}")
 set_tests_properties(weak_def_runs_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # A lazy import moved into the bind stream as weak: 10.9's dyld binds it at launch.
