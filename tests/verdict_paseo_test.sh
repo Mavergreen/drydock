@@ -21,11 +21,14 @@ bad() { echo "FAIL $1: $2"; fails=$((fails + 1)); }
 TABLES="--floor $ROOT/reference/loads/floor.tsv --exports $ROOT/reference/loads/exports.tsv.gz"
 REFS="--references $ROOT/reference/objc --resource-references $ROOT/reference/resources"
 # The report's digest (tests/lib/report-digest.sh), one for every host.
-DIGEST=ecb7130a0f365b296343544ece4b31baba428147bf10ca25918316c8749025b5
+DIGEST=6184094e499da395aa021eebd2d11040d000bb727e827dc8c05f8e79ec1c8d08
 APP="$NAME!Paseo.app"
 RES="$APP/Contents/Resources"
 # app.asar's index names node-pty prebuilds for other platforms as unpacked, which the zip does not hold.
 ABSENT=7
+# Findings on what only the unread Electron runtime loads (Squirrel, Mantle, ReactiveObjC and ShipIt), which cite
+# the one electron blocker instead of being blockers of their own.
+RUNTIME_ONLY=41
 
 zip=$(sh "$ROOT/tests/lib/pinned-input.sh" fetch "$NAME")
 prc=$?
@@ -74,6 +77,24 @@ awk -F'\t' -v a="$APP/Contents/Frameworks/" 'index($1, a) == 1 {
 grep -F "$APP/Contents/Frameworks/Paseo Helper (GPU).app/Contents/MacOS/Paseo Helper (GPU)	" "$T/walk" | grep -q '	macho	' \
   && ok "the walk reaches a Helper app's executable, so its silence is the runtime rule's" \
   || bad "the walk" "no Mach-O Paseo Helper (GPU)"
+
+# One cause, one blocker: what only the runtime loads is speculative, citing the electron blocker.
+FWS="$APP/Contents/Frameworks"
+grep -o '"electron_finding_at":"[^"]*"' "$T/r.json" | sort | uniq -c | sed 's/^ *//' >"$T/cites"
+[ "$(cat "$T/cites")" = "$RUNTIME_ONLY \"electron_finding_at\":\"$APP\"" ] \
+  && ok "$RUNTIME_ONLY findings cite the electron blocker at $APP" || bad "citations" "$(cat "$T/cites"), pinned $RUNTIME_ONLY"
+awk -F'\t' -v a="$FWS/" 'index($1, a) == 1 { r = substr($1, length(a) + 1)
+    if (r ~ /^(Squirrel|Mantle|ReactiveObjC)\.framework\// && $3 == "blocker") print }' "$T/rows" >"$T/rt.bad"
+[ ! -s "$T/rt.bad" ] && ok "Squirrel, Mantle and ReactiveObjC hold no blocker of their own" \
+  || bad "runtime-only frameworks" "$(head -5 "$T/rt.bad")"
+awk '{ s = s $0 } END { gsub(/\},\{"address":"/, "}\n{\"address\":\"", s); print s }' "$T/r.json" |
+  grep -F '"electron_finding_at":' | sed 's/^{//' | awk -v a="\"address\":\"$FWS/" '{ n++; r = substr($0, length(a) + 1)
+    if (index($0, a) != 1 || r !~ /^(Squirrel|Mantle|ReactiveObjC)\.framework\//) out++ }
+  END { print n + 0, out + 0 }' >"$T/rt.n"
+[ "$(cat "$T/rt.n")" = "$RUNTIME_ONLY 0" ] && ok "and all $RUNTIME_ONLY findings that cite are in one of them" \
+  || bad "citing findings elsewhere" "$(cat "$T/rt.n")"
+grep -F "$FWS/Squirrel.framework/Versions/A/Resources/ShipIt	" "$T/rows" | grep -q '	speculative	' \
+  && ok "ShipIt, inside Squirrel's framework, is among them" || bad "ShipIt" "$(grep -F "/ShipIt	" "$T/rows")"
 
 # ---- native helpers outside the runtime ----
 PTY="$RES/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-x64/pty.node"

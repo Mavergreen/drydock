@@ -27,6 +27,8 @@ typedef struct {
     char *unread_why;
     uint8_t *found_lcs;       /* a lowered image's header and load commands as found, which the floor reads */
     size_t nfound_lcs;
+    char *graph_copy;         /* an image unread for its chained fixups: host path of a copy holding its header and
+                               * load commands, zero beyond them, as long as it is, read for its load graph alone */
 } vd_image;
 typedef struct {
     char *address; mw_kind kind; uint64_t size; unsigned char sha256[32];

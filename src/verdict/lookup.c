@@ -20,6 +20,7 @@ struct vd_lookup {
     size_t nrec, caprec;
     size_t top_mi;
     int top_h;
+    int graph;            /* vd_lookup_graph: an image staging could not lower is read as its graph copy */
 };
 
 static int ent_cmp(const void *a, const void *b) {
@@ -309,8 +310,12 @@ static int resolve(const vd_lookup *l, const char *name, lk_rec *rec) {
 /* The host file member MI is read from, or NULL when it has no x86_64 copy. */
 static const char *file_of(const vd_lookup *l, size_t mi) {
     const vd_member *m = &l->inv->m[mi];
-    return mi == l->top_mi && l->top_h ? m->staged_h : m->staged;
+    int h = mi == l->top_mi && l->top_h;
+    const char *f = h ? m->staged_h : m->staged;
+    return f || !l->graph ? f : m->img[h].graph_copy;
 }
+
+void vd_lookup_graph(vd_lookup *l) { l->graph = 1; }
 
 int vd_lookup_fn(void *ctx, const char *name, char **file) {
     vd_lookup *l = ctx;

@@ -314,7 +314,7 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
         vd_ctx c = { &inv, fs, floor, ex, full, rk, o->executable, refs, resrefs, NULL, { NULL, 0, 0 }, NULL };
         int (*const checks[])(vd_ctx *) = { vd_check_arch, vd_check_image, vd_check_loads, vd_check_objc,
                                             vd_check_runtimes, vd_check_members, vd_check_examined, vd_check_skipped,
-                                            vd_mark_lowered };
+                                            vd_check_electron, vd_mark_lowered };
         int crc = 0;
         for (size_t k = 0; k < sizeof checks / sizeof *checks && !crc; k++) crc = checks[k](&c);
         vd_deps_free(&c.deps);

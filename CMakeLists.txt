@@ -341,7 +341,7 @@ target_compile_options(drydock_verdict_objc PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(drydock_verdict_objc PRIVATE drydock_jansson)
 # Info.plist, nibs, Assets.car and Electron; nibs through drydock-resources' own main, compiled a second time as
 # resources_main for a forked child.
-add_library(drydock_verdict_members OBJECT src/verdict/xmlplist.c src/verdict/check_members.c)
+add_library(drydock_verdict_members OBJECT src/verdict/xmlplist.c src/verdict/check_members.c src/verdict/check_electron.c)
 target_include_directories(drydock_verdict_members PRIVATE src src/resources)
 set_target_properties(drydock_verdict_members PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock_verdict_members PRIVATE -O2 -Wall -Wextra -Werror)
@@ -845,6 +845,9 @@ drydock_add_test(NAME verdict_runtimes COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/te
 set_tests_properties(verdict_runtimes PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
 drydock_add_test(NAME verdict_members COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_members_test.sh)
 set_tests_properties(verdict_members PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE};DRYDOCK_MKBPLIST=$<TARGET_FILE:verdict-mkbplist>")
+# platform: host-agnostic -- one cause, one blocker for what only an Electron runtime loads.
+drydock_add_test(NAME verdict_electron COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_electron_test.sh)
+set_tests_properties(verdict_electron PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
 if(APPLE)
   # platform: Apple only -- the same under guard malloc, so modern-smoke runs it on the installed arm64 tool.
   drydock_add_test(NAME verdict_walk_gmalloc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_walk_test.sh)

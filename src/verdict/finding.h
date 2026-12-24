@@ -28,6 +28,7 @@ void vd_findings_free(vd_findings *fs);
 int vd_findings_sort(vd_findings *fs);
 size_t vd_findings_n(const vd_findings *fs);
 const vd_finding *vd_finding_at(const vd_findings *fs, size_t i);
+vd_finding *vd_finding_edit(vd_findings *fs, size_t i);   /* the same, to change a severity or add evidence */
 
 /* A finding's parts, for the report. */
 typedef struct {

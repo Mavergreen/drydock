@@ -18,6 +18,9 @@ void vd_lookup_free(vd_lookup *l);
 char *vd_lookup_name(const vd_lookup *l, size_t mi);
 /* The image member MI's own name is found as: its x86_64h copy when H, else its x86_64 one. */
 void vd_lookup_top(vd_lookup *l, size_t mi, int h);
+/* From now on, an image staging could not lower for its chained fixups is found as its graph copy, which holds its
+ * load commands alone: for mld_resolve_opts, never for a read of its symbols. */
+void vd_lookup_graph(vd_lookup *l);
 /* mld_opts.lookup over a vd_lookup. An outside or cycle that stopped at a link names it as '/' and its address. */
 int  vd_lookup_fn(void *ctx, const char *name, char **file);
 /* What NAME, once asked, resolved to: 1 with *mi the member it ended at (VD_NONE when none) and *folded whether a

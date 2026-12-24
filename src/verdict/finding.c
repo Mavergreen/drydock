@@ -194,6 +194,7 @@ size_t vd_count(const vd_findings *fs, vd_severity s) {
 
 size_t vd_findings_n(const vd_findings *fs) { return fs->n; }
 const vd_finding *vd_finding_at(const vd_findings *fs, size_t i) { return i < fs->n ? fs->f[i] : NULL; }
+vd_finding *vd_finding_edit(vd_findings *fs, size_t i) { return i < fs->n ? fs->f[i] : NULL; }
 
 static int key_cmp(const void *a, const void *b) {
     const vd_finding *x = *(vd_finding *const *)a, *y = *(vd_finding *const *)b;

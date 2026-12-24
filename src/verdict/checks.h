@@ -77,6 +77,10 @@ int vd_resources_ingest(vd_ctx *c, size_t root, int wait_status, const char *rep
 /* Marks every finding at a lowered image's address "measured after the classic lowering". Run after every check.
  * 0, or 4 out of memory. */
 int vd_mark_lowered(vd_ctx *c);
+/* One cause, one blocker: in an Electron app, each blocker at an image only its runtime reaches, or in such an
+ * image's framework, made speculative, citing the electron blocker (evidence electron_finding_at). Run after every
+ * check that adds a finding at an image. 0, or 4 out of memory. */
+int vd_check_electron(vd_ctx *c);
 
 /* A code signature's first CodeDirectory: its version, hash type and log2 page size, and how many CodeDirectories
  * the signature holds. */

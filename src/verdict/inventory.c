@@ -197,6 +197,23 @@ static int stage_member(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n, 
     return stage(b, name, p, n, out);
 }
 
+/* The image's header and load commands as the stage's file mN.lcs (mNh.lcs), zero to its length N beyond them: what
+ * the load graph reads of an image staging could not lower. 0, MW_NOMEM or VD_STAGE_FAIL. */
+static int stage_graph_copy(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n, char **out) {
+    char name[40];
+    snprintf(name, sizeof name, "m%zu%s.lcs", mi, h ? "h" : "");
+    uint64_t k = 32 + (uint64_t)rd32(p + 20, 0);   /* mi_malformed_64 accepted sizeofcmds within the image */
+    int rc = stage(b, name, p, k, out);
+    if (rc) return rc;
+    if (truncate(*out, (off_t)n) != 0) {
+        fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(errno));
+        free(*out);
+        *out = NULL;
+        return VD_STAGE_FAIL;
+    }
+    return 0;
+}
+
 static int unread(vd_image *im, const char *check, const char *why) {
     im->unread_check = check;
     return (im->unread_why = strdup(why)) ? 0 : MW_NOMEM;
@@ -321,6 +338,8 @@ static int stage_image(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n) {
         rc = rc == MDCL_NOT_MACHO ? unread(im, "format", "malformed load commands")
            : r ? unread(im, "chained-fixups", r) : MW_NOMEM;
         free(r);
+        if (!rc && im->unread_check && !strcmp(im->unread_check, "chained-fixups"))
+            rc = stage_graph_copy(b, mi, h, p, n, &im->graph_copy);
     } else if (rc == MDCL_ERROR) {
         rc = MW_NOMEM;
     } else if (rc == VD_STAGE_FAIL) {
@@ -554,6 +573,7 @@ void vd_inventory_free(vd_inventory *inv) {
         free(m->address); free(m->problem); free(m->link_target); free(m->staged); free(m->staged_h);
         free(m->img[0].unread_why); free(m->img[1].unread_why);
         free(m->img[0].found_lcs); free(m->img[1].found_lcs);
+        free(m->img[0].graph_copy); free(m->img[1].graph_copy);
     }
     for (size_t r = 0; r < inv->nroots; r++) { free(inv->roots[r].address_prefix); free(inv->roots[r].address); }
     if (inv->index) free(((ix *)inv->index)->e);
