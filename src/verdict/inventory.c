@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -270,14 +271,30 @@ static int declassify_quietly(uint8_t *buf, size_t n, size_t cap, size_t *outn, 
     return rc;
 }
 
+/* mi_malformed_64 on an image's header and load commands, which it reads through their structs: a stored zip
+ * member's bytes sit at whatever offset the zip gave them, so unaligned ones are judged in an aligned copy. Its
+ * bounds read nothing past 32 + sizeofcmds, so the copy stops there. -1 when out of memory. */
+static int malformed_lcs(const uint8_t *p, uint64_t n) {
+    if (((uintptr_t)p & 7) == 0) return mi_malformed_64(p, (size_t)n);
+    uint64_t k = 32 + (uint64_t)rd32(p + 20, 0);
+    if (k > n) k = n;
+    uint8_t *a = malloc((size_t)k);
+    if (!a) return -1;
+    memcpy(a, p, (size_t)k);
+    int r = mi_malformed_64(a, (size_t)k);
+    free(a);
+    return r;
+}
+
 /* Stages member MI's x86_64 image (H: its x86_64h one) as mN (mNh): a chained image as its classic lowering, and
  * none whose load commands are malformed or whose lowering is refused, which is recorded as unread instead. */
 static int stage_image(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n) {
     vd_member *m = &b->inv->m[mi];
     vd_image *im = &m->img[h];
     char **out = h ? &m->staged_h : &m->staged;
-    if (n < 32 || n > SIZE_MAX - MDCL_SLACK || rd32(p, 0) != 0xfeedfacfu || mi_malformed_64(p, (size_t)n))
-        return unread(im, "format", "malformed load commands");
+    int bad = n < 32 || n > SIZE_MAX - MDCL_SLACK || rd32(p, 0) != 0xfeedfacfu ? 1 : malformed_lcs(p, n);
+    if (bad < 0) return MW_NOMEM;
+    if (bad) return unread(im, "format", "malformed load commands");
     int chained = 0, trie = 0, info_exports = 0;
     scan_lcs(p, &chained, &trie, &info_exports);
     im->exports_trie_only = trie && !info_exports;

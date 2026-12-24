@@ -348,13 +348,11 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
     return exit_rc;
 }
 
-int main(int argc, char **argv) {
+static int run(int argc, char **argv, const char **inputs) {
     const char *limits = NULL;
-    const char **inputs = calloc((size_t)argc, sizeof *inputs);
     int ninputs = 0, mode_walk = 0, options = 1;
     verdict_opts o = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
     mw_limits lim = MW_DEFAULT_LIMITS;
-    if (!inputs) { fprintf(stderr, "drydock-verdict: out of memory\n"); return 4; }
     struct { const char *flag; const char **slot; } valued[] = {
         { "--limits", &limits }, { "--depth", &o.depth }, { "--recaulk", &o.recaulk }, { "--executable", &o.executable },
         { "--report", &o.report }, { "--floor", &o.floor }, { "--exports", &o.exports }, { "--references", &o.references },
@@ -390,4 +388,12 @@ int main(int argc, char **argv) {
             return 2;
         }
     return mode_walk ? walk(inputs[0], &lim) : verdict(inputs, ninputs, &o, &lim);
+}
+
+int main(int argc, char **argv) {
+    const char **inputs = calloc((size_t)argc, sizeof *inputs);
+    if (!inputs) { fprintf(stderr, "drydock-verdict: out of memory\n"); return 4; }
+    int rc = run(argc, argv, inputs);
+    free(inputs);
+    return rc;
 }
