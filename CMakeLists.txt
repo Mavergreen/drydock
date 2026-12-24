@@ -852,9 +852,10 @@ if(APPLE)
   set_tests_properties(verdict_walk_gmalloc PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE};DRYDOCK_VERDICT_GMALLOC=1")
 endif()
 # platform: host-agnostic -- the proofs on real inputs fetched by digest (tests/data/verdict-inputs.tsv): JavaFX's
-# graphics jar against binary-backports' javafx-25 recipe, kotlin-compiler's JNA library, and Paseo's Electron app.
-# A _modern twin of each, labelled macos-only, is what modern-smoke runs on the installed arm64 tool.
-foreach(p javafx kotlin paseo)
+# graphics jar against binary-backports' javafx-25 recipe, kotlin-compiler's JNA library, Paseo's Electron app, and
+# TaskExplorer 3.1.1 by its counts. A _modern twin of each, labelled macos-only, is what modern-smoke runs on the
+# installed arm64 tool.
+foreach(p javafx kotlin paseo taskexplorer3)
   drydock_add_test(NAME verdict_${p} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_${p}_test.sh)
   set_tests_properties(verdict_${p} PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
   if(APPLE)
