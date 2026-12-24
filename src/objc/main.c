@@ -1429,7 +1429,7 @@ static const char *LIMITS[] = {
     "a provider's registration is attested from its archive member's bytes, relocation targets and strings; "
     "its add-only runtime behaviour is the provider's own tested claim, not re-derived here",
     "a function's bytes after its last reachable terminator are data when no way in is found, as drydock-objc(1) "
-    "describes under Proven tails; ways in it does not model are hand-built only",
+    "describes under Proven tails; ways in it does not model are not known to be compiler-generated",
 };
 
 /* ---- objc-api scoped deviations ------------------------------------------------------------
