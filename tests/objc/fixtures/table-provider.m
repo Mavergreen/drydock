@@ -215,6 +215,40 @@ static BOOL (*const volatile fixtureAdd)(Class, SEL, IMP, const char *) = class_
 @end
 #endif
 
+#if defined(JCC_IMP) || defined(REACH_XBEGIN)
+// JCC_IMP 1/2: a function no path runs registers tabbedWindows by jne (1) or jmp (2) to class_addMethod; 3/4: the
+// root's helper tail-calls objc_getClass by jne (3) or jmp (4). REACH_XBEGIN: the root's helper reaches a function
+// that registers tabbedWindows only by xbegin's abort edge.
+void fixture_jcc_helper(Class cls);
+#ifdef REACH_XBEGIN
+__attribute__((noinline, used)) void fixture_xb_mut(Class cls) {
+  class_addMethod(cls, sel_registerName("tabbedWindows"), (IMP)(void *)FixtureTab_tabbedWindows, "@16@0:8");
+}
+#endif
+__asm__(".text\n.globl _fixture_jcc_helper\n.p2align 4\n_fixture_jcc_helper:\n"
+#ifdef REACH_XBEGIN
+        "xbegin _fixture_xb_mut\nxend\n"
+#elif JCC_IMP <= 2
+        "pushq %rbx\nmovq %rdi, %rbx\nleaq Ljcc_sel(%rip), %rdi\ncallq _sel_registerName\nmovq %rbx, %rdi\nmovq %rax, %rsi\n"
+        "leaq _FixtureTab_tabbedWindows(%rip), %rdx\nleaq Ljcc_types(%rip), %rcx\npopq %rbx\ntestq %rdi, %rdi\n"
+#if JCC_IMP == 1
+        "jne _class_addMethod\n"
+#else
+        "jmp _class_addMethod\n"
+#endif
+#else
+        "leaq Ljcc_cls(%rip), %rdi\ntestq %rsi, %rsi\n"
+#if JCC_IMP == 3
+        "jne _objc_getClass\n"
+#else
+        "jmp _objc_getClass\n"
+#endif
+#endif
+        "retq\n"
+        ".section __TEXT,__cstring,cstring_literals\nLjcc_sel: .asciz \"tabbedWindows\"\nLjcc_types: .asciz \"@16@0:8\"\n"
+        "Ljcc_cls: .asciz \"NSPanel\"\n.text\n");
+#endif
+
 static BOOL ownsSelector(Class c, SEL sel) { return class_getInstanceMethod(c, sel) != NULL; }
 
 __attribute__((noinline)) FixtureState FixtureTabRegisterTable(Class cls, const FixtureTabMethod *table, size_t count,
@@ -382,6 +416,9 @@ void __fixture_objc_activate_table(void) {
   Class window = objc_getClass(TABLE_CLASS);
 #ifndef NULL_CLASS
   if (!window) { state = FixtureAddFailed; stateDetail = TABLE_CLASS; return; }
+#endif
+#if (defined(JCC_IMP) && JCC_IMP >= 3) || defined(REACH_XBEGIN)
+  fixture_jcc_helper(window);
 #endif
 #ifdef BUMP
   fixture_bump(&state);

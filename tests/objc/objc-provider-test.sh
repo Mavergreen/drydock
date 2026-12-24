@@ -780,6 +780,15 @@ group_prefix try -DTRY; group try try
 group_refused 'coverage: TRY (an explored function with an LSDA)' provider-unmeasurable 'exceptional control flow'
 group_prefix boundadd -DBOUND_ADD; group boundadd boundadd
 group_refused 'coverage: BOUND_ADD (class_addMethod through a bound pointer)' provider-unexplored-mutation 'class_addMethod at 0x'
+# spec: src/objc/macho-reader.c header -- a jne to class_addMethod's stub is a registration the coverage sees, as a jmp is.
+for v in 1 2; do
+  group_prefix jccadd$v -DJCC_IMP=$v; group jccadd$v jccadd$v
+  group_refused "coverage: JCC_IMP=$v (class_addMethod by a tail transfer no path runs)" unattested-method-registration 'class_addMethod in _fixture_jcc_helper'
+done
+group_prefix jccget -DJCC_IMP=3; group jccget jccget
+group_refused 'sweep: JCC_IMP=3 (jne objc_getClass)' provider-unmeasurable 'foreign-call: execution reached'
+group_prefix reachxb -DREACH_XBEGIN; group reachxb reachxb
+group_refused 'sweep: REACH_XBEGIN (a mutator only xbegin reaches)' provider-unmeasurable 'unsupported-instruction'
 group_prefix twoinit -DTWO_INIT; group twoinit twoinit
 group_refused 'entry: TWO_INIT (the constructor twice in the initializer table)' provider-foreign-entry '__DATA,__mod_init_func'
 # spec: src/objc/provider.c "Coverage" -- a branch from code the executor did not explore to an explored function's

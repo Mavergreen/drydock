@@ -122,7 +122,7 @@ closed isVoiceOverEnabled NSWorkspace - 2
 closed new NSDictionary + 1
 closed init - - 0
 closed generalPasteboard NSPasteboard + 1
-closed pasteboardItems NSPasteboard - 2
+closed pasteboardItems NSPasteboard - 3
 closed countByEnumeratingWithState:objects:count: NSArray - 1
 closed alloc NSString + 1
 closed initWithBytes:length:encoding: NSString - 1
@@ -140,7 +140,8 @@ awk -F '\t' '$1 == "send" && $4 == "pasteboardItems" && index($8, "receipt ") &&
 close_sends "$T/closure"
 refused 'no receipt' unresolved-receiver
 opened pasteboardItems 'incoming argument 0 of _items_of'
-[ "$(grep -c '^error	' "$T/out")" = 1 ] || fail 'a missing receipt opened more than its own send'
+[ "$(grep -c '^error	' "$T/out")" = 2 ] && [ "$(grep -c '^error	unresolved-receiver	.*	_items_of pasteboardItems: ' "$T/out")" = 2 ] ||
+  fail 'a missing receipt opened more than its own two sends, the jne and the jmp to objc_msgSend'
 bind --artifact "$T/closure" --binding-receipt "$T/items-receipt" --close
 refused 'no signatures' unresolved-receiver
 opened respondsToSelector: 'no signature facts loaded'
@@ -154,7 +155,9 @@ for form in '1:isKindOfClass::is declared id by NSPropertyListSerialization' '2:
   close_sends "$T/open$n" --binding-receipt "$T/items-receipt"
   refused "open form $n" unresolved-receiver
   opened "$sel" "$why"
-  [ "$(grep -c '^error	' "$T/out")" = 1 ] || fail "open form $n opened more than one send"
+  # A cached selector's send is a jne and a jmp to objc_msgSend (clang22's conditional tail call): one cause, its sends.
+  [ "$(grep -c '^error	' "$T/out")" = "$(grep -c "^error	unresolved-receiver	.*	[^ ]* $sel: " "$T/out")" ] ||
+    fail "open form $n opened more than its own send"
 done
 closure_fixture 4 "$T/open4"
 close_sends "$T/open4" --binding-receipt "$T/items-receipt"

@@ -274,7 +274,7 @@ static int reaches(const Ex *e, uint64_t a, uint8_t *seen, int depth) {
     while (ip < end) {
         size_t av; const uint8_t *p = code_at(e, ip, &av); ObjcIns x; const char *n; uint64_t t = 0; int has = 0;
         if (!p || objc_x86_decode(p, av, ip, &x)) return 1;
-        if (objc_x86_is_call_rel(&x) || objc_x86_is_jmp_rel(&x) || objc_x86_is_jcc(&x)) { t = (uint64_t)objc_x86_rel_target(p, &x, ip); has = 1; }
+        if (objc_x86_rel_transfer(&x, &t)) has = 1;
         else if ((objc_x86_is_ff(&x, 2) || objc_x86_is_ff(&x, 4)) && x.riprel) { t = x.riptarget; has = 1; }
         if (has) {
             if ((n = import_name(e, t))) { if (listed(MUTATORS, n) || listed(MODELLED, n)) return 1; }
