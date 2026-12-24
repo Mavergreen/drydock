@@ -46,7 +46,17 @@ char *mwi_nfc_name(const char *raw, size_t len, const char **problem);
 char *mwi_addr_join(const char *parent, const char *sep, const char *name);
 /* How file and inflated member bytes are allocated; a test points it at an allocator that fails. */
 extern void *(*mwi_alloc)(size_t);
+extern uint64_t mwi_scan_steps;        /* entries and links examined for link cycles; a test resets it */
+extern uint64_t mwi_link_budget;       /* how many a walk may examine; a test lowers it */
 int mwi_read_all(int fd, uint64_t size, uint8_t **out, size_t *n);   /* 0, MW_NOMEM, or MW_UNREADABLE */
+
+typedef struct { char **v; size_t n, cap; } mwi_pset;     /* a set of strings */
+int mwi_pset_add(mwi_pset *s, const char *p);               /* 1 added, 0 present, -1 out of memory */
+void mwi_pset_free(mwi_pset *s);
+/* Judges each link kid that has no problem and a target (root-relative, lexical,
+ * NFC): sets "link leaves the input", "link cycle" or "link target is missing".
+ * Returns 0 or MW_NOMEM. */
+int mwi_judge_links(mw_child *kids, size_t k, char *const *target);
 
 int mwi_is_zip(const uint8_t *p, size_t n);
 int mwi_open_zip(walker *w, const char *addr, const uint8_t *p, size_t n, unsigned depth, mw_member *m);

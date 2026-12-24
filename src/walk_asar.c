@@ -460,30 +460,21 @@ static int asar_load(walker *w, void *arg, const uint8_t **p, size_t *n, uint8_t
     return 0;
 }
 
-static int name_cmp(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
 
-/* Resolves e's link within the archive: its target's address, or NULL with
- * the problem when it leaves the archive or reaches a directory holding it. */
-static int resolve(const char *addr, asar_ent *e, const char *self, char **names, size_t k, const char **problem) {
-    char *t = malloc(e->llen + 1), *nfc = NULL;
+/* e's link target, root-relative and NFC, in *out; or NULL with the problem
+ * when it is malformed or leaves the archive. Whether it reaches anything is
+ * judged with the other links. */
+static int link_target_of(const asar_ent *e, char **out, const char **problem) {
+    char *t = malloc(e->llen + 1);
     size_t tl = 0;
+    *out = NULL;
     if (!t) return MW_NOMEM;
     if (memchr(e->link, '\0', e->llen)) *problem = "malformed asar entry";
     else if (e->link[0] == '/' || lexical(e->link, e->llen, t, &tl) != 0 || !tl) *problem = "link leaves the input";
     const char *ignored = NULL;
-    if (!*problem && !(nfc = mwi_nfc_name(t, tl, &ignored))) { free(t); return MW_NOMEM; }
+    if (!*problem && !(*out = mwi_nfc_name(t, tl, &ignored))) { free(t); return MW_NOMEM; }
     free(t);
-    if (*problem) return 0;
-    size_t nl = strlen(nfc);
-    if (strncmp(self, nfc, nl) == 0 && (self[nl] == '/' || self[nl] == '\0')) {
-        *problem = "link leaves the input";
-        free(nfc);
-        return 0;
-    }
-    if (!bsearch(&nfc, names, k, sizeof *names, name_cmp)) *problem = "link target is missing";
-    e->target = mwi_addr_join(addr, "!", nfc);
-    free(nfc);
-    return e->target ? 0 : MW_NOMEM;
+    return 0;
 }
 
 static void free_ents(asar *a) {
@@ -508,14 +499,12 @@ int mwi_open_asar(walker *w, const char *addr, const uint8_t *p, size_t n, unsig
         return mwi_emit(w, m);
     }
     mw_child *kids = calloc(a.k ? a.k : 1, sizeof *kids);
-    char **names = calloc(a.k ? a.k : 1, sizeof *names);
     size_t i;
-    if (!kids || !names) rc = MW_NOMEM;
+    if (!kids) rc = MW_NOMEM;
     for (i = 0; i < a.k && rc == 0; i++) {
         asar_ent *e = &a.e[i];
         if (!(kids[i].name = mwi_nfc_name(e->path, e->plen, &kids[i].problem))) { rc = MW_NOMEM; break; }
         if (e->problem) kids[i].problem = e->problem;
-        names[i] = kids[i].name;
         kids[i].order = i;
         kids[i].is_dir = e->kind == E_DIR;
         kids[i].is_link = e->kind == E_LINK;
@@ -523,15 +512,21 @@ int mwi_open_asar(walker *w, const char *addr, const uint8_t *p, size_t n, unsig
         kids[i].load = asar_load;
         kids[i].arg = e;
     }
-    if (rc == 0) {
-        qsort(names, a.k, sizeof *names, name_cmp);
-        for (i = 0; i < a.k && rc == 0; i++) {
-            if (!kids[i].is_link || kids[i].problem) continue;
-            rc = resolve(addr, &a.e[i], kids[i].name, names, a.k, &kids[i].problem);
-            kids[i].link_target = a.e[i].target;
-        }
+    char **tg = calloc(a.k ? a.k : 1, sizeof *tg);
+    if (!tg) rc = MW_NOMEM;
+    for (i = 0; i < a.k && rc == 0; i++) {
+        if (!kids[i].is_link || kids[i].problem) continue;
+        rc = link_target_of(&a.e[i], &tg[i], &kids[i].problem);
     }
-    free(names);
+    if (rc == 0) rc = mwi_judge_links(kids, a.k, tg);
+    for (i = 0; i < a.k && rc == 0; i++) {
+        if (!kids[i].is_link || !tg[i]) continue;
+        if (kids[i].problem && strcmp(kids[i].problem, "link target is missing") != 0) continue;
+        if (!(a.e[i].target = mwi_addr_join(addr, "!", tg[i]))) rc = MW_NOMEM;
+        kids[i].link_target = a.e[i].target;
+    }
+    if (tg) for (i = 0; i < a.k; i++) free(tg[i]);
+    free(tg);
     if (rc == 0) rc = mwi_emit(w, m);
     if (rc == 0) rc = mwi_walk_children(w, addr, kids, a.k, depth + 1);
     else if (kids) for (i = 0; i < a.k; i++) free(kids[i].name);

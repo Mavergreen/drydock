@@ -5,6 +5,7 @@
  * tests/fixtures/walk, the zips, jars and ASARs its make.sh wrote.
  */
 #include "fat.h"
+#include "gz.h"
 #include "walk.h"
 #include "walk_int.h"
 
@@ -778,8 +779,8 @@ static void asar_links(void) {
     expect_link(&l, "asar_links", "links.asar!gone", "links.asar!nope", "link target is missing");
     expect_link(&l, "asar_links", "links.asar!up", NULL, "link leaves the input");
     expect_link(&l, "asar_links", "links.asar!abs", NULL, "link leaves the input");
-    expect_link(&l, "asar_links", "links.asar!self", NULL, "link leaves the input");
-    expect_link(&l, "asar_links", "links.asar!dir/back", NULL, "link leaves the input");
+    expect_link(&l, "asar_links", "links.asar!self", NULL, "link cycle");
+    expect_link(&l, "asar_links", "links.asar!dir/back", NULL, "link cycle");
     expect_member(&l, "asar_links", "links.asar!dir/a.js", MW_OPAQUE, NULL, "a\n", 2);
     clear(&l);
 }
@@ -1192,6 +1193,137 @@ static void walk_nomem(void) {
     CHECK(zip_rc == MW_NOMEM, "walk_nomem: inflating a member is MW_NOMEM (got %d)", zip_rc);
 }
 
+
+/* A stored zip of the entries; a link is made on Unix with S_IFLNK and holds its target. */
+typedef struct { const char *name; const char *data; int is_link; } zent;
+
+static void le_put(uint8_t *p, uint64_t v, int n) { for (int i = 0; i < n; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+
+static uint8_t *build_zip(const zent *e, size_t k, size_t *out) {
+    size_t cap = 22;
+    for (size_t i = 0; i < k; i++) cap += 76 + 2 * strlen(e[i].name) + strlen(e[i].data);
+    uint8_t *b = calloc(1, cap), *cd;
+    size_t o = 0, cdo = 0, *lho = calloc(k, sizeof *lho);
+    for (size_t i = 0; i < k; i++) {
+        size_t nl = strlen(e[i].name), dl = strlen(e[i].data);
+        uint8_t *h = b + o;
+        lho[i] = o;
+        le_put(h, 0x04034b50, 4); le_put(h + 4, 20, 2);
+        le_put(h + 14, mgz_crc32(0, (const uint8_t *)e[i].data, dl), 4); le_put(h + 18, dl, 4); le_put(h + 22, dl, 4);
+        le_put(h + 26, nl, 2);
+        memcpy(h + 30, e[i].name, nl); memcpy(h + 30 + nl, e[i].data, dl);
+        o += 30 + nl + dl;
+    }
+    cd = b + o;
+    for (size_t i = 0; i < k; i++) {
+        size_t nl = strlen(e[i].name), dl = strlen(e[i].data);
+        uint8_t *h = cd + cdo;
+        le_put(h, 0x02014b50, 4); le_put(h + 4, 0x0314, 2); le_put(h + 6, 20, 2);
+        le_put(h + 16, mgz_crc32(0, (const uint8_t *)e[i].data, dl), 4); le_put(h + 20, dl, 4); le_put(h + 24, dl, 4);
+        le_put(h + 28, nl, 2);
+        le_put(h + 38, (uint64_t)(e[i].is_link ? 0120755 : 0100644) << 16, 4);
+        le_put(h + 42, lho[i], 4);
+        memcpy(h + 46, e[i].name, nl);
+        cdo += 46 + nl;
+    }
+    uint8_t *end = cd + cdo;
+    le_put(end, 0x06054b50, 4); le_put(end + 8, k, 2); le_put(end + 10, k, 2); le_put(end + 12, cdo, 4); le_put(end + 16, o, 4);
+    *out = o + cdo + 22;
+    free(lho);
+    return b;
+}
+
+typedef struct { int links, problems; } link_tally;
+static int tally_links(const mw_member *m, void *ctx) {
+    link_tally *t = ctx;
+    if (m->kind == MW_LINK) { t->links++; if (m->problem) t->problems++; }
+    return 0;
+}
+
+/* N members under t/ and N links to t/: the scan for cycles examines links, not
+ * every member for every link. */
+static void zip_scan_linear(void) {
+    enum { N = 3000 };
+    static char names[2 * N][24];
+    static zent e[2 * N];
+    for (int i = 0; i < N; i++) {
+        snprintf(names[i], sizeof names[i], "t/f%d", i);
+        e[i] = (zent){ names[i], "x", 0 };
+        snprintf(names[N + i], sizeof names[N + i], "l/%d", i);
+        e[N + i] = (zent){ names[N + i], "../t", 1 };
+    }
+    size_t n;
+    uint8_t *z = build_zip(e, 2 * N, &n);
+    put("scan.zip", z, n);
+    free(z);
+    link_tally t = { 0, 0 };
+    mwi_scan_steps = 0;
+    int rc = mw_walk("scan.zip", &MW_DEFAULT_LIMITS, tally_links, &t);
+    CHECK(rc == MW_OK && t.links == N && t.problems == 0, "zip_scan_linear: %d links, none with a problem (rc %d, %d links, %d problems)", N, rc, t.links, t.problems);
+    CHECK(mwi_scan_steps < 4 * N, "zip_scan_linear: %llu entries examined for %d links", (unsigned long long)mwi_scan_steps, N);
+}
+
+/* The scan visits a directory's entries in sorted order, so the budget runs out
+ * at the same entry on every host: B_back sorts before a1.. bytewise, after them
+ * in a case-insensitive listing. */
+static void walk_scan_order(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    md("ord"); md("ord/a"); md("ord/d");
+    put_s("ord/d/a1", "1"); put_s("ord/d/a2", "2"); put_s("ord/d/a3", "3");
+    ln("../a", "ord/d/B_back");
+    ln("../d", "ord/a/L");
+    uint64_t was = mwi_link_budget;
+    mwi_link_budget = 3;
+    int rc = walk_logged("ord", NULL, &l);
+    mwi_link_budget = was;
+    CHECK(rc == MW_OK, "walk_scan_order: the walk completes (got %d)", rc);
+    expect_no_target(&l, "walk_scan_order", "ord/a/L", "link cycle");
+    clear(&l);
+}
+
+/* A directory that can be listed but not searched: its entries cannot be examined. */
+static void walk_scan_unsearchable(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    if (geteuid() == 0) { printf("SKIP: walk_scan_unsearchable: root searches any directory\n"); return; }
+    md("uns"); md("uns/nox");
+    put_s("uns/nox/x", "x");
+    ln("../x", "uns/nox/up");
+    ln("nox", "uns/L");
+    if (chmod("uns/nox", 0444) != 0) { printf("FAIL: chmod\n"); fails++; return; }
+    int rc = walk_logged("uns", NULL, &l);
+    chmod("uns/nox", 0755);
+    CHECK(rc == MW_OK, "walk_scan_unsearchable: the walk completes (got %d)", rc);
+    expect_link(&l, "walk_scan_unsearchable", "uns/L", "uns/nox", NULL);
+    clear(&l);
+}
+
+static void walk_link_nomem(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    md("lnm"); put_s("lnm/t", "t");
+    ln("b", "lnm/a");
+    ln("t", "lnm/b");
+    mwi_alloc = fail_alloc;
+    alloc_allowed = 1;
+    int rc = walk_logged("lnm", NULL, &l);
+    mwi_alloc = malloc;
+    CHECK(rc == MW_NOMEM, "walk_link_nomem: out of memory reading a link mid-chain is MW_NOMEM (got %d)", rc);
+    clear(&l);
+}
+
+/* A target spelled NFD names the member stored as NFC. */
+static void zip_symlink_nfc(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    static const zent e[] = { { "caf\xc3\xa9", "x", 0 }, { "l", "cafe\xcc\x81", 1 } };
+    size_t n;
+    uint8_t *z = build_zip(e, 2, &n);
+    put("nfc.zip", z, n);
+    free(z);
+    int rc = walk_logged("nfc.zip", NULL, &l);
+    CHECK(rc == MW_OK, "zip_symlink_nfc: the walk completes (got %d)", rc);
+    expect_link(&l, "zip_symlink_nfc", "nfc.zip!l", "nfc.zip!caf\xc3\xa9", NULL);
+    clear(&l);
+}
+
 static void walk_kind_names(void) {
     static const char *const want[] = { "dir", "link", "macho", "fat", "slice", "ar", "zip", "asar", "opaque" };
     for (int k = MW_DIR; k <= MW_OPAQUE; k++)
@@ -1217,6 +1349,9 @@ int main(int argc, char **argv) {
     walk_symlink_cycle();
     walk_mutual_dir_links();
     walk_nomem();
+    walk_link_nomem();
+    walk_scan_order();
+    walk_scan_unsearchable();
     fat_unaligned();
     walk_sha256();
     walk_unreadable_input();
@@ -1237,6 +1372,8 @@ int main(int argc, char **argv) {
     zip_malformed_sweep();
     zip_symlink();
     zip_symlink_escape();
+    zip_scan_linear();
+    zip_symlink_nfc();
     asar_members();
     asar_links();
     asar_unpacked();
