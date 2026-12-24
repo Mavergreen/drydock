@@ -829,6 +829,69 @@ for n in 0 1 2 3 4 5 6 7 8 9; do
   case $n in 8) want='unknown:- ' ;; 9) want='classref:NSWindow ' ;; *) want='classref:NSString classref:NSWindow ' ;; esac
   [ "$(edge_rows)" = "$want" ] || fail "branch edges form $n: the send's receivers are '$(edge_rows)', want '$want'"
 done
+# spec: x86.h objc_x86_rel_transfer -- a transfer to an import stub is a call or tail call of that import whatever its
+#       form: call, jmp, jcc (0F 8x, 7x), EB, loopne/loope/loop, jrcxz or xbegin (tests/objc/fixtures/stub-transfer.S).
+#       A swizzle refuses, a send is read, a class_addMethod is a registration; and strict blocks the first two.
+# put_bytes FILE OFFSET OCTAL...: write bytes in place.
+put_bytes() { pf=$1 po=$2; shift 2; pb=; for o in "$@"; do pb="$pb\\$o"; done; printf "$pb" | dd of="$pf" bs=1 seek="$po" conv=notrunc 2>/dev/null; }
+# xfer_patch FILE FORM: the jne rel32 at _site+0x11 rewritten as FORM (j8 eb loopne loope loop jrcxz xbegin), same target.
+xfer_patch() {
+  xa=$(printf '%x' $((0x$("$NM" "$1" | awk '$3 == "_site" { print $1 }') + 0x11)))
+  sec=$("$OTOOL" -l "$1" | awk '$1 == "sectname" { sn = $2 } $1 == "addr" && sn == "__text" { print $2; exit }')
+  off=$("$OTOOL" -l "$1" | awk '$1 == "sectname" { sn = $2 } $1 == "offset" && sn == "__text" { print $2; exit }')
+  xo=$(( 0x$xa - sec + off ))
+  d=$(od -A n -t d4 -j $((xo + 2)) -N 4 "$1" | tr -d ' ')
+  r8=$(( d + 4 ))
+  [ "$r8" -le 127 ] || fail "xfer_patch: the stub is $r8 bytes past a rel8 transfer"
+  o8=$(printf '%03o' "$r8")
+  case $2 in
+    j8) put_bytes "$1" "$xo" 165 "$o8" 220 220 220 220 ;;
+    eb) put_bytes "$1" "$xo" 353 "$o8" 220 220 220 220 ;;
+    loopne) put_bytes "$1" "$xo" 340 "$o8" 220 220 220 220 ;;
+    loope) put_bytes "$1" "$xo" 341 "$o8" 220 220 220 220 ;;
+    loop) put_bytes "$1" "$xo" 342 "$o8" 220 220 220 220 ;;
+    jrcxz) put_bytes "$1" "$xo" 343 "$o8" 220 220 220 220 ;;
+    xbegin) put_bytes "$1" "$xo" 307 370 ;;
+  esac
+}
+for tg in 1 2 3; do
+  for form in call jmp j32 j8 eb loopne loope loop jrcxz xbegin; do
+    mkdir -p "$T/xfer$tg-$form"; art="$T/xfer$tg-$form/site"
+    case $form in call) xf=0 ;; jmp) xf=1 ;; *) xf=2 ;; esac
+    fxcc -DTARGET=$tg -DXFER=$xf "$FX/stub-transfer.S" -o "$art" -framework AppKit -framework Foundation -lobjc
+    case $form in call|jmp|j32) ;; *) xfer_patch "$art" "$form" ;; esac
+    read_artifact "$art"
+    case $tg in
+      1) refused "stub transfer $form" runtime-method-swizzle
+         grep '^error	runtime-method-swizzle	.*	_method_exchangeImplementations: ' "$T/out" >/dev/null ||
+           fail "stub transfer $form: the swizzle is not named" ;;
+      2) [ "$(awk -F '\t' '$2 == "dispatch-call" && $11 == "_site" { print $12 }' "$T/out" | sed 's/:0x[0-9a-f]*:/:/')" = classref:NSWindow ] ||
+           fail "stub transfer $form: no send of +[NSWindow string] read: $(grep dispatch-call "$T/out")" ;;
+      3) has method-registration 8=class_addMethod ;;
+    esac
+  done
+done
+for form in j32 j8 xbegin; do
+  for tg in 1 2; do
+    rep="$T/xfer$tg-$form.json"; rm -f "$rep"
+    rc=0; "$DRYDOCK_OBJC" analyze --artifact "$T/xfer$tg-$form/site" --root "$T/xfer$tg-$form" --references "$REF" --report "$rep" --mode strict >"$T/strict.out" 2>&1 || rc=$?
+    case $tg in 1) want=4 ;; 2) want=1 ;; esac
+    [ "$rc" = "$want" ] || fail "stub transfer $form target $tg: strict exit $rc, want $want: $(head -2 "$T/strict.out")"
+  done
+done
+# spec: src/objc/macho-reader.c tail_jump, call_arg_regs -- a conditional tail call is a tail call: an objc entry point
+#       in an argument register there is passed as an argument, but not past the bound its send's selector gives
+#       (tests/objc/fixtures/entry-tail.S).
+for n in 0 1 2 3; do
+  fxcc -DFORM="$n" "$FX/entry-tail.S" -o "$T/entry-tail$n" -framework AppKit -lobjc
+  read_refs "$T/entry-tail$n"
+  case $n in
+    0|1) refused "entry tail form $n" indirect-objc-entry
+         grep '^error	indirect-objc-entry	.*	objc entry point in rdi is passed as an argument$' "$T/out" >/dev/null ||
+           fail "entry tail form $n: not refused as passed as an argument" ;;
+    *) measured "entry tail form $n" ;;
+  esac
+done
 # spec: src/objc/macho-reader.c entry_escapes -- at a merged send whose meet has no selector, the entry point's registers are
 #       weighed per incoming path against that path's own bound (tests/objc/fixtures/merged-send-arg.S, upstream iTerm2
 #       3.0.15's -[iTermEditKeyActionWindowController ok:]): a copy in rdx where every path's selector takes no parameter

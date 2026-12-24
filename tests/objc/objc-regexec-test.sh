@@ -131,6 +131,12 @@ build many -Os -DMANY; run many; refused MANY path-budget
 pass 'MANY refuses path-budget'
 build rtwrite -Os -DRUNTIME_WRITE; run rtwrite; refused RUNTIME_WRITE image-store
 pass 'RUNTIME_WRITE refuses image-store'
+# spec: src/objc/regexec.c reaches -- a callee that reaches a mutator by any relative transfer, xbegin's abort edge
+#       among them, is followed, and the executor refuses what it does not model; a conditional tail call of a
+#       modelled import leaves the provider's code: foreign-call.
+build reachxb -Os -DREACH_XBEGIN; run reachxb; refused REACH_XBEGIN unsupported-instruction
+build jccget -Os -DJCC_IMP=3; run jccget; refused 'JCC_IMP=3' foreign-call
+pass 'a mutator reached by xbegin refuses unsupported-instruction; jne objc_getClass refuses foreign-call'
 build escape -O1 -DFRAME_ESCAPE; run escape; explored FRAME_ESCAPE
 all_miss | grep '^  add NSWindow|' >/dev/null && fail 'FRAME_ESCAPE: a class held in a frame slot whose address escaped to an import is still named'
 all_miss | grep '^  add ?|0 tabbingIdentifier ' >/dev/null || fail 'FRAME_ESCAPE: want the class unnamed'
