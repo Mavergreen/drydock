@@ -588,6 +588,25 @@ if on provider provider; then
     xsweep dup
     [ "$rc" = 4 ] && grep -F '"code": "malformed-exception"' "$T/report" | grep -F 'two tail excuses' >/dev/null ||
       fail "tail_excuse_duplicate_symbol: exit $rc: $(grep -F '"code"' "$T/report" | head -2)"
+    # spec: src/objc/main.c scope_tail_excuses -- a record scoping never reached is not-evaluated, not a glob mismatch:
+    #       after the duplicate, z (its glob matches); after a line naming no record, x.
+    xrecord "$XH"; sed 's/"records":\[\(.*\)\]}$/"records":[\1,\1,\1]}/; s/"id":"x"/"id":"y"/2; s/"id":"x"/"id":"z"/2; s/"symbol":"_tail_f"/"symbol":"_tail_z"/3' \
+      "$T/x.json" >"$T/x2" && mv "$T/x2" "$T/x.json"
+    printf '%s\ty\t%s\n%s\tz\t%s\n' "$T/x.json" "$XR" "$T/x.json" "$XR" >>"$T/x.list"
+    [ "$(grep -o '"id":"[xyz]","artifact_glob":"bin/t-xleaown","symbol":"_tail_[fz]"' "$T/x.json" | tr '\n' ' ')" = \
+      '"id":"x","artifact_glob":"bin/t-xleaown","symbol":"_tail_f" "id":"y","artifact_glob":"bin/t-xleaown","symbol":"_tail_f" "id":"z","artifact_glob":"bin/t-xleaown","symbol":"_tail_z" ' ] ||
+      fail "tail_excuse_unscoped_after_duplicate: the evidence is $(cat "$T/x.json")"
+    xsweep dupz
+    [ "$rc" = 4 ] || fail "tail_excuse_unscoped_after_duplicate: exit $rc, want 4"
+    grep -F '"id": "z", "record": "tail-excuse"' "$T/report" | grep -F '"outcome": "not-applied", "reason": "not-evaluated"' >/dev/null ||
+      fail "tail_excuse_unscoped_after_duplicate: the report says $(grep -F '"id": "z"' "$T/report")"
+    grep -Fx 'objc-compat: deviation: z applies to no tail (not-evaluated)' "$T/err" >/dev/null ||
+      fail "tail_excuse_unscoped_after_duplicate: stderr says $(grep -F 'deviation: z ' "$T/err")"
+    xrecord "$XH"; printf '%s\tnosuch\t%s\n' "$T/x.json" "$XR" >>"$T/x.list"
+    xsweep early
+    [ "$rc" = 4 ] && grep -F '"outcome": "not-applied", "reason": "not-evaluated"' "$T/report" >/dev/null &&
+      grep -Fx 'objc-compat: deviation: x applies to no tail (not-evaluated)' "$T/err" >/dev/null ||
+      fail "tail_excuse_unscoped_after_early_stop: exit $rc, the report says $(grep -F tail-excuse "$T/report"), stderr $(grep -F deviation "$T/err")"
     # The report lists each tail only the excused one keeps proven, in address order.
     consumer xchain -DTAIL_XCHAIN
     XN=xchain XS=_tail_xa; xrecord "$(fhash "$T/root/bin/t-xchain" _tail_xa)"; xsweep chain
@@ -610,7 +629,11 @@ if on provider provider; then
   done
   # spec: src/objc/macho-reader.c tails_compute -- candidate tails only disprove: the hidden window into the table is
   #       no finding of its own.
-  ! grep -F "$(hex "$(sym "$T/root/bin/t-hidden" _tail_hidden) + 1" | sed 's/^0x//')" "$T/out/hidden.json" >/dev/null ||
+  # hexdigits VA: VA as the report spells an address, without its 0x.
+  hexdigits() { hex "$1" | sed 's/^0x//'; }
+  grep -F "$(hexdigits "$(tf hidden) + 8")" "$T/out/hidden.json" >/dev/null ||
+    fail 'tail_hidden_no_new_finding: positive control: the report does not name the foreign entry at _tail_f + 8 so'
+  ! grep -F "$(hexdigits "$(sym "$T/root/bin/t-hidden" _tail_hidden) + 1")" "$T/out/hidden.json" >/dev/null ||
     fail 'tail_hidden_no_new_finding: the report names _tail_hidden'
   consumer sym0 -DTAIL_SYM=0
   consumer sym "-DTAIL_SYM=$(hex "$(tf sym0) + 14")"; sweep sym
