@@ -425,8 +425,40 @@ static void node_free(node *n) {
 
 static int fail(graph *g, int rc) { if (g->rc == MLD_OK) g->rc = rc; return rc; }
 
+
+/* The first failure's reason, kept when the caller asked for it. */
+static void why_set(const mld_opts *o, int why, const char *name) {
+    mld_failure *f = o->failure;
+    if (!f || f->why) return;
+    f->why = why;
+    f->name = name ? dup_s(name) : NULL;
+}
+
+const char *mld_why_text(int why) {
+    switch (why) {
+    case MLD_WHY_UNREADABLE: return "it cannot be opened or read";
+    case MLD_WHY_NOT_MACHO:  return "it is not a readable Mach-O";
+    case MLD_WHY_LC_NAME:    return "a load command's name lies outside it";
+    case MLD_WHY_MACHINERY:  return "its symbol table or export trie is malformed";
+    case MLD_WHY_NO_SLICE:   return "it has no x86_64 slice";
+    case MLD_WHY_BINDS:      return "its x86_64 slice's binds are refused";
+    case MLD_WHY_ROOT:       return "a path under the root cannot be resolved";
+    case MLD_WHY_NAME:       return "a name holds a TAB or a NEWLINE";
+    case MLD_WHY_OOM:        return "out of memory";
+    default:                 return "it cannot be resolved";
+    }
+}
+
+void mld_failure_clear(mld_failure *f) {
+    if (!f) return;
+    free(f->name);
+    f->name = NULL;
+    f->why = 0;
+}
+
 static int oom(graph *g) {
     fprintf(stderr, WHAT ": out of memory\n");
+    why_set(&g->o, MLD_WHY_OOM, NULL);
     return fail(g, MLD_UNREADABLE);
 }
 
@@ -465,12 +497,13 @@ mem:
 
 /* Reads a host file into a new node. SL_FOUND with *out set, SL_NONE, or an
  * MLD_ error already reported. */
-static int load_host_keep(const char *path, node **out, uint8_t **keep, size_t *keepsize) {
+static int load_host_keep(const char *path, node **out, uint8_t **keep, size_t *keepsize, int *why) {
     uint8_t *buf;
     size_t size;
     mi_image im;
     if (read_whole(path, &buf, &size) != 0) {
         fprintf(stderr, WHAT ": %s: cannot open or read\n", path);
+        *why = MLD_WHY_UNREADABLE;
         return MLD_UNREADABLE;
     }
     int sl = x86_64_slice(buf, size, &im);
@@ -478,18 +511,20 @@ static int load_host_keep(const char *path, node **out, uint8_t **keep, size_t *
     if (sl == SL_BAD) {
         fprintf(stderr, WHAT ": %s: not a readable Mach-O\n", path);
         free(buf);
+        *why = MLD_WHY_NOT_MACHO;
         return MLD_MALFORMED;
     }
     node *n = calloc(1, sizeof *n);
-    if (!n || !(n->path = dup_s(path))) { free(n); free(buf); return MLD_UNREADABLE; }
+    if (!n || !(n->path = dup_s(path))) { free(n); free(buf); *why = MLD_WHY_OOM; return MLD_UNREADABLE; }
     lc_ctx c = { n, path, 0 };
     mi_each_lc(&im, node_lc, &c);
     n->machinery = c.bad ? -1 : image_machinery(&im);
-    if (c.bad) { free(buf); node_free(n); return c.bad; }
+    if (c.bad) { free(buf); node_free(n); *why = c.bad == MLD_MALFORMED ? MLD_WHY_LC_NAME : MLD_WHY_OOM; return c.bad; }
     if (n->machinery < 0) {
         fprintf(stderr, WHAT ": %s: its symbol table or export trie is malformed\n", path);
         free(buf);
         node_free(n);
+        *why = MLD_WHY_MACHINERY;
         return MLD_MALFORMED;
     }
     if (keep) { *keep = buf; *keepsize = size; } else free(buf);
@@ -497,21 +532,28 @@ static int load_host_keep(const char *path, node **out, uint8_t **keep, size_t *
     return SL_FOUND;
 }
 
-static int load_host(const char *path, node **out) { return load_host_keep(path, out, NULL, NULL); }
+static int load_host(const char *path, node **out, int *why) { return load_host_keep(path, out, NULL, NULL, why); }
 
 /* FILE, the graph's first image: through the lookup when there is one, its node's path then the name. */
 static int load_top(const mld_opts *o, const char *what, const char *file, node **out, uint8_t **keep, size_t *keepsize) {
-    if (!o->lookup) return load_host_keep(file, out, keep, keepsize);
+    int why = 0, r;
+    if (!o->lookup) {
+        r = load_host_keep(file, out, keep, keepsize, &why);
+        if (r < 0) why_set(o, why, file);
+        return r;
+    }
     char *host = NULL;
-    int r = o->lookup(o->lookup_ctx, file, &host);
+    r = o->lookup(o->lookup_ctx, file, &host);
     if (r != MLD_LOOKUP_FOUND || !host) {
         free(host);
         if (r < 0) fprintf(stderr, "%s: out of memory\n", what);
         else fprintf(stderr, "%s: %s: cannot open or read\n", what, file);
+        why_set(o, r < 0 ? MLD_WHY_OOM : MLD_WHY_UNREADABLE, file);
         return MLD_UNREADABLE;
     }
-    r = load_host_keep(host, out, keep, keepsize);
+    r = load_host_keep(host, out, keep, keepsize, &why);
     free(host);
+    if (r < 0) why_set(o, why, file);
     if (r == SL_FOUND) {
         free((*out)->path);
         if (!((*out)->path = dup_s(file))) {
@@ -691,27 +733,29 @@ out:
 }
 
 /* `shown` is the path a row carries; `hp` is the file opened. */
-static int try_host_at(graph *g, const char *hp, const char *shown, cand *c) {
+static int try_host_at(graph *g, const char *hp, const char *shown, int exec_space, cand *c) {
     struct stat st;
+    int why = 0;
     if (stat(hp, &st) != 0 || !S_ISREG(st.st_mode)) { c->status = R_MISSING; return 0; }
-    int r = load_host(hp, &c->n);
-    if (r < 0) return fail(g, r);
+    int r = load_host(hp, &c->n, &why);
+    if (r < 0 && exec_space && g->o.lookup) { c->status = R_OUTSIDE; return 0; }   /* context, not the input */
+    if (r < 0) { why_set(&g->o, why, shown); return fail(g, r); }
     if (!(c->path = dup_s(shown))) return oom(g);
     c->status = r == SL_FOUND ? R_FOUND : R_NOSLICE;
     return 0;
 }
 
 /* A host path read within `confine` (NULL: unconfined): outside it, R_OUTSIDE and nothing is read. */
-static int try_host_confined(graph *g, const char *p, const char *confine, cand *c) {
+static int try_host_confined(graph *g, const char *p, const char *confine, int exec_space, cand *c) {
     char *phys;
-    if (!confine) return try_host_at(g, p, p, c);
+    if (!confine) return try_host_at(g, p, p, exec_space, c);
     if (!confine_resolve(confine, p, &phys)) { c->status = R_OUTSIDE; return 0; }
-    int r = try_host_at(g, phys, p, c);
+    int r = try_host_at(g, phys, p, exec_space, c);
     free(phys);
     return r;
 }
 
-static int try_host(graph *g, const char *hp, cand *c) { return try_host_at(g, hp, hp, c); }
+static int try_host(graph *g, const char *hp, cand *c) { return try_host_at(g, hp, hp, 0, c); }
 
 /* A name of the input, through the lookup: nothing is opened by that name. */
 static int try_lookup(graph *g, const char *p, cand *c) {
@@ -719,9 +763,9 @@ static int try_lookup(graph *g, const char *p, cand *c) {
     int r = g->o.lookup(g->o.lookup_ctx, p, &file);
     if (r < 0) { free(file); return oom(g); }
     if (r == MLD_LOOKUP_FOUND && file) {
-        int rr = load_host(file, &c->n);
+        int why = 0, rr = load_host(file, &c->n, &why);
         free(file);
-        if (rr < 0) return fail(g, rr);
+        if (rr < 0) { why_set(&g->o, why, p); return fail(g, rr); }
         if (!(c->path = dup_s(p))) return oom(g);
         c->status = rr == SL_FOUND ? R_FOUND : R_NOSLICE;
         return 0;
@@ -744,12 +788,12 @@ static int try_lookup(graph *g, const char *p, cand *c) {
  * lookup when there is one, or read within confine. */
 static int try_beside(graph *g, const char *p, int exec_space, cand *c) {
     if (exec_space) {
-        int r = try_host_confined(g, p, g->o.exec_confine, c);
+        int r = try_host_confined(g, p, g->o.exec_confine, 1, c);
         if (c->n) c->n->exec_space = 1;
         return r;
     }
     if (g->o.lookup) return try_lookup(g, p, c);
-    return try_host_confined(g, p, g->o.confine, c);
+    return try_host_confined(g, p, g->o.confine, 0, c);
 }
 
 
@@ -774,6 +818,7 @@ static int under_root(graph *g, const char *v, char **out) {
         if (n == 2 && p[0] == '.' && p[1] == '.') {
             if (len == rl) {
                 fprintf(stderr, WHAT ": %s resolves outside %s; refusing\n", v, g->root);
+                why_set(&g->o, MLD_WHY_ROOT, v);
                 return fail(g, MLD_MALFORMED);
             }
             while (len > rl && path[len] != '/') len--;
@@ -797,11 +842,13 @@ static int under_root(graph *g, const char *v, char **out) {
         if (!S_ISLNK(st.st_mode)) continue;
         if (++links > MLD_MAX_LINKS) {
             fprintf(stderr, WHAT ": %s: too many levels of symbolic links under %s; refusing\n", v, g->root);
+            why_set(&g->o, MLD_WHY_ROOT, v);
             return fail(g, MLD_MALFORMED);
         }
         ssize_t ln = readlink(path, link, sizeof link - 1);
         if (ln < 0) {
             fprintf(stderr, WHAT ": %s: cannot read the symbolic link\n", path);
+            why_set(&g->o, MLD_WHY_ROOT, v);
             return fail(g, MLD_UNREADABLE);
         }
         link[ln] = '\0';
@@ -815,6 +862,7 @@ static int under_root(graph *g, const char *v, char **out) {
     return 0;
 toolong:
     fprintf(stderr, WHAT ": %s: the path under %s is too long\n", v, g->root);
+    why_set(&g->o, MLD_WHY_ROOT, v);
     return fail(g, MLD_MALFORMED);
 }
 
@@ -859,7 +907,7 @@ static int try_path(graph *g, const char *p, int virt, int exec_space, cand *c) 
     }
     if (!g->root) {
         if (g->o.lookup && !exec_space) { c->status = R_OUTSIDE; return 0; }
-        return try_host_confined(g, p, exec_space ? g->o.exec_confine : g->o.confine, c);
+        return try_host_confined(g, p, exec_space ? g->o.exec_confine : g->o.confine, exec_space, c);
     }
     char *hp;
     if (under_root(g, p, &hp)) return g->rc;
@@ -1001,6 +1049,7 @@ static int add_row(graph *g, int depth, const char *loader, const char *kind, co
         if (!clean(in[i])) {
             fprintf(stderr, WHAT ": a name holds a TAB or a NEWLINE, which would corrupt the TSV row: %s\n", in[i]);
             for (int j = 1; j < i; j++) free(r->f[j]);
+            why_set(&g->o, MLD_WHY_NAME, NULL);
             return fail(g, MLD_MALFORMED);
         }
         if (!(r->f[i] = dup_s(in[i]))) {
@@ -1097,10 +1146,11 @@ static int graph_opts(graph *g, const mld_opts *o, char **rootdup) {
         if (!phys && g->o.exec_confine)
             fprintf(stderr, WHAT ": %s: outside its confine; it is not read and its LC_RPATHs are not searched\n", g->o.executable);
         if (phys) {
-            int r = load_host(phys, &g->exec);
+            int why = 0, r = load_host(phys, &g->exec, &why);
             free(phys);
             if (r == SL_NONE) fprintf(stderr, WHAT ": %s: has no x86_64 slice; its LC_RPATHs are not searched\n", g->o.executable);
-            else if (r < 0) return r;
+            else if (r < 0 && g->o.lookup) { g->exec = NULL; return 0; }   /* context: as if outside exec_confine */
+            else if (r < 0) { why_set(&g->o, why, g->o.executable); return r; }
             else if (g->exec) {
                 g->exec->exec_space = 1;
                 free(g->exec->path);
@@ -1113,12 +1163,13 @@ static int graph_opts(graph *g, const mld_opts *o, char **rootdup) {
 
 int mld_resolve(const char *file, const char *root, const mld_floor *floor,
                 void (*row)(const mld_row *, void *), void *ctx) {
-    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0 };
+    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0, NULL };
     return mld_resolve_opts(file, floor, &o, row, ctx);
 }
 
-int mld_resolve_opts(const char *file, const mld_floor *floor, const mld_opts *o,
+static int mld_resolve_opts_(const char *file, const mld_floor *floor, const mld_opts *o,
                      void (*row)(const mld_row *, void *), void *ctx) {
+
     graph g;
     memset(&g, 0, sizeof g);
     g.file = file;
@@ -1130,6 +1181,7 @@ int mld_resolve_opts(const char *file, const mld_floor *floor, const mld_opts *o
     int r = load_top(&g.o, WHAT, file, &top, NULL, NULL);
     if (r == SL_NONE) {
         fprintf(stderr, WHAT ": %s: has no x86_64 slice\n", file);
+        why_set(&g.o, MLD_WHY_NO_SLICE, file);
         r = MLD_MALFORMED;
     }
     if (r < 0) { free(rootdup); node_free(g.exec); return r; }
@@ -1400,12 +1452,13 @@ static const char *cx_kind(uint32_t filetype, int in_bundle) {
 
 int mld_cxx_runtimes(const char *target, const char *root, const mld_floor *floor,
                      void (*row)(const mld_cxx_row *, void *), void *ctx) {
-    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0 };
+    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0, NULL };
     return mld_cxx_runtimes_opts(target, floor, &o, row, ctx);
 }
 
-int mld_cxx_runtimes_opts(const char *target, const mld_floor *floor, const mld_opts *o,
+static int mld_cxx_runtimes_opts_(const char *target, const mld_floor *floor, const mld_opts *o,
                           void (*row)(const mld_cxx_row *, void *), void *ctx) {
+
     cx x;
     struct stat st;
     int rc = 0, two = 0;
@@ -1717,12 +1770,13 @@ static int sy_seq_cmp(const void *a, const void *b) {
 
 int mld_symbols(const char *file, const char *root, const mld_floor *floor, const mld_exports *ex,
                 void (*row)(const mld_sym_row *, void *), void *ctx) {
-    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0 };
+    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0, NULL };
     return mld_symbols_opts(file, floor, ex, &o, row, ctx);
 }
 
-int mld_symbols_opts(const char *file, const mld_floor *floor, const mld_exports *ex, const mld_opts *o,
+static int mld_symbols_opts_(const char *file, const mld_floor *floor, const mld_exports *ex, const mld_opts *o,
                      void (*row)(const mld_sym_row *, void *), void *ctx) {
+
     if (!floor || !ex) {
         fprintf(stderr, SY ": no exports table\n");
         return MLD_MALFORMED;
@@ -1747,17 +1801,20 @@ int mld_symbols_opts(const char *file, const mld_floor *floor, const mld_exports
     int r = load_top(&g.o, SY, file, &top, &buf, &size);
     if (r == SL_NONE) {
         fprintf(stderr, SY ": %s: has no x86_64 slice\n", file);
+        why_set(&g.o, MLD_WHY_NO_SLICE, file);
         r = MLD_MALFORMED;
     }
     if (r < 0) { fail(&g, r); goto done; }
     if (x86_64_slice(buf, size, &im) != SL_FOUND) {
         fprintf(stderr, SY ": %s: not a readable Mach-O\n", file);
+        why_set(&g.o, MLD_WHY_NOT_MACHO, file);
         fail(&g, MLD_MALFORMED);
         goto done;
     }
     ma_describe(im.hdr->cputype, im.hdr->cpusubtype, arch);
     if (mimp_report(im.buf, im.size, sy_collect, &s) != MIMP_OK) {
         fprintf(stderr, SY ": %s: its x86_64 slice's binds are refused (see above)\n", file);
+        why_set(&g.o, MLD_WHY_BINDS, file);
         fail(&g, MLD_MALFORMED);
         goto done;
     }
@@ -1816,4 +1873,25 @@ done:
     free(rootdup);
     node_free(g.exec);
     return g.rc;
+}
+
+int mld_resolve_opts(const char *file, const mld_floor *floor, const mld_opts *o,
+                     void (*row)(const mld_row *, void *), void *ctx) {
+    int r = mld_resolve_opts_(file, floor, o, row, ctx);
+    if (r != MLD_OK) why_set(o, MLD_WHY_OTHER, NULL);
+    return r;
+}
+
+int mld_symbols_opts(const char *file, const mld_floor *floor, const mld_exports *ex, const mld_opts *o,
+                     void (*row)(const mld_sym_row *, void *), void *ctx) {
+    int r = mld_symbols_opts_(file, floor, ex, o, row, ctx);
+    if (r != MLD_OK) why_set(o, MLD_WHY_OTHER, NULL);
+    return r;
+}
+
+int mld_cxx_runtimes_opts(const char *target, const mld_floor *floor, const mld_opts *o,
+                          void (*row)(const mld_cxx_row *, void *), void *ctx) {
+    int r = mld_cxx_runtimes_opts_(target, floor, o, row, ctx);
+    if (r != MLD_OK) why_set(o, MLD_WHY_OTHER, NULL);
+    return r;
 }

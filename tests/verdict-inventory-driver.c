@@ -36,7 +36,7 @@ static int loads(const char *address, const char *floor_path, const char *const 
         fprintf(stderr, "verdict-inventory-driver: %s: no such image, or out of memory\n", address);
         rc = 1;
     } else {
-        mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, vd_lookup_fn, l, 0 };
+        mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, vd_lookup_fn, l, 0, NULL };
         rc = mld_resolve_opts(name, floor, &o, load_row, NULL) == MLD_OK ? 0 : 1;
     }
     free(name);

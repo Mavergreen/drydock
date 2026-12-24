@@ -77,7 +77,7 @@ static void symbols_row(const mld_sym_row *r, void *ctx) {
 }
 
 int main(int argc, char **argv) {
-    mld_opts o = { NULL, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0 };
+    mld_opts o = { NULL, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0, NULL };
     const char *floor_path = NULL, *exports_path = NULL, *file = NULL;
     int symbols = 0, cxx = 0;
     map m = { NULL, 0 };

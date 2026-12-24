@@ -67,6 +67,24 @@ const char *mld_default_floor(char *out, size_t outlen); /* share/drydock/loads/
 #define MLD_LOOKUP_OUTSIDE 2   /* *file: the name it stopped at (a link that leaves the input), or NULL */
 #define MLD_LOOKUP_CYCLE   3   /* *file: the name of the link that loops, or NULL; the row's status is cycle */
 #define MLD_LOOKUP_NOSLICE 4   /* there, but not an image with an x86_64 slice */
+/* Why a call failed, without a path: `why` an MLD_WHY_ (0 while none), `name` the image it failed at as the graph
+ * names it (a lookup name; a host path in the executable's tree; a system path under root), malloc'd, or NULL.
+ * mld_why_text(why) says it in a fixed phrase. With a lookup, an image of the executable's tree that cannot be
+ * read does not fail the call: its row is `outside`, and the executable itself, unread, is as if outside its
+ * exec_confine. */
+#define MLD_WHY_UNREADABLE 1   /* cannot be opened or read */
+#define MLD_WHY_NOT_MACHO  2   /* not a readable Mach-O */
+#define MLD_WHY_LC_NAME    3   /* a load command's name lies outside it */
+#define MLD_WHY_MACHINERY  4   /* its symbol table or export trie is malformed */
+#define MLD_WHY_NO_SLICE   5   /* it has no x86_64 slice */
+#define MLD_WHY_BINDS      6   /* its x86_64 slice's binds are refused */
+#define MLD_WHY_ROOT       7   /* a path under root cannot be resolved */
+#define MLD_WHY_NAME       8   /* a name holds a TAB or a NEWLINE */
+#define MLD_WHY_OOM        9
+#define MLD_WHY_OTHER     10
+typedef struct { int why; char *name; } mld_failure;
+const char *mld_why_text(int why);
+void mld_failure_clear(mld_failure *f);   /* frees name and zeroes it */
 typedef struct {
     const char *root;
     const char *confine;
@@ -76,6 +94,7 @@ typedef struct {
     void       *lookup_ctx;
     int         exec_in_input;   /* MLD_EXEC_FILE with a lookup: `executable` is a name of the input, read through
                                   * it, and what is beside it is the input's */
+    mld_failure *failure;        /* NULL, or set by a call that fails: the first failure */
 } mld_opts;
 int mld_resolve_opts(const char *file, const mld_floor *floor, const mld_opts *o,
                      void (*row)(const mld_row *, void *), void *ctx);
