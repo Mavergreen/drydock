@@ -74,6 +74,8 @@ typedef struct {
     const char *executable, *exec_confine;
     int (*lookup)(void *ctx, const char *name, char **file);   /* an MLD_LOOKUP_ outcome, or <0 out of memory */
     void       *lookup_ctx;
+    int         exec_in_input;   /* MLD_EXEC_FILE with a lookup: `executable` is a name of the input, read through
+                                  * it, and what is beside it is the input's */
 } mld_opts;
 int mld_resolve_opts(const char *file, const mld_floor *floor, const mld_opts *o,
                      void (*row)(const mld_row *, void *), void *ctx);

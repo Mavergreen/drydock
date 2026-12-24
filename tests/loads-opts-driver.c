@@ -1,7 +1,8 @@
 /* loads-opts-driver.c -- test tool, never installed: prints the `loads`, `symbols` or `cxx-runtimes` TSV of one
  * FILE through mld_resolve_opts, mld_symbols_opts or mld_cxx_runtimes_opts, with the options of mld_opts.
  *   loads-opts-driver [--confine DIR] [--exec self|unknown|FILE --exec-confine DIR] [--symbols|--cxx]
- *                     [--root DIR] [--lookup MAP] --floor F [--exports E] FILE
+ *                     [--root DIR] [--lookup MAP [--exec-name NAME]] --floor F [--exports E] FILE
+ * --exec-name: MLD_EXEC_FILE, the executable NAME a name of the input, read through the lookup.
  * MAP is the lookup, a TSV of NAME OUTCOME FILE (found, missing, outside, cycle or noslice; FILE - for none);
  * a name it does not hold is missing, and every name asked is logged to stderr as "lookup NAME". */
 #define _XOPEN_SOURCE 700
@@ -76,7 +77,7 @@ static void symbols_row(const mld_sym_row *r, void *ctx) {
 }
 
 int main(int argc, char **argv) {
-    mld_opts o = { NULL, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL };
+    mld_opts o = { NULL, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0 };
     const char *floor_path = NULL, *exports_path = NULL, *file = NULL;
     int symbols = 0, cxx = 0;
     map m = { NULL, 0 };
@@ -85,6 +86,7 @@ int main(int argc, char **argv) {
         int more = i + 1 < argc;
         if (!strcmp(a, "--symbols")) symbols = 1;
         else if (!strcmp(a, "--cxx")) cxx = 1;
+        else if (!strcmp(a, "--exec-name") && more) { o.exec_mode = MLD_EXEC_FILE; o.executable = argv[++i]; o.exec_in_input = 1; }
         else if (!strcmp(a, "--lookup") && more) {
             if (map_read(argv[++i], &m)) { fprintf(stderr, "loads-opts-driver: cannot read %s\n", argv[i]); return 2; }
             o.lookup = map_lookup;

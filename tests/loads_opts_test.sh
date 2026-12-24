@@ -334,6 +334,21 @@ row "opts_lookup: --exec's tree is read from the host" l4.tsv @executable_path/.
 row "opts_lookup: and what is beside an image found there" l4.tsv @loader_path/libd4.dylib found "$T/J/bin/../lib/s4/libd4.dylib" loader_path
 grep -q "^lookup $T" l4.tsv.err && bad "opts_lookup: a host path asked of the lookup" "$(cat l4.tsv.err)" \
     || ok "opts_lookup: no host path is asked of the lookup"
+# The executable a name of the input: read through the lookup, and what is beside it is the input's.
+printf 'int lr(void);\nint lj(void) { return lr(); }\n' >lj.c
+dylib stash/libex.dylib @executable_path/../lib/ex.dylib lr.c
+dylib stash/libxr.dylib @rpath/libxr.dylib lr.c
+"$CC" $FF -nodefaultlibs -dynamiclib -install_name /opt/lj.dylib -o L/m6 lj.c stash/libex.dylib stash/libxr.dylib libSystem.B.dylib
+"$CC" $FF -nodefaultlibs -o L/m7 java.c -rpath @loader_path/../xr libSystem.B.dylib
+cat >map6.tsv <<EOF2
+/v/lib/lj.dylib	found	$T/L/m6
+/v/bin/java	found	$T/L/m7
+/v/bin/../lib/ex.dylib	found	$T/stash/libex.dylib
+/v/bin/../xr/libxr.dylib	found	$T/stash/libxr.dylib
+EOF2
+drv l6.tsv --lookup map6.tsv --root E --exec-name /v/bin/java /v/lib/lj.dylib
+row "opts_lookup: an executable of the input, @executable_path beside it by name" l6.tsv @executable_path/../lib/ex.dylib found /v/bin/../lib/ex.dylib executable_path
+row "opts_lookup: and its @loader_path LC_RPATH by name" l6.tsv @rpath/libxr.dylib found /v/bin/../xr/libxr.dylib "rpath:@loader_path/../xr"
 # cxx-runtimes of one root named through the lookup
 printf 'int cx(void) { return 5; }\n' >cx.c
 dylib stash/libcxx.dylib /usr/lib/libc++.1.dylib cx.c

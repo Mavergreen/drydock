@@ -407,6 +407,7 @@ typedef struct {
     const char *file, *root;
     mld_opts o;              /* o.root is root */
     node *exec;              /* MLD_EXEC_FILE: the executable, whose LC_RPATHs end every @rpath search; else NULL */
+    int exec_named;          /* the executable is a name of the input, read through the lookup */
     const mld_floor *floor;
     node **nodes; size_t nn, capn;
     g_row *rows; size_t nr, capr;
@@ -876,7 +877,7 @@ static int exec_path(graph *g, const char *rest, char **p, int *exec_space) {
     *exec_space = 0;
     if (g->o.exec_mode == MLD_EXEC_UNKNOWN) return 0;
     if (g->o.exec_mode == MLD_EXEC_FILE && g->o.executable) {
-        *exec_space = 1;
+        *exec_space = !g->exec_named;
         *p = beside(g->o.executable, rest);
     } else {
         *p = beside(g->file, rest);
@@ -1083,7 +1084,12 @@ static int graph_opts(graph *g, const mld_opts *o, char **rootdup) {
     }
     g->root = g->o.root = *rootdup;
     if (g->o.exec_mode == MLD_EXEC_FILE && !g->o.executable) g->o.exec_mode = MLD_EXEC_SELF;
-    if (g->o.exec_mode == MLD_EXEC_FILE) {
+    g->exec_named = g->o.exec_mode == MLD_EXEC_FILE && g->o.exec_in_input && g->o.lookup;
+    if (g->exec_named) {
+        int r = load_top(&g->o, WHAT, g->o.executable, &g->exec, NULL, NULL);
+        if (r == SL_NONE) fprintf(stderr, WHAT ": %s: has no x86_64 slice; its LC_RPATHs are not searched\n", g->o.executable);
+        else if (r < 0) return r;
+    } else if (g->o.exec_mode == MLD_EXEC_FILE) {
         char *phys = NULL;
         if (!g->o.exec_confine) phys = dup_s(g->o.executable);
         else if (!confine_resolve(g->o.exec_confine, g->o.executable, &phys)) phys = NULL;
@@ -1106,7 +1112,7 @@ static int graph_opts(graph *g, const mld_opts *o, char **rootdup) {
 
 int mld_resolve(const char *file, const char *root, const mld_floor *floor,
                 void (*row)(const mld_row *, void *), void *ctx) {
-    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL };
+    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0 };
     return mld_resolve_opts(file, floor, &o, row, ctx);
 }
 
@@ -1393,7 +1399,7 @@ static const char *cx_kind(uint32_t filetype, int in_bundle) {
 
 int mld_cxx_runtimes(const char *target, const char *root, const mld_floor *floor,
                      void (*row)(const mld_cxx_row *, void *), void *ctx) {
-    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL };
+    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0 };
     return mld_cxx_runtimes_opts(target, floor, &o, row, ctx);
 }
 
@@ -1710,7 +1716,7 @@ static int sy_seq_cmp(const void *a, const void *b) {
 
 int mld_symbols(const char *file, const char *root, const mld_floor *floor, const mld_exports *ex,
                 void (*row)(const mld_sym_row *, void *), void *ctx) {
-    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL };
+    mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0 };
     return mld_symbols_opts(file, floor, ex, &o, row, ctx);
 }
 
