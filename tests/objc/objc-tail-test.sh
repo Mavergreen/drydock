@@ -380,11 +380,13 @@ fhash() {
 }
 if [ "${TAIL_CASES:-}" != provider ]; then
   # excused NAME ART SYMBOL SHA OUTCOME [FN]: FN's (default _tail_f) row and SYMBOL's excuse "x" outcome, OUTCOME "applied
-  #       padding N other M" (its tail proven and marked) or "not-applied REASON[ DISPROVERS]" (its row as without it).
+  #       padding N other M" (its tail proven and marked) or "not-applied REASON[ DISPROVERS]" (its row as without it);
+  #       XOTHER, when set, is the count of unreached other code the excuse declares.
   excused() {
     en=$1 ea=$2 es=$3 eh=$4 eo=$5 ef=${6:-_tail_f}
     on "$en" excuse || return 0
-    "$DRYDOCK_OBJC_READER_DRIVER" --tails "$ea" --tail-excuse x "$es" "$eh" >"$T/xout" || fail "$en: the harness failed"
+    "$DRYDOCK_OBJC_READER_DRIVER" --tails "$ea" --tail-excuse x "$es" "$eh" ${XOTHER:+--tail-excuse-other "$XOTHER"} >"$T/xout" ||
+      fail "$en: the harness failed"
     f=$(sym "$ea" "$ef")
     r=$(awk -F '\t' -v f="$f" '$1 == "tail" && $2 == f' "$T/xout")
     x=$(awk -F '\t' '$1 == "excuse" { $1 = $2 = ""; sub(/^  /, ""); print }' "$T/xout")
@@ -405,6 +407,9 @@ if [ "${TAIL_CASES:-}" != provider ]; then
   standalone leaown -DTAIL_LEA_OWN
   H=$(fhash "$T/s-leaown" _tail_f)
   excused tail_excuse_applies "$T/s-leaown" _tail_f "$H" 'applied padding 0 other 0'
+  # spec: src/objc/macho-reader.c tail_excuses -- an applied excuse names the walk's refusal it waives, and where.
+  ! on tail_excuse_names_waived excuse || [ "$(grep '^excuse' "$T/xout" | cut -f13-)" = "$(printf 'waives\tret\t%s' "$(insn "$T/s-leaown" '^retq')")" ] ||
+    fail "tail_excuse_names_waived: the excuse says '$(grep '^excuse' "$T/xout")', want it to waive ret at the retq"
   excused tail_excuse_wrong_hash "$T/s-leaown" _tail_f "$(printf '%s' "$H" | tr 0-9a-f 1-9a-f0)" 'not-applied hash-mismatch'
   excused tail_excuse_wrong_symbol "$T/s-leaown" _tail_nosuch "$H" 'not-applied symbol-absent'
   standalone leaown-data -DTAIL_LEA_OWN -DTAIL_TAINT
@@ -418,7 +423,13 @@ if [ "${TAIL_CASES:-}" != provider ]; then
   excused tail_excuse_other_disprover "$T/s-leaown-rebase" _tail_f "$(fhash "$T/s-leaown-rebase" _tail_f)" \
     'not-applied other-disprover rebased-pointer'
   standalone t-unreached -DTAIL_TAINT -DTAIL_T_UNREACHED
-  excused tail_excuse_unreached_other "$T/s-t-unreached" _tail_f "$(fhash "$T/s-t-unreached" _tail_f)" 'applied padding 0 other 3'
+  # spec: src/objc/macho-reader.c tail_excuses -- unreached other code refuses the excuse unless it declares that count.
+  excused tail_excuse_unreached_other "$T/s-t-unreached" _tail_f "$(fhash "$T/s-t-unreached" _tail_f)" \
+    'not-applied unreached-other other 3 declared 0'
+  XOTHER=2; excused tail_excuse_unreached_other_miscounted "$T/s-t-unreached" _tail_f "$(fhash "$T/s-t-unreached" _tail_f)" \
+    'not-applied unreached-other other 3 declared 2'; unset XOTHER
+  XOTHER=3; excused tail_excuse_unreached_other_declared "$T/s-t-unreached" _tail_f "$(fhash "$T/s-t-unreached" _tail_f)" \
+    'applied padding 0 other 3'; unset XOTHER
   standalone t-padesc -DTAIL_TAINT -DTAIL_T_PADDING -DTAIL_T_ESCAPE
   excused tail_excuse_unreached_padding "$T/s-t-padesc" _tail_f "$(fhash "$T/s-t-padesc" _tail_f)" 'applied padding 6 other 0'
   standalone xchain -DTAIL_XCHAIN
@@ -443,7 +454,7 @@ if [ "${TAIL_CASES:-}" != provider ]; then
   excused tail_excuse_no_lea "$T/s-xchain" _tail_xe "$(fhash "$T/s-xchain" _tail_xe)" 'not-applied no-lea' _tail_xe
   # spec: src/objc/macho-reader.c tail_excuses -- an excuse the walk does not need is no excuse, and claims nothing.
   excused tail_excuse_walk_passes "$T/s-leatable" _tail_f "$(fhash "$T/s-leatable" _tail_f)" 'not-applied walk-passes'
-  # A prefix of more instructions than the walk decodes: the excuse applies, and what it leaves unreached is unknown.
+  # A prefix of more instructions than the walk decodes: what it leaves unreached is unknown, so no count applies.
   if on tail_excuse_undecidable excuse; then
     printf '\t.text\n\t.globl _main\n_main:\n\txorl %%eax, %%eax\n\tretq\n\t.p2align 4\n_tail_big:\n\t.rept 262145\n\tnop\n\t.endr\n%s\n' \
       '	leaq Lbig(%rip), %rax
@@ -454,7 +465,10 @@ Lbig:
 _tail_big_end:
 	retq' >"$T/big.S"
     fxcc "$T/big.S" -o "$T/s-big" || fail 'building s-big'
-    excused tail_excuse_undecidable "$T/s-big" _tail_big "$(fhash "$T/s-big" _tail_big)" 'applied padding undecidable other undecidable' _tail_big
+    excused tail_excuse_undecidable "$T/s-big" _tail_big "$(fhash "$T/s-big" _tail_big)" \
+      'not-applied unreached-other other undecidable declared 0' _tail_big
+    XOTHER=1; excused tail_excuse_undecidable_declared "$T/s-big" _tail_big "$(fhash "$T/s-big" _tail_big)" \
+      'not-applied unreached-other other undecidable declared 1' _tail_big; unset XOTHER
   fi
   # A symbol inside _tail_f's prefix, its function start dropped after the link, names no function start.
   if on tail_excuse_interior_symbol excuse; then
@@ -567,19 +581,27 @@ if on provider provider; then
     [ "$rc" = 0 ] || fail "tail_excuse_end_to_end: exit $rc: $(grep -F '"code"' "$T/report" | head -3)"
     ! grep -F provider-foreign-entry "$T/report" >/dev/null || fail 'tail_excuse_end_to_end: a foreign entry is reported'
     grep -F "\"record\": \"tail-excuse\"" "$T/report" | grep -F '"outcome": "applied"' | grep -F "\"function\": \"$(tf xleaown)\"" |
-      grep -F '"unreached_padding": 0, "unreached_other": 0' | grep -F '"also_proves_count": 0, "also_proves": []}' >/dev/null ||
+      grep -F '"unreached_padding": 0, "unreached_other": 0' | grep -F '"also_proves_count": 0, "also_proves": []}' |
+      grep -F "\"waived_rule\": \"ret\", \"waived_sink\": \"$(insn "$XA" '^retq')\"" >/dev/null ||
       fail "tail_excuse_end_to_end: the report says $(grep -F tail-excuse "$T/report")"
     grep -F "objc-compat: deviation: x applies to the tail of _tail_f at $(tf xleaown) " "$T/err" |
-      grep -F 'unreached padding 0, other 0; it also proves 0 other tails' >/dev/null ||
+      grep -F "it waives the walk's ret at $(insn "$XA" '^retq'); its prefix leaves unreached padding 0, other 0; it also proves 0 other tails" >/dev/null ||
       fail "tail_excuse_end_to_end: stderr says $(grep -F deviation "$T/err")"
     xrecord "$(printf '%s' "$XH" | tr 0-9a-f 1-9a-f0)"; xsweep hash
     entered 'tail_excuse_end_to_end_wrong_hash' "$(hex "$(tf xleaown) + 8")" 'branches to'
     grep -F '"outcome": "not-applied", "reason": "hash-mismatch"' "$T/report" >/dev/null || fail "tail_excuse_end_to_end_wrong_hash: the report says $(grep -F tail-excuse "$T/report")"
     grep -F 'objc-compat: deviation: x applies to no tail (hash-mismatch)' "$T/err" >/dev/null || fail "tail_excuse_end_to_end_wrong_hash: stderr says $(grep -F deviation "$T/err")"
     xn=0
-    for m in '"selector":"s",' '"record":"tail",' ; do
+    for m in '"selector":"s",' '"record":"tail",' glob escape '"unreached_other":{"count":0,"statement":"s"},' '"unreached_other":{"count":3},' \
+             '"unreached_other":{"count":3,"statement":"s","x":1},'; do
       xn=$((xn + 1))
-      case $m in '"record"'*) xrecord "$XH"; sed 's/"record":"tail-excuse"/"record":"tail"/' "$T/x.json" >"$T/x2" && mv "$T/x2" "$T/x.json" ;; *) xrecord "$XH" "$m" ;; esac
+      case $m in
+        '"record"'*) xrecord "$XH"; sed 's/"record":"tail-excuse"/"record":"tail"/' "$T/x.json" >"$T/x2" && mv "$T/x2" "$T/x.json" ;;
+        glob) xrecord "$XH"; sed 's|"artifact_glob":"bin/t-xleaown"|"artifact_glob":"bin/t-xlea*"|' "$T/x.json" >"$T/x2" && mv "$T/x2" "$T/x.json" ;;
+        escape) xrecord "$XH"; sed 's|"artifact_glob":"bin/t-xleaown"|"artifact_glob":"bin/t-xlea\\\\own"|' "$T/x.json" >"$T/x2" && mv "$T/x2" "$T/x.json"
+                grep -F '"artifact_glob":"bin/t-xlea\\own"' "$T/x.json" >/dev/null || fail 'tail_excuse_malformed (escape): no escaped glob' ;;
+        *) xrecord "$XH" "$m" ;;
+      esac
       xsweep "bad$xn"
       [ "$rc" = 4 ] || fail "tail_excuse_malformed ($m): exit $rc, want 4"
       grep -F '"code": "malformed-exception"' "$T/report" >/dev/null || fail "tail_excuse_malformed ($m): no malformed-exception"
@@ -612,6 +634,21 @@ if on provider provider; then
     [ "$rc" = 4 ] && grep -F '"outcome": "not-applied", "reason": "not-evaluated"' "$T/report" >/dev/null &&
       grep -Fx 'objc-compat: deviation: x applies to no tail (not-evaluated)' "$T/err" >/dev/null ||
       fail "tail_excuse_unscoped_after_early_stop: exit $rc, the report says $(grep -F tail-excuse "$T/report"), stderr $(grep -F deviation "$T/err")"
+    # spec: src/objc/main.c "objc-api scoped deviations" -- unreached other code refuses the excuse and says how much,
+    #       unless the record declares that count, whose statement the report and stderr then carry.
+    consumer xunreached -DTAIL_TAINT -DTAIL_T_UNREACHED
+    XN=xunreached XS=_tail_f; XU=$(fhash "$T/root/bin/t-xunreached" _tail_f) XL=$(insn "$T/root/bin/t-xunreached" '^leaq')
+    xrecord "$XU"; xsweep unreached
+    grep -F "\"outcome\": \"not-applied\", \"reason\": \"unreached-other\", \"unreached_other\": 3, \"first_unreached_other\": \"$XL\", \"declared_unreached_other\": 0}" \
+      "$T/report" >/dev/null || fail "tail_excuse_unreached_refused: the report says $(grep -F tail-excuse "$T/report")"
+    grep -Fx "objc-compat: deviation: x applies to no tail (unreached-other: 3, the first at $XL, where the record declares 0)" "$T/err" >/dev/null ||
+      fail "tail_excuse_unreached_refused: stderr says $(grep -F deviation "$T/err")"
+    xrecord "$XU" '"unreached_other":{"count":3,"statement":"its reviewer read the three"},'; xsweep unreacheddecl
+    grep -F '"outcome": "applied"' "$T/report" | grep -F "\"unreached_other\": 3, \"first_unreached_other\": \"$XL\"" |
+      grep -F '"unreached_other_statement": "its reviewer read the three"' >/dev/null ||
+      fail "tail_excuse_unreached_declared: the report says $(grep -F tail-excuse "$T/report")"
+    grep -F "other 3, the first at $XL, as the record declares: its reviewer read the three; it also proves" "$T/err" >/dev/null ||
+      fail "tail_excuse_unreached_declared: stderr says $(grep -F deviation "$T/err")"
     # The report lists each tail only the excused one keeps proven, in address order.
     consumer xchain -DTAIL_XCHAIN
     XN=xchain XS=_tail_xa; xrecord "$(fhash "$T/root/bin/t-xchain" _tail_xa)"; xsweep chain

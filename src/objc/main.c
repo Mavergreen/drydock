@@ -1456,21 +1456,25 @@ static const char *LIMITS[] = {
  * blocking; the report lists every declared record with what it applied to, and stderr says so.
  *
  * A record with "record": "tail-excuse" is a tail excuse instead (report.h ObjcTailExcuse), with exactly
- *   record, id, artifact_glob     as above
+ *   record, id                    as above
+ *   artifact_glob                 one literal path: no wildcard characters and no backslash
  *   symbol                        the one non-debug symbol naming the function F; no wildcard characters
  *   function_sha256               the lowercase hex SHA-256 of F's bytes [F, end), end F's next function start
  *   basis {kind, proof}           kind prover-limit, with its proof
  *   reviewer, review_reason, retire_when   as above
+ *   unreached_other {count, statement}   optional: the count (above 0) of F's prefix code no path reaches that is
+ *                                 not padding, and its reviewer's judgement of that code
  * and any other "record" value is cannot-measure, as are two such records naming one symbol for one artifact. It
- * waives the lea-taint walk for F's tail alone (macho-reader.c tail_excuses); the report and stderr say what it applied
- * to, with the prefix code no path reaches and the other tails it keeps proven (a list that may over-attribute but
- * never under-attributes: retiring any one excuse a tail names re-blocks it), or why not. An applied excuse
- * with unreached "other" code above 0 means another function may enter F's prefix there; its reviewer must judge it. */
+ * waives the lea-taint walk for F's tail alone (macho-reader.c tail_excuses), and only while the unreached other code
+ * is exactly the declared count (0 without one); the report and stderr say what it applied to, the walk's refusal it
+ * waived, with the prefix code no path reaches and the other tails it keeps proven (a list that may over-attribute but
+ * never under-attributes: retiring any one excuse a tail names re-blocks it), or why not. */
 typedef struct {
     char *evidence, *id, *reason, *glob, *cls, *kind, *sel, *fid, *site, *fn, *asha, *besha, *srcrev, *patches;
     char *basis, *proof, *reviewer, *retire, sha[65];
     char **applied; size_t n_applied;
     char *symbol, *fsha;           /* a tail excuse's; NULL for an objc-api record */
+    int other; char *other_stmt;   /* a tail excuse's declared unreached other code: its count, why its reviewer judged it */
     ObjcTailExcuse *tail;          /* its entry in the analysis, or NULL when its artifact_glob does not match */
 } ObjcException;
 static ObjcException *g_exc;
@@ -1490,10 +1494,18 @@ static int str_or_null(const json_t *d, const char *k, int null_ok, const char *
 static int same(const char *x, const char *y) { return (!x && !y) || (x && y && !strcmp(x, y)); }
 
 static int load_tail_excuse(ObjcAnalysis *a, ObjcException *e, const json_t *r) {
-    const json_t *ba;
+    const json_t *ba, *uo;
     const char *g, *h;
-    if (only_keys_as(a, "malformed-exception", r, "tail excuse record", KEYS("record", "id", "artifact_glob", "symbol", "function_sha256", "basis", "reviewer", "review_reason", "retire_when")))
+    if (only_keys_as(a, "malformed-exception", r, "tail excuse record", KEYS("record", "id", "artifact_glob", "symbol", "function_sha256", "basis", "reviewer", "review_reason", "retire_when", "unreached_other")))
         return OBJC_CANNOT_MEASURE;
+    if ((uo = member(r, "unreached_other"))) {
+        const json_t *n = member(uo, "count");
+        if (only_keys_as(a, "malformed-exception", uo, "tail excuse unreached_other", KEYS("count", "statement"))) return OBJC_CANNOT_MEASURE;
+        if (!json_is_integer(n) || json_integer_value(n) < 1 || json_integer_value(n) > INT_MAX || !nonempty(uo, "statement"))
+            return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: unreached_other declares a count above 0 and a statement", e->evidence, e->id);
+        e->other = (int)json_integer_value(n);
+        if (!(e->other_stmt = strdup(S(uo, "statement")))) return objc_fail(a, "out-of-memory", NULL, 0, "exceptions");
+    }
     if (!nonempty(r, "artifact_glob") || !nonempty(r, "symbol") || !nonempty(r, "function_sha256") || !nonempty(r, "reviewer") ||
         !nonempty(r, "review_reason") || !nonempty(r, "retire_when") || !(ba = obj(r, "basis")))
         return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: a required field is missing, empty or of the wrong type", e->evidence, e->id);
@@ -1504,7 +1516,7 @@ static int load_tail_excuse(ObjcAnalysis *a, ObjcException *e, const json_t *r) 
     if (strlen(h) != 64 || strspn(h, "0123456789abcdef") != 64)
         return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: function_sha256 is not a lowercase hex SHA-256", e->evidence, e->id);
     g = S(r, "artifact_glob");
-    if (strspn(g, "*?[]/") == strlen(g) || has_wildcard(S(r, "symbol")))
+    if (has_wildcard(g) || strchr(g, '\\') || has_wildcard(S(r, "symbol")))
         return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: a wildcard scope or symbol; a tail excuse names one artifact and one function", e->evidence, e->id);
     if (strcmp(S(r, "review_reason"), e->reason))
         return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: its review_reason is not the declared reason \"%s\"", e->evidence, e->id, e->reason);
@@ -1630,7 +1642,7 @@ static int scope_tail_excuses(ObjcAnalysis *a, const char *rel) {
                 return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: two tail excuses, %s and %s, name %s for this artifact",
                                  e->evidence, e->id, g_tx[j].id, e->id, e->symbol);
         e->tail = &g_tx[a->n_tail_excuses++];
-        e->tail->id = e->id; e->tail->symbol = e->symbol; e->tail->sha256 = e->fsha;
+        e->tail->id = e->id; e->tail->symbol = e->symbol; e->tail->sha256 = e->fsha; e->tail->declared_other = e->other;
     }
     a->tail_excuses = g_tx;
     g_tx_scoped = 1;
@@ -1641,12 +1653,17 @@ static void say_tail_excuse(const ObjcException *e) {
     const ObjcTailExcuse *t = e->tail;
     if (t && t->applied) {
         fprintf(stderr, "objc-compat: deviation: %s applies to the tail of %s at 0x%llx (0x%llx, %s, reviewed by %s): %s; "
-                        "its prefix leaves unreached ", e->id, e->symbol, (unsigned long long)t->fn,
-                (unsigned long long)t->start, e->basis, e->reviewer, e->reason);
-        if (t->other < 0) fprintf(stderr, "padding undecidable, other undecidable");
-        else if (t->other) fprintf(stderr, "padding %d, other %d, the first at 0x%llx", t->padding, t->other, (unsigned long long)t->first_other);
+                        "it waives the walk's %s at 0x%llx; its prefix leaves unreached ", e->id, e->symbol, (unsigned long long)t->fn,
+                (unsigned long long)t->start, e->basis, e->reviewer, e->reason, t->rule, (unsigned long long)t->sink);
+        if (t->other) fprintf(stderr, "padding %d, other %d, the first at 0x%llx, as the record declares: %s", t->padding, t->other,
+                              (unsigned long long)t->first_other, e->other_stmt);
         else fprintf(stderr, "padding %d, other 0", t->padding);
         fprintf(stderr, "; it also proves %zu other tail%s\n", t->n_also, t->n_also == 1 ? "" : "s");
+    } else if (t && t->why_not && !strcmp(t->why_not, "unreached-other")) {
+        fprintf(stderr, "objc-compat: deviation: %s applies to no tail (unreached-other: ", e->id);
+        if (t->other < 0) fprintf(stderr, "undecidable");
+        else fprintf(stderr, "%d, the first at 0x%llx", t->other, (unsigned long long)t->first_other);
+        fprintf(stderr, ", where the record declares %d)\n", t->declared_other);
     } else
         fprintf(stderr, "objc-compat: deviation: %s applies to no tail (%s%s%s)\n", e->id,
                 !t ? (g_tx_scoped ? "its artifact_glob does not match this artifact" : "not-evaluated") : t->why_not ? t->why_not : "not-evaluated",
@@ -1703,10 +1720,13 @@ static void write_deviations(Out *o) {
                 key(o, "tail", 0); raw(o, "{");
                 snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)t->fn); kstr(o, "function", buf, 1);
                 snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)t->start); kstr(o, "start", buf, 0);
-                key(o, "unreached_padding", 0); if (t->padding < 0) raw(o, "null"); else fmt(o, "%d", t->padding);
-                key(o, "unreached_other", 0); if (t->other < 0) raw(o, "null"); else fmt(o, "%d", t->other);
+                kstr(o, "waived_rule", t->rule, 0);
+                snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)t->sink); kstr(o, "waived_sink", buf, 0);
+                key(o, "unreached_padding", 0); fmt(o, "%d", t->padding);
+                key(o, "unreached_other", 0); fmt(o, "%d", t->other);
                 snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)t->first_other);
                 kstr(o, "first_unreached_other", t->other > 0 ? buf : NULL, 0);
+                kstr(o, "unreached_other_statement", e->other_stmt, 0);
                 key(o, "also_proves_count", 0); fmt(o, "%zu", t->n_also);
                 key(o, "also_proves", 0); raw(o, "[");
                 for (i = 0; i < t->n_also; i++) {
@@ -1719,6 +1739,12 @@ static void write_deviations(Out *o) {
             } else {
                 kstr(o, "reason", !t ? (g_tx_scoped ? "artifact-glob-mismatch" : "not-evaluated") : t->why_not ? t->why_not : "not-evaluated", 0);
                 if (t && *t->disprovers) kstr(o, "disprovers", t->disprovers, 0);
+                if (t && t->why_not && !strcmp(t->why_not, "unreached-other")) {
+                    key(o, "unreached_other", 0); if (t->other < 0) raw(o, "null"); else fmt(o, "%d", t->other);
+                    snprintf(buf, sizeof buf, "0x%llx", (unsigned long long)t->first_other);
+                    kstr(o, "first_unreached_other", t->other > 0 ? buf : NULL, 0);
+                    key(o, "declared_unreached_other", 0); fmt(o, "%d", t->declared_other);
+                }
             }
             raw(o, "}");
             continue;

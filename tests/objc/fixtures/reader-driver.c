@@ -13,11 +13,12 @@
  * --functions FILE prints objc_image_function's answers, one per line.
  * --rebased FILE VA prints 1 or 0: whether objc_image_rebased says a rebase entry covers the slot at VA.
  * --bound-lib FILE VA prints objc_image_bound_lib_at's library for the slot at VA, or "-".
- * --tails FILE [--bridge-root VA]... [--tail-excuse ID SYMBOL SHA256]... prints each candidate tail objc_image_tail
- *   answers: "tail FN START END SITE WHY", and for one its lea alone keeps, the rule objc_image_tail_taint names, its
- *   site SITE ("... lea RULE"), or for one an excuse proved, "... proven excused:ID", or proven only through excused
- *   tails, "... proven excused-via:ID[,ID]"; then each excuse's outcome, "excuse ID applied FN START padding N other M
- *   FIRST also K" (N or M "undecidable") or "excuse ID not-applied REASON [DISPROVERS]".
+ * --tails FILE [--bridge-root VA]... [--tail-excuse ID SYMBOL SHA256 [--tail-excuse-other N]]... prints each candidate
+ *   tail objc_image_tail answers: "tail FN START END SITE WHY", and for one its lea alone keeps, the rule
+ *   objc_image_tail_taint names, its site SITE ("... lea RULE"), or for one an excuse proved, "... proven excused:ID",
+ *   or proven only through excused tails, "... proven excused-via:ID[,ID]"; then each excuse's outcome, "excuse ID
+ *   applied FN START padding N other M FIRST also K waives RULE SINK", "excuse ID not-applied unreached-other other M
+ *   declared N" (M "undecidable") or "excuse ID not-applied REASON [DISPROVERS]".
  * Exit 0 measured (and, with --close, every send closed), 4 cannot-measure, 2 usage. */
 #include "report.h"
 #include "linkmap.h"
@@ -158,7 +159,7 @@ static int tails(int argc, char **argv) {
         else if (!strcmp(argv[k], "--bridge-root") && k + 1 < argc && n < 16) roots[n++] = strtoull(argv[++k], NULL, 16);
         else if (!strcmp(argv[k], "--tail-excuse") && k + 3 < argc && nex < 8) {
             ex[nex].id = argv[k + 1]; ex[nex].symbol = argv[k + 2]; ex[nex].sha256 = argv[k + 3]; nex++; k += 3;
-        }
+        } else if (!strcmp(argv[k], "--tail-excuse-other") && k + 1 < argc && nex) ex[nex - 1].declared_other = atoi(argv[++k]);
     a->bridge_roots = roots; a->n_bridge_roots = n;
     a->tail_excuses = ex; a->n_tail_excuses = nex;
     if (objc_set_string(&a->artifact_path, argv[0])) { objc_analysis_destroy(a); return 4; }
@@ -187,10 +188,14 @@ static int tails(int argc, char **argv) {
             char pad[16] = "undecidable", oth[16] = "undecidable";
             if (ex[i].padding >= 0) snprintf(pad, sizeof pad, "%d", ex[i].padding);
             if (ex[i].other >= 0) snprintf(oth, sizeof oth, "%d", ex[i].other);
-            printf("excuse\t%s\tapplied\t0x%llx\t0x%llx\tpadding\t%s\tother\t%s\t0x%llx\talso\t%zu\n", ex[i].id, (unsigned long long)ex[i].fn,
-                   (unsigned long long)ex[i].start, pad, oth, (unsigned long long)ex[i].first_other, ex[i].n_also);
-        }
-        else printf("excuse\t%s\tnot-applied\t%s%s%s\n", ex[i].id, ex[i].why_not ? ex[i].why_not : "not-evaluated",
+            printf("excuse\t%s\tapplied\t0x%llx\t0x%llx\tpadding\t%s\tother\t%s\t0x%llx\talso\t%zu\twaives\t%s\t0x%llx\n", ex[i].id,
+                   (unsigned long long)ex[i].fn, (unsigned long long)ex[i].start, pad, oth, (unsigned long long)ex[i].first_other,
+                   ex[i].n_also, ex[i].rule, (unsigned long long)ex[i].sink);
+        } else if (ex[i].why_not && !strcmp(ex[i].why_not, "unreached-other")) {
+            char oth[16] = "undecidable";
+            if (ex[i].other >= 0) snprintf(oth, sizeof oth, "%d", ex[i].other);
+            printf("excuse\t%s\tnot-applied\tunreached-other\tother\t%s\tdeclared\t%d\n", ex[i].id, oth, ex[i].declared_other);
+        } else printf("excuse\t%s\tnot-applied\t%s%s%s\n", ex[i].id, ex[i].why_not ? ex[i].why_not : "not-evaluated",
                     *ex[i].disprovers ? "\t" : "", ex[i].disprovers);
     for (i = 0; i < nex; i++) free(ex[i].also);
     a->tail_excuses = NULL; a->n_tail_excuses = 0;

@@ -65,13 +65,14 @@ On Linux, using \fBreceipt\fR needs a host with glibc 2.35 or newer (Ubuntu 22.0
 \fBanalyze\fR takes \fB\-\-mode inventory|strict\fR; inventory is the default.
 In strict mode \fBanalyze\fR exits 1 when any send is unsupported or unresolved that no \fB\-\-exceptions\fR record accepts, and names each one on standard error.
 \fB\-\-exceptions FILE\fR names reviewed objc\-api deviation records; a blocking send that one of them names exactly keeps its verdict, is marked in the report, and no longer blocks.
-A record with \fB"record": "tail\-excuse"\fR names instead one function, by its symbol and the SHA\-256 of its bytes up to the next function start.
+A record with \fB"record": "tail\-excuse"\fR names instead one function, by its symbol and the SHA\-256 of its bytes up to the next function start, in one artifact its \fBartifact_glob\fR names literally, with no wildcard or backslash.
 For that function's tail alone it waives the check that the table address it takes cannot escape, while the hash matches and nothing else reaches the tail.
-The report and standard error say which tail it proved, how much of the function no path reaches, or why it did not apply.
+The report and standard error say which tail it proved, the walk\(aqs refusal it waived (its rule and instruction: the first, since the walk stops there), how much of the function no path reaches, or why it did not apply.
 They also list every other tail proven only because that one is, so retiring the excuse visibly blocks them too.
 This list may over-attribute; it never under-attributes: a tail can name several excuses, and retiring any one of them blocks it again.
 An excuse for a tail the check already proves does not apply.
-If the code no path reaches holds anything but padding, another function may enter there; the reviewer who declared the excuse must judge that code.
+If the code no path reaches holds anything but padding, another function may enter there, so the excuse applies only when its record declares exactly that count, as \fB"unreached_other": {"count": N, "statement": "..."}\fR, the statement being its reviewer\(aqs judgement of that code, which the report carries.
+Where the walk cannot count that code, no excuse applies.
 Two such records naming one symbol for the same artifact cannot be measured.
 .PP
 A report is written for exit statuses 0, 1 and 4, never for 2, and never over an existing file.
