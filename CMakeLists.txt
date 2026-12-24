@@ -1083,6 +1083,11 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS AND DRYDOCK_ASAN_UBSAN_RUNS)
   target_link_libraries(drydock-verdict-asan PRIVATE ${twins})
   target_link_options(drydock-verdict-asan PRIVATE -fsanitize=address,undefined)
   set(san "DRYDOCK_VERDICT=$<TARGET_FILE:drydock-verdict-asan>")
+  # The sweep's positive control, built each way: a child that dies of a UBSan fault only when sanitized.
+  add_executable(verdict-sancontrol tests/verdict_sancontrol.c)
+  add_executable(verdict-sancontrol-asan tests/verdict_sancontrol.c)
+  target_compile_options(verdict-sancontrol-asan PRIVATE ${DRYDOCK_SANITIZE})
+  target_link_options(verdict-sancontrol-asan PRIVATE -fsanitize=address,undefined)
   set(asan_test sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_asan_test.sh)
   # platform: host-agnostic -- every committed walk and verdict fixture, then each verdict test's own trees.
   drydock_add_test(NAME verdict_asan COMMAND ${asan_test})
@@ -1103,7 +1108,8 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS AND DRYDOCK_ASAN_UBSAN_RUNS)
   foreach(t walk core loads runtimes members electron)
     set_tests_properties(verdict_${t}_asan PROPERTIES ENVIRONMENT "${san}")
   endforeach()
-  set_tests_properties(verdict_asan PROPERTIES ENVIRONMENT "${san}")
+  set_tests_properties(verdict_asan PROPERTIES ENVIRONMENT
+    "${san};DRYDOCK_VERDICT_PLAIN=${DRYDOCK_VERDICT_EXE};DRYDOCK_SANCONTROL=$<TARGET_FILE:verdict-sancontrol-asan>;DRYDOCK_SANCONTROL_PLAIN=$<TARGET_FILE:verdict-sancontrol>")
   foreach(t verdict_asan verdict_walk_asan verdict_core_asan verdict_loads_asan verdict_image_asan verdict_objc_asan
             verdict_runtimes_asan verdict_members_asan verdict_electron_asan)
     set_tests_properties(${t} PROPERTIES TIMEOUT 1800)
