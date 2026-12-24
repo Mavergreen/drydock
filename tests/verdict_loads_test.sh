@@ -388,6 +388,53 @@ has jargone "executable_missing: a blocker that names --executable's tree" \
   "$(finding jni.jar!lib/libj.jnilib loads @executable_path/../lib/server/libjvm.dylib blocker \
      '"kind":"load","status":"missing","via":"executable_path"' "$(remedy none-known "the tree of --executable does not hold it" false)")"
 
+# ---- link_budget: a load through more links than 10.9's dyld follows is a blocker, never outside ----
+mkdir -p "$T/run/C/ch"
+vt_stub "$B/sys" "$B/chain.dylib" @loader_path/chain.dylib ch || exit 1
+cp "$B/chain.dylib" "$T/run/C/real.dylib"
+ln -s ch/c1 "$T/run/C/chain.dylib"
+k=1; while [ $k -lt 40 ]; do ln -s c$((k + 1)) "$T/run/C/ch/c$k"; k=$((k + 1)); done
+ln -s ../real.dylib "$T/run/C/ch/c40"
+printf 'int ch(void);\nint main(void) { return ch(); }\n' >"$B/c.c"
+"$CC" $VT_FF -nodefaultlibs -o "$T/run/C/x" "$B/c.c" "$B/chain.dylib" "$SYS" || exit 1
+verdict chain C
+exits chain "link_budget: a 41-link chain, exit 1" 1
+has chain "link_budget: a blocker at the chain, more than 32 links" \
+  "$(finding C/chain.dylib examined "needed by C/x" blocker '"load":"@loader_path/chain.dylib","problem":"more than 32 links"' \
+     "$(remedy none-known "the member could not be examined" false)")"
+lacks chain "link_budget: no load finding beside it" '"check":"loads"'
+
+# ---- executable_chain: past the link budget in --executable's tree is context, said as a cycle, not outside ----
+cp -R "$T/jni/J" "$T/jch"
+mv "$T/jch/lib/server/libjvm.dylib" "$T/jch/lib/real.dylib"
+mkdir -p "$T/jch/lib/ch"
+ln -s ../ch/c1 "$T/jch/lib/server/libjvm.dylib"
+k=1; while [ $k -lt 40 ]; do ln -s c$((k + 1)) "$T/jch/lib/ch/c$k"; k=$((k + 1)); done
+ln -s ../real.dylib "$T/jch/lib/ch/c40"
+verdict jch --executable "$T/jch/bin/java" jni.jar
+exits jch "executable_chain: exit 0" 0
+has jch "executable_chain: speculative, status cycle" \
+  "$(finding jni.jar!lib/libj.jnilib loads @executable_path/../lib/server/libjvm.dylib speculative \
+     '"kind":"load","status":"cycle","via":"executable_path"' \
+     "$(remedy none-known "outside the input, its path runs through a link cycle or more than 32 links" false)")"
+
+# ---- executable_hint: a --executable that cannot be the executable is said on stderr ----
+cp -R "$T/jni/J" "$T/jarm"
+printf '\014\000\000\001\000\000\000\000' | dd of="$T/jarm/bin/java" bs=1 seek=4 conv=notrunc 2>/dev/null
+verdict jarm --executable "$T/jarm/bin/java" jni.jar
+grep -qxF "drydock-verdict: --executable $T/jarm/bin/java: it has no x86_64 slice; its LC_RPATHs are not searched" "$T/jarm.err" \
+  && ok "executable_hint: no x86_64 slice" || bad "executable_hint: no slice" "exit $vrc: $(cat "$T/jarm.err")"
+mkdir -p "$T/jout/bin" "$T/elsewhere"
+cp "$T/jni/J/bin/java" "$T/elsewhere/java" && ln -s "$T/elsewhere/java" "$T/jout/bin/java"
+verdict jout --executable "$T/jout/bin/java" jni.jar
+grep -qxF "drydock-verdict: --executable $T/jout/bin/java: it resolves outside its directory's parent, so it is not read and its LC_RPATHs are not searched" "$T/jout.err" \
+  && ok "executable_hint: outside its directory's parent" || bad "executable_hint: outside" "exit $vrc: $(cat "$T/jout.err")"
+mkdir -p "$T/jtxt/bin" && printf 'not a program\n' >"$T/jtxt/bin/java"
+verdict jtxt --executable "$T/jtxt/bin/java" jni.jar
+grep -qxF "drydock-verdict: --executable $T/jtxt/bin/java: it cannot be read as a Mach-O; its LC_RPATHs are not searched" "$T/jtxt.err" \
+  && ok "executable_hint: not a Mach-O" || bad "executable_hint: not a Mach-O" "exit $vrc: $(cat "$T/jtxt.err")"
+[ ! -s "$T/jarx.err" ] && ok "executable_hint: a good --executable, nothing said" || bad "executable_hint: good" "$(cat "$T/jarx.err")"
+
 # ---- long_tmpdir: the same reports under a TMPDIR over 900 bytes ----
 LONG=$T/l
 while [ ${#LONG} -lt 920 ]; do LONG=$LONG/llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll; done
@@ -431,10 +478,17 @@ fails=$((fails + $(grep -c '^FAIL' "$T/parity.out")))
   || bad "parity: zip and tree differ" "$(diff "$T/wz" "$T/wd")"
 
 # ---- no_host_path: no report or summary of this file names a host path or a lookup name ----
-leaks=$(for f in "$T"/*.json "$T"/*.out; do
-  grep -lF -e "$T" -e /private/ -e /var/folders "$f"
-  grep -lE '(^|[^A-Za-z0-9_.@-])/[0-9]+/' "$f"
-done 2>/dev/null | sort -u)
+leaky() {  # FILE: what in it names a host path or a lookup name, a line each kind
+  grep -qF -e "$T" "$1" && echo "$1: \$T"
+  grep -qF -e /private/ "$1" && echo "$1: /private/"
+  grep -qF -e /var/folders "$1" && echo "$1: /var/folders"
+  grep -qE '/[0-9]+/' "$1" && echo "$1: a lookup name"
+}
+printf '%s\n' "{\"x\":\"$T/a\"}" '{"x":"/private/tmp"}' '{"x":"/var/folders/z"}' '{"x":"a/3/x"}' >"$T/seeded"
+[ "$(leaky "$T/seeded" | wc -l | tr -d ' ')" = 4 ] && ok "no_host_path: the sweep finds each kind in a seeded file" \
+  || bad "no_host_path: positive control" "$(leaky "$T/seeded")"
+rm -f "$T/seeded"
+leaks=$(for f in "$T"/*.json "$T"/*.out; do leaky "$f"; done)
 [ "$(ls "$T"/*.json | wc -l)" -gt 20 ] && [ -z "$leaks" ] && ok "no_host_path: $(ls "$T"/*.json | wc -l | tr -d ' ') reports and summaries" \
   || bad "no_host_path" "$leaks"
 [ -z "$(ls -A "$T/stage")" ] && ok "every run removed its stage" || bad "stage left behind" "$(ls -AR "$T/stage")"

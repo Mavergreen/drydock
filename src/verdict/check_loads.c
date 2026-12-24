@@ -187,7 +187,19 @@ static int judge(st *s, const char *addr, int mode, const lrows *rows, size_t fr
             continue;
         }
         if (!strcmp(r->status, "cycle")) {
-            if (r->path[0] != '/') continue;
+            if (r->path[0] != '/') {   /* in --executable's tree: context, as outside it is, but said as it is */
+                f = vd_add(c->fs, addr, "loads", r->install, VD_SPECULATIVE);
+                if (loads_ev(f, r) ||
+                    vd_remedy(f, VD_R_NONE_KNOWN, "outside the input, its path runs through a link cycle or more than 32 links", 0))
+                    return_(4);
+                continue;
+            }
+            const char *problem = "more than 32 links";   /* the lookup's budget, or the walk's "too many links" */
+            for (size_t k = 0; k < c->inv->n; k++)
+                if (!strcmp(c->inv->m[k].address, r->path + 1)) {
+                    if (c->inv->m[k].problem && !strcmp(c->inv->m[k].problem, "link cycle")) problem = "link cycle";
+                    break;
+                }
             size_t n = strlen(addr) + 16;
             char *subject = malloc(n);
             if (!subject) return_(4);
@@ -199,7 +211,7 @@ static int judge(st *s, const char *addr, int mode, const lrows *rows, size_t fr
             }
             f = dup ? NULL : vd_add(c->fs, r->path + 1, "examined", subject, VD_BLOCKER);
             free(subject);
-            if (!dup && (!f || vd_ev_str(f, "problem", "link cycle") || vd_ev_str(f, "load", r->install) ||
+            if (!dup && (!f || vd_ev_str(f, "problem", problem) || vd_ev_str(f, "load", r->install) ||
                          vd_remedy(f, VD_R_NONE_KNOWN, NONE_KNOWN, 0)))
                 return_(4);
             continue;
@@ -489,6 +501,23 @@ int vd_check_loads(vd_ctx *c) {
         size_t dl = slash ? (size_t)(slash - c->executable) : 1;
         if (!(s.exec_confine = malloc(dl + 4))) rc = 4;
         else snprintf(s.exec_confine, dl + 4, "%.*s/..", (int)dl, slash ? c->executable : ".");
+    }
+    if (!rc && c->executable) {   /* said on stderr: what the user named, nothing of the stage */
+        mld_opts xo;
+        memset(&xo, 0, sizeof xo);
+        xo.exec_mode = MLD_EXEC_FILE;
+        xo.executable = c->executable;
+        xo.exec_confine = s.exec_confine;
+        quiet k;
+        quiet_begin(&k);
+        int x = mld_executable_check(&xo);
+        quiet_end(&k);
+        if (x == MLD_XC_OUTSIDE)
+            fprintf(stderr, "drydock-verdict: --executable %s: it resolves outside its directory's parent, so it is not read "
+                            "and its LC_RPATHs are not searched\n", c->executable);
+        else if (x != MLD_XC_READ)
+            fprintf(stderr, "drydock-verdict: --executable %s: %s; its LC_RPATHs are not searched\n", c->executable,
+                    x == MLD_XC_NO_SLICE ? "it has no x86_64 slice" : "it cannot be read as a Mach-O");
     }
     vctx loose = { c->executable ? MLD_EXEC_FILE : MLD_EXEC_UNKNOWN, VD_NONE };
     /* Roots as cxx-runtimes chooses them: each executable, then each bundle, then each image none of them reaches;

@@ -661,7 +661,7 @@ static int above(const char *dir, const char *path) {
  * the file it names is inside `confine`. Links are expanded as they are met, and
  * '..' drops the last component of the path walked so far, so the result is what
  * the kernel opens. 1 with *phys the physical path (malloc'd); 0 when the walk
- * leaves `confine` or cannot be done. Only the directories above `confine` (as
+ * leaves `confine` or cannot be done; -1 past MLD_MAX_LINKS links. Only the directories above `confine` (as
  * spelled, or as they are) and paths inside it are looked at: before the walk
  * enters `confine` a step that is neither is outside, and once it has entered,
  * any step that is not inside (a '..', a link target) is outside at once. */
@@ -712,7 +712,7 @@ static int confine_resolve(const char *confine, const char *p, char **phys) {
             goto out;
         }
         if (!S_ISLNK(st.st_mode)) continue;
-        if (++links > MLD_MAX_LINKS) goto out;
+        if (++links > MLD_MAX_LINKS) { ok = -1; goto out; }   /* ELOOP on 10.9, as a cycle is */
         ssize_t ln = readlink(cur, link, sizeof link - 1);
         if (ln < 0) goto out;
         link[ln] = '\0';
@@ -727,7 +727,7 @@ static int confine_resolve(const char *confine, const char *p, char **phys) {
     if (!below(base, cur[0] ? cur : "/")) goto out;
     ok = 1;
 out:
-    if (ok && !(*phys = dup_s(cur[0] ? cur : "/"))) ok = 0;
+    if (ok > 0 && !(*phys = dup_s(cur[0] ? cur : "/"))) ok = 0;
     free(nc);
     return ok;
 }
@@ -749,7 +749,8 @@ static int try_host_at(graph *g, const char *hp, const char *shown, int exec_spa
 static int try_host_confined(graph *g, const char *p, const char *confine, int exec_space, cand *c) {
     char *phys;
     if (!confine) return try_host_at(g, p, p, exec_space, c);
-    if (!confine_resolve(confine, p, &phys)) { c->status = R_OUTSIDE; return 0; }
+    int in = confine_resolve(confine, p, &phys);
+    if (in <= 0) { c->status = in < 0 ? R_CYCLE : R_OUTSIDE; return 0; }
     int r = try_host_at(g, phys, p, exec_space, c);
     free(phys);
     return r;
@@ -1142,7 +1143,7 @@ static int graph_opts(graph *g, const mld_opts *o, char **rootdup) {
     } else if (g->o.exec_mode == MLD_EXEC_FILE) {
         char *phys = NULL;
         if (!g->o.exec_confine) phys = dup_s(g->o.executable);
-        else if (!confine_resolve(g->o.exec_confine, g->o.executable, &phys)) phys = NULL;
+        else if (confine_resolve(g->o.exec_confine, g->o.executable, &phys) <= 0) phys = NULL;
         if (!phys && g->o.exec_confine)
             fprintf(stderr, WHAT ": %s: outside its confine; it is not read and its LC_RPATHs are not searched\n", g->o.executable);
         if (phys) {
@@ -1159,6 +1160,19 @@ static int graph_opts(graph *g, const mld_opts *o, char **rootdup) {
         }
     }
     return 0;
+}
+
+int mld_executable_check(const mld_opts *o) {
+    char *phys = NULL;
+    node *n = NULL;
+    int why = 0;
+    if (!o->exec_confine) phys = dup_s(o->executable);
+    else if (confine_resolve(o->exec_confine, o->executable, &phys) <= 0) return MLD_XC_OUTSIDE;
+    if (!phys) return MLD_XC_UNREADABLE;
+    int r = load_host(phys, &n, &why);
+    free(phys);
+    node_free(n);
+    return r == SL_FOUND ? MLD_XC_READ : r == SL_NONE ? MLD_XC_NO_SLICE : MLD_XC_UNREADABLE;
 }
 
 int mld_resolve(const char *file, const char *root, const mld_floor *floor,

@@ -22,7 +22,8 @@
 
 /* One row of the graph. status is found, floor, missing, unresolved or
  * no-slice (and, through the _opts calls only, unknown-context or outside, and
- * with a lookup cycle, whose path is - or what the lookup stopped at); via is -,
+ * cycle, a link cycle or more than 32 links, whose path is - or what a lookup
+ * stopped at); via is -,
  * absolute, rpath:<LC_RPATH as written>, loader_path or executable_path. Every
  * pointer is valid for the duration of one call. */
 typedef struct {
@@ -45,7 +46,8 @@ const char *mld_default_floor(char *out, size_t outlen); /* share/drydock/loads/
  *             outside it is never read; its row has status `outside`.
  *             Reads under `root` skip the check: root is the confinement there.
  *             The path is resolved link by link, '..' after a link included; one
- *             that leaves `confine` is `outside`, whether or not its target exists.
+ *             that leaves `confine` is `outside`, whether or not its target exists,
+ *             and one through more than 32 links is `cycle`, as 10.9 refuses it.
  *   exec_mode where @executable_path points. MLD_EXEC_UNKNOWN: nowhere known, so
  *             an @executable_path name, or an @rpath no found candidate satisfies
  *             while one candidate LC_RPATH uses @executable_path, is
@@ -96,6 +98,12 @@ typedef struct {
                                   * it, and what is beside it is the input's */
     mld_failure *failure;        /* NULL, or set by a call that fails: the first failure */
 } mld_opts;
+/* How the _opts calls read o->executable under MLD_EXEC_FILE (exec_in_input 0): MLD_XC_READ, or why they do not. */
+#define MLD_XC_READ       0
+#define MLD_XC_OUTSIDE    1   /* it resolves outside exec_confine */
+#define MLD_XC_NO_SLICE   2   /* it has no x86_64 slice */
+#define MLD_XC_UNREADABLE 3   /* it cannot be read as a Mach-O */
+int mld_executable_check(const mld_opts *o);
 int mld_resolve_opts(const char *file, const mld_floor *floor, const mld_opts *o,
                      void (*row)(const mld_row *, void *), void *ctx);
 

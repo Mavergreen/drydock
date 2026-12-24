@@ -113,11 +113,13 @@ A load found with no x86_64 slice, a blocker, remedy \fBrebuild\fR; a weak one, 
 .IP \[bu] 2
 A load outside the input, by an absolute path that is not a system one, through a link that leaves the input, or of an image in \fB\-\-executable\fR\(aqs tree that cannot be read, speculative, remedy \fBnone-known\fR.
 An unreadable \fB\-\-executable\fR is read as no executable at all.
+One that resolves outside its directory\(aqs parent, has no x86_64 slice, or is not a readable Mach-O is said so on stderr, and its \fBLC_RPATH\fRs are not searched.
 The verdict reads the same on every host, whatever it holds at that path.
 .IP \[bu] 2
 A load found only when names are compared without regard to ASCII case, a note, its evidence \fBresolved-case-insensitively\fR and the member it reached: 10.9.5\(aqs dyld, on a case-insensitive HFS+ volume, loaded \fBlibfoo.dylib\fR for \fBlibFoo.dylib\fR.
 .IP \[bu] 2
-A load whose path passes through a link cycle, or through more than 32 links, an \fBexamined\fR blocker at the link, subject \fBneeded by \fIADDRESS\fR, the loader: 10.9.5\(aqs dyld refused the load (\(lqstat() failed with errno=62\(rq), and loaded one through 32 links but not 33.
+A load whose path passes through a link cycle, or through more than 32 links, an \fBexamined\fR blocker at the link, subject \fBneeded by \fIADDRESS\fR, the loader, its evidence \fBproblem\fR \fBlink cycle\fR or \fBmore than 32 links\fR: 10.9.5\(aqs dyld refused the load (\(lqstat() failed with errno=62\(rq), and loaded one through 32 links but not 33.
+In \fB\-\-executable\fR\(aqs tree, outside the input, such a load is speculative, its status \fBcycle\fR.
 The load itself gets no second finding.
 .RE
 .IP \[bu] 2
@@ -298,7 +300,7 @@ Problems in members of any kind:
 .IP \[bu] 2
 \fBcannot be read\fR, \fBnot a regular file\fR (a device, socket or FIFO in a directory)
 .IP \[bu] 2
-\fBlink leaves the input\fR, \fBlink target is missing\fR, \fBlink cannot be read\fR, \fBlink cycle\fR (a chain of links that returns to a link on it, or a link to a directory that leads back to one holding the link)
+\fBlink leaves the input\fR, \fBlink target is missing\fR, \fBlink cannot be read\fR, \fBlink cycle\fR (a chain of links that returns to a link on it, or a link to a directory that leads back to one holding the link), \fBtoo many links\fR (a chain of more than 32, which 10.9 refuses as it does a cycle)
 .IP \[bu] 2
 \fBnested too deep\fR, \fBtoo many members in the input\fR, \fBlarger than the member size limit\fR, \fBpast the input\(aqs total size limit\fR
 .IP \[bu] 2
