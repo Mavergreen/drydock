@@ -102,6 +102,7 @@ EOF
   && ok "collision: libw defines __Znwm weakly, the program strongly (precondition)" \
   || bad "collision: precondition" "$("$NM" -m run/W/lib/libw.dylib run/W/bin/p)"
 verdict w W
+wrc=$vrc
 exits w "collision: exit 1" 1
 has w "collision: a weak-defs blocker whose line names libw relative to the input" \
   "$(finding W/bin/p weak-defs "unannounced strong definitions" blocker '"libraries":["W/lib/libw.dylib"],"symbols":["__Znwm"]' \
@@ -265,9 +266,10 @@ has r6 "runtime_errors: an outside load is speculative weak-defs" \
 # ---- location: the same input elsewhere, under another TMPDIR, gives the same bytes ----
 mkdir -p "$T/far/a/b"
 cp -R run/W "$T/far/a/b/W"
-(cd / && TMPDIR=$T/stage "$V" $TABLES --report "$T/w2.json" "$T/far/a/b/W") >"$T/w2.out" 2>"$T/w2.err"
-cmp -s "$T/w.json" "$T/w2.json" && cmp -s "$T/w.out" "$T/w2.out" && ok "location: W elsewhere, the same report and summary" \
-  || bad "location: W" "$(cmp "$T/w.json" "$T/w2.json"; cat "$T/w2.err")"
+(cd / && TMPDIR=$T/stage "$V" $TABLES --report "$T/w2.json" "$T/far/a/b/W") >"$T/w2.out" 2>"$T/w2.err"; w2rc=$?
+[ "$w2rc" = "$wrc" ] && cmp -s "$T/w.json" "$T/w2.json" && cmp -s "$T/w.out" "$T/w2.out" \
+  && ok "location: W elsewhere, the same exit, report and summary" \
+  || bad "location: W" "exit $w2rc, wanted $wrc; $(cmp "$T/w.json" "$T/w2.json"; cat "$T/w2.err")"
 
 # ---- no_host_path: no report or summary names a host path or a lookup name ----
 leaky() {  # FILE: what in it names a host path or a lookup name, a line each kind

@@ -356,7 +356,8 @@ grep -qF '"check":"objc","evidence"' "$T/locf1.json" && ! grep -qF 'not checked 
 
 # ---- deterministic ----
 mkdir "$T/det"
-(cd "$T/elsewhere" && TMPDIR=$T/det "$V" $TABLES --report "$T/det.json" "$T/a/in") >/dev/null 2>&1
+(cd "$T/elsewhere" && TMPDIR=$T/det "$V" $TABLES --report "$T/det.json" "$T/a/in") >/dev/null 2>&1; drc=$?
+[ "$drc" = 1 ] && ok "deterministic: exit 1" || bad "deterministic: exit" "$drc"
 [ -z "$(ls -A "$T/det")" ] && ok "deterministic: no stage left behind" || bad "deterministic: stage left" "$(ls -A "$T/det")"
 cmp -s "$T/loc1.json" "$T/det.json" && ok "deterministic: two runs, identical bytes" || bad "deterministic" "$(cmp "$T/loc1.json" "$T/det.json")"
 [ "$(tail -c 1 "$T/det.json" | od -An -tx1 | tr -d ' ')" = 7d ] && ok "deterministic: ends at '}', no newline" \
