@@ -20,7 +20,7 @@ A=${DRYDOCK_CODEX_ARTIFACT:-}
   fail "$A is not the #52 artifact the excuses pin"
 REF=$ROOT/reference/objc
 X=$ROOT/tests/objc/fixtures/codex-tail-excuses.json
-REASON="constant table read by s2n-bignum hand-written asm; table address in a stack slot at an indexed stack read (slot-offset); prover limit, see drydock-objc(1) LIMITS"
+REASON="first refusal: indexed stack read (slot-offset); later sinks not evaluated; constant table read by s2n-bignum hand-written asm; prover limit; see drydock-objc(1) LIMITS"
 IDS='curve25519_x25519base curve25519_x25519base_alt edwards25519_scalarmulbase edwards25519_scalarmulbase_alt'
 # sink ID: the movq (%rsp,%rax,8), %rax at which the walk first refuses ID's tail.
 sink() {
