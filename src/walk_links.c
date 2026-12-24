@@ -10,7 +10,7 @@
 
 #include "walk_int.h"
 
-enum { ZL_OK, ZL_LEAVES, ZL_NOMEM, ZL_CYCLE };
+enum { ZL_OK, ZL_LEAVES, ZL_NOMEM, ZL_CYCLE, ZL_TOO_MANY };
 
 static size_t path_hash(const char *s) {
     size_t h = 1469598103934665603u;
@@ -127,7 +127,8 @@ static int zchase(const zlinks *z, size_t origin, const char *path, char **out) 
         if (hit < 0) break;
         e--;
         for (int i = 0; i < hops; i++) if (chain[i] == (size_t)hit) { free(cur); return ZL_CYCLE; }
-        if (hops > MW_MAX_LINKS || !z->target[hit]) { free(cur); return ZL_LEAVES; }
+        if (hops >= MW_MAX_LINKS) { free(cur); return ZL_TOO_MANY; }   /* origin counts */
+        if (!z->target[hit]) { free(cur); return ZL_LEAVES; }
         chain[hops++] = (size_t)hit;
         size_t tl = strlen(z->target[hit]), rl = cl - e;
         char *n = malloc(tl + rl + 1);
@@ -196,6 +197,7 @@ int mwi_judge_links(mw_child *kids, size_t k, char *const *target) {
         if (r == ZL_NOMEM) { rc = MW_NOMEM; break; }
         if (r == ZL_CYCLE) kids[i].problem = "link cycle";
         else if (r == ZL_LEAVES) kids[i].problem = "link leaves the input";
+        else if (r == ZL_TOO_MANY) kids[i].problem = "too many links";
         else if (zis_dir(&z, f)) {
             if (zholds(f, kids[i].name)) kids[i].problem = "link cycle";
             else {

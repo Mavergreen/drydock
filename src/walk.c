@@ -258,12 +258,13 @@ static int read_link(const char *path, char **out) {
     }
 }
 
-enum { LINK_INSIDE, LINK_MISSING, LINK_LEAVES, LINK_NOMEM, LINK_CYCLE, LINK_UNREADABLE };
+enum { LINK_INSIDE, LINK_MISSING, LINK_LEAVES, LINK_NOMEM, LINK_CYCLE, LINK_UNREADABLE, LINK_TOO_MANY };
 
 /* Follows the link at root-relative `rel` through any links on the way; *out
- * is the target's root-relative path. A target outside the root, absolute, or
- * more than MW_MAX_LINKS hops away LEAVES; a chain that returns to a link
- * already on it is a CYCLE; a link that cannot be read is UNREADABLE. */
+ * is the target's root-relative path. A target outside the root or absolute
+ * LEAVES; one more than MW_MAX_LINKS hops away is TOO_MANY, as 10.9's kernel
+ * refuses it (ELOOP); a chain that returns to a link already on it is a
+ * CYCLE; a link that cannot be read is UNREADABLE. */
 static int resolve_chain(walker *w, const char *rel, char **out) {
     char *host = path_join(w->root, rel), *todo = NULL;
     const char *slash = strrchr(rel, '/');
@@ -304,7 +305,7 @@ static int resolve_chain(walker *w, const char *rel, char **out) {
         int seen = 0;
         for (int i = 0; i <= hops; i++) if (strcmp(chain[i], cur) == 0) seen = 1;
         if (seen) { free(h); result = LINK_CYCLE; break; }
-        if (hops >= MW_MAX_LINKS) { free(h); result = LINK_LEAVES; break; }
+        if (hops + 1 >= MW_MAX_LINKS) { free(h); result = LINK_TOO_MANY; break; }   /* `rel` itself is the first */
         char *l = NULL;
         rl = read_link(h, &l);
         free(h);
@@ -480,7 +481,7 @@ static int emit_link(walker *w, const char *addr, const char *rel) {
     m.address = addr;
     m.kind = MW_LINK;
     m.link_target = taddr;
-    m.problem = r == LINK_UNREADABLE ? "link cannot be read" : r == LINK_CYCLE ? "link cycle" : r == LINK_LEAVES ? "link leaves the input" : r == LINK_MISSING ? "link target is missing" : NULL;
+    m.problem = r == LINK_UNREADABLE ? "link cannot be read" : r == LINK_CYCLE ? "link cycle" : r == LINK_LEAVES ? "link leaves the input" : r == LINK_TOO_MANY ? "too many links" : r == LINK_MISSING ? "link target is missing" : NULL;
     int rc = mwi_emit(w, &m);
     free(taddr);
     return rc;

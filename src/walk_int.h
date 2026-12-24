@@ -55,7 +55,7 @@ typedef struct { char **v; size_t n, cap; } mwi_pset;     /* a set of strings */
 int mwi_pset_add(mwi_pset *s, const char *p);               /* 1 added, 0 present, -1 out of memory */
 void mwi_pset_free(mwi_pset *s);
 /* Judges each link kid that has no problem and a target (root-relative, lexical,
- * NFC): sets "link leaves the input", "link cycle" or "link target is missing".
+ * NFC): sets "link leaves the input", "too many links", "link cycle" or "link target is missing".
  * Returns 0 or MW_NOMEM. */
 int mwi_judge_links(mw_child *kids, size_t k, char *const *target);
 

@@ -305,6 +305,28 @@ static void walk_symlink_escape(void) {
     clear(&l);
 }
 
+/* A chain of more links than MW_MAX_LINKS is "too many links", as 10.9's kernel refuses it (ELOOP), not a way out;
+ * one MW_MAX_LINKS long resolves. */
+static void walk_symlink_budget(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    char from[64], to[64];
+    md("bud"); md("bud/c"); put_s("bud/real", "r");
+    for (int i = 1; i <= 40; i++) {
+        snprintf(from, sizeof from, "bud/c/c%d", i);
+        if (i < 40) snprintf(to, sizeof to, "c%d", i + 1); else snprintf(to, sizeof to, "../real");
+        ln(to, from);
+    }
+    int rc = walk_logged("bud", NULL, &l);
+    CHECK(rc == MW_OK, "walk_symlink_budget: the walk completes (got %d)", rc);
+    expect_no_target(&l, "walk_symlink_budget", "bud/c/c1", "too many links");   /* 40 links */
+    expect_no_target(&l, "walk_symlink_budget", "bud/c/c8", "too many links");   /* 33 links */
+    const seen *ok = find(&l, "bud/c/c9");                                          /* 32 links */
+    CHECK(ok && !ok->problem && ok->link_target && strcmp(ok->link_target, "bud/real") == 0,
+          "walk_symlink_budget: a chain of MW_MAX_LINKS links resolves (got '%s', '%s')",
+          ok && ok->problem ? ok->problem : "", ok && ok->link_target ? ok->link_target : "");
+    clear(&l);
+}
+
 static void walk_symlink_cycle(void) {
     log_t l; memset(&l, 0, sizeof l);
     md("cyc"); md("cyc/d");
@@ -1367,6 +1389,7 @@ int main(int argc, char **argv) {
     walk_ar_empty();
     walk_bang_escaped();
     walk_symlink_escape();
+    walk_symlink_budget();
     walk_symlink_cycle();
     walk_mutual_dir_links();
     walk_nomem();
