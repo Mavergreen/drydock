@@ -462,6 +462,14 @@ ln -s ../real-java "$T/jlnk/bin/ch/c33"
 verdict jlnk --executable "$T/jlnk/bin/java" jni.jar
 [ "$vrc" = 4 ] && grep -qxF "drydock-verdict: --executable $T/jlnk/bin/java: it resolves through more than 32 links, so it cannot be read" "$T/jlnk.err" \
   && ok "executable_hint: more than 32 links, exit 4, said so" || bad "executable_hint: links" "exit $vrc: $(cat "$T/jlnk.err")"
+rm "$T/jlnk/bin/ch/c32" && ln -s ../real-java "$T/jlnk/bin/ch/c32"   # java and c1..c32: 33 links, which Linux opens
+verdict jlnk33 --executable "$T/jlnk/bin/java" jni.jar
+[ "$vrc" = 4 ] && grep -qxF "drydock-verdict: --executable $T/jlnk/bin/java: it resolves through more than 32 links, so it cannot be read" "$T/jlnk33.err" \
+  && ok "executable_hint: 33 links, exit 4 on every host" || bad "executable_hint: 33 links" "exit $vrc: $(cat "$T/jlnk33.err")"
+rm "$T/jlnk/bin/ch/c31" && ln -s ../real-java "$T/jlnk/bin/ch/c31"   # 32 links: read
+verdict jlnk32 --executable "$T/jlnk/bin/java" jni.jar
+[ "$vrc" != 4 ] && ! grep -q "links" "$T/jlnk32.err" \
+  && ok "executable_hint: 32 links, read" || bad "executable_hint: 32 links" "exit $vrc: $(cat "$T/jlnk32.err")"
 [ ! -s "$T/jarx.err" ] && ok "executable_hint: a good --executable, nothing said" || bad "executable_hint: good" "$(cat "$T/jarx.err")"
 
 # ---- long_tmpdir: the same reports under a TMPDIR over 900 bytes ----

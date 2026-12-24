@@ -1178,6 +1178,13 @@ int mld_executable_check(const mld_opts *o) {
     return r == SL_FOUND ? MLD_XC_READ : r == SL_NONE ? MLD_XC_NO_SLICE : MLD_XC_UNREADABLE;
 }
 
+int mld_too_many_links(const char *path) {
+    char *phys = NULL;
+    int in = confine_resolve("/", path, &phys);
+    free(phys);
+    return in < 0;
+}
+
 int mld_resolve(const char *file, const char *root, const mld_floor *floor,
                 void (*row)(const mld_row *, void *), void *ctx) {
     mld_opts o = { root, NULL, MLD_EXEC_SELF, NULL, NULL, NULL, NULL, 0, NULL };

@@ -105,6 +105,8 @@ typedef struct {
 #define MLD_XC_UNREADABLE 3   /* it cannot be read as a Mach-O */
 #define MLD_XC_LINKS      4   /* its path runs through more than 32 links */
 int mld_executable_check(const mld_opts *o);
+/* 1 when `path`, resolved physically as 10.9's kernel does, crosses more than 32 links; else 0. */
+int mld_too_many_links(const char *path);
 int mld_resolve_opts(const char *file, const mld_floor *floor, const mld_opts *o,
                      void (*row)(const mld_row *, void *), void *ctx);
 

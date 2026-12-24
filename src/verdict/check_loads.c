@@ -512,10 +512,7 @@ int vd_check_loads(vd_ctx *c) {
         quiet_begin(&k);
         int x = mld_executable_check(&xo);
         quiet_end(&k);
-        if (x == MLD_XC_LINKS)
-            fprintf(stderr, "drydock-verdict: --executable %s: it resolves through more than 32 links, so it is not read "
-                            "and its LC_RPATHs are not searched\n", c->executable);
-        else if (x == MLD_XC_OUTSIDE)
+        if (x == MLD_XC_OUTSIDE)
             fprintf(stderr, "drydock-verdict: --executable %s: it resolves outside its directory's parent, so it is not read "
                             "and its LC_RPATHs are not searched\n", c->executable);
         else if (x != MLD_XC_READ)
