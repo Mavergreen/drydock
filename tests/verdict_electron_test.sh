@@ -154,7 +154,7 @@ rm -rf "$T/run/R.app"
 #      keeps every image of its file name, and the image a link of that name ends at; a root whose graph cannot be
 #      read, or a member the walk could not read, keeps every blocker ----
 # lcpatch FILE nsects: one more section in a thin image's first LC_SEGMENT_64 than its cmdsize holds.
-# lcpatch FILE retype TEXT CMD: the LC_LOAD_DYLIB whose name holds TEXT made load command CMD. Fails when nothing
+# lcpatch FILE retype TEXT CMD: the LC_LOAD_DYLIB or LC_RPATH whose name holds TEXT made load command CMD. Fails when nothing
 # matched, so a fixture cannot go unpatched. Read with od, written with dd: nothing it builds is run.
 lcpatch() {
   at=$(od -An -tu1 -v -N65536 "$1" | awk -v op="$2" -v text="${3:-}" '
@@ -165,7 +165,7 @@ lcpatch() {
       for (i = 0; i < u32(16) && off + 12 <= n; i++) {
         cmd = u32(off)
         if (op == "nsects" && cmd == 25) { print off + 64, u32(off + 64) + 1; exit }
-        if (op == "retype" && cmd == 12) {
+        if (op == "retype" && (cmd == 12 || cmd == 2147483676)) {
           s = ""
           for (k = off + u32(off + 8); k < n && b[k] != 0; k++) s = s sprintf("%c", b[k])
           if (index(s, text)) { print off, -1; exit }
@@ -192,6 +192,7 @@ mkexpath() {  # APP EXEC OTHER ESCAPE: APP.app, its Info.plist naming CFBundleEx
   #   9: the addon is fat, and only its x86_64h slice loads Squirrel
   #   10: the addon loads Dup1's libdup by @rpath, which the main executable's LC_RPATH resolves; Electron Framework
   #       loads Dup2's libdup
+  #   11: the main executable has an LC_DYLD_ENVIRONMENT setting DYLD_LIBRARY_PATH
   A="$T/run/$1.app/Contents"
   FW=$A/Frameworks
   EF="$FW/Electron Framework.framework/Versions/A"
@@ -241,8 +242,10 @@ mkexpath() {  # APP EXEC OTHER ESCAPE: APP.app, its Info.plist naming CFBundleEx
     -o "$EF/Electron Framework" "$T/build/xef.c" "$SQ/Squirrel" "$DC/Squirrel" "$DC/Libraries/Rt.dylib" \
     "$FW/libfoo.1.dylib" "$T/build/nw/Squirrel" $efx "$SYS" || exit 1
   printf 'int ef(void);\nint main(void) { return ef(); }\n' >"$T/build/xm.c"
+  envr=; [ "$4" = 11 ] && envr='-rpath DYLD_LIBRARY_PATH=@executable_path/../Env'
   "$CC" $VT_FF -nodefaultlibs -o "$A/MacOS/$1" "$T/build/xm.c" "$EF/Electron Framework" \
-    -rpath @executable_path/../Frameworks "$SYS" || exit 1
+    -rpath @executable_path/../Frameworks $envr "$SYS" || exit 1
+  [ "$4" = 11 ] && { lcpatch "$A/MacOS/$1" retype DYLD_LIBRARY_PATH= 0x27 || exit 1; }
   [ "$3" = 1 ] && { "$CC" $VT_FF -nodefaultlibs -o "$A/MacOS/Other" "$T/build/helper.c" -rpath @executable_path/../Wrong \
     "$SYS" || exit 1; }
   esc=; [ "$4" = 1 ] && esc=$T/build/esc/Escape.dylib
@@ -363,6 +366,10 @@ for k in 6:LC_LAZY_LOAD_DYLIB 7:LC_PREBOUND_DYLIB 8:LC_LOADFVMLIB; do
   mkexpath L L 1 "${k%%:*}"; verdict L L.app; unplaced L "${k#*:}, a load the graph does not follow"
   rm -rf "$T/run/L.app"
 done
+mkexpath N N 1 11; verdict N N.app
+blinded N "dyld environment" Contents/MacOS/N \
+  "an executable has an LC_DYLD_ENVIRONMENT, which the graph does not model"
+rm -rf "$T/run/N.app"
 # Other, which sorts before P, has an LC_RPATH of its own: the main executable is the one Info.plist names.
 mkexpath P P 1 10; verdict P P.app
 F=P.app/Contents/Frameworks

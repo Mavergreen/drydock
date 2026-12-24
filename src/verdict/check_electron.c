@@ -24,6 +24,7 @@
 #define LC_ID_DYLIB_ 0xdu
 #define LC_PREBOUND_DYLIB_ 0x10u
 #define LC_LAZY_LOAD_DYLIB_ 0x20u
+#define LC_DYLD_ENVIRONMENT_ 0x27u
 
 typedef struct { size_t from, to; } edge;
 typedef struct { edge *e; size_t n, cap; int oom; } edges;
@@ -100,14 +101,15 @@ static const char *lc_name(const uint8_t *p, uint32_t size) {
 
 /* Image M's load commands as the graph reads them (its staged x86_64 image, or its graph copy): *id its
  * LC_ID_DYLIB's name, malloc'd (NULL for none), and into LEAF, when not NULL, what each load command the graph does
- * not follow names (LC_LAZY_LOAD_DYLIB, LC_PREBOUND_DYLIB, LC_LOADFVMLIB), a system name aside. 0, 1 when they
- * cannot be read, or 4. */
-static int scan_lcs(const vd_member *m, char **id, names *leaf) {
+ * not follow names (LC_LAZY_LOAD_DYLIB, LC_PREBOUND_DYLIB, LC_LOADFVMLIB), a system name aside; *env 1 when it
+ * has an LC_DYLD_ENVIRONMENT, which can move where its loads resolve. 0, 1 when they cannot be read, or 4. */
+static int scan_lcs(const vd_member *m, char **id, names *leaf, int *env) {
     const char *f = m->staged ? m->staged : m->img[0].graph_copy;
     uint8_t h[32], *buf = NULL;
     FILE *fp = f ? fopen(f, "rb") : NULL;
     int rc = 1;
     *id = NULL;
+    *env = 0;
     if (!fp) return 1;
     if (fread(h, 1, sizeof h, fp) == sizeof h && le32_at(h) == 0xfeedfacfu) {
         uint32_t ncmds = le32_at(h + 16), sz = le32_at(h + 20), off = 0;
@@ -117,6 +119,7 @@ static int scan_lcs(const vd_member *m, char **id, names *leaf) {
             if (sz - off < 8) { rc = 1; break; }
             uint32_t cmd = le32_at(buf + off), cs = le32_at(buf + off + 4);
             if (cs < 8 || cs > sz - off) { rc = 1; break; }
+            if (cmd == LC_DYLD_ENVIRONMENT_) *env = 1;
             if (cmd == LC_ID_DYLIB_ || cmd == LC_LAZY_LOAD_DYLIB_ || cmd == LC_PREBOUND_DYLIB_ || cmd == LC_LOADFVMLIB_) {
                 const char *s = lc_name(buf + off, cs);
                 if (!s) rc = 1;
@@ -208,7 +211,8 @@ static const char *ungraphed(const vd_inventory *inv, const vd_member *m) {
 /* Pins each image of B outside the runtime whose install id another image of the input has too, or that is a path
  * (a system library's, or a name the graph keys an image without one by): the graph keeps one image of each id, so
  * a load of the other gives no edge. Into LEAF, what the load commands of each image of B outside the runtime that the
- * graph does not follow name. BD when such an image's load commands cannot be read. 0, or 4. */
+ * graph does not follow name. BD when such an image's load commands cannot be read, or when it is an executable with
+ * an LC_DYLD_ENVIRONMENT. 0, or 4. */
 static int pin_ids(const vd_ctx *c, const char *b, size_t bl, names *leaf, char *pin, blind_t *bd) {
     const vd_inventory *inv = c->inv;
     char **ids = calloc(inv->n ? inv->n : 1, sizeof *ids);
@@ -217,9 +221,11 @@ static int pin_ids(const vd_ctx *c, const char *b, size_t bl, names *leaf, char 
         const vd_member *m = &inv->m[i];
         int ours = !strncmp(m->address, b, bl) && m->address[bl] == '/' && !m->electron;
         if (!graph_image(m)) continue;
-        int r = scan_lcs(m, &ids[i], ours ? leaf : NULL);
+        int env, r = scan_lcs(m, &ids[i], ours ? leaf : NULL, &env);
         if (r == 4) rc = 4;
         else if (r && ours) blind(bd, "an image's load commands cannot be read", i);
+        else if (env && ours && m->filetype == MH_EXECUTE_)
+            blind(bd, "an executable has an LC_DYLD_ENVIRONMENT, which the graph does not model", i);
     }
     for (size_t i = 0; i < inv->n && !rc; i++) {
         const vd_member *m = &inv->m[i];
