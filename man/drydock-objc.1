@@ -80,7 +80,7 @@ A function\(aqs bytes after its last reachable terminator, up to the next functi
 A tail is read as data, and no reference from it counts, only when nothing reaches it: no branch, symbol, rebase, unwind entry, landing pad, export or method implementation points into it, and no address of it taken inside the function can escape.
 Anything the reader cannot decide leaves the tail code.
 The walk that decides whether such an address can escape refuses it, among other ways out, when it may still be in a register or a tracked stack slot at a call or a branch out of the function, or in a register or a stack slot at or above the stack pointer at a return; a tail excuse waives that walk for one reviewed function, whose bytes it pins.
-These are the ways in it does not model, each hand-built only; a tail excuse whose reason cites Ruling (a) means these limits:
+These are the ways in it does not model, each hand-built only:
 .IP \[bu] 2
 an address of the function or its prefix, got elsewhere (another function\(aqs lea, the GOT, a rebased pointer, an argument), offset into the tail;
 .IP \[bu] 2
@@ -320,6 +320,10 @@ The object comes from the map\(aqs path, or by its basename from exactly one \fB
 Both options are optional; a window that cannot be cleared still refuses, and its detail ends \fB(not attested: REASON)\fR.
 Given \fB\-\-link\-map\fR, the report adds \fBundecoded_code_bytes_attested\fR: of \fBundecoded_code_bytes\fR, the whole undecoded runs that passed the sweep only because some window in them was cleared this way.
 A run with one cleared window counts in full, its other bytes included.
+.SH LIMITS
+Every report lists, under \fBlimits\fR, what the analysis does not see.
+For proven tails, that is the walk\(aqs refusal and the ways in listed under "Proven tails" above.
+A tail excuse whose reason cites drydock\-objc(1) LIMITS means this: the walk refused that function\(aqs tail, as "Proven tails" describes, and a reviewer judged its pinned bytes instead.
 .SH EXIT STATUS
 For \fBanalyze\fR:
 .IP \[bu] 2
