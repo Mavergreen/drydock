@@ -102,6 +102,45 @@ printf 'int y(void);\nint main(void) { return y(); }\n' >q.c
 drv c3.tsv --confine A A/bin/q
 row "opts_confine_outside: a symlink out of the confine does not escape it" c3.tsv @loader_path/../via/liby.dylib outside - loader_path
 
+# A link out of the confine is outside whether or not its target exists on the host.
+ln -s ../Nowhere A/dang
+printf 'int d(void) { return 6; }\n' >dd.c
+dylib B/libd.dylib @loader_path/../dang/libd.dylib dd.c
+printf 'int d(void);\nint main(void) { return d(); }\n' >pd.c
+"$CC" $FF -nodefaultlibs -o A/bin/pd pd.c B/libd.dylib libSystem.B.dylib
+drv c4.tsv --confine A A/bin/pd
+row "opts_confine_outside: a dangling link out of the confine is outside" c4.tsv @loader_path/../dang/libd.dylib outside - loader_path
+mkdir Nowhere
+cp B/libd.dylib Nowhere/libd.dylib
+drv c5.tsv --confine A A/bin/pd
+row "opts_confine_outside: and the same once its target exists" c5.tsv @loader_path/../dang/libd.dylib outside - loader_path
+rm -rf Nowhere
+ln -s bin/none A/dang2
+dylib B/libd2.dylib @loader_path/../dang2/libd2.dylib dd.c
+printf 'int d(void);\nint main(void) { return d(); }\n' >pd2.c
+"$CC" $FF -nodefaultlibs -o A/bin/pd2 pd2.c B/libd2.dylib libSystem.B.dylib
+drv c6.tsv --confine A A/bin/pd2
+row "opts_confine_outside: a dangling link that stays inside is missing" c6.tsv @loader_path/../dang2/libd2.dylib missing - loader_path
+
+mkdir -p stash
+# An absolute path off the system, no root: a host read, so confined; free of a confine it is missing.
+dylib stash/libabs.dylib /opt/drydock-test-absent/libabs.dylib x.c
+printf 'int x(void);\nint main(void) { return x(); }\n' >pa.c
+"$CC" $FF -nodefaultlibs -o A/bin/pa pa.c stash/libabs.dylib libSystem.B.dylib
+drv a0.tsv A/bin/pa
+row "opts_confine_outside: an absolute non-system path, no confine, is missing" a0.tsv /opt/drydock-test-absent/libabs.dylib missing - absolute
+drv a1.tsv --confine A A/bin/pa
+row "opts_confine_outside: an absolute non-system path under a confine is outside" a1.tsv /opt/drydock-test-absent/libabs.dylib outside - absolute
+
+# An @rpath whose only candidate leaves the confine is outside.
+dylib B/libr.dylib @rpath/libr.dylib x.c
+printf 'int x(void);\nint main(void) { return x(); }\n' >pr.c
+"$CC" $FF -nodefaultlibs -o A/bin/pr pr.c B/libr.dylib -rpath @loader_path/../../B libSystem.B.dylib
+drv r2.tsv A/bin/pr
+row "opts_confine_outside: an @rpath control finds it" r2.tsv @rpath/libr.dylib found "A/bin/../../B/libr.dylib" "rpath:@loader_path/../../B"
+drv r3.tsv --confine A A/bin/pr
+row "opts_confine_outside: an @rpath whose only candidate leaves the confine is outside" r3.tsv @rpath/libr.dylib outside - -
+
 # ============================================================================
 # opts_exec_unknown
 # ============================================================================
@@ -139,6 +178,33 @@ row "opts_exec_file: outside exec-confine is outside" e2.tsv "$JN" outside - exe
 drv e3.tsv jni.dylib
 row "opts_exec_file: default control is missing" e3.tsv "$JN" missing - executable_path
 
+# the executable's LC_RPATHs end the @rpath search, as dyld's do for a dlopen'd image (measured on 10.9.5:
+# a bundle's @rpath load resolves through the main executable's LC_RPATH)
+dylib J/lib/server/libjvm2.dylib @rpath/libjvm2.dylib jvm.c
+"$CC" $FF -nodefaultlibs -o J/bin/java2 java.c -rpath @executable_path/../lib/server libSystem.B.dylib
+printf 'int jvm(void);\nint jni2(void) { return jvm(); }\n' >jni2.c
+"$CC" $FF -nodefaultlibs -dynamiclib -install_name /opt/jni2.dylib -o jni2.dylib jni2.c J/lib/server/libjvm2.dylib libSystem.B.dylib
+drv x1.tsv --exec "$T/J/bin/java2" --exec-confine J jni2.dylib
+row "opts_exec_file: @rpath resolves through the executable's LC_RPATH" x1.tsv @rpath/libjvm2.dylib found "$T/J/bin/../lib/server/libjvm2.dylib" "rpath:@executable_path/../lib/server"
+drv x2.tsv --exec unknown jni2.dylib
+row "opts_exec_file: without the executable it is unknown-context" x2.tsv @rpath/libjvm2.dylib unknown-context - -
+drv x3.tsv jni2.dylib
+row "opts_exec_file: control, the default is missing" x3.tsv @rpath/libjvm2.dylib missing - -
+
+# no-slice must not beat unknown: the executable could have the library
+mkdir -p nsl
+printf 'int mf(void) { return 8; }\n' >mf.c
+dylib stash/libm.dylib @rpath/libm.dylib mf.c
+cp stash/libm.dylib nsl/libm.dylib   # made arm64's by its header (cputype CPU_TYPE_ARM64, cpusubtype ALL), as loads_test does
+printf '\014\000\000\001\000\000\000\000' | dd of=nsl/libm.dylib bs=1 seek=4 conv=notrunc 2>/dev/null
+printf 'int mf(void);\nint dm(void) { return mf(); }\n' >dm.c
+"$CC" $FF -nodefaultlibs -dynamiclib -install_name /opt/dm.dylib -o dm.dylib dm.c -rpath @loader_path/nsl \
+    -rpath @executable_path/../lib stash/libm.dylib libSystem.B.dylib
+drv m0.tsv dm.dylib
+row "opts_exec_unknown: control, a no-slice candidate is no-slice" m0.tsv @rpath/libm.dylib no-slice "nsl/libm.dylib" "rpath:@loader_path/nsl"
+drv m1.tsv --exec unknown dm.dylib
+row "opts_exec_unknown: a no-slice candidate before an @executable_path one is unknown-context" m1.tsv @rpath/libm.dylib unknown-context - -
+
 # ============================================================================
 # symbols_unknown
 # ============================================================================
@@ -164,10 +230,30 @@ dpid=$!
 guard=$!
 wait "$dpid" || drv_rc=$?
 kill "$guard" 2>/dev/null || true
+kill "$catpid" 2>/dev/null || true
 wait "$catpid" 2>/dev/null || true
 [ "$drv_rc" -eq 0 ] && [ -s r0.tsv ] && cmp -s r0.tsv r1.tsv \
     && ok "symbols_reads_once: a fifo gives the plain file's rows" \
     || bad "symbols_reads_once" "exit $drv_rc: $(cat r0.tsv r1.tsv r1.tsv.err)"
+
+# ============================================================================
+# a device is refused, not read to its end
+# ============================================================================
+for dev in /dev/zero /dev/null; do
+for mode in "" --symbols; do
+    zrc=0
+    ( ulimit -v 2000000 2>/dev/null || true
+      exec "$DRV" --floor "$FLOOR" --exports "$EXPORTS" $mode $dev ) >z.out 2>z.err &
+    zpid=$!
+    ( sleep 3; kill -9 "$zpid" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+    zguard=$!
+    wait "$zpid" || zrc=$?
+    kill "$zguard" 2>/dev/null || true
+    [ "$zrc" -eq 3 ] && grep -qF "cannot open or read" z.err \
+        && ok "device_refused${mode:+: $mode}: $dev is refused" \
+        || bad "device_refused${mode:+: $mode}: $dev" "exit $zrc: $(cat z.err)"
+done
+done
 
 reached_end=1
 echo "loads_opts_test: $fails failure(s)"

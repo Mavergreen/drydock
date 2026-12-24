@@ -42,11 +42,14 @@ const char *mld_default_floor(char *out, size_t outlen); /* share/drydock/loads/
  * are these with {root, NULL, MLD_EXEC_SELF}.
  *   confine   NULL, or a host directory: a path that would be read from the host
  *             outside it is never read; its row has status `outside`.
+ *             Reads under `root` skip the check: root is the confinement there.
+ *             A symlink in the path is followed only while it stays inside.
  *   exec_mode where @executable_path points. MLD_EXEC_UNKNOWN: nowhere known, so
  *             an @executable_path name, or an @rpath no found candidate satisfies
  *             while one candidate LC_RPATH uses @executable_path, is
  *             `unknown-context`, not missing. MLD_EXEC_FILE: beside `executable`,
- *             which is read within `exec_confine` (NULL: unconfined). */
+ *             which is read within `exec_confine` (NULL: unconfined); its
+ *             LC_RPATHs end every @rpath search, as dyld's do for a dlopen'd image. */
 #define MLD_EXEC_SELF    0   /* @executable_path is beside FILE: mld_resolve's rule, unchanged */
 #define MLD_EXEC_UNKNOWN 1   /* the loading host is outside the input */
 #define MLD_EXEC_FILE    2   /* @executable_path is beside `executable`, read within `exec_confine` */
