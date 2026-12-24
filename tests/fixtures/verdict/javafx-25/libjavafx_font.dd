@@ -1,0 +1,5 @@
+target 10.9
+dylib retype /System/Library/Frameworks/Metal.framework/Versions/A/Metal weak
+dylib replace /System/Library/Frameworks/Network.framework/Versions/A/Network @recaulk@/lib/libRecaulkObjC.dylib
+import redirect ____chkstk_darwin /usr/lib/libSystem.B.dylib @recaulk@/lib/libRecaulkObjC.dylib
+load-command delete codesig

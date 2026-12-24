@@ -1,0 +1,17 @@
+origin openjfx-javafx-graphics 25.0.5.1 https://repo1.maven.org/maven2/org/openjfx/javafx-graphics/25.0.5.1/javafx-graphics-25.0.5.1-mac.jar
+member libdecora_sse.dylib f532927762fd667151aeb1dc2f3581fddeb0360b7e492353a12cf5fdff8a63be libdecora_sse.dd
+member libglass.dylib e28aaaabdae8f7dbf2c64d180877f45eab6e714d1d9df5753d243aef690312bc libglass.dd
+member libjavafx_font.dylib ab277ea20b94361548fd4824c035cc4c83b405338f4150f8e880e6f55550da43 libjavafx_font.dd
+member libjavafx_iio.dylib b009a9c81cac1cb3a0b93373efd79e5d6314310f356ddc3de09d374ccd190a6c libjavafx_iio.dd
+member libprism_common.dylib 6bf3145b90cc65ebb6801b1bf3a407f0bc4236f1bd9aa24e97032cbc8f535e49 libprism_common.dd
+member libprism_es2.dylib 9ff4f879af02c9aeff17e43726d3aac26f79ddd7f421e89557283a985632fb23 libprism_es2.dd
+member libprism_sw.dylib a99f027f2240cb9cc4ed6763820da38cffc02d087ce6b07dd09e4d986d5b87bc libprism_sw.dd
+pattern libdecora_sse.dylib javafx.graphics/build/libs/jsl-decora/mac/libdecora_sse.dylib libdecora_sse.dd
+pattern libglass.dylib javafx.graphics/build/libs/glass/mac/libglass.dylib libglass.dd
+pattern libjavafx_font.dylib javafx.graphics/build/libs/font/mac/libjavafx_font.dylib libjavafx_font.dd
+pattern libjavafx_iio.dylib javafx.graphics/build/libs/iio/mac/libjavafx_iio.dylib libjavafx_iio.dd
+pattern libprism_common.dylib javafx.graphics/build/libs/prism/mac/libprism_common.dylib libprism_common.dd
+pattern libprism_es2.dylib javafx.graphics/build/libs/prismES2/mac/libprism_es2.dylib libprism_es2.dd
+pattern libprism_sw.dylib javafx.graphics/build/libs/prismSW/mac/libprism_sw.dylib libprism_sw.dd
+bytes libglass.dylib 4883fe0b7c07754c 4883fe0b9090754c
+decline libprism_mtl.dylib needs Metal, which 10.9 lacks: its original fails to load and JavaFX falls back to its software pipeline

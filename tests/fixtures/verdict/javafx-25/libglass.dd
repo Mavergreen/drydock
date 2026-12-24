@@ -1,0 +1,21 @@
+target 10.9
+dylib retype /System/Library/Frameworks/Metal.framework/Versions/A/Metal weak
+dylib replace /System/Library/Frameworks/Network.framework/Versions/A/Network @recaulk@/lib/libRecaulkObjC.dylib
+import redirect _CGColorCreateCopyByMatchingToColorSpace /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics @recaulk@/lib/libRecaulkObjC.dylib
+import redirect _MTLCreateSystemDefaultDevice /System/Library/Frameworks/Metal.framework/Versions/A/Metal @recaulk@/lib/libRecaulkObjC.dylib
+import redirect _NSPasteboardTypeFileURL /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit @recaulk@/lib/libRecaulkObjC.dylib
+import redirect _NSPasteboardTypeURL /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit @recaulk@/lib/libRecaulkObjC.dylib
+import redirect _NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit @recaulk@/lib/libRecaulkObjC.dylib
+import redirect _OBJC_CLASS_$_CAMetalLayer /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore @recaulk@/lib/libRecaulkObjC.dylib
+import weaken _OBJC_CLASS_$_MTLTextureDescriptor /System/Library/Frameworks/Metal.framework/Versions/A/Metal
+import redirect _OBJC_CLASS_$_NSAccessibilityElement /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit @recaulk@/lib/libRecaulkObjC.dylib
+import weaken _OBJC_CLASS_$_NSWorkspaceOpenConfiguration /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+import redirect _OBJC_METACLASS_$_CAMetalLayer /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore @recaulk@/lib/libRecaulkObjC.dylib
+import redirect _OBJC_METACLASS_$_NSAccessibilityElement /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit @recaulk@/lib/libRecaulkObjC.dylib
+import redirect __availability_version_check /usr/lib/libSystem.B.dylib @recaulk@/lib/libRecaulkObjC.dylib
+import redirect _objc_alloc_init /usr/lib/libobjc.A.dylib @recaulk@/lib/libRecaulkObjC.dylib
+import redirect _objc_opt_class /usr/lib/libobjc.A.dylib @recaulk@/lib/libRecaulkObjC.dylib
+import redirect _objc_opt_isKindOfClass /usr/lib/libobjc.A.dylib @recaulk@/lib/libRecaulkObjC.dylib
+import redirect _objc_opt_new /usr/lib/libobjc.A.dylib @recaulk@/lib/libRecaulkObjC.dylib
+import redirect _objc_opt_respondsToSelector /usr/lib/libobjc.A.dylib @recaulk@/lib/libRecaulkObjC.dylib
+load-command delete codesig

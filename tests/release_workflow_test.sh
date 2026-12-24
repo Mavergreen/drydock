@@ -137,6 +137,20 @@ for f in version sha256; do
 done
 grep -F '`components/macfuse-debug/sha256`' "$HERE/../INGREDIENTS.md" | grep -q '❌ \*\*untrackable\*\*' \
   && ok "INGREDIENTS.md says why no bot moves the macFUSE pin" || bad "INGREDIENTS.md does not mark the macFUSE pin untrackable"
+# The verdict proofs' pinned inputs: each job makes a failed fetch fatal, the guest reads the runner's prefetch, and
+# neither allow-list lets a proof skip.
+has "the runner prefetches the verdict's pinned inputs into deps/verdict-inputs, for the guest" \
+  "$(step on-mavericks fetch_sdk.sh)" \
+  'DRYDOCK_REQUIRE_INPUTS=1 DRYDOCK_INPUT_CACHE="$PWD/deps/verdict-inputs" sh tests/lib/pinned-input.sh fetch-all'
+has "the prefetch fails its step on any error" "$(step on-mavericks fetch_sdk.sh)" 'set -eu'
+for js in "linux:Every test that does not need a Mac runs" "on-mavericks:Mavergreen/mavericks-vm@v1" \
+  "modern-smoke:shipyard-ctest --preset arm64 -L macos-only"; do
+  has "${js%%:*}'s suite runs with DRYDOCK_REQUIRE_INPUTS=1" "$(step "${js%%:*}" "${js#*:}")" 'export DRYDOCK_REQUIRE_INPUTS=1'
+done
+for t in verdict_javafx verdict_kotlin; do
+  lacks "the guest's allow-list does not let $t skip" "$vm" "$t"
+  lacks "modern-smoke's allow-list does not let $t skip" "$(step modern-smoke 'shipyard-ctest --preset arm64 -L macos-only')" "$t"
+done
 if printf %s "$vm" | grep -q 'drydock-updater'; then
   grep -q '^- on-target:updater: ' "$HERE/../INGREDIENTS.md" && bad "the guest runs the updater; drop INGREDIENTS.md's on-target:updater line" \
     || ok "the guest runs the updater"

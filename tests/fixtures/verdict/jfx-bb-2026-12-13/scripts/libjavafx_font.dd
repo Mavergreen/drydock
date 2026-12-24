@@ -1,0 +1,4 @@
+target 10.9
+dylib retype /System/Library/Frameworks/Metal.framework/Versions/A/Metal weak
+dylib replace /System/Library/Frameworks/Network.framework/Versions/A/Network /private/tmp/claude-501/s/026685323884/scratchpad/jfx-bb/stand-in/libbb-standin.dylib
+import redirect ____chkstk_darwin /usr/lib/libSystem.B.dylib /private/tmp/claude-501/s/026685323884/scratchpad/jfx-bb/stand-in/libbb-standin.dylib

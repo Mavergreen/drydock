@@ -1,0 +1,2 @@
+target 10.9
+load-command delete codesig

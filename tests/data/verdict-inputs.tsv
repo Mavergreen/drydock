@@ -1,0 +1,4 @@
+# The real inputs the verdict proofs read, never committed: tests/lib/pinned-input.sh fetches each by URL and
+# keeps it only if its SHA-256 and size are these. NAME<TAB>URL<TAB>SHA256<TAB>BYTES
+javafx-graphics-25.0.5.1-mac.jar	https://repo1.maven.org/maven2/org/openjfx/javafx-graphics/25.0.5.1/javafx-graphics-25.0.5.1-mac.jar	57e786f75ea27f74c9cc07609c1d5a5e6da9afbe6cd33c320ada00e3976e1742	5571295
+kotlin-compiler-2.4.21.jar	https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-compiler/2.4.21/kotlin-compiler-2.4.21.jar	dc96436fac5160a39a071f3b82d7683f2912bbbf19fe7e26be66533c045a824e	60184521

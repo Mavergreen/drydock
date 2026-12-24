@@ -1,0 +1,4 @@
+target 10.9
+dylib retype /System/Library/Frameworks/Metal.framework/Versions/A/Metal weak
+dylib retype /System/Library/Frameworks/Network.framework/Versions/A/Network weak
+load-command delete codesig

@@ -1,0 +1,73 @@
+# Which finding of drydock-verdict's report each line of this recipe answers: binary-backports'
+# tree/share/binary-backports/recipes/javafx-25/ at commit 35f8747, copied here verbatim, over
+# javafx-graphics-25.0.5.1-mac.jar (tests/data/verdict-inputs.tsv). verdict_javafx_test.sh reads it.
+# SCRIPT<TAB>LINE<TAB>ADDRESS<TAB>CHECK<TAB>SUBJECT: the line answers that blocker; a line answering several has a row each.
+# SCRIPT<TAB>LINE<TAB>-<TAB>outside<TAB>REASON: the line answers no static blocker, for REASON.
+libdecora_sse.dd	1	javafx-graphics-25.0.5.1-mac.jar!libdecora_sse.dylib	floor	11.0
+libdecora_sse.dd	2	-	outside	the code signature is a speculative finding, not a blocker
+libglass.dd	1	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	floor	11.0
+libglass.dd	1	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	format	relative-method-lists
+libglass.dd	2	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	loads	/System/Library/Frameworks/Metal.framework/Versions/A/Metal
+libglass.dd	3	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	loads	/System/Library/Frameworks/Network.framework/Versions/A/Network
+libglass.dd	3	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_nw_path_is_constrained from /System/Library/Frameworks/Network.framework/Versions/A/Network
+libglass.dd	3	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_nw_path_is_expensive from /System/Library/Frameworks/Network.framework/Versions/A/Network
+libglass.dd	3	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_nw_path_monitor_cancel from /System/Library/Frameworks/Network.framework/Versions/A/Network
+libglass.dd	3	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_nw_path_monitor_create from /System/Library/Frameworks/Network.framework/Versions/A/Network
+libglass.dd	3	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_nw_path_monitor_set_queue from /System/Library/Frameworks/Network.framework/Versions/A/Network
+libglass.dd	3	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_nw_path_monitor_set_update_handler from /System/Library/Frameworks/Network.framework/Versions/A/Network
+libglass.dd	3	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_nw_path_monitor_start from /System/Library/Frameworks/Network.framework/Versions/A/Network
+libglass.dd	4	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_CGColorCreateCopyByMatchingToColorSpace from /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+libglass.dd	5	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_MTLCreateSystemDefaultDevice from /System/Library/Frameworks/Metal.framework/Versions/A/Metal
+libglass.dd	6	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_NSPasteboardTypeFileURL from /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+libglass.dd	7	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_NSPasteboardTypeURL from /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+libglass.dd	8	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification from /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+libglass.dd	9	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_OBJC_CLASS_$_CAMetalLayer from /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
+libglass.dd	10	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_OBJC_CLASS_$_MTLTextureDescriptor from /System/Library/Frameworks/Metal.framework/Versions/A/Metal
+libglass.dd	11	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_OBJC_CLASS_$_NSAccessibilityElement from /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+libglass.dd	12	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_OBJC_CLASS_$_NSWorkspaceOpenConfiguration from /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+libglass.dd	13	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_OBJC_METACLASS_$_CAMetalLayer from /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
+libglass.dd	14	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_OBJC_METACLASS_$_NSAccessibilityElement from /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+libglass.dd	15	-	outside	a weak import 10.9 lacks, which the verdict reports as a note, not a blocker
+libglass.dd	16	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_objc_alloc_init from /usr/lib/libobjc.A.dylib
+libglass.dd	17	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_objc_opt_class from /usr/lib/libobjc.A.dylib
+libglass.dd	18	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_objc_opt_isKindOfClass from /usr/lib/libobjc.A.dylib
+libglass.dd	19	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_objc_opt_new from /usr/lib/libobjc.A.dylib
+libglass.dd	20	javafx-graphics-25.0.5.1-mac.jar!libglass.dylib	symbol	_objc_opt_respondsToSelector from /usr/lib/libobjc.A.dylib
+libglass.dd	21	-	outside	the code signature is a speculative finding, not a blocker
+libjavafx_font.dd	1	javafx-graphics-25.0.5.1-mac.jar!libjavafx_font.dylib	floor	11.0
+libjavafx_font.dd	2	javafx-graphics-25.0.5.1-mac.jar!libjavafx_font.dylib	loads	/System/Library/Frameworks/Metal.framework/Versions/A/Metal
+libjavafx_font.dd	3	javafx-graphics-25.0.5.1-mac.jar!libjavafx_font.dylib	loads	/System/Library/Frameworks/Network.framework/Versions/A/Network
+libjavafx_font.dd	4	javafx-graphics-25.0.5.1-mac.jar!libjavafx_font.dylib	symbol	____chkstk_darwin from /usr/lib/libSystem.B.dylib
+libjavafx_font.dd	5	-	outside	the code signature is a speculative finding, not a blocker
+libjavafx_iio.dd	1	javafx-graphics-25.0.5.1-mac.jar!libjavafx_iio.dylib	floor	11.0
+libjavafx_iio.dd	2	javafx-graphics-25.0.5.1-mac.jar!libjavafx_iio.dylib	loads	/System/Library/Frameworks/Metal.framework/Versions/A/Metal
+libjavafx_iio.dd	3	javafx-graphics-25.0.5.1-mac.jar!libjavafx_iio.dylib	loads	/System/Library/Frameworks/Network.framework/Versions/A/Network
+libjavafx_iio.dd	4	-	outside	the code signature is a speculative finding, not a blocker
+libprism_common.dd	1	javafx-graphics-25.0.5.1-mac.jar!libprism_common.dylib	floor	11.0
+libprism_common.dd	2	-	outside	the code signature is a speculative finding, not a blocker
+libprism_es2.dd	1	javafx-graphics-25.0.5.1-mac.jar!libprism_es2.dylib	floor	11.0
+libprism_es2.dd	2	javafx-graphics-25.0.5.1-mac.jar!libprism_es2.dylib	loads	/System/Library/Frameworks/Metal.framework/Versions/A/Metal
+libprism_es2.dd	3	javafx-graphics-25.0.5.1-mac.jar!libprism_es2.dylib	loads	/System/Library/Frameworks/Network.framework/Versions/A/Network
+libprism_es2.dd	4	javafx-graphics-25.0.5.1-mac.jar!libprism_es2.dylib	symbol	_objc_alloc_init from /usr/lib/libobjc.A.dylib
+libprism_es2.dd	5	javafx-graphics-25.0.5.1-mac.jar!libprism_es2.dylib	symbol	_objc_opt_class from /usr/lib/libobjc.A.dylib
+libprism_es2.dd	6	javafx-graphics-25.0.5.1-mac.jar!libprism_es2.dylib	symbol	_objc_opt_isKindOfClass from /usr/lib/libobjc.A.dylib
+libprism_es2.dd	7	-	outside	the code signature is a speculative finding, not a blocker
+libprism_sw.dd	1	javafx-graphics-25.0.5.1-mac.jar!libprism_sw.dylib	floor	11.0
+libprism_sw.dd	2	-	outside	the code signature is a speculative finding, not a blocker
+set.recipe	1	-	outside	provenance: where the jar comes from, not a statement
+set.recipe	2	-	outside	provenance: the member and its digest, not a statement
+set.recipe	3	-	outside	provenance: the member and its digest, not a statement
+set.recipe	4	-	outside	provenance: the member and its digest, not a statement
+set.recipe	5	-	outside	provenance: the member and its digest, not a statement
+set.recipe	6	-	outside	provenance: the member and its digest, not a statement
+set.recipe	7	-	outside	provenance: the member and its digest, not a statement
+set.recipe	8	-	outside	provenance: the member and its digest, not a statement
+set.recipe	9	-	outside	provenance: where the member is built, not a statement
+set.recipe	10	-	outside	provenance: where the member is built, not a statement
+set.recipe	11	-	outside	provenance: where the member is built, not a statement
+set.recipe	12	-	outside	provenance: where the member is built, not a statement
+set.recipe	13	-	outside	provenance: where the member is built, not a statement
+set.recipe	14	-	outside	provenance: where the member is built, not a statement
+set.recipe	15	-	outside	provenance: where the member is built, not a statement
+set.recipe	16	-	outside	a byte patch, found by running on 10.9, not by a static check
+set.recipe	17	-	outside	a policy choice, not a static finding: it answers every blocker of the member it declines

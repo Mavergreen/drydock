@@ -323,6 +323,8 @@ jobs:
       - name: Every test that does not need a Mac runs, and none skips
         run: |
           set -eu
+          # The verdict proofs' pinned inputs: a fetch that fails fails its test, never skips it.
+          export DRYDOCK_REQUIRE_INPUTS=1
           CT="$(command -v ctest)"
           rc=0
           "$CT" --test-dir "$LINUX_BUILD_DIR" --output-on-failure -LE macos-only -j "$(nproc)" \
@@ -465,6 +467,8 @@ jobs:
           mls="$(pin macports-legacy-support)"
           fetch recaulk "$mls" "macports-legacy-support-$mls.pkg"
           MAVERICKS_SDK_CACHE="$PWD/deps/mavericks-sdk" sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64
+          # The verdict proofs' pinned inputs (tests/data/verdict-inputs.tsv), each checked by digest: the guest fetches none.
+          DRYDOCK_REQUIRE_INPUTS=1 DRYDOCK_INPUT_CACHE="$PWD/deps/verdict-inputs" sh tests/lib/pinned-input.sh fetch-all
           ls dist deps eq
 
       - name: On Mac OS X 10.9, install the .pkg and run its tools, then build, test and characterize natively
@@ -482,6 +486,8 @@ jobs:
             export PATH="$I/bin:$PATH" SHIPYARD_SCRIPTS="$PWD/.shipyard-scripts" MAVERICKS_SDK_CACHE="$PWD/deps/mavericks-sdk"
             export CLANG22=$I/clang22
             export NM=$CLANG22/bin/llvm-nm OTOOL=$CLANG22/bin/llvm-otool LIPO=$CLANG22/bin/llvm-lipo STRINGS=$CLANG22/bin/llvm-strings
+            # The verdict proofs read deps/verdict-inputs, staged above; an input missing there fails, never skips.
+            export DRYDOCK_REQUIRE_INPUTS=1
             TMPDIR="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR)}"; export TMPDIR
 
             V='${{ needs.build.outputs.version }}'
@@ -730,6 +736,8 @@ jobs:
         run: |
           set -eu
           ARM64="${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/$(basename "$PWD")-arm64"
+          # The verdict proofs' pinned inputs: a fetch that fails fails its test, never skips it.
+          export DRYDOCK_REQUIRE_INPUTS=1
           # Allowed not to run here, each only for the reason its last SKIP line must give (a glob):
           #   resources_instantiate: it instantiates nibs with 10.9's AppKit; on-mavericks's maintainer runs it
           #   resources_macfuse_pane: a maintainer test; macFUSE's pane nib is never committed, and nothing here names one

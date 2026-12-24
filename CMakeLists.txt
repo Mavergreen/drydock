@@ -848,6 +848,18 @@ if(APPLE)
   set_property(TEST verdict_walk_gmalloc APPEND PROPERTY LABELS macos-only)
   set_tests_properties(verdict_walk_gmalloc PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE};DRYDOCK_VERDICT_GMALLOC=1")
 endif()
+# platform: host-agnostic -- the proofs on real jars fetched by digest (tests/data/verdict-inputs.tsv): JavaFX's
+# graphics jar against binary-backports' javafx-25 recipe, and kotlin-compiler's JNA library. A _modern twin of
+# each, labelled macos-only, is what modern-smoke runs on the installed arm64 tool.
+foreach(p javafx kotlin)
+  drydock_add_test(NAME verdict_${p} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_${p}_test.sh)
+  set_tests_properties(verdict_${p} PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
+  if(APPLE)
+    drydock_add_test(NAME verdict_${p}_modern COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_${p}_test.sh)
+    set_property(TEST verdict_${p}_modern APPEND PROPERTY LABELS macos-only)
+    set_tests_properties(verdict_${p}_modern PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
+  endif()
+endforeach()
 
 # vendor/* against the TREE_SHA256 in components/*/version (shasum and find only, so the guest runs it).
 drydock_add_test(NAME vendored_trees COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/vendored-trees.sh")
