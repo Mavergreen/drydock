@@ -123,6 +123,26 @@ drv c6.tsv --confine A A/bin/pd2
 row "opts_confine_outside: a dangling link that stays inside is missing" c6.tsv @loader_path/../dang2/libd2.dylib missing - loader_path
 
 mkdir -p stash
+# '..' after a link is the link target's parent: the file read is the file judged.
+mkdir -p W/I/s/t
+ln -s ../.. W/I/s/t/lnk
+ln -s ../ W/I/s/t/lnk2
+printf 'int zz(void) { return 9; }\n' >zz.c
+printf 'int zz(void);\nint x(void) { return zz(); }\n' >qx.c
+dylib W/libz2.dylib @loader_path/../libz2.dylib zz.c
+dylib W/I/libq.dylib @loader_path/s/t/lnk/libq.dylib qx.c W/libz2.dylib
+printf 'int x(void);\nint main(void) { return x(); }\n' >pq.c
+"$CC" $FF -nodefaultlibs -o W/I/p pq.c W/I/libq.dylib libSystem.B.dylib
+drv k0.tsv W/I/p
+row "opts_confine_outside: a link then '..' control, unconfined, reads the outside file" k0.tsv @loader_path/../libz2.dylib found "W/I/s/t/lnk/../libz2.dylib" loader_path
+drv k1.tsv --confine W/I W/I/p
+row "opts_confine_outside: a link then '..' that lands outside is outside, its target present" k1.tsv @loader_path/../libz2.dylib outside - loader_path
+dylib W/I/libz3.dylib @loader_path/../libz3.dylib zz.c
+dylib W/I/s/x2.dylib @loader_path/s/t/lnk2/x2.dylib qx.c W/I/libz3.dylib
+printf 'int x(void);\nint main(void) { return x(); }\n' >pq2.c
+"$CC" $FF -nodefaultlibs -o W/I/p2 pq2.c W/I/s/x2.dylib libSystem.B.dylib
+drv k2.tsv --confine W/I W/I/p2
+row "opts_confine_outside: a link then '..' that stays inside is found" k2.tsv @loader_path/../libz3.dylib found "W/I/s/t/lnk2/../libz3.dylib" loader_path
 # An absolute path off the system, no root: a host read, so confined; free of a confine it is missing.
 dylib stash/libabs.dylib /opt/drydock-test-absent/libabs.dylib x.c
 printf 'int x(void);\nint main(void) { return x(); }\n' >pa.c
@@ -175,6 +195,8 @@ row "opts_exec_file: found beside the named executable" e1.tsv "$JN" found "$T/J
 mkdir other
 drv e2.tsv --exec "$T/J/bin/java" --exec-confine other jni.dylib
 row "opts_exec_file: outside exec-confine is outside" e2.tsv "$JN" outside - executable_path
+grep -qF "outside its confine" e2.tsv.err && ok "opts_exec_file: an executable outside its confine is noted on stderr" \
+    || bad "opts_exec_file: the note" "$(cat e2.tsv.err)"
 drv e3.tsv jni.dylib
 row "opts_exec_file: default control is missing" e3.tsv "$JN" missing - executable_path
 
@@ -190,6 +212,14 @@ drv x2.tsv --exec unknown jni2.dylib
 row "opts_exec_file: without the executable it is unknown-context" x2.tsv @rpath/libjvm2.dylib unknown-context - -
 drv x3.tsv jni2.dylib
 row "opts_exec_file: control, the default is missing" x3.tsv @rpath/libjvm2.dylib missing - -
+
+# the executable's @loader_path LC_RPATH is read within exec_confine, not the loader's confine
+dylib J/lib/server/libjvm3.dylib @rpath/libjvm3.dylib jvm.c
+"$CC" $FF -nodefaultlibs -o J/bin/java3 java.c -rpath @loader_path/../lib/server libSystem.B.dylib
+printf 'int jvm(void);\nint jni3(void) { return jvm(); }\n' >jni3.c
+"$CC" $FF -nodefaultlibs -dynamiclib -install_name /opt/jni3.dylib -o jni3.dylib jni3.c J/lib/server/libjvm3.dylib libSystem.B.dylib
+drv x4.tsv --confine other --exec "$T/J/bin/java3" --exec-confine J jni3.dylib
+row "opts_exec_file: the executable's @loader_path LC_RPATH is read within exec_confine" x4.tsv @rpath/libjvm3.dylib found "$T/J/bin/../lib/server/libjvm3.dylib" "rpath:@loader_path/../lib/server"
 
 # no-slice must not beat unknown: the executable could have the library
 mkdir -p nsl

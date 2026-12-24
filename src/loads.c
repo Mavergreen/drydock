@@ -574,73 +574,106 @@ static char *absnorm(const char *p) {
     return out;
 }
 
-/* `path` below `dir` (both folded): the part after `dir`, starting at '/' or empty; else NULL. */
+/* `path` within `dir` (both physical, no trailing slash): the part after `dir`, '/'-first or empty; else NULL. */
 static const char *below(const char *dir, const char *path) {
     size_t dl = strlen(dir);
     if (dl == 1) return path;
     return !strncmp(path, dir, dl) && (path[dl] == '/' || path[dl] == '\0') ? path + dl : NULL;
 }
 
-/* 1 when reading the host path `p` stays inside `confine`; 0 when it would leave it
- * or that cannot be told, and then it is never read. The path is resolved one
- * component at a time under `confine` with lstat and readlink, each link target
- * folded lexically; the moment a link leads out, the answer is 0 and nothing
- * beyond it is looked at, so whether the target exists changes nothing. */
-static int confined(const char *confine, const char *p) {
-    char rc[PATH_MAX], cur[PATH_MAX], link[PATH_MAX], next[PATH_MAX];
-    char *path = absnorm(p), *nc = absnorm(confine);
-    int ok = 0, links = 0;
-    if (!path || !nc) goto out;
+/* Resolves the host path `p` physically, a component at a time, and tells whether
+ * the file it names is inside `confine`. Links are expanded as they are met, and
+ * '..' drops the last component of the path walked so far, so the result is what
+ * the kernel opens. 1 with *phys the physical path (malloc'd); 0 when the walk
+ * leaves `confine` or cannot be done. Once inside `confine`, the step that would
+ * leave it ends the walk before anything beyond is looked at. */
+static int confine_resolve(const char *confine, const char *p, char **phys) {
+    char rc[PATH_MAX], cur[PATH_MAX], link[PATH_MAX], todo[2 * PATH_MAX], next[2 * PATH_MAX];
+    char *nc = absnorm(confine);
+    int ok = 0, links = 0, entered = 0;
+    *phys = NULL;
+    if (!nc) return 0;
     const char *base = realpath(confine, rc) ? rc : nc;
-    size_t bl = strlen(base);
-    if (bl >= sizeof cur) goto out;
+    size_t len = 0;
+    const char *rest;
+    if (p[0] != '/') {
+        if (!getcwd(todo, sizeof todo) || strlen(todo) + 1 + strlen(p) >= sizeof todo) goto out;
+        strcat(todo, "/");
+        strcat(todo, p);
+    } else if (strlen(p) >= sizeof todo) goto out;
+    else strcpy(todo, p);
+    rest = todo;
+    cur[0] = '\0';
     for (;;) {
-        const char *rest = below(nc, path);
-        if (!rest) rest = below(base, path);
-        if (!rest) goto out;
-        size_t len = bl == 1 ? 0 : bl;
-        memcpy(cur, base, len);
-        cur[len] = '\0';
-        int relinked = 0;
-        while (*rest && !relinked) {
-            size_t n = strcspn(rest + 1, "/");
-            size_t dir = len;
-            struct stat st;
-            if (len + 1 + n >= sizeof cur) goto out;
-            memcpy(cur + len, rest, n + 1);
-            len += n + 1;
+        while (*rest == '/') rest++;
+        if (!*rest) break;
+        size_t n = strcspn(rest, "/");
+        if (n == 1 && rest[0] == '.') { rest += n; continue; }
+        if (n == 2 && rest[0] == '.' && rest[1] == '.') {
+            while (len > 0 && cur[len - 1] != '/') len--;
+            if (len > 0) len--;
             cur[len] = '\0';
-            rest += n + 1;
-            if (lstat(cur, &st) != 0) { ok = 1; goto out; }   /* nothing here, so nothing beyond to follow */
-            if (!S_ISLNK(st.st_mode)) continue;
-            if (++links > MLD_MAX_LINKS) goto out;
-            ssize_t ln = readlink(cur, link, sizeof link - 1);
-            if (ln < 0) goto out;
-            link[ln] = '\0';
-            int w = link[0] == '/' ? snprintf(next, sizeof next, "%s%s", link, rest)
-                                   : snprintf(next, sizeof next, "%.*s/%s%s", (int)dir, cur, link, rest);
-            if (w < 0 || (size_t)w >= sizeof next) goto out;
-            free(path);
-            if (!(path = absnorm(next))) goto out;
-            relinked = 1;
+            rest += n;
+            continue;
         }
-        if (!relinked) { ok = 1; goto out; }
+        size_t dir = len;
+        if (len + 1 + n >= sizeof cur) goto out;
+        cur[len++] = '/';
+        memcpy(cur + len, rest, n);
+        len += n;
+        cur[len] = '\0';
+        rest += n;
+        if (below(base, cur)) entered = 1;
+        else if (entered) goto out;   /* it has left the confine: nothing beyond is looked at */
+        struct stat st;
+        if (lstat(cur, &st) != 0) {   /* nothing here; what follows cannot exist either */
+            if (!below(base, cur) || len + strlen(rest) >= sizeof cur) goto out;
+            strcpy(cur + len, rest);
+            ok = 1;
+            goto out;
+        }
+        if (!S_ISLNK(st.st_mode)) continue;
+        if (++links > MLD_MAX_LINKS) goto out;
+        ssize_t ln = readlink(cur, link, sizeof link - 1);
+        if (ln < 0) goto out;
+        link[ln] = '\0';
+        int w = snprintf(next, sizeof next, "%s%s", link, rest);
+        if (w < 0 || (size_t)w >= sizeof next) goto out;
+        memcpy(todo, next, (size_t)w + 1);
+        rest = todo;
+        if (link[0] == '/') { len = 0; entered = 0; } else { len = dir; }
+        cur[len] = '\0';
     }
+    if (!below(base, cur[0] ? cur : "/")) goto out;
+    ok = 1;
 out:
-    free(path);
+    if (ok && !(*phys = dup_s(cur[0] ? cur : "/"))) ok = 0;
     free(nc);
     return ok;
 }
 
-static int try_host(graph *g, const char *hp, cand *c) {
+/* `shown` is the path a row carries; `hp` is the file opened. */
+static int try_host_at(graph *g, const char *hp, const char *shown, cand *c) {
     struct stat st;
     if (stat(hp, &st) != 0 || !S_ISREG(st.st_mode)) { c->status = R_MISSING; return 0; }
     int r = load_host(hp, &c->n);
     if (r < 0) return fail(g, r);
-    if (!(c->path = dup_s(hp))) return oom(g);
+    if (!(c->path = dup_s(shown))) return oom(g);
     c->status = r == SL_FOUND ? R_FOUND : R_NOSLICE;
     return 0;
 }
+
+/* A host path read within `confine` (NULL: unconfined): outside it, R_OUTSIDE and nothing is read. */
+static int try_host_confined(graph *g, const char *p, const char *confine, cand *c) {
+    char *phys;
+    if (!confine) return try_host_at(g, p, p, c);
+    if (!confine_resolve(confine, p, &phys)) { c->status = R_OUTSIDE; return 0; }
+    int r = try_host_at(g, phys, p, c);
+    free(phys);
+    return r;
+}
+
+static int try_host(graph *g, const char *hp, cand *c) { return try_host_at(g, hp, hp, c); }
 
 
 /* *out: the host path of `v`, an absolute path on the target system, under
@@ -723,8 +756,7 @@ static char *one_slash(const char *p) {
 static int try_path(graph *g, const char *p, int virt, const char *confine, cand *c) {
     memset(c, 0, sizeof *c);
     if (!virt) {
-        if (confine && !confined(confine, p)) { c->status = R_OUTSIDE; return 0; }
-        return try_host(g, p, c);
+        return try_host_confined(g, p, confine, c);
     }
     if (is_system(p)) {
         if (g->root) {
@@ -749,8 +781,7 @@ static int try_path(graph *g, const char *p, int virt, const char *confine, cand
         return 0;
     }
     if (!g->root) {
-        if (confine && !confined(confine, p)) { c->status = R_OUTSIDE; return 0; }
-        return try_host(g, p, c);
+        return try_host_confined(g, p, confine, c);
     }
     char *hp;
     if (under_root(g, p, &hp)) return g->rc;
@@ -814,7 +845,7 @@ static int resolve(graph *g, const node *n, const chain *ch, const char *name, c
                 const char *rp = cn->rpaths[i];
                 char *dir;
                 int virt;
-                const char *confine = g->o.confine;
+                const char *confine = cn == g->exec ? g->o.exec_confine : g->o.confine;   /* where cn sits */
                 if (!strncmp(rp, "@loader_path/", 13)) {
                     dir = beside(cn->path, rp + 13);
                     virt = cn->virt;
@@ -964,10 +995,17 @@ static int graph_opts(graph *g, const mld_opts *o, char **rootdup) {
     g->root = g->o.root = *rootdup;
     if (g->o.exec_mode == MLD_EXEC_FILE && !g->o.executable) g->o.exec_mode = MLD_EXEC_SELF;
     if (g->o.exec_mode == MLD_EXEC_FILE) {
-        if (!g->o.exec_confine || confined(g->o.exec_confine, g->o.executable)) {   /* else it is never read */
-            int r = load_host(g->o.executable, &g->exec);
+        char *phys = NULL;
+        if (!g->o.exec_confine) phys = dup_s(g->o.executable);
+        else if (!confine_resolve(g->o.exec_confine, g->o.executable, &phys)) phys = NULL;
+        if (!phys && g->o.exec_confine)
+            fprintf(stderr, WHAT ": %s: outside its confine; it is not read and its LC_RPATHs are not searched\n", g->o.executable);
+        if (phys) {
+            int r = load_host(phys, &g->exec);
+            free(phys);
             if (r == SL_NONE) fprintf(stderr, WHAT ": %s: has no x86_64 slice; its LC_RPATHs are not searched\n", g->o.executable);
             else if (r < 0) return r;
+            else if (g->exec) { free(g->exec->path); if (!(g->exec->path = dup_s(g->o.executable))) return MLD_UNREADABLE; }
         }
     }
     return 0;

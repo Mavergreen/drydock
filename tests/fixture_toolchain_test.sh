@@ -223,7 +223,7 @@ runs() {
       for (o in built) {
         q = o; gsub(/[][\\.$*+?(){}|^\/]/, "\\\\&", q)
         if (o !~ /\//) q = "(\\./)?" q
-        re = "(^|[;&|`!{]|\\([ \t]|\\$\\(|(^|[ \t])(then|do|else|if|elif|exec)[ \t])[ \t]*((env[ \t]+)?([A-Za-z_][A-Za-z_0-9]*=[^ \t()`]*[ \t]+)+)?\"?" q "\"?([ \t]|$|[);<>])"
+        re = "(^|[;&|`!{]|\\([ \t]|\\$\\(|(^|[^-A-Za-z0-9_])(then|do|else|if|elif|exec)[ \t])[ \t]*((env[ \t]+)?([A-Za-z_][A-Za-z_0-9]*=[^ \t()`]*[ \t]+)+)?\"?" q "\"?([ \t]|$|[);<>])"
         if (m ~ re && !gated(n)) { print FNR ": " $0; break }
       }
     }' "$1" "$1"
@@ -278,10 +278,13 @@ grep -qF "$T/q left; $T/mkb untouched" "$T/err"
 DYLD_PRINT_LIBRARIES=1 "$T/q" 2>&1 | grep -q q
 env FOO=1 "$MKB" x
 before=$(sha "$T/q")
+if :;then "$T/helper" in out; fi
+for p in a;do "$T/helper" in out; done
+loads-opts-driver --exec "$T/helper" --exec-confine x f
 CTL
 got=$(runs "$TMP/runs.sh" | cut -d: -f1 | tr '\n' ' ')
-[ "$got" = "21 23 4 15 20 26 29 31 36 41 42 " ] && echo "ok control flags the ungated runs of what \$CC built, directly, through a variable, through a function building to its argument or behind env and assignments, and its builds for arm64 or an unnamed arch, only" ||
-  fail "runs control: flagged lines '$got', expected '21 23 4 15 20 26 29 31 36 41 42 '"
+[ "$got" = "21 23 4 15 20 26 29 31 36 41 42 44 45 " ] && echo "ok control flags the ungated runs of what \$CC built, directly, through a variable, through a function building to its argument or behind env and assignments, and its builds for arm64 or an unnamed arch, only" ||
+  fail "runs control: flagged lines '$got', expected 21 23 4 15 20 26 29 31 36 41 42 44 45 "
 
 if git -C "$ROOT" cat-file -e abe8d68 2>/dev/null; then
   mkdir "$TMP/ab" && git -C "$ROOT" archive abe8d68 tests | tar -x -C "$TMP/ab"

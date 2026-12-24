@@ -43,7 +43,8 @@ const char *mld_default_floor(char *out, size_t outlen); /* share/drydock/loads/
  *   confine   NULL, or a host directory: a path that would be read from the host
  *             outside it is never read; its row has status `outside`.
  *             Reads under `root` skip the check: root is the confinement there.
- *             A symlink in the path is followed only while it stays inside.
+ *             The path is resolved link by link, '..' after a link included; one
+ *             that leaves `confine` is `outside`, whether or not its target exists.
  *   exec_mode where @executable_path points. MLD_EXEC_UNKNOWN: nowhere known, so
  *             an @executable_path name, or an @rpath no found candidate satisfies
  *             while one candidate LC_RPATH uses @executable_path, is
