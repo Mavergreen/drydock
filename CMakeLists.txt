@@ -830,6 +830,9 @@ foreach(h mkchained mkminos mkrelmeth)
   target_include_directories(verdict-${h} PRIVATE src tests)
   target_compile_options(verdict-${h} PRIVATE -O2)
 endforeach()
+add_executable(verdict-mkbplist tests/mkbplist.c src/resources/bplist.c)
+target_include_directories(verdict-mkbplist PRIVATE src/resources)
+target_compile_options(verdict-mkbplist PRIVATE -O2)
 # platform: host-agnostic -- checks 6 and 7, --recaulk and --executable, and the lookup's parity with a host read.
 drydock_add_test(NAME verdict_loads COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_loads_test.sh
   "$<TARGET_FILE:verdict-inventory-driver>" "$<TARGET_FILE:loads-opts-driver>")
@@ -841,7 +844,7 @@ set_tests_properties(verdict_image PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRY
 drydock_add_test(NAME verdict_runtimes COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_runtimes_test.sh)
 set_tests_properties(verdict_runtimes PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
 drydock_add_test(NAME verdict_members COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_members_test.sh)
-set_tests_properties(verdict_members PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
+set_tests_properties(verdict_members PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE};DRYDOCK_MKBPLIST=$<TARGET_FILE:verdict-mkbplist>")
 if(APPLE)
   # platform: Apple only -- the same under guard malloc, so modern-smoke runs it on the installed arm64 tool.
   drydock_add_test(NAME verdict_walk_gmalloc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_walk_test.sh)

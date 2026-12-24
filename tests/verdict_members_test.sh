@@ -1,11 +1,12 @@
 #!/bin/sh
 # platform: host-agnostic -- drydock-verdict's checks of the other members: Info.plist (XML, and binary written by a
-#   helper built here with clang22 against bplist.c), a bundle's executable link, nibs through drydock-resources
+#   helper CMake builds against bplist.c), a bundle's executable link, nibs through drydock-resources
 #   check on committed NIBArchive fixtures, Assets.car and Electron apps; nothing it builds is run but that helper
-#   usage: verdict_members_test.sh   (DRYDOCK_VERDICT names the drydock-verdict to run)
+#   usage: verdict_members_test.sh   (DRYDOCK_VERDICT names the drydock-verdict to run, DRYDOCK_MKBPLIST the bplist writer)
 # Report assertions are on the report's exact bytes: one finding per line.
 set -u
 : "${DRYDOCK_VERDICT:?names the built drydock-verdict (CTest sets it)}"
+: "${DRYDOCK_MKBPLIST:?names the built bplist writer (CTest sets it)}"
 V=$DRYDOCK_VERDICT
 LC_ALL=C; export LC_ALL
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -78,19 +79,8 @@ EOF
 }
 mkdir "$T/run" "$T/stage" "$T/build"
 
-# A binary plist {KEY: VALUE}, written by bplist.c itself.
-cat >"$T/build/mkbplist.c" <<'EOF'
-#include "bplist.h"
-#include <stdio.h>
-#include <string.h>
-int main(int argc, char **argv) {
-    BpNode *d = bp_dict(); uint8_t *out; size_t n;
-    if (argc != 4 || bp_set(d, argv[2], bp_string(argv[3], strlen(argv[3]))) || bp_write(d, &out, &n)) return 1;
-    FILE *f = fopen(argv[1], "wb");
-    return !f || fwrite(out, 1, n, f) != n || fclose(f);
-}
-EOF
-"$HOST_CC" -O2 -I "$ROOT/src/resources" -o "$T/build/mkbplist" "$T/build/mkbplist.c" "$ROOT/src/resources/bplist.c" || exit 1
+# A binary plist {KEY: VALUE}, written by bplist.c itself: DRYDOCK_MKBPLIST OUT KEY VALUE.
+MKBPLIST=$DRYDOCK_MKBPLIST
 
 # ---- plist_version_compare (Review Focus 5): compared as numbers, never as text ----
 k=0
@@ -103,7 +93,7 @@ for form in xml binary; do
 	<string>$v</string>"
     else
       mkdir -p "$T/run/$d/X.app/Contents"
-      "$T/build/mkbplist" "$T/run/$d/X.app/Contents/Info.plist" LSMinimumSystemVersion "$v" || exit 1
+      "$MKBPLIST" "$T/run/$d/X.app/Contents/Info.plist" LSMinimumSystemVersion "$v" || exit 1
       [ "$(head -c 8 "$T/run/$d/X.app/Contents/Info.plist")" = bplist00 ] || { bad "plist_version_compare: $v binary" "not a bplist"; continue; }
     fi
     verdict $d $d
