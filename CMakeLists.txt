@@ -316,11 +316,17 @@ if(APPLE)
   mavericks_assert_binary_compatible(drydock-xcode)
 endif()
 
-# drydock-verdict: the walker's members today (--walk); the 10.9 verdict on them is milestone 2's.
+# drydock-verdict: whether an input runs on 10.9, from the walker's members (--walk lists them).
+add_library(drydock_verdict_core OBJECT src/verdict/jcs.c src/verdict/finding.c src/verdict/inventory.c
+  src/verdict/report.c src/verdict/check_arch.c src/verdict/check_examined.c)
+target_include_directories(drydock_verdict_core PRIVATE src)
+set_target_properties(drydock_verdict_core PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(drydock_verdict_core PRIVATE -O2 -Wall -Wextra -Werror)
 add_executable(drydock-verdict cli/drydock-verdict.c)
 set_target_properties(drydock-verdict PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock-verdict PRIVATE -O2 -Wall -Wextra -Werror)
-target_link_libraries(drydock-verdict PRIVATE drydockcore)
+target_compile_definitions(drydock-verdict PRIVATE DRYDOCK_VERDICT_VERSION="${MAVERICKS_VERSION}")
+target_link_libraries(drydock-verdict PRIVATE drydock_verdict_core drydockcore)
 if(APPLE)
   mavericks_assert_binary_compatible(drydock-verdict)
 endif()
@@ -747,6 +753,20 @@ endif()
 # byte for byte against tests/fixtures/walk/*.expected; its exits and --limits.
 drydock_add_test(NAME verdict_walk COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_walk_test.sh)
 set_tests_properties(verdict_walk PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
+# RFC 8785 canonical JSON, as the verdict's report is written.
+add_executable(verdict_jcs_test tests/verdict_jcs_test.c)
+set_target_properties(verdict_jcs_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(verdict_jcs_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(verdict_jcs_test PRIVATE drydock_verdict_core drydockcore)
+drydock_add_test(NAME verdict_jcs COMMAND verdict_jcs_test)
+# platform: host-agnostic -- the verdict's report and summary, its CLI, and what it stages, through a test-only driver.
+add_executable(verdict-inventory-driver tests/verdict-inventory-driver.c)
+set_target_properties(verdict-inventory-driver PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(verdict-inventory-driver PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(verdict-inventory-driver PRIVATE drydock_verdict_core drydockcore)
+drydock_add_test(NAME verdict_core COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_core_test.sh "${DRYDOCK_BIN}"
+  "$<TARGET_FILE:verdict-inventory-driver>")
+set_tests_properties(verdict_core PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
 if(APPLE)
   # platform: Apple only -- the same under guard malloc, so modern-smoke runs it on the installed arm64 tool.
   drydock_add_test(NAME verdict_walk_gmalloc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_walk_test.sh)

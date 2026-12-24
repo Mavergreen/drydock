@@ -1,0 +1,1 @@
+drydock-verdict says whether a file, bundle or directory is ready to try on 10.9 or lists its blockers, starting with images lacking an x86_64 slice.

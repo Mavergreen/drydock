@@ -120,9 +120,8 @@ exits() {  # NAME RC ERR-PATTERN ARG...: drydock-verdict ARG... exits RC, prints
     *) fail "$name: wanted exit $want and '$pat', got exit $rc, '$first'" ;;
   esac
 }
-USAGE='usage: drydock-verdict --walk *'
+USAGE='usage: drydock-verdict *'
 exits no_arguments 2 "$USAGE"
-exits no_mode 2 "$USAGE" outer.jar
 exits no_input 2 "$USAGE" --walk
 exits two_inputs 2 "$USAGE" --walk outer.jar deep.zip
 exits unknown_option 2 "$USAGE" --walk --frob outer.jar

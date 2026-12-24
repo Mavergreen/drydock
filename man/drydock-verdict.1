@@ -1,15 +1,107 @@
-.TH DRYDOCK-VERDICT 1 "2026-12-23" "Drydock" "User Commands"
+.TH DRYDOCK-VERDICT 1 "2026-12-24" "Drydock" "User Commands"
 .SH NAME
-drydock\-verdict \- list every member of a file, bundle or directory, nested containers included
+drydock\-verdict \- whether a file, bundle or directory is ready to try on OS X 10.9, or what stands in the way
 .SH SYNOPSIS
+.B drydock\-verdict
+.RI "[\-\-depth light|full] [\-\-recaulk DIR] [\-\-executable FILE] [\-\-report NEW_FILE] [\-\-floor FLOOR] [\-\-exports TABLE] [\-\-references DIR] [\-\-limits L] [\-\-] INPUT..."
+.br
 .B drydock\-verdict \-\-walk
 .RI "[\-\-limits DEPTH,MEMBERS,MEMBER_BYTES,TOTAL_BYTES,RATIO] [\-\-] INPUT"
 .SH DESCRIPTION
+\fBdrydock\-verdict INPUT...\fR answers \fBready to try\fR, or lists everything it finds that stands between each \fBINPUT\fR and OS X 10.9, each with a remedy.
+\fBINPUT\fR is a file or a directory, such as an app bundle, and anything nested in it: directories, fat Mach-O files, static archives, zips and jars, and ASARs.
+The verdict is static: nothing in \fBINPUT\fR is run or loaded.
+It only reads \fBINPUT\fR, and it runs the same on macOS and Linux.
+For identical inputs the report is identical, byte for byte, on every host, from any working directory, and wherever \fBINPUT\fR is.
+.PP
 \fBdrydock\-verdict \-\-walk INPUT\fR prints every member of \fBINPUT\fR, one row each, with its address, kind, size and SHA-256.
-\fBINPUT\fR is a file or a directory, such as an app bundle.
-The walk opens each container it finds, at any depth: directories, fat Mach-O files, static archives, zips and jars, and ASARs.
-It only reads, and it runs the same on macOS and Linux.
-For identical inputs the output is identical, byte for byte, on every host, from any working directory, and whether \fBINPUT\fR is named relatively or absolutely.
+.SH OPTIONS
+.TP
+\fB\-\-depth light\fR|\fBfull\fR
+\fBlight\fR, the default, checks everything but the strict Objective-C analysis, and lists that as not checked.
+.TP
+\fB\-\-recaulk\fR \fIDIR\fR
+An unpacked Recaulk installation, whose exports a remedy may redirect to.
+A file, a tarball included, is refused: unpack it and name the directory.
+.TP
+\fB\-\-executable\fR \fIFILE\fR
+The program that loads the members of \fBINPUT\fR, such as a JVM\(aqs \fBjava\fR.
+The report records its name and SHA-256.
+.TP
+\fB\-\-report\fR \fINEW_FILE\fR
+Writes the report there, as a new file: an existing one is never replaced.
+It is written only when the exit status is 0 or 1.
+.TP
+\fB\-\-floor\fR \fIFLOOR\fR, \fB\-\-exports\fR \fITABLE\fR
+The 10.9 floor and exports tables.
+By default, \fBshare/drydock/loads/reference/floor.tsv\fR beside the installed binary, and \fBexports.tsv.gz\fR beside the floor table.
+.TP
+\fB\-\-references\fR \fIDIR\fR
+The Objective-C reference set, a directory.
+.TP
+\fB\-\-limits\fR \fIL\fR
+The walk\(aqs limits, as under \fBLimits\fR.
+.TP
+\fB\-\-\fR
+Ends the options, for an \fBINPUT\fR whose name starts with \fB\-\fR.
+.SH CHECKS
+Every member is walked once, and each member a check reads is copied into a private temporary directory, removed before the program exits.
+Each zip, jar or ASAR, each directory \fBINPUT\fR and each single-file \fBINPUT\fR is copied as a directory of its own, so a Mach-O\(aqs \fB@loader_path\fR finds its siblings in its own container.
+A fat file is copied as its x86_64 slice.
+When it also holds an x86_64h slice, which 10.9 runs, a second copy holds that slice, and the checks judge both.
+.IP \[bu] 2
+\fBarch\fR, a blocker: a Mach-O with neither an x86_64 nor an x86_64h slice.
+The subject names its slices.
+The remedy is \fBrebuild\fR, for x86_64.
+A thin x86_64h image is judged as it is.
+.IP \[bu] 2
+\fBexamined\fR, a blocker: a member the walk could not open or read, whose kind a check reads: a directory, container or Mach-O by its content, or by its extension (\fB.zip\fR, \fB.jar\fR, \fB.asar\fR, \fB.dylib\fR, \fB.so\fR, \fB.node\fR, \fB.bundle\fR, \fB.jnilib\fR, \fB.plist\fR, \fB.nib\fR) when its bytes were not read.
+The subject is the walk\(aqs problem, and the remedy \fBnone-known\fR.
+An ASAR\(aqs member that is \fBunpacked file not reachable\fR is a note instead, when its \fB.asar.unpacked\fR sibling was walked in the same container, which is judged at its own address.
+A link with a problem is a note.
+A member that cannot be copied, for a name that is not a path inside its container, or that differs from another\(aqs only in case, is \fBcannot be staged:\fR and the reason.
+When a check fails on one image, that image gets an \fBexamined\fR blocker whose subject is the check and why, and every other image is still judged.
+.IP \[bu] 2
+\fBout-of-scope\fR, a note for each \fBINPUT\fR: the members no check covers, counted by lowercased extension, \fB(none)\fR or \fB(other)\fR, and as \fBobject\fR (Mach-O objects and archive members), \fBdsym\fR, \fBkext\fR, and \fBslice:\fIARCH\fR for a fat file\(aqs slices other than x86_64 and x86_64h.
+10.9\(aqs dyld loads none of them.
+.IP \[bu] 2
+\fBobjc\fR, speculative: at \fBlight\fR depth, each Mach-O image, as not checked.
+.IP \[bu] 2
+\fBrecaulk\fR, a note: without \fB\-\-recaulk\fR, Recaulk remedies were not checked.
+.SH REPORT
+The report is RFC 8785 canonical JSON: UTF-8, object keys in bytewise order, no whitespace and no trailing newline.
+It holds no host path, timestamp or floating-point number.
+A string\(aqs byte that is not UTF-8 is written as U+FFFD.
+Its keys:
+.IP \[bu] 2
+\fBschema\fR: 1; \fBtool\fR: \fBdrydock\-verdict\fR and its version; \fBresult\fR: \fBready-to-try\fR or \fBblockers\fR.
+.IP \[bu] 2
+\fBinputs\fR: each \fBINPUT\fR\(aqs \fBaddress\fR, \fBkind\fR and \fBsha256\fR (null for a directory).
+.IP \[bu] 2
+\fBoptions\fR: \fBdepth\fR, \fBrecaulk\fR, and \fBexecutable\fR, its \fBname\fR and \fBsha256\fR, or null.
+.IP \[bu] 2
+\fBreferences\fR: \fBfloor_sha256\fR, \fBexports_sha256\fR and \fBobjc_manifest_sha256\fR (null without one).
+.IP \[bu] 2
+\fBfindings\fR, in bytewise order of \fBaddress\fR, \fBcheck\fR and \fBsubject\fR, each key unique: of findings that share one, the second and later add \fB #2\fR, \fB #3\fR... to their subject.
+A finding holds \fBseverity\fR (\fBblocker\fR, \fBspeculative\fR or \fBnote\fR), \fBlowered\fR (measured after the classic lowering of chained fixups), \fBevidence\fR (each value a string or a list of strings), \fBremedy\fR and \fBalternatives\fR.
+A remedy holds \fBkind\fR (\fBretarget\fR, \fBrecipe\fR, \fBtool\fR, \fBback-fill\fR, \fBrebuild\fR or \fBnone-known\fR), \fBtext\fR, \fBlines\fR, \fBtool\fR, \fBprovider\fR and \fBspeculative\fR.
+A finding with nothing to do has a null remedy.
+An address is a member\(aqs, as under \fBAddresses\fR, with \fB!x86_64\fR or \fB!x86_64h\fR for a fat file judged by both slices; a finding about the whole run has the empty address.
+.IP \[bu] 2
+\fBdraft_recipe\fR: the recipe remedies\(aq lines, by address, and \fBdraft_recipe_note\fR, that they were derived from static findings and never tested.
+.SH SUMMARY
+Standard output gets, for each \fBINPUT\fR, \fIINPUT\fB: ready to try\fR or \fIINPUT\fB: \fIN\fB blockers, \fIM\fB speculative, \fIK\fB notes\fR, counting the run\(aqs own findings with each.
+Then a line per finding, tab-separated, escaped as \fB\-\-walk\fR\(aqs rows are:
+.IP
+.nf
+SEVERITY	ADDRESS	CHECK	SUBJECT	REMEDY-KIND: TEXT
+\fR
+.fi
+.PP
+with \fB\-\fR for a null remedy.
+When there are recipe remedies, \fBdraft recipe (derived from static findings, never tested):\fR follows, each address as a \fB#\fR line before its lines.
+.SH WALK
+\fBdrydock\-verdict \-\-walk\fR lists the members the verdict judges, as they are read.
 .PP
 A container comes before its members.
 Its members come in the bytewise order of their names, after normalization to NFC.
@@ -102,7 +194,14 @@ A container deeper than 8 is listed, but not opened.
 \fBRATIO\fR: a deflated zip member's uncompressed size may be at most 1000 times its compressed size.
 .PP
 A member over a limit is listed with a problem.
-Past the member limit, the walk stops.
+Past the member limit, the walk stops, and no member after it is listed.
+A limit of 0 is a limit:
+\fBDEPTH\fR 0 opens \fBINPUT\fR alone;
+\fBMEMBERS\fR 0 lists \fBINPUT\fR as \fBtoo many members in the input\fR and stops;
+\fBMEMBER_BYTES\fR and \fBTOTAL_BYTES\fR 0 refuse any member with a byte in it, \fBINPUT\fR included;
+\fBRATIO\fR 0 refuses every deflated zip member that is not empty.
+.PP
+Each container on the path from \fBINPUT\fR to the member being read is held whole in memory, so the walk may hold up to (\fBDEPTH\fR + 1) \(mu \fBMEMBER_BYTES\fR at once.
 \fB\-\-limits\fR sets all five, as decimal numbers separated by commas.
 The defaults are:
 .IP
@@ -198,13 +297,30 @@ When two members of one container have the same name, in any kind of container, 
 Inputs are taken to be what a vendor shipped.
 Malformed input never makes the walk read out of bounds, but an input crafted to hide a member from it is out of scope.
 .SH EXIT STATUS
+The verdict:
+.IP \[bu] 2
+0: ready to try: no blocker.
+Speculative findings and notes do not block.
+.IP \[bu] 2
+1: at least one blocker.
+.IP \[bu] 2
+2: a usage error: no \fBINPUT\fR, an unknown or repeated option, \fB\-\-depth\fR other than \fBlight\fR or \fBfull\fR, malformed \fB\-\-limits\fR, a \fB\-\-report\fR that exists, a \fB\-\-recaulk\fR that is not a directory, an \fBINPUT\fR that names the filesystem root, or an \fBINPUT\fR that is a tarball by its content (a gzip stream, or a \fBustar\fR archive), which is said as
+.IP
+.nf
+drydock\-verdict does not read tarballs: unpack it and name the directory
+\fR
+.fi
+.IP \[bu] 2
+4: a required input cannot be measured: an \fBINPUT\fR, the floor or exports table, \fB\-\-references\fR, \fB\-\-recaulk\fR or \fB\-\-executable\fR cannot be read, the temporary directory or the report cannot be written, or out of memory.
+It is said on stderr.
+.PP
+\fB\-\-walk\fR:
 .IP \[bu] 2
 0: no member has a problem.
 .IP \[bu] 2
 1: some member has a problem.
-Every member is still printed.
 .IP \[bu] 2
-2: a usage error: no \fB\-\-walk\fR, no \fBINPUT\fR or more than one, an unknown or repeated option, or malformed \fB\-\-limits\fR.
+2: a usage error: no \fBINPUT\fR or more than one, an option of the verdict, an unknown or repeated option, malformed \fB\-\-limits\fR, or an \fBINPUT\fR that names the filesystem root.
 .IP \[bu] 2
 4: cannot measure: \fBINPUT\fR cannot be read, the output cannot be written, or out of memory.
 It is said on stderr.

@@ -1,0 +1,29 @@
+/* checks.h -- every check task adds one function with this shape. */
+#ifndef DRYDOCK_VERDICT_CHECKS_H
+#define DRYDOCK_VERDICT_CHECKS_H
+
+#include "finding.h"
+#include "inventory.h"
+#include "loads.h"
+
+struct vd_recaulk;
+typedef struct {
+    const vd_inventory *inv; vd_findings *fs;
+    const mld_floor *floor; const mld_exports *ex;
+    int full;                        /* --depth full */
+    const struct vd_recaulk *recaulk; /* NULL without --recaulk */
+    const char *executable;
+    const char *references;
+} vd_ctx;
+int vd_check_arch(vd_ctx *c);      /* 0, or 4 out of memory */
+int vd_check_examined(vd_ctx *c);  /* unexamined and out-of-scope members */
+int vd_check_skipped(vd_ctx *c);   /* what this run did not check: objc at light depth, Recaulk remedies */
+
+/* The image at ADDRESS was not examined by CHECK, for WHY: a blocker, remedy none-known. 0, or 4 out of memory. */
+int vd_not_examined(vd_ctx *c, const char *address, const char *check, const char *why);
+
+/* A Mach-O member 10.9's dyld could load: a thin image or a fat file, not in an archive, a .dSYM or a .kext, and
+ * not an object, dSYM or kext by its filetype. */
+int vd_is_image(const vd_member *m);
+
+#endif

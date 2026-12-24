@@ -185,6 +185,14 @@ put('hostile.asar', asar(None, b'ABC', raw_json=r'{"files":{"..":{"files":{"x":{
     r'"bad\u0000dir":{"files":{"inner":{"size":1,"offset":"0"}}}}}'))
 
 put('asar-in.zip', zf([('app.asar', unpacked_asar, S), ('m.asar', members_asar, D)]))
+# The same ASAR beside its .asar.unpacked files, in one zip: what the verdict judges at the sibling's address.
+put('asar-unpacked-in.zip', zf([('app.asar', unpacked_asar, S), ('app.asar.unpacked/dir/u.txt', b'u' * 99, S),
+                                ('app.asar.unpacked/native.node', bytes(4000), D)]))
+# Three members named a.dylib, an x86_64 MH_DYLIB header: the second and third are each a duplicate name.
+x86_dylib = struct.pack('<IiiIIIII', 0xfeedfacf, 0x01000007, 3, 6, 0, 0, 0, 0)
+put('dup-dylib.zip', raw([{'name': b'a.dylib', 'data': x86_dylib} for _ in range(3)]))
+# Members of kinds no check covers.
+put('out-of-scope.zip', zf([('A.class', b'\xca\xfe\xba\xbe\x00\x00\x00\x34', S), ('b.js', b'1\n', S), ('c.png', b'\x89PNG\r\n', S)]))
 
 # fixture.macho's bytes as both slices: the walker names a slice by its fat entry, not its contents.
 up = lambda n: -(-n // 4096) * 4096

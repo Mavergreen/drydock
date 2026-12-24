@@ -1,28 +1,46 @@
 /*
- * drydock-verdict -- what a file, bundle or directory holds, member by member, on the way to whether it runs on
- * OS X 10.9.
+ * drydock-verdict -- whether a file, bundle or directory runs on OS X 10.9, or everything that stands in the way.
  *
- *   drydock-verdict --walk [--limits DEPTH,MEMBERS,MEMBER_BYTES,TOTAL_BYTES,RATIO] INPUT
- *     prints every member of INPUT (a directory and what it holds, a fat or thin Mach-O, a static archive, a zip or
- *     jar, an ASAR, nested in any of these), one TSV row each under the header "address kind size sha256 problem".
- *     Addresses start at INPUT's own name, wherever INPUT is and however it is named.
+ *   drydock-verdict [--depth light|full] [--recaulk DIR] [--executable FILE] [--report NEW_FILE] [--floor FLOOR]
+ *                   [--exports TABLE] [--references DIR] [--limits L] [--] INPUT...
+ *     prints a summary, a line per INPUT and a line per finding, and with --report writes the findings as RFC 8785
+ *     JSON to a new file. Exit 0 ready to try; 1 blockers; 2 usage; 4 a required input cannot be measured.
  *
- * Exit 0 no member has a problem; 1 some member has one; 2 usage, or malformed --limits; 4 INPUT cannot be read, the
- * output cannot be written, or out of memory.
+ *   drydock-verdict --walk [--limits DEPTH,MEMBERS,MEMBER_BYTES,TOTAL_BYTES,RATIO] [--] INPUT
+ *     prints every member of INPUT, one TSV row each under the header "address kind size sha256 problem".
+ *     Exit 0 no member has a problem; 1 some member has one; 2 usage, or malformed --limits; 4 INPUT cannot be
+ *     read, the output cannot be written, or out of memory.
  */
-/* platform: realpath and chdir under -std=c99: _XOPEN_SOURCE on glibc, _DARWIN_C_SOURCE keeps the rest visible on a Mac */
+/* platform: realpath, chdir and link under -std=c99: _XOPEN_SOURCE on glibc, _DARWIN_C_SOURCE keeps the rest
+ * visible on a Mac */
 #define _XOPEN_SOURCE 700
 #define _DARWIN_C_SOURCE
+#include <CommonCrypto/CommonDigest.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+#include "atomic_write.h"
+#include "loads.h"
+#include "verdict/checks.h"
+#include "verdict/inventory.h"
+#include "verdict/report.h"
 #include "walk.h"
 
+#ifndef DRYDOCK_VERDICT_VERSION
+#define DRYDOCK_VERDICT_VERSION "0"
+#endif
+
 static int usage(void) {
-    fprintf(stderr, "usage: drydock-verdict --walk [--limits DEPTH,MEMBERS,MEMBER_BYTES,TOTAL_BYTES,RATIO] INPUT\n");
+    fprintf(stderr, "usage: drydock-verdict [--depth light|full] [--recaulk DIR] [--executable FILE] [--report NEW_FILE]\n"
+                    "                       [--floor FLOOR] [--exports TABLE] [--references DIR] [--limits L] [--] INPUT...\n"
+                    "       drydock-verdict --walk [--limits DEPTH,MEMBERS,MEMBER_BYTES,TOTAL_BYTES,RATIO] [--] INPUT\n");
     return 2;
 }
 
@@ -99,44 +117,11 @@ static int put_row(const mw_member *m, void *ctx) {
     return ferror(stdout) ? 1 : 0;
 }
 
-/* The directory to walk INPUT from (NULL: here) and the name to walk, which becomes the root address: INPUT's last
- * component, or for one that is "." or "..", its real directory's name. Both point into *buf. */
-static int split_input(const char *input, char **buf, const char **dir, const char **name) {
-    size_t n = strlen(input);
-    char *s, *slash;
-    while (n > 1 && input[n - 1] == '/') n--;
-    if (!(s = malloc(n + 1))) return -1;
-    memcpy(s, input, n);
-    s[n] = '\0';
-    slash = strrchr(s, '/');
-    const char *last = slash ? slash + 1 : s;
-    if (!strcmp(last, ".") || !strcmp(last, "..")) {
-        char *real = realpath(s, NULL);
-        free(s);
-        if (!real) { *buf = NULL; return 1; }
-        s = real;
-        slash = strrchr(s, '/');
-    }
-    *buf = s;
-    if (!slash || slash[1] == '\0') {   /* a bare name, or "/" itself */
-        *dir = NULL;
-        *name = s;
-    } else if (slash == s) {
-        *dir = "/";
-        *name = slash + 1;
-    } else {
-        *slash = '\0';
-        *dir = s;
-        *name = slash + 1;
-    }
-    return 0;
-}
-
 static int walk(const char *input, const mw_limits *lim) {
     char *buf;
     const char *dir, *name;
     walk_out o = { 0, 0 };
-    int rc = split_input(input, &buf, &dir, &name);
+    int rc = vd_split_input(input, &buf, &dir, &name);
     if (rc < 0) { fprintf(stderr, "drydock-verdict: out of memory\n"); return 4; }
     if (rc > 0 || (dir && chdir(dir) != 0)) {
         free(buf);
@@ -155,24 +140,189 @@ static int walk(const char *input, const mw_limits *lim) {
     return o.problems ? 1 : 0;
 }
 
+/* 1 when INPUT names the filesystem root. */
+static int names_root(const char *input) {
+    char *buf;
+    const char *dir, *name;
+    if (vd_split_input(input, &buf, &dir, &name) != 0) return 0;
+    int root = !strcmp(name, "/");
+    free(buf);
+    return root;
+}
+
+/* 1 when INPUT is a file whose content is a gzip stream or a ustar archive. */
+static int is_tarball(const char *input) {
+    unsigned char b[512];
+    struct stat st;
+    int fd = open(input, O_RDONLY | O_NONBLOCK);
+    if (fd < 0) return 0;
+    ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? read(fd, b, sizeof b) : 0;
+    close(fd);
+    return (n >= 2 && b[0] == 0x1f && b[1] == 0x8b) || (n >= 262 && !memcmp(b + 257, "ustar", 5));
+}
+
+/* The SHA-256 of a regular file's bytes. 0, or -1 when it cannot be read. */
+static int sha256_file(const char *path, unsigned char out[32]) {
+    int fd = open(path, O_RDONLY | O_NONBLOCK);
+    struct stat st;
+    if (fd < 0) return -1;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return -1; }
+    CC_SHA256_CTX c;
+    CC_SHA256_Init(&c);
+    unsigned char b[65536];
+    ssize_t r;
+    while ((r = read(fd, b, sizeof b)) > 0) CC_SHA256_Update(&c, b, (CC_LONG)r);
+    close(fd);
+    if (r < 0) return -1;
+    CC_SHA256_Final(out, &c);
+    return 0;
+}
+
+/* Writes BUF as REPORT, a new file: never over one that exists, and never half-written. 0, or -1 said on stderr. */
+static int write_report(const char *report, const uint8_t *buf, size_t n) {
+    struct wa_staged s;
+    if (wa_stage(report, buf, n, &s) != 0) return -1;
+    if (link(s.tmp, s.target) != 0) {
+        fprintf(stderr, "drydock-verdict: %s: cannot be written: %s\n", report, strerror(errno));
+        wa_abort(&s);
+        return -1;
+    }
+    wa_abort(&s);
+    return 0;
+}
+
+typedef struct {
+    const char *depth, *recaulk, *executable, *report, *floor, *exports, *references;
+} verdict_opts;
+
+static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o, const mw_limits *lim) {
+    char where[PATH_MAX], beside[PATH_MAX];
+    struct stat st;
+    for (int i = 0; i < ninputs; i++)
+        if (is_tarball(inputs[i])) {
+            fprintf(stderr, "drydock-verdict does not read tarballs: unpack it and name the directory\n");
+            return 2;
+        }
+    if (o->report && lstat(o->report, &st) == 0) {
+        fprintf(stderr, "drydock-verdict: %s exists: --report writes a new file\n", o->report);
+        return 2;
+    }
+    if (o->recaulk) {
+        if (stat(o->recaulk, &st) != 0) { fprintf(stderr, "drydock-verdict: --recaulk %s: cannot be read\n", o->recaulk); return 4; }
+        if (!S_ISDIR(st.st_mode)) {
+            fprintf(stderr, "drydock-verdict: --recaulk %s is not a directory: unpack it and name the directory\n", o->recaulk);
+            return 2;
+        }
+    }
+    if (o->references && (stat(o->references, &st) != 0 || !S_ISDIR(st.st_mode))) {
+        fprintf(stderr, "drydock-verdict: --references %s: not a directory that can be read\n", o->references);
+        return 4;
+    }
+    unsigned char exe_sha[32], floor_sha[32], exports_sha[32];
+    const char *exe_name = NULL;
+    if (o->executable) {
+        if (sha256_file(o->executable, exe_sha) != 0) {
+            fprintf(stderr, "drydock-verdict: --executable %s: cannot be read\n", o->executable);
+            return 4;
+        }
+        exe_name = strrchr(o->executable, '/') ? strrchr(o->executable, '/') + 1 : o->executable;
+    }
+    const char *floor_path = o->floor, *exports_path = o->exports;
+    if (!floor_path && !(floor_path = mld_default_floor(where, sizeof where))) {
+        fprintf(stderr, "drydock-verdict: no floor table beside this binary "
+                        "(share/drydock/loads/reference/floor.tsv); name one with --floor\n");
+        return 4;
+    }
+    if (!exports_path) {
+        const char *slash = strrchr(floor_path, '/');
+        int dir = slash ? (int)(slash - floor_path) + 1 : 0;
+        if ((size_t)snprintf(beside, sizeof beside, "%.*sexports.tsv.gz", dir, floor_path) >= sizeof beside) {
+            fprintf(stderr, "drydock-verdict: %s: the path is too long\n", floor_path);
+            return 4;
+        }
+        exports_path = beside;
+    }
+    if (sha256_file(floor_path, floor_sha) != 0) { fprintf(stderr, "drydock-verdict: --floor %s: cannot be read\n", floor_path); return 4; }
+    if (sha256_file(exports_path, exports_sha) != 0) {
+        fprintf(stderr, "drydock-verdict: --exports %s: cannot be read\n", exports_path);
+        return 4;
+    }
+    mld_floor *floor = NULL;
+    mld_exports *ex = NULL;
+    if (mld_floor_open(floor_path, &floor) != MLD_OK) return 4;
+    if (mld_exports_open(exports_path, floor, &ex) != MLD_OK) { mld_floor_free(floor); return 4; }
+
+    vd_inventory inv;
+    vd_findings *fs = vd_findings_new();
+    int rc = fs ? vd_inventory_build(inputs, ninputs, lim, &inv) : MW_NOMEM;
+    int exit_rc = 4;
+    if (rc == MW_UNREADABLE) fprintf(stderr, "drydock-verdict: %s: cannot be read\n", inputs[inv.bad_input]);
+    else if (rc == MW_NOMEM) fprintf(stderr, "drydock-verdict: out of memory\n");
+    else if (rc == MW_OK) {
+        vd_ctx c = { &inv, fs, floor, ex, !strcmp(o->depth, "full"), NULL, o->executable, o->references };
+        if (vd_check_arch(&c) || vd_check_examined(&c) || vd_check_skipped(&c) || vd_findings_sort(fs))
+            fprintf(stderr, "drydock-verdict: out of memory\n");
+        else {
+            vd_report_meta meta = { "drydock-verdict " DRYDOCK_VERDICT_VERSION, c.full, exe_name, exe_sha, floor_sha,
+                                    exports_sha, NULL };
+            uint8_t *json = NULL;
+            size_t n = 0;
+            if (o->report && vd_report_json(&inv, fs, &meta, &json, &n) != 0)
+                fprintf(stderr, "drydock-verdict: out of memory\n");
+            else if (o->report && write_report(o->report, json, n) != 0)
+                ;
+            else if (vd_summary(stdout, &inv, fs) != 0 || fflush(stdout) != 0)
+                fprintf(stderr, "drydock-verdict: cannot write the output\n");
+            else
+                exit_rc = vd_count(fs, VD_BLOCKER) ? 1 : 0;
+            free(json);
+        }
+    }
+    if (fs) vd_inventory_free(&inv);
+    vd_findings_free(fs);
+    mld_exports_free(ex);
+    mld_floor_free(floor);
+    return exit_rc;
+}
+
 int main(int argc, char **argv) {
-    const char *input = NULL, *limits = NULL;
-    int mode_walk = 0, options = 1;
+    const char *limits = NULL;
+    const char **inputs = calloc((size_t)argc, sizeof *inputs);
+    int ninputs = 0, mode_walk = 0, options = 1;
+    verdict_opts o = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
     mw_limits lim = MW_DEFAULT_LIMITS;
+    if (!inputs) { fprintf(stderr, "drydock-verdict: out of memory\n"); return 4; }
+    struct { const char *flag; const char **slot; } valued[] = {
+        { "--limits", &limits }, { "--depth", &o.depth }, { "--recaulk", &o.recaulk }, { "--executable", &o.executable },
+        { "--report", &o.report }, { "--floor", &o.floor }, { "--exports", &o.exports }, { "--references", &o.references },
+    };
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
-        if (options && !strcmp(a, "--")) options = 0;
-        else if (options && !strcmp(a, "--walk") && !mode_walk) mode_walk = 1;
-        else if (options && !strcmp(a, "--limits") && !limits && i + 1 < argc) limits = argv[++i];
-        else if (options && a[0] == '-' && a[1]) return usage();
-        else if (input) return usage();
-        else input = a;
+        if (options && !strcmp(a, "--")) { options = 0; continue; }
+        if (options && !strcmp(a, "--walk") && !mode_walk) { mode_walk = 1; continue; }
+        if (options && a[0] == '-' && a[1]) {
+            size_t k = 0;
+            while (k < sizeof valued / sizeof *valued && strcmp(a, valued[k].flag)) k++;
+            if (k == sizeof valued / sizeof *valued || *valued[k].slot || i + 1 >= argc) return usage();
+            *valued[k].slot = argv[++i];
+            continue;
+        }
+        inputs[ninputs++] = a;
     }
-    if (!mode_walk || !input) return usage();
+    if (!ninputs) return usage();
+    if (mode_walk && (ninputs > 1 || o.depth || o.recaulk || o.executable || o.report || o.floor || o.exports || o.references))
+        return usage();
+    if (!o.depth) o.depth = "light";
+    if (strcmp(o.depth, "light") && strcmp(o.depth, "full")) return usage();
     if (limits && parse_limits(limits, &lim)) {
         fprintf(stderr, "drydock-verdict: malformed --limits: '%s' is not DEPTH,MEMBERS,MEMBER_BYTES,TOTAL_BYTES,RATIO, "
                         "five decimal numbers\n", limits);
         return 2;
     }
-    return walk(input, &lim);
+    for (int i = 0; i < ninputs; i++)
+        if (names_root(inputs[i])) {
+            fprintf(stderr, "drydock-verdict: %s names the filesystem root; name what to judge inside it\n", inputs[i]);
+            return 2;
+        }
+    return mode_walk ? walk(inputs[0], &lim) : verdict(inputs, ninputs, &o, &lim);
 }

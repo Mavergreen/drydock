@@ -138,6 +138,10 @@ drydock-objc analyze --artifact MyApp.app/Contents/MacOS/MyApp --root MyApp.app 
 | `unresolved` | Drydock can't tell | Check by hand |
 | `unsupported` | Fails on 10.9 | Fix this |
 
+### Ask whether an app is ready to try on 10.9
+
+`drydock-verdict MyApp.app` prints `MyApp.app: ready to try`, or every blocker it finds with a remedy; `--report verdict.json` writes them as canonical JSON.
+
 ### List what an Xcode project builds
 
 Name the targets, and Drydock reads each one's Sources, Headers and Resources build phases from the project file:
