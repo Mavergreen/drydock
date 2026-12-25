@@ -15,7 +15,7 @@ trap 'rc=$?; chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"; [ "$rc" -ne 0 ] || [ 
 fail=0
 ok() { echo "PASS $1"; }
 bad() { echo "FAIL $1"; fail=$((fail + 1)); }
-sha() { shasum -a 256 < "$1" | cut -d' ' -f1; }
+sha() { s=$(shasum -a 256 <"$1" 2>/dev/null || sha256sum <"$1"); echo "${s%% *}"; }
 hexat() { od -An -tx1 -v -j "$2" -N "$3" "$1" | tr -d ' \n'; }   # FILE OFFSET LENGTH: lowercase hex
 put() { printf "$3" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null; }   # FILE OFFSET OCTAL-ESCAPED-BYTES
 # expect WANT LABEL CMD...: runs CMD, leaving its output in $T/out and $T/err

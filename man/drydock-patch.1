@@ -25,16 +25,23 @@ Exits 1 if any target is \fBother\fR.
 \fBverify\fR
 Writes nothing.
 Checks that each target is at \fBbase\fR or \fBresult\fR, that each hunk\(aqs expected bytes are there, that applying (or removing) the hunks in memory gives the other hash, and that the manifest\(aqs \fBsignature\fR declaration matches the result\(aqs load commands.
-Then prints one line per hunk, \fBhunk N ARCH 0xOFF LEN SEG,SECT\fR, where \fBSEG,SECT\fR is \fB\-\fR for the header and load commands, and one summary line per group with its labels.
+Then prints, for each target:
+.IP \[bu] 2
+a line \fBMANIFEST: PATH at base|result; result|base simulated and hash-checked; signature OUTCOME\fR;
+.IP \[bu] 2
+one line per hunk, \fBhunk N ARCH 0xOFF LEN SEG,SECT\fR, where \fBSEG,SECT\fR is \fB\-\fR for the header and load commands, \fB(no segment)\fR for bytes in no segment, \fB?\fR where the place cannot be worked out, and \fBSEG,\-\fR for a segment with no section there;
+.IP \[bu] 2
+one line per group, \fBgroup N (K hunks): LABEL...\fR, saying \fB(no labels)\fR when it has none and ending in \fB[from PATH]\fR when it names a report.
 .TP
 \fBapply\fR
 For a target at \fBbase\fR, applies the hunks and replaces the file.
-A target already at \fBresult\fR is reported \fBalready applied\fR and left alone.
+Each target replaced is reported \fBMANIFEST: PATH: applied\fR.
+A target already at \fBresult\fR is reported \fBMANIFEST: PATH: already applied\fR and left alone.
 A target at neither hash is refused.
 .TP
 \fBremove\fR
 The reverse: for a target at \fBresult\fR, inverts the hunks, checks the \fBbase\fR hash, and replaces the file.
-A target already at \fBbase\fR is reported \fBalready removed\fR.
+Each is reported \fBMANIFEST: PATH: removed\fR, or \fBMANIFEST: PATH: already removed\fR for a target already at \fBbase\fR.
 Both ends are pinned by hash, so no copy of the original is stored.
 .SH OPTIONS
 .TP
