@@ -65,7 +65,7 @@ static int status_of(int code) {
 }
 
 /* Ingests (STATUS, REPORT) at "a.dylib" into fresh findings: N of them, the first copied to *F's fields. */
-typedef struct { size_t n; char check[64], subject[512], subject2[512], ev[1024]; vd_severity sev; } got;
+typedef struct { size_t n; char check[64], subject[512], subject2[512], ev[2048]; vd_severity sev; } got;
 static got ingest(int status, const char *report, int *rc) {
     got g;
     memset(&g, 0, sizeof g);
