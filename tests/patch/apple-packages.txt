@@ -1,0 +1,5 @@
+# NAME URL SHA256 SIGNER-or-pinned-by-hand
+# Apple's flat component .pkgs on swcdn (the 10.9 sucatalog's own URLs). Both are signed "Software Update", which
+# verify-apple-pkg.sh refuses, so each is pinned by SHA-256 alone.
+OSXUpdCombo10.9.5 https://swcdn.apple.com/content/downloads/41/12/041-84840-A_9NPY3QLRS5/ra9ws3o97ddxpk5terpvq4j7994ex3582a/OSXUpdCombo10.9.5.pkg 4c098738e57bab188aeedf8c7a6498a2c8ef004ff061e752decfe6c806d75452 pinned-by-hand
+SecUpd2016-004Mavericks https://swcdn.apple.com/content/downloads/63/01/041-88446-A_AI0EXM8N26/wlglj8xbhacww0zt8rtv5n1o9dkpl72ozq/SecUpd2016-004Mavericks.pkg fd71517772928b35e773276b300ef30e0d264ed9d030bf3862625cab5513d1b5 pinned-by-hand
