@@ -9,6 +9,8 @@
 #          read, or a usage error. A failed URL says "stop and ask" and tries no other source.
 #          Apple's bytes are never committed. Reading is only ever pkg_read.sh payload: no pkgutil, xar or
 #          bsdtar fallback, so one reader decides what these packages contain on every host.
+#          Today pkg_read.sh cannot read them: the fix is in stevedore (bzip2 xar entries) and in shipyard's
+#          pkg_read.sh (its payload step runs gzip -dc, which GNU gzip will not do on a bzip2 cpio).
 set -eu
 LC_ALL=C; export LC_ALL
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -21,6 +23,8 @@ if command -v shasum >/dev/null 2>&1; then hash256() { shasum -a 256 "$1" | cut 
 elif command -v sha256sum >/dev/null 2>&1; then hash256() { sha256sum "$1" | cut -c1-64; }
 else echo "fetch-originals: no SHA-256 tool (shasum or sha256sum)" >&2; exit 2; fi
 mkdir -p "$OUT" || exit 2
+# A stale file from an earlier run could pass the hash check for a file this run failed to extract.
+[ -z "$(ls -A "$OUT")" ] || { echo "fetch-originals: $OUT is not empty; give it a fresh directory" >&2; exit 2; }
 OUT="$(cd "$OUT" && pwd)"
 
 # Fetch and check every package that originals.txt names, once.
@@ -46,7 +50,6 @@ for name in $pkgs; do
 done
 
 # One Payload pass per component, for all of its targets.
-rc=0
 combos="$(grep -v '^#' "$HERE/originals.txt" | awk 'NF { print $2, $3 }' | sort -u)"
 echo "$combos" | while read -r name comp; do
   sha="$(awk -v n="$name" '$1 == n { print $3 }' "$HERE/apple-packages.txt")"
@@ -55,7 +58,7 @@ echo "$combos" | while read -r name comp; do
     set -- "$@" ".$t"
   done
   sh "$@" || {
-    echo "fetch-originals: pkg_read.sh could not read $CACHE/pkgs/$sha/$name.pkg: needs a stevedore with bzip2 support" >&2
+    echo "fetch-originals: pkg_read.sh could not read $CACHE/pkgs/$sha/$name.pkg (see above); these pkgs need a stevedore and a shipyard pkg_read.sh that read bzip2 xar entries and bzip2 cpio payloads" >&2
     exit 2; }
 done || exit 2
 
