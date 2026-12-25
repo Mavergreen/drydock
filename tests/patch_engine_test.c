@@ -242,6 +242,20 @@ static const hs TEXT2[] = { { "i386", TEXT_OFF, "9090" }, { "x86_64", TEXT_OFF +
 static int count_calls(int idx, void *ctx) { (void)idx; (*(int *)ctx)++; return 0; }
 static int fail_on_1(int idx, void *ctx) { (void)ctx; return idx == 1; }
 static int lock_on_1(int idx, void *ctx) { if (idx == 1) chmod((const char *)ctx, 0555); return idx == 1; }
+static int truncate_on_1(int idx, void *ctx) {
+    if (idx == 1 && truncate((const char *)ctx, 16) != 0) perror("truncate");
+    return 0;
+}
+/* At idx 1, someone else replaces file 0 (ctx) with a new file; the commit of 1 then fails. */
+static int swap0_fail_on_1(int idx, void *ctx) {
+    char t[1600];
+    const uint8_t junk[4] = { 1, 2, 3, 4 };
+    if (idx != 1) return 0;
+    snprintf(t, sizeof t, "%s.other", (const char *)ctx);
+    put_file(t, junk, sizeof junk);
+    if (rename(t, (const char *)ctx) != 0) perror("rename");
+    return 1;
+}
 static int truncate_hook(int idx, void *ctx) {
     if (idx == 0 && truncate((const char *)ctx, 16) != 0) perror("truncate");
     return 0;
@@ -323,6 +337,26 @@ int main(void) {
         dp_free(&m[0]);
     }
 
+    /* a fat file with two slices of one arch is refused */
+    fresh("duparch", "D", p, sizeof p);
+    {
+        const char *mk = getenv("DRYDOCK_MAKEFAT");
+        char s0[1300], cmd[5000];
+        size_t at;
+        uint8_t *a = image(0, 0, &at);
+        const hs one[] = { { "i386", TEXT_OFF, "c3" } };
+        snprintf(s0, sizeof s0, "%s/s0", dir);
+        put_file(s0, a, N); free(a);
+        snprintf(cmd, sizeof cmd, "'%s' '%s' '%s' 7 3 12 '%s' 7 3 12", mk, p, s0, s0);
+        CHECK(system(cmd) == 0);
+        hash_of(p, h0);
+        manifest(&m[0], p, "/System/Library/D", one, 1, "unchanged", 0);
+        CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "two i386 slices"));
+        CHECK(run(DP_VERIFY, m, 1, root) == 1);
+        hash_of(p, h1); CHECK(!strcmp(h0, h1));
+        dp_free(&m[0]);
+    }
+
     /* thin: the hunk's arch must be the header's own */
     fresh("thin", "T", p, sizeof p);
     make_thin(p, 1, 0);
@@ -394,6 +428,27 @@ int main(void) {
         CHECK(entries(d) == 3);
         { char cmd[1600]; snprintf(cmd, sizeof cmd, "rm -f '%s'/B.*", d); CHECK(system(cmd) == 0); }
         CHECK(run(DP_REMOVE, m, 1, root) == 0);
+    }
+
+    /* a target that changes between its staging and its rename is not
+     * renamed over; the ones already renamed are rolled back */
+    {
+        char d[1400];
+        snprintf(d, sizeof d, "%s/System/Library", root);
+        commit_hook = truncate_on_1; hook_ctx = q;
+        CHECK(run(DP_APPLY, m, 2, root) == 1 && strstr(ERR, "changed since it was read") && strstr(ERR, "rolled back"));
+        hash_of(p, h2); CHECK(!strcmp(h0, h2));
+        b1 = get_file(q, &n1); CHECK(n1 == 16); free(b1);
+        CHECK(entries(d) == 2);
+        make_fat(q, 0); hash_of(q, h2); CHECK(!strcmp(h1, h2));
+
+        /* rollback leaves alone a target someone else replaced after our rename */
+        commit_hook = swap0_fail_on_1; hook_ctx = p;
+        CHECK(run(DP_APPLY, m, 2, root) == 1 && strstr(ERR, "COULD NOT BE RESTORED") && strstr(ERR, "something else"));
+        b1 = get_file(p, &n1); CHECK(n1 == 4 && b1[0] == 1); free(b1);
+        hash_of(q, h2); CHECK(!strcmp(h1, h2));
+        CHECK(entries(d) == 2);
+        make_fat(p, 1); hash_of(p, h2); CHECK(!strcmp(h0, h2));
     }
 
     /* a multi-manifest apply where one is already applied: the other proceeds */

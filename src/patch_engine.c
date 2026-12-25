@@ -111,6 +111,12 @@ static int read_target(tgt *t, FILE *err) {
     return 0;
 }
 
+static const char *arch_name(int row) {
+    const char *name = "?"; uint32_t ct, cs;
+    ma_row(row, &name, &ct, &cs);
+    return name;
+}
+
 /* spec: a thin file is one slice, its arch the header's own; mfat_parse
  * refuses thin files, so the magic is checked first. */
 static int find_slices(tgt *t, FILE *err) {
@@ -134,13 +140,14 @@ static int find_slices(tgt *t, FILE *err) {
         t->sl[i].arch = ma_index(a.cputype, a.cpusubtype); t->sl[i].off = a.offset; t->sl[i].size = a.size;
     }
     t->nsl = (int)narch;
+    for (i = 0; i < narch; i++) {
+        uint32_t j;
+        for (j = 0; j < i; j++)
+            if (t->sl[i].arch >= 0 && t->sl[i].arch == t->sl[j].arch) {
+                say(err, t, "two %s slices; refusing it", arch_name(t->sl[i].arch)); return 1;
+            }
+    }
     return 0;
-}
-
-static const char *arch_name(int row) {
-    const char *name = "?"; uint32_t ct, cs;
-    ma_row(row, &name, &ct, &cs);
-    return name;
 }
 
 static const slice *slice_of(const tgt *t, int arch) {
@@ -200,13 +207,12 @@ static int check_signature(tgt *t, FILE *err) {
     const dp_manifest *m = t->m;
     const uint8_t *base = t->state == DP_AT_BASE ? t->orig : t->sim;
     const uint8_t *res  = t->state == DP_AT_BASE ? t->sim : t->orig;
-    int outcome[64], have = 0, i, k, got = -1, mixed = 0;
-    char list[64 * 32] = "";
-    for (i = 0; i < t->nsl && i < 64; i++) {
+    int have = 0, i, k, got = -1, mixed = 0, outcome;
+    char list[1024] = "";
+    for (i = 0; i < t->nsl; i++) {
         const slice *s = &t->sl[i];
         mw_facts fb, fr;
         int touched = 0, below = 0;
-        outcome[i] = -1;
         for (k = 0; k < m->nhunks; k++)
             if (m->hunks[k].arch == s->arch) touched = 1;
         if (!touched) continue;
@@ -215,12 +221,12 @@ static int check_signature(tgt *t, FILE *err) {
         }
         for (k = 0; k < m->nhunks; k++)
             if (m->hunks[k].arch == s->arch && m->hunks[k].off < (uint64_t)fr.dataoff + fr.datasize) below = 1;
-        outcome[i] = (fb.has_sig && !fr.has_sig) ? DP_SIG_REMOVED
+        outcome = (fb.has_sig && !fr.has_sig) ? DP_SIG_REMOVED
                    : (fr.has_sig && below) ? DP_SIG_STALE : DP_SIG_UNCHANGED;
-        if (have && outcome[i] != got) mixed = 1;
-        got = outcome[i]; have = 1;
+        if (have && outcome != got) mixed = 1;
+        got = outcome; have = 1;
         snprintf(list + strlen(list), sizeof list - strlen(list), "%s%s %s",
-                 *list ? ", " : "", arch_name(s->arch), SIG_NAMES[outcome[i]]);
+                 *list ? ", " : "", arch_name(s->arch), SIG_NAMES[outcome]);
     }
     if (!have) got = DP_SIG_UNCHANGED;
     if (mixed) { say(err, t, "the slices' signature outcomes differ (%s); refusing", list); return 1; }
@@ -267,17 +273,20 @@ static int same_file(const struct stat *a, const struct stat *b) {
            MTIME(*a).tv_sec == MTIME(*b).tv_sec && MTIME(*a).tv_nsec == MTIME(*b).tv_nsec;
 }
 
-/* Stage and rename buf onto t->path; 1 when the rename happened (even if
- * the directory fsync after it failed), else 0. */
+/* Stage and rename t->orig onto t->path, but only while t->path is still the
+ * file this run renamed in: 0 restored (even if the directory fsync after the
+ * rename failed), 1 not restored, 2 not restored because something else has
+ * replaced it since. */
 static int put_back(tgt *t) {
     struct wa_staged s;
     struct stat st;
     ino_t tmp;
-    if (wa_stage_with(t->path, t->orig, t->n, FLAGS, &s)) return 0;
-    if (stat(s.tmp, &st)) { wa_abort(&s); return 0; }
+    if (lstat(t->path, &st) != 0 || S_ISLNK(st.st_mode) || st.st_ino != t->tmp_ino) return 2;
+    if (wa_stage_with(t->path, t->orig, t->n, FLAGS, &s)) return 1;
+    if (stat(s.tmp, &st)) { wa_abort(&s); return 1; }
     tmp = st.st_ino;
-    if (wa_commit(&s) == 0) return 1;
-    return lstat(t->path, &st) == 0 && st.st_ino == tmp;
+    if (wa_commit(&s) == 0) return 0;
+    return lstat(t->path, &st) == 0 && st.st_ino == tmp ? 0 : 1;
 }
 
 /* Stage every target that needs writing, then rename each. 0 or 1. */
@@ -312,6 +321,10 @@ static int write_all(tgt *ts, int n, const dp_opts *o) {
         if (o->before_commit && o->before_commit(i, o->hook_ctx)) {
             wa_abort(&t->stg); say(o->err, t, "could not be renamed into place"); failed = i; break;
         }
+        if (lstat(t->path, &st) != 0 || !same_file(&st, &t->st)) {
+            wa_abort(&t->stg); say(o->err, t, "%s changed since it was read; refusing to write it", t->path);
+            failed = i; break;
+        }
         if (wa_commit(&t->stg) == 0) { t->renamed = 1; continue; }
         t->renamed = lstat(t->path, &st) == 0 && st.st_ino == t->tmp_ino;
         say(o->err, t, "could not be renamed into place"); failed = i;
@@ -320,9 +333,12 @@ static int write_all(tgt *ts, int n, const dp_opts *o) {
     for (j = 0; j < n; j++) if (ts[j].staged) { wa_abort(&ts[j].stg); ts[j].staged = 0; }
     for (j = n - 1; j >= 0; j--) {
         if (!ts[j].renamed) continue;
-        if (put_back(&ts[j])) say(o->err, &ts[j], "rolled back to what it was");
-        else say(o->err, &ts[j], "COULD NOT BE RESTORED: %s now holds the %s state", ts[j].path,
-                 ts[j].state == DP_AT_BASE ? "result" : "base");
+        int r = put_back(&ts[j]);
+        if (!r) say(o->err, &ts[j], "rolled back to what it was");
+        else if (r == 1) say(o->err, &ts[j], "COULD NOT BE RESTORED: %s now holds the %s state", ts[j].path,
+                             ts[j].state == DP_AT_BASE ? "result" : "base");
+        else say(o->err, &ts[j], "COULD NOT BE RESTORED: %s was replaced by something else after this run "
+                                 "renamed it in; leaving it alone", ts[j].path);
     }
     return 1;
 }
