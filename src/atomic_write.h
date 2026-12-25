@@ -61,7 +61,10 @@ int  wa_stage(const char *path, const uint8_t *buf, size_t size, struct wa_stage
  *  WA_SYNC_DIR     wa_commit fsyncs `path`'s directory after the rename. If
  *                  that fsync fails the rename HAS happened: wa_commit says so
  *                  on stderr and returns WA_FAILED, and the new content is in
- *                  place and must not be rolled back as if it were not. */
+ *                  place and must not be rolled back as if it were not.
+ *                  platform: on Darwin it also makes both syncs, the temp's
+ *                  before the rename and the directory's after, F_FULLFSYNC,
+ *                  falling back to fsync where that is refused. */
 #define WA_KEEP_FLAGS   1u
 #define WA_STRICT_OWNER 2u
 #define WA_SYNC_DIR     4u

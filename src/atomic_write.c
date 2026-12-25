@@ -64,6 +64,20 @@ int wa_is_input(const char *in, const char *out) {
     return 0;
 }
 
+/* fsync `fd`, or with `full` (WA_SYNC_DIR's callers) as far as the platform
+ * can. platform: on Darwin fsync(2) hands the data to the drive but does not
+ * flush the drive's cache, so a power loss can still lose or reorder it;
+ * F_FULLFSYNC (10.3 and later) asks the drive to flush. Some file systems and
+ * devices refuse it (ENOTSUP, EINVAL), and then fsync is the best there is. */
+static int wa_sync(int fd, int full) {
+#if defined(__APPLE__) && defined(F_FULLFSYNC)
+    if (full && fcntl(fd, F_FULLFSYNC) == 0) return 0;
+#else
+    (void)full;
+#endif
+    return fsync(fd);
+}
+
 /* A temp file beside `target` holding buf, with `meta`'s mode, owner and
  * extended attributes when `meta` exists (else, with umask_mode, the umask's mode), fsynced and
  * closed: its malloc'd path, or NULL with the reason on stderr and nothing
@@ -115,7 +129,7 @@ static char *wa_temp(const char *target, const char *meta, int umask_mode, unsig
         if (n < 0) { perror("write"); failed = 1; break; }
         off += (size_t)n;
     }
-    if (!failed && fsync(tfd) != 0) { perror("fsync"); failed = 1; }
+    if (!failed && wa_sync(tfd, (flags & WA_SYNC_DIR) != 0) != 0) { perror("fsync"); failed = 1; }
 #ifdef __APPLE__
     /* platform: after the write, since UF_NOUNLINK-style flags could block it;
      * UF_COMPRESSED stays off because the temp holds uncompressed bytes. */
@@ -181,7 +195,7 @@ int wa_commit(struct wa_staged *s) {
         char *slash = dir ? strrchr(dir, '/') : NULL;
         if (slash) { if (slash == dir) slash[1] = '\0'; else *slash = '\0'; }
         int dfd = dir ? open(slash ? dir : ".", O_RDONLY) : -1;
-        if (dfd < 0 || fsync(dfd) != 0) {
+        if (dfd < 0 || wa_sync(dfd, 1) != 0) {
             fprintf(stderr, "%s: replaced, but its directory could not be fsynced (%s); "
                             "the new content is in place\n", s->target, strerror(errno));
             rc = WA_FAILED;
