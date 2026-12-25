@@ -941,6 +941,13 @@ target_link_libraries(fat_test PRIVATE drydockcore)
 drydock_add_test(NAME fat_test COMMAND fat_test)
 set_tests_properties(fat_test PROPERTIES ENVIRONMENT "MallocScribble=1;DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>")
 
+# dd_sha256_hex against the FIPS 180-2 vectors; it moved here from
+# drydock-resources so drydock-patch hashes with the same code.
+add_executable(sha256hex_test tests/sha256hex_test.c)
+target_compile_options(sha256hex_test PRIVATE -O2 -Wall -Wextra)
+target_link_libraries(sha256hex_test PRIVATE drydockcore)
+drydock_add_test(NAME sha256hex_test COMMAND sha256hex_test)
+
 # Hermetic tests for src/edit.c's execution model -- statements apply in
 # order, a failure part-way writes nothing, a dry run writes nothing but still
 # verifies -- against a synthetic image built by hand, same reasoning as

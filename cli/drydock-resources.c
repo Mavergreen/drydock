@@ -60,6 +60,7 @@
 #include "nibarchive.h"
 #include "json-report.h"
 #include "rez.h"
+#include "sha256hex.h"
 #include "walk.h"
 
 #ifdef __APPLE__
@@ -361,7 +362,7 @@ static int build_one(const RNib *x, const uint8_t *buf, size_t n, RGraph *g, con
         bp_free(archive);
         if (rc) return 4;
     }
-    rr_sha256(it->out, it->outn, it->sha_out);
+    dd_sha256_hex(it->out, it->outn, it->sha_out);
     if (x->is_variant && (!(it->target = floor_nib(x->abspath)) || !(it->target_rel = floor_nib(x->relpath)))) return 4;
     return 0;
 }
@@ -483,7 +484,7 @@ static int bundle(const char *arg, const Opts *o) {
         }
         if (!(buf = read_nib(x->abspath, &len))) { worst = 4; continue; }
         items[i].read = 1;
-        rr_sha256(buf, len, items[i].sha_in);
+        dd_sha256_hex(buf, len, items[i].sha_in);
         if ((rc = parse(x->relpath, buf, len, s, !o->convert, &g))) { free(buf); worst = 4; continue; }
         items[i].format = len >= 8 && !memcmp(buf, "bplist00", 8) ? "keyed" : len >= 10 && !memcmp(buf, "NIBArchive", 10) ? "nibarchive" : "dump";
         rc = rf_check(r, &g, x->relpath, "10.9", a, &f) || (o->convert && build_one(x, buf, len, &g, a, &f, &items[i]));
