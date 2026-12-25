@@ -142,19 +142,19 @@ static int addr_cmp(const void *a, const void *b) {
 /* A bundle's executable, Contents/MacOS/<CFBundleExecutable> beside the Info.plist at ADDRESS, that is a link with a
  * problem: that link's note becomes this blocker. */
 static int bundle_executable(vd_ctx *c, const vd_member **sorted, const char *address, const BpNode *root) {
-    static const char contents[] = "/Contents/";   /* then the plist's own name, 10 bytes as Info.plist's */
+    static const char contents[] = "/Contents/";
     const char *e = string_of(last_get(root, "CFBundleExecutable"));
-    size_t al = strlen(address), cl = sizeof contents - 1;
-    if (!e || !*e || strchr(e, '/') || al <= cl + 10 || strncmp(address + al - 10 - cl, contents, cl)) return 0;
-    size_t n = al - 10 + 6 + strlen(e) + 1;
+    size_t dl = (size_t)(base_name(address) - address), cl = sizeof contents - 1;   /* through Contents/ */
+    if (!e || !*e || strchr(e, '/') || dl <= cl || strncmp(address + dl - cl, contents, cl)) return 0;
+    size_t n = dl + 6 + strlen(e) + 1;
     char *x = malloc(n);
     if (!x) return 4;
-    snprintf(x, n, "%.*sMacOS/%s", (int)(al - 10), address, e);
+    snprintf(x, n, "%.*sMacOS/%s", (int)dl, address, e);
     vd_member key;
     key.address = x;
     const vd_member *kp = &key, **hit = bsearch(&kp, sorted, c->inv->n, sizeof *sorted, addr_cmp);
     free(x);
-    if (!hit || (*hit)->kind != MW_LINK || !(*hit)->problem) return 0;
+    if (!hit || (*hit)->kind != MW_LINK || !(*hit)->problem || c->promoted[*hit - c->inv->m]) return 0;   /* once */
     c->promoted[*hit - c->inv->m] = 1;
     vd_finding *f = add(c, (*hit)->address, "examined", "the bundle's executable", VD_BLOCKER);
     return !f || vd_ev_str(f, "problem", (*hit)->problem) || vd_remedy(f, VD_R_NONE_KNOWN, NONE_KNOWN, 0) ? 4 : 0;
@@ -239,11 +239,13 @@ static int main_image(const vd_member *m) {
            (m->staged || m->img[0].graph_copy);
 }
 
-size_t vd_bundle_main(const vd_ctx *c, vd_lookup *l, const char *b, size_t bl) {
+size_t vd_bundle_main(const vd_ctx *c, vd_lookup *l, const char *b, size_t bl, size_t *disagree) {
     const vd_inventory *inv = c->inv;
     static const char macos[] = "/Contents/MacOS/";
-    size_t ml = sizeof macos - 1, only = VD_NONE, nexec = 0;
-    int named = 0;
+    size_t ml = sizeof macos - 1, only = VD_NONE, nexec = 0, ncand = 0;
+    char *first = NULL;   /* the first candidate's executable, "" when it names none */
+    int unreadable = 0;
+    *disagree = VD_NONE;
     for (size_t i = 0; i < inv->n; i++) {
         const vd_member *m = &inv->m[i];
         if (strncmp(m->address, b, bl)) continue;
@@ -252,35 +254,40 @@ size_t vd_bundle_main(const vd_ctx *c, vd_lookup *l, const char *b, size_t bl) {
         const char *unread;
         int in_contents = !strncmp(r, "/Contents/", 10) && !strpbrk(r + 10, "/!");
         int p = in_contents ? vd_bundle_plist(inv, l, i, &from, &unread) : 0;
-        if (p < 0 || p == 2) return VD_NONE;
+        if (p < 0 || p == 2) unreadable = 1;
         if (p == 1) {
             uint8_t *buf;
             size_t n = 0;
             BpNode *root;
             char why[256];
-            if (read_staged(inv->m[from].staged, &buf, &n) != 0) return VD_NONE;
+            if (read_staged(inv->m[from].staged, &buf, &n) != 0) { unreadable = 1; continue; }
             int bad = read_plist(buf, n, &root, why, sizeof why);
             free(buf);
-            if (bad) return VD_NONE;
+            if (bad) { unreadable = 1; continue; }
             const char *e = bp_type(root) == BP_DICT ? string_of(last_get(root, "CFBundleExecutable")) : NULL;
-            if (e && *e && !strchr(e, '/')) {
-                named = 1;
-                for (size_t j = 0; j < inv->n; j++) {
-                    const char *a = inv->m[j].address;
-                    if (!strncmp(a, b, bl) && !strncmp(a + bl, macos, ml) && !strcmp(a + bl + ml, e)) {
-                        bp_free(root);
-                        return main_image(&inv->m[j]) ? j : VD_NONE;
-                    }
-                }
+            if (!e || !*e || strchr(e, '/')) e = "";
+            if (!ncand++) {
+                if (!(first = strdup(e))) unreadable = 1;
+            } else if (first && strcmp(first, e) && *disagree == VD_NONE) {
+                *disagree = i;
             }
             bp_free(root);
-            if (named) return VD_NONE;
         } else if (!strncmp(r, macos, ml) && !strchr(r + ml, '/') && main_image(m)) {
             only = i;
             nexec++;
         }
     }
-    return nexec == 1 ? only : VD_NONE;
+    size_t mx = VD_NONE;
+    if (unreadable || *disagree != VD_NONE) ;
+    else if (first && *first) {
+        for (size_t j = 0; j < inv->n && mx == VD_NONE; j++) {
+            const char *a = inv->m[j].address;
+            if (!strncmp(a, b, bl) && !strncmp(a + bl, macos, ml) && !strcmp(a + bl + ml, first))
+                mx = main_image(&inv->m[j]) ? j : VD_NONE;
+        }
+    } else if (nexec == 1) mx = only;
+    free(first);
+    return mx;
 }
 
 int vd_plist_dyld_env(const vd_member *m) {

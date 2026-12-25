@@ -186,6 +186,51 @@ for a in O C N; do
   counts plb "plist_as_cfbundle: $a.app's link has that blocker alone, no note beside it" "\"address\":\"plb/$a.app/Contents/Info.plist\"" 1
 done
 
+# ---- plist_candidates: every plist 10.9 may read for a bundle is judged, and any one that blocks, blocks. On 10.9.5,
+#      `open -W` refused (-10825) an app whose Info.plist said 10.9 and Info-macos.plist 10.15, and launched one whose
+#      Info-macosx.plist said 10.15, which is not judged; a zip's info.plist, extracted after its Info.plist, replaced
+#      it on HFS+ ----
+xml_plist "$T/run/cm/M.app/Contents/Info.plist" '	<key>LSMinimumSystemVersion</key><string>10.9</string>'
+xml_plist "$T/run/cm/M.app/Contents/Info-macos.plist" '	<key>LSMinimumSystemVersion</key><string>10.15</string>'
+verdict cm cm
+exits cm "plist_candidates: Info-macos.plist at 10.15 beside Info.plist at 10.9 blocks" 1
+has cm "plist_candidates: the blocker is at Info-macos.plist" "{\"address\":\"cm/M.app/Contents/Info-macos.plist\",\"alternatives\":[],\"check\":\"info-plist\",\"evidence\":{\"value\":\"10.15\"},\"lowered\":false,\"remedy\":$PLIST_REMEDY,\"severity\":\"blocker\",\"subject\":\"LSMinimumSystemVersion 10.15\"}"
+xml_plist "$T/run/cx/M.app/Contents/Info.plist" '	<key>LSMinimumSystemVersion</key><string>10.9</string>'
+xml_plist "$T/run/cx/M.app/Contents/Info-macosx.plist" '	<key>LSMinimumSystemVersion</key><string>10.15</string>'
+verdict cx cx
+exits cx "plist_candidates: control, Info-macosx.plist, which 10.9.5 ignored, is not judged" 0
+# zle32 N: N as four little-endian bytes; zle16 N: two
+zle16() { printf "\\$(printf %03o $(($1 & 255)))\\$(printf %03o $(($1 >> 8 & 255)))"; }
+zle32() { zle16 $(($1 & 65535)); zle16 $(($1 >> 16 & 65535)); }
+# zip_stored OUT NAME FILE...: a zip of each FILE stored as NAME, in that order; each CRC-32 is gzip's trailer's
+zip_stored() {
+  out=$1; shift
+  : >"$out"; : >"$out.cd"; nz=0
+  while [ $# -ge 2 ]; do
+    zsz=$(wc -c <"$2" | tr -d ' '); off=$(wc -c <"$out" | tr -d ' ')
+    gzip -9nc "$2" | tail -c 8 | head -c 4 >"$out.crc"
+    { zle32 67324752; zle16 20; zle16 0; zle16 0; zle16 0; zle16 33; cat "$out.crc"; zle32 "$zsz"; zle32 "$zsz"
+      zle16 ${#1}; zle16 0; printf '%s' "$1"; cat "$2"; } >>"$out"
+    { zle32 33639248; zle16 798; zle16 20; zle16 0; zle16 0; zle16 0; zle16 33; cat "$out.crc"; zle32 "$zsz"
+      zle32 "$zsz"; zle16 ${#1}; zle16 0; zle16 0; zle16 0; zle16 0; zle32 2175008768; zle32 "$off"
+      printf '%s' "$1"; } >>"$out.cd"
+    nz=$((nz + 1)); shift 2
+  done
+  cdoff=$(wc -c <"$out" | tr -d ' '); cdsz=$(wc -c <"$out.cd" | tr -d ' ')
+  { cat "$out.cd"; zle32 101010256; zle16 0; zle16 0; zle16 $nz; zle16 $nz; zle32 "$cdsz"; zle32 "$cdoff"; zle16 0; } >>"$out"
+  rm -f "$out.cd" "$out.crc"
+}
+xml_plist "$T/build/p9" '	<key>LSMinimumSystemVersion</key><string>10.9</string>'
+xml_plist "$T/build/p15" '	<key>LSMinimumSystemVersion</key><string>10.15</string>'
+zip_stored "$T/run/cz.zip" Z.app/Contents/Info.plist "$T/build/p9" Z.app/Contents/info.plist "$T/build/p15"
+verdict cz cz.zip
+exits cz "plist_candidates: a zip's info.plist at 10.15 beside its Info.plist at 10.9 blocks" 1
+has cz "plist_candidates: the blocker is at info.plist" "{\"address\":\"cz.zip!Z.app/Contents/info.plist\",\"alternatives\":[],\"check\":\"info-plist\",\"evidence\":{\"value\":\"10.15\"},\"lowered\":false,\"remedy\":$PLIST_REMEDY,\"severity\":\"blocker\",\"subject\":\"LSMinimumSystemVersion 10.15\"}"
+zip_stored "$T/run/cz9.zip" Z.app/Contents/Info.plist "$T/build/p9" Z.app/Contents/info.plist "$T/build/p9"
+verdict cz9 cz9.zip
+exits cz9 "plist_candidates: control, the same zip with both at 10.9 is ready to try, so the zip is read" 0
+lacks cz9 "plist_candidates: control, no examined finding in it" '"check":"examined"'
+
 # ---- bundle_exec_link: a bundle's executable that is a link out of the input, or a cycle, blocks ----
 for kind in leaves cycle; do
   mkdir -p "$T/run/$kind/E.app/Contents/MacOS"

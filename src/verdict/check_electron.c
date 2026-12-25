@@ -268,7 +268,9 @@ static int resolve_app(vd_ctx *c, const char *b, size_t bl, edges *x, char *pin,
     vd_resolve env;
     if (vd_lookup_new(inv, &l) != 0) return 4;
     vd_lookup_graph(l);
-    size_t mx = vd_bundle_main(c, l, b, bl);
+    size_t disagree;
+    size_t mx = vd_bundle_main(c, l, b, bl, &disagree);
+    if (disagree != VD_NONE) blind(bd, "Info.plist candidates name different executables", disagree);
     names leaf = { NULL, 0, 0, 0 };
     int rc = vd_resolve_open(c, &env);
     if (!rc) rc = pin_ids(c, b, bl, &leaf, pin, bd);

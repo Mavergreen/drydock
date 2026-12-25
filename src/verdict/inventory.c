@@ -100,14 +100,9 @@ static const char *base_of(const char *address) {
 int vd_info_plist_entry(const vd_inventory *inv, size_t mi) {
     const vd_member *m = &inv->m[mi];
     const char *base = base_of(m->address);
-    size_t pl = (size_t)(base - m->address);
-    if (m->kind == MW_DIR || strlen(base) != 10 || !ends_ci(base, 10, "info.plist")) return 0;
-    if (!strcmp(base, "Info.plist")) return 1;
-    for (size_t i = 0; i < inv->n; i++) {
-        const char *a = inv->m[i].address;
-        if (i != mi && !strncmp(a, m->address, pl) && !strcmp(a + pl, "Info.plist")) return 0;
-    }
-    return 1;
+    size_t l = strlen(base);
+    if (m->kind == MW_DIR) return 0;
+    return (l == 10 && ends_ci(base, l, "info.plist")) || (l == 16 && ends_ci(base, l, "info-macos.plist"));
 }
 
 int vd_resource_kind(const vd_inventory *inv, size_t mi) {

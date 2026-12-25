@@ -218,6 +218,9 @@ mkexpath() {  # APP EXEC OTHER ESCAPE [DYLD]: APP.app, its Info.plist naming CFB
   #   17: Info.plist is a link to Resources/info-env.plist
   #   18: Info.plist is named info.plist
   #   19: Info.plist is a link leaving the input
+  #   20: Info-macos.plist beside Info.plist names Other as CFBundleExecutable
+  #   21: Info-macos.plist beside Info.plist names EXEC too, and holds the LSEnvironment DYLD says; Info.plist's sets
+  #       no DYLD_ variable
   # DYLD: 1 when Info.plist's LSEnvironment sets DYLD_INSERT_LIBRARIES
   A="$T/run/$1.app/Contents"
   FW=$A/Frameworks
@@ -227,10 +230,17 @@ mkexpath() {  # APP EXEC OTHER ESCAPE [DYLD]: APP.app, its Info.plist naming CFB
   mkdir -p "$A/MacOS" "$A/Resources" "$EF" "$SQ" "$DC/Libraries" "$T/build/nw" "$T/build/gone" "$T/build/esc"
   plenv='<key>LSEnvironment</key><dict><key>MallocNanoZone</key><string>0</string></dict>'
   { [ "$4" = 13 ] || [ "${5:-}" = 1 ]; } && plenv='<key>LSEnvironment</key><dict><key>DYLD_INSERT_LIBRARIES</key><string>x.dylib</string></dict>'
-  [ -n "$2" ] && printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
-    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
-    '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>'"$2"'</string>'"$plenv"'</dict></plist>' \
-    >"$A/Info.plist"
+  wplist() {  # FILE EXEC ENV: a plist naming EXEC, its LSEnvironment ENV
+    printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+      '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>'"$2"'</string>'"$3"'</dict></plist>' >"$1"
+  }
+  plain='<key>LSEnvironment</key><dict><key>MallocNanoZone</key><string>0</string></dict>'
+  case $4 in
+    20) wplist "$A/Info.plist" "$2" "$plenv"; wplist "$A/Info-macos.plist" Other "$plain";;
+    21) wplist "$A/Info.plist" "$2" "$plain"; wplist "$A/Info-macos.plist" "$2" "$plenv";;
+    *) [ -n "$2" ] && wplist "$A/Info.plist" "$2" "$plenv";;
+  esac
   case $4 in
     17) mv "$A/Info.plist" "$A/Resources/info-env.plist"; ln -s Resources/info-env.plist "$A/Info.plist";;
     18) mv "$A/Info.plist" "$A/Info.tmp"; mv "$A/Info.tmp" "$A/info.plist";;
@@ -459,6 +469,16 @@ matches OL "plist link leaving the input: an examined blocker at the link" \
   '^\{"address":"OL.app/Contents/Info.plist",.*"check":"examined",.*"severity":"blocker","subject":"info-plist: its link leaves the input"\}$'
 blinded OL "plist link leaving the input" Contents/Info.plist "an Info.plist cannot be read for its LSEnvironment"
 rm -rf "$T/run/OL.app"
+# Every plist 10.9 may read for the bundle is read: Info-macos.plist beside Info.plist, which overrides it on 10.9.5.
+mkexpath AG AG 1 21; verdict AG AG.app; expath AG "Info-macos.plist naming the same executable"
+rm -rf "$T/run/AG.app"
+mkexpath ME ME 1 21 1; verdict ME ME.app
+blinded ME "Info-macos.plist LSEnvironment" Contents/Info-macos.plist \
+  "an Info.plist's LSEnvironment sets a DYLD_ variable, which the graph does not model"
+rm -rf "$T/run/ME.app"
+mkexpath DX DX 1 20; verdict DX DX.app
+blinded DX "plists naming different executables" Contents/Info.plist "Info.plist candidates name different executables"
+rm -rf "$T/run/DX.app"
 mkexpath N N 1 11; verdict N N.app
 blinded N "dyld environment" Contents/MacOS/N \
   "an executable has an LC_DYLD_ENVIRONMENT, which the graph does not model"

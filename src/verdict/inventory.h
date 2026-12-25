@@ -76,8 +76,9 @@ size_t vd_electron_runtime(const char *address, char *const *bundles, size_t n);
  * directory whose name does, within its root). */
 enum { VD_RES_NONE, VD_RES_PLIST, VD_RES_CAR, VD_RES_NIB };
 int vd_resource_kind(const vd_inventory *inv, size_t mi);
-/* Whether member MI, not a directory, is where CFBundle finds its directory's Info.plist: named Info.plist, or so but
- * for ASCII case when nothing beside it is named Info.plist exactly. It may be a link. */
+/* Whether member MI, not a directory, is a plist 10.9 may read as its directory's Info.plist: named Info.plist or
+ * Info-macos.plist, which 10.9.5 read in its place, in any ASCII case, since a zip can hold names that differ only so
+ * and which one an extraction keeps depends on their order. It may be a link. Every one is judged. */
 int vd_info_plist_entry(const vd_inventory *inv, size_t mi);
 
 /* The directory to walk INPUT from (NULL: here) and its name, the root address: INPUT's last component, or for one
