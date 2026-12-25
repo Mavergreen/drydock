@@ -139,3 +139,22 @@ matched the two copies into `share/doc/drydock/`.
 
 These selector checks were run on Mac OS X 10.9.5 with Git 2.56.1. Packaging
 and installation were not run for this source-only split.
+
+## Wowfunhappy's patch manifests
+
+`tests/patch/manifests/` holds 19 `drydock-patch` manifests, one per target. Each is one of Wowfunhappy's
+patches, transcribed into the manifest format: the offsets and patch bytes, resolved against Apple's
+stock 13F1911 file; the SHA-256 of his patched file as `result`; the stock file's SHA-256 as `base`; and
+a `source` line crediting him and the terms he gave it under.
+
+The manifests are Wowfunhappy's patches, given to us under CC0 on 2026-12-25, as he gave
+Mavericks-Porting-Resources
+([issue #4](https://github.com/Wowfunhappy/Mavericks-Porting-Resources/issues/4)). That covers each
+patch's file, offsets and before and after bytes, the checksums and CVE lists, and credit to him. Nothing
+else of his is committed: no prose and no script text.
+
+No Apple bytes are committed, only base hashes. The originals the checks read are
+Apple's 10.9.5 Combo and Security Update 2016-004 files, cached outside the repo.
+
+ColorSync and StreamingZip are in the design's scope but have no manifest yet. Their originals are
+not in those packages and will come from a Mavericks InstallESD, in a separate commit.
