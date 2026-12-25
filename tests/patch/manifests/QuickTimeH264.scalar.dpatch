@@ -1,0 +1,10 @@
+# Wowfunhappy's patch, transcribed into drydock-patch's manifest format.
+format drydock-patch 1
+target /System/Library/QuickTime/QuickTimeH264.component/Contents/Resources/QuickTimeH264.scalar
+source Wowfunhappy CC0:2026-12-25
+base sha256 1eaaf0535026298de7bfb2791066a315572a973dcdc5fd3eb636a76969cf625e 13F1911
+result sha256 75ccbc69b04815be786f07807670f9a521de4c8044fcecb918008d5f3c1374ba
+signature removed
+group CVE-2025-24123 CVE-2025-24124
+hunk i386 0x0 cefaedfe0700000003000000060000001c000000880a0000 cefaedfe0700000003000000060000001b000000780a0000
+hunk i386 0x27e1ee bb010000008bf885c00f44d383cf010fbdff2bd78d7a1f8bcf a90000f8ff0f8446f1ffff6a015b0fbdf883f71f8d57e18bcf
