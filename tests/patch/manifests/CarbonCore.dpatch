@@ -1,0 +1,10 @@
+# Wowfunhappy's patch, transcribed into drydock-patch's manifest format.
+format drydock-patch 1
+target /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CarbonCore.framework/Versions/A/CarbonCore
+source Wowfunhappy CC0:2026-12-25
+base sha256 27e7463effc809448d84ab2484d1f86cca11e3f491ded3a5d2d02f79e402ec6b 13F1911
+result sha256 22afe950072efe4e010404b08d787c2f73443da517e83ade6cd154a93a27bbbe
+signature stale
+group CVE-2021-1758
+hunk i386 0x9219 bf b7
+hunk x86_64 0xd3b0 bf b7
