@@ -1,0 +1,1 @@
+drydock-objc analyze --overlay judges an artifact's sends against a committed overlay's measured facts, replacing the floor's images of the same install names for that artifact alone.

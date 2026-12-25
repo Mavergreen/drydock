@@ -211,7 +211,8 @@ static void set(Verdict *o, ObjcVerdict v, const char *fw, const char *fmt, cons
  * with every class on the chain measured, -1 an unmeasured class on the way (owner = it), -2 a
  * superclass with no single definition in the artifact's floor closure (owner = it), -3 a class
  * on the chain that the artifact defines as well (owner = it), whose own methods are not the floor
- * class's. A category of the closure's own answers with *artifact 1 + its image (0 the artifact). */
+ * class's, -4 a class on the chain whose method several images define in no known order (owner = it and the method, image =
+ * them). A category of the closure's own answers with *artifact 1 + its image (0 the artifact). */
 static int floor_resolves(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel,
                           char *owner, size_t ownersz, const char **image, int *artifact) {
     ObjcFloorClass q;
@@ -221,10 +222,12 @@ static int floor_resolves(const ObjcAnalysis *a, const char *cls, const char *ki
     *artifact = 0;
     if (st == OBJC_FLOOR_COLLIDES) { snprintf(owner, ownersz, "%s", cls); *image = NULL; return -3; }
     for (depth = 0; c && depth < CHAIN_MAX; depth++) {
-        const char *img;
+        const char *img, *k;
         const ObjcEvidence *m;
         if ((m = objc_app_method(a, c->name, kind, sel))) { snprintf(owner, ownersz, "%s", c->name); *image = NULL; *artifact = 1 + (int)m->image; return 1; }
         if (!rt_measured(a, c)) { snprintf(owner, ownersz, "%s", c->name); *image = c->image; return -1; }
+        for (k = kind; k; k = !c->super && !strcmp(k, "+") ? "-" : NULL)
+            if ((img = objc_rt_collision(a, c, k, sel))) { snprintf(owner, ownersz, "%s%s %s", k, c->name, sel); *image = img; return -4; }
         if ((img = objc_rt_method(a, c, kind, sel))) { snprintf(owner, ownersz, "%s%s", kind, c->name); *image = img; return 1; }
         if (!c->super && !strcmp(kind, "+") && (img = objc_rt_method(a, c, "-", sel))) {
             snprintf(owner, ownersz, "-%s", c->name); *image = img; return 1;   /* a root's instance methods answer class messages */
@@ -237,6 +240,19 @@ static int floor_resolves(const ObjcAnalysis *a, const char *cls, const char *ki
         c = q.one;
     }
     return 0;
+}
+
+/* The verdict of a send that OWNER ("-CLASS"), a floor class, answers with its SEL in IMAGE; SUB is the application classn * that inherits it, or NULL. */
+static void floor_proof(const ObjcAnalysis *a, Verdict *o, const char *owner, const char *sel, const char *image, const char *sub) {
+    const char *ov = objc_overlay_of_image(a, image);
+    char buf[2048];
+    if (!ov) {
+        if (sub) set(o, OBJC_FLOOR_SUPPORTED, image, "inherited from floor %s by application class %s", owner, sub, NULL);
+        else set(o, OBJC_FLOOR_SUPPORTED, image, "floor runtime: %s %s in %s", owner, sel, image);
+        return;
+    }
+    snprintf(buf, sizeof buf, "overlay %s: %s %s in %s%s%s", ov, owner, sel, image, sub ? ", inherited by application class " : "", sub ? sub : "");
+    set(o, OBJC_FLOOR_SUPPORTED, image, "%s", buf, NULL, NULL);
 }
 
 /* A class reference's floor definition objc_floor_class_bound set aside, appended to a proof. */
@@ -260,6 +276,7 @@ static const char *unmeasured_why(const ObjcAnalysis *a, int r, const char *owne
     ObjcFloorClass q;
     ObjcFloorStatus st;
     if (r == -1) { snprintf(buf, bufsz, "the floor capture did not record the methods of %s (image %s)", owner, image ? image : "-"); return buf; }
+    if (r == -4) { snprintf(buf, bufsz, "%s is defined by %s, and which definition the runtime uses is not known", owner, image); return buf; }
     if ((st = objc_floor_class(a, owner, &q)) == OBJC_FLOOR_COLLIDES) objc_floor_collision(&q, owner, buf, bufsz);
     else if (st == OBJC_FLOOR_SEVERAL)
         snprintf(buf, bufsz, "superclass %s is defined by %s, both in the artifact's floor closure: which one the runtime uses is not measured", owner, q.images);
@@ -278,7 +295,7 @@ static const char *floor_subclass_with(const ObjcAnalysis *a, const char *cls, c
         ObjcFloorClass cq;
         int depth;
         if (!strcmp(c->name, cls) || !objc_in_floor_closure(a, c->image)) continue;
-        if (objc_floor_class(a, c->name, &cq) != OBJC_FLOOR_COLLIDES && !objc_rt_method(a, c, kind, sel)) continue;
+        if (objc_floor_class(a, c->name, &cq) != OBJC_FLOOR_COLLIDES && !objc_rt_method(a, c, kind, sel) && !objc_rt_collision(a, c, kind, sel)) continue;
         for (p = c, depth = 0; p && p->super && depth < CHAIN_MAX; depth++) {
             ObjcFloorClass q;
             if (!strcmp(p->super, cls)) return c->name;
@@ -346,6 +363,7 @@ static int witness_holds(const ObjcAnalysis *a, const char *floor_cls, const cha
     const ObjcRtClass *c = q.one;   /* its one definition in the closure, whose witness rows are its own */
     const char *w = c ? objc_rt_witness(a, c, kind, sel) : NULL;
     char impl[256], image[256], root[256];
+    const char *ov;
     if (!a->n_witness) { snprintf(why, whysz, "the reference set has no R1 witness"); return 0; }
     if (st == OBJC_FLOOR_COLLIDES) { objc_floor_collision(&q, floor_cls, why, whysz); return 0; }
     if (!c) { snprintf(why, whysz, "%s has no single definition in the artifact's floor closure", floor_cls); return 0; }
@@ -361,7 +379,10 @@ static int witness_holds(const ObjcAnalysis *a, const char *floor_cls, const cha
         snprintf(why, whysz, "the witness resolves %s%s %s through %s in %s, outside the artifact's floor closure", kind, floor_cls, sel, impl, image);
         return 0;
     }
-    snprintf(why, whysz, "witness %s%s %s -> %s in %s, root %s (method existence, measured on the floor)", kind, floor_cls, sel, impl, image, root);
+    if ((ov = objc_overlay_of_image(a, c->image)))
+        snprintf(why, whysz, "witness %s%s %s -> %s in %s, root %s (method existence, derived from overlay %s's metadata, not measured)", kind, floor_cls,
+                 sel, impl, image, root, ov);
+    else snprintf(why, whysz, "witness %s%s %s -> %s in %s, root %s (method existence, measured on the floor)", kind, floor_cls, sel, impl, image, root);
     return 1;
 }
 
@@ -759,6 +780,9 @@ static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
                          "dependency is in the floor capture; the witness resolves -%s and +%s on every captured floor class, NSProxy-rooted "
                          "ones included (it measures existence), but the accepted residual risk: %s",
                          who, a->n_class_roots, s->selector, s->selector, risk);
+                for (i = 0, at = strlen(buf); i < a->n_overlays && at + 1 < sizeof buf; i++)
+                    at += (size_t)snprintf(buf + at, sizeof buf - at, "%s%s", i ? ", " : "; derived from metadata, not measured: the classes of overlay ",
+                                           a->overlays[i].name);
                 set(o, OBJC_FLOOR_SUPPORTED, NULL, "%s", buf, NULL, NULL);
                 o->r1 = 1;
             } else {
@@ -830,7 +854,7 @@ static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
             o->r1 = 1;
             return;
         }
-        if (r > 0) { set(o, OBJC_FLOOR_SUPPORTED, image, "inherited from floor %s by application class %s", owner, s->receiver, NULL); o->image = (size_t)artifact; return; }
+        if (r > 0) { floor_proof(a, o, owner, s->selector, image, s->receiver); o->image = (size_t)artifact; return; }
         if (r == -1) { set(o, OBJC_UNRESOLVED, NULL, "the floor capture did not record %s's methods (image %s)", owner, image, NULL); return; }
         if (r < 0) { set(o, OBJC_UNRESOLVED, NULL, "%s", unmeasured_why(a, r, owner, image, why, sizeof why), NULL, NULL); return; }
         snprintf(chain, sizeof chain, "%s%s (application) via %s", s->method_kind, s->receiver, cls ? cls : "-");
@@ -848,7 +872,7 @@ static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
             set(o, OBJC_FLOOR_SUPPORTED, a->image_paths[artifact - 1], "implemented by shipped image %s on floor class %s (a category)",
                 a->image_paths[artifact - 1], owner, NULL);
         else if (artifact) set(o, OBJC_FLOOR_SUPPORTED, NULL, "implemented by the artifact on floor class %s (a category)", owner, NULL, NULL);
-        else set(o, OBJC_FLOOR_SUPPORTED, image, "floor runtime: %s %s in %s", owner, s->selector, image);
+        else floor_proof(a, o, owner, s->selector, image, NULL);
         o->image = (size_t)artifact;
         return;
     }

@@ -1,0 +1,6 @@
+class	WebKit	WKWebView	-	NSView	-	10.10	-	0	System/Library/Frameworks/WebKit.framework/Versions/A/Headers/WKWebView.h:1	-
+class	WebKit	WKWebsiteDataStore	-	NSObject	-	10.11	-	0	System/Library/Frameworks/WebKit.framework/Versions/A/Headers/WKWebsiteDataStore.h:1	-
+class	WebKitLegacy	WebLegacyThing	-	NSObject	-	-	-	0	System/Library/Frameworks/WebKit.framework/Versions/A/Headers/WebLegacyThing.h:1	-
+method	WebKit	WKWebView	-	iosOnly	B16@0:8	-	-	1	System/Library/Frameworks/WebKit.framework/Versions/A/Headers/WKWebView.h:2	interface
+method	WebKit	WKWebsiteDataStore	+	dataStoreForIdentifier:	@24@0:8@16	14.0	-	0	System/Library/Frameworks/WebKit.framework/Versions/A/Headers/WKWebsiteDataStore.h:2	interface
+method	WebKitLegacy	WebLegacyThing	-	legacy	v16@0:8	-	-	0	System/Library/Frameworks/WebKit.framework/Versions/A/Headers/WebLegacyThing.h:2	interface

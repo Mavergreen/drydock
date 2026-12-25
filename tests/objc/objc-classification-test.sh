@@ -1043,10 +1043,10 @@ if [ "$(uname -s)" = Darwin ] && [ "$(sw_vers -productVersion 2>/dev/null | cut 
   [ "$(cat "$T/indirect")" = "$CF NSObject" ] || fail "bound: the floor's per-symbol class re-exports changed: $(cat "$T/indirect")"
 fi
 # spec: src/objc/report.h objc_floor_class -- the only by-name lookup of a floor class: the name index (rt_class) is read
-#       by name only in reference.c's defs_of, which only objc_floor_class calls, and load_runtime's own duplicate check;
+#       by name only in reference.c's defs_of, which only objc_floor_class calls, and runtime_row's own duplicate check;
 #       the method rows only through objc_rt_method and objc_rt_method_anywhere, which take a resolved definition, and
-#       objc_rt_method_beside, which names what an overlay's method collides with and never credits; the
-#       tables are touched only in the functions pinned below; the old accessors are gone.
+#       objc_rt_method_beside, which names what an overlay's method collides with and never credits, and while loading
+#       (runtime_row, note_collision); the tables are touched only in the functions pinned below; the old accessors are gone.
 srcs() { ls "$ROOT"/src/objc/*.c "$ROOT"/src/objc/*.h; }
 # spec: src/objc -- fns RE: FILE:FUNCTION (- at file scope) for each code line of src/objc matching the awk regex RE, comment
 #       lines aside; a function starts at a column-0 line with "(" and no ";", and its body ends at a column-0 "}".
@@ -1059,19 +1059,24 @@ fns() {
     !/^[ \t]*(\/\*|\*( |\/|$))/ && $0 ~ re { f = FILENAME; sub(/.*\/src\/objc\//, "", f); print f ":" (fn == "" ? "-" : fn) }
     /^}/ { fn = ""; pend = "" }' | sort -u | tr '\n' ' '
 }
-[ "$(fns 'objc_map_get[(]a->rt_method, key[)]')" = 'reference.c:objc_rt_method reference.c:objc_rt_method_anywhere reference.c:objc_rt_method_beside ' ] ||
+[ "$(fns 'objc_map_get[(]a->rt_method, key[)]')" = 'reference.c:note_collision reference.c:objc_rt_method reference.c:objc_rt_method_anywhere reference.c:objc_rt_method_beside reference.c:runtime_row ' ] ||
   fail "floor lookup sweep: no positive control (the method rows' reads): $(fns 'objc_map_get[(]a->rt_method, key[)]')"
 [ "$(fns 'return name && a->rt_class [?] objc_map_get[(]a->rt_class, name[)]')" = 'reference.c:defs_of ' ] ||
   fail 'floor lookup sweep: no positive control (defs_of'"'"'s read of the name index)'
-[ "$(fns 'objc_map_get[(][^)]*rt_class[,)]')" = 'reference.c:defs_of reference.c:load_runtime ' ] ||
+[ "$(fns 'objc_map_get[(][^)]*rt_class[,)]')" = 'reference.c:defs_of reference.c:runtime_row ' ] ||
   fail "floor lookup sweep: the name index is read by name in $(fns 'objc_map_get[(][^)]*rt_class[,)]')"
 [ "$(fns 'defs_of[(]')" = 'reference.c:defs_of reference.c:objc_floor_class ' ] ||
   fail "floor lookup sweep: defs_of is called in $(fns 'defs_of[(]')"
 # spec: src/objc/reference.c -- the functions that touch the class table, its index and the method rows: loading them,
-#       freeing them (report.c), the one lookup and its index walk, the witness exception check, and the three method reads.
+#       freeing them (report.c), the one lookup and its index walk, the witness checks, an overlay's exceptions, and the three
+#       method reads.
 tables=$(fns 'rt_classes|->rt_class([^a-z_]|$)|->rt_method([^a-z_]|$)|rt_method_shadowed')
-[ "$tables" = 'reference.c:defs_of reference.c:load_runtime reference.c:next_def reference.c:objc_floor_class_at reference.c:objc_load_reference_set reference.c:objc_rt_method reference.c:objc_rt_method_anywhere reference.c:objc_rt_method_beside reference.c:witness_exceptions report.c:destroy_pipeline report.h:- ' ] ||
+[ "$tables" = 'reference.c:defs_of reference.c:next_def reference.c:note_collision reference.c:objc_floor_class_at reference.c:objc_load_reference_set reference.c:objc_rt_method reference.c:objc_rt_method_anywhere reference.c:objc_rt_method_beside reference.c:overlay_exceptions reference.c:runtime_checks reference.c:runtime_row reference.c:witness_exceptions report.c:destroy_pipeline report.h:- ' ] ||
   fail "floor lookup sweep: the floor tables are touched in $tables"
+# spec: src/objc/report.h objc_rt_collision -- an overlay's method several images define: whoever takes a missing objc_rt_method
+#       for absence asks this too.
+[ "$(fns 'objc_rt_collision[(]')" = 'classify.c:floor_resolves classify.c:floor_subclass_with provider.c:floor_answers reference.c:objc_rt_collision report.h:- ' ] ||
+  fail "floor lookup sweep: the collisions are asked in $(fns 'objc_rt_collision[(]')"
 # spec: src/objc/report.h objc_image_covered, objc_floor_sdk_conforms -- the coverage map, its floor units and the floor SDK's conformance
 #       and protocol-inherits rows are read only through these two accessors (and floor_protocol_closure, the
 #       conformance walk's helper), loaded by load_sdk, load_coverage, note_unit_image (each unit's own image) and

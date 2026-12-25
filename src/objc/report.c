@@ -37,8 +37,25 @@ static void free_cites(ObjcCite *c, size_t n) {
     free(c);
 }
 
+void objc_overlay_free(ObjcOverlay *ov) {
+    size_t i;
+    free(ov->name); free(ov->dir); free(ov->manifest_sha256);
+    for (i = 0; i < OBJC_OVERLAY_FILES; i++) free(ov->file_sha256[i]);
+    for (i = 0; i < ov->n_images; i++) {
+        free(ov->images[i].id); free(ov->images[i].install_name); free(ov->images[i].uuid); free(ov->images[i].replaces);
+    }
+    free(ov->images);
+    free_strv(ov->weak_absent, ov->n_weak_absent); free_strv(ov->root_exceptions, ov->n_root_exceptions);
+    memset(ov, 0, sizeof *ov);
+}
+
 static void destroy_pipeline(ObjcAnalysis *a) {
     size_t i, j;
+    for (i = 0; i < a->n_overlays; i++) objc_overlay_free(&a->overlays[i]);
+    free(a->overlays);
+    objc_map_destroy(a->ov_image); objc_map_destroy(a->ov_public); objc_map_destroy(a->ov_public_class);
+    objc_map_destroy(a->pub_proto); objc_map_destroy(a->rt_method_collides);
+    free_strv(a->ov_conforms, a->n_ov_conforms); free_strv(a->ov_inherits, a->n_ov_inherits);
     for (i = 0; i < a->n_dylibs; i++) { free(a->dylibs[i].slice); free(a->dylibs[i].path); free(a->dylibs[i].how); }
     free(a->dylibs);
     for (i = 0; i < a->n_rt_classes; i++) {

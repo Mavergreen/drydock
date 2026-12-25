@@ -465,6 +465,25 @@ exit_is 0 'group: the table provider is provided, all six'; tab_all provided 'gr
 grep '"status": "active"' "$T/report" >/dev/null || fail 'group: the table provider is not reported active'
 says 'registers its 6 methods on NSWindow (71 paths from the constructor, 1 registering without a guess' 'group: the table provider'
 ! grep -F unused_super_fallbacks "$T/report" >/dev/null || fail 'report: unused_super_fallbacks without an own-absent group'
+# spec: src/objc/report.h objc_rt_collision -- a member several images of an overlay define in no known order is present on
+#       the floor, not absent. A subshell keeps objc_overlay.sh's helpers from replacing this file's.
+(
+  . "$HERE/lib/objc_overlay.sh"
+  overlay_stubs "$T/stubs"
+  fixture_overlay "$T" aqua-fixture --image "$T/stubs/WebKit" --image "$T/stubs/WebKitLegacy"
+  G="$T/root/bin/g-tab"
+  with_overlay() {
+    rm -f "$T/ev/overlay.json"
+    "$DRYDOCK_OBJC" evidence --artifact "$G" --prestrip "$G" --source-root "$FX" --link-map "$G.map" --provider-prefix "$T/g-tab" \
+      --references "$REF" --overlay "$T/aqua-fixture" --output "$T/ev/overlay.json" 2>"$T/err" || fail 'overlay: build evidence'
+    analyze "$G" strict --build-evidence "$T/ev/overlay.json" --provider-prefix "$T/g-tab" --overlay "$T/aqua-fixture"
+  }
+  with_overlay; [ "$rc" = 0 ] || fail "group: with an overlay of other classes: exit $rc"; want _main tabbingMode provided
+  printf 'method\tNSWindow\t-\ttabbingMode\tq16@0:8\t%s\tcollides\n' WebKit WebKitLegacy >>"$T/aqua-fixture/runtime.tsv"
+  overlay_rehash "$T/aqua-fixture"
+  with_overlay; errs provider-present-on-floor '-[NSWindow tabbingMode] is present on 10.9'
+  no_provided 'group: a member of an overlay in collision'
+)
 # spec: src/objc/provider.c header, "Groups" (7) -- argument 0 of a verified group's "+" member is its class object or
 #       a subclass's: [self alloc] there closes; a second reference into the member leaves it as it was.
 self_alloc() { grep '"function": "_FixtureTab_allowsAutomaticWindowTabbing"' "$T/report" | grep '"selector": "alloc"'; }

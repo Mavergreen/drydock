@@ -1,0 +1,4 @@
+# objc-signatures 2
+method	WKWebView	-	iosOnly	other	-	System/Library/Frameworks/WebKit.framework/Versions/A/Headers/WKWebView.h:2	interface	0	0
+method	WKWebsiteDataStore	+	dataStoreForIdentifier:	instancetype	-	System/Library/Frameworks/WebKit.framework/Versions/A/Headers/WKWebsiteDataStore.h:2	interface	1	0
+method	WebLegacyThing	-	legacy	other	-	System/Library/Frameworks/WebKit.framework/Versions/A/Headers/WebLegacyThing.h:2	interface	0	0

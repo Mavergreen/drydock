@@ -35,7 +35,6 @@ row() { _f=$1; shift; _r=$(printf '%s\t' "$@"); [ "$(grep -cxF -- "${_r%"$TAB"}"
 norow() { ! grep -F -- "$2" "$T/$1" >/dev/null || fail "$1: has $2: $(grep -F -- "$2" "$T/$1" | head -3)"; }
 rules() { _o=$1 _i=$2; shift 2; overlay_dylib "$S/$_o" "$_i" "$OVFX/stub-rules.m" "$@" -lobjc; }
 uuid() { "$OTOOL" -l "$1" | awk '$1 == "uuid" { print $2; exit }'; }
-sha() { shasum -a 256 "$1" | cut -c1-64; }
 
 overlay_stubs "$S"
 
@@ -94,15 +93,8 @@ rc=0; "$DRYDOCK_OBJC" analyze overlay-facts --references "$REF" --image "$S/WebK
 sed -n '/^\.SH SYNOPSIS/,/^\.SH DESCRIPTION/p' "$ROOT/man/drydock-objc.1" | grep -F 'drydock\-objc overlay\-facts' >/dev/null || fail 'facts_usage: not in the man page synopsis'
 echo 'PASS: facts_usage'
 
-# The floor cut to the classes the stubs below reach and those the manifest names, and what depends on them unchanged:
-# reading all of it is most of an overlay-facts run.
-FULL=$REF REF="$T/cut"
-mkdir "$REF"; cp "$FULL"/* "$REF/"
-awk -F'"' '{ for (i = 2; i < NF; i += 2) { split($i, w, " "); print w[1] } }' "$FULL/manifest.json" >"$T/named"
-printf '%s\n' NSObject NSProxy NSView NSResponder NSString NSAttributedString >>"$T/named"
-rehash() { sed "s|\(\"name\": \"floor-runtime.tsv\", \"sha256\": \"\)[0-9a-f]*|\1$(sha "$1/floor-runtime.tsv")|" "$FULL/manifest.json" >"$1/manifest.json"; }
-awk -F'\t' 'NR == FNR { keep[$1] = 1; next } $1 !~ /^(class|method|witness)$/ || $2 in keep' "$T/named" "$FULL/floor-runtime.tsv" >"$REF/floor-runtime.tsv"
-rehash "$REF"
+cut_reference "$T/cut"
+REF="$T/cut"
 ok cutweb --image "$S/WebKit" --image "$S/WebKitLegacy"
 diff -r "$T/webkit" "$T/cutweb" >/dev/null || fail 'cut_reference: the cut floor gives other facts than the whole one'
 echo 'PASS: cut_reference'
@@ -189,7 +181,7 @@ echo 'PASS: unknown_class'
 mkdir "$T/ref"; cp "$REF"/* "$T/ref/"
 awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "witness" && $2 == "NSView" && $3 == "-" && $4 == "release" { $6 = "WebKit" } { print }' \
   "$REF/floor-runtime.tsv" >"$T/ref/floor-runtime.tsv"
-rehash "$T/ref"
+rehash_reference "$T/ref"
 rc=0; "$DRYDOCK_OBJC" overlay-facts --references "$T/ref" --image "$S/WebKit" --image "$S/WebKitLegacy" --output "$T/refused" 2>"$T/err" || rc=$?
 [ "$rc" = 4 ] && grep -F ': overlay-witness: WKWebView inherits -NSView release from WebKit' "$T/err" >/dev/null && [ ! -e "$T/refused" ] ||
   fail "witness_replaced: exit $rc, want 4 with overlay-witness"

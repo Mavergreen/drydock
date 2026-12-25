@@ -13,11 +13,14 @@
  *                                    [--source-receipt FILE]] [--mode inventory|strict]
  *                                    [--exceptions FILE] [--analyzer-id ID]
  *                                    [--root-kind tree|volume] [--dsym DSYM]
- *                                    [--dependency-map FILE]
+ *                                    [--dependency-map FILE] [--overlay DIR|NAME]...
+ *                                    (a NAME, without a slash, is the installed overlay
+ *                                    of that name, share/drydock/objc/overlays/NAME)
  *   drydock-objc evidence ARGS...    shipyard's scripts/objc-build-evidence.sh:
  *                                    --artifact FILE --prestrip FILE --source-root DIR
  *                                    [--link-map FILE [--provider-prefix DIR]]
- *                                    [--references DIR] --output NEW_FILE
+ *                                    [--references DIR] [--overlay DIR|NAME]...
+ *                                    --output NEW_FILE
  *   drydock-objc evidence --tree-digest-only --source-root DIR
  *                                    prints the prepared tree's digest, the
  *                                    source.tree_sha256 evidence records
@@ -137,9 +140,10 @@ int objc_source_inventory_main(int argc, char **argv);
 
 static void usage(void) {
     fprintf(stderr,
-            "usage: drydock-objc analyze --artifact FILE --root DIR --report NEW_FILE [--references DIR] [--root-kind tree|volume] [option VALUE]...\n"
+            "usage: drydock-objc analyze --artifact FILE --root DIR --report NEW_FILE [--references DIR] [--root-kind tree|volume]"
+            " [--overlay DIR|NAME]... [option VALUE]...\n"
             "       drydock-objc evidence --artifact FILE --prestrip FILE --source-root DIR [--link-map FILE [--provider-prefix DIR]]"
-            " [--references DIR] --output NEW_FILE\n"
+            " [--references DIR] [--overlay DIR|NAME]... --output NEW_FILE\n"
             "       drydock-objc evidence --tree-digest-only --source-root DIR\n"
             "       drydock-objc evidence --sdk-digest-only --sdk-root DIR\n"
             "       drydock-objc link-args --prefix PREFIX --link-map FILE [--provider ID]...\n"
@@ -192,11 +196,9 @@ static int has_option(int argc, char **argv, const char *opt) {
     return 0;
 }
 
-/* The reference set beside the real binary; NULL when it is not a directory
- * (main.c then says --references is required). */
-static const char *default_references(char *out, size_t outlen) {
+/* PREFIX/share/drydock/objc/WHAT of the real binary, PREFIX/bin/drydock-objc, into OUT; NULL when it cannot be told. */
+static const char *beside(const char *what, char *out, size_t outlen) {
     char self[PATH_MAX], real[PATH_MAX];
-    struct stat st;
     char *slash;
     int up, found;
 #ifdef __APPLE__
@@ -207,21 +209,37 @@ static const char *default_references(char *out, size_t outlen) {
     ssize_t len = readlink("/proc/self/exe", self, sizeof self - 1);
     if ((found = len > 0)) self[len] = 0;
 #endif
-    if (found && realpath(self, real)) {
-        for (up = 0; up < 2; up++) {
-            if (!(slash = strrchr(real, '/'))) break;
-            *slash = '\0';
-        }
-        if (up == 2 && (size_t)snprintf(out, outlen, "%s/share/drydock/objc/reference", real) < outlen &&
-            stat(out, &st) == 0 && S_ISDIR(st.st_mode))
-            return out;
+    if (!found || !realpath(self, real)) return NULL;
+    for (up = 0; up < 2; up++) {
+        if (!(slash = strrchr(real, '/'))) return NULL;
+        *slash = '\0';
     }
-    return NULL;
+    return (size_t)snprintf(out, outlen, "%s/share/drydock/objc/%s", real, what) < outlen ? out : NULL;
+}
+
+/* The reference set beside the real binary; NULL when it is not a directory
+ * (main.c then says --references is required). */
+static const char *default_references(char *out, size_t outlen) {
+    struct stat st;
+    return beside("reference", out, outlen) && stat(out, &st) == 0 && S_ISDIR(st.st_mode) ? out : NULL;
+}
+
+/* Makes each --overlay NAME in V's N words the installed overlay's path, a new string; 0, or -1. */
+static int name_overlays(char **v, int n) {
+    int i;
+    for (i = 0; i + 1 < n; i += 2) {
+        char what[PATH_MAX], path[PATH_MAX];
+        if (strcmp(v[i], "--overlay") || !*v[i + 1] || strchr(v[i + 1], '/')) continue;
+        if ((size_t)snprintf(what, sizeof what, "overlays/%s", v[i + 1]) >= sizeof what || !beside(what, path, sizeof path) ||
+            !(v[i + 1] = strdup(path)))
+            return -1;
+    }
+    return 0;
 }
 
 /* objc_compat_main(MODE?, ARGS..., defaults...). MODE is main.c's own word for
  * the subcommand, or NULL for its default (analysis) mode. */
-static int run(const char *mode, int argc, char **argv, int want_refs, int want_id) {
+static int run(const char *mode, int argc, char **argv, int want_refs, int want_id, int want_overlays) {
     char refs[PATH_MAX];
     const char *r = NULL;
     /* Slots, worst case (analyze): program name, the caller's argc words, --references and its value, --analyzer-id and its value, NULL = argc + 6; a new default adds its words here. */
@@ -231,6 +249,7 @@ static int run(const char *mode, int argc, char **argv, int want_refs, int want_
     v[n++] = "drydock-objc";
     if (mode) v[n++] = (char *)mode;
     for (i = 0; i < argc; i++) v[n++] = argv[i];
+    if (want_overlays && name_overlays(v + n - argc, argc)) { fprintf(stderr, "drydock-objc: cannot find the installed overlays\n"); return 4; }
     if (want_refs && !has_option(argc, argv, "--references") && (r = default_references(refs, sizeof refs))) {
         v[n++] = "--references";
         v[n++] = (char *)r;
@@ -364,19 +383,19 @@ int main(int argc, char **argv) {
             usage();
             return 2;
         }
-        return run(NULL, argc - 2, argv + 2, 1, 1);
+        return run(NULL, argc - 2, argv + 2, 1, 1, 1);
     }
     if (!strcmp(argv[1], "evidence")) {
         if (has_option(argc - 2, argv + 2, "--tree-digest-only"))
             return digest_only(argc - 2, argv + 2, "--tree-digest-only", "--source-root", objc_tree_digest);
         if (has_option(argc - 2, argv + 2, "--sdk-digest-only"))
             return digest_only(argc - 2, argv + 2, "--sdk-digest-only", "--sdk-root", objc_sdk_header_digest);
-        return run("emit-build-evidence", argc - 2, argv + 2, 1, 0);
+        return run("emit-build-evidence", argc - 2, argv + 2, 1, 0, 1);
     }
-    if (!strcmp(argv[1], "link-args")) return run("provider-link-args", argc - 2, argv + 2, 0, 0);
-    if (!strcmp(argv[1], "resolve")) return run("resolve", argc - 2, argv + 2, 0, 0);
-    if (!strcmp(argv[1], "refresh")) return run("refresh", argc - 2, argv + 2, 0, 0);
-    if (!strcmp(argv[1], "overlay-facts")) return run("overlay-facts", argc - 2, argv + 2, 1, 0);
+    if (!strcmp(argv[1], "link-args")) return run("provider-link-args", argc - 2, argv + 2, 0, 0, 0);
+    if (!strcmp(argv[1], "resolve")) return run("resolve", argc - 2, argv + 2, 0, 0, 0);
+    if (!strcmp(argv[1], "refresh")) return run("refresh", argc - 2, argv + 2, 0, 0, 0);
+    if (!strcmp(argv[1], "overlay-facts")) return run("overlay-facts", argc - 2, argv + 2, 1, 0, 0);
     usage();
     return 2;
 }

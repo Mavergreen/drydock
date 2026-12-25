@@ -8,10 +8,11 @@
  *   objc-compat --artifact FILE --root SHIPPED_ROOT --references REF_DIR --report NEW_FILE
  *               [--build-evidence FILE] [--provider-prefix DIR [--source-receipt FILE]] [--mode inventory|strict]
  *               [--exceptions FILE] [--analyzer-id ID] [--source-root DIR] [--crate-sources DIR] [--sdk-root DIR]
- *               [--root-kind tree|volume] [--link-map FILE [--object-dir DIR]...] [--dsym DSYM]
+ *               [--root-kind tree|volume] [--link-map FILE [--object-dir DIR]...] [--dsym DSYM] [--overlay DIR]...
  *   objc-compat provider-link-args --prefix DIR --link-map FILE           (scripts/objc-provider-link-args.sh)
  *   objc-compat emit-build-evidence --artifact FILE --prestrip FILE --source-root DIR [--link-map FILE
- *               [--provider-prefix DIR]] --references REF_DIR --output NEW_FILE  (scripts/objc-build-evidence.sh)
+ *               [--provider-prefix DIR]] --references REF_DIR [--overlay DIR]... --output NEW_FILE
+ *               (scripts/objc-build-evidence.sh)
  *   objc-compat resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]   (resolve_main)
  *   objc-compat refresh --reviewed OLD --lock Cargo.lock --crate-sources DIR ... --output NEW   (refresh_main)
  *   objc-compat overlay-facts --references REF_DIR --image FILE... --output NEW_DIR   (overlay_facts_main)
@@ -23,6 +24,9 @@
  * and provider.c decide whether it is active. --source-receipt names the provider body's source receipt
  * (tools/objc-source-inventory.c); source-evidence.c maps it into verified provider code only. Every run recomputes the artifact, reference,
  * evidence, declaration and archive hashes; an earlier report, however clean, is never an input.
+ *
+ * --overlay names a directory of facts (load_overlay) of images that replace the floor's of the same install names, or
+ * join them, for this run alone; the report's inputs and limits name it, and build evidence must name the same ones.
  *
  * Exit 0: measured, and in strict mode no blocking finding. 1: strict, and some finding is
  * unsupported or unresolved. 2: misuse -- a missing/unknown/repeated option, an artifact outside
@@ -80,7 +84,7 @@
 static int usage(const char *why) {
     fprintf(stderr, "objc-compat: %s\nusage: objc-compat --artifact FILE --root SHIPPED_ROOT --references REF_DIR "
                     "--report NEW_FILE [--build-evidence FILE [--source-root DIR] [--crate-sources DIR] [--sdk-root DIR] [--link-map FILE [--object-dir DIR]...]] "
-                    "[--provider-prefix DIR [--source-receipt FILE]] [--mode inventory|strict] [--exceptions FILE] [--root-kind tree|volume] [--dsym DSYM] [--dependency-map FILE]\n", why);
+                    "[--provider-prefix DIR [--source-receipt FILE]] [--mode inventory|strict] [--exceptions FILE] [--root-kind tree|volume] [--dsym DSYM] [--dependency-map FILE] [--overlay DIR]...\n", why);
     return 2;
 }
 
@@ -158,13 +162,32 @@ static int has_space(const char *s) {
     return 0;
 }
 
+/* DIR, which errors call LABEL, holds nothing but manifest.json and the LISTED files. */
+static int unlisted_file(ObjcAnalysis *a, const char *code, const char *dir, const char *label, const Strv *listed) {
+    DIR *dd;
+    struct dirent *de;
+    char *least = NULL;
+    int rc = 0;
+    if (!(dd = opendir(dir))) return objc_fail(a, "unreadable-reference", NULL, 0, "%s: cannot list", label);
+    while ((de = readdir(dd)))
+        if (strcmp(de->d_name, ".") && strcmp(de->d_name, "..") && strcmp(de->d_name, "manifest.json") && !strv_has(listed, de->d_name) &&
+            (!least || strcmp(de->d_name, least) < 0)) {
+            free(least);
+            if (!(least = strdup(de->d_name))) { rc = -1; break; }
+        }
+    closedir(dd);
+    if (rc) return objc_fail(a, "out-of-memory", NULL, 0, "manifest");
+    if (least) rc = objc_fail(a, code, NULL, 0, "%s/%s is not in the manifest", label, least);
+    free(least);
+    return rc;
+}
+
 /* The versioned reference set: manifest schema 1, every listed file present (not a symlink) with
  * its SHA-256, nothing unlisted, a captured floor runtime. */
 static int manifest_from(ObjcAnalysis *a, const char *dir, char *path, const json_t *m, Strv *listed, RefInputs *ref_inputs, char manifest_sha[65]) {
     const json_t *rt, *files, *f, *r, *e;
-    DIR *dd;
-    struct dirent *de;
     size_t fi, ri;
+    int rc;
     static const char *const NEED[] = { "floor-sdk.tsv", "floor-signatures.tsv", "newer-sdk.tsv", "floor-runtime.tsv", "cluster-witnesses.json", "coverage.tsv" };
     if (objc_file_sha256(path, manifest_sha)) return objc_fail(a, "unreadable-reference", NULL, 0, "%s", path);
     if (!objc_jis_int(member(m, "schema"), 1) || !(files = arr(m, "files")))
@@ -182,25 +205,7 @@ static int manifest_from(ObjcAnalysis *a, const char *dir, char *path, const jso
         if (strv_add(listed, name) || strv_add(&ref_inputs->name, name) || strv_add(&ref_inputs->sha256, want))
             return objc_fail(a, "out-of-memory", NULL, 0, "manifest");
     }
-    if (!(dd = opendir(dir)))
-        return objc_fail(a, "unreadable-reference", NULL, 0, "%s: cannot list", dir);
-    {
-        char *least = NULL;
-        int rc = 0;
-        while ((de = readdir(dd)))
-            if (strcmp(de->d_name, ".") && strcmp(de->d_name, "..") && strcmp(de->d_name, "manifest.json") && !strv_has(listed, de->d_name) &&
-                (!least || strcmp(de->d_name, least) < 0)) {
-                free(least);
-                if (!(least = strdup(de->d_name))) { rc = -1; break; }
-            }
-        closedir(dd);
-        if (rc) return objc_fail(a, "out-of-memory", NULL, 0, "manifest");
-        if (least) {
-            rc = objc_fail(a, "malformed-reference", NULL, 0, "%s/%s is not in the manifest", dir, least);
-            free(least);
-            return rc;
-        }
-    }
+    if ((rc = unlisted_file(a, "malformed-reference", dir, dir, listed))) return rc;
     for (fi = 0; fi < sizeof NEED / sizeof *NEED; fi++)
         if (!strv_has(listed, NEED[fi])) return objc_fail(a, "incomplete-reference", NULL, 0, "%s lacks %s", dir, NEED[fi]);
     if (!is(m, "runtime_status", "captured") || !(rt = obj(m, "runtime")))
@@ -493,6 +498,24 @@ static int parse_type2(ObjcAnalysis *a, const json_t *c, size_t i, ObjcTypeEvide
     return OBJC_OK;
 }
 
+/* The evidence's overlays, none when the key is absent, are exactly the run's --overlay set, by name and manifest. */
+static int evidence_overlays(ObjcAnalysis *a, const char *path, const json_t *b) {
+    const json_t *l = member(b, "overlays"), *e;
+    size_t ei;
+    if (l && !json_is_array(l)) return objc_fail(a, MBE, NULL, 0, "%s: overlays is not a list", path);
+    json_array_foreach(l, ei, e)
+        if (!exact_keys(e, KEYS("name", "manifest_sha256")) || !has_text(e, "name") || !hex64(S(e, "manifest_sha256")) ||
+            (ei && strcmp(S(json_array_get(l, ei - 1), "name"), S(e, "name")) >= 0))
+            return objc_fail(a, MBE, NULL, 0, "%s: overlays is not a list of {name, manifest_sha256}, each name once, sorted", path);
+    json_array_foreach(l, ei, e)
+        if (ei >= a->n_overlays || strcmp(S(e, "name"), a->overlays[ei].name) || strcmp(S(e, "manifest_sha256"), a->overlays[ei].manifest_sha256))
+            return objc_fail(a, "stale-build-evidence", NULL, 0, "%s was made with overlay %s (manifest %s), which is not the --overlay in use",
+                             path, S(e, "name"), S(e, "manifest_sha256"));
+    if (json_array_size(l) < a->n_overlays)
+        return objc_fail(a, "stale-build-evidence", NULL, 0, "%s was made without overlay %s", path, a->overlays[json_array_size(l)].name);
+    return OBJC_OK;
+}
+
 /* Build evidence, schema 1 or 2: hand-reviewed (binding receipt, R2, guards) or written by
  * scripts/objc-build-evidence.sh (prestrip, link map, references, providers), or both. A recorded
  * reference manifest must be the one in use; provider records attach to --provider-prefix's
@@ -502,7 +525,7 @@ static int build_evidence_from(ObjcAnalysis *a, const char *path, const char *ma
     size_t i, ci, si;
     uint64_t schema = 0;
     int two;
-    if (only_keys(a, b, "build evidence", KEYS("schema", "kind", "artifact", "source", "crates", "type_map", "type_evidence", "position_evidence", "binding_receipt", "guards", "prestrip", "link_map", "references", "providers")))
+    if (only_keys(a, b, "build evidence", KEYS("schema", "kind", "artifact", "source", "crates", "type_map", "type_evidence", "position_evidence", "binding_receipt", "guards", "prestrip", "link_map", "references", "providers", "overlays")))
         return OBJC_CANNOT_MEASURE;
     two = json_count(member(b, "schema"), &schema) && schema == 2;
     if ((!two && !objc_jis_int(member(b, "schema"), 1)) || !is(b, "kind", "objc-build-evidence") ||
@@ -518,6 +541,7 @@ static int build_evidence_from(ObjcAnalysis *a, const char *path, const char *ma
     if ((refs = obj(b, "references")) && (!S(refs, "manifest_sha256") || strcmp(S(refs, "manifest_sha256"), manifest_sha)))
         return objc_fail(a, "stale-build-evidence", NULL, 0, "%s was made against reference manifest %s, not %s", path,
                          S(refs, "manifest_sha256") ? S(refs, "manifest_sha256") : "(none)", manifest_sha);
+    if (evidence_overlays(a, path, b)) return OBJC_CANNOT_MEASURE;
     if (obj(b, "link_map") && hex64(S(obj(b, "link_map"), "sha256")) &&
         objc_set_string(&a->be_link_map_sha256, S(obj(b, "link_map"), "sha256")))
         return objc_fail(a, "out-of-memory", NULL, 0, "evidence");
@@ -1761,6 +1785,11 @@ static void write_deviations(Out *o) {
     raw(o, "]");
 }
 
+#define R1_RISK "R1 closes a reviewed root-selector send on a receiver of unknown class from the witness's measured " \
+    "method existence, only when every class the artifact defines has an NSObject or NSProxy root and every dependency " \
+    "is in the floor capture (closure_class_roots); that receiver could be an instance of one of these floor classes, " \
+    "which do not resolve the root selectors"
+
 static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *artifact_rel,
                          const char *manifest_sha, const RefInputs *ref_inputs, const char *be_path,
                          const char *be_sha, const char *analyzer_id, int complete, int volume) {
@@ -1798,6 +1827,13 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
         raw(o, ", ");
         jstr(o, "undecoded bytes are cleared only where their object file shows the assembler fixed them and they name "
                 "nothing outside that object's section");
+    }
+    for (i = 0; i < a->n_overlays; i++) {
+        char buf[1024];
+        snprintf(buf, sizeof buf, "overlay %s: methods added at run time are not in its facts, classes only the images it replaces defined are not "
+                 "supported, and a method is public only when its own Headers, the 10.9 SDK or a protocol they adopt declares it on the receiver's "
+                 "class or an ancestor", a->overlays[i].name);
+        raw(o, ", "); jstr(o, buf);
     }
     raw(o, "]");
     /* The R1 amendment's accepted residual risk, present whenever a reviewed witness loaded. */
@@ -1848,10 +1884,19 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
             }
         }
         raw(o, "]");
-        kstr(o, "risk", "R1 closes a reviewed root-selector send on a receiver of unknown class from the witness's measured "
-             "method existence, only when every class the artifact defines has an NSObject or NSProxy root and every dependency "
-             "is in the floor capture (closure_class_roots); that receiver could be an instance of one of these floor classes, "
-             "which do not resolve the root selectors", 0);
+        if (a->n_overlays) {
+            key(o, "derived_from_overlays", 0); raw(o, "[");
+            for (i = 0; i < a->n_overlays; i++) {
+                if (i) raw(o, ", ");
+                raw(o, "{"); kstr(o, "overlay", a->overlays[i].name, 1);
+                key(o, "non_implementing_classes", 0); raw(o, "[");
+                for (j = 0; j < a->overlays[i].n_root_exceptions; j++) { if (j) raw(o, ", "); jstr(o, a->overlays[i].root_exceptions[j]); }
+                raw(o, "]}");
+            }
+            raw(o, "]");
+        }
+        kstr(o, "risk", a->n_overlays ? R1_RISK "; an overlay's classes and the ones listed under it are derived from its images' metadata, not "
+             "measured on the floor" : R1_RISK, 0);
         raw(o, "}");
     }
     raw(o, "]");
@@ -1896,6 +1941,20 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
         raw(o, "{"); kstr(o, "name", ref_inputs->name.v[i], 1); kstr(o, "sha256", ref_inputs->sha256.v[i], 0); raw(o, "}");
     }
     raw(o, "]}");
+    if (a->n_overlays) {
+        key(o, "overlays", 0); raw(o, "[");
+        for (i = 0; i < a->n_overlays; i++) {
+            if (i) raw(o, ", ");
+            raw(o, "{"); kstr(o, "name", a->overlays[i].name, 1); kstr(o, "manifest_sha256", a->overlays[i].manifest_sha256, 0);
+            key(o, "files", 0); raw(o, "[");
+            for (j = 0; j < OBJC_OVERLAY_FILES; j++) {
+                if (j) raw(o, ", ");
+                raw(o, "{"); kstr(o, "name", objc_overlay_file[j], 1); kstr(o, "sha256", a->overlays[i].file_sha256[j], 0); raw(o, "}");
+            }
+            raw(o, "]}");
+        }
+        raw(o, "]");
+    }
     key(o, "build_evidence", 0);
     if (be_path) { raw(o, "{"); kstr(o, "sha256", be_sha, 1);
                    kstr(o, "source_revision", a->be_source_revision, 0); kstr(o, "patches_sha256", a->be_patches_sha256, 0);
@@ -2121,6 +2180,191 @@ static int control_free(const char *s) {
     return 1;
 }
 
+/* ---- overlays (report.h ObjcOverlay) ------------------------------------------------------------- */
+
+#define MOV "malformed-overlay"
+static int overlay_keys(ObjcAnalysis *a, const json_t *d, const char *where, const char *const *keys, size_t n) {
+    size_t i;
+    if (!json_is_object(d)) return objc_fail(a, MOV, NULL, 0, "%s is not an object", where);
+    if (only_keys_as(a, MOV, d, where, keys, n)) return OBJC_CANNOT_MEASURE;
+    for (i = 0; i < n; i++) if (!member(d, keys[i])) return objc_fail(a, MOV, NULL, 0, "%s: no %s", where, keys[i]);
+    return OBJC_OK;
+}
+/* D's K: a list of non-empty strings, each once and in byte order when SORTED, into V and N unless V is NULL. */
+static int overlay_strings(ObjcAnalysis *a, const json_t *d, const char *where, const char *k, int sorted, char ***v, size_t *n) {
+    const json_t *l = arr(d, k), *x;
+    const char *last = NULL;
+    size_t i;
+    if (!l) return objc_fail(a, MOV, NULL, 0, "%s: %s is not a list", where, k);
+    json_array_foreach(l, i, x) {
+        const char *s = json_string_value(x);
+        if (!s || !*s || (sorted && last && strcmp(last, s) >= 0))
+            return objc_fail(a, MOV, NULL, 0, "%s: %s is not a list of non-empty strings%s", where, k, sorted ? ", each once, sorted" : "");
+        if (v && objc_strv_push(v, n, s)) return objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+        last = s;
+    }
+    return OBJC_OK;
+}
+static int overlay_image(ObjcAnalysis *a, const json_t *e, const char *where, ObjcOverlay *ov) {
+    static const char *const IMAGE[] = { "id", "install_name", "uuid", "x86_64_sha256", "replaces", "origin", "file_sha256" };
+    int added = is(e, "origin", "floor-added");
+    ObjcOverlayImage *g;
+    size_t i;
+    if (overlay_keys(a, e, where, IMAGE, added ? 7 : 6)) return OBJC_CANNOT_MEASURE;
+    if (!has_text(e, "id") || !has_text(e, "install_name") || S(e, "install_name")[0] != '/' || !has_text(e, "uuid") ||
+        !hex64(S(e, "x86_64_sha256")) || (!added && !is(e, "origin", "payload")) || (added && !hex64(S(e, "file_sha256"))) ||
+        !(json_is_null(member(e, "replaces")) || (!added && is(e, "replaces", S(e, "id")))))
+        return objc_fail(a, MOV, NULL, 0, "%s: %s is not {id, install_name, uuid, x86_64_sha256, replaces, origin}, with the file_sha256 of a floor-added "
+                         "image and its own id or null in replaces", where, S(e, "install_name") ? S(e, "install_name") : "an image");
+    for (i = 0; i < ov->n_images; i++)
+        if (!strcmp(ov->images[i].id, S(e, "id")) || !strcmp(ov->images[i].install_name, S(e, "install_name")))
+            return objc_fail(a, MOV, NULL, 0, "%s: image %s (%s) is listed twice", where, S(e, "id"), S(e, "install_name"));
+    if (!(g = realloc(ov->images, (ov->n_images + 1) * sizeof *g))) return objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+    ov->images = g; g = &g[ov->n_images++]; memset(g, 0, sizeof *g);
+    g->floor_added = added;
+    if (objc_set_string(&g->id, S(e, "id")) || objc_set_string(&g->install_name, S(e, "install_name")) || objc_set_string(&g->uuid, S(e, "uuid")) ||
+        objc_set_string(&g->replaces, S(e, "replaces")))
+        return objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+    return OBJC_OK;
+}
+/* PATH's lines, a first one starting with # aside; -1 when it cannot be read or its last line has no end. */
+static long long overlay_rows(const char *path) {
+    FILE *f = fopen(path, "rb");
+    long long n = 0;
+    int c, last = '\n', first = f ? getc(f) : EOF;
+    if (!f) return -1;
+    for (c = first; c != EOF; c = getc(f)) { n += c == '\n'; last = c; }
+    if (ferror(f) || last != '\n') n = -1;
+    fclose(f);
+    return n > 0 && first == '#' ? n - 1 : n;
+}
+static int overlay_files(ObjcAnalysis *a, const json_t *m, const char *where, ObjcOverlay *ov) {
+    const json_t *l = arr(m, "files"), *e;
+    Strv listed = { NULL, 0 };
+    size_t ei, k;
+    int rc = OBJC_OK;
+    if (json_array_size(l) != OBJC_OVERLAY_FILES) return objc_fail(a, MOV, NULL, 0, "%s: files does not list three files", where);
+    json_array_foreach(l, ei, e) {
+        const json_t *rows;
+        char fp[PATH_MAX], got[65];
+        struct stat st;
+        long long n;
+        if (overlay_keys(a, e, where, KEYS("name", "sha256", "rows"))) { rc = OBJC_CANNOT_MEASURE; break; }
+        rows = member(e, "rows");
+        for (k = 0; k < OBJC_OVERLAY_FILES && !is(e, "name", objc_overlay_file[k]); k++) ;
+        if (k == OBJC_OVERLAY_FILES || ov->file_sha256[k] || !hex64(S(e, "sha256")) || !json_is_integer(rows)) {
+            rc = objc_fail(a, MOV, NULL, 0, "%s: files is not one {name, sha256, rows} each for %s, %s and %s", where, objc_overlay_file[0],
+                           objc_overlay_file[1], objc_overlay_file[2]);
+            break;
+        }
+        if (snprintf(fp, sizeof fp, "%s/%s", ov->dir, objc_overlay_file[k]) >= (int)sizeof fp || lstat(fp, &st) != 0 || !S_ISREG(st.st_mode))
+            rc = objc_fail(a, MOV, NULL, 0, "overlay %s/%s is missing or not a regular file", ov->name, objc_overlay_file[k]);
+        else if (objc_file_sha256(fp, got) || strcmp(got, S(e, "sha256")))
+            rc = objc_fail(a, "overlay-hash-mismatch", NULL, 0, "overlay %s/%s does not match its manifest", ov->name, objc_overlay_file[k]);
+        else if ((n = overlay_rows(fp)) < 0)
+            rc = objc_fail(a, MOV, NULL, 0, "overlay %s/%s: its last line is unterminated", ov->name, objc_overlay_file[k]);
+        else if (n != json_integer_value(rows))
+            rc = objc_fail(a, MOV, NULL, 0, "overlay %s/%s has %lld rows, its manifest says %lld", ov->name, objc_overlay_file[k], n,
+                           (long long)json_integer_value(rows));
+        else if (objc_set_string(&ov->file_sha256[k], got) || strv_add(&listed, objc_overlay_file[k])) rc = objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+        if (rc) break;
+    }
+    if (!rc) {
+        char label[PATH_MAX];
+        snprintf(label, sizeof label, "overlay %s", ov->name);
+        rc = unlisted_file(a, MOV, ov->dir, label, &listed);
+    }
+    strv_free(&listed);
+    return rc;
+}
+static int overlay_from(ObjcAnalysis *a, const json_t *m, const char *where, const char *floor_sha, ObjcOverlay *ov) {
+    static const char *const HEX[] = { "sdk_archive_sha256", "header_tree_sha256", "producer_sha256", "wrapper_sha256" };
+    static const char *const TEXT[] = { "sdk_archive", "parsed_target", "clang_package" };
+    const json_t *src, *hp, *pre, *e;
+    uint64_t bytes;
+    size_t i;
+    if (overlay_keys(a, m, where, KEYS("schema", "kind", "name", "floor_manifest_sha256", "source", "images", "weak_absent", "root_exceptions", "omitted",
+                                       "header_parse", "witness", "files")))
+        return OBJC_CANNOT_MEASURE;
+    if (!objc_jis_int(member(m, "schema"), 1) || !is(m, "kind", "objc-overlay") || !is(m, "witness", "derived"))
+        return objc_fail(a, MOV, NULL, 0, "%s: not a schema-1 objc-overlay with a derived witness", where);
+    if (!is(m, "name", ov->name)) return objc_fail(a, MOV, NULL, 0, "%s: its name is not its directory's", where);
+    if (!hex64(S(m, "floor_manifest_sha256"))) return objc_fail(a, MOV, NULL, 0, "%s: floor_manifest_sha256 is not a SHA-256", where);
+    if (strcmp(S(m, "floor_manifest_sha256"), floor_sha))
+        return objc_fail(a, "stale-overlay", NULL, 0, "%s was made against reference manifest %s, not %s", where, S(m, "floor_manifest_sha256"), floor_sha);
+    src = member(m, "source"); hp = member(m, "header_parse");
+    if (overlay_keys(a, src, where, KEYS("input", "url", "sha256", "bytes", "packages")) ||
+        overlay_keys(a, hp, where, KEYS("sdk_archive", "sdk_archive_sha256", "header_tree_sha256", "parsed_target", "producer_sha256", "wrapper_sha256",
+                                        "clang_package", "headers", "prelude")) ||
+        overlay_strings(a, src, where, "packages", 0, NULL, NULL) || overlay_strings(a, hp, where, "headers", 0, NULL, NULL) ||
+        overlay_strings(a, m, where, "weak_absent", 1, &ov->weak_absent, &ov->n_weak_absent) ||
+        overlay_strings(a, m, where, "root_exceptions", 1, &ov->root_exceptions, &ov->n_root_exceptions) ||
+        overlay_strings(a, m, where, "omitted", 1, NULL, NULL))
+        return OBJC_CANNOT_MEASURE;
+    if (!has_text(src, "input") || !has_text(src, "url") || !hex64(S(src, "sha256")) || !json_count(member(src, "bytes"), &bytes))
+        return objc_fail(a, MOV, NULL, 0, "%s: source is not {input, url, sha256, bytes, packages}", where);
+    for (i = 0; i < sizeof HEX / sizeof *HEX; i++) if (!hex64(S(hp, HEX[i]))) return objc_fail(a, MOV, NULL, 0, "%s: header_parse.%s is not a SHA-256", where, HEX[i]);
+    for (i = 0; i < sizeof TEXT / sizeof *TEXT; i++) if (!has_text(hp, TEXT[i])) return objc_fail(a, MOV, NULL, 0, "%s: header_parse.%s is not text", where, TEXT[i]);
+    pre = member(hp, "prelude");
+    if (!json_is_null(pre) && (!exact_keys(pre, KEYS("name", "sha256")) || !has_text(pre, "name") || !hex64(S(pre, "sha256"))))
+        return objc_fail(a, MOV, NULL, 0, "%s: header_parse.prelude is neither null nor {name, sha256}", where);
+    if (!json_array_size(arr(m, "images"))) return objc_fail(a, MOV, NULL, 0, "%s: images is not a non-empty list", where);
+    json_array_foreach(arr(m, "images"), i, e) if (overlay_image(a, e, where, ov)) return OBJC_CANNOT_MEASURE;
+    return overlay_files(a, m, where, ov);
+}
+/* The overlay in directory DIR, made for the reference set whose manifest hashes to FLOOR_SHA, into OV: manifest.json
+ * (schema 1), and the three files it lists with their SHA-256s and row counts, nothing else. reference.c reads the rows. */
+static int load_overlay(ObjcAnalysis *a, const char *dir, const char *floor_sha, ObjcOverlay *ov) {
+    char path[PATH_MAX], where[PATH_MAX], sha[65];
+    json_t *m;
+    struct stat st;
+    int rc;
+    memset(ov, 0, sizeof *ov);
+    if (objc_set_string(&ov->dir, dir) || objc_set_string(&ov->name, strrchr(dir, '/') + 1)) return objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+    snprintf(where, sizeof where, "overlay %s/manifest.json", ov->name);
+    if (snprintf(path, sizeof path, "%s/manifest.json", dir) >= (int)sizeof path || lstat(path, &st) != 0 || !S_ISREG(st.st_mode))
+        return objc_fail(a, MOV, NULL, 0, "%s is missing or not a regular file", where);
+    if (objc_file_sha256(path, sha) || objc_set_string(&ov->manifest_sha256, sha)) return objc_fail(a, "unreadable-reference", NULL, 0, "%s", where);
+    if (!(m = read_json(a, path, MANIFEST_MAX, "overlay manifest"))) return OBJC_CANNOT_MEASURE;
+    rc = overlay_from(a, m, where, floor_sha, ov);
+    json_decref(m);
+    return rc;
+}
+static int overlay_cmp(const void *x, const void *y) { return strcmp(((const ObjcOverlay *)x)->name, ((const ObjcOverlay *)y)->name); }
+/* Every overlay of DIRS (absolute), sorted by name; no two share a name or an image. */
+static int load_overlays(ObjcAnalysis *a, const Strv *dirs, const char *floor_sha) {
+    size_t d, o, i, j;
+    for (d = 0; d < dirs->n; d++) {
+        ObjcOverlay ov, *g;
+        int rc = load_overlay(a, dirs->v[d], floor_sha, &ov);
+        for (o = 0; !rc && o < a->n_overlays; o++) {
+            const ObjcOverlay *x = &a->overlays[o];
+            if (!strcmp(x->name, ov.name)) rc = objc_fail(a, "malformed-input", NULL, 0, "overlay %s is given twice", ov.name);
+            for (i = 0; !rc && i < x->n_images; i++)
+                for (j = 0; !rc && j < ov.n_images; j++)
+                    if (!strcmp(x->images[i].id, ov.images[j].id) || !strcmp(x->images[i].install_name, ov.images[j].install_name))
+                        rc = objc_fail(a, "malformed-input", NULL, 0, "overlays %s and %s both have image %s (%s)", x->name, ov.name, ov.images[j].id,
+                                       ov.images[j].install_name);
+        }
+        if (!rc && !(g = realloc(a->overlays, (a->n_overlays + 1) * sizeof *g))) rc = objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+        if (rc) { objc_overlay_free(&ov); return rc; }
+        a->overlays = g; g[a->n_overlays++] = ov;
+    }
+    if (a->n_overlays) qsort(a->overlays, a->n_overlays, sizeof *a->overlays, overlay_cmp);
+    return OBJC_OK;
+}
+/* --overlay's value, a directory the report can name, into DIRS as an absolute path; 0, or -1 after saying why. */
+static int overlay_dir(const char *arg, Strv *dirs) {
+    char real[PATH_MAX];
+    struct stat st;
+    const char *base;
+    if (!realpath(arg, real) || stat(real, &st) != 0 || !S_ISDIR(st.st_mode)) { fprintf(stderr, "objc-compat: --overlay %s is not a directory\n", arg); return -1; }
+    base = strrchr(real, '/') + 1;
+    if (!*base || !control_free(base) || !utf8_ok((const unsigned char *)base)) { fprintf(stderr, "objc-compat: --overlay %s has no name a report can carry\n", arg); return -1; }
+    if (strv_add(dirs, real)) { fprintf(stderr, "objc-compat: out of memory\n"); return -1; }
+    return 0;
+}
+
 static void print_errors(ObjcAnalysis *a) {
     size_t k;
     for (k = 0; k < a->n_errors; k++) fprintf(stderr, "objc-compat: %s: %s\n", a->errors[k].code, a->errors[k].detail ? a->errors[k].detail : "");
@@ -2230,8 +2474,19 @@ static int build_evidence_main(int argc, char **argv) {
     RefInputs ref_inputs = { { NULL, 0 }, { NULL, 0 } };
     Out o;
     size_t i, j;
-    int rc = OBJC_OK;
-    if (pairs(argc, argv, NAMES, 7, v, "emit-build-evidence")) return 2;
+    int rc = OBJC_OK, k, n = 1;
+    char **rest = calloc((size_t)argc + 1, sizeof *rest);
+    Strv overlays = { NULL, 0 };
+    if (!rest) return 4;
+    rest[0] = argv[0];
+    for (k = 1; k < argc && !rc; k++) {
+        if (!strcmp(argv[k], "--overlay") && k + 1 < argc) { if (overlay_dir(argv[++k], &overlays)) rc = 2; continue; }
+        rest[n++] = argv[k];
+        if (k + 1 < argc) rest[n++] = argv[++k];
+    }
+    if (!rc) rc = pairs(n, rest, NAMES, 7, v, "emit-build-evidence");
+    free(rest);
+    if (rc) { strv_free(&overlays); return 2; }
     for (i = 0; i < 7; i++)
         if (!v[i] && i != 3 && i != 4) { fprintf(stderr, "objc-compat emit-build-evidence: %s is required\n", NAMES[i]); return 2; }
     if (v[4] && !v[3]) { fprintf(stderr, "objc-compat emit-build-evidence: --provider-prefix needs --link-map\n"); return 2; }
@@ -2246,6 +2501,8 @@ static int build_evidence_main(int argc, char **argv) {
     else if (v[3] && objc_file_sha256(v[3], msha)) rc = objc_fail(a, "unreadable-input", NULL, 0, "link map %s: %s", v[3], strerror(errno));
     if (!rc) rc = load_manifest(a, v[5], &ref_inputs, manifest_sha);
     strv_free(&ref_inputs.name); strv_free(&ref_inputs.sha256);
+    if (!rc) rc = load_overlays(a, &overlays, manifest_sha);
+    strv_free(&overlays);
     if (!rc && objc_tree_digest(v[2], tsha)) rc = objc_fail(a, "unreadable-input", NULL, 0, "source root %s", v[2]);
     if (!rc && v[4]) rc = load_provider_prefix(a, v[4]);
     if (!rc && v[4]) rc = objc_map_provider_link(a, v[0], v[1], v[3]);
@@ -2260,6 +2517,14 @@ static int build_evidence_main(int argc, char **argv) {
     key(&o, "prestrip", 0); raw(&o, "{"); kstr(&o, "sha256", psha, 1); raw(&o, "}");
     if (v[3]) { key(&o, "link_map", 0); raw(&o, "{"); kstr(&o, "sha256", msha, 1); raw(&o, "}"); }
     key(&o, "references", 0); raw(&o, "{"); kstr(&o, "manifest_sha256", manifest_sha, 1); raw(&o, "}");
+    if (a->n_overlays) {
+        key(&o, "overlays", 0); raw(&o, "[");
+        for (i = 0; i < a->n_overlays; i++) {
+            if (i) raw(&o, ", ");
+            raw(&o, "{"); kstr(&o, "name", a->overlays[i].name, 1); kstr(&o, "manifest_sha256", a->overlays[i].manifest_sha256, 0); raw(&o, "}");
+        }
+        raw(&o, "]");
+    }
     key(&o, "source", 0); raw(&o, "{"); kstr(&o, "tree_sha256", tsha, 1); kstr(&o, "revision", NULL, 0);
     kstr(&o, "patches_sha256", NULL, 0); kstr(&o, "features", NULL, 0); raw(&o, "}");
     key(&o, "providers", 0); raw(&o, "[");
@@ -3091,14 +3356,15 @@ int main(int argc, char **argv) {
     int i, rc = OBJC_OK, blocking = 0;
     size_t k;
     Out o;
-    int seen[18] = {0}, volume = 0;
+    int seen[19] = {0}, volume = 0;
+    Strv overlays = { NULL, 0 };
     const char *root_kind = "tree", *prefix = NULL, *receipt = NULL, *exceptions = NULL, *source_root = NULL, *crate_sources = NULL, *sdk_root = NULL;
     const char *link_map = NULL, *dsym = NULL, *dep_map = NULL;
     char **object_dirs = NULL;
     size_t n_object_dirs = 0;
     static const char *OPT[] = { "--artifact", "--root", "--references", "--report", "--build-evidence", "--mode", "--analyzer-id",
                                  "--provider-prefix", "--source-receipt", "--exceptions", "--source-root", "--crate-sources",
-                                 "--sdk-root", "--root-kind", "--link-map", "--object-dir", "--dsym", "--dependency-map" };
+                                 "--sdk-root", "--root-kind", "--link-map", "--object-dir", "--dsym", "--dependency-map", "--overlay" };
     if (argc > 1 && !strcmp(argv[1], "provider-link-args")) return link_args_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "emit-build-evidence")) return build_evidence_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "resolve")) return resolve_main(argc - 1, argv + 1);
@@ -3106,10 +3372,10 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "overlay-facts")) return overlay_facts_main(argc - 1, argv + 1);
     for (i = 1; i < argc; i++) {
         int n;
-        for (n = 0; n < 18 && strcmp(argv[i], OPT[n]); n++) ;
-        if (n == 18) return usage("unknown argument");
+        for (n = 0; n < 19 && strcmp(argv[i], OPT[n]); n++) ;
+        if (n == 19) return usage("unknown argument");
         if (i + 1 >= argc || !*argv[i + 1]) return usage("option without a value");
-        if (seen[n]++ && n != 15) return usage("option given twice");
+        if (seen[n]++ && n != 15 && n != 18) return usage("option given twice");
         switch (n) {
         case 0: artifact = argv[++i]; break;
         case 1: root = argv[++i]; break;
@@ -3128,6 +3394,7 @@ int main(int argc, char **argv) {
         case 14: link_map = argv[++i]; break;
         case 16: dsym = argv[++i]; break;
         case 17: dep_map = argv[++i]; break;
+        case 18: if (overlay_dir(argv[++i], &overlays)) return 2; break;
         default:
             if (stat(argv[++i], &st) != 0 || !S_ISDIR(st.st_mode)) return usage("--object-dir is not a directory");
             if (objc_strv_push(&object_dirs, &n_object_dirs, argv[i])) { fprintf(stderr, "objc-compat: out of memory\n"); return 4; }
@@ -3176,6 +3443,8 @@ int main(int argc, char **argv) {
         else if (objc_set_string(&a->artifact_sha256, h)) rc = OBJC_CANNOT_MEASURE;
     }
     if (!rc) rc = load_manifest(a, rrefs, &ref_inputs, manifest_sha);
+    if (!rc) rc = load_overlays(a, &overlays, manifest_sha);
+    strv_free(&overlays);
     if (!rc) rc = load_clusters(a, rrefs);
     if (!rc && prefix) rc = load_provider_prefix(a, prefix);
     if (!rc && evidence) {

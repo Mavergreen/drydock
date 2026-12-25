@@ -3,10 +3,10 @@
 drydock\-objc \- report which Objective\-C message sends the Mavericks runtime and SDK can answer
 .SH SYNOPSIS
 .B drydock\-objc analyze
-.RI "\-\-artifact FILE \-\-root DIR \-\-report NEW_FILE [\-\-references DIR] [\-\-root\-kind tree|volume] [\-\-dsym DSYM] [\-\-dependency\-map FILE] [option VALUE]..."
+.RI "\-\-artifact FILE \-\-root DIR \-\-report NEW_FILE [\-\-references DIR] [\-\-root\-kind tree|volume] [\-\-dsym DSYM] [\-\-dependency\-map FILE] [\-\-overlay DIR|NAME]... [option VALUE]..."
 .br
 .B drydock\-objc evidence
-.RI "\-\-artifact FILE \-\-prestrip FILE \-\-source\-root DIR [\-\-link\-map FILE [\-\-provider\-prefix DIR]] [\-\-references DIR] \-\-output NEW_FILE"
+.RI "\-\-artifact FILE \-\-prestrip FILE \-\-source\-root DIR [\-\-link\-map FILE [\-\-provider\-prefix DIR]] [\-\-references DIR] [\-\-overlay DIR|NAME]... \-\-output NEW_FILE"
 .br
 .B drydock\-objc evidence
 .RI "\-\-tree\-digest\-only \-\-source\-root DIR"
@@ -246,6 +246,27 @@ Classes that derive from its classes, and categories on them, are omitted.
 \fB\-\-root\-exception CLASS\fR: a root class of the images\(aq own, which answers none of the reviewed root methods.
 .PP
 It exits 0, 2 for misuse or an existing \fINEW_DIR\fR, or 4 for an image it cannot read or anything it refuses.
+.SS Overlays
+\fBanalyze \-\-overlay DIR\fR judges the artifact as if the images an overlay describes were installed: each replaces the reference image of the same install name, or joins the others, for that run alone.
+The option may be repeated, for overlays that share no image.
+\fB\-\-overlay NAME\fR, without a slash, names the installed overlay \fBshare/drydock/objc/overlays/NAME\fR, found as the reference set is; write \fB./NAME\fR for one in the working directory.
+.PP
+An overlay directory holds \fBmanifest.json\fR and the three files it lists by SHA\-256 and row count, and nothing else:
+.IP \[bu] 2
+\fBruntime.tsv\fR: what \fBoverlay\-facts\fR wrote.
+.IP \[bu] 2
+\fBpublic.tsv\fR: what the build\(aqs own headers declare, in the columns of the reference set\(aqs \fBfloor\-sdk.tsv\fR.
+.IP \[bu] 2
+\fBoverlay\-signatures.tsv\fR: those declarations\(aq signatures, in the columns of \fBfloor\-signatures.tsv\fR.
+.PP
+The manifest records the reference manifest the overlay was made against; with any other the run is refused as \fBstale\-overlay\fR.
+A damaged overlay is \fBmalformed\-overlay\fR or \fBoverlay\-hash\-mismatch\fR, exit 4.
+.PP
+A send an overlay\(aqs image answers is proved \fBoverlay NAME: CLASS SELECTOR in IMAGE\fR.
+A send to a method that several images define, with no known order between them, is unresolved.
+The report names each overlay under \fBinputs\fR and says in \fBlimits\fR what its facts leave out.
+.PP
+\fBevidence \-\-overlay\fR records the overlays an artifact is judged with, and \fBanalyze\fR refuses build evidence whose overlays are not exactly the ones it is given, as \fBstale\-build\-evidence\fR.
 .SS Dependency maps
 \fBanalyze \-\-dependency\-map FILE\fR resolves each non-system load of the artifact and of the images it reaches by the map, not from the files under \fB\-\-root\fR, for a caller that has already resolved them, as \fBdrydock\-verdict\fR has.
 It also names each image.

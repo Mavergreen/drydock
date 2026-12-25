@@ -716,6 +716,7 @@ static const char *floor_answers(const ObjcAnalysis *a, const char *cls, const c
         if (n > 1) { *unmeasured = 1; return cls; }         /* several definitions, any of which may answer */
         role = objc_map_get(a->rt_image_role, c->image);
         if (!role || (strcmp(role, "required") && strcmp(role, "fixture"))) { *unmeasured = 1; return c->name; }
+        if (objc_rt_collision(a, c, kind, sel) || (!c->super && !strcmp(kind, "+") && objc_rt_collision(a, c, "-", sel))) return c->name;
         if (known ? objc_rt_method(a, c, kind, sel) != NULL : objc_rt_method_anywhere(a, c, kind, sel) != NULL) return c->name;
         if (!c->super && !strcmp(kind, "+") &&
             (known ? objc_rt_method(a, c, "-", sel) != NULL : objc_rt_method_anywhere(a, c, "-", sel) != NULL)) return c->name;

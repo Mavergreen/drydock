@@ -208,6 +208,18 @@ int objc_map_put(ObjcMap *m, const char *key, const char *value);
 const char *objc_map_get(const ObjcMap *m, const char *key);
 
 typedef struct { char *name, *super, *root, *image; } ObjcRtClass;
+/* An overlay (main.c load_overlay): the facts of a set of images that replace or join the floor's, for one analysis.
+ * An image that replaces a floor image has its ID; replaces is then that ID, else NULL. */
+typedef struct { char *id, *install_name, *uuid, *replaces; int floor_added; } ObjcOverlayImage;
+enum { OBJC_OVERLAY_RUNTIME, OBJC_OVERLAY_PUBLIC, OBJC_OVERLAY_SIGNATURES, OBJC_OVERLAY_FILES };
+extern const char *const objc_overlay_file[OBJC_OVERLAY_FILES];
+typedef struct {
+    char *name, *dir, *manifest_sha256, *file_sha256[OBJC_OVERLAY_FILES];
+    ObjcOverlayImage *images; size_t n_images;
+    char **weak_absent; size_t n_weak_absent;
+    char **root_exceptions; size_t n_root_exceptions;
+} ObjcOverlay;
+void objc_overlay_free(ObjcOverlay *ov);
 typedef struct {
     char *id, *cls, *construction, *concrete;   /* construction: space-joined steps */
     char **chain; size_t nchain;
@@ -413,6 +425,14 @@ typedef struct {
     char x86_64_sha256[65];
     ObjcClassExport *class_exports; size_t n_class_exports, cap_class_exports;
     struct ObjcSelfImp *self_imps; size_t n_self_imps;   /* method-self.c */
+    ObjcOverlay *overlays; size_t n_overlays;   /* --overlay, sorted by name; the maps below are NULL without one */
+    ObjcMap *ov_image;            /* overlay image ID -> overlay name */
+    ObjcMap *ov_public;           /* public.tsv: "class\tkind\tselector" -> "1", each available method or property accessor */
+    ObjcMap *ov_public_class;     /* public.tsv: class -> "1", each available one */
+    ObjcMap *pub_proto;           /* public.tsv and the floor SDK: "protocol\tkind\tselector" -> "1", available ones */
+    char **ov_conforms; size_t n_ov_conforms;   /* public.tsv: "class\tprotocol" */
+    char **ov_inherits; size_t n_ov_inherits;   /* public.tsv: "protocol\tprotocol it inherits" */
+    ObjcMap *rt_method_collides;  /* "class\tkind\tselector" -> "IMAGE and IMAGE": definitions with no known order */
 } ObjcAnalysis;
 
 ObjcAnalysis *objc_analysis_create(void);
@@ -519,7 +539,8 @@ int objc_floor_closure(ObjcAnalysis *a);
  * captured, in_closure and first are set whatever the status, one only for ONE.
  * objc_floor_class_at: the I-th captured definition, for walks over the whole table, never a lookup by name.
  * objc_rt_method: the closure image implementing definition C's class's KIND SEL (an active entry first), or NULL,
- * NULL too unless C's name is a ONE; C comes from a lookup (or objc_floor_class_at), never a bare name. */
+ * NULL too unless C's name is a ONE; C comes from a lookup (or objc_floor_class_at), never a bare name. NULL as well for
+ * a method objc_rt_collision names: whoever asks for absence must ask that too. */
 typedef enum { OBJC_FLOOR_NONE, OBJC_FLOOR_OUTSIDE, OBJC_FLOOR_ONE, OBJC_FLOOR_SEVERAL, OBJC_FLOOR_COLLIDES } ObjcFloorStatus;
 typedef struct {
     ObjcFloorStatus status;
@@ -543,6 +564,11 @@ ObjcFloorStatus objc_floor_class_bound(const ObjcAnalysis *a, const char *name, 
 const char *objc_floor_collision(const ObjcFloorClass *q, const char *name, char *buf, size_t bufsz);
 const ObjcRtClass *objc_floor_class_at(const ObjcAnalysis *a, size_t i);
 const char *objc_rt_method(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel);
+/* The images that define definition C's class's KIND SEL in no known order ("IMAGE and IMAGE"), the closure aside, or
+ * NULL: only an overlay's rows say so. */
+const char *objc_rt_collision(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel);
+/* The overlay image ID IMAGE belongs to, by name, or NULL for the floor's own. */
+const char *objc_overlay_of_image(const ObjcAnalysis *a, const char *image);
 int objc_in_floor_closure(const ObjcAnalysis *a, const char *image);
 /* The first image with an active floor method row for KIND SEL of a class named CLS, images in EXCEPT and the closure
  * aside, into OUT; 0 when none has one. For what an overlay's own method would collide with, never to credit. */

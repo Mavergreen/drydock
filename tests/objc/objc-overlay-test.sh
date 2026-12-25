@@ -1,0 +1,310 @@
+#!/bin/sh
+# platform: host-agnostic -- links x86_64 fixtures against the pinned 10.9 SDK and analyzes them as bytes
+# spec: src/objc/main.c header (--overlay), load_overlay; src/objc/reference.c overlay_row, overlay_exceptions -- what an
+#       overlay's facts replace, what refuses it, and what the report and build evidence say of it.
+#   DRYDOCK_OBJC_GMALLOC=1 only the refusals run, under macOS guard malloc, and the test SKIPs (77) without it
+set -eu
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
+. "$ROOT/build/msc.sh"
+. "$ROOT/tests/lib/toolchain.sh"
+: "${DRYDOCK_OBJC:?names the built drydock-objc (CTest sets it)}"
+GMALLOC=/usr/lib/libgmalloc.dylib
+if [ "${DRYDOCK_OBJC_GMALLOC:-}" = 1 ]; then
+  [ -f "$GMALLOC" ] || { echo "SKIP: no $GMALLOC"; exit 77; }
+fi
+FULL="$ROOT/reference/objc" REF="$ROOT/reference/objc"
+T=$(mktemp -d "${TMPDIR:-/tmp}/objc-overlay-test.XXXXXX")
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
+fail() { echo "FAIL: ${case:+$case: }$*" >&2; [ ! -f "$T/err" ] || tail -5 "$T/err" >&2; exit 1; }
+. "$HERE/lib/objc_overlay.sh"
+case= TAB=$(printf '\t')
+pass() { echo "PASS: $case"; case=; }
+METAL=/System/Library/Frameworks/Metal.framework/Versions/A/Metal
+APPKIT=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+S="$T/stubs"
+mkdir -p "$T/root/bin" "$T/src"
+overlay_stubs "$S"
+overlay_dylib "$S/Root" /System/Library/PrivateFrameworks/DrydockRootImage "$OVFX/stub-rules.m" -DROOT -lobjc
+overlay_dylib "$S/Mock" /System/Library/PrivateFrameworks/DrydockMock "$OVFX/stub-rules.m" -DMOCK -Wl,-weak_library,"$S/DrydockNope" \
+  -framework Foundation -lobjc
+# sends ARGS...: sends.m, whose +alloc is the objc_alloc call that closes a receiver.
+sends() { fxcc -fobjc-runtime=macosx-10.10 -Wl,-U,_objc_alloc "$OVFX/sends.m" -framework AppKit -framework Foundation -lobjc "$S/WebKit" "$@" || fail 'sends.m: build'; }
+A="$T/root/bin/sends" L="$T/root/bin/legacy"
+sends "$S/WebKitLegacy" -Wl,-dead_strip_dylibs -o "$A"
+sends "$S/WebKitLegacy" -DLEGACY -o "$L"
+count() { grep -oF -- "$1" "$T/report" | wc -l | tr -d ' '; }
+has() { grep -F -- "$1" "$T/report" >/dev/null || fail "the report lacks $1"; }
+hasnt() { ! grep -F -- "$1" "$T/report" >/dev/null || fail "the report has $1"; }
+measured() { [ "$rc" = 0 ] || fail "exit $rc, want 0"; }
+
+if [ "${DRYDOCK_OBJC_GMALLOC:-}" != 1 ]; then
+OV="$T/aqua-fixture"
+fixture_overlay "$T" aqua-fixture --image "$S/WebKit" --image "$S/WebKitLegacy"
+
+case=overlay_resolves
+analyze "$A" inventory --overlay "$OV"; measured
+want _data_store dataStoreForIdentifier: floor-supported '"overlay aqua-fixture: +WKWebsiteDataStore dataStoreForIdentifier: in WebKit"'
+want _close_one _close floor-supported '"overlay aqua-fixture: -WKWebView _close in WebKit"'
+want _close_two _close floor-supported
+want _set_frame setFrame: floor-supported '"overlay aqua-fixture: -WKWebView setFrame: in WebKit"'
+want _set_frame_size setFrameSize: floor-supported
+want _spi_class initWithDirectory: floor-supported
+want _spi_result length floor-supported   # typed by NSObject's -className, though no header declares the class
+want _close_one alloc floor-supported '"floor runtime: +NSObject alloc in libobjc.A.dylib"'
+want _lacks drydockNotInAqua unsupported 'absent from the floor runtime for -WKWebView'
+want '-\[AppWebView relay\]' _close floor-supported \
+  '"overlay aqua-fixture: -WKWebView _close in WebKit, inherited by application class AppWebView"'
+pass
+
+case=overlay_report_inputs
+has "\"overlays\": [{\"name\": \"aqua-fixture\", \"manifest_sha256\": \"$(sha "$OV/manifest.json")\", \"files\": [{\"name\": \"runtime.tsv\", \"sha256\": \"$(sha "$OV/runtime.tsv")\"}"
+has 'overlay aqua-fixture: methods added at run time are not in its facts, classes only the images it replaces defined are not supported, and a method is public only when its own Headers, the 10.9 SDK or a protocol they adopt declares it on the receiver'
+hasnt "${T##*/}"
+pass
+
+case=overlay_derived_proof
+want _any description floor-supported 'derived from metadata, not measured: the classes of overlay aqua-fixture"'
+want '-\[AppWebView relayDescription\]' description floor-supported "derived from overlay aqua-fixture's metadata, not measured)"
+has '"derived_from_overlays": [{"overlay": "aqua-fixture", "non_implementing_classes": []}]'
+has "derived from its images' metadata, not measured on the floor"
+pass
+
+case=overlay_collision
+want _wk_dup _wk_dup unresolved '-NSAttributedString _wk_dup is defined by WebKit and WebKitLegacy, and which definition the runtime uses is not known'
+want _floor_dup string floor-supported
+want _cluster_dup initWithBytes:length:encoding: floor-supported 'cluster witness'
+want _sub_dup drydockSub unsupported 'absent from the floor runtime for -NSAttributedString'
+mkdir "$T/sub"; cp -R "$OV" "$T/sub/"
+printf 'method\tNSMutableAttributedString\t-\tdrydockSub\tv16@0:8\tWebKit\tcollides\n' >>"$T/sub/aqua-fixture/runtime.tsv"
+printf 'method\tNSPlaceholderString\t-\tinitWithBytes:length:encoding:\t@40@0:8r^v16Q24Q32\tWebKit\tcollides\n' >>"$T/sub/aqua-fixture/runtime.tsv"
+overlay_rehash "$T/sub/aqua-fixture"
+analyze "$A" inventory --overlay "$T/sub/aqua-fixture"; measured
+want _sub_dup drydockSub unresolved NSMutableAttributedString
+[ "$(findings _cluster_dup initWithBytes:length:encoding: | grep -c '"verdict": "floor-supported"')" = 0 ] || fail 'a cluster witness credits a method in collision'
+pass
+
+case=no_overlay_unchanged
+analyze "$A" inventory; measured
+want _data_store dataStoreForIdentifier: unsupported
+for w in '"overlays"' '"spi"' 'overlay ' '"derived_from_overlays"' 'not measured on the floor'; do hasnt "$w"; done
+pass
+
+case=overlay_coverage
+analyze "$L" inventory --overlay "$OV"; measured
+want _legacy legacy floor-supported '"overlay aqua-fixture: -WebLegacyThing legacy in WebKitLegacy"'
+has '"uncovered_units": []'
+pass
+
+case=overlay_usage
+analyze "$A" inventory --overlay "$T/nowhere"; [ "$rc" = 2 ] || fail "exit $rc for no directory, want 2"
+analyze "$A" inventory --overlay "$OV/manifest.json"; [ "$rc" = 2 ] || fail "exit $rc for a file, want 2"
+pass
+
+case=overlay_installed_name
+mkdir -p "$T/inst/bin" "$T/inst/share/drydock/objc/overlays" "$T/cwd/aqua-fixture"
+cp "$DRYDOCK_OBJC" "$T/inst/bin/drydock-objc"; cp -R "$OV" "$T/inst/share/drydock/objc/overlays/"
+installed() { rc=0; (cd "$T/cwd" && "$T/inst/bin/drydock-objc" "$@" 2>"$T/err") || rc=$?; }
+installed analyze --artifact "$A" --root "$T/root" --references "$REF" --report "$T/report.name" --overlay aqua-fixture; measured
+grep -F "\"manifest_sha256\": \"$(sha "$OV/manifest.json")\"" "$T/report.name" >/dev/null || fail 'the report has another overlay'
+installed evidence --artifact "$A" --prestrip "$A" --source-root "$T/src" --references "$REF" --overlay aqua-fixture --output "$T/name.json"; measured
+grep -F '"name": "aqua-fixture"' "$T/name.json" >/dev/null || fail 'evidence does not name the overlay'
+mkdir "$T/cwd/here"
+installed analyze --artifact "$A" --root "$T/root" --references "$REF" --report "$T/report.here" --overlay here
+[ "$rc" = 2 ] && grep -F 'share/drydock/objc/overlays/here' "$T/err" >/dev/null || fail "a name found in the working directory: exit $rc"
+pass
+
+case=overlay_evidence_binding
+evidence() { _o=$1; shift; "$DRYDOCK_OBJC" evidence --artifact "$A" --prestrip "$A" --source-root "$T/src" --references "$REF" --output "$T/$_o" "$@" 2>"$T/err" || fail "evidence $_o"; }
+evidence with.json --overlay "$OV"
+evidence without.json
+grep -F "\"overlays\": [{\"name\": \"aqua-fixture\", \"manifest_sha256\": \"$(sha "$OV/manifest.json")\"}]" "$T/with.json" >/dev/null || fail 'evidence: no overlays key'
+! grep -F overlays "$T/without.json" >/dev/null || fail 'evidence without an overlay names overlays'
+sed "s/$(sha "$OV/manifest.json")/$(sha "$REF/manifest.json")/2; s/\(\"aqua-fixture\", \"manifest_sha256\": \"\)[0-9a-f]*/\1$(sha "$REF/manifest.json")/" "$T/with.json" >"$T/other.json"
+sed 's/"overlays": \[/"overlays": [{"name": "zz"}, /' "$T/with.json" >"$T/bad.json"
+analyze "$A" inventory --build-evidence "$T/with.json" --overlay "$OV"; measured
+analyze "$A" inventory --build-evidence "$T/without.json"; measured
+analyze "$A" inventory --build-evidence "$T/with.json"; errs stale-build-evidence aqua-fixture
+analyze "$A" inventory --build-evidence "$T/without.json" --overlay "$OV"; errs stale-build-evidence 'without overlay aqua-fixture'
+analyze "$A" inventory --build-evidence "$T/other.json" --overlay "$OV"; errs stale-build-evidence aqua-fixture
+analyze "$A" inventory --build-evidence "$T/bad.json" --overlay "$OV"; errs malformed-build-evidence overlays
+pass
+
+case=overlay_given_twice
+analyze "$A" inventory --overlay "$OV" --overlay "$OV"; errs malformed-input 'overlay aqua-fixture is given twice'
+pass
+fi
+
+# ---- from here on, the reference set cut to what the fixtures reach
+cut_reference "$T/ref"
+REF="$T/ref"
+mkdir "$T/cut"
+fixture_overlay "$T/cut" aqua-fixture --image "$S/WebKit" --image "$S/WebKitLegacy"
+fixture_overlay "$T/cut" nope-fixture --image "$S/DrydockNope"
+fixture_overlay "$T/cut" root-fixture --image "$S/Root" --root-exception DrydockRoot
+fixture_overlay "$T/cut" mock-fixture --image "$S/Mock" --weak-absent "$NOPE"
+OV="$T/cut/aqua-fixture"
+if [ "${DRYDOCK_OBJC_GMALLOC:-}" = 1 ]; then
+  printf '#!/bin/sh\nexport DYLD_INSERT_LIBRARIES=%s MALLOC_STRICT_SIZE=1\nexec "%s" "$@"\n' "$GMALLOC" "$DRYDOCK_OBJC" >"$T/analyzer"
+  chmod +x "$T/analyzer"
+  ANALYZER="$T/analyzer"
+fi
+case=overlay_cut
+analyze "$A" inventory --overlay "$OV"; measured
+[ -z "${ANALYZER:-}" ] || grep -F GuardMalloc "$T/err" >/dev/null || fail 'guard malloc did not run'
+want _data_store dataStoreForIdentifier: floor-supported 'overlay aqua-fixture: '
+pass
+
+# copy [NAME]: $C, a copy of overlay NAME, or aqua-fixture, for one case to change.
+copy() { C="$T/case/$case/${1:-aqua-fixture}"; mkdir -p "${C%/*}"; cp -R "$T/cut/${1:-aqua-fixture}" "$C"; }
+# edit FILE AWK: $C/FILE after an awk program over its TAB-separated fields.
+edit() { awk -F'\t' "BEGIN { OFS = \"\\t\" } $2" "$C/$1" >"$C.edit"; ! cmp -s "$C.edit" "$C/$1" || fail "$1 is unchanged"; mv "$C.edit" "$C/$1"; }
+restate() { sed "$1" "$C/manifest.json" >"$C.edit"; ! cmp -s "$C.edit" "$C/manifest.json" || fail 'the manifest is unchanged'; mv "$C.edit" "$C/manifest.json"; }
+# refuses CODE FRAGMENT: $C is refused, in the report too, before anything is judged.
+refuses() {
+  analyze "$A" inventory --overlay "$C"; errs "$1" "$2"
+  grep -F "\"code\": \"$1\"" "$T/report" >/dev/null || fail "the report lacks $1"
+  hasnt '"verdict": "'
+}
+# damaged CASE FILE AWK CODE FRAGMENT: refused with FILE edited and the manifest rewritten to match it.
+damaged() { case=$1; copy; edit "$2" "$3"; overlay_rehash "$C"; refuses "$4" "$5"; pass; }
+# appended CASE FIELD... -- CODE FRAGMENT: refused with one row more in runtime.tsv, its line named.
+appended() {
+  case=$1; shift; _row=
+  while [ "$1" != -- ]; do _row="${_row:+$_row\\t}$1"; shift; done
+  copy; edit runtime.tsv "{ print } END { print \"$_row\" }"; overlay_rehash "$C"
+  refuses "$2" "overlay aqua-fixture/runtime.tsv:$(wc -l <"$C/runtime.tsv" | tr -d ' ') $3"; pass
+}
+# misstated CASE SED FRAGMENT: refused with its manifest edited.
+misstated() { case=$1; copy; restate "$2"; refuses malformed-overlay "$3"; pass; }
+MO=malformed-overlay
+
+case=overlay_malformed_hash; copy; edit public.tsv '{ print } NR == 1'; refuses overlay-hash-mismatch aqua-fixture/public.tsv; pass
+case=overlay_malformed_unlisted; copy; : >"$C/extra"; refuses $MO aqua-fixture/extra; pass
+case=overlay_malformed_missing; copy; rm "$C/public.tsv"; refuses $MO aqua-fixture/public.tsv; pass
+case=overlay_malformed_symlink; copy; mv "$C/public.tsv" "$T/moved"; ln -s "$T/moved" "$C/public.tsv"; refuses $MO aqua-fixture/public.tsv; pass
+case=overlay_malformed_no_manifest; copy; rm "$C/manifest.json"; refuses $MO aqua-fixture/manifest.json; pass
+for f in runtime.tsv public.tsv overlay-signatures.tsv; do
+  case="overlay_malformed_unterminated $f"; copy; printf 'class' >>"$C/$f"; overlay_rehash "$C"; refuses $MO "aqua-fixture/$f: its last line is unterminated"; pass
+done
+misstated overlay_malformed_rows 's/"rows": 6/"rows": 7/' 'aqua-fixture/public.tsv has 6 rows, its manifest says 7'
+case=overlay_stale_floor; copy; restate 's/\("floor_manifest_sha256": "\)[0-9a-f]*/\1'"$(sha "$FULL/manifest.json")/"
+refuses stale-overlay aqua-fixture/manifest.json; pass
+
+appended overlay_malformed_columns class X - NSObject NSObject WebKit -- $MO 'not seven columns'
+appended overlay_missing_record behavior NSProxy - x returns - instance -- $MO 'a behavior record'
+appended overlay_foreign_image class X - NSObject NSObject AppKit - -- $MO 'image AppKit is not in its manifest'
+appended overlay_method_kind method X '*' x v16@0:8 WebKit active -- $MO 'method kind *'
+appended overlay_method_state method X - x v16@0:8 WebKit maybe -- $MO 'method neither active nor shadowed'
+appended overlay_class_twice class WKWebView - NSView NSObject WebKit - -- $MO 'class WKWebView twice'
+appended overlay_witness_twice witness WKWebView - description -NSObject CoreFoundation WebKit -- $MO 'a second witness row for -WKWebView description'
+appended overlay_dep_kind image-dep WebKit - /usr/lib/libz.1.dylib sideways - - -- $MO 'not an image-dep row'
+appended overlay_dep_long image-dep WebKit - "/$(printf '%2000s' '' | tr ' ' x)" load - - -- $MO 'too long'
+appended overlay_absent_unnamed image-dep WebKit - "$METAL" weak-absent - - -- $MO "$METAL, a weak-absent dependency, is not in its manifest"
+appended overlay_absent_load image-dep WebKit - "$METAL" load-absent - - -- $MO "$METAL, a load-absent dependency"
+damaged overlay_malformed_header runtime.tsv 'NR == 1 { $0 = "# objc-overlay-runtime 2" } { print }' $MO 'aqua-fixture/runtime.tsv:1 not schema 1'
+damaged overlay_image_twice runtime.tsv '{ print } $1 == "image" && $2 == "WebKit"' $MO "image WebKit ($WEBKIT) is there already"
+damaged overlay_image_missing runtime.tsv '$1 != "image" || $2 != "WebKitLegacy"' $MO 'no image row for WebKitLegacy'
+damaged overlay_image_differs runtime.tsv '$1 == "image" && $2 == "WebKit" { $5 = "0" } { print }' $MO 'image WebKit is not as its manifest has it'
+damaged overlay_missing_dep runtime.tsv "{ print } END { print \"image-dep\", \"WebKit\", \"-\", \"$NOPE\", \"load\", \"-\", \"-\" }" $MO "$NOPE, a load dependency of WebKit, is no image"
+damaged overlay_witness_missing runtime.tsv '!($1 == "witness" && $2 == "WKWebView" && $4 == "description")' witness-mismatch 'witness rows'
+damaged overlay_public_columns public.tsv '{ print } END { print "class", "WebKit", "X" }' $MO 'aqua-fixture/public.tsv:7 not an eleven-column fact'
+damaged overlay_public_record public.tsv 'NR == 6 { $1 = "enum" } { print }' $MO 'aqua-fixture/public.tsv:6 not a declaration'
+damaged overlay_public_unavailable public.tsv 'NR == 6 { $9 = "2" } { print }' $MO 'aqua-fixture/public.tsv:6 not a declaration'
+damaged overlay_public_long public.tsv '{ print } END { s = sprintf("%2000s", ""); gsub(/ /, "x", s); print "conformance", "WebKit", "X", "-", s, "-", "-", "-", "0", "x.h:1", "-" }' \
+  $MO 'aqua-fixture/public.tsv:7 too long'
+damaged overlay_signature_header overlay-signatures.tsv 'NR == 1 { $0 = "# objc-signatures 1" } { print }' $MO 'aqua-fixture/overlay-signatures.tsv: missing schema-2 header'
+damaged overlay_signature_columns overlay-signatures.tsv '{ print } END { print "method", "X" }' $MO aqua-fixture/overlay-signatures.tsv:5
+
+misstated overlay_manifest_unknown_key 's/"witness": /"extra": 1, "witness": /' 'unknown key extra'
+misstated overlay_manifest_missing_key 's/ "omitted": \[\],//' 'no omitted'
+misstated overlay_manifest_schema 's/"schema": 1/"schema": 2/' 'not a schema-1 objc-overlay'
+misstated overlay_manifest_name 's/"name": "aqua-fixture"/"name": "aqua"/' "its name is not its directory's"
+misstated overlay_manifest_source 's/"bytes": 1/"bytes": 1.5/' 'source is not'
+misstated overlay_manifest_parse 's/"producer_sha256": "0/"producer_sha256": "x/' 'header_parse.producer_sha256 is not a SHA-256'
+misstated overlay_manifest_prelude 's/"prelude": null/"prelude": {"name": "x"}/' 'header_parse.prelude'
+misstated overlay_manifest_text 's/"parsed_target": "fixture"/"parsed_target": ""/' 'header_parse.parsed_target is not text'
+misstated overlay_manifest_floor 's/\("floor_manifest_sha256": "\)./\1x/' 'floor_manifest_sha256 is not a SHA-256'
+misstated overlay_manifest_no_images '/^ "images"/,/}\],$/{/}\],$/!d;s/.*/ "images": [],/;}' 'images is not a non-empty list'
+misstated overlay_manifest_image_number 's/"images": \[/&3, /' 'is not an object'
+misstated overlay_manifest_no_list 's/"omitted": \[\]/"omitted": 1/' 'omitted is not a list'
+misstated overlay_manifest_no_files 's/ "files": \[.*/ "files": []}/' 'files does not list three files'
+misstated overlay_manifest_unsorted 's/"omitted": \[\]/"omitted": ["b", "a"]/' 'omitted is not a list of non-empty strings, each once, sorted'
+misstated overlay_manifest_files 's/"name": "public.tsv"/"name": "runtime.tsv"/' 'files is not one'
+misstated overlay_manifest_file_sha 's/"replaces": null, "origin": "payload"/"replaces": null, "origin": "floor-added"/' 'no file_sha256'
+misstated overlay_manifest_payload_sha 's/"replaces": null, "origin": "payload"/&, "file_sha256": "0"/' 'unknown key file_sha256'
+misstated overlay_manifest_replaces_other 's/"replaces": "WebKit"/"replaces": "AppKit"/' "$WEBKIT is not"
+misstated overlay_image_id_twice 's/"id": "WebKitLegacy"/"id": "WebKit"/' 'image WebKit ('
+misstated overlay_image_path_twice "s|$LEGACY|$WEBKIT|" "($WEBKIT) is listed twice"
+misstated overlay_replaces_none 's/"replaces": "WebKit"/"replaces": null/' "$WEBKIT is a floor image, or has the ID of one, but replaces none"
+misstated overlay_replaces_absent 's/"replaces": null/"replaces": "WebKitLegacy"/' "$LEGACY is not the floor image it says it replaces"
+misstated overlay_root_exception_unknown 's/"root_exceptions": \[\]/"root_exceptions": ["NSView"]/' 'root exception NSView is none of its classes'
+misstated overlay_absent_unloaded "s|\"weak_absent\": \[\]|\"weak_absent\": [\"$METAL\"]|" "no image loads $METAL"
+for p in "$APPKIT" "$LEGACY"; do
+  case="overlay_absent_present ${p##*/}"; copy
+  edit runtime.tsv "{ print } END { print \"image-dep\", \"WebKit\", \"-\", \"$p\", \"weak-absent\", \"-\", \"-\" }"
+  overlay_rehash "$C"; restate "s|\"weak_absent\": \[\]|\"weak_absent\": [\"$p\"]|"
+  refuses $MO "$p, a weak-absent dependency of WebKit, is a floor image or an overlay's"; pass
+done
+
+case=overlay_root_exception_unlisted; copy root-fixture; restate 's/"root_exceptions": \["DrydockRoot"\]/"root_exceptions": []/'
+refuses witness-exceptions-mismatch DrydockRoot; pass
+
+# refloor: $C made for set $REF as it is now.
+refloor() { rehash_reference "$REF"; restate 's/\("floor_manifest_sha256": "\)[0-9a-f]*/\1'"$(sha "$REF/manifest.json")/"; }
+floor_edit() { awk -F'\t' "BEGIN { OFS = \"\\t\" } $1" "$REF/floor-runtime.tsv" >"$T/edit"; ! cmp -s "$T/edit" "$REF/floor-runtime.tsv" || fail 'the floor is unchanged'; mv "$T/edit" "$REF/floor-runtime.tsv"; }
+CUT=$REF
+case=overlay_stale_witness; copy; cp -R "$CUT" "$T/ref.witness"; REF="$T/ref.witness"
+floor_edit '$1 == "witness" && $2 == "NSView" && $3 == "-" && $4 == "release" { $6 = "WebKit" } { print }'
+refloor; refuses stale-overlay 'says answers -NSView release'; REF=$CUT; pass
+
+case=overlay_schema1_floor; copy
+. "$HERE/lib/objc_schema1_ref.sh"
+schema1_ref "$REF" "$T/ref.one"; REF="$T/ref.one"; refloor
+refuses stale-overlay 'needs a schema-2 floor capture'; REF=$CUT; pass
+
+if [ "${DRYDOCK_OBJC_GMALLOC:-}" != 1 ]; then
+case=overlays_overlap; copy; mv "$C" "${C%/*}/aqua-copy"; C="${C%/*}/aqua-copy"; restate 's/"name": "aqua-fixture"/"name": "aqua-copy"/'
+analyze "$A" inventory --overlay "$OV" --overlay "$C"; errs malformed-input 'overlays aqua-fixture and aqua-copy both have image WebKit '; pass
+case=overlay_name_twice; copy
+analyze "$A" inventory --overlay "$OV" --overlay "$C"; errs malformed-input 'overlay aqua-fixture is given twice'; pass
+
+case=overlays_sorted
+analyze "$A" inventory --overlay "$T/cut/nope-fixture" --overlay "$OV"; measured; cp "$T/report" "$T/one"
+analyze "$A" inventory --overlay "$OV" --overlay "$T/cut/nope-fixture"; measured
+cmp "$T/one" "$T/report" || fail 'the order of --overlay changes the report'
+grep '"overlays": \[{"name": "aqua-fixture".*{"name": "nope-fixture"' "$T/report" >/dev/null || fail 'not both, sorted'
+pass
+
+case=overlay_weak_absent; analyze "$A" inventory --overlay "$T/cut/mock-fixture" --overlay "$OV"; measured; pass
+case=overlay_weak_absent_other; analyze "$A" inventory --overlay "$T/cut/mock-fixture" --overlay "$T/cut/nope-fixture"
+errs $MO "$NOPE, a weak-absent dependency"; pass
+
+case=overlay_root_exception
+analyze "$A" inventory --overlay "$OV" --overlay "$T/cut/root-fixture"; measured
+want _any description floor-supported ' DrydockRoot'
+want _any class floor-supported ' DrydockRoot'
+has '{"overlay": "root-fixture", "non_implementing_classes": ["DrydockRoot"]}'
+pass
+
+# A reviewed floor exception that only the replaced WebKit defined is gone with it.
+case=overlay_floor_exception_gone; copy; cp -R "$CUT" "$T/ref.gone"; REF="$T/ref.gone"
+floor_edit '$1 == "class" && $2 == "_CNZombie_" { $6 = "WebKit" } $1 == "method" && $2 == "_CNZombie_" { $6 = "WebKit" } $1 == "witness" && $2 == "_CNZombie_" { $7 = "WebKit" } { print }'
+refloor; analyze "$A" inventory --overlay "$C"; measured
+hasnt _CNZombie_; has _NSZombie_
+analyze "$A" inventory; measured; has _CNZombie_; REF=$CUT; pass
+
+# collided STATE: the overlay defines a method an image that stays defines as well, and says so (collides) or not (active).
+for state in collides active; do
+  case="overlay_floor_collision $state"; copy
+  edit runtime.tsv "{ print } END { print \"method\", \"NSAttributedString\", \"-\", \"string\", \"@16@0:8\", \"WebKit\", \"$state\" }"
+  overlay_rehash "$C"
+  analyze "$A" inventory --overlay "$C"; measured
+  want _floor_dup string unresolved '-NSAttributedString string is defined by Foundation and WebKit'
+  pass
+done
+fi
+
+passed=1
+echo 'PASS: objc-overlay-test.sh'

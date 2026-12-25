@@ -58,13 +58,28 @@ static int split(char *line, char **f, int max) {
     return p ? max + 1 : n;
 }
 
-static int load_file(ObjcAnalysis *a, const char *path, int signatures) {
+const char *const objc_overlay_file[OBJC_OVERLAY_FILES] = { "runtime.tsv", "public.tsv", "overlay-signatures.tsv" };
+
+/* What is wrong with a row or a file: the reference set's own, or overlay OV's. */
+static const char *malformed(const ObjcOverlay *ov) { return ov ? "malformed-overlay" : "malformed-reference"; }
+
+/* The path of file NAME of the reference set, or of overlay OV, and what an error calls it (no host path: an
+ * overlay's report is the same on every host). 0, or -1 when it does not fit. */
+typedef struct { char path[4096], name[512]; } RefFile;
+static int ref_file(const ObjcAnalysis *a, const ObjcOverlay *ov, const char *name, RefFile *f) {
+    if (ov) snprintf(f->name, sizeof f->name, "overlay %s/%s", ov->name, name);
+    else snprintf(f->name, sizeof f->name, "%s", name);
+    return snprintf(f->path, sizeof f->path, "%s/%s", ov ? ov->dir : a->references_dir, name) < (int)sizeof f->path ? 0 : -1;
+}
+
+/* PATH's rows, which errors say are NAME's; OV, the overlay it is of, or NULL. */
+static int load_file(ObjcAnalysis *a, const char *path, const char *name, int signatures, const ObjcOverlay *ov) {
     FILE *f;
     char *line;
     size_t lineno = 0;
     int status = OBJC_OK;
     if (!(f = fopen(path, "r")))
-        return objc_fail(a, "unreadable-reference", NULL, 0, "%s: %s", path, strerror(errno));
+        return objc_fail(a, "unreadable-reference", NULL, 0, "%s: %s", name, strerror(errno));
     if (!(line = malloc(LINE_MAX_BYTES))) { fclose(f); return objc_fail(a, "out-of-memory", NULL, 0, "reference"); }
     while (status == OBJC_OK && fgets(line, LINE_MAX_BYTES, f)) {
         char *col[12];
@@ -72,13 +87,13 @@ static int load_file(ObjcAnalysis *a, const char *path, int signatures) {
         int n;
         lineno++;
         if (!len || line[len - 1] != '\n') {
-            status = objc_fail(a, "malformed-reference", NULL, 0, "%s:%zu unterminated or too long", path, lineno);
+            status = objc_fail(a, malformed(ov), NULL, 0, "%s:%zu unterminated or too long", name, lineno);
             break;
         }
         line[len - 1] = 0;
         if (signatures && lineno == 1) {
             if (strcmp(line, "# objc-signatures 2"))
-                status = objc_fail(a, "malformed-reference", NULL, 0, "%s: missing schema-2 header", path);
+                status = objc_fail(a, malformed(ov), NULL, 0, "%s: missing schema-2 header", name);
             continue;
         }
         n = split(line, col, 11);
@@ -89,7 +104,7 @@ static int load_file(ObjcAnalysis *a, const char *path, int signatures) {
                  strcmp(col[4], "other") && strcmp(col[4], "unknown")) ||
                 (!strcmp(col[4], "class") == !strcmp(col[5], "-")) || parse_gprs(col[8], &s.gprs) ||
                 (strcmp(col[9], "0") && strcmp(col[9], "1"))) {
-                status = objc_fail(a, "malformed-reference", NULL, 0, "%s:%zu not a schema-2 signature", path, lineno);
+                status = objc_fail(a, malformed(ov), NULL, 0, "%s:%zu not a schema-2 signature", name, lineno);
                 break;
             }
             s.record = col[0]; s.owner = col[1]; s.method_kind = col[2]; s.selector = col[3];
@@ -99,7 +114,7 @@ static int load_file(ObjcAnalysis *a, const char *path, int signatures) {
         } else {
             ObjcClassFact c;
             if (n != 11) {
-                status = objc_fail(a, "malformed-reference", NULL, 0, "%s:%zu not an eleven-column fact", path, lineno);
+                status = objc_fail(a, malformed(ov), NULL, 0, "%s:%zu not an eleven-column fact", name, lineno);
                 break;
             }
             if (strcmp(col[0], "class")) continue;
@@ -107,9 +122,9 @@ static int load_file(ObjcAnalysis *a, const char *path, int signatures) {
             if (objc_add_class_fact(a, &c)) status = OBJC_CANNOT_MEASURE;
         }
     }
-    if (status == OBJC_OK && ferror(f)) status = objc_fail(a, "unreadable-reference", NULL, 0, "%s: read error", path);
+    if (status == OBJC_OK && ferror(f)) status = objc_fail(a, "unreadable-reference", NULL, 0, "%s: read error", name);
     if (status == OBJC_OK && signatures && lineno == 0)
-        status = objc_fail(a, "malformed-reference", NULL, 0, "%s: empty, not even a header", path);
+        status = objc_fail(a, malformed(ov), NULL, 0, "%s: empty, not even a header", name);
     free(line);
     fclose(f);
     return status;
@@ -117,8 +132,17 @@ static int load_file(ObjcAnalysis *a, const char *path, int signatures) {
 
 int objc_load_references(ObjcAnalysis *a) {
     int rc = OBJC_OK;
-    if (a->signatures_path && load_file(a, a->signatures_path, 1)) rc = OBJC_CANNOT_MEASURE;
-    if (a->facts_path && load_file(a, a->facts_path, 0)) rc = OBJC_CANNOT_MEASURE;
+    size_t i;
+    if (a->signatures_path && load_file(a, a->signatures_path, a->signatures_path, 1, NULL)) rc = OBJC_CANNOT_MEASURE;
+    if (a->facts_path && load_file(a, a->facts_path, a->facts_path, 0, NULL)) rc = OBJC_CANNOT_MEASURE;
+    for (i = 0; rc == OBJC_OK && i < a->n_overlays; i++) {
+        const ObjcOverlay *ov = &a->overlays[i];
+        RefFile f;
+        if (ref_file(a, ov, objc_overlay_file[OBJC_OVERLAY_SIGNATURES], &f)) return objc_fail(a, "unreadable-reference", NULL, 0, "path too long");
+        if (load_file(a, f.path, f.name, 1, ov)) rc = OBJC_CANNOT_MEASURE;
+        if (ref_file(a, ov, objc_overlay_file[OBJC_OVERLAY_PUBLIC], &f)) return objc_fail(a, "unreadable-reference", NULL, 0, "path too long");
+        if (load_file(a, f.path, f.name, 0, ov)) rc = OBJC_CANNOT_MEASURE;
+    }
     a->references_loaded = rc == OBJC_OK;
     return rc;
 }
@@ -201,6 +225,10 @@ const char *objc_map_get(const ObjcMap *m, const char *key) {
  * is cannot-measure.
  * NSProxy behavior rows are kept as
  * measured facts but no longer decide R1, which rests on existence alone.
+ * An overlay (report.h ObjcOverlay) replaces floor images for one analysis: the rows of each image it replaces are
+ * left out, then its runtime.tsv is read after the floor's rows, by the same rules and its own (overlay_row). A method it
+ * defines beside another image's definition collides: no image answers it (objc_rt_collision). Its reviewed root
+ * exceptions join the floor's; a floor exception only a replaced image defined leaves them (overlay_exceptions).
  * newer-sdk.tsv is the later-API catalog (declared introductions), floor-sdk.tsv the floor's
  * declarations. Lookups are keyed "CLASS<TAB>KIND<TAB>SELECTOR". */
 
@@ -228,11 +256,9 @@ static int map_put3(ObjcAnalysis *a, ObjcMap *m, const char *x, const char *y, c
     return r < 0 ? objc_fail(a, "out-of-memory", NULL, 0, "reference map") : OBJC_OK;
 }
 
-static int open_rows(ObjcAnalysis *a, const char *name, FILE **f, char **line) {
-    char path[4096];
-    if (snprintf(path, sizeof path, "%s/%s", a->references_dir, name) >= (int)sizeof path)
-        return objc_fail(a, "unreadable-reference", NULL, 0, "path too long");
-    if (!(*f = fopen(path, "r"))) return objc_fail(a, "unreadable-reference", NULL, 0, "%s: %s", path, strerror(errno));
+static int open_rows(ObjcAnalysis *a, const ObjcOverlay *ov, const char *name, RefFile *rf, FILE **f, char **line) {
+    if (ref_file(a, ov, name, rf)) return objc_fail(a, "unreadable-reference", NULL, 0, "path too long");
+    if (!(*f = fopen(rf->path, "r"))) return objc_fail(a, "unreadable-reference", NULL, 0, "%s: %s", ov ? rf->name : rf->path, strerror(errno));
     if (!(*line = malloc(LINE_MAX_BYTES))) { fclose(*f); return objc_fail(a, "out-of-memory", NULL, 0, "reference"); }
     return OBJC_OK;
 }
@@ -394,114 +420,301 @@ static const char *image_of_path(const ObjcAnalysis *a, const char *path) {
     return strstr(path, frag) ? base + 1 : NULL;
 }
 
-static int load_runtime(ObjcAnalysis *a) {
-    FILE *f; char *line; size_t lineno = 0, i;
-    int status, production = 0, os = 0, build = 0, arch = 0;
-    if ((status = open_rows(a, "floor-runtime.tsv", &f, &line))) return status;
+/* What load_runtime keeps of floor-runtime.tsv besides its rows: its checks, and with an overlay the floor images it
+ * replaces (ID -> overlay name), those of them read (ID -> path), and the classes left out with them. */
+typedef struct { int production, os, build, arch; ObjcMap *replaced, *gone, *gone_class; } RuntimeChecks;
+
+const char *objc_overlay_of_image(const ObjcAnalysis *a, const char *image) {
+    return image ? objc_map_get(a->ov_image, image) : NULL;
+}
+
+static int known_class_fact(const ObjcAnalysis *a, const char *name) {
+    size_t i;
+    for (i = 0; i < a->n_classes; i++) if (!strcmp(a->classes[i].name, name)) return 1;
+    return 0;
+}
+
+/* Adds IMAGE to KEY's images in rt_method_collides, once, after every image an active row already gave it. */
+static int note_collision(ObjcAnalysis *a, const char *key, const char *image) {
+    const char *cur = objc_map_get(a->rt_method_collides, key), *active = cur ? "" : objc_map_get(a->rt_method, key), *p;
+    size_t n = strlen(image), len;
+    char *v;
+    int r;
+    if (!active) active = "";
+    if (!cur) cur = "";
+    for (p = cur; *p; p += strcspn(p, " "), p += strncmp(p, " and ", 5) ? *p == ' ' : 5)
+        if (!strncmp(p, image, n) && (!p[n] || !strncmp(p + n, " and ", 5))) return OBJC_OK;
+    if (!(v = malloc(strlen(cur) + 5 * (strlen(active) + 1) + n + 6))) return objc_fail(a, "out-of-memory", NULL, 0, "reference map");
+    strcpy(v, cur);
+    for (p = active; *p; p += len, p += *p == '\t') {
+        len = strcspn(p, "\t");
+        if (len != n || strncmp(p, image, n)) sprintf(v + strlen(v), "%s%.*s", *v ? " and " : "", (int)len, p);
+    }
+    sprintf(v + strlen(v), "%s%s", *v ? " and " : "", image);
+    r = *cur ? map_replace(a->rt_method_collides, key, v) : objc_map_put(a->rt_method_collides, key, v);
+    free(v);
+    return r < 0 ? objc_fail(a, "out-of-memory", NULL, 0, "reference map") : OBJC_OK;
+}
+
+static const ObjcOverlayImage *overlay_image(const ObjcOverlay *ov, const char *id) {
+    size_t i;
+    for (i = 0; i < ov->n_images; i++) if (!strcmp(ov->images[i].id, id)) return &ov->images[i];
+    return NULL;
+}
+
+static int among(char *const *v, size_t n, const char *s) {
+    size_t i;
+    for (i = 0; i < n; i++) if (!strcmp(v[i], s)) return 1;
+    return 0;
+}
+
+/* An overlay row's own rules, before the ones it shares with the floor's (runtime_row): one of overlay-facts' five
+ * records, of an image its manifest lists, an image row as the manifest has it. */
+static int overlay_row(ObjcAnalysis *a, const ObjcOverlay *ov, char **c, const char *name, size_t lineno) {
+    static const struct { const char *record; int image; } RECORDS[] = {
+        { "class", 5 }, { "method", 5 }, { "witness", 6 }, { "image", 1 }, { "image-dep", 1 }
+    };
+    const ObjcOverlayImage *im;
+    size_t i;
+    for (i = 0; i < 5 && strcmp(c[0], RECORDS[i].record); i++) ;
+    if (i == 5) return objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu a %s record is none of an overlay's", name, lineno, c[0]);
+    if (!(im = overlay_image(ov, c[RECORDS[i].image])))
+        return objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu image %s is not in its manifest", name, lineno, c[RECORDS[i].image]);
+    if ((i == 1 || i == 2) && strcmp(c[2], "+") && strcmp(c[2], "-"))
+        return objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu method kind %s", name, lineno, c[2]);
+    if (i == 3) {
+        if (strcmp(c[2], "-") || strcmp(c[3], im->install_name) || strcmp(c[4], im->uuid) || strcmp(c[5], "required") ||
+            strcmp(c[6], im->floor_added ? "anchor-apple" : "unsigned"))
+            return objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu image %s is not as its manifest has it", name, lineno, c[1]);
+        if (objc_map_get(a->rt_image_role, c[1]) || objc_map_get(a->rt_image_path, c[3]))
+            return objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu image %s (%s) is there already", name, lineno, c[1], c[3]);
+    }
+    if (i == 4 && strstr(c[4], "-absent") && (strcmp(c[4], "weak-absent") || !among(ov->weak_absent, ov->n_weak_absent, c[3])))
+        return objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu %s, a %s dependency, is not in its manifest's weak_absent", name, lineno, c[3], c[4]);
+    return OBJC_OK;
+}
+
+/* Whether the floor row C goes with an image an overlay replaces: 1 left out, 0 kept, OBJC_CANNOT_MEASURE after an error. */
+static int replaced_row(ObjcAnalysis *a, char **c, size_t lineno, RuntimeChecks *k) {
+    int col = !strcmp(c[0], "class") || !strcmp(c[0], "method") ? 5 : !strcmp(c[0], "witness") ? 6 :
+              !strcmp(c[0], "image") || !strcmp(c[0], "image-dep") ? 1 : 0;
+    const char *ov;
+    if (!col) return 0;
+    if (!objc_map_get(k->replaced, c[col])) {
+        if (col == 6 && (ov = objc_map_get(k->replaced, c[5])))
+            return objc_fail(a, "stale-overlay", NULL, 0, "overlay %s replaces %s, which floor-runtime.tsv:%zu says answers %s%s %s", ov, c[5], lineno, c[2], c[1], c[3]);
+        return 0;
+    }
+    if ((!strcmp(c[0], "image") && objc_map_put(k->gone, c[1], c[3]) < 0) || (!strcmp(c[0], "class") && objc_map_put(k->gone_class, c[1], "1") < 0))
+        return objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+    return 1;
+}
+
+/* One seven-column row of the floor's capture (OV NULL) or of an overlay's rows, NAME:LINENO. */
+static int runtime_row(ObjcAnalysis *a, const ObjcOverlay *ov, char **c, const char *name, size_t lineno, RuntimeChecks *k) {
+    char v[1024];
+    int status = OBJC_OK;
+    if (!strcmp(c[0], "class")) {
+        ObjcRtClass cls;
+        char idx[32];
+        if (a->n_rt_classes == a->cap_rt_classes) {
+            ObjcRtClass *g = realloc(a->rt_classes, (a->cap_rt_classes = a->cap_rt_classes ? a->cap_rt_classes * 2 : 4096) * sizeof *g);
+            if (!g) return objc_fail(a, "out-of-memory", NULL, 0, "runtime classes");
+            a->rt_classes = g;
+        }
+        memset(&cls, 0, sizeof cls);
+        if (objc_set_string(&cls.name, c[1]) || objc_set_string(&cls.super, strcmp(c[3], "-") ? c[3] : NULL) ||
+            objc_set_string(&cls.root, c[4]) || objc_set_string(&cls.image, c[5])) {
+            free(cls.name); free(cls.super); free(cls.root); free(cls.image);
+            return objc_fail(a, "out-of-memory", NULL, 0, "runtime class");
+        }
+        snprintf(idx, sizeof idx, "%zu", a->n_rt_classes);
+        a->rt_classes[a->n_rt_classes++] = cls;
+        {
+            const char *cur = objc_map_get(a->rt_class, c[1]), *p;
+            for (p = cur; p && *p; p += strcspn(p, "\t"), p += *p == '\t') {
+                if (!strcmp(a->rt_classes[strtoul(p, NULL, 10)].image, c[5])) {
+                    return objc_fail(a, malformed(ov), NULL, 0, "%s:%zu class %s twice in image %s", name, lineno, c[1], c[5]);
+                }
+            }
+            if (!cur) a->n_rt_names++;
+            if ((status = map_append(a, a->rt_class, c[1], idx))) return status;
+        }
+        if (ov && !known_class_fact(a, c[1])) {
+            ObjcClassFact fact;
+            fact.name = c[1]; fact.super = strcmp(c[3], "-") ? c[3] : NULL;
+            if (objc_add_class_fact(a, &fact)) return OBJC_CANNOT_MEASURE;
+        }
+    } else if (!strcmp(c[0], "method")) {
+        char key[1024];
+        int collides = ov && !strcmp(c[6], "collides");
+        if (strcmp(c[6], "active") && strcmp(c[6], "shadowed") && !collides) return objc_fail(a, malformed(ov), NULL, 0, "%s:%zu method neither active nor shadowed", name, lineno);
+        if (snprintf(key, sizeof key, "%s\t%s\t%s", c[1], c[2], c[3]) >= (int)sizeof key) return objc_fail(a, malformed(ov), NULL, 0, "%s:%zu key too long: %s %s", name, lineno, c[1], c[3]);
+        if (ov && !strcmp(c[6], "active")) collides = objc_map_get(a->rt_method, key) || objc_map_get(a->rt_method_collides, key);
+        status = collides ? note_collision(a, key, c[5]) : map_append(a, !strcmp(c[6], "active") ? a->rt_method : a->rt_method_shadowed, key, c[5]);
+        if (status == OBJC_OK) status = objc_note_selector_result(a, c[3], objc_encoding_memory_result(c[4]));
+    } else if (!strcmp(c[0], "witness")) {
+        /* Schema 2 keys a row by its definition (column 7 its image), schema 1 by class name: two rows for one
+         * key are never merged, since which one the runtime would use is not recorded. */
+        char key[1024];
+        snprintf(v, sizeof v, "%s\t%s\t%s", c[4], c[5], c[6]);
+        if (a->rt_schema == 2) snprintf(key, sizeof key, "%s\t%s\t%s\t%s", c[1], c[2], c[3], c[6]);
+        else snprintf(key, sizeof key, "%s\t%s\t%s", c[1], c[2], c[3]);
+        if (objc_map_get(a->rt_witness, key)) {
+            return objc_fail(a, malformed(ov), NULL, 0, a->rt_schema == 2 ? "%s:%zu a second witness row for %s%s %s in %s"
+                               : "%s:%zu witness rows for %s%s %s differ, and a schema-1 capture does not say which definition each is%.0s",
+                               name, lineno, c[2], c[1], c[3], c[6]);
+        }
+        if (objc_map_put(a->rt_witness, key, v) < 0) return objc_fail(a, "out-of-memory", NULL, 0, "witness");
+        a->n_witness++;
+    } else if (!strcmp(c[0], "image-dep")) {
+        size_t kl = strlen(c[4]);
+        const char *k = c[4];
+        int absent = kl > 7 && !strcmp(k + kl - 7, "-absent");
+        if (absent) kl -= 7;
+        if (strcmp(c[2], "-") || strcmp(c[5], "-") || strcmp(c[6], "-") || !strcmp(c[1], "-") || (!absent && c[3][0] != '/') ||
+            !((kl == 4 && !strncmp(k, "load", 4)) || (kl == 4 && !strncmp(k, "weak", 4)) ||
+              (kl == 8 && !strncmp(k, "reexport", 8)) || (kl == 6 && !strncmp(k, "upward", 6)))) {
+            return objc_fail(a, malformed(ov), NULL, 0, "%s:%zu not an image-dep row", name, lineno);
+        }
+        if (snprintf(v, sizeof v, "%s\t%s\t%s", c[1], c[3], c[4]) >= (int)sizeof v)
+            return objc_fail(a, malformed(ov), NULL, 0, "%s:%zu too long", name, lineno);
+        if (objc_strv_push(&a->rt_deps, &a->n_rt_deps, v)) status = objc_fail(a, "out-of-memory", NULL, 0, "image-dep");
+    } else if (!strcmp(c[0], "behavior")) {
+        status = map_put3(a, a->rt_behavior, c[1], c[2], c[3], c[4]);
+    } else if (!strcmp(c[0], "image")) {
+        if (objc_map_put(a->rt_image_role, c[1], c[5]) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "image");
+        snprintf(v, sizeof v, "@%s", c[3]);
+        if (strcmp(c[3], "-") && objc_map_put(a->rt_image_role, v, c[5]) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "image");
+        if (strcmp(c[3], "-") && objc_map_put(a->rt_image_path, c[3], c[1]) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "image");
+        if (!strcmp(c[5], "required") && objc_strv_push(&a->rt_required, &a->n_rt_required, c[1])) status = objc_fail(a, "out-of-memory", NULL, 0, "image");
+    } else if (!strcmp(c[0], "override")) {
+        if (objc_map_put(a->rt_override, c[1], c[3]) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "override");
+    } else if (!strcmp(c[0], "identity")) {
+        const char *want = !strcmp(c[1], "os") ? a->runtime_os : !strcmp(c[1], "build") ? a->runtime_build :
+                           !strcmp(c[1], "arch") ? a->runtime_arch : NULL;
+        if (want && strcmp(want, c[4]))
+            status = objc_fail(a, "reference-identity-mismatch", NULL, 0, "floor runtime %s %s, manifest says %s", c[1], c[4], want);
+        k->os |= !strcmp(c[1], "os"); k->build |= !strcmp(c[1], "build"); k->arch |= !strcmp(c[1], "arch");
+    } else if (!strcmp(c[0], "check")) {
+        if (!strcmp(c[1], "mode")) k->production = !strcmp(c[4], "production");
+        else if (!strcmp(c[1], "refusal")) status = objc_fail(a, "unclean-floor-runtime", NULL, 0, "capture refusal: %s", c[4]);
+        else if (!strcmp(c[1], "root-selector") && !strcmp(c[4], "reviewed") &&
+                 objc_strv_push(&a->root_selectors, &a->n_root_selectors, c[3]))
+            status = objc_fail(a, "out-of-memory", NULL, 0, "root selector");
+    } else {
+        status = objc_fail(a, malformed(ov), NULL, 0, "%s:%zu unknown record %s", name, lineno, c[0]);
+    }
+    return status;
+}
+
+/* NAME's rows: floor-runtime.tsv's, or overlay OV's runtime.tsv's. */
+static int runtime_rows(ObjcAnalysis *a, const ObjcOverlay *ov, const char *file, RuntimeChecks *k) {
+    FILE *f; char *line; size_t lineno = 0;
+    RefFile rf;
+    int status;
+    if ((status = open_rows(a, ov, file, &rf, &f, &line))) return status;
     while (status == OBJC_OK && fgets(line, LINE_MAX_BYTES, f)) {
-        char *c[8], v[1024];
+        char *c[8];
         size_t len = strlen(line);
         lineno++;
-        if (!len || line[len - 1] != '\n') { status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv:%zu unterminated", lineno); break; }
+        if (!len || line[len - 1] != '\n') { status = objc_fail(a, malformed(ov), NULL, 0, "%s:%zu unterminated", rf.name, lineno); break; }
         line[len - 1] = 0;
         if (lineno == 1) {
-            if (!strcmp(line, "# objc-runtime 2")) a->rt_schema = 2;
+            if (ov) {
+                if (strcmp(line, "# objc-overlay-runtime 1")) status = objc_fail(a, "malformed-overlay", NULL, 0, "%s:1 not schema 1", rf.name);
+            } else if (!strcmp(line, "# objc-runtime 2")) a->rt_schema = 2;
             else if (!strcmp(line, "# objc-runtime 1")) a->rt_schema = 1;
             else status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv: not schema 1 or 2");
+            if (!status && a->n_overlays && a->rt_schema != 2)
+                status = objc_fail(a, "stale-overlay", NULL, 0, "an overlay needs a schema-2 floor capture, which records each image's dependencies");
             continue;
         }
-        if (split(line, c, 7) != 7) { status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv:%zu not seven columns", lineno); break; }
-        if (!strcmp(c[0], "class")) {
-            ObjcRtClass k;
-            char idx[32];
-            if (a->n_rt_classes == a->cap_rt_classes) {
-                ObjcRtClass *g = realloc(a->rt_classes, (a->cap_rt_classes = a->cap_rt_classes ? a->cap_rt_classes * 2 : 4096) * sizeof *g);
-                if (!g) { status = objc_fail(a, "out-of-memory", NULL, 0, "runtime classes"); break; }
-                a->rt_classes = g;
-            }
-            memset(&k, 0, sizeof k);
-            if (objc_set_string(&k.name, c[1]) || objc_set_string(&k.super, strcmp(c[3], "-") ? c[3] : NULL) ||
-                objc_set_string(&k.root, c[4]) || objc_set_string(&k.image, c[5])) {
-                free(k.name); free(k.super); free(k.root); free(k.image);
-                status = objc_fail(a, "out-of-memory", NULL, 0, "runtime class"); break;
-            }
-            snprintf(idx, sizeof idx, "%zu", a->n_rt_classes);
-            a->rt_classes[a->n_rt_classes++] = k;
-            {
-                const char *cur = objc_map_get(a->rt_class, c[1]), *p;
-                for (p = cur; p && *p; p += strcspn(p, "\t"), p += *p == '\t') {
-                    if (!strcmp(a->rt_classes[strtoul(p, NULL, 10)].image, c[5])) {
-                        status = objc_fail(a, "malformed-reference", NULL, 0, "class %s twice in image %s", c[1], c[5]);
-                        break;
-                    }
-                }
-                if (status) break;
-                if (!cur) a->n_rt_names++;
-                if ((status = map_append(a, a->rt_class, c[1], idx))) break;
-            }
-        } else if (!strcmp(c[0], "method")) {
-            char key[1024];
-            if (strcmp(c[6], "active") && strcmp(c[6], "shadowed")) { status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv:%zu method neither active nor shadowed", lineno); break; }
-            if (snprintf(key, sizeof key, "%s\t%s\t%s", c[1], c[2], c[3]) >= (int)sizeof key) { status = objc_fail(a, "malformed-reference", NULL, 0, "key too long: %s %s", c[1], c[3]); break; }
-            status = map_append(a, !strcmp(c[6], "active") ? a->rt_method : a->rt_method_shadowed, key, c[5]);
-            if (status == OBJC_OK) status = objc_note_selector_result(a, c[3], objc_encoding_memory_result(c[4]));
-        } else if (!strcmp(c[0], "witness")) {
-            /* Schema 2 keys a row by its definition (column 7 its image), schema 1 by class name: two rows for one
-             * key are never merged, since which one the runtime would use is not recorded. */
-            char key[1024];
-            snprintf(v, sizeof v, "%s\t%s\t%s", c[4], c[5], c[6]);
-            if (a->rt_schema == 2) snprintf(key, sizeof key, "%s\t%s\t%s\t%s", c[1], c[2], c[3], c[6]);
-            else snprintf(key, sizeof key, "%s\t%s\t%s", c[1], c[2], c[3]);
-            if (objc_map_get(a->rt_witness, key)) {
-                status = objc_fail(a, "malformed-reference", NULL, 0, a->rt_schema == 2 ? "floor-runtime.tsv:%zu a second witness row for %s%s %s in %s"
-                                   : "floor-runtime.tsv:%zu witness rows for %s%s %s differ, and a schema-1 capture does not say which definition each is%.0s",
-                                   lineno, c[2], c[1], c[3], c[6]);
-                break;
-            }
-            if (objc_map_put(a->rt_witness, key, v) < 0) { status = objc_fail(a, "out-of-memory", NULL, 0, "witness"); break; }
-            a->n_witness++;
-        } else if (!strcmp(c[0], "image-dep")) {
-            size_t kl = strlen(c[4]);
-            const char *k = c[4];
-            int absent = kl > 7 && !strcmp(k + kl - 7, "-absent");
-            if (absent) kl -= 7;
-            if (strcmp(c[2], "-") || strcmp(c[5], "-") || strcmp(c[6], "-") || !strcmp(c[1], "-") || (!absent && c[3][0] != '/') ||
-                !((kl == 4 && !strncmp(k, "load", 4)) || (kl == 4 && !strncmp(k, "weak", 4)) ||
-                  (kl == 8 && !strncmp(k, "reexport", 8)) || (kl == 6 && !strncmp(k, "upward", 6)))) {
-                status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv:%zu not an image-dep row", lineno);
-                break;
-            }
-            snprintf(v, sizeof v, "%s\t%s\t%s", c[1], c[3], c[4]);
-            if (objc_strv_push(&a->rt_deps, &a->n_rt_deps, v)) status = objc_fail(a, "out-of-memory", NULL, 0, "image-dep");
-        } else if (!strcmp(c[0], "behavior")) {
-            status = map_put3(a, a->rt_behavior, c[1], c[2], c[3], c[4]);
-        } else if (!strcmp(c[0], "image")) {
-            if (objc_map_put(a->rt_image_role, c[1], c[5]) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "image");
-            snprintf(v, sizeof v, "@%s", c[3]);
-            if (strcmp(c[3], "-") && objc_map_put(a->rt_image_role, v, c[5]) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "image");
-            if (strcmp(c[3], "-") && objc_map_put(a->rt_image_path, c[3], c[1]) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "image");
-            if (!strcmp(c[5], "required") && objc_strv_push(&a->rt_required, &a->n_rt_required, c[1])) status = objc_fail(a, "out-of-memory", NULL, 0, "image");
-        } else if (!strcmp(c[0], "override")) {
-            if (objc_map_put(a->rt_override, c[1], c[3]) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "override");
-        } else if (!strcmp(c[0], "identity")) {
-            const char *want = !strcmp(c[1], "os") ? a->runtime_os : !strcmp(c[1], "build") ? a->runtime_build :
-                               !strcmp(c[1], "arch") ? a->runtime_arch : NULL;
-            if (want && strcmp(want, c[4]))
-                status = objc_fail(a, "reference-identity-mismatch", NULL, 0, "floor runtime %s %s, manifest says %s", c[1], c[4], want);
-            os |= !strcmp(c[1], "os"); build |= !strcmp(c[1], "build"); arch |= !strcmp(c[1], "arch");
-        } else if (!strcmp(c[0], "check")) {
-            if (!strcmp(c[1], "mode")) production = !strcmp(c[4], "production");
-            else if (!strcmp(c[1], "refusal")) status = objc_fail(a, "unclean-floor-runtime", NULL, 0, "capture refusal: %s", c[4]);
-            else if (!strcmp(c[1], "root-selector") && !strcmp(c[4], "reviewed") &&
-                     objc_strv_push(&a->root_selectors, &a->n_root_selectors, c[3]))
-                status = objc_fail(a, "out-of-memory", NULL, 0, "root selector");
-        } else {
-            status = objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv:%zu unknown record %s", lineno, c[0]);
+        if (split(line, c, 7) != 7) { status = objc_fail(a, malformed(ov), NULL, 0, "%s:%zu not seven columns", rf.name, lineno); break; }
+        if (ov) status = overlay_row(a, ov, c, rf.name, lineno);
+        else if (a->n_overlays && (status = replaced_row(a, c, lineno, k)) == 1) { status = OBJC_OK; continue; }
+        if (!status) status = runtime_row(a, ov, c, rf.name, lineno, k);
+    }
+    if (status == OBJC_OK && ferror(f)) status = objc_fail(a, "unreadable-reference", NULL, 0, "%s: read error", rf.name);
+    free(line); fclose(f);
+    return status;
+}
+
+/* WORDS, space-separated, without those in map DROP and with each of the N in ADD it lacks, in a new string. */
+static char *edit_words(const char *words, const ObjcMap *drop, char *const *add, size_t n) {
+    size_t len = strlen(words) + 1, i;
+    char *out, w[1024];
+    const char *p;
+    for (i = 0; i < n; i++) len += strlen(add[i]) + 1;
+    if (!(out = calloc(len, 1))) return NULL;
+    for (p = words; *p; p += strcspn(p, " "), p += *p == ' ') {
+        if (snprintf(w, sizeof w, "%.*s", (int)strcspn(p, " "), p) < (int)sizeof w && objc_map_get(drop, w)) continue;
+        sprintf(out + strlen(out), "%s%.*s", *out ? " " : "", (int)strcspn(p, " "), p);
+    }
+    for (i = 0; i < n; i++) if (!in_words(out, add[i])) sprintf(out + strlen(out), "%s%s", *out ? " " : "", add[i]);
+    return out;
+}
+
+/* The reviewed exceptions under the overlays: root_exceptions and each recorded subset lose a class only replaced images
+ * defined, and gain each overlay's own. witness_exceptions then holds the rows to them as it holds the floor's. */
+static int overlay_exceptions(ObjcAnalysis *a, const RuntimeChecks *k) {
+    ObjcMap *drop = objc_map_create();
+    char **kept = NULL;
+    size_t nkept = 0, i, j, o;
+    int rc = drop ? OBJC_OK : objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+    for (i = 0; !rc && i < a->n_manifest_exceptions; i++) {
+        const char *x = a->manifest_exceptions[i];
+        int gone = objc_map_get(k->gone_class, x) != NULL;
+        for (j = 0; gone && j < a->n_rt_classes; j++)
+            if (!strcmp(a->rt_classes[j].name, x) && !objc_overlay_of_image(a, a->rt_classes[j].image)) gone = 0;
+        if (gone ? objc_map_put(drop, x, "1") < 0 : objc_strv_push(&kept, &nkept, x)) rc = objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+    }
+    for (o = 0; !rc && o < a->n_overlays; o++) {
+        const ObjcOverlay *ov = &a->overlays[o];
+        for (i = 0; !rc && i < ov->n_root_exceptions; i++) {
+            const char *x = ov->root_exceptions[i];
+            for (j = 0; j < a->n_rt_classes && (strcmp(a->rt_classes[j].name, x) || !overlay_image(ov, a->rt_classes[j].image)); j++) ;
+            if (j == a->n_rt_classes) rc = objc_fail(a, "malformed-overlay", NULL, 0, "overlay %s/manifest.json: root exception %s is none of its classes", ov->name, x);
+            else if (!among(kept, nkept, x) && objc_strv_push(&kept, &nkept, x)) rc = objc_fail(a, "out-of-memory", NULL, 0, "overlay");
         }
     }
-    if (status == OBJC_OK && ferror(f)) status = objc_fail(a, "unreadable-reference", NULL, 0, "floor-runtime.tsv: read error");
-    free(line); fclose(f);
-    if (status) return status;
+    for (i = 0; !rc && i < a->n_manifest_subsets; i++)
+        for (o = 0; !rc && o < a->n_overlays; o++) {
+            char *e = a->manifest_subsets[i], *w = edit_words(subset_classes(e), drop, a->overlays[o].root_exceptions, a->overlays[o].n_root_exceptions);
+            size_t head = (size_t)(subset_classes(e) - e);
+            char *n = w ? malloc(head + strlen(w) + 1) : NULL;
+            if (!n) { free(w); rc = objc_fail(a, "out-of-memory", NULL, 0, "overlay"); break; }
+            memcpy(n, e, head); strcpy(n + head, w);
+            free(w); free(e);
+            a->manifest_subsets[i] = n;
+        }
+    objc_map_destroy(drop);
+    if (rc) { drop_strv(kept, nkept); return rc; }
+    drop_strv(a->manifest_exceptions, a->n_manifest_exceptions);
+    a->manifest_exceptions = kept; a->n_manifest_exceptions = nkept;
+    return OBJC_OK;
+}
+
+/* Every overlay image against the floor's rows: one that replaces has the ID and the path of a floor image, and one that
+ * does not has neither. */
+static int overlay_images(ObjcAnalysis *a, const RuntimeChecks *k) {
+    size_t o, i;
+    for (o = 0; o < a->n_overlays; o++)
+        for (i = 0; i < a->overlays[o].n_images; i++) {
+            const ObjcOverlayImage *im = &a->overlays[o].images[i];
+            const char *path = im->replaces ? objc_map_get(k->gone, im->replaces) : NULL;
+            if (im->replaces ? !path || strcmp(path, im->install_name)
+                             : objc_map_get(a->rt_image_role, im->id) || objc_map_get(a->rt_image_path, im->install_name))
+                return objc_fail(a, "malformed-overlay", NULL, 0, "overlay %s/manifest.json: %s is %s", a->overlays[o].name, im->install_name,
+                                 im->replaces ? "not the floor image it says it replaces" : "a floor image, or has the ID of one, but replaces none");
+        }
+    return OBJC_OK;
+}
+
+/* What the rows must add up to: whole dependencies, a production capture of the manifest's identity, and a witness row
+ * for every class. */
+static int runtime_checks(ObjcAnalysis *a, const RuntimeChecks *k) {
+    size_t i;
     /* Schema 2 records each image's dependencies, schema 1 none (objc_floor_closure: its closure is unknown). */
     if (a->rt_schema == 2 && !a->n_rt_deps)
         return objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv: a schema-2 capture without image-dep rows; recapture");
@@ -509,16 +722,21 @@ static int load_runtime(ObjcAnalysis *a) {
         return objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv: image-dep rows in a schema-1 capture");
     for (i = 0; i < a->n_rt_deps; i++) {
         char img[1024], dep[2048];
+        const char *ov;
         const char *d = a->rt_deps[i], *t = strchr(d, '\t'), *u = strchr(t + 1, '\t');
         snprintf(img, sizeof img, "%.*s", (int)(t - d), d);
         snprintf(dep, sizeof dep, "%.*s", (int)(u - t - 1), t + 1);
         if (!objc_map_get(a->rt_image_role, img))
             return objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv: image-dep of %s, which is not an image of the capture", img);
+        ov = objc_overlay_of_image(a, img);
+        if (ov && !strstr(u + 1, "-absent") == !image_of_path(a, dep))
+            return objc_fail(a, "malformed-overlay", NULL, 0, "overlay %s/runtime.tsv: %s, a %s dependency of %s, is %s", ov, dep, u + 1, img,
+                             strstr(u + 1, "-absent") ? "a floor image or an overlay's" : "no image of the floor or of an overlay");
         if (!strstr(u + 1, "-absent") && !image_of_path(a, dep))
             return objc_fail(a, "malformed-reference", NULL, 0, "floor-runtime.tsv: image-dep %s of %s is no image of the capture", dep, img);
     }
-    if (!production) return objc_fail(a, "unclean-floor-runtime", NULL, 0, "floor runtime is not a production capture");
-    if (!os || !build || !arch || !a->runtime_os)
+    if (!k->production) return objc_fail(a, "unclean-floor-runtime", NULL, 0, "floor runtime is not a production capture");
+    if (!k->os || !k->build || !k->arch || !a->runtime_os)
         return objc_fail(a, "reference-identity-mismatch", NULL, 0, "floor runtime or manifest lacks an os/build/arch identity");
     /* R1's witness: every class, both kinds, every reviewed root selector -- the manifest's list. */
     if (a->n_root_selectors != a->n_manifest_roots)
@@ -542,6 +760,47 @@ static int load_runtime(ObjcAnalysis *a) {
     return a->n_witness ? witness_exceptions(a) : OBJC_OK;
 }
 
+/* Whether an image-dep row records PATH as weak and absent. */
+static int weak_absent_row(const ObjcAnalysis *a, const char *path) {
+    size_t i, n = strlen(path);
+    for (i = 0; i < a->n_rt_deps; i++) {
+        const char *p = strchr(a->rt_deps[i], '\t');
+        if (p && !strncmp(p + 1, path, n) && !strcmp(p + 1 + n, "\tweak-absent")) return 1;
+    }
+    return 0;
+}
+
+static int load_runtime(ObjcAnalysis *a) {
+    RuntimeChecks k;
+    size_t i, o;
+    int status = OBJC_OK;
+    memset(&k, 0, sizeof k);
+    if (a->n_overlays && (!(k.replaced = objc_map_create()) || !(k.gone = objc_map_create()) || !(k.gone_class = objc_map_create())))
+        status = objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+    for (o = 0; !status && o < a->n_overlays; o++)
+        for (i = 0; !status && i < a->overlays[o].n_images; i++) {
+            const ObjcOverlayImage *im = &a->overlays[o].images[i];
+            if (objc_map_put(a->ov_image, im->id, a->overlays[o].name) < 0 || (im->replaces && objc_map_put(k.replaced, im->replaces, a->overlays[o].name) < 0))
+                status = objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+        }
+    if (!status) status = runtime_rows(a, NULL, "floor-runtime.tsv", &k);
+    if (!status) status = overlay_images(a, &k);
+    for (o = 0; !status && o < a->n_overlays; o++) {
+        const ObjcOverlay *ov = &a->overlays[o];
+        status = runtime_rows(a, ov, objc_overlay_file[OBJC_OVERLAY_RUNTIME], &k);
+        for (i = 0; !status && i < ov->n_images; i++)
+            if (!objc_map_get(a->rt_image_role, ov->images[i].id))
+                status = objc_fail(a, "malformed-overlay", NULL, 0, "overlay %s/runtime.tsv: no image row for %s", ov->name, ov->images[i].id);
+        for (i = 0; !status && i < ov->n_weak_absent; i++)
+            if (!weak_absent_row(a, ov->weak_absent[i]))
+                status = objc_fail(a, "malformed-overlay", NULL, 0, "overlay %s/manifest.json: no image loads %s, which weak_absent names", ov->name,
+                                   ov->weak_absent[i]);
+    }
+    if (!status && a->n_overlays) status = overlay_exceptions(a, &k);
+    objc_map_destroy(k.replaced); objc_map_destroy(k.gone); objc_map_destroy(k.gone_class);
+    return status ? status : runtime_checks(a, &k);
+}
+
 /* Whether a declared introduction ("10.10", "11.0") is later than the 10.9 floor. */
 static int later_than_floor(const char *v) {
     long major, minor = 0;
@@ -552,10 +811,56 @@ static int later_than_floor(const char *v) {
     return major > 10 || (major == 10 && minor > 9);
 }
 
+/* Whether eleven-column row C declares an available protocol method or property accessor. */
+static int public_protocol_row(char **c) {
+    return (!strcmp(c[0], "protocol-method") || !strcmp(c[0], "protocol-property-get") || !strcmp(c[0], "protocol-property-set")) && !strcmp(c[8], "0");
+}
+
+/* Overlay OV's public.tsv, what its images' own headers declare: the ov_ maps and pub_proto (report.h). */
+static int load_public(ObjcAnalysis *a, const ObjcOverlay *ov) {
+    static const char *const RECORDS[] = { "category", "class", "conformance", "method", "property-get", "property-set", "protocol",
+                                           "protocol-inherits", "protocol-method", "protocol-property-get", "protocol-property-set" };
+    FILE *f; char *line; size_t lineno = 0, i;
+    RefFile rf;
+    int status;
+    if ((status = open_rows(a, ov, objc_overlay_file[OBJC_OVERLAY_PUBLIC], &rf, &f, &line))) return status;
+    while (status == OBJC_OK && fgets(line, LINE_MAX_BYTES, f)) {
+        char *c[12], v[1024];
+        size_t len = strlen(line);
+        int available;
+        lineno++;
+        if (!len || line[len - 1] != '\n') { status = objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu unterminated", rf.name, lineno); break; }
+        line[len - 1] = 0;
+        if (split(line, c, 11) != 11) { status = objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu not eleven columns", rf.name, lineno); break; }
+        for (i = 0; i < sizeof RECORDS / sizeof *RECORDS && strcmp(c[0], RECORDS[i]); i++) ;
+        if (i == sizeof RECORDS / sizeof *RECORDS || (strcmp(c[8], "0") && strcmp(c[8], "1"))) {
+            status = objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu not a declaration", rf.name, lineno);
+            break;
+        }
+        available = c[8][0] == '0';
+        if (!strcmp(c[0], "method") || !strcmp(c[0], "protocol-method")) status = objc_note_selector_result(a, c[4], objc_encoding_memory_result(c[5]));
+        if (status) break;
+        if (!strcmp(c[0], "conformance") || !strcmp(c[0], "protocol-inherits")) {
+            int conf = c[0][0] == 'c';
+            if (snprintf(v, sizeof v, "%s\t%s", c[2], c[4]) >= (int)sizeof v) status = objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu too long", rf.name, lineno);
+            else if (objc_strv_push(conf ? &a->ov_conforms : &a->ov_inherits, conf ? &a->n_ov_conforms : &a->n_ov_inherits, v))
+                status = objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+        } else if (public_protocol_row(c)) status = map_put3(a, a->pub_proto, c[2], c[3], c[4], "1");
+        else if (available && (!strcmp(c[0], "method") || !strcmp(c[0], "property-get") || !strcmp(c[0], "property-set")))
+            status = map_put3(a, a->ov_public, c[2], c[3], c[4], "1");
+        else if (available && !strcmp(c[0], "class") && objc_map_put(a->ov_public_class, c[2], "1") < 0)
+            status = objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+    }
+    if (status == OBJC_OK && ferror(f)) status = objc_fail(a, "unreadable-reference", NULL, 0, "%s: read error", rf.name);
+    free(line); fclose(f);
+    return status;
+}
+
 static int load_sdk(ObjcAnalysis *a, const char *name, ObjcMap *methods, ObjcMap *classes) {
     FILE *f; char *line; size_t lineno = 0;
+    RefFile rf;
     int status;
-    if ((status = open_rows(a, name, &f, &line))) return status;
+    if ((status = open_rows(a, NULL, name, &rf, &f, &line))) return status;
     while (status == OBJC_OK && fgets(line, LINE_MAX_BYTES, f)) {
         char *c[12], v[1024];
         size_t len = strlen(line);
@@ -576,6 +881,8 @@ static int load_sdk(ObjcAnalysis *a, const char *name, ObjcMap *methods, ObjcMap
         } else if (!strcmp(c[0], "class")) {
             snprintf(v, sizeof v, "%s\t%s\t%s", c[4], c[6], c[1]);
             if (objc_map_put(classes, c[2], v) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "sdk class");
+        } else if (a->n_overlays && methods == a->fl_method && public_protocol_row(c)) {
+            status = map_put3(a, a->pub_proto, c[2], c[3], c[4], "1");
         } else if (methods == a->nw_method && !strcmp(c[0], "protocol-method")) {
             if (!strcmp(c[10], "protocol:required")) status = map_put3(a, a->nw_proto_encoding, c[2], c[3], c[4], c[5]);
         } else if (!strcmp(c[0], "conformance") || !strcmp(c[0], "protocol-inherits")) {
@@ -795,8 +1102,15 @@ const char *objc_rt_method(const ObjcAnalysis *a, const ObjcRtClass *c, const ch
     ObjcFloorClass q;
     if (snprintf(key, sizeof key, "%s\t%s\t%s", c->name, kind, sel) >= (int)sizeof key) return NULL;
     if (objc_floor_class(a, c->name, &q) != OBJC_FLOOR_ONE) return NULL;   /* which definition answers is not known */
+    if (objc_map_get(a->rt_method_collides, key)) return NULL;
     if ((hit = closure_image_in(a, objc_map_get(a->rt_method, key)))) return hit;
     return a->rt_method_shadowed ? closure_image_in(a, objc_map_get(a->rt_method_shadowed, key)) : NULL;
+}
+
+const char *objc_rt_collision(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel) {
+    char key[1024];
+    if (!a->rt_method_collides || snprintf(key, sizeof key, "%s\t%s\t%s", c->name, kind, sel) >= (int)sizeof key) return NULL;
+    return objc_map_get(a->rt_method_collides, key);
 }
 
 const char *objc_rt_witness(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel) {
@@ -813,6 +1127,7 @@ const char *objc_rt_method_anywhere(const ObjcAnalysis *a, const ObjcRtClass *c,
     ObjcFloorClass q;
     if (objc_floor_class(a, c->name, &q) == OBJC_FLOOR_COLLIDES) return NULL;   /* the artifact's class may be the one asked */
     if (snprintf(key, sizeof key, "%s\t%s\t%s", c->name, kind, sel) >= (int)sizeof key) return NULL;
+    if ((v = objc_map_get(a->rt_method_collides, key))) return v;
     if (!(v = objc_map_get(a->rt_method, key)) && !(v = a->rt_method_shadowed ? objc_map_get(a->rt_method_shadowed, key) : NULL)) return NULL;
     snprintf(img, sizeof img, "%.*s", (int)strcspn(v, "\t"), v);
     return img;
@@ -979,6 +1294,7 @@ done:
 }
 
 int objc_load_declarations(ObjcAnalysis *a) {
+    size_t i;
     int rc;
     if (!a->references_dir) return objc_fail(a, "no-references", NULL, 0, "no reference set");
     if ((!a->nw_method && !(a->nw_method = objc_map_create())) || (!a->nw_class && !(a->nw_class = objc_map_create())) ||
@@ -987,8 +1303,11 @@ int objc_load_declarations(ObjcAnalysis *a) {
         (!a->nw_proto_encoding && !(a->nw_proto_encoding = objc_map_create())) || (!a->coverage && !(a->coverage = objc_map_create())) ||
         (!a->unit_images && !(a->unit_images = objc_map_create())) || (!a->floor_units && !(a->floor_units = objc_map_create())))
         return objc_fail(a, "out-of-memory", NULL, 0, "reference maps");
+    if (a->n_overlays && (!(a->ov_public = objc_map_create()) || !(a->ov_public_class = objc_map_create()) || !(a->pub_proto = objc_map_create())))
+        return objc_fail(a, "out-of-memory", NULL, 0, "overlay");
     if ((rc = load_sdk(a, "newer-sdk.tsv", a->nw_method, a->nw_class))) return rc;
     if ((rc = load_sdk(a, "floor-sdk.tsv", a->fl_method, a->fl_class))) return rc;
+    for (i = 0; i < a->n_overlays; i++) if ((rc = load_public(a, &a->overlays[i]))) return rc;
     a->have_sel_result = 1;
     return load_coverage(a);
 }
@@ -1001,6 +1320,8 @@ int objc_load_reference_set(ObjcAnalysis *a) {
         !(a->rt_image_role = objc_map_create()) || !(a->rt_override = objc_map_create()) ||
         !(a->rt_image_path = objc_map_create()) || !(a->rt_method_shadowed = objc_map_create()))
         return objc_fail(a, "out-of-memory", NULL, 0, "reference maps");
+    if (a->n_overlays && (!(a->ov_image = objc_map_create()) || !(a->rt_method_collides = objc_map_create())))
+        return objc_fail(a, "out-of-memory", NULL, 0, "overlay");
     if ((rc = load_runtime(a))) return rc;
     if ((rc = objc_load_declarations(a))) return rc;
     return objc_load_gprs_catalogs(a);
@@ -1083,20 +1404,21 @@ static int note_home(ObjcMap **m, const char *fn, const char *source, int builti
     return strcmp(cur, home) ? map_replace(*m, fn, "") : 0;
 }
 
-/* Reads one catalog under references_dir into the table: a schema-2 signature file (SIGNATURES), or a
+/* Reads one catalog under references_dir, or overlay OV's, into the table: a schema-2 signature file (SIGNATURES), or a
  * function catalog; with BUILTIN, the hand-written one, whose names must be new to the table.
  * *loaded says it was there; absent is not an error. */
-static int load_gprs_file(ObjcAnalysis *a, const char *name, int signatures, int builtin, int *loaded) {
-    char path[4096], *line;
+static int load_gprs_file(ObjcAnalysis *a, const ObjcOverlay *ov, const char *name, int signatures, int builtin, int *loaded) {
+    char *line;
+    RefFile rf;
     FILE *f;
     size_t lineno = 0;
     int status = OBJC_OK;
     *loaded = 0;
-    if (snprintf(path, sizeof path, "%s/%s", a->references_dir, name) >= (int)sizeof path)
+    if (ref_file(a, ov, name, &rf))
         return objc_fail(a, "unreadable-reference", NULL, 0, "path too long");
-    if (!(f = fopen(path, "r"))) {
-        if (errno == ENOENT) return OBJC_OK;
-        return objc_fail(a, "unreadable-reference", NULL, 0, "%s: %s", path, strerror(errno));
+    if (!(f = fopen(rf.path, "r"))) {
+        if (errno == ENOENT && !ov) return OBJC_OK;
+        return objc_fail(a, "unreadable-reference", NULL, 0, "%s: %s", ov ? rf.name : rf.path, strerror(errno));
     }
     if (!(line = malloc(LINE_MAX_BYTES))) { fclose(f); return objc_fail(a, "out-of-memory", NULL, 0, "reference"); }
     while (status == OBJC_OK && fgets(line, LINE_MAX_BYTES, f)) {
@@ -1104,11 +1426,11 @@ static int load_gprs_file(ObjcAnalysis *a, const char *name, int signatures, int
         size_t len = strlen(line);
         int n, gprs;
         lineno++;
-        if (!len || line[len - 1] != '\n') { status = objc_fail(a, "malformed-reference", NULL, 0, "%s:%zu unterminated", name, lineno); break; }
+        if (!len || line[len - 1] != '\n') { status = objc_fail(a, malformed(ov), NULL, 0, "%s:%zu unterminated", rf.name, lineno); break; }
         line[len - 1] = 0;
         if (lineno == 1) {
             if (strcmp(line, signatures ? "# objc-signatures 2" : "# objc-functions 1"))
-                status = objc_fail(a, "malformed-reference", NULL, 0, "%s: not its schema", name);
+                status = objc_fail(a, malformed(ov), NULL, 0, "%s: not its schema", rf.name);
             continue;
         }
         n = split(line, c, 11);
@@ -1117,7 +1439,7 @@ static int load_gprs_file(ObjcAnalysis *a, const char *name, int signatures, int
         if (signatures ? (n != 10 || parse_gprs(c[8], &gprs) || (strcmp(c[9], "0") && strcmp(c[9], "1")) || !c[3][0])
                        : (n != 5 || parse_gprs(c[1], &gprs) || (strcmp(c[2], "0") && strcmp(c[2], "1")) ||
                           (strcmp(c[3], "0") && strcmp(c[3], "1")) || !c[0][0])) {
-            status = objc_fail(a, "malformed-reference", NULL, 0, "%s:%zu not a %s row", name, lineno, signatures ? "signature" : "function");
+            status = objc_fail(a, malformed(ov), NULL, 0, "%s:%zu not a %s row", rf.name, lineno, signatures ? "signature" : "function");
             break;
         }
         if ((signatures ? c[9] : c[2])[0] == '1') {
@@ -1130,7 +1452,7 @@ static int load_gprs_file(ObjcAnalysis *a, const char *name, int signatures, int
         }
         /* spec: scripts/objc-reference-set.sh header -- a builtin row never restates a declared function. */
         if (builtin && objc_map_get(a->fn_gprs, c[0])) {
-            status = objc_fail(a, "malformed-reference", NULL, 0, "%s:%zu %s is already catalogued", name, lineno, c[0]);
+            status = objc_fail(a, malformed(ov), NULL, 0, "%s:%zu %s is already catalogued", rf.name, lineno, c[0]);
             break;
         }
         if (signatures && gprs > GPR_ARGS && note_oversix(a, c[3])) {
@@ -1141,21 +1463,24 @@ static int load_gprs_file(ObjcAnalysis *a, const char *name, int signatures, int
             (!signatures && note_home(&a->fn_home, c[0], c[4], builtin)))
             status = objc_fail(a, "out-of-memory", NULL, 0, "argument registers");
     }
-    if (status == OBJC_OK && ferror(f)) status = objc_fail(a, "unreadable-reference", NULL, 0, "%s: read error", name);
-    if (status == OBJC_OK && lineno == 0) status = objc_fail(a, "malformed-reference", NULL, 0, "%s: empty, not even a header", name);
+    if (status == OBJC_OK && ferror(f)) status = objc_fail(a, "unreadable-reference", NULL, 0, "%s: read error", rf.name);
+    if (status == OBJC_OK && lineno == 0) status = objc_fail(a, malformed(ov), NULL, 0, "%s: empty, not even a header", rf.name);
     free(line); fclose(f);
     *loaded = status == OBJC_OK;
     return status;
 }
 
 int objc_load_gprs_catalogs(ObjcAnalysis *a) {
-    int rc, builtin;
+    size_t i;
+    int rc, builtin, loaded;
     if (!a->references_dir) return OBJC_OK;
-    if ((rc = load_gprs_file(a, "floor-signatures.tsv", 1, 0, &a->have_floor_sel_gprs))) return rc;
-    if ((rc = load_gprs_file(a, "newer-signatures.tsv", 1, 0, &a->have_newer_sel_gprs))) return rc;
-    if ((rc = load_gprs_file(a, "floor-functions.tsv", 0, 0, &a->have_fn_gprs))) return rc;
+    if ((rc = load_gprs_file(a, NULL, "floor-signatures.tsv", 1, 0, &a->have_floor_sel_gprs))) return rc;
+    if ((rc = load_gprs_file(a, NULL, "newer-signatures.tsv", 1, 0, &a->have_newer_sel_gprs))) return rc;
+    if ((rc = load_gprs_file(a, NULL, "floor-functions.tsv", 0, 0, &a->have_fn_gprs))) return rc;
+    for (i = 0; i < a->n_overlays; i++)
+        if ((rc = load_gprs_file(a, &a->overlays[i], objc_overlay_file[OBJC_OVERLAY_SIGNATURES], 1, 0, &loaded))) return rc;
     /* An absent builtin catalog only leaves its functions uncatalogued, unbounded. */
-    return load_gprs_file(a, "floor-functions-builtin.tsv", 0, 1, &builtin);
+    return load_gprs_file(a, NULL, "floor-functions-builtin.tsv", 0, 1, &builtin);
 }
 
 /* A stored count, or -1 for "-", absent, or out of range. */

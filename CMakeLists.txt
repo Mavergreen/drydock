@@ -654,7 +654,7 @@ set_tests_properties(objc_strict_input PROPERTIES ENVIRONMENT "DRYDOCK_OBJC=${DR
 # resolves, which is find_package(MavericksShipyard)'s scripts. They fetch the
 # pinned SDKs and clang22, and the reference-set test regenerates the set, so
 # they take minutes.
-foreach(t arity attest binding classification closure compare dependency-map evidence-schema2 inline inline-map source-hash guard-evidence resolve refresh provider reader regexec report report-parity gh-acceptance line-order sdk-inventory sdk-signatures tail overlay-facts cli)
+foreach(t arity attest binding classification closure compare dependency-map evidence-schema2 inline inline-map source-hash guard-evidence resolve refresh provider reader regexec report report-parity gh-acceptance line-order sdk-inventory sdk-signatures tail overlay-facts overlay cli)
   string(REPLACE "-" "_" n "${t}")
   if(t STREQUAL "cli")
     set(f cli-test.sh)
@@ -665,6 +665,13 @@ foreach(t arity attest binding classification closure compare dependency-map evi
   set_tests_properties(objc_${n} PROPERTIES TIMEOUT 3600 ENVIRONMENT
     "DRYDOCK_OBJC=${DRYDOCK_OBJC_EXE};DRYDOCK_OBJC_ARCH=${CMAKE_OSX_ARCHITECTURES};DRYDOCK_OBJC_ANALYZER_ID=${DRYDOCK_OBJC_ANALYZER_ID};DRYDOCK_OBJC_READER_DRIVER=$<TARGET_FILE:objc-reader-driver>;DRYDOCK_OBJC_ARITY_DRIVER=$<TARGET_FILE:objc-arity-driver>;DRYDOCK_OBJC_DEMANGLE_DRIVER=$<TARGET_FILE:objc-demangle-driver>;DRYDOCK_OBJC_REGEXEC_DRIVER=$<TARGET_FILE:objc-regexec-driver>;DRYDOCK_OBJC_LINES_DRIVER=$<TARGET_FILE:objc-lines-driver>;DRYDOCK_OBJC_INLINE_DRIVER=$<TARGET_FILE:objc-inline-driver>;DRYDOCK_MACHO_REWRITE=${DRYDOCK_DMR};DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>;SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS};DRYDOCK_BUILD_DIR=${CMAKE_BINARY_DIR};DRYDOCK_CTEST=${CMAKE_CTEST_COMMAND}")
 endforeach()
+if(APPLE)
+  # platform: Apple only -- guard malloc, where ASan is absent (10.9), over every damaged overlay objc_overlay refuses.
+  drydock_add_test(NAME objc_overlay_gmalloc_macos COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/objc/objc-overlay-test.sh")
+  set_property(TEST objc_overlay_gmalloc_macos APPEND PROPERTY LABELS macos-only)
+  set_tests_properties(objc_overlay_gmalloc_macos PROPERTIES TIMEOUT 3600 ENVIRONMENT
+    "DRYDOCK_OBJC=${DRYDOCK_OBJC_EXE};SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS};DRYDOCK_OBJC_GMALLOC=1")
+endif()
 # platform: the halves of these two that compile and run the Mach-O libclang semantic reader (objc-sdk-inventory.sh builds
 # it with the pinned clang22 and runs it) have no Linux form; the argument checks that need no compiler stay above.
 foreach(t sdk-inventory sdk-signatures)
