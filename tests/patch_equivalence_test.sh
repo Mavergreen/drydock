@@ -5,6 +5,7 @@
 #   usage: DRYDOCK_PATCH=EXE DRYDOCK_PATCH_ORIGINALS=DIR patch_equivalence_test.sh   (DIR laid out as the targets'
 #          paths; ctest passes the build's drydock-patch; MANIFEST_DIR defaults to tests/patch/manifests)
 set -u
+passed=
 : "${DRYDOCK_PATCH_ORIGINALS:=}"
 [ -n "$DRYDOCK_PATCH_ORIGINALS" ] || { echo "SKIP: DRYDOCK_PATCH_ORIGINALS is not set"; exit 77; }
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -15,7 +16,7 @@ P=${DRYDOCK_PATCH:-}
 [ -x "$P" ] || { echo "FAIL: DRYDOCK_PATCH=$P is not executable"; exit 1; }
 [ -d "$DRYDOCK_PATCH_ORIGINALS" ] || { echo "FAIL: DRYDOCK_PATCH_ORIGINALS is not a directory"; exit 1; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/patch-equiv.XXXXXX") || exit 1
-trap 'rc=$?; chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"; exit $rc' EXIT INT TERM
+trap 'rc=$?; chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 R=$T/root
 case "$R" in /|//|"") echo "FAIL: refusing to use / as the root"; exit 1 ;; esac
 
@@ -93,4 +94,5 @@ for m in $list; do
   cmp "$DRYDOCK_PATCH_ORIGINALS$tgt" "$R$tgt" >/dev/null 2>&1 || die "all: $(basename "$m") differs from the original after the one remove"
 done
 echo "PASS all $n manifests in one apply and one remove"
-echo "PASS: patch_equivalence_test.sh"
+passed=1
+echo 'PASS: patch_equivalence_test.sh'

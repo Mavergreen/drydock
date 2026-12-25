@@ -4,6 +4,8 @@
 #          tests/patch/apple-packages.txt and originals.txt are well formed, every manifest has exactly one
 #          originals.txt row for its target, and that row's BASE-SHA256 is the manifest's `base`
 set -eu
+passed=
+trap 'rc=$?; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 P="$ROOT/tests/patch"
 fail() { echo "FAIL: $1"; exit 1; }
@@ -34,4 +36,6 @@ for m in "$P"/manifests/*.dpatch; do
   n=$((n + 1))
 done
 [ "$(grep -vc '^#' "$P/originals.txt")" -eq "$n" ] || fail "originals.txt has rows no manifest names"
-echo "PASS: $n manifests, each with one originals.txt row at its base"
+echo "PASS $n manifests, each with one originals.txt row at its base"
+passed=1
+echo 'PASS: patch_originals_table_test.sh'
