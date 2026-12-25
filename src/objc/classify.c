@@ -7,7 +7,7 @@
  * sent to an instance of that class or a subclass. A different value, a NO path or a value
  * produced again since does not refine.
  *
- * Verdicts (exactly the spec's five; `provided` belongs to provider verification, not here):
+ * Verdicts (the spec's five, and spi under an overlay; `provided` belongs to provider verification, not here):
  *   floor-supported  the floor runtime capture resolves KIND SELECTOR on the receiver's class
  *                    chain -- an implementation measured on 10.9.5 with its image -- or the
  *                    artifact itself implements it on that chain (its own class or category), or
@@ -30,6 +30,8 @@
  *                    cluster or private), a measured guard awaiting review, or R1 not applying;
  *                    and every verdict the map would give (all but an open selector or receiver) when
  *                    the artifact links an image the map does not cover (verdict_of, the coverage gate).
+ *   spi              with an overlay in force: the method, or the receiver's class, is an overlay image's, and neither
+ *                    the overlay's headers nor the floor SDK's declare it (spi_verdict).
  *
  * R1, root-method witness (design revision R1 in the plan, as amended): a reviewed root selector
  * (the capture's "check root-selector" rows, which must be the manifest's list) on a receiver
@@ -65,9 +67,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CHAIN_MAX 64
-
-static const char *VERDICT[] = { "floor-supported", "provided", "guarded", "unsupported", "unresolved" };
+static const char *VERDICT[] = { "floor-supported", "provided", "guarded", "unsupported", "unresolved", "spi" };
 const char *objc_verdict_name(ObjcVerdict v) { return VERDICT[v]; }
 
 static const char *rt_get3(const ObjcMap *m, const char *x, const char *y, const char *z) {
@@ -106,7 +106,7 @@ const ObjcEvidence *objc_app_method(const ObjcAnalysis *a, const char *cls, cons
 const char *objc_floor_ancestor(const ObjcAnalysis *a, const char *cls, const char **lacks) {
     const char *lib = NULL;
     int depth;
-    for (depth = 0; depth < CHAIN_MAX; depth++) {
+    for (depth = 0; depth < OBJC_CHAIN_MAX; depth++) {
         ObjcFloorClass q;
         const ObjcEvidence *c;
         ObjcFloorStatus st = objc_floor_class_bound(a, cls, lib, &q);
@@ -199,6 +199,7 @@ typedef struct {
     char framework[256], proof[2048], alternatives[1024];
     int r1, open;   /* open: the reader left the selector or receiver open, which rests on nothing in the map */
     size_t image;   /* ObjcFinding.image: 0 none, 1 the artifact, k + 1 shipped image k */
+    char spi_owner[256];   /* ObjcFinding.spi_owner */
 } Verdict;
 
 static void set(Verdict *o, ObjcVerdict v, const char *fw, const char *fmt, const char *x, const char *y, const char *z) {
@@ -221,7 +222,7 @@ static int floor_resolves(const ObjcAnalysis *a, const char *cls, const char *ki
     int depth;
     *artifact = 0;
     if (st == OBJC_FLOOR_COLLIDES) { snprintf(owner, ownersz, "%s", cls); *image = NULL; return -3; }
-    for (depth = 0; c && depth < CHAIN_MAX; depth++) {
+    for (depth = 0; c && depth < OBJC_CHAIN_MAX; depth++) {
         const char *img, *k;
         const ObjcEvidence *m;
         if ((m = objc_app_method(a, c->name, kind, sel))) { snprintf(owner, ownersz, "%s", c->name); *image = NULL; *artifact = 1 + (int)m->image; return 1; }
@@ -255,6 +256,24 @@ static void floor_proof(const ObjcAnalysis *a, Verdict *o, const char *owner, co
     set(o, OBJC_FLOOR_SUPPORTED, image, "%s", buf, NULL, NULL);
 }
 
+/* Whether a send of KIND SEL to floor class RECV, which floor_resolves answers with OWNER in IMAGE, is SPI: the method is
+ * an overlay's and no header declares it for RECV, or RECV is an overlay's class none declares. 1 with *o set, or 0. */
+static int spi_verdict(const ObjcAnalysis *a, const char *recv, const char *kind, const char *sel, const char *owner, const char *image, Verdict *o) {
+    const char *ov = objc_overlay_of_image(a, image);
+    char buf[2048];
+    ObjcFloorClass q;
+    if (ov && !objc_overlay_public(a, recv, kind, sel)) {
+        snprintf(buf, sizeof buf, "overlay %s: %s%s %s resolves to %s in %s, which neither its Headers, the 10.9 SDK nor a protocol they adopt declares",
+                 ov, kind, recv, sel, owner, image);
+        set(o, OBJC_SPI, image, "%s", buf, NULL, NULL);
+        snprintf(o->spi_owner, sizeof o->spi_owner, "%s", owner + 1);
+        return 1;
+    }
+    if (objc_floor_class(a, recv, &q) != OBJC_FLOOR_ONE || !(ov = objc_overlay_of_image(a, q.one->image)) || objc_overlay_public_class(a, recv)) return 0;
+    set(o, OBJC_SPI, image, "overlay %s: class %s is declared in none of its Headers", ov, recv, NULL);
+    return 1;
+}
+
 /* A class reference's floor definition objc_floor_class_bound set aside, appended to a proof. */
 static void bound_note(Verdict *o, const char *cls, const ObjcFloorClass *q) {
     size_t at = strlen(o->proof);
@@ -276,7 +295,7 @@ static const char *unmeasured_why(const ObjcAnalysis *a, int r, const char *owne
     ObjcFloorClass q;
     ObjcFloorStatus st;
     if (r == -1) { snprintf(buf, bufsz, "the floor capture did not record the methods of %s (image %s)", owner, image ? image : "-"); return buf; }
-    if (r == -4) { snprintf(buf, bufsz, "%s is defined by %s, and which definition the runtime uses is not known", owner, image); return buf; }
+    if (r == -4) { snprintf(buf, bufsz, "the order of categories for %s between %s is not measured", owner, image); return buf; }
     if ((st = objc_floor_class(a, owner, &q)) == OBJC_FLOOR_COLLIDES) objc_floor_collision(&q, owner, buf, bufsz);
     else if (st == OBJC_FLOOR_SEVERAL)
         snprintf(buf, bufsz, "superclass %s is defined by %s, both in the artifact's floor closure: which one the runtime uses is not measured", owner, q.images);
@@ -296,7 +315,7 @@ static const char *floor_subclass_with(const ObjcAnalysis *a, const char *cls, c
         int depth;
         if (!strcmp(c->name, cls) || !objc_in_floor_closure(a, c->image)) continue;
         if (objc_floor_class(a, c->name, &cq) != OBJC_FLOOR_COLLIDES && !objc_rt_method(a, c, kind, sel) && !objc_rt_collision(a, c, kind, sel)) continue;
-        for (p = c, depth = 0; p && p->super && depth < CHAIN_MAX; depth++) {
+        for (p = c, depth = 0; p && p->super && depth < OBJC_CHAIN_MAX; depth++) {
             ObjcFloorClass q;
             if (!strcmp(p->super, cls)) return c->name;
             if (objc_floor_class(a, p->super, &q) == OBJC_FLOOR_COLLIDES) return c->name;
@@ -309,7 +328,7 @@ static const char *floor_subclass_with(const ObjcAnalysis *a, const char *cls, c
 /* The newer SDK's declaration of kind/sel on cls's declared chain: "introduced\tframework..." */
 static const char *later_declaration(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel, char *owner, size_t ownersz) {
     int depth;
-    for (depth = 0; cls && depth < CHAIN_MAX; depth++) {
+    for (depth = 0; cls && depth < OBJC_CHAIN_MAX; depth++) {
         const char *d = rt_get3(a->nw_method, cls, kind, sel), *c;
         static char sup[256];
         if (d) { snprintf(owner, ownersz, "%s", cls); return d; }
@@ -418,7 +437,7 @@ static int measure_class_roots(ObjcAnalysis *a) {
         int depth;
         char row[1024];
         if (e->kind != OBJC_EV_CLASS_DEF || !e->name) continue;
-        for (depth = 0; depth < CHAIN_MAX; depth++) {
+        for (depth = 0; depth < OBJC_CHAIN_MAX; depth++) {
             const ObjcRtClass *f;
             const ObjcEvidence *next;
             ObjcFloorClass q;
@@ -455,7 +474,7 @@ static int measure_class_roots(ObjcAnalysis *a) {
             root = f->root;
             break;
         }
-        if (depth == CHAIN_MAX && note(a, &a->roots_blocking, &a->n_roots_blocking, "%s: the superclass chain does not end", e->name, NULL, NULL))
+        if (depth == OBJC_CHAIN_MAX && note(a, &a->roots_blocking, &a->n_roots_blocking, "%s: the superclass chain does not end", e->name, NULL, NULL))
             return OBJC_CANNOT_MEASURE;
         if (root) {
             snprintf(row, sizeof row, "%s\t%s", e->name, root);
@@ -573,6 +592,12 @@ static void absent_verdict(ObjcAnalysis *a, size_t ev, const ObjcSend *s, const 
     }
 }
 
+/* Adds ONE, spi_verdict's for one bridged class, to *ALL, theirs together: with two implementing classes, no one owns it. */
+static void add_spi(Verdict *all, const Verdict *one) {
+    if (!all->proof[0]) *all = *one;
+    else if (strcmp(all->spi_owner, one->spi_owner)) all->spi_owner[0] = 0;
+}
+
 /* A send inside a member IMP of an own-absent group (provider.c header, own-absent (5)): in a dormant group's, any send;
  * in an active group's, one to argument 0 not through super, which is an instance of a bridged class or a subclass. 1
  * with *o set, or 0 when neither. */
@@ -582,7 +607,9 @@ static int bridge_verdict(ObjcAnalysis *a, const ObjcSend *s, Verdict *o) {
     const ObjcProvider *p = objc_bridge_imp_at(a, e->address, &k);
     const ObjcEvidence *g;
     char buf[2048], lacks[1024], owner[256], where[512];
+    Verdict spi, t;
     if (!p) return 0;
+    memset(&spi, 0, sizeof spi);
     snprintf(where, sizeof where, "%s bridge IMP %s of %s", p->dormant ? "dormant" : "verified", p->methods[k].impl_symbol, p->provider_id);
     if (p->dormant) { set(o, OBJC_FLOOR_SUPPORTED, NULL, "inside %s: nothing reaches it", where, NULL, NULL); return 1; }
     if (!s->selector || e->receiver.form != OBJC_VAL_ARGUMENT || e->receiver.ref || (e->name && strstr(e->name, "Super"))) return 0;
@@ -592,13 +619,15 @@ static int bridge_verdict(ObjcAnalysis *a, const ObjcSend *s, Verdict *o) {
         const char *x = p->bridged[i], *f = p->bridged_floor[i], *image = NULL;
         const ObjcEvidence *c;
         int depth, r = 0, artifact;
-        for (depth = 0; x && strcmp(x, f) && depth < CHAIN_MAX && !objc_app_method(a, x, "-", s->selector); depth++)
+        for (depth = 0; x && strcmp(x, f) && depth < OBJC_CHAIN_MAX && !objc_app_method(a, x, "-", s->selector); depth++)
             x = (c = objc_app_class(a, x)) ? c->owner : NULL;
-        if (x && strcmp(x, f) && depth < CHAIN_MAX)
+        if (x && strcmp(x, f) && depth < OBJC_CHAIN_MAX)
             snprintf(owner, sizeof owner, "the artifact's own -%s", x);
-        else if ((r = floor_resolves(a, f, "-", s->selector, owner + 6, sizeof owner - 6, &image, &artifact)) > 0)
+        else if ((r = floor_resolves(a, f, "-", s->selector, owner + 6, sizeof owner - 6, &image, &artifact)) > 0) {
+            memset(&t, 0, sizeof t);
+            if (!artifact && spi_verdict(a, f, "-", s->selector, owner + 6, image, &t)) add_spi(&spi, &t);
             memcpy(owner, "floor ", 6);
-        else if (r < 0) {
+        } else if (r < 0) {
             char why[1024];
             set(o, OBJC_UNRESOLVED, NULL, "inside %s: %s", where, unmeasured_why(a, r, owner + 6, image, why, sizeof why), NULL);
             return 1;
@@ -609,10 +638,14 @@ static int bridge_verdict(ObjcAnalysis *a, const ObjcSend *s, Verdict *o) {
         }
         if (at < sizeof buf) at += (size_t)snprintf(buf + at, sizeof buf - at, "%s%s: %s", i ? ", " : "", p->bridged[i], owner);
     }
-    if (!lacks[0]) {
+    g = lacks[0] ? measured_guard(a, s->evidence, s->selector) : NULL;
+    if (spi.proof[0] && (!lacks[0] || g)) {
+        set(o, OBJC_SPI, spi.framework, "inside %s: %s", where, spi.proof, NULL);
+        memcpy(o->spi_owner, spi.spi_owner, sizeof o->spi_owner);
+    } else if (!lacks[0]) {
         if (at < sizeof buf) snprintf(buf + at, sizeof buf - at, ")");
         set(o, OBJC_FLOOR_SUPPORTED, NULL, "%s", buf, NULL, NULL);
-    } else if ((g = measured_guard(a, s->evidence, s->selector))) {
+    } else if (g) {
         snprintf(owner, sizeof owner, "0x%llx", (unsigned long long)g->address);
         set(o, OBJC_GUARDED, NULL, "inside %s: respondsToSelector: at %s guards it; %s lacks it", where, owner, lacks);
     } else {
@@ -630,8 +663,10 @@ static int super_fallback(ObjcAnalysis *a, const ObjcSend *s, Verdict *o) {
     size_t k, i, at;
     const ObjcProvider *p = objc_bridge_imp_at(a, e->address, &k);
     ObjcSuperFallback *f = NULL;
-    const char *sel, *imp;
-    char buf[2048];
+    const char *sel, *imp, *image;
+    char buf[2048], owner[256];
+    Verdict spi, t;
+    int artifact;
     if (!p || p->dormant || !p->active || !e->name || !strstr(e->name, "Super")) return 0;
     sel = p->methods[k].selector; imp = p->methods[k].impl_symbol;
     if (!(s->selector ? !strcmp(s->selector, sel) :
@@ -648,6 +683,18 @@ static int super_fallback(ObjcAnalysis *a, const ObjcSend *s, Verdict *o) {
         if (j == i && at < sizeof buf) at += (size_t)snprintf(buf + at, sizeof buf - at, "%s%s", i ? ", " : "", p->bridged_floor[i]);
     }
     if (at < sizeof buf) snprintf(buf + at, sizeof buf - at, ")");
+    memset(&spi, 0, sizeof spi);
+    for (i = 0; i < p->n_bridged; i++) {
+        memset(&t, 0, sizeof t);
+        if (floor_resolves(a, p->bridged_floor[i], "-", sel, owner, sizeof owner, &image, &artifact) > 0 && !artifact &&
+            spi_verdict(a, p->bridged_floor[i], "-", sel, owner, image, &t))
+            add_spi(&spi, &t);
+    }
+    if (spi.proof[0]) {
+        set(o, OBJC_SPI, spi.framework, "super fallback record %s/%s: %s", p->provider_id, imp, spi.proof);
+        memcpy(o->spi_owner, spi.spi_owner, sizeof o->spi_owner);
+        return 1;
+    }
     set(o, OBJC_FLOOR_SUPPORTED, NULL, "%s", buf, NULL, NULL);
     return 1;
 }
@@ -664,9 +711,12 @@ static int cluster_witness(const ObjcAnalysis *a, const ObjcSend *s, Verdict *o)
         if (strcmp(q->cls, s->receiver) || strcmp(q->construction, "+alloc")) continue;
         if (objc_floor_class(a, q->concrete, &cq) != OBJC_FLOOR_ONE) continue;
         for (b = 0; b < q->nbelow; b++) {
+            char owner[256];
             if (strcmp(q->below[b], s->selector) || objc_floor_class(a, q->below_owner[b], &oq) != OBJC_FLOOR_ONE ||
                 !objc_rt_method(a, oq.one, "-", s->selector))
                 continue;
+            snprintf(owner, sizeof owner, "-%s", q->below_owner[b]);
+            if (spi_verdict(a, s->receiver, "-", s->selector, owner, objc_rt_method(a, oq.one, "-", s->selector), o)) return 1;
             set(o, OBJC_FLOOR_SUPPORTED, NULL, "cluster witness \"%s\": +alloc returns %s, which implements %s", q->id, q->concrete, s->selector);
             return 1;
         }
@@ -702,7 +752,8 @@ static void missing_class(const ObjcAnalysis *a, const ObjcSend *s, const ObjcFl
 static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o);
 
 /* A send to argument 0 of a method the artifact compiles (method-self.c), judged as a send to that class, not
- * exactly; kept only when that closes it, so the type never makes a send worse than it was untyped. 1 with *o set. */
+ * exactly; kept only when that closes it or finds it SPI, so the type otherwise never makes a send worse than it was
+ * untyped. 1 with *o set. */
 static int self_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
     ObjcSend *s = &a->sends[si];
     const ObjcEvidence *e = &a->evidence[s->evidence];
@@ -728,7 +779,7 @@ static int self_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
     if (objc_set_string(&s->receiver, owner) || objc_set_string(&s->method_kind, kind)) return 0;
     s->exact = 0;
     measured_verdict(a, si, &t);
-    if (t.v == OBJC_FLOOR_SUPPORTED || t.v == OBJC_GUARDED || t.v == OBJC_PROVIDED) {
+    if (t.v == OBJC_FLOOR_SUPPORTED || t.v == OBJC_GUARDED || t.v == OBJC_PROVIDED || t.v == OBJC_SPI) {
         char *old = s->basis;
         s->basis = NULL;
         if (objc_set_string(&s->basis, basis)) { s->basis = old; }
@@ -746,7 +797,7 @@ static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
     const ObjcEvidence *e = &a->evidence[s->evidence];
     char owner[256], why[1024], chain[512];
     const char *image = NULL;
-    int r, artifact;
+    int r, r1, artifact;
     ObjcFloorClass rq;
     ObjcFloorStatus rst;
     memset(o, 0, sizeof *o);
@@ -814,7 +865,7 @@ static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
         const char *cls = s->receiver, *lib = s->bound;
         const ObjcEvidence *m;
         int depth;
-        for (depth = 0; cls && depth < CHAIN_MAX; depth++) {
+        for (depth = 0; cls && depth < OBJC_CHAIN_MAX; depth++) {
             const ObjcEvidence *c = objc_app_class(a, cls);
             ObjcFloorClass q;
             ObjcFloorStatus st = objc_floor_class_bound(a, cls, lib, &q);
@@ -845,11 +896,13 @@ static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
             cls = c->owner; lib = c->bound;
         }
         r = cls ? floor_resolves(a, cls, s->method_kind, s->selector, owner, sizeof owner, &image, &artifact) : 0;
-        if (r > 0 && objc_r1_reviewed(a, s->method_kind, s->selector)) {
-            if (!witness_holds(a, cls, s->method_kind, s->selector, why, sizeof why)) {
-                set(o, OBJC_UNRESOLVED, NULL, "application class %s reaches floor class %s, but R1 does not hold: %s", s->receiver, cls, why);
-                return;
-            }
+        r1 = r > 0 && objc_r1_reviewed(a, s->method_kind, s->selector);
+        if (r1 && !witness_holds(a, cls, s->method_kind, s->selector, why, sizeof why)) {
+            set(o, OBJC_UNRESOLVED, NULL, "application class %s reaches floor class %s, but R1 does not hold: %s", s->receiver, cls, why);
+            return;
+        }
+        if (r > 0 && !artifact && spi_verdict(a, cls, s->method_kind, s->selector, owner, image, o)) return;
+        if (r1) {
             set(o, OBJC_FLOOR_SUPPORTED, image, "R1: application class %s has floor ancestor %s; %s", s->receiver, cls, why);
             o->r1 = 1;
             return;
@@ -872,7 +925,7 @@ static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
             set(o, OBJC_FLOOR_SUPPORTED, a->image_paths[artifact - 1], "implemented by shipped image %s on floor class %s (a category)",
                 a->image_paths[artifact - 1], owner, NULL);
         else if (artifact) set(o, OBJC_FLOOR_SUPPORTED, NULL, "implemented by the artifact on floor class %s (a category)", owner, NULL, NULL);
-        else floor_proof(a, o, owner, s->selector, image, NULL);
+        else if (!spi_verdict(a, s->receiver, s->method_kind, s->selector, owner, image, o)) floor_proof(a, o, owner, s->selector, image, NULL);
         o->image = (size_t)artifact;
         return;
     }
@@ -939,6 +992,7 @@ int objc_classify_findings(ObjcAnalysis *a) {
         f.closure = (char *)CLOSURE[s->origin];
         f.proof = v.proof;
         f.alternatives = v.alternatives[0] ? v.alternatives : NULL;
+        f.spi_owner = v.spi_owner[0] ? v.spi_owner : NULL;
         if (objc_add_finding(a, &f)) return OBJC_CANNOT_MEASURE;
     }
     if (objc_check_unbound_reviews(a) || a->n_errors) return OBJC_CANNOT_MEASURE;

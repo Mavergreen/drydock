@@ -460,6 +460,14 @@ bridge_refused() {  # bridge_refused WHY CODE TEXT: cannot-measure with CODE say
   exit_is 4 "$1"; error_is "$2" "$1"; says "$3" "$1"; no_provided "$1"
 }
 
+with_overlay() {  # with_overlay NAME: the group $T/root/bin/NAME links, under overlay $T/aqua-fixture, by objc_overlay.sh's analyze
+  G="$T/root/bin/$1"
+  rm -f "$T/ev/overlay.json"
+  "$DRYDOCK_OBJC" evidence --artifact "$G" --prestrip "$G" --source-root "$FX" --link-map "$G.map" --provider-prefix "$T/$1" \
+    --references "$REF" --overlay "$T/aqua-fixture" --output "$T/ev/overlay.json" 2>"$T/err" || fail 'overlay: build evidence'
+  analyze "$G" strict --build-evidence "$T/ev/overlay.json" --provider-prefix "$T/$1" --overlay "$T/aqua-fixture"
+}
+
 group_prefix tab; group tab tab
 exit_is 0 'group: the table provider is provided, all six'; tab_all provided 'group: the table provider is provided, all six'
 grep '"status": "active"' "$T/report" >/dev/null || fail 'group: the table provider is not reported active'
@@ -471,19 +479,13 @@ says 'registers its 6 methods on NSWindow (71 paths from the constructor, 1 regi
   . "$HERE/lib/objc_overlay.sh"
   overlay_stubs "$T/stubs"
   fixture_overlay "$T" aqua-fixture --image "$T/stubs/WebKit" --image "$T/stubs/WebKitLegacy"
-  G="$T/root/bin/g-tab"
-  with_overlay() {
-    rm -f "$T/ev/overlay.json"
-    "$DRYDOCK_OBJC" evidence --artifact "$G" --prestrip "$G" --source-root "$FX" --link-map "$G.map" --provider-prefix "$T/g-tab" \
-      --references "$REF" --overlay "$T/aqua-fixture" --output "$T/ev/overlay.json" 2>"$T/err" || fail 'overlay: build evidence'
-    analyze "$G" strict --build-evidence "$T/ev/overlay.json" --provider-prefix "$T/g-tab" --overlay "$T/aqua-fixture"
-  }
-  with_overlay; [ "$rc" = 0 ] || fail "group: with an overlay of other classes: exit $rc"; want _main tabbingMode provided
+  with_overlay g-tab; [ "$rc" = 0 ] || fail "group: with an overlay of other classes: exit $rc"; want _main tabbingMode provided
   printf 'method\tNSWindow\t-\ttabbingMode\tq16@0:8\t%s\tcollides\n' WebKit WebKitLegacy >>"$T/aqua-fixture/runtime.tsv"
   overlay_rehash "$T/aqua-fixture"
-  with_overlay; errs provider-present-on-floor '-[NSWindow tabbingMode] is present on 10.9'
+  with_overlay g-tab; errs provider-present-on-floor '-[NSWindow tabbingMode] is present on 10.9'
   no_provided 'group: a member of an overlay in collision'
 )
+[ $? = 0 ] || exit 1   # platform: 10.9's sh goes on after a failed subshell, set -e or not
 # spec: src/objc/provider.c header, "Groups" (7) -- argument 0 of a verified group's "+" member is its class object or
 #       a subclass's: [self alloc] there closes; a second reference into the member leaves it as it was.
 self_alloc() { grep '"function": "_FixtureTab_allowsAutomaticWindowTabbing"' "$T/report" | grep '"selector": "alloc"'; }
@@ -907,6 +909,27 @@ bridge unguarded UNGUARDED -DBRIDGE_CELL_LACKS
 exit_is 1 'bridge: a getter one class lacks, unguarded'
 imp_sends accessibilityRole unsupported 'bridged class FixtureBridgedCell lacks -accessibilityRole and nothing guards it' \
   'bridge: a getter one class lacks, unguarded'
+# spec: src/objc/classify.c spi_verdict -- a method of a bridged class's floor ancestor that only an overlay's image
+#       implements, and no header declares, closes no send in a bridge IMP: not one a guard covers, nor a super fallback's.
+bridge spi - -DBRIDGE_CELL_LACKS -framework WebKit
+(
+  . "$HERE/lib/objc_overlay.sh"
+  mkdir "$T/ref.spi"; cp "$REF"/* "$T/ref.spi/"
+  awk -F'\t' '$5 != "accessibilityIsIgnored"' "$REF/floor-sdk.tsv" >"$T/ref.spi/floor-sdk.tsv"
+  REF="$T/ref.spi"; rehash_reference "$REF"
+  rm -rf "$T/aqua-fixture" "$T/aqua-fixture.facts"
+  rm -f "$T"/report.[0-9]*
+  fixture_overlay "$T" aqua-fixture --image "$T/stubs/WebKit" --image "$T/stubs/WebKitLegacy"
+  printf 'method\tNSActionCell\t-\t%s\tWebKit\tactive\n' "accessibilityRole$(printf '\t')@16@0:8" "accessibilityIsIgnored$(printf '\t')c16@0:8" \
+    >>"$T/aqua-fixture/runtime.tsv"
+  overlay_rehash "$T/aqua-fixture"
+  with_overlay g-b-spi; [ "$rc" = 1 ] || fail "bridge: an overlay's undeclared method: exit $rc"
+  imp_sends accessibilityRole spi 'overlay aqua-fixture: -NSActionCell accessibilityRole resolves to -NSActionCell in WebKit' \
+    "bridge: an overlay's undeclared method"
+  [ "$(super_send FixtureBridge_isIgnored)" = 'spi ' ] || fail "bridge: a super fallback to one: $(super_send FixtureBridge_isIgnored)"
+  [ "$(super_send FixtureBridge_attributeValue)" = 'floor-supported ' ] || fail "bridge: a super fallback beside it: $(super_send FixtureBridge_attributeValue)"
+)
+[ $? = 0 ] || exit 1
 bridge elsewhere IMP_ELSEWHERE
 grep '"status": "active"' "$T/report" >/dev/null || fail 'bridge: an IMP whose address is taken elsewhere: the group is not reported active'
 imp_sends accessibilityRole unresolved 'receiver is incoming argument 0' 'bridge: an IMP whose address is taken elsewhere'

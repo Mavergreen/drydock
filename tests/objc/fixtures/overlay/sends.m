@@ -4,6 +4,7 @@
 
 @interface WKWebView : NSView
 - (void)_close;
+- (BOOL)iosOnly;
 - (void)drydockNotInAqua;
 @end
 @interface WKWebsiteDataStore : NSObject
@@ -21,6 +22,7 @@
 @end
 
 void close_one(void) { [[WKWebView alloc] _close]; }
+#ifndef ONLY_CLOSE
 void close_two(void) { [[WKWebView alloc] _close]; }
 id data_store(id identifier) { return [WKWebsiteDataStore dataStoreForIdentifier:identifier]; }
 void set_frame(void) { [[WKWebView alloc] setFrame:NSMakeRect(0, 0, 1, 1)]; }
@@ -36,12 +38,22 @@ id floor_dup(void) { return [[NSAttributedString alloc] string]; }
 void legacy(void) { [[WebLegacyThing alloc] legacy]; }
 #endif
 id any(id x) { [x class]; return [x description]; }
+BOOL ios_only(void) { return [[WKWebView alloc] iosOnly]; }
+void open_close(id x) { [x _close]; }
 
 @interface AppWebView : WKWebView
 @end
 @implementation AppWebView
 - (void)relay { [self _close]; }
+- (void)relaySuper { [super _close]; }
 - (id)relayDescription { return [self description]; }
 @end
+
+@interface AppConfiguration : _WKWebsiteDataStoreConfiguration
+@end
+@implementation AppConfiguration
+- (id)relayDescription { return [self description]; }
+@end
+#endif
 
 int main(void) { return 0; }

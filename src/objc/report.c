@@ -53,9 +53,9 @@ static void destroy_pipeline(ObjcAnalysis *a) {
     size_t i, j;
     for (i = 0; i < a->n_overlays; i++) objc_overlay_free(&a->overlays[i]);
     free(a->overlays);
-    objc_map_destroy(a->ov_image); objc_map_destroy(a->ov_public); objc_map_destroy(a->ov_public_class);
+    objc_map_destroy(a->ov_image); objc_map_destroy(a->pub_method); objc_map_destroy(a->pub_class);
     objc_map_destroy(a->pub_proto); objc_map_destroy(a->rt_method_collides);
-    free_strv(a->ov_conforms, a->n_ov_conforms); free_strv(a->ov_inherits, a->n_ov_inherits);
+    free_strv(a->pub_conforms, a->n_pub_conforms); free_strv(a->pub_inherits, a->n_pub_inherits);
     for (i = 0; i < a->n_dylibs; i++) { free(a->dylibs[i].slice); free(a->dylibs[i].path); free(a->dylibs[i].how); }
     free(a->dylibs);
     for (i = 0; i < a->n_rt_classes; i++) {
@@ -139,7 +139,7 @@ static void destroy_pipeline(ObjcAnalysis *a) {
     free(a->src_inputs); free(a->src_rows); free(a->src_path); free(a->src_sha256); free(a->src_sdk); free(a->src_libclang);
     for (i = 0; i < a->n_findings; i++) {
         ObjcFinding *f = &a->findings[i];
-        free(f->id); free(f->framework); free(f->closure); free(f->proof); free(f->alternatives); free(f->deviation);
+        free(f->id); free(f->framework); free(f->closure); free(f->proof); free(f->alternatives); free(f->spi_owner); free(f->deviation);
     }
     free(a->findings);
     for (i = 0; i < a->n_providers; i++) {
@@ -395,8 +395,8 @@ int objc_add_finding(ObjcAnalysis *a, const ObjcFinding *src) {
     if (grow((void **)&a->findings, &a->cap_findings, a->n_findings, sizeof f) ||
         objc_set_string(&f.id, src->id) || objc_set_string(&f.framework, src->framework) ||
         objc_set_string(&f.closure, src->closure) || objc_set_string(&f.proof, src->proof) ||
-        objc_set_string(&f.alternatives, src->alternatives)) {
-        free(f.id); free(f.framework); free(f.closure); free(f.proof); free(f.alternatives);
+        objc_set_string(&f.alternatives, src->alternatives) || objc_set_string(&f.spi_owner, src->spi_owner)) {
+        free(f.spi_owner); free(f.id); free(f.framework); free(f.closure); free(f.proof); free(f.alternatives);
         objc_fail(a, "out-of-memory", NULL, 0, "storing finding");
         return -1;
     }

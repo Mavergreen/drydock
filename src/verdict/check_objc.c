@@ -97,7 +97,7 @@ static int open_verdict(const json_t *f) {
     static const char *const closed[] = { "floor-supported", "provided", "guarded" };
     const char *v = json_is_object(f) ? jstr(f, "verdict") : NULL;
     if (!v) return -1;
-    if (!strcmp(v, "unsupported") || !strcmp(v, "unresolved")) return json_object_get(f, "deviation") ? 0 : 1;
+    if (!strcmp(v, "unsupported") || !strcmp(v, "unresolved") || !strcmp(v, "spi")) return json_object_get(f, "deviation") ? 0 : 1;
     for (size_t i = 0; i < sizeof closed / sizeof *closed; i++)
         if (!strcmp(v, closed[i])) return 0;
     return -1;

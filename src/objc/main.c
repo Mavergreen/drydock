@@ -29,7 +29,7 @@
  * join them, for this run alone; the report's inputs and limits name it, and build evidence must name the same ones.
  *
  * Exit 0: measured, and in strict mode no blocking finding. 1: strict, and some finding is
- * unsupported or unresolved. 2: misuse -- a missing/unknown/repeated option, an artifact outside
+ * unsupported, unresolved or spi. 2: misuse -- a missing/unknown/repeated option, an artifact outside
  * the shipped root, or a report destination that already exists in any form (file, symlink,
  * hard link) or whose directory does not. 4: cannot measure -- unreadable or unverifiable
  * inputs, an unsupported reader shape, stale or malformed evidence, a non-system dependency that
@@ -1477,7 +1477,7 @@ static const char *LIMITS[] = {
  *   reviewer, review_reason, retire_when   non-empty; review_reason is the declared reason
  * Anything else -- a missing, unknown or empty key, a wildcard, another basis, a reason that is not
  * the declared one, an absent record -- is cannot-measure. A record applies only to a blocking
- * (unsupported or unresolved) finding that matches every field; nothing else inherits it. The
+ * (unsupported, unresolved or spi) finding that matches every field; nothing else inherits it. The
  * finding keeps its verdict and is marked with the record id; strict mode no longer counts it as
  * blocking; the report lists every declared record with what it applied to, and stderr says so.
  *
@@ -1696,6 +1696,10 @@ static void say_tail_excuse(const ObjcException *e) {
                 t && *t->disprovers ? ": " : "", t ? t->disprovers : "");
 }
 
+static int blocks(const ObjcFinding *f) {
+    return !f->deviation && (f->verdict == OBJC_UNSUPPORTED || f->verdict == OBJC_UNRESOLVED || f->verdict == OBJC_SPI);
+}
+
 /* Mark each blocking finding that a record names exactly; say what applied. */
 static int apply_exceptions(ObjcAnalysis *a, const char *rel, const char *be_sha) {
     size_t i, k;
@@ -1710,7 +1714,7 @@ static int apply_exceptions(ObjcAnalysis *a, const char *rel, const char *be_sha
             const ObjcSend *s = &a->sends[f->send];
             const ObjcEvidence *ev = &a->evidence[s->evidence];
             char site[32];
-            if (f->deviation || (f->verdict != OBJC_UNSUPPORTED && f->verdict != OBJC_UNRESOLVED)) continue;
+            if (!blocks(f)) continue;
             snprintf(site, sizeof site, "0x%llx", (unsigned long long)ev->address);
             if (strcmp(f->id, e->fid) || strcmp(site, e->site) || !same(ev->function, e->fn) || !same(s->selector, e->sel) ||
                 !same(s->receiver, e->cls) || !same(s->method_kind, e->kind))
@@ -1794,7 +1798,7 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
                          const char *manifest_sha, const RefInputs *ref_inputs, const char *be_path,
                          const char *be_sha, const char *analyzer_id, int complete, int volume) {
     size_t i, j;
-    size_t closed[7] = {0}, verdicts[5] = {0}, r1 = 0;
+    size_t closed[7] = {0}, verdicts[6] = {0}, r1 = 0;
     raw(o, "{"); key(o, "schema", 1); raw(o, "1");
     kstr(o, "mode", mode, 0);
     key(o, "complete_within_boundary", 0); raw(o, complete ? "true" : "false");
@@ -2031,7 +2035,7 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
     key(o, "summary", 0); raw(o, "{");
     key(o, "sends", 1); fmt(o, "%zu", a->n_sends);
     key(o, "verdicts", 0); raw(o, "{");
-    for (i = 0; i < 5; i++) { key(o, objc_verdict_name((ObjcVerdict)i), !i); fmt(o, "%zu", verdicts[i]); }
+    for (i = 0; i < (a->n_overlays ? 6 : 5); i++) { key(o, objc_verdict_name((ObjcVerdict)i), !i); fmt(o, "%zu", verdicts[i]); }
     raw(o, "}");
     key(o, "receiver_closure", 0); raw(o, "{");
     key(o, "open", 1); fmt(o, "%zu", closed[OBJC_ORIGIN_OPEN]);
@@ -3479,7 +3483,7 @@ int main(int argc, char **argv) {
     for (k = 0; k < g_nexc; k++) if (g_exc[k].symbol) say_tail_excuse(&g_exc[k]);
     if (a->n_errors) rc = OBJC_CANNOT_MEASURE;
     for (k = 0; k < a->n_findings; k++)
-        if ((a->findings[k].verdict == OBJC_UNSUPPORTED || a->findings[k].verdict == OBJC_UNRESOLVED) && !a->findings[k].deviation) blocking = 1;
+        if (blocks(&a->findings[k])) blocking = 1;
     memset(&o, 0, sizeof o);
     write_report(&o, a, mode, shown(rel), manifest_sha, &ref_inputs, evidence, evidence ? be_sha : NULL, analyzer_id, rc == OBJC_OK, volume);
     if (o.bad) {
@@ -3493,7 +3497,7 @@ int main(int argc, char **argv) {
      * without parsing the report. */
     if (!strcmp(mode, "strict"))
         for (k = 0; k < a->n_findings; k++)
-            if ((a->findings[k].verdict == OBJC_UNSUPPORTED || a->findings[k].verdict == OBJC_UNRESOLVED) && !a->findings[k].deviation)
+            if (blocks(&a->findings[k]))
                 fprintf(stderr, "objc-compat: blocking: %s %s: %s\n", a->findings[k].id, objc_verdict_name(a->findings[k].verdict),
                         a->findings[k].proof ? a->findings[k].proof : "");
     for (k = 0; k < a->n_errors; k++)

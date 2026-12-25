@@ -161,6 +161,16 @@ int main(void) {
           !strcmp(g.subject, "openURLs: on NSWorkspace @0x10") && g.sev == VD_BLOCKER, g.subject);
     check("ingest: its evidence is drydock-objc's classification", !strcmp(g.ev, "function=_go;proof=absent on 10.9;verdict=unsupported;"), g.ev);
 
+    snprintf(b, sizeof b, "%s\"verdict\": \"spi\", \"proof\": \"s\"}], \"errors\": []}", FINDING_HEAD);
+    write_file("spi.json", b);
+    g = ingest(status_of(1), path("spi.json"), &rc);
+    check("ingest: exit 1, an spi send is an objc blocker", rc == 0 && g.n == 1 && !strcmp(g.check, "objc") && g.sev == VD_BLOCKER, g.subject);
+    check("ingest: its evidence says spi", !strcmp(g.ev, "function=_go;proof=s;verdict=spi;"), g.ev);
+    snprintf(b, sizeof b, "%s\"verdict\": \"spi\", \"proof\": \"s\", \"deviation\": \"X1\"}], \"errors\": []}", FINDING_HEAD);
+    write_file("spi-excepted.json", b);
+    g = ingest(status_of(0), path("spi-excepted.json"), &rc);
+    check("ingest: exit 0, an excepted spi send: nothing", rc == 0 && g.n == 0, g.subject);
+
     snprintf(b, sizeof b, "%s\"verdict\": \"floor-supported\", \"proof\": \"ok\"}, %s\"verdict\": \"unresolved\", \"proof\": \"q\", "
              "\"deviation\": \"X1\"}], \"errors\": []}", FINDING_HEAD, strchr(FINDING_HEAD, '[') + 1);
     write_file("closed.json", b);

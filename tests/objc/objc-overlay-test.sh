@@ -52,16 +52,39 @@ fixture_overlay "$T" aqua-fixture --image "$S/WebKit" --image "$S/WebKitLegacy"
 case=overlay_resolves
 analyze "$A" inventory --overlay "$OV"; measured
 want _data_store dataStoreForIdentifier: floor-supported '"overlay aqua-fixture: +WKWebsiteDataStore dataStoreForIdentifier: in WebKit"'
-want _close_one _close floor-supported '"overlay aqua-fixture: -WKWebView _close in WebKit"'
-want _close_two _close floor-supported
-want _set_frame setFrame: floor-supported '"overlay aqua-fixture: -WKWebView setFrame: in WebKit"'
-want _set_frame_size setFrameSize: floor-supported
-want _spi_class initWithDirectory: floor-supported
 want _spi_result length floor-supported   # typed by NSObject's -className, though no header declares the class
 want _close_one alloc floor-supported '"floor runtime: +NSObject alloc in libobjc.A.dylib"'
-want _lacks drydockNotInAqua unsupported 'absent from the floor runtime for -WKWebView'
-want '-\[AppWebView relay\]' _close floor-supported \
-  '"overlay aqua-fixture: -WKWebView _close in WebKit, inherited by application class AppWebView"'
+pass
+
+SPI='which neither its Headers, the 10.9 SDK nor a protocol they adopt declares"'
+case=spi_close
+want _close_one _close spi "\"overlay aqua-fixture: -WKWebView _close resolves to -WKWebView in WebKit, $SPI"
+want _close_two _close spi
+findings _close_one _close | grep -F '"framework": "WebKit"' >/dev/null || fail 'its framework is not WebKit'
+pass
+case=public_by_ancestor
+want _set_frame setFrame: floor-supported '"overlay aqua-fixture: -WKWebView setFrame: in WebKit"'
+want _set_frame_size setFrameSize: floor-supported
+pass
+case=public_data_store; want _data_store dataStoreForIdentifier: floor-supported; pass
+case=unavailable_is_spi; want _ios_only iosOnly spi; pass
+case=lacks_unsupported; want _lacks drydockNotInAqua unsupported 'absent from the floor runtime for -WKWebView'; pass
+case=spi_class_whole
+want _spi_class alloc spi '"overlay aqua-fixture: class _WKWebsiteDataStoreConfiguration is declared in none of its Headers"'
+want _spi_class initWithDirectory: spi
+want _spi_result className spi
+pass
+case=app_subclass_spi
+want '-\[AppWebView relay\]' _close spi "\"overlay aqua-fixture: -WKWebView _close resolves to -WKWebView in WebKit, $SPI"
+want '-\[AppWebView relaySuper\]' _close spi
+pass
+# Untyped, self is a receiver of unknown class, which R1 credits with -description.
+case=app_subclass_of_spi_class
+want '-\[AppConfiguration relayDescription\]' description spi 'class _WKWebsiteDataStoreConfiguration is declared in none'
+pass
+case=open_receiver_spi; want _open_close _close unresolved 'receiver not closed'; pass
+case=summary_spi_only_with_overlay
+has "\"unresolved\": $(count '"verdict": "unresolved"'), \"spi\": $(count '"verdict": "spi"')}"
 pass
 
 case=overlay_report_inputs
@@ -78,7 +101,7 @@ has "derived from its images' metadata, not measured on the floor"
 pass
 
 case=overlay_collision
-want _wk_dup _wk_dup unresolved '-NSAttributedString _wk_dup is defined by WebKit and WebKitLegacy, and which definition the runtime uses is not known'
+want _wk_dup _wk_dup unresolved 'the order of categories for -NSAttributedString _wk_dup between WebKit and WebKitLegacy is not measured'
 want _floor_dup string floor-supported
 want _cluster_dup initWithBytes:length:encoding: floor-supported 'cluster witness'
 want _sub_dup drydockSub unsupported 'absent from the floor runtime for -NSAttributedString'
@@ -89,6 +112,34 @@ overlay_rehash "$T/sub/aqua-fixture"
 analyze "$A" inventory --overlay "$T/sub/aqua-fixture"; measured
 want _sub_dup drydockSub unresolved NSMutableAttributedString
 [ "$(findings _cluster_dup initWithBytes:length:encoding: | grep -c '"verdict": "floor-supported"')" = 0 ] || fail 'a cluster witness credits a method in collision'
+pass
+
+sends -DONLY_CLOSE -Wl,-dead_strip_dylibs -o "$T/root/bin/close"
+case=strict_blocks_spi
+analyze "$T/root/bin/close" strict --overlay "$OV"
+[ "$rc" = 1 ] || fail "exit $rc, want 1"
+want _close_one _close spi
+[ "$(count '"verdict": "spi"')" = 1 ] || fail 'not one spi finding'
+hasnt '"verdict": "unsupported"'; hasnt '"verdict": "unresolved"'
+pass
+case=strict_names_spi
+grep '^objc-compat: blocking: x86_64@0x[0-9a-f]*:-\[WKWebView _close\] spi: overlay aqua-fixture:' "$T/err" >/dev/null || fail 'stderr does not name it'
+pass
+case=deviation_attaches_spi
+field() { findings _close_one _close | sed -n "s/.*\"$1\": \"\([^\"]*\)\".*/\1/p"; }
+fid=$(findings _close_one _close | sed 's/.*{"id": "\([^"]*\)".*/\1/')
+cat >"$T/spi.json" <<EOF
+{"schema": 1, "kind": "objc-exceptions", "records": [{"id": "S1", "artifact_glob": "bin/close", "class": "WKWebView", "kind": "-",
+  "selector": "_close", "finding": {"id": "$fid", "site": "$(field site)", "function": "_close_one"},
+  "evidence": {"artifact_sha256": "$(sha "$T/root/bin/close")", "build_evidence_sha256": null, "source_revision": null, "patches_sha256": null},
+  "basis": {"kind": "false-positive", "proof": "p"}, "reviewer": "r", "review_reason": "why", "retire_when": "never"}]}
+EOF
+printf '%s\tS1\twhy\n' "$T/spi.json" >"$T/spi.list"
+analyze "$T/root/bin/close" strict --overlay "$OV" --exceptions "$T/spi.list"; measured
+want _close_one _close spi
+findings _close_one _close | grep -F '"deviation": "S1"' >/dev/null || fail 'the finding has no deviation'
+grep -F "objc-compat: deviation: S1 applies to $fid (spi, " "$T/err" >/dev/null || fail 'stderr does not say what it applies to'
+! grep -F blocking: "$T/err" >/dev/null || fail 'it still blocks'
 pass
 
 case=no_overlay_unchanged
@@ -335,6 +386,65 @@ case=overlay_public_floor_unavailable_protocol; copy; cp -R "$CUT" "$T/ref.proto
 declares "$REF/floor-sdk.tsv" "$PROTOCOLS"
 public protocol Gone foo no; public protocol Gone bar no; public protocol Kept foo yes; REF=$CUT; pass
 
+# judged FUNCTION SELECTOR VERDICT [PROOF]: want, of the sends fixture under $C as it is now.
+judged() { overlay_rehash "$C"; analyze "$A" inventory --overlay "$C"; measured; want "$@"; }
+# adopts UNAVAILABLE ROWS: -_close as a method of protocol Closing, and ROWS with that word in place of UNAVAILABLE.
+adopts() {
+  copy
+  declares "$C/public.tsv" 'protocol Closing - - 0 -
+protocol-method Closing - _close 0 protocol:required'
+  declares "$C/public.tsv" "$(echo "$2" | sed "s/UNAVAILABLE/$1/")"
+}
+# conformance ROWS: they make -_close public when what declares them is available, and not when it is unavailable.
+conformance() {
+  adopts 0 "$1"; judged _close_one _close floor-supported
+  rm -rf "$C"
+  adopts 1 "$1"; judged _close_one _close spi
+  pass
+}
+case=spi_conformance_by_category; conformance 'category WKWebView - Old UNAVAILABLE -
+conformance WKWebView - Closing 0 category:Old'
+case=spi_conformance_by_class; conformance 'class NSView - NSResponder UNAVAILABLE -
+conformance NSView - Closing 0 interface'
+case=spi_conformance_by_protocol; conformance 'conformance WKWebView - Older 0 interface
+protocol Older - - UNAVAILABLE -
+protocol-inherits Older - Closing 0 protocol'
+case=spi_floor_sdk; copy; cp -R "$CUT" "$T/ref.category"; REF="$T/ref.category"
+declares "$REF/floor-sdk.tsv" 'category NSView - Old 1 -
+method NSView - _close 0 category:Old
+method NSView - iosOnly 1 interface'
+refloor; judged _close_one _close spi; want _ios_only iosOnly spi
+declares "$REF/floor-sdk.tsv" 'method NSView - _close 0 interface'
+refloor; judged _close_one _close floor-supported; REF=$CUT; pass
+
+case=spi_class_listed_both; copy; judged _close_one alloc floor-supported
+declares "$C/public.tsv" 'class WKWebView - NSView 1 -'; judged _close_one alloc spi 'class WKWebView is declared in none of its Headers'; pass
+case=spi_class_in_floor_sdk; copy; edit public.tsv '$1 != "class" || $3 != "WKWebView"'
+judged _close_one alloc spi 'class WKWebView is declared in none of its Headers'
+cp -R "$CUT" "$T/ref.class"; REF="$T/ref.class"; declares "$REF/floor-sdk.tsv" 'class WKWebView - NSView 0 -'
+refloor; judged _close_one alloc floor-supported; REF=$CUT; pass
+
+# deep N: WKWebView's superclass is Deep1, and so on through DeepN to NSView; the last declares -_close.
+deep() {
+  copy
+  awk -F'\t' -v n="$1" 'BEGIN { OFS = "\t" }
+    $2 == "WKWebView" && $1 == "class" { $4 = "Deep1"; print; for (i = 1; i <= n; i++) print "class", "Deep" i, "-", (i < n ? "Deep" (i + 1) : "NSView"), "NSObject", "WebKit", "-"; next }
+    $2 == "WKWebView" && $1 == "witness" { print; for (i = 1; i <= n; i++) { $2 = "Deep" i; print } next }
+    { print }' "$C/runtime.tsv" >"$C.edit"
+  mv "$C.edit" "$C/runtime.tsv"
+  declares "$C/public.tsv" "method Deep$1 - _close 0 interface"
+}
+case=spi_chain_too_long; deep 3; judged _close_one _close floor-supported; rm -rf "$C"; deep 80; judged _close_one _close spi; pass
+
+# A cluster witness for a method only the replaced WebKit defined, which the overlay's defines again.
+case=spi_cluster; copy; cp -R "$FULL" "$T/ref.cluster"; REF="$T/ref.cluster"
+INIT=initWithBytes:length:encoding:
+floor_edit '$1 == "method" && $2 == "NSPlaceholderString" && $4 == "'$INIT'" { $6 = "WebKit" } { print }'
+printf 'method\tNSPlaceholderString\t-\t%s\t@40@0:8r^v16Q24Q32\tWebKit\tactive\n' "$INIT" >>"$C/runtime.tsv"
+refloor; judged _cluster_dup "$INIT" floor-supported 'cluster witness'
+awk -F'\t' -v s="$INIT" '$5 != s' "$REF/floor-sdk.tsv" >"$T/edit"; mv "$T/edit" "$REF/floor-sdk.tsv"
+refloor; judged _cluster_dup "$INIT" spi 'resolves to -NSPlaceholderString in WebKit'; REF=$CUT; pass
+
 case=overlay_weak_absent; analyze "$A" inventory --overlay "$T/cut/mock-fixture" --overlay "$OV"; measured; pass
 case=overlay_weak_absent_other; analyze "$A" inventory --overlay "$T/cut/mock-fixture" --overlay "$T/cut/nope-fixture"
 errs $MO "$NOPE, a weak-absent dependency"; pass
@@ -359,7 +469,7 @@ for state in collides active; do
   edit runtime.tsv "{ print } END { print \"method\", \"NSAttributedString\", \"-\", \"string\", \"@16@0:8\", \"WebKit\", \"$state\" }"
   overlay_rehash "$C"
   analyze "$A" inventory --overlay "$C"; measured
-  want _floor_dup string unresolved '-NSAttributedString string is defined by Foundation and WebKit'
+  want _floor_dup string unresolved 'the order of categories for -NSAttributedString string between Foundation and WebKit is not measured'
   pass
 done
 fi

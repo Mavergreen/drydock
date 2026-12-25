@@ -208,6 +208,7 @@ int objc_map_put(ObjcMap *m, const char *key, const char *value);
 const char *objc_map_get(const ObjcMap *m, const char *key);
 
 typedef struct { char *name, *super, *root, *image; } ObjcRtClass;
+#define OBJC_CHAIN_MAX 64   /* the longest superclass chain a lookup follows */
 /* An overlay (main.c load_overlay): the facts of a set of images that replace or join the floor's, for one analysis.
  * An image that replaces a floor image has its ID; replaces is then that ID, else NULL. */
 typedef struct { char *id, *install_name, *uuid, *replaces; int floor_added; } ObjcOverlayImage;
@@ -294,7 +295,7 @@ typedef struct { char arch[16]; uint8_t uuid[16]; int has_uuid; } ObjcSliceUuid;
  * for an export that is no class here: a symbol another library supplies, or an address holding no class. */
 typedef struct { char *symbol, *name; uint64_t addr; } ObjcClassExport;
 
-typedef enum { OBJC_FLOOR_SUPPORTED, OBJC_PROVIDED, OBJC_GUARDED, OBJC_UNSUPPORTED, OBJC_UNRESOLVED } ObjcVerdict;
+typedef enum { OBJC_FLOOR_SUPPORTED, OBJC_PROVIDED, OBJC_GUARDED, OBJC_UNSUPPORTED, OBJC_UNRESOLVED, OBJC_SPI } ObjcVerdict;
 typedef struct {
     char *id;
     size_t send;        /* index into sends */
@@ -303,6 +304,7 @@ typedef struct {
     char *closure;      /* measured | receipt | R1 | R2 | downcast | source | NULL (receiver open) */
     char *proof;        /* the basis of the verdict, or why it is unresolved */
     char *alternatives; /* space-joined classes a receiver could still be, or NULL */
+    char *spi_owner;    /* OBJC_SPI for a method no header declares: the class that implements it; else NULL */
     int r1;             /* availability rests on the R1 root-method witness */
     size_t image;       /* the image whose code closed it: 0 none (the floor, or nothing), 1 the
                          * artifact, k + 1 shipped[k - 1] */
@@ -427,11 +429,12 @@ typedef struct {
     struct ObjcSelfImp *self_imps; size_t n_self_imps;   /* method-self.c */
     ObjcOverlay *overlays; size_t n_overlays;   /* --overlay, sorted by name; the maps below are NULL without one */
     ObjcMap *ov_image;            /* overlay image ID -> overlay name */
-    ObjcMap *ov_public;           /* public.tsv: "class\tkind\tselector" -> "1", each method or property accessor that is available, as is its class or category */
-    ObjcMap *ov_public_class;     /* public.tsv: class -> "1", each available one */
-    ObjcMap *pub_proto;           /* public.tsv and the floor SDK: "protocol\tkind\tselector" -> "1", available ones of available protocols */
-    char **ov_conforms; size_t n_ov_conforms;   /* public.tsv: "class\tprotocol" */
-    char **ov_inherits; size_t n_ov_inherits;   /* public.tsv: "protocol\tprotocol it inherits" */
+    /* What each public.tsv and the floor SDK declare, a row left out when it or its class, category or protocol is unavailable: */
+    ObjcMap *pub_method;          /* "class\tkind\tselector" -> "1", methods and property accessors */
+    ObjcMap *pub_class;           /* class -> "1" */
+    ObjcMap *pub_proto;           /* "protocol\tkind\tselector" -> "1" */
+    char **pub_conforms; size_t n_pub_conforms;   /* "class\tprotocol" */
+    char **pub_inherits; size_t n_pub_inherits;   /* "protocol\tprotocol it inherits" */
     ObjcMap *rt_method_collides;  /* "class\tkind\tselector" -> "IMAGE and IMAGE": definitions with no known order */
 } ObjcAnalysis;
 
@@ -569,6 +572,11 @@ const char *objc_rt_method(const ObjcAnalysis *a, const ObjcRtClass *c, const ch
 const char *objc_rt_collision(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel);
 /* The overlay image ID IMAGE belongs to, by name, or NULL for the floor's own. */
 const char *objc_overlay_of_image(const ObjcAnalysis *a, const char *image);
+/* Whether an overlay's headers or the floor SDK's declare KIND SEL on floor class CLS, on a superclass of the captured
+ * chain, or in a protocol one of them adopts. 0 when that chain is not known, or longer than OBJC_CHAIN_MAX. */
+int objc_overlay_public(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel);
+/* Whether those headers declare class CLS, or no overlay image defines it; 0 when which image does is not known. */
+int objc_overlay_public_class(const ObjcAnalysis *a, const char *cls);
 int objc_in_floor_closure(const ObjcAnalysis *a, const char *image);
 /* The first image with an active floor method row for KIND SEL of a class named CLS, images in EXCEPT and the closure
  * aside, into OUT; 0 when none has one. For what an overlay's own method would collide with, never to credit. */

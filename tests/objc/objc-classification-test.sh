@@ -1078,12 +1078,11 @@ tables=$(fns 'rt_classes|->rt_class([^a-z_]|$)|->rt_method([^a-z_]|$)|rt_method_
 [ "$(fns 'objc_rt_collision[(]')" = 'classify.c:floor_resolves classify.c:floor_subclass_with provider.c:floor_answers reference.c:objc_rt_collision report.h:- ' ] ||
   fail "floor lookup sweep: the collisions are asked in $(fns 'objc_rt_collision[(]')"
 # spec: src/objc/report.h objc_image_covered, objc_floor_sdk_conforms -- the coverage map, its floor units and the floor SDK's conformance
-#       and protocol-inherits rows are read only through these two accessors (and floor_protocol_closure, the
-#       conformance walk's helper), loaded by load_sdk, load_coverage, note_unit_image (each unit's own image) and
+#       and protocol-inherits rows are read only through these two accessors, loaded by load_sdk, load_coverage, note_unit_image (each unit's own image) and
 #       objc_load_declarations, freed in report.c; the
 #       gate asks objc_image_covered alone, from measure_uncovered.
 side=$(fns 'fl_conforms|fl_inherits|->coverage([^a-z_]|$)|->unit_images|->floor_units')
-[ "$side" = 'reference.c:floor_protocol_closure reference.c:load_coverage reference.c:load_sdk reference.c:note_unit_image reference.c:objc_floor_sdk_conforms reference.c:objc_image_covered reference.c:objc_load_declarations report.c:destroy_pipeline report.h:- ' ] ||
+[ "$side" = 'reference.c:load_coverage reference.c:load_sdk reference.c:note_unit_image reference.c:objc_floor_sdk_conforms reference.c:objc_image_covered reference.c:objc_load_declarations report.c:destroy_pipeline report.h:- ' ] ||
   fail "coverage sweep: the coverage map or floor conformances are touched in $side"
 [ "$(fns 'objc_image_covered[(]|objc_floor_sdk_conforms[(]')" = 'classify.c:measure_uncovered reference.c:objc_floor_sdk_conforms reference.c:objc_image_covered report.h:- ' ] ||
   fail "coverage sweep: the accessors are called in $(fns 'objc_image_covered[(]|objc_floor_sdk_conforms[(]')"
