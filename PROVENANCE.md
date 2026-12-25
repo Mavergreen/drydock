@@ -153,8 +153,10 @@ Mavericks-Porting-Resources
 patch's file, offsets and before and after bytes, the checksums and CVE lists, and credit to him. Nothing
 else of his is committed: no prose and no script text.
 
-No Apple bytes are committed, only base hashes. The originals the checks read are
-Apple's 10.9.5 Combo and Security Update 2016-004 files, cached outside the repo.
+No Apple files are committed. Each hunk carries the original bytes it replaces (`verify` and `remove`
+need them) and the bytes that replace them, about 16 KB of Apple's bytes across the 19 manifests. The
+originals the checks read are Apple's 10.9.5 Combo and Security Update 2016-004 files,
+cached outside the repo.
 
 ColorSync and StreamingZip are in the design's scope but have no manifest yet. Their originals are
 not in those packages and will come from a Mavericks InstallESD, in a separate commit.
