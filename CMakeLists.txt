@@ -948,6 +948,12 @@ target_compile_options(sha256hex_test PRIVATE -O2 -Wall -Wextra)
 target_link_libraries(sha256hex_test PRIVATE drydockcore)
 drydock_add_test(NAME sha256hex_test COMMAND sha256hex_test)
 
+# src/macho_walk.c over images built in memory (32- and 64-bit); no fixtures.
+add_executable(macho_walk_test tests/macho_walk_test.c)
+target_compile_options(macho_walk_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(macho_walk_test PRIVATE drydockcore)
+drydock_add_test(NAME macho_walk_test COMMAND macho_walk_test)
+
 # Hermetic tests for src/edit.c's execution model -- statements apply in
 # order, a failure part-way writes nothing, a dry run writes nothing but still
 # verifies -- against a synthetic image built by hand, same reasoning as
