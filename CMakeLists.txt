@@ -960,6 +960,14 @@ target_compile_options(patch_manifest_test PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(patch_manifest_test PRIVATE drydockcore)
 drydock_add_test(NAME patch_manifest_test COMMAND patch_manifest_test)
 
+# src/patch_engine.c: dp_run over fat (via makefat) and thin images under a
+# temp --root, with manifests and hashes made by the test.
+add_executable(patch_engine_test tests/patch_engine_test.c)
+target_compile_options(patch_engine_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(patch_engine_test PRIVATE drydockcore)
+drydock_add_test(NAME patch_engine_test COMMAND patch_engine_test)
+set_tests_properties(patch_engine_test PROPERTIES ENVIRONMENT "DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>")
+
 # Hermetic tests for src/edit.c's execution model -- statements apply in
 # order, a failure part-way writes nothing, a dry run writes nothing but still
 # verifies -- against a synthetic image built by hand, same reasoning as

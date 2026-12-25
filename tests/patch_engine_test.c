@@ -1,0 +1,560 @@
+/* tests/patch_engine_test.c -- dp_run over synthetic fat (i386 + x86_64, via
+ * $DRYDOCK_MAKEFAT) and thin Mach-O files under a temp --root, with manifests
+ * written by the test and hashes computed here with dd_sha256_hex. */
+#include "patch_engine.h"
+#include "patch_manifest.h"
+#include "sha256hex.h"
+#include "fat.h"
+#include "mach_compat.h"
+
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
+
+#define N 0x400
+#define TEXT_OFF 0x140   /* __TEXT,__text is [0x140,0x1c0) in both widths */
+
+static char dir[1024], root[1200];
+static char OUT[8192], ERR[8192];
+
+/* ---- files ---- */
+
+static void put_file(const char *p, const uint8_t *b, size_t n) {
+    FILE *f = fopen(p, "wb");
+    if (!f || fwrite(b, 1, n, f) != n) { perror(p); exit(2); }
+    fclose(f);
+}
+
+static uint8_t *get_file(const char *p, size_t *n) {
+    FILE *f = fopen(p, "rb");
+    long len;
+    uint8_t *b;
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END); len = ftell(f); fseek(f, 0, SEEK_SET);
+    b = malloc((size_t)len + 1);
+    if (fread(b, 1, (size_t)len, f) != (size_t)len) { perror(p); exit(2); }
+    fclose(f);
+    *n = (size_t)len;
+    return b;
+}
+
+static void hash_of(const char *p, char out[65]) {
+    size_t n; uint8_t *b = get_file(p, &n);
+    if (!b) { strcpy(out, "missing"); return; }
+    dd_sha256_hex(b, n, out);
+    free(b);
+}
+
+static ino_t ino_of(const char *p) { struct stat st; return lstat(p, &st) ? 0 : st.st_ino; }
+
+static int entries(const char *d) {   /* count of names in d, not . or .. */
+    DIR *dp = opendir(d); struct dirent *e; int k = 0;
+    if (!dp) return -1;
+    while ((e = readdir(dp))) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) k++;
+    closedir(dp);
+    return k;
+}
+
+/* ---- images ---- */
+
+/* One __TEXT (with __text), one __LINKEDIT [0x300,0x400), optionally
+ * LC_CODE_SIGNATURE last, with its blob at [0x3c0,0x400). *sigcmd is where
+ * that load command sits. */
+static uint8_t *image(int is64, int with_sig, size_t *sigcmd) {
+    uint8_t *b = calloc(1, N);
+    size_t hdrsz = is64 ? sizeof(struct mach_header_64) : sizeof(struct mach_header);
+    size_t at = hdrsz;
+    uint32_t ncmds = 0;
+    int i;
+    for (i = 0; i < 0x80; i++) b[TEXT_OFF + i] = (uint8_t)(i * 7 + (is64 ? 1 : 2));
+    if (is64) {
+        struct segment_command_64 s; struct section_64 t;
+        memset(&s, 0, sizeof s); memset(&t, 0, sizeof t);
+        s.cmd = LC_SEGMENT_64; s.cmdsize = sizeof s + sizeof t; strcpy(s.segname, "__TEXT");
+        s.filesize = 0x200; s.nsects = 1;
+        strcpy(t.sectname, "__text"); strcpy(t.segname, "__TEXT"); t.offset = TEXT_OFF; t.size = 0x80;
+        memcpy(b + at, &s, sizeof s); memcpy(b + at + sizeof s, &t, sizeof t); at += s.cmdsize;
+        memset(&s, 0, sizeof s);
+        s.cmd = LC_SEGMENT_64; s.cmdsize = sizeof s; strcpy(s.segname, "__LINKEDIT");
+        s.fileoff = 0x300; s.filesize = 0x100;
+        memcpy(b + at, &s, sizeof s); at += sizeof s;
+    } else {
+        struct segment_command s; struct section t;
+        memset(&s, 0, sizeof s); memset(&t, 0, sizeof t);
+        s.cmd = LC_SEGMENT; s.cmdsize = sizeof s + sizeof t; strcpy(s.segname, "__TEXT");
+        s.filesize = 0x200; s.nsects = 1;
+        strcpy(t.sectname, "__text"); strcpy(t.segname, "__TEXT"); t.offset = TEXT_OFF; t.size = 0x80;
+        memcpy(b + at, &s, sizeof s); memcpy(b + at + sizeof s, &t, sizeof t); at += s.cmdsize;
+        memset(&s, 0, sizeof s);
+        s.cmd = LC_SEGMENT; s.cmdsize = sizeof s; strcpy(s.segname, "__LINKEDIT");
+        s.fileoff = 0x300; s.filesize = 0x100;
+        memcpy(b + at, &s, sizeof s); at += sizeof s;
+    }
+    ncmds = 2;
+    *sigcmd = at;
+    if (with_sig) {
+        struct linkedit_data_command l = { LC_CODE_SIGNATURE, sizeof l, 0x3c0, 0x40 };
+        memcpy(b + at, &l, sizeof l); at += sizeof l; ncmds++;
+        memset(b + 0x3c0, 0xfa, 0x40);
+    }
+    if (is64) {
+        struct mach_header_64 h; memset(&h, 0, sizeof h);
+        h.magic = MH_MAGIC_64; h.cputype = CPU_TYPE_X86_64; h.cpusubtype = 3;
+        h.ncmds = ncmds; h.sizeofcmds = (uint32_t)(at - hdrsz); memcpy(b, &h, sizeof h);
+    } else {
+        struct mach_header h; memset(&h, 0, sizeof h);
+        h.magic = MH_MAGIC; h.cputype = CPU_TYPE_I386; h.cpusubtype = 3;
+        h.ncmds = ncmds; h.sizeofcmds = (uint32_t)(at - hdrsz); memcpy(b, &h, sizeof h);
+    }
+    return b;
+}
+
+static void mkdirs(const char *p) {
+    char cmd[2400];
+    snprintf(cmd, sizeof cmd, "mkdir -p '%s'", p);
+    if (system(cmd) != 0) { fprintf(stderr, "mkdir -p %s failed\n", p); exit(2); }
+}
+
+/* A fat i386 + x86_64 file at path. */
+static void make_fat(const char *path, int with_sig) {
+    const char *mk = getenv("DRYDOCK_MAKEFAT");
+    char s0[1300], s1[1300], cmd[5000];
+    size_t at;
+    uint8_t *a = image(0, with_sig, &at), *b = image(1, with_sig, &at);
+    if (!mk) { fprintf(stderr, "DRYDOCK_MAKEFAT unset\n"); exit(2); }
+    snprintf(s0, sizeof s0, "%s/s0", dir); snprintf(s1, sizeof s1, "%s/s1", dir);
+    put_file(s0, a, N); put_file(s1, b, N);
+    snprintf(cmd, sizeof cmd, "'%s' '%s' '%s' 7 3 12 '%s' 0x01000007 3 12", mk, path, s0, s1);
+    if (system(cmd) != 0) { fprintf(stderr, "makefat failed\n"); exit(2); }
+    free(a); free(b);
+}
+
+static void make_thin(const char *path, int is64, int with_sig) {
+    size_t at;
+    uint8_t *a = image(is64, with_sig, &at);
+    put_file(path, a, N);
+    free(a);
+}
+
+/* Where arch `name`'s slice starts in buf: 0 for a thin file. */
+static uint64_t slice_at(const uint8_t *buf, size_t n, const char *name) {
+    uint32_t narch, i; int swapped; mfat_arch a;
+    uint32_t want = strcmp(name, "i386") ? 0x01000007u : 7u;
+    if (mfat_parse(buf, n, &narch, &swapped) != 0) return 0;
+    for (i = 0; i < narch; i++) { mfat_get(buf, swapped, i, &a); if (a.cputype == want) return a.offset; }
+    return 0;
+}
+
+/* ---- manifests ---- */
+
+typedef struct { const char *arch; uint64_t off; const char *rep; } hs;   /* rep: lowercase hex */
+
+enum { WRONG_BASE = 1, WRONG_RESULT = 2, WRONG_EXPECT = 4 };
+
+static void hex(const uint8_t *b, size_t n, char *out) {
+    size_t i;
+    for (i = 0; i < n; i++) sprintf(out + 2 * i, "%02x", b[i]);
+    out[2 * n] = '\0';
+}
+
+static int unhex(const char *h, uint8_t *out) {
+    int k = 0;
+    unsigned v;
+    while (h[0] && h[1]) { sscanf(h, "%2x", &v); out[k++] = (uint8_t)v; h += 2; }
+    return k;
+}
+
+static int mseq;
+
+/* Writes a manifest for the file at `file` (in its base state) naming `target`
+ * (an absolute path, relative to the root), and loads it into *m. The result
+ * hash is computed here by applying the hunks to a copy. */
+static void manifest(dp_manifest *m, const char *file, const char *target,
+                     const hs *h, int nh, const char *sig, int flags) {
+    char mpath[1300], text[16384], line[600], eh[200], base[65], result[65];
+    size_t n, len;
+    uint8_t *b = get_file(file, &n), *r, rep[64], exp[64];
+    int i, rc;
+    FILE *f;
+    char err[400];
+    if (!b) { fprintf(stderr, "no %s\n", file); exit(2); }
+    r = malloc(n); memcpy(r, b, n);
+    snprintf(text, sizeof text, "format drydock-patch 1\ntarget %s\nsource o/r@abc a.txt:1\n", target);
+    for (i = 0; i < nh; i++) {
+        uint64_t at = slice_at(b, n, h[i].arch) + h[i].off;
+        len = (size_t)unhex(h[i].rep, rep);
+        memcpy(exp, b + at, len);
+        if ((flags & WRONG_EXPECT) && i == 0) exp[0] ^= 0xff;
+        memcpy(r + at, rep, len);
+        hex(exp, len, eh);
+        snprintf(line, sizeof line, "%shunk %s 0x%llx %s %s\n", i == 0 ? "group CVE-1 ALAC\n" : "",
+                 h[i].arch, (unsigned long long)h[i].off, eh, h[i].rep);
+        strcat(text, line);
+    }
+    dd_sha256_hex(b, n, base); dd_sha256_hex(r, n, result);
+    if (flags & WRONG_BASE) base[0] = base[0] == '0' ? '1' : '0';
+    if (flags & WRONG_RESULT) result[0] = result[0] == '0' ? '1' : '0';
+    snprintf(line, sizeof line, "base sha256 %s 13F1911\nresult sha256 %s\nsignature %s\n", base, result, sig);
+    strcat(text, line);
+    snprintf(mpath, sizeof mpath, "%s/m%d.dpatch", dir, ++mseq);
+    f = fopen(mpath, "wb"); fputs(text, f); fclose(f);
+    rc = dp_load(mpath, m, err, sizeof err);
+    if (rc) { fprintf(stderr, "dp_load: %s\n%s", err, text); exit(2); }
+    free(b); free(r);
+}
+
+/* ---- running ---- */
+
+static int (*stage_hook)(int, void *);
+static int (*commit_hook)(int, void *);
+static void *hook_ctx;
+
+static int run(dp_verb v, dp_manifest *ms, int n, const char *rt) {
+    FILE *o = tmpfile(), *e = tmpfile();
+    dp_opts opts;
+    size_t k;
+    int rc;
+    memset(&opts, 0, sizeof opts);
+    opts.root = rt; opts.out = o; opts.err = e;
+    opts.before_stage = stage_hook; opts.before_commit = commit_hook; opts.hook_ctx = hook_ctx;
+    rc = dp_run(v, ms, n, &opts);
+    rewind(o); k = fread(OUT, 1, sizeof OUT - 1, o); OUT[k] = '\0'; fclose(o);
+    rewind(e); k = fread(ERR, 1, sizeof ERR - 1, e); ERR[k] = '\0'; fclose(e);
+    stage_hook = NULL; commit_hook = NULL; hook_ctx = NULL;
+    return rc;
+}
+
+/* A fresh root/System/Library for one case; *p is the path of name in it. */
+static void fresh(const char *casename, const char *name, char *p, size_t psz) {
+    snprintf(root, sizeof root, "%s/%s", dir, casename);
+    snprintf(p, psz, "%s/System/Library/%s", root, name);
+    { char d[1400]; snprintf(d, sizeof d, "%s/System/Library", root); mkdirs(d); }
+}
+
+static const hs TEXT2[] = { { "i386", TEXT_OFF, "9090" }, { "x86_64", TEXT_OFF + 4, "cccc" } };
+
+static int count_calls(int idx, void *ctx) { (void)idx; (*(int *)ctx)++; return 0; }
+static int fail_on_1(int idx, void *ctx) { (void)ctx; return idx == 1; }
+static int lock_on_1(int idx, void *ctx) { if (idx == 1) chmod((const char *)ctx, 0555); return idx == 1; }
+static int truncate_hook(int idx, void *ctx) {
+    if (idx == 0 && truncate((const char *)ctx, 16) != 0) perror("truncate");
+    return 0;
+}
+
+int main(void) {
+    const char *tmp = getenv("TMPDIR");
+    char p[1500], q[1500], h0[65], h1[65], h2[65];
+    dp_manifest m[2];
+    size_t n0, n1;
+    uint8_t *b0, *b1;
+    ino_t ino;
+
+    snprintf(dir, sizeof dir, "%s/patch_engine_test.XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    if (!mkdtemp(dir)) { perror("mkdtemp"); return 2; }
+
+    /* apply from base gives the result; again is a no-op; remove gives the original. */
+    fresh("apply", "A", p, sizeof p);
+    make_fat(p, 1);
+    b0 = get_file(p, &n0);
+    manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", 0);
+    CHECK(run(DP_STATUS, m, 1, root) == 0 && strstr(OUT, " base ") && strstr(OUT, p));
+    CHECK(run(DP_APPLY, m, 1, root) == 0);
+    hash_of(p, h0);
+    CHECK(!strcmp(h0, m[0].result));
+    CHECK(run(DP_STATUS, m, 1, root) == 0 && strstr(OUT, " patched ") && strstr(OUT, m[0].result));
+    ino = ino_of(p);
+    CHECK(run(DP_APPLY, m, 1, root) == 0 && strstr(OUT, "already applied"));
+    CHECK(ino_of(p) == ino);
+    CHECK(run(DP_REMOVE, m, 1, root) == 0);
+    b1 = get_file(p, &n1);
+    CHECK(n1 == n0 && !memcmp(b0, b1, n0));
+    free(b1);
+    CHECK(run(DP_REMOVE, m, 1, root) == 0 && strstr(OUT, "already removed"));
+    /* verify, from either state, says what the hunks hit and the groups. */
+    CHECK(run(DP_VERIFY, m, 1, root) == 0);
+    CHECK(strstr(OUT, "hunk 1 i386 0x140 2 __TEXT,__text\n") && strstr(OUT, "hunk 2 x86_64 0x144 2 __TEXT,__text\n"));
+    CHECK(strstr(OUT, "group 1") && strstr(OUT, "CVE-1 ALAC"));
+    CHECK(run(DP_APPLY, m, 1, root) == 0 && run(DP_VERIFY, m, 1, root) == 0 && strstr(OUT, "hunk 1 i386"));
+    /* status of a file at neither hash: other, exit 1 */
+    put_file(p, b0, 100);
+    CHECK(run(DP_STATUS, m, 1, root) == 1 && strstr(OUT, " other "));
+    dp_free(&m[0]);
+    free(b0);
+
+    /* wrong base: refused, file unchanged */
+    fresh("wrongbase", "A", p, sizeof p);
+    make_fat(p, 1);
+    hash_of(p, h0);
+    manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", WRONG_BASE);
+    CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, m[0].path) && strstr(ERR, "/System/Library/A"));
+    hash_of(p, h1); CHECK(!strcmp(h0, h1));
+    CHECK(run(DP_VERIFY, m, 1, root) == 1);
+    dp_free(&m[0]);
+    /* expect bytes that don't match: refusal names the manifest line */
+    manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", WRONG_EXPECT);
+    CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, ":5:"));   /* line 5: the first hunk */
+    hash_of(p, h1); CHECK(!strcmp(h0, h1));
+    dp_free(&m[0]);
+    /* bytes match but the hash doesn't */
+    manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", WRONG_RESULT);
+    CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "tool or manifest bug"));
+    hash_of(p, h1); CHECK(!strcmp(h0, h1));
+    dp_free(&m[0]);
+
+    /* a missing slice */
+    {
+        const hs arm[] = { { "arm64", TEXT_OFF, "00" } };
+        manifest(&m[0], p, "/System/Library/A", arm, 1, "stale", 0);
+        CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "arm64"));
+        hash_of(p, h1); CHECK(!strcmp(h0, h1));
+        dp_free(&m[0]);
+    }
+    /* a hunk past its slice's end */
+    {
+        const hs past[] = { { "i386", N - 1, "0000" } };
+        manifest(&m[0], p, "/System/Library/A", past, 1, "stale", WRONG_RESULT);   /* hashes are moot */
+        CHECK(run(DP_APPLY, m, 1, root) == 1);
+        dp_free(&m[0]);
+    }
+
+    /* thin: the hunk's arch must be the header's own */
+    fresh("thin", "T", p, sizeof p);
+    make_thin(p, 1, 0);
+    {
+        const hs ok[] = { { "x86_64", TEXT_OFF, "c3" } }, bad[] = { { "i386", TEXT_OFF, "c3" } };
+        manifest(&m[0], p, "/System/Library/T", ok, 1, "unchanged", 0);
+        CHECK(run(DP_VERIFY, m, 1, root) == 0);
+        CHECK(run(DP_APPLY, m, 1, root) == 0);
+        hash_of(p, h0); CHECK(!strcmp(h0, m[0].result));
+        CHECK(run(DP_REMOVE, m, 1, root) == 0);
+        hash_of(p, h0); CHECK(!strcmp(h0, m[0].base));
+        dp_free(&m[0]);
+        manifest(&m[0], p, "/System/Library/T", bad, 1, "unchanged", 0);
+        CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "i386"));
+        hash_of(p, h1); CHECK(!strcmp(h0, h1));
+        dp_free(&m[0]);
+    }
+    /* thin 32-bit too */
+    fresh("thin32", "T", p, sizeof p);
+    make_thin(p, 0, 0);
+    {
+        const hs ok[] = { { "i386", TEXT_OFF, "c3" } };
+        manifest(&m[0], p, "/System/Library/T", ok, 1, "unchanged", 0);
+        CHECK(run(DP_APPLY, m, 1, root) == 0);
+        hash_of(p, h0); CHECK(!strcmp(h0, m[0].result));
+        dp_free(&m[0]);
+    }
+
+    /* two manifests, the second at a wrong base: neither written */
+    fresh("two", "A", p, sizeof p);
+    snprintf(q, sizeof q, "%s/System/Library/B", root);
+    make_fat(p, 1); make_fat(q, 0);
+    hash_of(p, h0); hash_of(q, h1);
+    manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", 0);
+    manifest(&m[1], q, "/System/Library/B", TEXT2, 2, "unchanged", WRONG_BASE);
+    CHECK(run(DP_APPLY, m, 2, root) == 1);
+    hash_of(p, h2); CHECK(!strcmp(h0, h2));
+    hash_of(q, h2); CHECK(!strcmp(h1, h2));
+    dp_free(&m[1]);
+
+    /* before_stage fails on idx 1: nothing written, no temp files left */
+    manifest(&m[1], q, "/System/Library/B", TEXT2, 2, "unchanged", 0);
+    stage_hook = fail_on_1;
+    CHECK(run(DP_APPLY, m, 2, root) == 1);
+    hash_of(p, h2); CHECK(!strcmp(h0, h2));
+    hash_of(q, h2); CHECK(!strcmp(h1, h2));
+    { char d[1400]; snprintf(d, sizeof d, "%s/System/Library", root); CHECK(entries(d) == 2); }
+
+    /* before_commit fails on idx 1: file 0 rolled back to base, file 1 untouched */
+    ino = ino_of(q);
+    commit_hook = fail_on_1;
+    CHECK(run(DP_APPLY, m, 2, root) == 1 && strstr(ERR, "rolled back"));
+    hash_of(p, h2); CHECK(!strcmp(h0, h2));
+    hash_of(q, h2); CHECK(!strcmp(h1, h2));
+    CHECK(ino_of(q) == ino);
+    { char d[1400]; snprintf(d, sizeof d, "%s/System/Library", root); CHECK(entries(d) == 2); }
+
+    /* a rollback that cannot happen is reported by path: the directory
+     * turns read-only after file 0 is renamed (as root it would not bite) */
+    if (geteuid() != 0) {
+        char d[1400];
+        snprintf(d, sizeof d, "%s/System/Library", root);
+        commit_hook = lock_on_1; hook_ctx = d;
+        CHECK(run(DP_APPLY, m, 2, root) == 1 && strstr(ERR, "COULD NOT BE RESTORED") && strstr(ERR, p));
+        chmod(d, 0755);
+        hash_of(p, h2); CHECK(!strcmp(h2, m[0].result));
+        hash_of(q, h2); CHECK(!strcmp(h1, h2));
+        /* B's staged temp too: the locked directory kept wa_abort from removing it */
+        CHECK(entries(d) == 3);
+        { char cmd[1600]; snprintf(cmd, sizeof cmd, "rm -f '%s'/B.*", d); CHECK(system(cmd) == 0); }
+        CHECK(run(DP_REMOVE, m, 1, root) == 0);
+    }
+
+    /* a multi-manifest apply where one is already applied: the other proceeds */
+    CHECK(run(DP_APPLY, m, 1, root) == 0);
+    ino = ino_of(p);
+    CHECK(run(DP_APPLY, m, 2, root) == 0 && strstr(OUT, "already applied"));
+    CHECK(ino_of(p) == ino);
+    hash_of(q, h2); CHECK(!strcmp(h2, m[1].result));
+
+    /* Review Focus 2: the same target twice is refused before anything is staged */
+    {
+        int calls = 0;
+        CHECK(run(DP_REMOVE, m, 2, root) == 0);
+        dp_free(&m[1]);
+        manifest(&m[1], p, "/System/Library/A", TEXT2, 2, "stale", 0);
+        stage_hook = count_calls; hook_ctx = &calls;
+        CHECK(run(DP_APPLY, m, 2, root) == 1 && calls == 0 && strstr(ERR, "/System/Library/A"));
+        hash_of(p, h2); CHECK(!strcmp(h0, h2));
+        dp_free(&m[1]);
+        /* ... also when the two spellings differ */
+        manifest(&m[1], p, "/System//Library/A", TEXT2, 2, "stale", 0);
+        CHECK(run(DP_APPLY, m, 2, root) == 1);
+        hash_of(p, h2); CHECK(!strcmp(h0, h2));
+        dp_free(&m[1]);
+    }
+
+    /* Review Focus 5: the file changes between read and stage */
+    {
+        stage_hook = truncate_hook; hook_ctx = p;
+        CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "changed since it was read"));
+        b1 = get_file(p, &n1); CHECK(n1 == 16); free(b1);
+        { char d[1400]; snprintf(d, sizeof d, "%s/System/Library", root); CHECK(entries(d) == 2); }
+    }
+    dp_free(&m[0]);
+
+    /* --root confinement: the target resolves under root; a twin outside root is untouched */
+    fresh("conf", "A", p, sizeof p);
+    make_fat(p, 1);
+    snprintf(q, sizeof q, "%s/twin", dir);
+    make_fat(q, 1);
+    hash_of(q, h1);
+    manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", 0);
+    CHECK(run(DP_APPLY, m, 1, root) == 0);
+    hash_of(p, h0); CHECK(!strcmp(h0, m[0].result));
+    hash_of(q, h2); CHECK(!strcmp(h1, h2));
+    dp_free(&m[0]);
+    /* a target with .. is refused */
+    manifest(&m[0], p, "/System/../../twin", TEXT2, 2, "stale", WRONG_BASE);
+    CHECK(run(DP_APPLY, m, 1, root) == 1);
+    hash_of(q, h2); CHECK(!strcmp(h1, h2));
+    dp_free(&m[0]);
+    /* root itself may be a symlink */
+    {
+        char link[1400];
+        snprintf(link, sizeof link, "%s/conf-link", dir);
+        CHECK(symlink(root, link) == 0);
+        manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", 0);
+        CHECK(run(DP_REMOVE, m, 1, link) == 0);
+        hash_of(p, h0); CHECK(!strcmp(h0, m[0].base));
+        dp_free(&m[0]);
+        /* no root: the target is used as it stands, every component
+         * checked ($TMPDIR is under /var, a symlink, hence realpath) */
+        {
+            char real[1500];
+            CHECK(realpath(p, real) != NULL);
+            manifest(&m[0], p, real, TEXT2, 2, "stale", 0);
+        }
+        CHECK(run(DP_STATUS, m, 1, NULL) == 0 && strstr(OUT, " base "));
+        CHECK(run(DP_STATUS, m, 1, "") == 0 && strstr(OUT, " base "));
+        dp_free(&m[0]);
+        manifest(&m[0], p, p, TEXT2, 2, "stale", 0);
+        CHECK(run(DP_STATUS, m, 1, NULL) == 1 && strstr(ERR, "symlink"));
+        dp_free(&m[0]);
+    }
+
+    /* Review Focus 1: a symlinked target, or a symlinked parent, is refused */
+    fresh("links", "Versions/A/F", p, sizeof p);
+    {
+        char d[1400], l[1400];
+        snprintf(d, sizeof d, "%s/System/Library/Versions/A", root); mkdirs(d);
+        make_fat(p, 1);
+        hash_of(p, h0);
+        snprintf(l, sizeof l, "%s/System/Library/Versions/Current", root);
+        CHECK(symlink("A", l) == 0);
+        manifest(&m[0], p, "/System/Library/Versions/Current/F", TEXT2, 2, "stale", 0);
+        CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "Versions/Current"));
+        hash_of(p, h1); CHECK(!strcmp(h0, h1));
+        dp_free(&m[0]);
+        snprintf(l, sizeof l, "%s/System/Library/FL", root);
+        CHECK(symlink("Versions/A/F", l) == 0);
+        manifest(&m[0], p, "/System/Library/FL", TEXT2, 2, "stale", 0);
+        CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "FL"));
+        { struct stat st; CHECK(lstat(l, &st) == 0 && S_ISLNK(st.st_mode)); }
+        hash_of(p, h1); CHECK(!strcmp(h0, h1));
+        dp_free(&m[0]);
+        /* a second hard link is refused too */
+        snprintf(l, sizeof l, "%s/System/Library/HL", root);
+        CHECK(link(p, l) == 0);
+        manifest(&m[0], p, "/System/Library/HL", TEXT2, 2, "stale", 0);
+        CHECK(run(DP_APPLY, m, 1, root) == 1);
+        hash_of(p, h1); CHECK(!strcmp(h0, h1));
+        dp_free(&m[0]);
+    }
+
+    /* signature: `stale` whose result lacks LC_CODE_SIGNATURE is refused; `removed` is accepted */
+    fresh("sig", "S", p, sizeof p);
+    make_fat(p, 1);
+    {
+        size_t sc32, sc64;
+        uint8_t *x = image(0, 1, &sc32), *y = image(1, 1, &sc64);
+        char hdr32[40], hdr64[40];
+        hs rm[4];
+        uint32_t v[2];
+        memcpy(v, x + 16, 8); v[0]--; v[1] -= 16; hex((uint8_t *)v, 8, hdr32);
+        memcpy(v, y + 16, 8); v[0]--; v[1] -= 16; hex((uint8_t *)v, 8, hdr64);
+        rm[0].arch = "i386";   rm[0].off = 16;   rm[0].rep = hdr32;
+        rm[1].arch = "i386";   rm[1].off = sc32; rm[1].rep = "00000000000000000000000000000000";
+        rm[2].arch = "x86_64"; rm[2].off = 16;   rm[2].rep = hdr64;
+        rm[3].arch = "x86_64"; rm[3].off = sc64; rm[3].rep = "00000000000000000000000000000000";
+        manifest(&m[0], p, "/System/Library/S", rm, 4, "stale", 0);
+        CHECK(run(DP_VERIFY, m, 1, root) == 1 && strstr(ERR, "removed"));
+        dp_free(&m[0]);
+        manifest(&m[0], p, "/System/Library/S", rm, 4, "unchanged", 0);
+        CHECK(run(DP_VERIFY, m, 1, root) == 1);
+        dp_free(&m[0]);
+        manifest(&m[0], p, "/System/Library/S", rm, 4, "removed", 0);
+        CHECK(run(DP_VERIFY, m, 1, root) == 0);
+        CHECK(strstr(OUT, "hunk 1 i386 0x10 8 -\n") != NULL);
+        /* and verify from the result state agrees */
+        CHECK(run(DP_APPLY, m, 1, root) == 0 && run(DP_VERIFY, m, 1, root) == 0);
+        dp_free(&m[0]);
+        free(x); free(y);
+    }
+    /* `stale` declared for text hunks under a signature is accepted; `removed` is not */
+    fresh("sig2", "S", p, sizeof p);
+    make_fat(p, 1);
+    manifest(&m[0], p, "/System/Library/S", TEXT2, 2, "removed", 0);
+    CHECK(run(DP_VERIFY, m, 1, root) == 1 && strstr(ERR, "stale"));
+    dp_free(&m[0]);
+    manifest(&m[0], p, "/System/Library/S", TEXT2, 2, "stale", 0);
+    CHECK(run(DP_VERIFY, m, 1, root) == 0);
+    dp_free(&m[0]);
+    /* slices that disagree are refused, naming each */
+    {
+        size_t sc32;
+        uint8_t *x = image(0, 1, &sc32);
+        char hdr32[40];
+        uint32_t v[2];
+        hs mix[3];
+        memcpy(v, x + 16, 8); v[0]--; v[1] -= 16; hex((uint8_t *)v, 8, hdr32);
+        mix[0].arch = "i386";   mix[0].off = 16;       mix[0].rep = hdr32;
+        mix[1].arch = "i386";   mix[1].off = sc32;     mix[1].rep = "00000000000000000000000000000000";
+        mix[2].arch = "x86_64"; mix[2].off = TEXT_OFF; mix[2].rep = "c3";
+        manifest(&m[0], p, "/System/Library/S", mix, 3, "removed", 0);
+        CHECK(run(DP_VERIFY, m, 1, root) == 1 && strstr(ERR, "i386 removed") && strstr(ERR, "x86_64 stale"));
+        dp_free(&m[0]);
+        free(x);
+    }
+
+    if (fails) { fprintf(stderr, "%d failure(s); scratch left in %s\n", fails, dir); return 1; }
+    { char cmd[1200]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir); if (system(cmd) != 0) return 1; }
+    printf("patch_engine_test: ok\n");
+    return 0;
+}
