@@ -1,0 +1,1 @@
+drydock-objc skips a function's tail no code can reach, refuses what it cannot decide, and accepts declared tail excuses, so codex-cli passes with its build evidence.
