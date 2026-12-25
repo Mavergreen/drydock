@@ -17,12 +17,15 @@ overlay_dylib() {
     -install_name "$_install" -o "$_out" "$@" || fail "overlay_dylib $_out: build"
 }
 
-# overlay_stubs OUT: OUT/WebKit, which re-exports OUT/WebKitLegacy, and OUT/Orphan, which loads OUT/DrydockNope.
+# overlay_stubs OUT: OUT/WebKit, which re-exports OUT/WebKitLegacy, and OUT/Orphan, which loads OUT/DrydockNope. OUT/sys is
+# a syslibroot with WebKitLegacy at its install path, where a link of OUT/WebKit finds it.
 overlay_stubs() {
   mkdir -p "$1"
   overlay_dylib "$1/WebKitLegacy" "$LEGACY" "$OVFX/stub-legacy.m" -framework Foundation -lobjc
   overlay_dylib "$1/WebKit" "$WEBKIT" "$OVFX/stub-webkit.m" -framework AppKit -framework Foundation -lobjc \
     -Wl,-reexport_library,"$1/WebKitLegacy"
+  mkdir -p "$1/sys${LEGACY%/*}"
+  cp "$1/WebKitLegacy" "$1/sys$LEGACY"
   overlay_dylib "$1/DrydockNope" "$NOPE" -DNOPE "$OVFX/stub-orphan.m" -framework Foundation -lobjc
   overlay_dylib "$1/Orphan" /System/Library/Frameworks/DrydockOrphan.framework/Versions/A/Orphan "$OVFX/stub-orphan.m" \
     -framework Foundation -lobjc "$1/DrydockNope"

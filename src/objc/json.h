@@ -9,6 +9,8 @@
 /* PATH, a regular file of at most MAX bytes holding one JSON object: a new reference to it, or NULL after
  * objc_fail(unreadable-input|oversized-input|malformed-input). WHAT names it in the error. */
 json_t *objc_read_json(ObjcAnalysis *a, const char *path, size_t max, const char *what);
+/* The same, but the error says NAME, not PATH, and its code is DAMAGED for a file too large or not such an object. */
+json_t *objc_read_json_named(ObjcAnalysis *a, const char *path, size_t max, const char *name, const char *damaged);
 /* O's member K when it is a string (UTF-8), an array or an object, else NULL. The latter two are borrowed. */
 const char *objc_jstr(const json_t *o, const char *k);
 json_t *objc_jarr(const json_t *o, const char *k);

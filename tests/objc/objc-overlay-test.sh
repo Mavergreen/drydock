@@ -30,7 +30,13 @@ overlay_dylib "$S/Root" /System/Library/PrivateFrameworks/DrydockRootImage "$OVF
 overlay_dylib "$S/Mock" /System/Library/PrivateFrameworks/DrydockMock "$OVFX/stub-rules.m" -DMOCK -Wl,-weak_library,"$S/DrydockNope" \
   -framework Foundation -lobjc
 # sends ARGS...: sends.m, whose +alloc is the objc_alloc call that closes a receiver.
-sends() { fxcc -fobjc-runtime=macosx-10.10 -Wl,-U,_objc_alloc "$OVFX/sends.m" -framework AppKit -framework Foundation -lobjc "$S/WebKit" "$@" || fail 'sends.m: build'; }
+# platform: a 10.9 or later Mac has its own WebKit where the stubs' install names point, and Linux has none.
+sends() {
+  fxcc -fobjc-runtime=macosx-10.10 -Wl,-U,_objc_alloc -Wl,-t -Wl,-syslibroot,"$S/sys" "$OVFX/sends.m" -framework AppKit -framework Foundation -lobjc "$S/WebKit" "$@" \
+    >"$T/linked" 2>&1 || { cat "$T/linked" >&2; fail 'sends.m: build'; }
+  grep -Fx "$S/WebKit" "$T/linked" >/dev/null || fail 'sends.m: the linker does not say what it read'
+  ! grep -E '^/(System|usr/lib)/' "$T/linked" >&2 || fail "sends.m: linked the host's own library"
+}
 A="$T/root/bin/sends" L="$T/root/bin/legacy"
 sends "$S/WebKitLegacy" -Wl,-dead_strip_dylibs -o "$A"
 sends "$S/WebKitLegacy" -DLEGACY -o "$L"
@@ -184,6 +190,12 @@ case=overlay_malformed_hash; copy; edit public.tsv '{ print } NR == 1'; refuses 
 case=overlay_malformed_unlisted; copy; : >"$C/extra"; refuses $MO aqua-fixture/extra; pass
 case=overlay_malformed_missing; copy; rm "$C/public.tsv"; refuses $MO aqua-fixture/public.tsv; pass
 case=overlay_malformed_symlink; copy; mv "$C/public.tsv" "$T/moved"; ln -s "$T/moved" "$C/public.tsv"; refuses $MO aqua-fixture/public.tsv; pass
+for json in '{' '[]'; do
+  case="overlay_malformed_json $json"; copy; echo "$json" >"$C/manifest.json"
+  refuses $MO 'overlay aqua-fixture/manifest.json: not a JSON object'; hasnt "${T##*/}"; pass
+done
+case=overlay_malformed_big; copy; head -c 1100000 /dev/zero | tr '\0' ' ' >>"$C/manifest.json"
+refuses $MO 'overlay aqua-fixture/manifest.json: '; hasnt "${T##*/}"; pass
 case=overlay_malformed_no_manifest; copy; rm "$C/manifest.json"; refuses $MO aqua-fixture/manifest.json; pass
 for f in runtime.tsv public.tsv overlay-signatures.tsv; do
   case="overlay_malformed_unterminated $f"; copy; printf 'class' >>"$C/$f"; overlay_rehash "$C"; refuses $MO "aqua-fixture/$f: its last line is unterminated"; pass
@@ -208,12 +220,21 @@ damaged overlay_image_twice runtime.tsv '{ print } $1 == "image" && $2 == "WebKi
 damaged overlay_image_missing runtime.tsv '$1 != "image" || $2 != "WebKitLegacy"' $MO 'no image row for WebKitLegacy'
 damaged overlay_image_differs runtime.tsv '$1 == "image" && $2 == "WebKit" { $5 = "0" } { print }' $MO 'image WebKit is not as its manifest has it'
 damaged overlay_missing_dep runtime.tsv "{ print } END { print \"image-dep\", \"WebKit\", \"-\", \"$NOPE\", \"load\", \"-\", \"-\" }" $MO "$NOPE, a load dependency of WebKit, is no image"
-damaged overlay_witness_missing runtime.tsv '!($1 == "witness" && $2 == "WKWebView" && $4 == "description")' witness-mismatch 'witness rows'
+damaged overlay_witness_missing runtime.tsv '!($1 == "witness" && $2 == "WKWebView" && $4 == "description")' witness-mismatch \
+  'overlay aqua-fixture/runtime.tsv: no witness row for -WKWebView description in WebKit'
+damaged overlay_witness_missing_class runtime.tsv '!($1 == "witness" && $2 == "WebLegacyThing")' witness-mismatch 'overlay aqua-fixture/runtime.tsv: no witness row for -WebLegacyThing '
+appended overlay_witness_no_class witness Nope - description -NSObject CoreFoundation WebKit -- witness-mismatch 'a witness row for -Nope description in WebKit'
+appended overlay_witness_other_image witness WKWebView - description -NSObject CoreFoundation WebKitLegacy -- witness-mismatch 'a witness row for -WKWebView description in WebKitLegacy'
+appended overlay_witness_no_root witness WKWebView - _close -WKWebView WebKit WebKit -- witness-mismatch 'a witness row for -WKWebView _close in WebKit'
 damaged overlay_public_columns public.tsv '{ print } END { print "class", "WebKit", "X" }' $MO 'aqua-fixture/public.tsv:7 not an eleven-column fact'
 damaged overlay_public_record public.tsv 'NR == 6 { $1 = "enum" } { print }' $MO 'aqua-fixture/public.tsv:6 not a declaration'
 damaged overlay_public_unavailable public.tsv 'NR == 6 { $9 = "2" } { print }' $MO 'aqua-fixture/public.tsv:6 not a declaration'
 damaged overlay_public_long public.tsv '{ print } END { s = sprintf("%2000s", ""); gsub(/ /, "x", s); print "conformance", "WebKit", "X", "-", s, "-", "-", "-", "0", "x.h:1", "-" }' \
   $MO 'aqua-fixture/public.tsv:7 too long'
+for r in method protocol-method; do
+  damaged "overlay_public_long $r" public.tsv '{ print } END { s = sprintf("%1100s", ""); gsub(/ /, "x", s); print "'$r'", "WebKit", "X", "-", s, "v16@0:8", "-", "-", "0", "x.h:1", "-" }' \
+    $MO 'aqua-fixture/public.tsv:7 too long'
+done
 damaged overlay_signature_header overlay-signatures.tsv 'NR == 1 { $0 = "# objc-signatures 1" } { print }' $MO 'aqua-fixture/overlay-signatures.tsv: missing schema-2 header'
 damaged overlay_signature_columns overlay-signatures.tsv '{ print } END { print "method", "X" }' $MO aqua-fixture/overlay-signatures.tsv:5
 
@@ -276,6 +297,43 @@ analyze "$A" inventory --overlay "$OV" --overlay "$T/cut/nope-fixture"; measured
 cmp "$T/one" "$T/report" || fail 'the order of --overlay changes the report'
 grep '"overlays": \[{"name": "aqua-fixture".*{"name": "nope-fixture"' "$T/report" >/dev/null || fail 'not both, sorted'
 pass
+
+# public MAP CLASS SELECTOR WANT: whether the overlay's declarations, or the floor SDK's, make -CLASS SELECTOR public.
+public() {
+  _got=$("$DRYDOCK_OBJC_OVERLAY_DRIVER" "$REF" "$C" "$1" "$2$TAB-$TAB$3" 2>"$T/err") || fail "the driver: exit $?"
+  [ "$_got" = "$4" ] || fail "$1 -$2 $3: $_got, want $4"
+}
+# declares FILE ROWS: ROWS, "RECORD OWNER KIND NAME UNAVAILABLE CONTAINER" each, added to FILE as eleven columns.
+declares() { echo "$2" | awk -v OFS="$TAB" 'NF { print $1, "WebKit", $2, $3, $4, "v16@0:8", "-", "-", $5, "x.h:1", $6 }' >>"$1"; }
+PROTOCOLS='
+protocol-method Gone - foo 0 protocol:required
+protocol-property-get Gone - bar 0 protocol:optional
+protocol-method Kept - foo 0 protocol:required
+protocol Gone - - 1 -
+protocol Kept - - 0 -'
+case=overlay_public_unavailable_protocol; copy; declares "$C/public.tsv" "$PROTOCOLS"
+declares "$C/public.tsv" "protocol $(printf '%1100s' '' | tr ' ' x) - - 1 -"
+public protocol Gone foo no; public protocol Gone bar no; public protocol Kept foo yes; pass
+case=overlay_public_unavailable_class; copy; declares "$C/public.tsv" '
+class Gone - NSObject 1 -
+class Kept - NSObject 0 -
+method Gone - foo 0 interface
+property-get Gone - bar 0 interface
+property-set Gone - setBar: 0 category:More
+method Kept - foo 0 interface'
+public method Gone foo no; public method Gone bar no; public method Gone setBar: no; public method Kept foo yes; pass
+case=overlay_public_unavailable_category; copy; declares "$C/public.tsv" '
+category Kept - Old 1 -
+category Kept - New 0 -
+category Other - Old 0 -
+method Kept - foo 0 category:Old
+method Kept - bar 0 category:New
+method Kept - baz 0 interface
+method Other - foo 0 category:Old'
+public method Kept foo no; public method Kept bar yes; public method Kept baz yes; public method Other foo yes; pass
+case=overlay_public_floor_unavailable_protocol; copy; cp -R "$CUT" "$T/ref.protocol"; REF="$T/ref.protocol"
+declares "$REF/floor-sdk.tsv" "$PROTOCOLS"
+public protocol Gone foo no; public protocol Gone bar no; public protocol Kept foo yes; REF=$CUT; pass
 
 case=overlay_weak_absent; analyze "$A" inventory --overlay "$T/cut/mock-fixture" --overlay "$OV"; measured; pass
 case=overlay_weak_absent_other; analyze "$A" inventory --overlay "$T/cut/mock-fixture" --overlay "$T/cut/nope-fixture"

@@ -2325,7 +2325,7 @@ static int load_overlay(ObjcAnalysis *a, const char *dir, const char *floor_sha,
     if (snprintf(path, sizeof path, "%s/manifest.json", dir) >= (int)sizeof path || lstat(path, &st) != 0 || !S_ISREG(st.st_mode))
         return objc_fail(a, MOV, NULL, 0, "%s is missing or not a regular file", where);
     if (objc_file_sha256(path, sha) || objc_set_string(&ov->manifest_sha256, sha)) return objc_fail(a, "unreadable-reference", NULL, 0, "%s", where);
-    if (!(m = read_json(a, path, MANIFEST_MAX, "overlay manifest"))) return OBJC_CANNOT_MEASURE;
+    if (!(m = objc_read_json_named(a, path, MANIFEST_MAX, where, MOV))) return OBJC_CANNOT_MEASURE;
     rc = overlay_from(a, m, where, floor_sha, ov);
     json_decref(m);
     return rc;

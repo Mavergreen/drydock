@@ -557,6 +557,13 @@ static int runtime_row(ObjcAnalysis *a, const ObjcOverlay *ov, char **c, const c
         /* Schema 2 keys a row by its definition (column 7 its image), schema 1 by class name: two rows for one
          * key are never merged, since which one the runtime would use is not recorded. */
         char key[1024];
+        if (ov) {   /* a row the count below would find one too many, while its line is known */
+            const char *p = objc_map_get(a->rt_class, c[1]);
+            for (; p && *p && strcmp(a->rt_classes[strtoul(p, NULL, 10)].image, c[6]); p += strcspn(p, "\t"), p += *p == '\t') ;
+            if (!p || !*p || !among(a->root_selectors, a->n_root_selectors, c[3]))
+                return objc_fail(a, "witness-mismatch", NULL, 0, "%s:%zu a witness row for %s%s %s in %s, and no class row before it or no such root selector",
+                                 name, lineno, c[2], c[1], c[3], c[6]);
+        }
         snprintf(v, sizeof v, "%s\t%s\t%s", c[4], c[5], c[6]);
         if (a->rt_schema == 2) snprintf(key, sizeof key, "%s\t%s\t%s\t%s", c[1], c[2], c[3], c[6]);
         else snprintf(key, sizeof key, "%s\t%s\t%s", c[1], c[2], c[3]);
@@ -748,6 +755,13 @@ static int runtime_checks(ObjcAnalysis *a, const RuntimeChecks *k) {
     }
     {   /* every definition (schema 2) or class name (schema 1), both kinds, every root selector: no more, no fewer */
         size_t want = a->rt_schema == 2 ? a->n_rt_classes : a->n_rt_names, i, j;
+        for (i = 0; a->n_witness && i < a->n_rt_classes; i++) {
+            const char *ov = objc_overlay_of_image(a, a->rt_classes[i].image);
+            for (j = 0; ov && j < a->n_root_selectors * 2; j++)
+                if (!objc_rt_witness(a, &a->rt_classes[i], j & 1 ? "+" : "-", a->root_selectors[j / 2]))
+                    return objc_fail(a, "witness-mismatch", NULL, 0, "overlay %s/runtime.tsv: no witness row for %s%s %s in %s", ov, j & 1 ? "+" : "-",
+                                     a->rt_classes[i].name, a->root_selectors[j / 2], a->rt_classes[i].image);
+        }
         if (a->n_witness && a->n_witness != want * a->n_root_selectors * 2)
             return objc_fail(a, "witness-mismatch", NULL, 0, "%zu witness rows for %zu classes and %zu root selectors",
                              a->n_witness, want, a->n_root_selectors);
@@ -811,9 +825,35 @@ static int later_than_floor(const char *v) {
     return major > 10 || (major == 10 && minor > 9);
 }
 
-/* Whether eleven-column row C declares an available protocol method or property accessor. */
-static int public_protocol_row(char **c) {
-    return (!strcmp(c[0], "protocol-method") || !strcmp(c[0], "protocol-property-get") || !strcmp(c[0], "protocol-property-set")) && !strcmp(c[8], "0");
+/* The protocols, classes and categories of F, eleven-column rows, that are unavailable, into M; F is then back at its
+ * start. The producer marks such a container's own row and not its members'. A malformed row is the caller's to refuse, and
+ * a name too long for a key is public_member's. */
+static int unavailable_containers(ObjcAnalysis *a, FILE *f, char *line, ObjcMap *m) {
+    while (fgets(line, LINE_MAX_BYTES, f)) {
+        char *c[12], key[1024];
+        int cat;
+        line[strcspn(line, "\n")] = 0;
+        if (split(line, c, 11) != 11 || !strcmp(c[8], "0")) continue;
+        cat = !strcmp(c[0], "category");
+        if (!cat && strcmp(c[0], "protocol") && strcmp(c[0], "class")) continue;
+        if (snprintf(key, sizeof key, "%s\t%s\t%s", c[0], c[2], cat ? c[4] : "-") < (int)sizeof key && objc_map_put(m, key, "1") < 0)
+            return objc_fail(a, "out-of-memory", NULL, 0, "reference map");
+    }
+    rewind(f);
+    return OBJC_OK;
+}
+
+/* Whether eleven-column row C, a member of a class or of a protocol, is available, and what declares it is by GONE
+ * (unavailable_containers). A member whose container's key is too long is not. */
+static int public_member(char **c, const ObjcMap *gone) {
+    char key[1024];
+    int cat = !strncmp(c[10], "category:", 9);
+    if (strcmp(c[8], "0")) return 0;
+    if (snprintf(key, sizeof key, "%s\t%s\t-", !strncmp(c[0], "protocol", 8) ? "protocol" : "class", c[2]) >= (int)sizeof key || objc_map_get(gone, key)) return 0;
+    return !cat || (snprintf(key, sizeof key, "category\t%s\t%s", c[2], c[10] + 9) < (int)sizeof key && !objc_map_get(gone, key));
+}
+static int protocol_member(char **c) {
+    return !strcmp(c[0], "protocol-method") || !strcmp(c[0], "protocol-property-get") || !strcmp(c[0], "protocol-property-set");
 }
 
 /* Overlay OV's public.tsv, what its images' own headers declare: the ov_ maps and pub_proto (report.h). */
@@ -823,11 +863,13 @@ static int load_public(ObjcAnalysis *a, const ObjcOverlay *ov) {
     FILE *f; char *line; size_t lineno = 0, i;
     RefFile rf;
     int status;
+    ObjcMap *gone;
     if ((status = open_rows(a, ov, objc_overlay_file[OBJC_OVERLAY_PUBLIC], &rf, &f, &line))) return status;
+    status = (gone = objc_map_create()) ? unavailable_containers(a, f, line, gone) : objc_fail(a, "out-of-memory", NULL, 0, "overlay");
     while (status == OBJC_OK && fgets(line, LINE_MAX_BYTES, f)) {
         char *c[12], v[1024];
         size_t len = strlen(line);
-        int available;
+        int member;
         lineno++;
         if (!len || line[len - 1] != '\n') { status = objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu unterminated", rf.name, lineno); break; }
         line[len - 1] = 0;
@@ -837,7 +879,7 @@ static int load_public(ObjcAnalysis *a, const ObjcOverlay *ov) {
             status = objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu not a declaration", rf.name, lineno);
             break;
         }
-        available = c[8][0] == '0';
+        member = protocol_member(c) || !strcmp(c[0], "method") || !strcmp(c[0], "property-get") || !strcmp(c[0], "property-set");
         if (!strcmp(c[0], "method") || !strcmp(c[0], "protocol-method")) status = objc_note_selector_result(a, c[4], objc_encoding_memory_result(c[5]));
         if (status) break;
         if (!strcmp(c[0], "conformance") || !strcmp(c[0], "protocol-inherits")) {
@@ -845,14 +887,15 @@ static int load_public(ObjcAnalysis *a, const ObjcOverlay *ov) {
             if (snprintf(v, sizeof v, "%s\t%s", c[2], c[4]) >= (int)sizeof v) status = objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu too long", rf.name, lineno);
             else if (objc_strv_push(conf ? &a->ov_conforms : &a->ov_inherits, conf ? &a->n_ov_conforms : &a->n_ov_inherits, v))
                 status = objc_fail(a, "out-of-memory", NULL, 0, "overlay");
-        } else if (public_protocol_row(c)) status = map_put3(a, a->pub_proto, c[2], c[3], c[4], "1");
-        else if (available && (!strcmp(c[0], "method") || !strcmp(c[0], "property-get") || !strcmp(c[0], "property-set")))
-            status = map_put3(a, a->ov_public, c[2], c[3], c[4], "1");
-        else if (available && !strcmp(c[0], "class") && objc_map_put(a->ov_public_class, c[2], "1") < 0)
+        } else if (member) {
+            if (snprintf(v, sizeof v, "%s\t%s\t%s", c[2], c[3], c[4]) >= (int)sizeof v) status = objc_fail(a, "malformed-overlay", NULL, 0, "%s:%zu too long", rf.name, lineno);
+            else if (public_member(c, gone) && objc_map_put(protocol_member(c) ? a->pub_proto : a->ov_public, v, "1") < 0)
+                status = objc_fail(a, "out-of-memory", NULL, 0, "overlay");
+        } else if (!strcmp(c[0], "class") && !strcmp(c[8], "0") && objc_map_put(a->ov_public_class, c[2], "1") < 0)
             status = objc_fail(a, "out-of-memory", NULL, 0, "overlay");
     }
     if (status == OBJC_OK && ferror(f)) status = objc_fail(a, "unreadable-reference", NULL, 0, "%s: read error", rf.name);
-    free(line); fclose(f);
+    objc_map_destroy(gone); free(line); fclose(f);
     return status;
 }
 
@@ -860,7 +903,10 @@ static int load_sdk(ObjcAnalysis *a, const char *name, ObjcMap *methods, ObjcMap
     FILE *f; char *line; size_t lineno = 0;
     RefFile rf;
     int status;
+    ObjcMap *gone = NULL;
     if ((status = open_rows(a, NULL, name, &rf, &f, &line))) return status;
+    if (a->n_overlays && methods == a->fl_method)
+        status = (gone = objc_map_create()) ? unavailable_containers(a, f, line, gone) : objc_fail(a, "out-of-memory", NULL, 0, "sdk");
     while (status == OBJC_OK && fgets(line, LINE_MAX_BYTES, f)) {
         char *c[12], v[1024];
         size_t len = strlen(line);
@@ -881,8 +927,8 @@ static int load_sdk(ObjcAnalysis *a, const char *name, ObjcMap *methods, ObjcMap
         } else if (!strcmp(c[0], "class")) {
             snprintf(v, sizeof v, "%s\t%s\t%s", c[4], c[6], c[1]);
             if (objc_map_put(classes, c[2], v) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "sdk class");
-        } else if (a->n_overlays && methods == a->fl_method && public_protocol_row(c)) {
-            status = map_put3(a, a->pub_proto, c[2], c[3], c[4], "1");
+        } else if (gone && protocol_member(c)) {
+            if (public_member(c, gone)) status = map_put3(a, a->pub_proto, c[2], c[3], c[4], "1");
         } else if (methods == a->nw_method && !strcmp(c[0], "protocol-method")) {
             if (!strcmp(c[10], "protocol:required")) status = map_put3(a, a->nw_proto_encoding, c[2], c[3], c[4], c[5]);
         } else if (!strcmp(c[0], "conformance") || !strcmp(c[0], "protocol-inherits")) {
@@ -894,7 +940,7 @@ static int load_sdk(ObjcAnalysis *a, const char *name, ObjcMap *methods, ObjcMap
         }
     }
     if (status == OBJC_OK && ferror(f)) status = objc_fail(a, "unreadable-reference", NULL, 0, "%s: read error", name);
-    free(line); fclose(f);
+    objc_map_destroy(gone); free(line); fclose(f);
     return status;
 }
 

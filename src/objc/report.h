@@ -427,9 +427,9 @@ typedef struct {
     struct ObjcSelfImp *self_imps; size_t n_self_imps;   /* method-self.c */
     ObjcOverlay *overlays; size_t n_overlays;   /* --overlay, sorted by name; the maps below are NULL without one */
     ObjcMap *ov_image;            /* overlay image ID -> overlay name */
-    ObjcMap *ov_public;           /* public.tsv: "class\tkind\tselector" -> "1", each available method or property accessor */
+    ObjcMap *ov_public;           /* public.tsv: "class\tkind\tselector" -> "1", each method or property accessor that is available, as is its class or category */
     ObjcMap *ov_public_class;     /* public.tsv: class -> "1", each available one */
-    ObjcMap *pub_proto;           /* public.tsv and the floor SDK: "protocol\tkind\tselector" -> "1", available ones */
+    ObjcMap *pub_proto;           /* public.tsv and the floor SDK: "protocol\tkind\tselector" -> "1", available ones of available protocols */
     char **ov_conforms; size_t n_ov_conforms;   /* public.tsv: "class\tprotocol" */
     char **ov_inherits; size_t n_ov_inherits;   /* public.tsv: "protocol\tprotocol it inherits" */
     ObjcMap *rt_method_collides;  /* "class\tkind\tselector" -> "IMAGE and IMAGE": definitions with no known order */
