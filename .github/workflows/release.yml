@@ -332,9 +332,9 @@ jobs:
           cat "$RUNNER_TEMP/ctest.log"
           [ "$rc" -eq 0 ] || exit "$rc"
           # Allowed not to run here, each only for the reason its last SKIP line must give:
-          #   patch_equivalence_test: Apple's stock originals are never committed, and until stevedore and shipyard
-          #     release bzip2 package reading nothing here fetches them; the commit that wires that fetch into CI
-          #     retires this allowance (here and in on-mavericks)
+          #   patch_equivalence_test: Apple's stock originals are never committed and nothing here has them; it runs in
+          #     the 10.9 guest (on-mavericks), on copies of the guest's own files at each manifest's base, and the
+          #     engine's unit tests run here
           why() {
             case "$1" in
               patch_equivalence_test) echo "SKIP: DRYDOCK_PATCH_ORIGINALS is not set" ;;
@@ -541,16 +541,12 @@ jobs:
             #   rebase_oracle_test: its oracle is the Command Line Tools' dyldinfo
             #   apple_silicon_signing_test: it measures arm64 on Apple Silicon; modern-smoke runs it
             #   macfuse_golden_test: the guest is handed no macFUSE tarball; the modern-smoke and linux jobs fetch it and run it
-            #   patch_equivalence_test: Apple's stock originals are never committed, and until stevedore and shipyard
-            #     release bzip2 package reading nothing hands them to the guest; the commit that wires that fetch into CI
-            #     retires this allowance (here and in the linux job)
             why() {
               case "$1" in
                 x86len_oracle_test) echo "SKIP: no cctools otool here" ;;
                 rebase_oracle_test) echo "SKIP: no dyldinfo here" ;;
                 apple_silicon_signing_test) echo "SKIP: cannot execute arm64 on this host" ;;
                 macfuse_golden_test) echo "SKIP: macfuse_golden_test: no MACFUSE_DEBUG_TBZ" ;;
-                patch_equivalence_test) echo "SKIP: DRYDOCK_PATCH_ORIGINALS is not set" ;;
                 *) return 1 ;;
               esac
             }
@@ -584,7 +580,7 @@ jobs:
               grep -qx apple_silicon_signing_test "$TMPDIR/skipped" \
                 || { echo "the $name suite's did-not-run list does not name apple_silicon_signing_test: has ctest's output changed?"; return 1; }
               while read -r t; do
-                want="$(why "$t")" || { echo "$t did not run, and the guest allows that only of x86len_oracle_test, rebase_oracle_test, apple_silicon_signing_test, macfuse_golden_test and patch_equivalence_test"; return 1; }
+                want="$(why "$t")" || { echo "$t did not run, and the guest allows that only of x86len_oracle_test, rebase_oracle_test, apple_silicon_signing_test and macfuse_golden_test"; return 1; }
                 said="$(awk -v t="$t" '$0 ~ "^[0-9]+/[0-9]+ Test: " t "$" { f = 1; next } f && /^<end of output>$/ { exit } f && /^SKIP/ { s = $0 } END { print s }' "$NATIVE/Testing/Temporary/LastTest.log")"
                 case "$said" in "$want"*) echo "did not run, as allowed: $t ($said)" ;;
                   *) echo "$t did not run, saying '${said:-nothing}', not '$want'"; return 1 ;; esac
@@ -600,11 +596,17 @@ jobs:
                 echo "row did not run, as allowed: $r"
               done < "$TMPDIR/rows"
             }
-            must suite native
+            # patch_equivalence_test reads its originals from the guest's own / (13F1911, stock at every manifest's base):
+            # each target is copied into the test's scratch root and hash-checked against its base before anything is
+            # applied, and drydock-patch writes only under --root on that copy; the live /System is never written.
+            # A file at base is Apple's stock file, wherever it was read from (Apple's pkgs vouch for each base, by hand:
+            # tests/patch/fetch-originals.sh). REQUIRE makes a target that is missing or not at base fail by name.
+            # ctest hands it DRYDOCK_PATCH: this build's, then the installed one through DRYDOCK_TOOL_DIR's tool-dir.
+            must suite native DRYDOCK_PATCH_ORIGINALS=/ DRYDOCK_PATCH_REQUIRE_ORIGINALS=1
             # The installed tools: the suites are handed them, with this build's fixture helpers (tool_dir_test).
             shipyard-cmake --preset x86_64 -DDRYDOCK_TOOL_DIR="$INSTALLED"
             shipyard-cmake --build --preset x86_64
-            must suite installed DRYDOCK_TOOL_DIR="$INSTALLED"
+            must suite installed DRYDOCK_TOOL_DIR="$INSTALLED" DRYDOCK_PATCH_ORIGINALS=/ DRYDOCK_PATCH_REQUIRE_ORIGINALS=1
             must sh tests/characterize.sh "$NATIVE" check
             must sh tests/characterize.sh "$INSTALLED" check
             must sh tests/equivalence.sh produce "$INSTALLED" eq/inputs out/macos-x86_64

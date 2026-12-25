@@ -80,12 +80,14 @@ has "the guest asserts the installed manifest's version" "$vm" "Print :version"
 has "the guest's suite runs with x86_64 skips fatal, the not-in-guest tests excluded" "$vm" \
   'env DRYDOCK_REQUIRE_EXEC=x86_64 "$@" shipyard-ctest --preset x86_64 -LE not-in-guest --output-on-failure > "$log" 2>&1 || status=$?'
 has "the guest's suite fails the job when ctest fails" "$vm" '[ "$status" -eq 0 ] || {'
-has "the guest runs the suite on its native build" "$vm" "must suite native
+has "the guest runs the suite on its native build, patch_equivalence_test on its own / and required to pass" "$vm" \
+  "must suite native DRYDOCK_PATCH_ORIGINALS=/ DRYDOCK_PATCH_REQUIRE_ORIGINALS=1
 "
 has "the guest configures the native build to hand the suites the installed tools" "$vm" \
   'shipyard-cmake --preset x86_64 -DDRYDOCK_TOOL_DIR="$INSTALLED"'
-has "the guest runs the suite again on the installed tools, telling tool_dir_test" "$vm" \
-  'must suite installed DRYDOCK_TOOL_DIR="$INSTALLED"'
+has "the guest runs the suite again on the installed tools, telling tool_dir_test, patch_equivalence_test required" "$vm" \
+  'must suite installed DRYDOCK_TOOL_DIR="$INSTALLED" DRYDOCK_PATCH_ORIGINALS=/ DRYDOCK_PATCH_REQUIRE_ORIGINALS=1
+'
 has "a test that did not run in the guest fails the job unless allowed" "$vm" "/did not run:/"
 has "the did-not-run parse has a positive control: apple_silicon_signing_test, which no Intel Mac runs" "$vm" \
   'grep -qx apple_silicon_signing_test "$TMPDIR/skipped"'
@@ -95,9 +97,8 @@ allowed=$(printf '%s\n' "$vm" | sed -n 's/^ *\([a-z0-9_]*\)) echo "\(SKIP: [^"]*
 want_allowed="x86len_oracle_test: SKIP: no cctools otool here
 rebase_oracle_test: SKIP: no dyldinfo here
 apple_silicon_signing_test: SKIP: cannot execute arm64 on this host
-macfuse_golden_test: SKIP: macfuse_golden_test: no MACFUSE_DEBUG_TBZ
-patch_equivalence_test: SKIP: DRYDOCK_PATCH_ORIGINALS is not set"
-[ "$allowed" = "$want_allowed" ] && ok "the guest allows exactly five tests not to run, each for one reason" \
+macfuse_golden_test: SKIP: macfuse_golden_test: no MACFUSE_DEBUG_TBZ"
+[ "$allowed" = "$want_allowed" ] && ok "the guest allows exactly four tests not to run, each for one reason" \
   || bad "the guest's allow-list is '$allowed'"
 has "a row that says SKIP or N/A in a test that ran fails the job unless allowed" "$vm" \
   'row_allowed "$r" || { echo "$r: a row did not run, and the guest does not allow that"; return 1; }'
@@ -112,9 +113,10 @@ why_rows=$(printf '%s\n' "$vm" | awk '/^ *# Rows of tests that ran, allowed/ { f
 for t in bake_mavericks_shim_test codesign_order_test insert_dylib_test fixture_toolchain_test objc_report symbol_rename_test tool_dir_test wrapper_test; do
   has "the guest says why $t's rows may not run" "$why_rows" "$t "
 done
-for t in x86len_oracle_test rebase_oracle_test apple_silicon_signing_test macfuse_golden_test patch_equivalence_test; do
+for t in x86len_oracle_test rebase_oracle_test apple_silicon_signing_test macfuse_golden_test; do
   has "the guest says why $t may not run" "$vm" "#   $t: "
 done
+lacks "patch_equivalence_test must run in the guest" "$vm" "patch_equivalence_test)"
 lacks "legacysupport_rename_test must run in the guest" "$vm" "legacysupport_rename_test)"
 has "the guest hands legacysupport_rename_test MacPorts' library" "$vm" \
   'export LEGACYSUPPORT_A="$mls/usr/local/mavergreen/legacysupport/lib/libMacportsLegacySupport.a"'
@@ -156,8 +158,8 @@ has "Linux's allowed test must have skipped for its stated reason, its last SKIP
   'f && /^SKIP/ { s = $0 } END { print s }'"' \"\$LINUX_BUILD_DIR/Testing/Temporary/LastTest.log\""
 allowed=$(printf '%s\n' "$lx" | sed -n 's/^ *\([a-z0-9_]*\)) echo "\(SKIP[^"]*\)" ;;$/\1: \2/p')
 [ "$allowed" = "patch_equivalence_test: SKIP: DRYDOCK_PATCH_ORIGINALS is not set" ] \
-  && ok "Linux allows exactly one test not to run, until CI fetches Apple's originals" || bad "Linux's allow-list is '$allowed'"
-has "Linux says why patch_equivalence_test may not run, and what retires that" "$lx" "#   patch_equivalence_test: "
+  && ok "Linux allows exactly one test not to run: equivalence runs in the 10.9 guest" || bad "Linux's allow-list is '$allowed'"
+has "Linux says why patch_equivalence_test may not run, and where it runs" "$lx" "#   patch_equivalence_test: "
 for t in verdict_javafx verdict_kotlin; do
   lacks "the linux job's allow-list does not let $t skip" "$lx" "$t"
   lacks "the guest's allow-list does not let $t skip" "$vm" "$t"
