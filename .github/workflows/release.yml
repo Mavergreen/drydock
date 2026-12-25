@@ -426,7 +426,9 @@ jobs:
   on-mavericks:
     needs: [build]
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    # platform: the 10.9 guest builds Drydock and runs its whole suite twice (native, then the installed tools):
+    #           main's green 51685220091 took 167 minutes, and Renovate's 51686512086 hit 180 in its second build.
+    timeout-minutes: 300
     permissions:
       contents: read
       packages: write   # mavericks-vm's shared image cache
