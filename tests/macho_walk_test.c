@@ -148,11 +148,23 @@ static void bad(int is64) {
     CHECK(mw_read(b, N, &f) == -1);
     free(b);
 
-    /* nsects whose product with sizeof(section_64)==80 wraps 32 bits (0x3333334*80 = 0x100000020) */
+    /* nsects whose product with sizeof(section_64)==80 wraps 32 bits: 0x3333334*80 = 0x100000040, so a 32-bit
+     * multiply would want cmdsize 72 + 0x40 = 136. The lone segment's cmdsize IS 136 and everything else is well
+     * formed, so only the exact (64-bit) check refuses it; the same image with nsects 0 and cmdsize 72 is read. */
     if (is64) {
-        b = build(is64, 1, &soc, &hdrsz);
-        v = 0x03333334u;
-        put(b, hdrsz + offsetof(struct segment_command_64, nsects), &v, 4);
+        struct mach_header_64 h; struct segment_command_64 s;
+        b = calloc(1, N);
+        memset(&h, 0, sizeof h); memset(&s, 0, sizeof s);
+        h.magic = MH_MAGIC_64; h.cputype = CPU_TYPE_X86_64; h.cpusubtype = 3; h.ncmds = 1;
+        s.cmd = LC_SEGMENT_64; strcpy(s.segname, "__TEXT"); s.filesize = N;
+        s.cmdsize = (uint32_t)sizeof s; s.nsects = 0; h.sizeofcmds = s.cmdsize;
+        put(b, 0, &h, sizeof h); put(b, sizeof h, &s, sizeof s);
+        CHECK(mw_read(b, N, &f) == 0);
+        s.nsects = 0x03333334u;
+        s.cmdsize = (uint32_t)(sizeof s + (uint32_t)(s.nsects * (uint32_t)sizeof(struct section_64)));
+        CHECK(s.cmdsize == 136);
+        h.sizeofcmds = s.cmdsize;
+        put(b, 0, &h, sizeof h); put(b, sizeof h, &s, sizeof s);
         CHECK(mw_read(b, N, &f) == -1);
         free(b);
 
