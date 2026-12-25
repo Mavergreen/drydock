@@ -954,6 +954,12 @@ target_compile_options(macho_walk_test PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(macho_walk_test PRIVATE drydockcore)
 drydock_add_test(NAME macho_walk_test COMMAND macho_walk_test)
 
+# src/patch_manifest.c: every refusal, and a good manifest, written to a temp dir.
+add_executable(patch_manifest_test tests/patch_manifest_test.c)
+target_compile_options(patch_manifest_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(patch_manifest_test PRIVATE drydockcore)
+drydock_add_test(NAME patch_manifest_test COMMAND patch_manifest_test)
+
 # Hermetic tests for src/edit.c's execution model -- statements apply in
 # order, a failure part-way writes nothing, a dry run writes nothing but still
 # verifies -- against a synthetic image built by hand, same reasoning as
