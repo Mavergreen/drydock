@@ -135,6 +135,13 @@ static char *wa_temp(const char *target, const char *meta, int umask_mode, unsig
      * UF_COMPRESSED stays off because the temp holds uncompressed bytes. */
     if (!failed && have_meta && (flags & WA_KEEP_FLAGS)) {
         unsigned want = (unsigned)ist.st_flags & ~(unsigned)SF_SETTABLE & ~(unsigned)UF_COMPRESSED;
+#ifdef SF_SYNTHETIC
+        /* platform: SDKs after 10.9 shrink SF_SETTABLE to 0x3fff0000 and name the top two bits SF_SYNTHETIC
+         * (0xc0000000, SF_DATALESS among them): read-only flags the kernel reports but keeps out of
+         * SF_SUPPORTED, so that chflags setting them fails (sys/stat.h says so). 10.9's SDK has no
+         * SF_SYNTHETIC; its SF_SETTABLE, 0xffff0000, already covers those bits. */
+        want &= ~(unsigned)SF_SYNTHETIC;
+#endif
         if (want && fchflags(tfd, want) != 0) { perror("fchflags"); failed = 1; }
     }
 #endif

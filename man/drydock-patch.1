@@ -92,8 +92,7 @@ A crash between renames can leave the set mixed, some files patched and some not
 A target that someone else changed during the run is refused or, during a rollback, left alone and named.
 .PP
 The new file keeps the old one\(aqs mode, extended attributes, and, when run as root, its owner: if the owner cannot be kept, the target is refused.
-It keeps the file\(aqs user flags (\fBUF_\fR, such as \fBhidden\fR or \fBnodump\fR) except \fBcompressed\fR; a target with the user or system \fBimmutable\fR or \fBappend\fR flag is refused; every other system flag (\fBSF_\fR, such as \fBarchived\fR) is dropped.
-That holds where the SDK\(aqs \fBSF_SETTABLE\fR mask is 0xffff0000, as in 10.9\(aqs; newer SDKs make it 0x3fff0000, so a tool built with one of them keeps the top two bits, which macOS reserves for read-only synthetic flags.
+It keeps the file\(aqs user flags (\fBUF_\fR, such as \fBhidden\fR or \fBnodump\fR) except \fBcompressed\fR; a target with the user or system \fBimmutable\fR or \fBappend\fR flag is refused; every other system flag (\fBSF_\fR, such as \fBarchived\fR), the read-only synthetic ones included, is dropped.
 Timestamps are not preserved.
 No ACLs are preserved, because Apple\(aqs 10.9 system files carry none (checked on 10.9.5, build 13F1911).
 Those files are HFS+-compressed (\fBdecmpfs\fR), and a patched file is written uncompressed: larger on disk, with the same contents.
