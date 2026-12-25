@@ -140,11 +140,45 @@ static void bad(int is64) {
     CHECK(mw_read(b, N, &f) == -1 && mw_place_of(b, N, 0, &p) == -1);
     free(b);
 
-    /* nsects overflow: cmdsize no longer matches, even when nsects*sizeof wraps 32 bits */
+    /* nsects far past what cmdsize covers */
     b = build(is64, 1, &soc, &hdrsz);
     v = 0xffffffffu;
     put(b, hdrsz + (is64 ? offsetof(struct segment_command_64, nsects)
                          : offsetof(struct segment_command, nsects)), &v, 4);
+    CHECK(mw_read(b, N, &f) == -1);
+    free(b);
+
+    /* nsects whose product with sizeof(section_64)==80 wraps 32 bits (0x3333334*80 = 0x100000020) */
+    if (is64) {
+        b = build(is64, 1, &soc, &hdrsz);
+        v = 0x03333334u;
+        put(b, hdrsz + offsetof(struct segment_command_64, nsects), &v, 4);
+        CHECK(mw_read(b, N, &f) == -1);
+        free(b);
+
+        /* cmdsize 20: a multiple of 4 but not of 8 */
+        b = build(is64, 1, &soc, &hdrsz);
+        v = (uint32_t)(soc + 4);
+        put(b, offsetof(struct mach_header, sizeofcmds), &v, 4);
+        v = 20; put(b, hdrsz + soc - 16 + 4, &v, 4);
+        CHECK(mw_read(b, N, &f) == -1);
+        free(b);
+    }
+
+    /* ncmds larger than the commands present */
+    b = build(is64, 1, &soc, &hdrsz);
+    v = 4; put(b, offsetof(struct mach_header, ncmds), &v, 4);
+    CHECK(mw_read(b, N, &f) == -1);
+    free(b);
+
+    /* a second LC_CODE_SIGNATURE */
+    b = build(is64, 1, &soc, &hdrsz);
+    {
+        struct linkedit_data_command l = { LC_CODE_SIGNATURE, sizeof l, 0x340, 0x40 };
+        put(b, hdrsz + soc, &l, sizeof l);
+        v = 4; put(b, offsetof(struct mach_header, ncmds), &v, 4);
+        v = (uint32_t)(soc + 16); put(b, offsetof(struct mach_header, sizeofcmds), &v, 4);
+    }
     CHECK(mw_read(b, N, &f) == -1);
     free(b);
 

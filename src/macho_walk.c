@@ -46,7 +46,7 @@ static int read_hdr(const uint8_t *s, size_t n, hdr_info *h) {
     h->f.cpusubtype = rd32(s + 8);
     h->ncmds = rd32(s + 16);
     h->sizeofcmds = rd32(s + 20);
-    if (h->hdrsz + (size_t)h->sizeofcmds > n) return -1;
+    if ((size_t)h->sizeofcmds > n - h->hdrsz) return -1;   /* n >= hdrsz, checked above */
     return 0;
 }
 

@@ -16,7 +16,7 @@ target_compile_definitions(drydockcore PRIVATE
 target_include_directories(drydockcore PUBLIC src)
 target_include_directories(drydockcore PUBLIC vendor/puff vendor/utf8proc)
 target_compile_options(drydockcore PRIVATE -O2 -Wall)
-set_source_files_properties(src/walk.c src/walk_zip.c src/walk_asar.c src/walk_links.c PROPERTIES COMPILE_OPTIONS "-Wextra;-Werror")
+set_source_files_properties(src/walk.c src/walk_zip.c src/walk_asar.c src/walk_links.c src/macho_walk.c PROPERTIES COMPILE_OPTIONS "-Wextra;-Werror")
 
 # ALL SIX historical tools are now /bin/sh WRAPPERS around drydock-macho-rewrite. Each keeps its original installed name, because
 # mavericksforever.com/claude/install.sh fetches patch_macho, change_dylib and
