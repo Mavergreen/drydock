@@ -880,6 +880,15 @@ for n in 0 1 2 3; do
     *) measured "entry tail form $n" ;;
   esac
 done
+# spec: src/objc/macho-reader.c transfer_values -- a conditional tail call's callee never returns here, so its fallthrough keeps
+#       a frame slot an escaped frame address may reach; a call does not (tests/objc/fixtures/kill-tail.S).
+for n in 0 1; do
+  fxcc -DFORM="$n" "$FX/kill-tail.S" -o "$T/kill-tail$n" -framework Foundation -lobjc
+  read_refs "$T/kill-tail$n"
+  case $n in 0) want=selref:string ;; 1) want=unknown:- ;; esac
+  got=$(awk -F '\t' '$2 == "dispatch-call" && $11 == "_kill_tail" { print $13 }' "$T/out" | sed 's/:0x[0-9a-f]*:/:/')
+  [ "$got" = "$want" ] || fail "kill tail form $n: the send's selector reads '$got', want '$want'"
+done
 # spec: src/objc/macho-reader.c entry_escapes -- at a merged send whose meet has no selector, the entry point's registers are
 #       weighed per incoming path against that path's own bound (tests/objc/fixtures/merged-send-arg.S, upstream iTerm2
 #       3.0.15's -[iTermEditKeyActionWindowController ok:]): a copy in rdx where every path's selector takes no parameter
