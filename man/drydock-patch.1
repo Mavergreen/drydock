@@ -31,7 +31,7 @@ a line \fBMANIFEST: PATH at base|result; result|base simulated and hash-checked;
 .IP \[bu] 2
 one line per hunk, \fBhunk N ARCH 0xOFF LEN SEG,SECT\fR, where \fBSEG,SECT\fR is \fB\-\fR for the header and load commands, \fB(no segment)\fR for bytes in no segment, \fB?\fR where the place cannot be worked out, and \fBSEG,\-\fR for a segment with no section there;
 .IP \[bu] 2
-one line per group, \fBgroup N (K hunks): LABEL...\fR, saying \fB(no labels)\fR when it has none and ending in \fB[from PATH]\fR when it names a report.
+one line per group, \fBgroup N (1 hunk): LABEL...\fR or \fBgroup N (K hunks): LABEL...\fR, saying \fB(no labels)\fR when it has none and ending in \fB[from PATH]\fR when it names a report.
 .TP
 \fBapply\fR
 For a target at \fBbase\fR, applies the hunks and replaces the file.
@@ -63,7 +63,7 @@ source AUTHOR TERMS
 base sha256 HEX64 BUILD
 result sha256 HEX64
 signature removed|stale|unchanged
-group [from=PATH] [LABEL...]
+group [from=PATH[:LINES]] [LABEL...]
 hunk ARCH 0xOFF EXPECTHEX REPLACEHEX
 \fR
 .fi
@@ -73,7 +73,7 @@ hunk ARCH 0xOFF EXPECTHEX REPLACEHEX
 \fBtarget\fR is an absolute path.
 \fBsource\fR credits the patch's author and the terms it was given under.
 \fBBUILD\fR is the OS build \fBbase\fR is the hash of.
-A \fBgroup\fR starts a set of hunks, with any labels (such as CVE ids) that go with them; \fBfrom=PATH\fR names the report the labels came from, when it is not the installer.
+A \fBgroup\fR starts a set of hunks, with any labels (such as CVE ids) that go with them; \fBfrom=PATH[:LINES]\fR names the report, and optionally its lines, the labels came from, when it is not the installer.
 A \fBhunk\fR belongs to the most recent \fBgroup\fR, and one before any group is refused.
 .PP
 \fBARCH\fR names a slice of a fat file, and for a thin file must be the file\(aqs own architecture, with the slice being the whole file.
@@ -81,7 +81,7 @@ A \fBhunk\fR belongs to the most recent \fBgroup\fR, and one before any group is
 \fBEXPECTHEX\fR must be what the file holds there, and \fBREPLACEHEX\fR the same number of bytes to put there.
 Hunks that overlap are refused.
 .PP
-\fBsignature\fR declares what the patch does to the slice\(aqs code signature: \fBremoved\fR if the result has no \fBLC_CODE_SIGNATURE\fR, \fBstale\fR if it has one that a hunk made wrong, \fBunchanged\fR otherwise.
+\fBsignature\fR declares what the patch does to the slice\(aqs code signature: \fBremoved\fR if the base had an \fBLC_CODE_SIGNATURE\fR and the result has none, \fBstale\fR if it has one that a hunk made wrong, \fBunchanged\fR otherwise.
 \fBverify\fR computes the outcome from the result\(aqs load commands, and refuses a manifest that disagrees, or whose slices disagree with each other.
 \fBdrydock\-patch\fR never signs anything.
 .SH REPLACEMENT, AND WHAT IS PRESERVED
@@ -92,7 +92,7 @@ A crash between renames can leave the set mixed, some files patched and some not
 A target that someone else changed during the run is refused or, during a rollback, left alone and named.
 .PP
 The new file keeps the old one\(aqs mode, extended attributes, and, when run as root, its owner: if the owner cannot be kept, the target is refused.
-It keeps its file flags except \fBimmutable\fR and \fBappend\fR, which refuse the target, and \fBcompressed\fR.
+It keeps the file\(aqs user flags (\fBUF_\fR, such as \fBhidden\fR or \fBnodump\fR) except \fBcompressed\fR; a target with the user or system \fBimmutable\fR or \fBappend\fR flag is refused; every other system flag (\fBSF_\fR, such as \fBarchived\fR) is dropped.
 Timestamps are not preserved.
 No ACLs are preserved, because Apple\(aqs 10.9 system files carry none (checked on 10.9.5, build 13F1911).
 Those files are HFS+-compressed (\fBdecmpfs\fR), and a patched file is written uncompressed: larger on disk, with the same contents.
@@ -105,6 +105,7 @@ a file with more than one hard link;
 the same file named twice.
 .PP
 A parent directory replaced with a symlink between these checks and the write is not detected.
+Before it is staged and again before it is renamed, a target is re-checked by its \fBstat\fR fields (device, inode, size and modification time), not by its contents, so a same-size change within the same second (HFS+ keeps whole-second times) is not detected either.
 Run \fBdrydock\-patch\fR on a quiescent system.
 .SH EXIT STATUS
 .IP \[bu] 2
