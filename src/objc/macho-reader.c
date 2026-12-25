@@ -2951,7 +2951,8 @@ static int scan_function(Slice *s, const Sect *x, uint64_t lo, uint64_t hi,
         int call = 0, jump = 0, through_ptr = 0, rk;
         const Ptr *p = NULL;
         if ((rk = objc_x86_rel_transfer(in, &target))) {
-            call = rk == OBJC_REL_CALL; jump = !call;
+            call = rk == OBJC_REL_CALL;
+            jump = !call && !(rk == OBJC_REL_COND && target >= lo && target < hi);   /* not a branch inside the function */
         } else if ((objc_x86_is_ff(in, 2) || objc_x86_is_ff(in, 4)) && in->riprel) {
             target = in->riptarget; call = objc_x86_is_ff(in, 2); jump = !call; through_ptr = 1;
         } else if ((objc_x86_is_ff(in, 2) || objc_x86_is_ff(in, 4)) && in->mod == 3) {
