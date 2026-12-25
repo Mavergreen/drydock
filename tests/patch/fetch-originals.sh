@@ -12,8 +12,9 @@
 #          A package inside a disk image (URL longboat-media:VERSION:DMG-SHA256:PATH) is not fetched: it is taken out
 #          by hand, `longboat media fetch VERSION`, then hdiutil, into the cache path above, where its SHA-256 is
 #          checked; without it there, the script stops (2) saying so.
-#          Today pkg_read.sh cannot read them: the fix is in stevedore (bzip2 xar entries) and in shipyard's
-#          pkg_read.sh (its payload step runs gzip -dc, which GNU gzip will not do on a bzip2 cpio).
+#          These packages' Bom and PackageInfo are bzip2 xar entries and their Payloads bzip2 cpio, so reading
+#          them takes shipyard v1.0.1269 or later, whose pkg_read.sh runs stevedore 20261225.1 or later
+#          (`stevedore decompress`); an older pkg_read.sh fails, and the script stops (2) saying so.
 set -eu
 LC_ALL=C; export LC_ALL
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -71,7 +72,7 @@ echo "$combos" | while read -r name comp; do
     set -- "$@" ".$t"
   done
   sh "$@" || {
-    echo "fetch-originals: pkg_read.sh could not read $CACHE/pkgs/$sha/$name.pkg (see above); these pkgs need a stevedore and a shipyard pkg_read.sh that read bzip2 xar entries and bzip2 cpio payloads" >&2
+    echo "fetch-originals: pkg_read.sh could not read $CACHE/pkgs/$sha/$name.pkg (see above); Apple's bzip2 pkgs need shipyard v1.0.1269 or later (stevedore 20261225.1 or later)" >&2
     exit 2; }
 done || exit 2
 
