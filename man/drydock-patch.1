@@ -1,0 +1,114 @@
+.TH DRYDOCK-PATCH 1 "2026-12-25" "Drydock" "User Commands"
+.SH NAME
+drydock\-patch \- apply and remove hash-verified, same-size byte patches to Apple system Mach-O files
+.SH SYNOPSIS
+.B drydock\-patch
+.RI "[\-\-root DIR] status|verify|apply|remove MANIFEST..."
+.br
+.B drydock\-patch \-\-version
+.SH DESCRIPTION
+\fBdrydock\-patch\fR changes the bytes of Apple\(aqs own Mach-O files, such as the security fixes OS X 10.9 never received, from one \fBMANIFEST\fR per target file.
+A manifest names the target, the SHA-256 the file must have before (\fBbase\fR) and after (\fBresult\fR), and the hunks that turn one into the other.
+Every hunk replaces bytes with the same number of bytes, so the file\(aqs size and layout never change.
+It reads, hashes and patches each target in memory first, and writes nothing unless every target passes.
+It never writes to a file whose SHA-256 is neither \fBbase\fR nor \fBresult\fR.
+It runs on macOS and Linux.
+.PP
+Every \fBMANIFEST\fR is read and checked before any target is read.
+A manifest it refuses, or cannot read, stops the run with nothing touched.
+.SH VERBS
+.TP
+\fBstatus\fR
+Prints one line per target, \fBPATH base HASH\fR, \fBPATH patched HASH\fR or \fBPATH other HASH\fR, from the SHA-256 of the whole file and nothing else.
+Exits 1 if any target is \fBother\fR.
+.TP
+\fBverify\fR
+Writes nothing.
+Checks that each target is at \fBbase\fR or \fBresult\fR, that each hunk\(aqs expected bytes are there, that applying (or removing) the hunks in memory gives the other hash, and that the manifest\(aqs \fBsignature\fR declaration matches the result\(aqs load commands.
+Then prints one line per hunk, \fBhunk N ARCH 0xOFF LEN SEG,SECT\fR, where \fBSEG,SECT\fR is \fB\-\fR for the header and load commands, and one summary line per group with its labels.
+.TP
+\fBapply\fR
+For a target at \fBbase\fR, applies the hunks and replaces the file.
+A target already at \fBresult\fR is reported \fBalready applied\fR and left alone.
+A target at neither hash is refused.
+.TP
+\fBremove\fR
+The reverse: for a target at \fBresult\fR, inverts the hunks, checks the \fBbase\fR hash, and replaces the file.
+A target already at \fBbase\fR is reported \fBalready removed\fR.
+Both ends are pinned by hash, so no copy of the original is stored.
+.SH OPTIONS
+.TP
+\fB\-\-root\fR \fIDIR\fR
+Prefixes every target path with \fIDIR\fR.
+This is how the tests run, on a staged tree.
+Do not point it at the live system: nothing here is meant to be tried there.
+.TP
+\fB\-\-version\fR
+Prints the version and exits 0.
+.SH MANIFEST FORMAT
+One directive per line; \fB#\fR starts a comment; words are split as the shell does.
+Hex is lowercase only, with no \fBz\fR runs, and an uppercase digit, a carriage return or a relative \fBtarget\fR is refused, naming \fBFILE:LINE\fR.
+.IP
+.nf
+format drydock\-patch 1
+target /System/Library/Frameworks/X.framework/Versions/A/X
+source AUTHOR TERMS
+base sha256 HEX64 BUILD
+result sha256 HEX64
+signature removed|stale|unchanged
+group [from=PATH] [LABEL...]
+hunk ARCH 0xOFF EXPECTHEX REPLACEHEX
+\fR
+.fi
+.PP
+\fBformat\fR comes first.
+\fBformat\fR, \fBtarget\fR, \fBsource\fR, \fBbase\fR, \fBresult\fR and \fBsignature\fR each appear exactly once.
+\fBtarget\fR is an absolute path.
+\fBsource\fR credits the patch's author and the terms it was given under.
+\fBBUILD\fR is the OS build \fBbase\fR is the hash of.
+A \fBgroup\fR starts a set of hunks, with any labels (such as CVE ids) that go with them; \fBfrom=PATH\fR names the report the labels came from, when it is not the installer.
+A \fBhunk\fR belongs to the most recent \fBgroup\fR, and one before any group is refused.
+.PP
+\fBARCH\fR names a slice of a fat file, and for a thin file must be the file\(aqs own architecture, with the slice being the whole file.
+\fB0xOFF\fR is an offset within that slice.
+\fBEXPECTHEX\fR must be what the file holds there, and \fBREPLACEHEX\fR the same number of bytes to put there.
+Hunks that overlap are refused.
+.PP
+\fBsignature\fR declares what the patch does to the slice\(aqs code signature: \fBremoved\fR if the result has no \fBLC_CODE_SIGNATURE\fR, \fBstale\fR if it has one that a hunk made wrong, \fBunchanged\fR otherwise.
+\fBverify\fR computes the outcome from the result\(aqs load commands, and refuses a manifest that disagrees, or whose slices disagree with each other.
+\fBdrydock\-patch\fR never signs anything.
+.SH REPLACEMENT, AND WHAT IS PRESERVED
+Each file is replaced atomically: written whole beside the target, then renamed over it.
+Every file is checked and staged before any is renamed.
+A failed rename rolls back the renames already done, from the originals held in memory.
+A crash between renames can leave the set mixed, some files patched and some not, but never a file torn; \fBstatus\fR reports the state of each.
+A target that someone else changed during the run is refused or, during a rollback, left alone and named.
+.PP
+The new file keeps the old one\(aqs mode, extended attributes, and, when run as root, its owner: if the owner cannot be kept, the target is refused.
+It keeps its file flags except \fBimmutable\fR and \fBappend\fR, which refuse the target, and \fBcompressed\fR.
+Timestamps are not preserved.
+No ACLs are preserved, because Apple\(aqs 10.9 system files carry none (checked on 10.9.5, build 13F1911).
+Those files are HFS+-compressed (\fBdecmpfs\fR), and a patched file is written uncompressed: larger on disk, with the same contents.
+.SS Refused targets
+.IP \[bu] 2
+a symlink at the target, or at any path component below \fB\-\-root\fR;
+.IP \[bu] 2
+a file with more than one hard link;
+.IP \[bu] 2
+the same file named twice.
+.PP
+A parent directory replaced with a symlink between these checks and the write is not detected.
+Run \fBdrydock\-patch\fR on a quiescent system.
+.SH EXIT STATUS
+.IP \[bu] 2
+0: done, or nothing to do.
+.IP \[bu] 2
+1: refused: a manifest, a target or a hash did not check, a stage or rename failed, or, for \fBstatus\fR, a target is \fBother\fR.
+Nothing is left half-written.
+.IP \[bu] 2
+2: a usage error, or a manifest or target that cannot be read, or out of memory.
+.PP
+Run with no arguments, it prints its usage on stderr and exits 2.
+.SH SEE ALSO
+.BR drydock\-macho\-rewrite (1),
+.BR drydock\-verdict (1)

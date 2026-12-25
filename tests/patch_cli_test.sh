@@ -1,0 +1,143 @@
+#!/bin/sh
+# platform: host-agnostic -- drydock-patch's verbs over tiny thin and fat Mach-O images built here (tests/patch_image.c
+#   and makefat) and manifests this test writes, under a temp --root; the images are never run, and no live /System
+#   is touched
+#   usage: patch_cli_test.sh   (DRYDOCK_PATCH names the drydock-patch to run, DRYDOCK_MAKEFAT the makefat, and
+#          DRYDOCK_PATCH_IMAGE the image writer)
+set -u
+: "${DRYDOCK_PATCH:?names the built drydock-patch (CTest sets it)}"
+: "${DRYDOCK_MAKEFAT:?names the built makefat (CTest sets it)}"
+: "${DRYDOCK_PATCH_IMAGE:?names the built patch_image (CTest sets it)}"
+P=$DRYDOCK_PATCH
+T=$(mktemp -d "${TMPDIR:-/tmp}/patch-cli.XXXXXX") || exit 1
+passed=
+trap 'rc=$?; chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
+fail=0
+ok() { echo "PASS $1"; }
+bad() { echo "FAIL $1"; fail=$((fail + 1)); }
+sha() { shasum -a 256 < "$1" | cut -d' ' -f1; }
+hexat() { od -An -tx1 -v -j "$2" -N "$3" "$1" | tr -d ' \n'; }   # FILE OFFSET LENGTH: lowercase hex
+put() { printf "$3" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null; }   # FILE OFFSET OCTAL-ESCAPED-BYTES
+# expect WANT LABEL CMD...: runs CMD, leaving its output in $T/out and $T/err
+expect() {
+  want=$1 label=$2; shift 2
+  "$@" >"$T/out" 2>"$T/err"; rc=$?
+  if [ "$rc" = "$want" ]; then ok "$label (exit $rc)"; else bad "$label: exit $rc, not $want"; cat "$T/err" >&2; fi
+}
+has() { grep -qxF -- "$2" "$1" && ok "$3" || { bad "$3"; sed 's/^/  | /' "$1" >&2; }; }
+
+# Fixtures: a thin x86_64 image and a fat i386+x86_64 one. makefat aligns both slices to 4096, so they start at
+# 0x1000 and 0x2000.
+mkdir "$T/img"
+"$DRYDOCK_PATCH_IMAGE" x86_64 "$T/img/thin" && "$DRYDOCK_PATCH_IMAGE" i386 "$T/img/s0" && "$DRYDOCK_PATCH_IMAGE" x86_64 "$T/img/s1" \
+  && "$DRYDOCK_MAKEFAT" "$T/img/fat" "$T/img/s0" 7 3 12 "$T/img/s1" 0x01000007 3 12 \
+  || { echo "FAIL: cannot build the images"; exit 1; }
+[ "$(hexat "$T/img/fat" 4096 4)" = cefaedfe ] && [ "$(hexat "$T/img/fat" 8192 4)" = cffaedfe ] \
+  || { echo "FAIL: the fat image's slices are not where this test expects"; exit 1; }
+S0=4096 S1=8192
+
+# Result images, by patching copies.
+cp "$T/img/thin" "$T/thin.new" && put "$T/thin.new" 320 '\220\220'
+cp "$T/img/fat" "$T/fat.new" && put "$T/fat.new" $((S0 + 320)) '\221\221' && put "$T/fat.new" $((S1 + 324)) '\314\314' \
+  && put "$T/fat.new" $((S1 + 352)) '\335\335'
+
+mkmanifest() {  # OUT TARGET BASEFILE RESULTFILE HUNKS: HUNKS is the group and hunk lines
+  {
+    printf 'format drydock-patch 1\ntarget %s\nsource o/r@abc a.txt:1\n' "$2"
+    printf 'base sha256 %s 13F1911\nresult sha256 %s\nsignature unchanged\n' "$(sha "$3")" "$(sha "$4")"
+    printf '%s\n' "$5"
+  } >"$1"
+}
+mkmanifest "$T/thin.dpatch" /System/Library/Thin/thin "$T/img/thin" "$T/thin.new" "group CVE-2014-0001 ALAC
+hunk x86_64 0x140 $(hexat "$T/img/thin" 320 2) 9090"
+mkmanifest "$T/fat.dpatch" /System/Library/Fat/fat "$T/img/fat" "$T/fat.new" "group CVE-2014-0002 CVE-2014-0003
+hunk i386 0x140 $(hexat "$T/img/fat" $((S0 + 320)) 2) 9191
+hunk x86_64 0x144 $(hexat "$T/img/fat" $((S1 + 324)) 2) cccc
+group
+hunk x86_64 0x160 $(hexat "$T/img/fat" $((S1 + 352)) 2) dddd"
+
+R=$T/root
+fresh() { rm -rf "$R"; mkdir -p "$R/System/Library/Thin" "$R/System/Library/Fat"; cp "$T/img/thin" "$R/System/Library/Thin/thin"; cp "$T/img/fat" "$R/System/Library/Fat/fat"; }
+fresh
+TH=$R/System/Library/Thin/thin FA=$R/System/Library/Fat/fat
+
+# Usage.
+expect 2 "bare run" "$P"
+grep -q '^usage: drydock-patch ' "$T/err" && ok "bare run prints usage on stderr" || bad "bare run printed no usage"
+[ ! -s "$T/out" ] && ok "bare run writes nothing to stdout" || bad "bare run wrote to stdout"
+expect 2 "an unknown verb" "$P" --root "$R" frobnicate "$T/thin.dpatch"
+expect 2 "a verb with no manifest" "$P" --root "$R" status
+expect 2 "--root with no verb" "$P" --root "$R"
+expect 0 "--version" "$P" --version
+grep -q '^drydock-patch ' "$T/out" && ok "--version names the tool" || bad "--version printed '$(cat "$T/out")'"
+
+# Manifests: unreadable is 2, refused is 1, and either stops everything before a target is read.
+expect 2 "a manifest that does not exist" "$P" --root "$R" status "$T/nope.dpatch"
+printf 'format drydock-patch 1\nbogus\n' >"$T/bad.dpatch"
+expect 1 "a refused manifest beside a good one" "$P" --root "$R" apply "$T/thin.dpatch" "$T/bad.dpatch"
+grep -q "bad.dpatch:2:" "$T/err" && ok "the refusal names FILE:LINE" || bad "the refusal does not name bad.dpatch:2: $(cat "$T/err")"
+[ "$(sha "$TH")" = "$(sha "$T/img/thin")" ] && ok "a refused manifest left the good one's target alone" || bad "a target changed"
+
+# The thin target's life: base, patched, base.
+expect 0 "status at base" "$P" --root "$R" status "$T/thin.dpatch"
+has "$T/out" "$TH base $(sha "$T/img/thin")" "status says base, with the hash"
+expect 0 "verify at base" "$P" --root "$R" verify "$T/thin.dpatch"
+has "$T/out" "hunk 1 x86_64 0x140 2 __TEXT,__text" "verify prints the hunk line"
+grep -q '^group 1 (1 hunk): CVE-2014-0001 ALAC$' "$T/out" && ok "verify prints the group line" || bad "verify's group line: $(cat "$T/out")"
+[ "$(sha "$TH")" = "$(sha "$T/img/thin")" ] && ok "verify wrote nothing" || bad "verify changed the target"
+expect 0 "apply" "$P" --root "$R" apply "$T/thin.dpatch"
+[ "$(sha "$TH")" = "$(sha "$T/thin.new")" ] && ok "apply produced the result bytes" || bad "apply did not produce the result"
+expect 0 "status after apply" "$P" --root "$R" status "$T/thin.dpatch"
+has "$T/out" "$TH patched $(sha "$T/thin.new")" "status says patched"
+expect 0 "apply again" "$P" --root "$R" apply "$T/thin.dpatch"
+grep -q 'already applied' "$T/out" && ok "a second apply says already applied" || bad "no 'already applied': $(cat "$T/out")"
+expect 0 "verify at result" "$P" --root "$R" verify "$T/thin.dpatch"
+expect 0 "remove" "$P" --root "$R" remove "$T/thin.dpatch"
+[ "$(sha "$TH")" = "$(sha "$T/img/thin")" ] && ok "remove restored the base bytes" || bad "remove did not restore the base"
+expect 0 "status after remove" "$P" --root "$R" status "$T/thin.dpatch"
+has "$T/out" "$TH base $(sha "$T/img/thin")" "status says base again"
+expect 0 "remove again" "$P" --root "$R" remove "$T/thin.dpatch"
+grep -q 'already removed' "$T/out" && ok "a second remove says already removed" || bad "no 'already removed'"
+[ "$(ls "$R/System/Library/Thin")" = thin ] && ok "no staging file left beside the target" || bad "left: $(ls "$R/System/Library/Thin")"
+
+# Fat target, two manifests in one run; verify's per-hunk and per-group lines.
+expect 0 "verify, thin and fat" "$P" --root "$R" verify "$T/thin.dpatch" "$T/fat.dpatch"
+[ "$(grep -c '^hunk ' "$T/out")" = 4 ] && ok "one hunk line per hunk" || bad "hunk lines: $(grep -c '^hunk ' "$T/out")"
+[ "$(grep -c '^group ' "$T/out")" = 3 ] && ok "one line per group" || bad "group lines: $(grep -c '^group ' "$T/out")"
+has "$T/out" "hunk 1 i386 0x140 2 __TEXT,__text" "the i386 hunk is named by its arch"
+grep -q '^group 2 (1 hunk): (no labels)$' "$T/out" && ok "a group with no labels says so" || bad "group 2: $(cat "$T/out")"
+expect 0 "apply, thin and fat" "$P" --root "$R" apply "$T/thin.dpatch" "$T/fat.dpatch"
+[ "$(sha "$FA")" = "$(sha "$T/fat.new")" ] && [ "$(sha "$TH")" = "$(sha "$T/thin.new")" ] && ok "both targets are at their results" || bad "a target is not at its result"
+expect 0 "remove, thin and fat" "$P" --root "$R" remove "$T/thin.dpatch" "$T/fat.dpatch"
+[ "$(sha "$FA")" = "$(sha "$T/img/fat")" ] && [ "$(sha "$TH")" = "$(sha "$T/img/thin")" ] && ok "both targets are back at base" || bad "a target is not at base"
+
+# A target at neither hash: status says other and exits 1; apply refuses and writes nothing.
+put "$FA" 600 '\001'
+before=$(sha "$FA")
+expect 1 "status of a target at neither hash" "$P" --root "$R" status "$T/fat.dpatch"
+grep -q "^$FA other " "$T/out" && ok "status says other" || bad "status: $(cat "$T/out")"
+expect 1 "apply to a target at neither hash" "$P" --root "$R" apply "$T/thin.dpatch" "$T/fat.dpatch"
+[ "$(sha "$FA")" = "$before" ] && [ "$(sha "$TH")" = "$(sha "$T/img/thin")" ] && ok "the refusal wrote nothing, not even the good target" || bad "something was written"
+
+# Review Focus 3: a target in a directory its owner cannot write to is refused at the stage with a reason, nothing written.
+fresh
+if [ "$(id -u)" = 0 ]; then
+  echo "SKIP the read-only directory case: root writes through mode 555"
+else
+  chmod 555 "$R/System/Library/Thin"
+  expect 1 "apply into a read-only directory" "$P" --root "$R" apply "$T/thin.dpatch"
+  [ "$(sha "$TH")" = "$(sha "$T/img/thin")" ] && ok "the target is unchanged" || bad "the target changed"
+  # The reason comes from atomic_write's perror, then the engine names the target and says nothing was written.
+  grep -q 'Permission denied' "$T/err" && grep -q 'nothing was written' "$T/err" && ok "stderr gives the reason and says nothing was written" || { bad "stderr: $(cat "$T/err")"; }
+  chmod 755 "$R/System/Library/Thin"
+fi
+
+# A symlinked target is refused.
+fresh
+mv "$TH" "$T/elsewhere" && ln -s "$T/elsewhere" "$TH"
+expect 1 "apply to a symlink" "$P" --root "$R" apply "$T/thin.dpatch"
+[ -L "$TH" ] && ok "the symlink is still a symlink" || bad "the symlink was replaced"
+
+[ "$fail" -eq 0 ] || { echo "$fail failed"; exit 1; }
+passed=1
+echo 'PASS: patch_cli_test.sh'
