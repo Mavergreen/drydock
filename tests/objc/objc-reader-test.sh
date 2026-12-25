@@ -901,6 +901,44 @@ for n in 0 1; do
   got=$(awk -F '\t' '$2 == "dispatch-call" && $11 == "_kill_tail" { print $13 }' "$T/out" | sed 's/:0x[0-9a-f]*:/:/')
   [ "$got" = "$want" ] || fail "kill tail form $n: the send's selector reads '$got', want '$want'"
 done
+# fs_drop FILE SYMBOL: FILE's LC_FUNCTION_STARTS rewritten to end before SYMBOL's entry.
+fs_drop() {
+  fa=$(( 0x$("$NM" "$1" | awk -v s="$2" '$3 == s { print $1 }') ))
+  fo=$("$OTOOL" -l "$1" | awk '$2 == "LC_FUNCTION_STARTS" { f = 1 } f && $1 == "dataoff" { print $2; exit }')
+  fn=$("$OTOOL" -l "$1" | awk '$2 == "LC_FUNCTION_STARTS" { f = 1 } f && $1 == "datasize" { print $2; exit }')
+  fp=$(od -A n -t u1 -v -j "$fo" -N "$fn" "$1" | awk -v fa="$fa" '
+    BEGIN { a = 4294967296; v = 0; m = 1; s = 1 }
+    { for (i = 1; i <= NF; i++) { if (s) { p = n; s = 0 } n++; v += ($i % 128) * m; m *= 128
+        if ($i < 128) { if (!v) exit; a += v; if (a == fa) { print p; exit } v = 0; m = 1; s = 1 } } }')
+  [ -n "$fp" ] || fail "fs_drop: $2 has no entry in $1's LC_FUNCTION_STARTS"
+  put_bytes "$1" $((fo + fp)) 000
+}
+# spec: src/objc/macho-reader.c scan_function -- a jcc to a target known by symbol or --bridge-root is checked as a jmp to it
+#       is, though no function start separates the two: the binary has no LC_FUNCTION_STARTS, or its starts omit the target
+#       (tests/objc/fixtures/text-target.S).
+for t in 0 1 2; do
+  case $t in
+    0) sym=__RNvMNtNtCs2WYrep5oUp8_5objc215___macro_helpers5cacheNtB2_9CachedSel5fetch ;;
+    1) sym=__RNvMs2_NtCs2ucXwfqiSr7_5objc27runtimeNtB5_3Sel18register_unchecked ;;
+    2) sym=_fixture_bridge ;;
+  esac
+  for x in 0 1; do
+    fxcc -DTGT="$t" -DXFER="$x" "$FX/text-target.S" -o "$T/text-nofs$t$x" -Wl,-no_function_starts
+    fxcc -DTGT="$t" -DXFER="$x" "$FX/text-target.S" -o "$T/text-drop$t$x"
+    "$OTOOL" -l "$T/text-nofs$t$x" | grep LC_FUNCTION_STARTS >/dev/null && fail "text target $t$x: -no_function_starts kept LC_FUNCTION_STARTS"
+    fs_drop "$T/text-drop$t$x" "$sym"
+    for v in nofs drop; do
+      art="$T/text-$v$t$x"
+      case $t in
+        2) rc=0; "$DRYDOCK_OBJC_READER_DRIVER" --artifact "$art" --bridge-root "$(at _fixture_bridge 0)" >"$T/out" 2>"$T/err" || rc=$?
+           measured "text target $v$t$x"
+           [ "$(count bridge-call)" = 1 ] || fail "text target $v$t$x: $(count bridge-call) bridge-call rows, want 1" ;;
+        *) read_artifact "$art"
+           case $t in 0) refused "text target $v$t$x" unrecognized-fetch-site ;; 1) refused "text target $v$t$x" computed-selector-producer ;; esac ;;
+      esac
+    done
+  done
+done
 # spec: src/objc/macho-reader.c entry_escapes -- at a merged send whose meet has no selector, the entry point's registers are
 #       weighed per incoming path against that path's own bound (tests/objc/fixtures/merged-send-arg.S, upstream iTerm2
 #       3.0.15's -[iTermEditKeyActionWindowController ok:]): a copy in rdx where every path's selector takes no parameter
