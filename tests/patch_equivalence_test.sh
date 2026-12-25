@@ -1,13 +1,24 @@
 #!/bin/sh
 # platform: host-agnostic -- drydock-patch on Apple's stock 10.9.5 originals, under a temp --root; no live /System is
-#   touched. Skips (77) without DRYDOCK_PATCH_ORIGINALS, which holds the originals outside the repo (tests/patch/
-#   fetch-originals.sh makes it). Must run on 10.9's /bin/sh: no GNU-only flags, no python3.
-#   usage: DRYDOCK_PATCH=EXE DRYDOCK_PATCH_ORIGINALS=DIR patch_equivalence_test.sh   (DIR laid out as the targets'
-#          paths; ctest passes the build's drydock-patch; MANIFEST_DIR defaults to tests/patch/manifests)
+#   touched. Originals are only ever read from DRYDOCK_PATCH_ORIGINALS: each is copied into the mktemp scratch root,
+#   and every write (staging, apply, remove) is under that root. DRYDOCK_PATCH_ORIGINALS may be / itself, as in the
+#   10.9 guest: a copy whose SHA-256 is the manifest's base is the stock file, wherever it was read from.
+#   Every original is checked against its manifest's base before anything is applied. If any is missing or not at
+#   base, the test names each one with both hashes and skips (77), or, with DRYDOCK_PATCH_REQUIRE_ORIGINALS=1 (CI),
+#   fails (1). Skips (77) without DRYDOCK_PATCH_ORIGINALS unless that is required too; tests/patch/fetch-originals.sh
+#   makes a directory of them. Must run on 10.9's /bin/sh: no GNU-only flags, no python3.
+#   usage: DRYDOCK_PATCH=EXE DRYDOCK_PATCH_ORIGINALS=DIR [DRYDOCK_PATCH_REQUIRE_ORIGINALS=1] patch_equivalence_test.sh
+#          (DIR laid out as the targets' paths; ctest passes the build's drydock-patch; MANIFEST_DIR defaults to
+#          tests/patch/manifests)
 set -u
 passed=
-: "${DRYDOCK_PATCH_ORIGINALS:=}"
-[ -n "$DRYDOCK_PATCH_ORIGINALS" ] || { echo "SKIP: DRYDOCK_PATCH_ORIGINALS is not set"; exit 77; }
+: "${DRYDOCK_PATCH_ORIGINALS:=}" "${DRYDOCK_PATCH_REQUIRE_ORIGINALS:=}"
+if [ -z "$DRYDOCK_PATCH_ORIGINALS" ]; then
+  [ "$DRYDOCK_PATCH_REQUIRE_ORIGINALS" = 1 ] && { echo "FAIL: DRYDOCK_PATCH_REQUIRE_ORIGINALS=1, but DRYDOCK_PATCH_ORIGINALS is not set"; exit 1; }
+  echo "SKIP: DRYDOCK_PATCH_ORIGINALS is not set"; exit 77
+fi
+# Read-only: O prefixes each target's absolute path, so / gives the target's own path.
+O=${DRYDOCK_PATCH_ORIGINALS%/}
 HERE=$(cd "$(dirname "$0")" && pwd)
 MANIFESTS=${MANIFEST_DIR:-$HERE/patch/manifests}
 # Never guessed: another worktree's build could be the first one found.
@@ -38,17 +49,36 @@ for m in "$MANIFESTS"/*.dpatch; do
   list="$list $m"
 done
 
+# Every original at its base, before anything is staged: all that are not are named, not just the first.
+bad=0
+for m in $list; do
+  b=$(basename "$m")
+  tgt=$(field "$m" target)
+  base=$(sed -n 's/^base sha256 \([0-9a-f]*\) .*/\1/p' "$m" | head -n 1)
+  [ -n "$tgt" ] && [ -n "$base" ] || die "$b: no target or base line"
+  if [ ! -f "$O$tgt" ]; then
+    echo "NOT AT BASE: $b: no original at $O$tgt (want sha256 $base)"; bad=$((bad + 1))
+  elif got=$(sha "$O$tgt") && [ "$got" != "$base" ]; then
+    echo "NOT AT BASE: $b: $O$tgt is sha256 $got, not the manifest's base $base"; bad=$((bad + 1))
+  fi
+done
+if [ "$bad" -gt 0 ]; then
+  [ "$DRYDOCK_PATCH_REQUIRE_ORIGINALS" = 1 ] && die "$bad original(s) not at base (named above), and DRYDOCK_PATCH_REQUIRE_ORIGINALS=1"
+  echo "SKIP: $bad original(s) in $DRYDOCK_PATCH_ORIGINALS not at base (named above)"; exit 77
+fi
+
 n=0 nc=0
 for m in $list; do
   b=$(basename "$m")
   tgt=$(field "$m" target)
   want=$(sed -n 's/^result sha256 //p' "$m" | head -n 1)
   [ -n "$tgt" ] && [ -n "$want" ] || die "$b: no target or result line"
-  orig=$DRYDOCK_PATCH_ORIGINALS$tgt
-  [ -f "$orig" ] || die "$b: no original at $orig"
+  base=$(sed -n 's/^base sha256 \([0-9a-f]*\) .*/\1/p' "$m" | head -n 1)
+  orig=$O$tgt
   rm -rf "$R"; mkdir -p "$R$(dirname "$tgt")" || die "$b: mkdir"
   stage "$orig" "$R$tgt" || die "$b: staging"
   f=$R$tgt
+  [ "$(sha "$f")" = "$base" ] || die "$b: the staged copy of $orig is not at the manifest's base"
   was_compressed=0; compressed "$f" && was_compressed=1
   run "$b: verify" "$P" --root "$R" verify "$m"
   run "$b: apply" "$P" --root "$R" apply "$m"
@@ -78,7 +108,7 @@ done
 rm -rf "$R"; mkdir -p "$R"
 for m in $list; do
   tgt=$(field "$m" target)
-  mkdir -p "$R$(dirname "$tgt")" && stage "$DRYDOCK_PATCH_ORIGINALS$tgt" "$R$tgt" || die "all: staging $tgt"
+  mkdir -p "$R$(dirname "$tgt")" && stage "$O$tgt" "$R$tgt" || die "all: staging $tgt"
 done
 # shellcheck disable=SC2086
 run "all: apply" "$P" --root "$R" apply $list
@@ -91,7 +121,7 @@ done
 run "all: remove" "$P" --root "$R" remove $list
 for m in $list; do
   tgt=$(field "$m" target)
-  cmp "$DRYDOCK_PATCH_ORIGINALS$tgt" "$R$tgt" >/dev/null 2>&1 || die "all: $(basename "$m") differs from the original after the one remove"
+  cmp "$O$tgt" "$R$tgt" >/dev/null 2>&1 || die "all: $(basename "$m") differs from the original after the one remove"
 done
 echo "PASS all $n manifests in one apply and one remove"
 passed=1
