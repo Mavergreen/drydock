@@ -14,6 +14,7 @@
  *               [--provider-prefix DIR]] --references REF_DIR --output NEW_FILE  (scripts/objc-build-evidence.sh)
  *   objc-compat resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM]   (resolve_main)
  *   objc-compat refresh --reviewed OLD --lock Cargo.lock --crate-sources DIR ... --output NEW   (refresh_main)
+ *   objc-compat overlay-facts --references REF_DIR --image FILE... --output NEW_DIR   (overlay_facts_main)
  *
  * --source-root, --crate-sources and --sdk-root are where schema-2 build evidence's cites resolve;
  * the analyzer hashes every cited file itself (source-hash.c). --dsym names the link-time .dSYM (bundle or its DWARF
@@ -71,6 +72,7 @@
 #include "attest.h"
 #include "json.h"
 #include "refresh.h"
+#include "overlay.h"
 
 #define JSON_MAX (16u << 20)
 #define MANIFEST_MAX (1u << 20)
@@ -2997,6 +2999,76 @@ static int refresh_main(int argc, char **argv) {
     return rc;
 }
 
+static int publish_rows(const char *dir, const char *name, const char *head, const ObjcRows *r) {
+    char path[PATH_MAX];
+    Out o;
+    size_t i;
+    int rc;
+    memset(&o, 0, sizeof o);
+    raw(&o, head);
+    for (i = 0; i < r->n; i++) { raw(&o, r->v[i]); raw(&o, "\n"); }
+    if (o.bad) fprintf(stderr, "drydock-objc overlay-facts: %s\n", o.why);
+    rc = o.bad || snprintf(path, sizeof path, "%s/%s", dir, name) >= (int)sizeof path || publish(path, &o) ? 4 : 0;
+    free(o.b);
+    return rc;
+}
+
+/* overlay-facts: the rows overlay.h describes, as runtime.tsv, images.tsv and omitted.tsv in a new directory, or
+ * nothing at all. */
+static int overlay_facts_main(int argc, char **argv) {
+    static const char *const NAMES[] = { "--image", "--floor-added", "--weak-absent", "--root-exception", "--references", "--output" };
+    static const char *const FILES[] = { "runtime.tsv", "images.tsv", "omitted.tsv" };
+    ObjcOverlayInputs in;
+    ObjcOverlayFacts out;
+    ObjcRows *lists[4];
+    const char *one[2] = { NULL, NULL };
+    RefInputs ref_inputs = { { NULL, 0 }, { NULL, 0 } };
+    ObjcAnalysis *a = NULL;
+    char manifest_sha[65];
+    int i, k, rc = 0;
+    memset(&in, 0, sizeof in); memset(&out, 0, sizeof out);
+    lists[0] = &in.images; lists[1] = &in.floor_added; lists[2] = &in.weak_absent; lists[3] = &in.root_exceptions;
+    for (i = 1; !rc && i < argc; i += 2) {
+        for (k = 0; k < 6 && strcmp(argv[i], NAMES[k]); k++) ;
+        if (k == 6 || i + 1 >= argc || !*argv[i + 1] || (k < 4 ? k > 1 && objc_rows_has(lists[k], argv[i + 1]) : one[k - 4] != NULL)) {
+            fprintf(stderr, "drydock-objc overlay-facts: unknown, repeated or empty option %s\n", argv[i]);
+            rc = 2;
+        } else if (k >= 4) one[k - 4] = argv[i + 1];
+        else if (objc_strv_push(&lists[k]->v, &lists[k]->n, argv[i + 1])) { fprintf(stderr, "drydock-objc overlay-facts: out of memory\n"); rc = 4; }
+    }
+    if (rc == 2 || (!rc && (!in.images.n || !one[0] || !one[1]))) {
+        fprintf(stderr, "usage: drydock-objc overlay-facts --references DIR --image FILE [--image FILE]... [--floor-added FILE]... [--weak-absent PATH]... "
+                        "[--root-exception CLASS]... --output NEW_DIR\n");
+        rc = 2;
+    }
+    if (!rc) rc = fresh_output("overlay-facts", one[1]);
+    if (!rc && !(a = objc_analysis_create())) rc = 4;
+    if (!rc) {
+        rc = load_manifest(a, one[0], &ref_inputs, manifest_sha);
+        if (!rc) rc = objc_load_reference_set(a);
+        if (!rc) rc = objc_overlay_facts(a, &in, &out);
+        if (rc || a->n_errors) { print_verb_errors("overlay-facts", a); rc = 4; }
+    }
+    if (!rc && mkdir(one[1], 0777) != 0) {
+        fprintf(stderr, "drydock-objc overlay-facts: %s: %s\n", one[1], strerror(errno));
+        rc = errno == EEXIST ? 2 : 4;
+    } else if (!rc) {
+        rc = publish_rows(one[1], FILES[0], "# objc-overlay-runtime 1\n", &out.runtime);
+        if (!rc) rc = publish_rows(one[1], FILES[1], "", &out.images);
+        if (!rc) rc = publish_rows(one[1], FILES[2], "", &out.omitted);
+        for (k = 0; rc && k < 3; k++) {
+            char path[PATH_MAX];
+            if (snprintf(path, sizeof path, "%s/%s", one[1], FILES[k]) < (int)sizeof path) unlink(path);
+        }
+        if (rc) rmdir(one[1]);
+    }
+    strv_free(&ref_inputs.name); strv_free(&ref_inputs.sha256);
+    for (k = 0; k < 4; k++) objc_rows_free(lists[k]);
+    objc_rows_free(&out.runtime); objc_rows_free(&out.images); objc_rows_free(&out.omitted);
+    objc_analysis_destroy(a);
+    return rc;
+}
+
 /* --link-map: the map the build evidence recorded, parsed for the undecoded-bytes sweep (attest.c). */
 static int load_link_map(ObjcAnalysis *a, const char *path, const char *evidence) {
     if (objc_file_sha256(path, a->link_map_sha256)) return objc_fail(a, "unreadable-input", NULL, 0, "link map %s: %s", path, strerror(errno));
@@ -3031,6 +3103,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "emit-build-evidence")) return build_evidence_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "resolve")) return resolve_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "refresh")) return refresh_main(argc - 1, argv + 1);
+    if (argc > 1 && !strcmp(argv[1], "overlay-facts")) return overlay_facts_main(argc - 1, argv + 1);
     for (i = 1; i < argc; i++) {
         int n;
         for (n = 0; n < 18 && strcmp(argv[i], OPT[n]); n++) ;

@@ -128,7 +128,7 @@ target_link_libraries(objc-jansson-driver PRIVATE drydock_jansson)
 # source-evidence.c requires a receipt's `tool` line to equal.
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/tools/objc-source-inventory.c" OBJC_SOURCE_INVENTORY_SHA256)
 set(DRYDOCK_OBJC_SOURCES)
-foreach(m x86 tail-taint macho-reader binding demangle-v0 reference report classify method-self source-evidence source-hash refresh provider linkmap attest regexec json dwarf-info dsym)
+foreach(m x86 tail-taint macho-reader binding demangle-v0 reference report classify method-self source-evidence source-hash refresh overlay provider linkmap attest regexec json dwarf-info dsym)
   list(APPEND DRYDOCK_OBJC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/${m}.c")
 endforeach()
 
@@ -136,7 +136,7 @@ endforeach()
 # release version plus the first 16 hex of a SHA-256 over the bytes
 # objc-compat-build.sh's sources() hashed, in its order, with its first line
 # (the Drydock pin's commit) replaced by drydock-VERSION, since the reader core
-# is now this tree's own: "analyzer", the modules, report.h, demangle-v0.h, linkmap.h, attest.h, x86.h, tail-taint.h, regexec.h, json.h, refresh.h, dwarf-info.h, dwarf-rd.h, main.c, the
+# is now this tree's own: "analyzer", the modules, report.h, demangle-v0.h, linkmap.h, attest.h, x86.h, tail-taint.h, regexec.h, json.h, refresh.h, overlay.h, dwarf-info.h, dwarf-rd.h, main.c, the
 # receipt tool, the thirteen reader-core modules it named, then every src/*.h in
 # byte order (file(GLOB) sorts byte-wise in any locale, as LC_ALL=C did for
 # sources()), then the Jansson pin and its jansson_config.h (the parser's depth limit). Each file is a configure dependency, so an edit reconfigures and
@@ -151,6 +151,7 @@ set(DRYDOCK_OBJC_ID_FILES ${DRYDOCK_OBJC_SOURCES}
   "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/regexec.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/json.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/refresh.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/overlay.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/dwarf-info.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/dwarf-rd.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/main.c"
@@ -653,7 +654,7 @@ set_tests_properties(objc_strict_input PROPERTIES ENVIRONMENT "DRYDOCK_OBJC=${DR
 # resolves, which is find_package(MavericksShipyard)'s scripts. They fetch the
 # pinned SDKs and clang22, and the reference-set test regenerates the set, so
 # they take minutes.
-foreach(t arity attest binding classification closure compare dependency-map evidence-schema2 inline inline-map source-hash guard-evidence resolve refresh provider reader regexec report report-parity gh-acceptance line-order sdk-inventory sdk-signatures tail cli)
+foreach(t arity attest binding classification closure compare dependency-map evidence-schema2 inline inline-map source-hash guard-evidence resolve refresh provider reader regexec report report-parity gh-acceptance line-order sdk-inventory sdk-signatures tail overlay-facts cli)
   string(REPLACE "-" "_" n "${t}")
   if(t STREQUAL "cli")
     set(f cli-test.sh)

@@ -818,6 +818,18 @@ const char *objc_rt_method_anywhere(const ObjcAnalysis *a, const ObjcRtClass *c,
     return img;
 }
 
+int objc_rt_method_beside(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel, const ObjcMap *except,
+                          char *out, size_t outsz) {
+    char key[1024];
+    const char *p;
+    if (snprintf(key, sizeof key, "%s\t%s\t%s", cls, kind, sel) >= (int)sizeof key) return 0;
+    for (p = objc_map_get(a->rt_method, key); p && *p; p += strcspn(p, "\t"), p += *p == '\t') {
+        snprintf(out, outsz, "%.*s", (int)strcspn(p, "\t"), p);
+        if (!objc_map_get(except, out)) return 1;
+    }
+    return 0;
+}
+
 /* ---- the map's coverage --------------------------------------------------------------------
  *
  * spec: scripts/objc-reference-set.sh header, coverage.tsv -- each unit a side parsed or excluded. A unit is covered

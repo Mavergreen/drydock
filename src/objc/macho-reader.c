@@ -461,7 +461,7 @@ static int method_ret(const Slice *s, uint64_t fn) {
 }
 
 /* A method definition, with its type encoding (NULL when unread). */
-static int add_method(Slice *s, uint64_t list, uint64_t imp, const char *owner, const char *mkind,
+static int add_method(Slice *s, uint64_t def, uint64_t list, uint64_t imp, const char *owner, const char *mkind,
                       const char *sel, const char *category, const char *types) {
     ObjcEvidence e;
     if (s->nmret == s->capmret) {
@@ -473,7 +473,7 @@ static int add_method(Slice *s, uint64_t list, uint64_t imp, const char *owner, 
     memset(&e, 0, sizeof e);
     e.kind = OBJC_EV_METHOD_DEF; e.slice = s->slice; e.address = list; e.target = imp;
     e.owner = (char *)owner; e.method_kind = (char *)mkind; e.selector = (char *)sel;
-    e.name = (char *)category; e.types = (char *)types; e.function = (char *)s->cur_fn;
+    e.name = (char *)category; e.types = (char *)types; e.def = def; e.function = (char *)s->cur_fn;
     e.receiver.form = e.sel.form = e.arg.form = OBJC_VAL_NONE;
     if (objc_add_evidence(s->a, &e)) { s->status = OBJC_CANNOT_MEASURE; return -1; }
     return 0;
@@ -534,6 +534,7 @@ typedef struct {
     const struct dysymtab_command *dst;
     const struct dyld_info_command *di;
     const struct linkedit_data_command *dice;
+    const char *id;                     /* LC_ID_DYLIB's name */
     const char *dylibs[256]; int ndylibs;
     int chained, bad;
 } LcCtx;
@@ -562,6 +563,7 @@ static int lc_cb(const struct load_command *lc, void *ctx_) {
     case LC_DYLD_INFO: case LC_DYLD_INFO_ONLY: c->di = (const void *)lc; break;
     case LC_DATA_IN_CODE: c->dice = (const void *)lc; break;
     case LC_DYLD_CHAINED_FIXUPS: c->chained = 1; break;
+    case LC_ID_DYLIB: c->id = mo_lc_str_at(lc, ((const struct dylib_command *)(const void *)lc)->dylib.name.offset); break;
     case LC_LOAD_DYLIB: case LC_LOAD_WEAK_DYLIB: case LC_REEXPORT_DYLIB: case LC_LAZY_LOAD_DYLIB:
     case LC_LOAD_UPWARD_DYLIB: {
         const struct dylib_command *d = (const void *)lc;
@@ -850,7 +852,7 @@ static int class_ref_name(const Slice *s, uint64_t slot, char *out, size_t outsz
     return class_name(s, v, out, outsz);
 }
 
-typedef struct { uint64_t slot; char owner[MAX_LITERAL]; const char *kind; char category[MAX_LITERAL]; } ListOwner;
+typedef struct { uint64_t slot, def; char owner[MAX_LITERAL]; const char *kind; char category[MAX_LITERAL]; } ListOwner;
 
 static int metadata(Slice *s) {
     size_t i, j;
@@ -910,10 +912,10 @@ static int metadata(Slice *s) {
                     if (!g) { free(own); return fail(s, "out-of-memory", 0, "%s", "owners"); }
                     own = g;
                 }
-                own[nown].slot = ro + 32; snprintf(own[nown].owner, MAX_LITERAL, "%s", name);
+                own[nown].slot = ro + 32; own[nown].def = v; snprintf(own[nown].owner, MAX_LITERAL, "%s", name);
                 own[nown].kind = "-"; own[nown].category[0] = 0; nown++;
                 if (!read64(s, v, &isa) && isa && !read64(s, isa + 32, &data)) {
-                    own[nown].slot = (data & 0x00007ffffffffff8ULL) + 32;
+                    own[nown].slot = (data & 0x00007ffffffffff8ULL) + 32; own[nown].def = v;
                     snprintf(own[nown].owner, MAX_LITERAL, "%s", name);
                     own[nown].kind = "+"; own[nown].category[0] = 0; nown++;
                 }
@@ -923,14 +925,14 @@ static int metadata(Slice *s) {
                     return fail(s, "malformed-objc-metadata", v, "%s", "category without a name");
                 if (class_ref_name(s, v + 8, name, sizeof name, &meta))
                     return fail(s, "malformed-objc-metadata", v, "%s", "category without a target class");
-                if (add_ev(s, OBJC_EV_CATEGORY_DEF, v, 0, name, NULL, NULL, other, NULL)) return s->status;
+                if (add_ev(s, OBJC_EV_CATEGORY_DEF, v, 0, name, NULL, NULL, other, NULL) || note_bound(s, v + 8)) return s->status;
                 if (nown + 2 > capown) {
                     ListOwner *g = realloc(own, (capown = capown ? capown * 2 : 64) * sizeof *g);
                     if (!g) { free(own); return fail(s, "out-of-memory", 0, "%s", "owners"); }
                     own = g;
                 }
                 for (j = 0; j < 2; j++) {
-                    own[nown].slot = v + (j ? 24 : 16);
+                    own[nown].slot = v + (j ? 24 : 16); own[nown].def = v;
                     snprintf(own[nown].owner, MAX_LITERAL, "%s", name);
                     own[nown].kind = j ? "+" : "-";
                     snprintf(own[nown].category, MAX_LITERAL, "%s", other);
@@ -966,7 +968,7 @@ static int metadata(Slice *s) {
                 return fail(s, "malformed-objc-metadata", r->list_va, "%s", "method entry");
             }
             /* The method's type encoding, when it reads as a literal; NULL leaves its selector unbounded. */
-            if (add_method(s, r->list_va, me.imp, o->owner, o->kind, sel, o->category[0] ? o->category : NULL,
+            if (add_method(s, o->def, r->list_va, me.imp, o->owner, o->kind, sel, o->category[0] ? o->category : NULL,
                            literal_at(s, me.types, types, sizeof types) ? NULL : types)) {
                 free(own); mml_walk_free(&w); return s->status;
             }
@@ -3248,6 +3250,77 @@ static void slice_close(Slice *s) {
     free(s->dice); free(s->fetch_arg_sites); free(s->mret);
 }
 
+typedef struct { Slice *s; uint64_t text; } ClassExports;
+
+/* An exported _OBJC_CLASS_$_ symbol, into class_exports. */
+static int class_export(const mexp_terminal *t, void *ctx) {
+    static const char PRE[] = "_OBJC_CLASS_$_";
+    ClassExports *x = ctx;
+    ObjcAnalysis *a = x->s->a;
+    ObjcClassExport e;
+    char name[MAX_LITERAL];
+    uint64_t v;
+    if (t->name_len < sizeof PRE - 1 || memcmp(t->name, PRE, sizeof PRE - 1)) return 0;
+    memset(&e, 0, sizeof e);
+    if (a->n_class_exports == a->cap_class_exports) {
+        ObjcClassExport *g = realloc(a->class_exports, (a->cap_class_exports = a->cap_class_exports ? a->cap_class_exports * 2 : 256) * sizeof *g);
+        if (!g) { fail(x->s, "out-of-memory", 0, "%s", "class exports"); return 1; }
+        a->class_exports = g;
+    }
+    if (!(e.symbol = malloc(t->name_len - (sizeof PRE - 1) + 1))) { fail(x->s, "out-of-memory", 0, "%s", "class exports"); return 1; }
+    memcpy(e.symbol, t->name + sizeof PRE - 1, t->name_len - (sizeof PRE - 1));
+    e.symbol[t->name_len - (sizeof PRE - 1)] = 0;
+    if (!(t->flags & EXPORT_SYMBOL_FLAGS_REEXPORT) && (t->flags & EXPORT_SYMBOL_FLAGS_KIND_MASK) == EXPORT_SYMBOL_FLAGS_KIND_REGULAR &&
+        mu_decode(t->info, t->info_end, &v)) {
+        e.addr = x->text + v;
+        if (!class_name(x->s, e.addr, name, sizeof name) && objc_set_string(&e.name, name)) {
+            free(e.symbol);
+            fail(x->s, "out-of-memory", 0, "%s", "class exports");
+            return 1;
+        }
+    }
+    a->class_exports[a->n_class_exports++] = e;
+    return 0;
+}
+
+static int class_exports_lc(const struct load_command *lc, void *ctx) {
+    ClassExports *x = ctx;
+    const Slice *s = x->s;
+    const char *why = "outside the file";
+    uint32_t off, size;
+    if (lc->cmd == LC_DYLD_EXPORTS_TRIE) { off = ((const struct linkedit_data_command *)lc)->dataoff; size = ((const struct linkedit_data_command *)lc)->datasize; }
+    else if (lc->cmd == LC_DYLD_INFO || lc->cmd == LC_DYLD_INFO_ONLY) { off = ((const struct dyld_info_command *)lc)->export_off; size = ((const struct dyld_info_command *)lc)->export_size; }
+    else return 0;
+    if (size && (!mo_fits(off, size, s->im.size) || mexp_trie_walk(s->im.buf + off, size, class_export, x, &why) != MEXP_WALK_DONE)) {
+        if (!s->status) fail(x->s, "malformed-macho", 0, "export trie: %s", why);
+        return 1;
+    }
+    return 0;
+}
+
+/* What overlay.c asks of an image besides its metadata (report.h overlay_image). */
+static int overlay_image(Slice *s, const LcCtx *c, const uint8_t *buf, size_t size) {
+    ObjcAnalysis *a = s->a;
+    const struct segment_command_64 *text = mi_find_segment(&s->im, "__TEXT");
+    unsigned char d[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_CTX h;
+    ClassExports x;
+    size_t i, at, n;
+    CC_SHA256_Init(&h);
+    for (at = 0; at < size; at += n) {
+        n = size - at < ((size_t)1 << 30) ? size - at : (size_t)1 << 30;
+        CC_SHA256_Update(&h, buf + at, (CC_LONG)n);
+    }
+    CC_SHA256_Final(d, &h);
+    for (i = 0; i < sizeof d; i++) snprintf(a->x86_64_sha256 + 2 * i, 3, "%02x", d[i]);
+    if (objc_set_string(&a->install_name, c->id)) return fail(s, "out-of-memory", 0, "%s", "install name");
+    for (i = 0; i < s->nsects && strncmp(s->sects[i].sect, "__objc", 6); i++) ;
+    if (i < s->nsects && objc_set_string(&a->objc_section, s->sects[i].sect)) return fail(s, "out-of-memory", 0, "%s", "section");
+    x.s = s; x.text = text ? text->vmaddr : 0;
+    mi_each_lc(&s->im, class_exports_lc, &x);
+    return s->status;
+}
+
 static int analyze_slice(ObjcAnalysis *a, uint8_t *buf, size_t size, uint32_t cputype, uint32_t cpusub) {
     Slice s;
     LcCtx c;
@@ -3260,7 +3333,7 @@ static int analyze_slice(ObjcAnalysis *a, uint8_t *buf, size_t size, uint32_t cp
     if (s.im.hdr->filetype == MH_OBJECT)
         return objc_fail(a, "unsupported-macho-type", s.slice, 0, "relocatable object, not a linked image");
     /* metadata_only: a shipped image read for its interface (main.m "The shipped closure"). */
-    if (!load_tables(&s, &c) && !metadata(&s) && !a->metadata_only) code(&s);
+    if (!load_tables(&s, &c) && !metadata(&s) && (!a->overlay_image || !overlay_image(&s, &c, buf, size)) && !a->metadata_only) code(&s);
     slice_close(&s);
     return s.status;
 }

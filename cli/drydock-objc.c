@@ -48,24 +48,31 @@
  *                                    (src/objc/main.c refresh_main); 0, 1 a change
  *                                    for review (nothing written), 2 usage, 4
  *                                    unreadable or unresolvable, as resolve
+ *   drydock-objc overlay-facts [--references DIR] --image FILE [--image FILE]...
+ *                        [--floor-added FILE]... [--weak-absent PATH]...
+ *                        [--root-exception CLASS]... --output NEW_DIR
+ *                                    the floor-runtime rows of images that replace or
+ *                                    join the floor's (src/objc/overlay.h); 0, 2 usage,
+ *                                    4 unreadable, or anything the rows would guess
+ *                                    about (nothing written)
  *   drydock-objc receipt ARGS...     shipyard's scripts/objc-source-inventory.sh, with the
  *                                    clang and the floor SDK named: --clang-prefix PREFIX
  *                                    --sdk FLOOR_SDK --inputs FILE --root DIR [--root DIR...]
  *                                    --unit LABEL [--unit LABEL...] [--include LABELDIR...]
  *                                    [--unit-flags LABEL] --output NEW_FILE
  *
- * DELEGATION: analyze, evidence, link-args, resolve and refresh call objc_compat_main -- src/objc/main.c, the
+ * DELEGATION: analyze, evidence, link-args, resolve, refresh and overlay-facts call objc_compat_main -- src/objc/main.c, the
  * C front end on every host, compiled with -Dmain=objc_compat_main -- with the arguments the shell
  * wrapper passed it. main.c validates every option, value, repeat and destination itself, as
  * it did behind the wrappers, so exits are unchanged: analyze 0/1/2/4,
- * evidence 0/2/4, link-args 0/2/4, resolve 0/2/4, refresh 0/1/2/4.
+ * evidence 0/2/4, link-args 0/2/4, resolve 0/2/4, refresh 0/1/2/4, overlay-facts 0/2/4.
  *
  * TWO DEFAULTS are added, and only when the caller did not give the option:
  *   --analyzer-id (analyze only): DRYDOCK_OBJC_ANALYZER_ID, the release version
  *     plus a digest over every analyzer source byte, computed by CMake. It took
  *     the place of objc-compat.sh's "objc-compat-src-KEY"; an explicit one wins,
  *     so a caller that passes its own gets the report it got before.
- *   --references (analyze, evidence): the shipped reference set,
+ *   --references (analyze, evidence, overlay-facts): the shipped reference set,
  *     <realpath(this binary)>/../../share/drydock/objc/reference, resolved from
  *     the real path so a symlinked or unpacked copy still finds its own. There
  *     is no other fallback: without that directory (a build tree, or a copy
@@ -139,6 +146,8 @@ static void usage(void) {
             "       drydock-objc resolve --artifact FILE --reviewed FILE --output NEW_FILE [--dsym DSYM] [--link-map FILE [--object-dir DIR]...]\n"
             "       drydock-objc refresh --reviewed OLD --lock Cargo.lock --crate-sources DIR [--source-root DIR] [--sdk-root DIR]"
             " --artifact FILE [--dsym DSYM] --output NEW [--report FILE]\n"
+            "       drydock-objc overlay-facts [--references DIR] --image FILE [--image FILE]... [--floor-added FILE]... [--weak-absent PATH]..."
+            " [--root-exception CLASS]... --output NEW_DIR\n"
             "       drydock-objc receipt --clang-prefix PREFIX --sdk FLOOR_SDK --inputs FILE --root DIR [--root DIR]..."
             " --unit LABEL [--unit LABEL]... [--include LABELDIR]... [--unit-flags LABEL] --output NEW_FILE\n");
 }
@@ -351,7 +360,7 @@ int main(int argc, char **argv) {
      * mode words never reached it there; they do not reach it through analyze. */
     if (!strcmp(argv[1], "analyze")) {
         if (argc > 2 && (!strcmp(argv[2], "emit-build-evidence") || !strcmp(argv[2], "provider-link-args") || !strcmp(argv[2], "resolve") ||
-                         !strcmp(argv[2], "refresh"))) {
+                         !strcmp(argv[2], "refresh") || !strcmp(argv[2], "overlay-facts"))) {
             usage();
             return 2;
         }
@@ -367,6 +376,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "link-args")) return run("provider-link-args", argc - 2, argv + 2, 0, 0);
     if (!strcmp(argv[1], "resolve")) return run("resolve", argc - 2, argv + 2, 0, 0);
     if (!strcmp(argv[1], "refresh")) return run("refresh", argc - 2, argv + 2, 0, 0);
+    if (!strcmp(argv[1], "overlay-facts")) return run("overlay-facts", argc - 2, argv + 2, 1, 0);
     usage();
     return 2;
 }

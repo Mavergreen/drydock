@@ -1044,7 +1044,8 @@ if [ "$(uname -s)" = Darwin ] && [ "$(sw_vers -productVersion 2>/dev/null | cut 
 fi
 # spec: src/objc/report.h objc_floor_class -- the only by-name lookup of a floor class: the name index (rt_class) is read
 #       by name only in reference.c's defs_of, which only objc_floor_class calls, and load_runtime's own duplicate check;
-#       the method rows only through objc_rt_method and objc_rt_method_anywhere, which take a resolved definition; the
+#       the method rows only through objc_rt_method and objc_rt_method_anywhere, which take a resolved definition, and
+#       objc_rt_method_beside, which names what an overlay's method collides with and never credits; the
 #       tables are touched only in the functions pinned below; the old accessors are gone.
 srcs() { ls "$ROOT"/src/objc/*.c "$ROOT"/src/objc/*.h; }
 # spec: src/objc -- fns RE: FILE:FUNCTION (- at file scope) for each code line of src/objc matching the awk regex RE, comment
@@ -1058,7 +1059,7 @@ fns() {
     !/^[ \t]*(\/\*|\*( |\/|$))/ && $0 ~ re { f = FILENAME; sub(/.*\/src\/objc\//, "", f); print f ":" (fn == "" ? "-" : fn) }
     /^}/ { fn = ""; pend = "" }' | sort -u | tr '\n' ' '
 }
-[ "$(fns 'objc_map_get[(]a->rt_method, key[)]')" = 'reference.c:objc_rt_method reference.c:objc_rt_method_anywhere ' ] ||
+[ "$(fns 'objc_map_get[(]a->rt_method, key[)]')" = 'reference.c:objc_rt_method reference.c:objc_rt_method_anywhere reference.c:objc_rt_method_beside ' ] ||
   fail "floor lookup sweep: no positive control (the method rows' reads): $(fns 'objc_map_get[(]a->rt_method, key[)]')"
 [ "$(fns 'return name && a->rt_class [?] objc_map_get[(]a->rt_class, name[)]')" = 'reference.c:defs_of ' ] ||
   fail 'floor lookup sweep: no positive control (defs_of'"'"'s read of the name index)'
@@ -1067,9 +1068,9 @@ fns() {
 [ "$(fns 'defs_of[(]')" = 'reference.c:defs_of reference.c:objc_floor_class ' ] ||
   fail "floor lookup sweep: defs_of is called in $(fns 'defs_of[(]')"
 # spec: src/objc/reference.c -- the functions that touch the class table, its index and the method rows: loading them,
-#       freeing them (report.c), the one lookup and its index walk, the witness exception check, and the two method reads.
+#       freeing them (report.c), the one lookup and its index walk, the witness exception check, and the three method reads.
 tables=$(fns 'rt_classes|->rt_class([^a-z_]|$)|->rt_method([^a-z_]|$)|rt_method_shadowed')
-[ "$tables" = 'reference.c:defs_of reference.c:load_runtime reference.c:next_def reference.c:objc_floor_class_at reference.c:objc_load_reference_set reference.c:objc_rt_method reference.c:objc_rt_method_anywhere reference.c:witness_exceptions report.c:destroy_pipeline report.h:- ' ] ||
+[ "$tables" = 'reference.c:defs_of reference.c:load_runtime reference.c:next_def reference.c:objc_floor_class_at reference.c:objc_load_reference_set reference.c:objc_rt_method reference.c:objc_rt_method_anywhere reference.c:objc_rt_method_beside reference.c:witness_exceptions report.c:destroy_pipeline report.h:- ' ] ||
   fail "floor lookup sweep: the floor tables are touched in $tables"
 # spec: src/objc/report.h objc_image_covered, objc_floor_sdk_conforms -- the coverage map, its floor units and the floor SDK's conformance
 #       and protocol-inherits rows are read only through these two accessors (and floor_protocol_closure, the
@@ -1098,9 +1099,10 @@ printf '%s\n' "$by_name" | grep -Fx 'classify.c:floor_subclass_with' >/dev/null 
   fail 'floor lookup sweep: objc_rt_method_anywhere no longer refuses a collision'
 # spec: src/objc/report.h objc_floor_class_bound -- a bound class reference is narrowed where one enters the floor from
 #       the artifact: a send's receiver (its verdict and a provider's claim on it), and the superclass edge out of an
-#       artifact class (the verdict's chain, the floor ancestor providers use, and R1's class roots). It only narrows
+#       artifact class (the verdict's chain, the floor ancestor providers use, and R1's class roots); or from an overlay
+#       image (a superclass or category target, and a class symbol that hides the floor's). It only narrows
 #       objc_floor_class's answer.
-[ "$(fns 'objc_floor_class_bound[(]')" = 'classify.c:measure_class_roots classify.c:measured_verdict classify.c:objc_floor_ancestor provider.c:objc_provide_findings reference.c:objc_floor_class_bound report.h:- ' ] ||
+[ "$(fns 'objc_floor_class_bound[(]')" = 'classify.c:measure_class_roots classify.c:measured_verdict classify.c:objc_floor_ancestor overlay.c:floor_class_behind overlay.c:supplied provider.c:objc_provide_findings reference.c:objc_floor_class_bound report.h:- ' ] ||
   fail "bound lookup sweep: objc_floor_class_bound is called in $(fns 'objc_floor_class_bound[(]')"
 [ "$(fns 'ObjcFloorStatus st = objc_floor_class[(]a, name, q[)];')" = 'reference.c:objc_floor_class_bound ' ] ||
   fail 'bound lookup sweep: objc_floor_class_bound no longer starts from objc_floor_class'

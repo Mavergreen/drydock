@@ -23,11 +23,14 @@ drydock\-objc \- report which Objective\-C message sends the Mavericks runtime a
 .B drydock\-objc refresh
 .RI "\-\-reviewed OLD \-\-lock Cargo.lock \-\-crate\-sources DIR [\-\-source\-root DIR] [\-\-sdk\-root DIR] \-\-artifact FILE [\-\-dsym DSYM] \-\-output NEW [\-\-report FILE]"
 .br
+.B drydock\-objc overlay\-facts
+.RI "[\-\-references DIR] \-\-image FILE [\-\-image FILE]... [\-\-floor\-added FILE]... [\-\-weak\-absent PATH]... [\-\-root\-exception CLASS]... \-\-output NEW_DIR"
+.br
 .B drydock\-objc receipt
 .RI "\-\-clang\-prefix PREFIX \-\-sdk FLOOR_SDK \-\-inputs FILE \-\-root DIR [\-\-root DIR]... \-\-unit LABEL [\-\-unit LABEL]... [\-\-include LABELDIR]... [\-\-unit\-flags LABEL] \-\-output NEW_FILE"
 .SH DESCRIPTION
 Given an Objective-C binary built for Mavericks, report which of its message sends the Mavericks runtime and SDK can answer.
-It has six subcommands:
+It has seven subcommands:
 .IP \[bu] 2
 \fBdrydock\-objc analyze\fR: analyze an artifact against the reference set and write a report.
 Non-system images the artifact loads are found inside \fB\-\-root\fR.
@@ -44,6 +47,8 @@ With \fB\-\-dependency\-map FILE\fR, the caller says where each one is, as under
 A reviewed path names one function or the copies of one generic instance; anything else is refused as \fBresolve\-ambiguous\fR.
 .IP \[bu] 2
 \fBdrydock\-objc refresh\fR: carry reviewed schema-2 build evidence across a version-only crate bump, or name what needs review; see "Refreshing reviewed evidence".
+.IP \[bu] 2
+\fBdrydock\-objc overlay\-facts\fR: read the runtime facts of images that replace the floor\(aqs own from their metadata; see "Overlay facts".
 .PP
 \fBreceipt\fR compiles every unit alike unless \fB\-\-unit\-flags LABEL\fR names a file the build writes, an input to the receipt.
 It has one line per \fB\-\-unit\fR: the unit, then its flags, tab-separated (or the unit alone for none), each line ending in a newline, at most 1 MiB.
@@ -58,7 +63,7 @@ The rule needs exactly one member\(aqs copy placed; the app\(aqs copy, or two me
 Run \fBdrydock\-objc\fR with no arguments for the usage.
 It reads its reference set from \fBshare/drydock/objc/reference\fR, found from where the real \fBdrydock\-objc\fR binary is, so a symlink to it works; \fB\-\-references DIR\fR names another.
 .PP
-All six subcommands run on macOS and on Linux, with the same arguments and exit statuses.
+All seven subcommands run on macOS and on Linux, with the same arguments and exit statuses.
 \fBreceipt\fR takes \fB\-\-clang\-prefix\fR and \fB\-\-sdk\fR, and fetches nothing: you name the clang and the SDK, and it loads that clang\(aqs libclang at run time.
 On Linux, using \fBreceipt\fR needs a host with glibc 2.35 or newer (Ubuntu 22.04+), because the pinned libclang.so needs it; \fBdrydock\-objc\fR itself stays within the archive\(aqs floor.
 .SS Modes and exceptions
@@ -213,6 +218,34 @@ Exit status of \fBrefresh\fR:
 2: usage error, or an output or report that exists.
 4: cannot measure: unreadable or malformed evidence, lock, crate sources or artifact, or a cite without its root option.
 .fi
+.SS Overlay facts
+A Mac can have a newer build of a system framework installed over its own, so that its programs load that one.
+\fBoverlay\-facts\fR reads what such a build would put in the Objective\-C runtime from its images, without running them.
+Name every image of the build that a program would load, each as an \fB\-\-image\fR.
+An image whose install name is a reference image\(aqs replaces it; any other is added.
+.PP
+\fINEW_DIR\fR, which must not exist, gets three files of tab-separated rows sorted by bytes:
+.IP \[bu] 2
+\fBruntime.tsv\fR: after the line \fB# objc\-overlay\-runtime 1\fR, the images, what each loads, their classes, their methods, and which class answers each reviewed root method, in the columns of the reference set\(aqs \fBfloor\-runtime.tsv\fR.
+A method\(aqs last column is \fBactive\fR, \fBshadowed\fR (one category of the same image replaces it) or \fBcollides\fR (several definitions, and which one runs depends on load order).
+.IP \[bu] 2
+\fBimages.tsv\fR: each image\(aqs ID, install name, UUID, the SHA\-256 of its x86_64 slice, the ID of the reference image it replaces or \fB\-\fR, and \fBpayload\fR or \fBfloor\-added\fR.
+.IP \[bu] 2
+\fBomitted.tsv\fR: the classes and categories left out because 10.9 cannot have them.
+.PP
+A class is known by its runtime name, even when the image exports it under another symbol.
+Anything the rows would have to guess about is refused, with nothing written.
+Three options state what a reviewer has settled, and each is refused when the images do not bear it out:
+.IP \[bu] 2
+\fB\-\-floor\-added FILE\fR: a library of 10.9 itself that an image loads and the reference set lacks.
+It must have no Objective\-C section, and its bytes are the caller\(aqs to check.
+.IP \[bu] 2
+\fB\-\-weak\-absent PATH\fR: a library 10.9 lacks, which the images load only weakly.
+Classes that derive from its classes, and categories on them, are omitted.
+.IP \[bu] 2
+\fB\-\-root\-exception CLASS\fR: a root class of the images\(aq own, which answers none of the reviewed root methods.
+.PP
+It exits 0, 2 for misuse or an existing \fINEW_DIR\fR, or 4 for an image it cannot read or anything it refuses.
 .SS Dependency maps
 \fBanalyze \-\-dependency\-map FILE\fR resolves each non-system load of the artifact and of the images it reaches by the map, not from the files under \fB\-\-root\fR, for a caller that has already resolved them, as \fBdrydock\-verdict\fR has.
 It also names each image.

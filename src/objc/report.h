@@ -91,9 +91,10 @@ typedef struct {
     char *name;
     char *symbol;       /* raw symbol naming the record, or NULL */
     char *types;        /* OBJC_EV_METHOD_DEF only: the method's type encoding, or NULL when unread */
+    uint64_t def;       /* OBJC_EV_METHOD_DEF only: the class or category record (its address) whose list holds it */
     /* OBJC_EV_CLASSREF: the library its two-level bind names (an install name, or the reader's parenthesized
-     * special ordinal: "(flat lookup)" ...); OBJC_EV_CLASS_DEF: its superclass reference's. NULL when the reference
-     * is no bind (a class of the image itself). */
+     * special ordinal: "(flat lookup)" ...); OBJC_EV_CLASS_DEF: its superclass reference's; OBJC_EV_CATEGORY_DEF: its
+     * target's. NULL when the reference is no bind (a class of the image itself). */
     char *bound;
     /* OBJC_EV_DISPATCH_CALL only: the receiver, selector and first argument operands. */
     ObjcValue receiver, sel, arg;
@@ -277,6 +278,10 @@ typedef struct {
 /* A 64-bit slice of the artifact: its arch and LC_UUID, if it has one. */
 typedef struct { char arch[16]; uint8_t uuid[16]; int has_uuid; } ObjcSliceUuid;
 
+/* A class symbol an image exports: _OBJC_CLASS_$_SYMBOL is the class at addr, which the runtime calls name. NAME is NULL
+ * for an export that is no class here: a symbol another library supplies, or an address holding no class. */
+typedef struct { char *symbol, *name; uint64_t addr; } ObjcClassExport;
+
 typedef enum { OBJC_FLOOR_SUPPORTED, OBJC_PROVIDED, OBJC_GUARDED, OBJC_UNSUPPORTED, OBJC_UNRESOLVED } ObjcVerdict;
 typedef struct {
     char *id;
@@ -401,6 +406,12 @@ typedef struct {
     ObjcDsym *dsym;               /* --dsym, opened */
     char ***dsym_paths;           /* per .dSYM slice, its objc_inline_node_paths, once asked */
     ObjcSliceUuid *slice_uuids; size_t n_slice_uuids;   /* the artifact's 64-bit slices */
+    /* Under overlay_image (overlay.c), of the x86_64 slice: LC_ID_DYLIB's name, the slice's SHA-256, its first __objc*
+     * section, and the class symbols it exports. */
+    int overlay_image;
+    char *install_name, *objc_section;
+    char x86_64_sha256[65];
+    ObjcClassExport *class_exports; size_t n_class_exports, cap_class_exports;
     struct ObjcSelfImp *self_imps; size_t n_self_imps;   /* method-self.c */
 } ObjcAnalysis;
 
@@ -533,6 +544,10 @@ const char *objc_floor_collision(const ObjcFloorClass *q, const char *name, char
 const ObjcRtClass *objc_floor_class_at(const ObjcAnalysis *a, size_t i);
 const char *objc_rt_method(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel);
 int objc_in_floor_closure(const ObjcAnalysis *a, const char *image);
+/* The first image with an active floor method row for KIND SEL of a class named CLS, images in EXCEPT and the closure
+ * aside, into OUT; 0 when none has one. For what an overlay's own method would collide with, never to credit. */
+int objc_rt_method_beside(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel, const ObjcMap *except,
+                          char *out, size_t outsz);
 /* Definition C's witness row for KIND SEL ("IMPL\tIMPL-IMAGE\tCOLUMN-7"), or NULL. */
 const char *objc_rt_witness(const ObjcAnalysis *a, const ObjcRtClass *c, const char *kind, const char *sel);
 /* An image implementing definition C's class's KIND SEL anywhere in the capture, closure aside, valid until the next

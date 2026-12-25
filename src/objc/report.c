@@ -190,6 +190,8 @@ void objc_analysis_destroy(ObjcAnalysis *a) {
         if (a->dsym_paths[i]) objc_inline_node_paths_free(a->dsym_paths[i], a->dsym->slices[i].map.nnodes);
     free(a->dsym_paths);
     if (a->dsym) objc_dsym_free(a->dsym);
+    for (i = 0; i < a->n_class_exports; i++) { free(a->class_exports[i].symbol); free(a->class_exports[i].name); }
+    free(a->class_exports); free(a->install_name); free(a->objc_section);
     free(a->dsym); free(a->slice_uuids); free(a->self_imps); free(a->self_callers);
     objc_attest_free(a);
     free(a);
@@ -223,7 +225,7 @@ int objc_add_evidence(ObjcAnalysis *a, const ObjcEvidence *ev) {
     ObjcEvidence e;
     memset(&e, 0, sizeof e);
     e.kind = ev->kind; e.address = ev->address; e.target = ev->target;
-    e.incoming = ev->incoming; e.image = ev->image;
+    e.incoming = ev->incoming; e.image = ev->image; e.def = ev->def;
     e.nconds = ev->nconds <= OBJC_MAX_CONDS ? ev->nconds : OBJC_MAX_CONDS;
     memcpy(e.conds, ev->conds, sizeof e.conds);
     if (grow((void **)&a->evidence, &a->cap_evidence, a->n_evidence, sizeof e) ||
