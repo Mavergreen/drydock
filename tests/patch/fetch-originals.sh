@@ -9,6 +9,9 @@
 #          read, or a usage error. A failed URL says "stop and ask" and tries no other source.
 #          Apple's bytes are never committed. Reading is only ever pkg_read.sh payload: no pkgutil, xar or
 #          bsdtar fallback, so one reader decides what these packages contain on every host.
+#          A package inside a disk image (URL longboat-media:VERSION:DMG-SHA256:PATH) is not fetched: it is taken out
+#          by hand, `longboat media fetch VERSION`, then hdiutil, into the cache path above, where its SHA-256 is
+#          checked; without it there, the script stops (2) saying so.
 #          Today pkg_read.sh cannot read them: the fix is in stevedore (bzip2 xar entries) and in shipyard's
 #          pkg_read.sh (its payload step runs gzip -dc, which GNU gzip will not do on a bzip2 cpio).
 set -eu
@@ -34,6 +37,15 @@ for name in $pkgs; do
   [ $# -eq 3 ] || { echo "fetch-originals: $name is not (once) in apple-packages.txt" >&2; exit 2; }
   url=$1; sha=$2; signer=$3
   dir="$CACHE/pkgs/$sha"
+  case "$url" in longboat-media:*)
+    rest=${url#longboat-media:}; ver=${rest%%:*}; rest=${rest#*:}; dmg=${rest%%:*}; path=${rest#*:}
+    if [ ! -f "$dir/$name.pkg" ] || [ "$(hash256 "$dir/$name.pkg")" != "$sha" ]; then
+      echo "fetch-originals: $name.pkg is $path inside the disk image that \`longboat media fetch $ver\` downloads (sha256 $dmg); this script does not open images" >&2
+      echo "fetch-originals: by hand: longboat media fetch $ver, then hdiutil attach -readonly the image and copy $path to $dir/$name.pkg (sha256 $sha)" >&2
+      exit 2
+    fi
+    continue ;;
+  esac
   if ! shipyard_fetch_verified "$url" "$sha" "$dir" "$name.pkg"; then
     echo "fetch-originals: could not fetch $name from $url: ${shipyard_fetch_why:-checksum mismatch}" >&2
     echo "fetch-originals: stop and ask; no other source is tried" >&2

@@ -9,11 +9,24 @@ trap 'rc=$?; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 P="$ROOT/tests/patch"
 fail() { echo "FAIL: $1"; exit 1; }
+# platform: bash (10.9's and macOS's sh) matches [a-f] by collation in a UTF-8 locale, so uppercase hex would pass.
+LC_ALL=C; export LC_ALL
 hex64() { case "$1" in *[!0-9a-f]*|'') return 1 ;; esac; [ "${#1}" -eq 64 ]; }
 
 grep -v '^#' "$P/apple-packages.txt" | while read -r name url sha signer extra; do
   [ -n "$signer" ] && [ -z "$extra" ] || fail "apple-packages.txt: $name: want NAME URL SHA256 SIGNER"
-  case "$url" in https://*"/$name.pkg") ;; *) fail "apple-packages.txt: $name: URL is not an https .../$name.pkg" ;; esac
+  case "$url" in
+    https://*"/$name.pkg") ;;
+    # A pkg inside a disk image that `longboat media fetch VERSION` downloads: VERSION, the image's SHA-256, the path.
+    longboat-media:*)
+      rest=${url#longboat-media:}; ver=${rest%%:*}; rest=${rest#*:}; dmg=${rest%%:*}; path=${rest#*:}
+      case "$ver" in ''|*[!0-9.]*) fail "apple-packages.txt: $name: longboat-media VERSION is not a version" ;; esac
+      hex64 "$dmg" || fail "apple-packages.txt: $name: longboat-media image SHA-256 is not 64 lowercase hex"
+      case "$path" in *:*|/*) fail "apple-packages.txt: $name: longboat-media PATH is not relative to the image" ;;
+        "$name.pkg"|*"/$name.pkg") ;; *) fail "apple-packages.txt: $name: longboat-media PATH is not .../$name.pkg" ;; esac
+      [ "$signer" = pinned-by-hand ] || fail "apple-packages.txt: $name: a pkg from inside an image is pinned-by-hand" ;;
+    *) fail "apple-packages.txt: $name: URL is not an https .../$name.pkg or a longboat-media:VERSION:SHA256:.../$name.pkg" ;;
+  esac
   hex64 "$sha" || fail "apple-packages.txt: $name: bad SHA-256"
 done
 [ "$(grep -v '^#' "$P/apple-packages.txt" | awk '{print $1}' | sort | uniq -d | wc -l)" -eq 0 ] || fail "apple-packages.txt: duplicate NAME"

@@ -18,3 +18,4 @@
 /usr/lib/libxslt.1.dylib SecUpd2016-004Mavericks com.apple.pkg.update.security.2016-004Mavericks.13F1911 e89ad8d7f4bf42df00b4cd1dac96b2dfd0c7f6456286492214f32467b72bbe64
 /usr/lib/libicucore.A.dylib SecUpd2016-004Mavericks com.apple.pkg.update.security.2016-004Mavericks.13F1911 623224956bef0ff436b37267cf65a0f01b387a4c0f4261a490d5e4bef873636c
 /usr/lib/libarchive.2.dylib SecUpd2016-004Mavericks com.apple.pkg.update.security.2016-004Mavericks.13F1911 71344f3d9a48e850aac47eee20235dbc58327826cbb90f599640220080dfc0d8
+/System/Library/PrivateFrameworks/StreamingZip.framework/Versions/A/StreamingZip BaseSystemBinaries com.apple.pkg.BaseSystemBinaries 8838078e04214647133a44c482daefae0a33b4acfaedf5de37846783b740a71e
