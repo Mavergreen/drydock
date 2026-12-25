@@ -322,6 +322,7 @@ static void test_wrap_refuses_a_command_shorter_than_its_kind(void) {
         { LC_LOAD_WEAK_DYLIB, "LC_LOAD_WEAK_DYLIB", 24 },
         { LC_REEXPORT_DYLIB, "LC_REEXPORT_DYLIB", 24 },
         { LC_LOAD_UPWARD_DYLIB, "LC_LOAD_UPWARD_DYLIB", 24 },
+        { LC_LAZY_LOAD_DYLIB, "LC_LAZY_LOAD_DYLIB", 24 },
         { LC_ROUTINES_64, "LC_ROUTINES_64", 72 },
         { LC_TWOLEVEL_HINTS, "LC_TWOLEVEL_HINTS", 16 },
         { LC_UUID, "LC_UUID", 24 },

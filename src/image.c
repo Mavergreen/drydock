@@ -28,7 +28,7 @@ static uint32_t mi_min_cmdsize(uint32_t cmd) {
     case LC_DYSYMTAB:
         return sizeof(struct dysymtab_command);
     case LC_LOAD_DYLIB: case LC_ID_DYLIB: case LC_LOAD_WEAK_DYLIB: case LC_REEXPORT_DYLIB:
-    case LC_LOAD_UPWARD_DYLIB:
+    case LC_LOAD_UPWARD_DYLIB: case LC_LAZY_LOAD_DYLIB:
         return sizeof(struct dylib_command);
     case LC_ROUTINES_64:
         return sizeof(struct routines_command_64);
