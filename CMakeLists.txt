@@ -993,7 +993,8 @@ set_tests_properties(patch_cli_test PROPERTIES SKIP_RETURN_CODE 77
 # platform: host-agnostic -- tests/patch/originals.txt and apple-packages.txt, offline: well formed, and every row's BASE-SHA256 is its manifest's base.
 drydock_add_test(NAME patch_originals_table_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/patch_originals_table_test.sh)
 # platform: host-agnostic -- drydock-patch on Apple's stock originals (DRYDOCK_PATCH_ORIGINALS, outside the repo), under
-# a temp --root; skips (77) without them. Runs in the 10.9 guest too, with the originals copied in.
+# a temp --root; skips (77) without them. Runs in the 10.9 guest too, with the originals copied in. Until CI fetches
+# them (after stevedore's bzip2 release), the linux and on-mavericks jobs allow its skip by its exact reason.
 drydock_add_test(NAME patch_equivalence_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/patch_equivalence_test.sh)
 set_tests_properties(patch_equivalence_test PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "DRYDOCK_PATCH=${DRYDOCK_PATCH_EXE}")
 set_property(TEST patch_equivalence_test APPEND PROPERTY LABELS apple-originals)

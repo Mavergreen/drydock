@@ -331,10 +331,27 @@ jobs:
             > "$RUNNER_TEMP/ctest.log" 2>&1 || rc=$?
           cat "$RUNNER_TEMP/ctest.log"
           [ "$rc" -eq 0 ] || exit "$rc"
-          if grep -q 'did not run' "$RUNNER_TEMP/ctest.log"; then
-            echo "::error::a test skipped on Linux without declaring that it needs macOS"
+          # Allowed not to run here, each only for the reason its last SKIP line must give:
+          #   patch_equivalence_test: Apple's stock originals are never committed, and until stevedore and shipyard
+          #     release bzip2 package reading nothing here fetches them; the commit that wires that fetch into CI
+          #     retires this allowance (here and in on-mavericks)
+          why() {
+            case "$1" in
+              patch_equivalence_test) echo "SKIP: DRYDOCK_PATCH_ORIGINALS is not set" ;;
+              *) return 1 ;;
+            esac
+          }
+          sed -n '/did not run:/,$s/^[[:space:]]*[0-9]* - \([^ ]*\) (.*/\1/p' "$RUNNER_TEMP/ctest.log" > "$RUNNER_TEMP/skipped"
+          if grep -q 'did not run' "$RUNNER_TEMP/ctest.log" && [ ! -s "$RUNNER_TEMP/skipped" ]; then
+            echo "::error::the did-not-run list names no test: has ctest's output changed?"
             exit 1
           fi
+          while read -r t; do
+            want="$(why "$t")" || { echo "::error::$t skipped on Linux without declaring that it needs macOS"; exit 1; }
+            said="$(awk -v t="$t" '$0 ~ "^[0-9]+/[0-9]+ Test: " t "$" { f = 1; next } f && /^<end of output>$/ { exit } f && /^SKIP/ { s = $0 } END { print s }' "$LINUX_BUILD_DIR/Testing/Temporary/LastTest.log")"
+            [ "$said" = "$want" ] || { echo "::error::$t did not run, saying '${said:-nothing}', not '$want'"; exit 1; }
+            echo "did not run, as allowed: $t ($said)"
+          done < "$RUNNER_TEMP/skipped"
 
       - name: The tests that need a Mac, each skipped with its reason
         run: |
@@ -417,7 +434,8 @@ jobs:
   # and 10.9's git is a Command Line Tools stub (the runner and Linux run those); and mantle_raise_test, whose
   # subject is an app in one maintainer's ~/Downloads, so it runs on that Mac alone; and jfx_natives_test, whose
   # inputs are JavaFX natives a maintainer names in DRYDOCK_JFX_EVIDENCE; and vnodeop_wrap_kxld_test, whose inputs
-  # are RecaulkKPI and macFUSE kexts a maintainer names in DRYDOCK_RECAULK_KPI and DRYDOCK_MACFUSE_KEXT; and objc_attest_codex,
+  # are RecaulkKPI and macFUSE kexts a maintainer names in DRYDOCK_RECAULK_KPI and DRYDOCK_MACFUSE_KEXT; and
+  # objc_attest_codex,
   # whose input is codex's kept repro in that maintainer's ~/Library/Caches; and objc_tail_codex, whose input is the
   # codex #52 artifact a maintainer names in DRYDOCK_CODEX_ARTIFACT; and resources_instantiate, which
   # instantiates converted nibs with AppKit and may need a window server session the guest's ctest lacks (unverified;
@@ -523,12 +541,16 @@ jobs:
             #   rebase_oracle_test: its oracle is the Command Line Tools' dyldinfo
             #   apple_silicon_signing_test: it measures arm64 on Apple Silicon; modern-smoke runs it
             #   macfuse_golden_test: the guest is handed no macFUSE tarball; the modern-smoke and linux jobs fetch it and run it
+            #   patch_equivalence_test: Apple's stock originals are never committed, and until stevedore and shipyard
+            #     release bzip2 package reading nothing hands them to the guest; the commit that wires that fetch into CI
+            #     retires this allowance (here and in the linux job)
             why() {
               case "$1" in
                 x86len_oracle_test) echo "SKIP: no cctools otool here" ;;
                 rebase_oracle_test) echo "SKIP: no dyldinfo here" ;;
                 apple_silicon_signing_test) echo "SKIP: cannot execute arm64 on this host" ;;
                 macfuse_golden_test) echo "SKIP: macfuse_golden_test: no MACFUSE_DEBUG_TBZ" ;;
+                patch_equivalence_test) echo "SKIP: DRYDOCK_PATCH_ORIGINALS is not set" ;;
                 *) return 1 ;;
               esac
             }
@@ -562,7 +584,7 @@ jobs:
               grep -qx apple_silicon_signing_test "$TMPDIR/skipped" \
                 || { echo "the $name suite's did-not-run list does not name apple_silicon_signing_test: has ctest's output changed?"; return 1; }
               while read -r t; do
-                want="$(why "$t")" || { echo "$t did not run, and the guest allows that only of x86len_oracle_test, rebase_oracle_test, apple_silicon_signing_test and macfuse_golden_test"; return 1; }
+                want="$(why "$t")" || { echo "$t did not run, and the guest allows that only of x86len_oracle_test, rebase_oracle_test, apple_silicon_signing_test, macfuse_golden_test and patch_equivalence_test"; return 1; }
                 said="$(awk -v t="$t" '$0 ~ "^[0-9]+/[0-9]+ Test: " t "$" { f = 1; next } f && /^<end of output>$/ { exit } f && /^SKIP/ { s = $0 } END { print s }' "$NATIVE/Testing/Temporary/LastTest.log")"
                 case "$said" in "$want"*) echo "did not run, as allowed: $t ($said)" ;;
                   *) echo "$t did not run, saying '${said:-nothing}', not '$want'"; return 1 ;; esac

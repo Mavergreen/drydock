@@ -95,8 +95,9 @@ allowed=$(printf '%s\n' "$vm" | sed -n 's/^ *\([a-z0-9_]*\)) echo "\(SKIP: [^"]*
 want_allowed="x86len_oracle_test: SKIP: no cctools otool here
 rebase_oracle_test: SKIP: no dyldinfo here
 apple_silicon_signing_test: SKIP: cannot execute arm64 on this host
-macfuse_golden_test: SKIP: macfuse_golden_test: no MACFUSE_DEBUG_TBZ"
-[ "$allowed" = "$want_allowed" ] && ok "the guest allows exactly four tests not to run, each for one reason" \
+macfuse_golden_test: SKIP: macfuse_golden_test: no MACFUSE_DEBUG_TBZ
+patch_equivalence_test: SKIP: DRYDOCK_PATCH_ORIGINALS is not set"
+[ "$allowed" = "$want_allowed" ] && ok "the guest allows exactly five tests not to run, each for one reason" \
   || bad "the guest's allow-list is '$allowed'"
 has "a row that says SKIP or N/A in a test that ran fails the job unless allowed" "$vm" \
   'row_allowed "$r" || { echo "$r: a row did not run, and the guest does not allow that"; return 1; }'
@@ -111,7 +112,7 @@ why_rows=$(printf '%s\n' "$vm" | awk '/^ *# Rows of tests that ran, allowed/ { f
 for t in bake_mavericks_shim_test codesign_order_test insert_dylib_test fixture_toolchain_test objc_report symbol_rename_test tool_dir_test wrapper_test; do
   has "the guest says why $t's rows may not run" "$why_rows" "$t "
 done
-for t in x86len_oracle_test rebase_oracle_test apple_silicon_signing_test macfuse_golden_test; do
+for t in x86len_oracle_test rebase_oracle_test apple_silicon_signing_test macfuse_golden_test patch_equivalence_test; do
   has "the guest says why $t may not run" "$vm" "#   $t: "
 done
 lacks "legacysupport_rename_test must run in the guest" "$vm" "legacysupport_rename_test)"
@@ -147,7 +148,18 @@ for js in "linux:Every test that does not need a Mac runs" "on-mavericks:Mavergr
   "modern-smoke:shipyard-ctest --preset arm64 -L macos-only"; do
   has "${js%%:*}'s suite runs with DRYDOCK_REQUIRE_INPUTS=1" "$(step "${js%%:*}" "${js#*:}")" 'export DRYDOCK_REQUIRE_INPUTS=1'
 done
+# The linux job: a test that did not run fails it unless its allow-list names it and its last SKIP line is the reason given.
+lx=$(step linux "Every test that does not need a Mac runs")
+has "a test that did not run on Linux fails the job unless allowed" "$lx" \
+  'want="$(why "$t")" || { echo "::error::$t skipped on Linux without declaring that it needs macOS"; exit 1; }'
+has "Linux's allowed test must have skipped for its stated reason, its last SKIP line in LastTest.log" "$lx" \
+  'f && /^SKIP/ { s = $0 } END { print s }'"' \"\$LINUX_BUILD_DIR/Testing/Temporary/LastTest.log\""
+allowed=$(printf '%s\n' "$lx" | sed -n 's/^ *\([a-z0-9_]*\)) echo "\(SKIP[^"]*\)" ;;$/\1: \2/p')
+[ "$allowed" = "patch_equivalence_test: SKIP: DRYDOCK_PATCH_ORIGINALS is not set" ] \
+  && ok "Linux allows exactly one test not to run, until CI fetches Apple's originals" || bad "Linux's allow-list is '$allowed'"
+has "Linux says why patch_equivalence_test may not run, and what retires that" "$lx" "#   patch_equivalence_test: "
 for t in verdict_javafx verdict_kotlin; do
+  lacks "the linux job's allow-list does not let $t skip" "$lx" "$t"
   lacks "the guest's allow-list does not let $t skip" "$vm" "$t"
   lacks "modern-smoke's allow-list does not let $t skip" "$(step modern-smoke 'shipyard-ctest --preset arm64 -L macos-only')" "$t"
 done
