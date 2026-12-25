@@ -109,6 +109,8 @@ rm -rf "$R"; mkdir -p "$R"
 for m in $list; do
   tgt=$(field "$m" target)
   mkdir -p "$R$(dirname "$tgt")" && stage "$O$tgt" "$R$tgt" || die "all: staging $tgt"
+  base=$(sed -n 's/^base sha256 \([0-9a-f]*\) .*/\1/p' "$m" | head -n 1)
+  [ "$(sha "$R$tgt")" = "$base" ] || die "all: $(basename "$m"): the staged copy of $O$tgt is not at the manifest's base"
 done
 # shellcheck disable=SC2086
 run "all: apply" "$P" --root "$R" apply $list

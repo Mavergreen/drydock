@@ -38,10 +38,11 @@ for name in $pkgs; do
   url=$1; sha=$2; signer=$3
   dir="$CACHE/pkgs/$sha"
   case "$url" in longboat-media:*)
+    [ "$signer" = pinned-by-hand ] || { echo "fetch-originals: $name: a pkg from inside a disk image must be pinned-by-hand, not $signer" >&2; exit 2; }
     rest=${url#longboat-media:}; ver=${rest%%:*}; rest=${rest#*:}; dmg=${rest%%:*}; path=${rest#*:}
     if [ ! -f "$dir/$name.pkg" ] || [ "$(hash256 "$dir/$name.pkg")" != "$sha" ]; then
       echo "fetch-originals: $name.pkg is $path inside the disk image that \`longboat media fetch $ver\` downloads (sha256 $dmg); this script does not open images" >&2
-      echo "fetch-originals: by hand: longboat media fetch $ver, then hdiutil attach -readonly the image and copy $path to $dir/$name.pkg (sha256 $sha)" >&2
+      echo "fetch-originals: by hand: longboat media fetch $ver, then hdiutil attach -readonly the image, mkdir -p \"$dir\", and copy $path to $dir/$name.pkg (sha256 $sha)" >&2
       exit 2
     fi
     continue ;;
