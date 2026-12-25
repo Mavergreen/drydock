@@ -142,7 +142,7 @@ and installation were not run for this source-only split.
 
 ## Wowfunhappy's patch manifests
 
-`tests/patch/manifests/` holds 20 `drydock-patch` manifests, one per target. Each is one of Wowfunhappy's
+`tests/patch/manifests/` holds 21 `drydock-patch` manifests, one per target. Each is one of Wowfunhappy's
 patches, transcribed into the manifest format: the offsets and patch bytes, resolved against Apple's
 stock 13F1911 file; the SHA-256 of his patched file as `result`; the stock file's SHA-256 as `base`; and
 a `source` line crediting him and the terms he gave it under.
@@ -154,14 +154,11 @@ patch's file, offsets and before and after bytes, the checksums and CVE lists, a
 else of his is committed: no prose and no script text.
 
 No Apple files are committed. Each hunk carries the original bytes it replaces (`verify` and `remove`
-need them) and the bytes that replace them, about 17 KB of Apple's bytes across the 20 manifests. The
+need them) and the bytes that replace them, about 17 KB of Apple's bytes across the 21 manifests. The
 originals the checks read are Apple's files, cached outside the repo: from the 10.9.5
-Combo and Security Update 2016-004 packages, and, for StreamingZip, which neither carries, from
+Combo and Security Update 2016-004 packages, and, for StreamingZip and ColorSync, which neither carries, from
 `Packages/BaseSystemBinaries.pkg` inside Apple's 10.9.5 (13F34) InstallESD.dmg, as `longboat media fetch
 10.9` downloads and checks it. Each package and the image are pinned by SHA-256 in
-`tests/patch/apple-packages.txt`. StreamingZip's original from that package has the same SHA-256 as the
-file on a stock 13F1911 system.
-
-ColorSync is in the design's scope but has no manifest yet. Its original is in the same
-BaseSystemBinaries.pkg, but that package's own BOM gives a CRC for it that disagrees with the file in its
-payload, and the maintainer is deciding what that means for its `base`.
+`tests/patch/apple-packages.txt`. Each of the two originals from that package has the same SHA-256 as the
+file on a stock 13F1911 system. For ColorSync, that package's own BOM records a CRC that does not match
+the file in its payload; the payload is what is installed, and it is the manifest's `base`.
