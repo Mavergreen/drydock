@@ -109,7 +109,7 @@ int main(void) {
     REFUSED(FMT REST GRP "hunk arm64 0x0 aabb cc\n", 8, "differ in length");
     REFUSED(FMT REST GRP "hunk arm64 0x0 \"\" \"\"\n", 8, "non-empty");
     REFUSED(FMT REST GRP "hunk arm64 0x10 aabb ccdd\nhunk arm64 0x11 aa bb\n", 9, "overlap");
-    REFUSED(FMT REST GRP "hunk arm64 0x10 aa bb\nhunk arm64 0x8 00112233445566778899 00112233445566778899\n", 9, "overlap");
+    REFUSED(FMT REST GRP "hunk arm64 0x10 aa bb\nhunk arm64 0x8 00112233445566778899 99887766554433221100\n", 9, "overlap");
     REFUSED(FMT REST GRP "hunk ppc 0x0 aa bb\n", 8, "unknown arch");
     REFUSED(FMT REST GRP "hunk arm64 10 aa bb\n", 8, "offset");
     REFUSED(FMT REST GRP "hunk arm64 0X10 aa bb\n", 8, "offset");
@@ -122,6 +122,10 @@ int main(void) {
     REFUSED(FMT "target /x\r\n", 2, "carriage return");
     REFUSED(FMT "frobnicate\n", 2, "unknown directive");
     REFUSED(FMT "target '/x\n", 2, "");
+    /* A manifest or hunk that would change nothing is a mistake, refused at the later of the two lines. */
+    REFUSED(FMT "base sha256 " H64A " 13A1\nresult sha256 " H64A "\n", 3, "same hash");
+    REFUSED(FMT "result sha256 " H64B "\nbase sha256 " H64B " 13A1\n", 3, "same hash");
+    REFUSED(FMT REST GRP "hunk arm64 0x0 aabb aabb\n", 8, "changes nothing");
 
     /* The same arch may overlap-free alongside another arch's identical range. */
     put(FMT REST GRP "hunk arm64 0x10 aabb ccdd\nhunk x86_64 0x10 aabb ccdd\n");

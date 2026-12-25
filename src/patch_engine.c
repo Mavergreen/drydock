@@ -86,8 +86,10 @@ static int check_path(const tgt *t, size_t rootlen, FILE *err) {
         if (S_ISLNK(st.st_mode)) {
             say(err, t, "%s is a symlink; refusing to replace through it", p); p[j] = c; return 1;
         }
+        if (j < len && !S_ISDIR(st.st_mode)) {
+            say(err, t, "%s is not a directory", p); p[j] = c; return 1;
+        }
         p[j] = c;
-        if (j < len && !S_ISDIR(st.st_mode)) { say(err, t, "a component is not a directory"); return 1; }
         i = j;
     }
     if (!S_ISREG(st.st_mode)) { say(err, t, "%s is not a regular file", p); return 1; }

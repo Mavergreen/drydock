@@ -194,6 +194,9 @@ int dp_load(const char *path, dp_manifest *m, char *err, size_t errsz) {
             if (!is_hex64(argv[2])) { refuse(err, errsz, path, lineno, "base hash must be 64 lowercase hex digits"); goto fail; }
             if (!argv[3][0]) { refuse(err, errsz, path, lineno, "empty build"); goto fail; }
             memcpy(m->base, argv[2], 65);
+            if ((seen & SEEN_RESULT) && !strcmp(m->base, m->result)) {
+                refuse(err, errsz, path, lineno, "base and result are the same hash; nothing would change"); goto fail;
+            }
             if (!(m->build = dup(argv[3]))) { rc = 2; goto oom; }
         } else if (!strcmp(d, "result")) {
             NEED(3, "result sha256 HEX64");
@@ -201,6 +204,9 @@ int dp_load(const char *path, dp_manifest *m, char *err, size_t errsz) {
             if (strcmp(argv[1], "sha256")) { refuse(err, errsz, path, lineno, "result hash must be sha256"); goto fail; }
             if (!is_hex64(argv[2])) { refuse(err, errsz, path, lineno, "result hash must be 64 lowercase hex digits"); goto fail; }
             memcpy(m->result, argv[2], 65);
+            if ((seen & SEEN_BASE) && !strcmp(m->base, m->result)) {
+                refuse(err, errsz, path, lineno, "base and result are the same hash; nothing would change"); goto fail;
+            }
         } else if (!strcmp(d, "signature")) {
             NEED(2, "signature removed|stale|unchanged");
             ONCE(SEEN_SIG, "signature");
@@ -252,6 +258,9 @@ int dp_load(const char *path, dp_manifest *m, char *err, size_t errsz) {
             }
             if (elen != rlen) { refuse(err, errsz, path, lineno, "expected and replacement bytes differ in length"); goto fail; }
             h->len = elen;
+            if (!memcmp(h->expect, h->replace, elen)) {
+                refuse(err, errsz, path, lineno, "expected and replacement bytes are the same; the hunk changes nothing"); goto fail;
+            }
             if (h->off + (uint64_t)elen < h->off) { refuse(err, errsz, path, lineno, "offset plus length overflows"); goto fail; }
         } else {
             snprintf(why, sizeof why, "unknown directive '%.40s'", d);

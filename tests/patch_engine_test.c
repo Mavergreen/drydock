@@ -331,7 +331,7 @@ int main(void) {
     }
     /* a hunk past its slice's end */
     {
-        const hs past[] = { { "i386", N - 1, "0000" } };
+        const hs past[] = { { "i386", N - 1, "abab" } };
         manifest(&m[0], p, "/System/Library/A", past, 1, "stale", WRONG_RESULT);   /* hashes are moot */
         CHECK(run(DP_APPLY, m, 1, root) == 1);
         dp_free(&m[0]);
@@ -496,7 +496,7 @@ int main(void) {
     hash_of(q, h2); CHECK(!strcmp(h1, h2));
     dp_free(&m[0]);
     /* a target with .. is refused */
-    manifest(&m[0], p, "/System/../../twin", TEXT2, 2, "stale", WRONG_BASE);
+    manifest(&m[0], q, "/System/../../twin", TEXT2, 2, "stale", WRONG_BASE);   /* q: p is already patched */
     CHECK(run(DP_APPLY, m, 1, root) == 1);
     hash_of(q, h2); CHECK(!strcmp(h1, h2));
     dp_free(&m[0]);
@@ -505,8 +505,9 @@ int main(void) {
         char link[1400];
         snprintf(link, sizeof link, "%s/conf-link", dir);
         CHECK(symlink(root, link) == 0);
-        manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", 0);
-        CHECK(run(DP_REMOVE, m, 1, link) == 0);
+        /* made from the twin, still at base: p is at result, so this remove really writes */
+        manifest(&m[0], q, "/System/Library/A", TEXT2, 2, "stale", 0);
+        CHECK(run(DP_REMOVE, m, 1, link) == 0 && strstr(OUT, ": removed"));
         hash_of(p, h0); CHECK(!strcmp(h0, m[0].base));
         dp_free(&m[0]);
         /* no root: the target is used as it stands, every component
@@ -549,6 +550,11 @@ int main(void) {
         CHECK(link(p, l) == 0);
         manifest(&m[0], p, "/System/Library/HL", TEXT2, 2, "stale", 0);
         CHECK(run(DP_APPLY, m, 1, root) == 1);
+        hash_of(p, h1); CHECK(!strcmp(h0, h1));
+        dp_free(&m[0]);
+        /* a parent that is a regular file is refused, by its name */
+        manifest(&m[0], p, "/System/Library/Versions/A/F/G", TEXT2, 2, "stale", 0);
+        CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "Versions/A/F is not a directory"));
         hash_of(p, h1); CHECK(!strcmp(h0, h1));
         dp_free(&m[0]);
     }
