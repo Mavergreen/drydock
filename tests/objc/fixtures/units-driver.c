@@ -2,13 +2,17 @@
  *
  *   units-driver DSYM [ADDR...]
  *   units-driver --sections DIR [ADDR...]
+ *   units-driver --bound RECEIPT DSYM
+ *   units-driver --bound RECEIPT --sections DIR      (an x86_64 slice)
  *
  * DIR holds raw sections as files named info, abbrev, str, str_offsets, addr, ranges, rnglists, line and line_str (a
  * missing one is empty), read as one slice of arch "-". With no ADDR, tab-separated lines: "unit ARCH INDEX NAME
  * VERSION NFILES MD5 LANGUAGE FLAGS LO HI" (what is absent is "-"), after it "row ARCH INDEX ADDR LINE COL [end]" for each
  * row, and after a slice's units "function ARCH ADDR" for each function and "locals ARCH HAS_LOCALS". With ADDRs, one line per slice per ADDR:
- * "line ARCH ADDR INDEX LINE COL", or "none" or "ambiguous" after ADDR. Exit 0, 2 usage, 4 refused (stderr says why). */
-#include "dwarf-info.h"
+ * "line ARCH ADDR INDEX LINE COL", or "none" or "ambiguous" after ADDR. With --bound, "bound ARCH NAME LABEL" for
+ * each unit, LABEL the receipt unit that objc_own_unit gives, or "-", as if the artifact had every slice of the .dSYM.
+ * Exit 0, 2 usage, 4 refused (stderr says why). */
+#include "own-source.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,9 +58,32 @@ static int slurp(const char *dir, const char *name, ObjcBytes *b) {
     return 0;
 }
 
+/* Takes D over. */
+static int bound(const char *receipt, const ObjcDsym *d) {
+    ObjcAnalysis *a = objc_analysis_create();
+    size_t i, j;
+    int rc;
+    if (!a || !(a->dsym = malloc(sizeof *d)) || !(a->slice_uuids = calloc(d->nslices + 1, sizeof *a->slice_uuids))) return 4;
+    *a->dsym = *d;
+    for (i = 0; i < d->nslices; i++) snprintf(a->slice_uuids[a->n_slice_uuids++].arch, sizeof a->slice_uuids->arch, "%s", d->slices[i].arch);
+    if ((rc = objc_load_own_receipt(a, receipt)) || (rc = objc_bind_own_source(a)))
+        for (i = 0; i < a->n_errors && i < 5; i++) fprintf(stderr, "%s: %s\n", a->errors[i].code, a->errors[i].detail);
+    for (i = 0; !rc && i < d->nslices; i++)
+        for (j = 0; j < d->slices[i].nunits; j++) {
+            const ObjcDsymUnit *u = &d->slices[i].units[j];
+            size_t to = objc_own_unit(a, i, u);
+            printf("bound\t%s\t%s\t%s\n", d->slices[i].arch, u->name ? u->name : "-", to == SIZE_MAX ? "-" : a->own->units[to].label);
+        }
+    objc_analysis_destroy(a);
+    return rc;
+}
+
 int main(int argc, char **argv) {
+    const char *receipt = NULL;
     char why[1024];
     size_t i;
+    if (argc >= 4 && !strcmp(argv[1], "--bound")) { receipt = argv[2]; argv += 2; argc -= 2; }
+    if (receipt && argc != (strcmp(argv[1], "--sections") ? 2 : 3)) return 2;
     if (argc >= 3 && !strcmp(argv[1], "--sections")) {
         static const char *const NAME[] = {"info", "abbrev", "str", "str_offsets", "addr", "ranges", "rnglists", "line", "line_str"};
         ObjcDwarfSections s = {{0}};
@@ -66,17 +93,25 @@ int main(int argc, char **argv) {
         for (i = 0; i < sizeof b / sizeof *b; i++)
             if (slurp(argv[2], NAME[i], b[i])) { fprintf(stderr, "units-driver: cannot read %s\n", argv[2]); return 2; }
         if ((rc = objc_dsym_units(&s, &one, why, sizeof why))) fprintf(stderr, "units-driver: %s\n", why);
-        else dump(&one, "-", argc - 3, argv + 3);
+        else if (receipt) {
+            ObjcDsym d;
+            memset(&d, 0, sizeof d);
+            if (!(d.slices = malloc(sizeof one))) return 4;
+            d.nslices = 1; d.slices[0] = one; strcpy(d.slices[0].arch, "x86_64");
+            memset(&one, 0, sizeof one);
+            rc = bound(receipt, &d);
+        } else dump(&one, "-", argc - 3, argv + 3);
         objc_dsym_slice_free(&one);
         for (i = 0; i < sizeof b / sizeof *b; i++) free((void *)b[i]->p);
         if (rc) return 4;
     } else if (argc >= 2 && argv[1][0] != '-') {
         ObjcDsym d;
         if (objc_dsym_open(argv[1], &d, 1, why, sizeof why)) { fprintf(stderr, "units-driver: %s\n", why); return 4; }
+        if (receipt) { if (bound(receipt, &d)) return 4; return fflush(stdout) || ferror(stdout) ? 4 : 0; }
         for (i = 0; i < d.nslices; i++) dump(&d.slices[i], d.slices[i].arch, argc - 2, argv + 2);
         objc_dsym_free(&d);
     } else {
-        fprintf(stderr, "usage: units-driver DSYM [ADDR...] | --sections DIR [ADDR...]\n");
+        fprintf(stderr, "usage: units-driver DSYM [ADDR...] | --sections DIR [ADDR...] | --bound RECEIPT DSYM|--sections DIR\n");
         return 2;
     }
     return fflush(stdout) || ferror(stdout) ? 4 : 0;

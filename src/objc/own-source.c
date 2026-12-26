@@ -14,6 +14,7 @@
 #define OWN_RECEIPT_MAX ((size_t)256 << 20)
 #define COLUMN_MAX 100000u
 #define FLAGS_MAX ((size_t)256 << 10)
+#define FLAGS_TOTAL_MAX ((size_t)64 << 20)   /* bytes judged for all units together; units can share a string */
 #define SHOWN_MAX 200u           /* bytes of a name or word from the .dSYM that a message or the report repeats */
 #define DW_LANG_OBJC 0x10u
 
@@ -379,19 +380,20 @@ int objc_own_flags(const char *flags, int *arc, char *why, size_t whysz) {
     return rc;
 }
 
-/* The first of O's units, by_text, with MD5, or SIZE_MAX. */
-static size_t text_of(const ObjcOwnSource *o, const uint8_t md5[16]) {
+/* The first of O's units, by_text, with MD5 and at least ARC, or SIZE_MAX. */
+static size_t text_of(const ObjcOwnSource *o, const uint8_t md5[16], int arc) {
     size_t lo = 0, hi = o->nunits;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
-        if (memcmp(o->texts[mid]->md5, md5, 16) < 0) lo = mid + 1; else hi = mid;
+        int c = memcmp(o->texts[mid]->md5, md5, 16);
+        if (c < 0 || (!c && o->texts[mid]->arc < arc)) lo = mid + 1; else hi = mid;
     }
     return lo < o->nunits && !memcmp(o->texts[lo]->md5, md5, 16) ? lo : SIZE_MAX;
 }
-/* The receipt unit U was compiled from, in *TO: 0, or -1 with why set. */
-static int bind_unit(const ObjcOwnSource *o, const ObjcDsymUnit *u, size_t *to, char *why, size_t whysz) {
+/* The receipt unit U was compiled from, in *TO: 0, -1 with why set, or 1 when its command line has more than the *LEFT bytes. */
+static int bind_unit(const ObjcOwnSource *o, const ObjcDsymUnit *u, size_t *left, size_t *to, char *why, size_t whysz) {
     char md5[33];
-    size_t t;
+    size_t t, n;
     int arc, i;
     if (u->line_version && u->line_version != 5)
         return why_not(why, whysz, "its line table is DWARF %u, not 5: compile it with -gdwarf-5", (unsigned)u->line_version);
@@ -401,22 +403,23 @@ static int bind_unit(const ObjcOwnSource *o, const ObjcDsymUnit *u, size_t *to, 
                        u->nfiles);
     if (!u->has_md5) return why_not(why, whysz, "its line table gives no MD5 of its file");
     if (u->language != DW_LANG_OBJC) return why_not(why, whysz, "its language is not Objective-C");
-    if ((t = text_of(o, u->md5)) == SIZE_MAX) {
+    if (text_of(o, u->md5, 0) == SIZE_MAX) {
         for (i = 0; i < 16; i++) snprintf(md5 + 2 * i, 3, "%02x", u->md5[i]);
         return why_not(why, whysz, "no text of the receipt has its MD5, %s: compile the very file, an output of clang -E -P, that own-receipt read", md5);
     }
     if (!u->flags) return why_not(why, whysz, "it records no command line: compile it with -grecord-command-line");
+    if ((n = strnlen(u->flags, FLAGS_MAX + 1)) > *left) return 1;
+    *left -= n;
     if (objc_own_flags(u->flags, &arc, why, whysz)) return -1;
-    for (; t < o->nunits && !memcmp(o->texts[t]->md5, u->md5, 16); t++)
-        if (o->texts[t]->arc == arc) { *to = (size_t)(o->texts[t] - o->units); return 0; }
+    if ((t = text_of(o, u->md5, arc)) != SIZE_MAX && o->texts[t]->arc == arc) { *to = (size_t)(o->texts[t] - o->units); return 0; }
     return why_not(why, whysz, arc ? "compiled with ARC, but the receipt read it without: give own-receipt --arc for it"
                                    : "compiled without ARC, but the receipt read it with --arc");
 }
 
 int objc_bind_own_source(ObjcAnalysis *a) {
     ObjcOwnSource *o = a->own;
-    size_t i, j, k, cap = 0;
-    int any = 0;
+    size_t i, j, k, cap = 0, left = FLAGS_TOTAL_MAX;
+    int any = 0, rc;
     if (!o) return OBJC_OK;
     if (!(o->bound = calloc(a->dsym->nslices ? a->dsym->nslices : 1, sizeof *o->bound))) return objc_fail(a, "out-of-memory", NULL, 0, "compile units");
     o->nbounds = a->dsym->nslices;
@@ -430,7 +433,8 @@ int objc_bind_own_source(ObjcAnalysis *a) {
             ObjcOwnUnbound *w;
             any = 1;
             o->bound[i][j] = SIZE_MAX;
-            if (!bind_unit(o, &s->units[j], &o->bound[i][j], why, sizeof why)) { o->nbound++; continue; }
+            if (!(rc = bind_unit(o, &s->units[j], &left, &o->bound[i][j], why, sizeof why))) { o->nbound++; continue; }
+            if (rc > 0) return objc_fail(a, "oversized-input", NULL, 0, "the command lines that the .dSYM records for the receipt's units come to over 64 MiB");
             if (!(w = room(o->unbound, o->nunbound, &cap, sizeof *w))) return objc_fail(a, "out-of-memory", NULL, 0, "compile units");
             o->unbound = w; w += o->nunbound++;
             w->name = s->units[j].name ? legible(s->units[j].name) : NULL;

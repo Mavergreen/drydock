@@ -35,7 +35,7 @@ typedef struct ObjcOwnSource {
  * own-source-tool-mismatch. */
 int objc_load_own_receipt(ObjcAnalysis *a, const char *path);
 /* After objc_dsym_bind: binds the units of the artifact's x86_64 slices. 0, or 4 after own-source-unbound when none is
- * bound. Nothing to do without a->own. */
+ * bound, or oversized-input when their command lines are too much to judge. Nothing to do without a->own. */
 int objc_bind_own_source(ObjcAnalysis *a);
 void objc_own_free(ObjcOwnSource *o);
 

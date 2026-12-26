@@ -39,10 +39,12 @@ sub formed {
 sub raw { my $at = length $line; $line .= pack('V', length $_[0]) . $_[0]; $at }
 # unit(NAME, OFFSET): a compile unit naming the line table at OFFSET, or none.
 sub unit { my ($n, $at) = @_; cu(defined $at ? "\x01$n\0\x10\0" . pack('V', $at) : "\x02$n\0") }
+# recorded(NAME, OFFSET, FLAGS): the same, in Objective-C, with the command line at FLAGS in str.
+sub recorded { my ($n, $at, $flags) = @_; cu("\x05$n\0\x10" . pack('VV', $at, $flags)) }
 sub cu { my $b = pack('v', 5) . "\x01\x08" . pack('V', 0) . $_[0]; $info .= pack('V', length $b) . $b }
 my ($dir, $spec) = @ARGV;
 eval "$spec; 1" or die $@;
 my $abbrev = "\x01\x11\0\x03\x08\x13\x05\x10\x17\0\0" . "\x02\x11\0\x03\x08\0\0" . "\x03\x11\0\x03\x0e\x10\x17\0\0" .
-  "\x04\x3c\0\x03\x08\x10\x17\0\0" . "\0";
+  "\x04\x3c\0\x03\x08\x10\x17\0\0" . "\x05\x11\0\x03\x08\x13\x0b\x10\x17\xe2\x7f\x0e\0\0" . "\0";
 my %out = (info => $info, abbrev => $abbrev, str => $str, line => $line, line_str => $line_str);
 for (keys %out) { open my $f, '>', "$dir/$_" or die "$dir/$_: $!"; binmode $f; print $f $out{$_}; close $f or die $! }

@@ -466,6 +466,31 @@ for f in '-D X' -DX '-U X' -UX '-include x' '--include x' --include=x '-imacros 
 done
 is flags_not_on_the_list 66 "$n"
 
+# ---- the cost of binding -----------------------------------------------------------------------------------------------
+
+# many CASE SPEC: binds the units of SPEC, in hand-written sections, against $T/r
+many() { hand "$1" "$2"; driver "$T/out" --bound "$T/r" --sections "$T/$1"; }
+A32=41414141414141414141414141414141
+raw "${HEAD}unit;a.m;$X64;$A32;noarc|"; ended
+# spec: 64 MiB of recorded command lines are judged, and not a byte more: 256 of the longest. Repeated strings and strings
+#       that overlap count each time; unlimited, the last case runs past the driver's 60 seconds.
+longest='$str = qq(\0) . q(c) x 24573 . q( a.m) . q( -Os) x 59391 . q( -w) . qq(\0)'
+many longest_lines_to_the_limit "$longest; recorded(q(a), table([q(A)], $S), 1) for 1 .. 256"
+is longest_lines_to_the_limit '0 256' "$rc $(grep -c "${TAB}a\.m$" "$T/out")"
+refuses_more() {
+  if [ "$rc" = 4 ] && [ ! -s "$T/out" ] && [ "$(grep -vc 'malloc: ' "$T/err")" -eq 1 ] &&
+    grep '^oversized-input: .*command lines.*64 MiB' "$T/err" >/dev/null; then pass "$1"; else fail "$1: exit $rc"; fi
+}
+many one_byte_past_the_limit "$longest; recorded(q(a), table([q(A)], $S), 1) for 1 .. 256; recorded(q(a), table([q(A)], $S), length(\$str) - 2)"
+refuses_more one_byte_past_the_limit
+many many_long_lines_that_overlap "$longest; recorded(q(a), table([q(A)], $S), 1 + int(\$_ / 2)) for 1 .. 40000"
+refuses_more many_long_lines_that_overlap
+# spec: a unit whose ARC no text has doesn't walk its MD5's other texts: that too runs past the 60 seconds
+perl -e 'my ($head, $x64, $md5) = @ARGV; $head =~ tr/|/\n/; print $head;
+  printf "unit\tu%06d.m\t%s\t%s\tarc\n", $_, $x64, $md5 for 0 .. 199999; print "end\t200004\n"' "$HEAD" "$X64" "$A32" >"$T/r"
+many many_texts_of_one_md5 "\$str = qq(\0c -c a.m\0c -c a.m -fobjc-arc\0); recorded(q(a), table([q(A)], $S), \$_ ? 1 : 10) for 0 .. 150000"
+is many_texts_of_one_md5 '0 1 150000' "$rc $(grep -c "${TAB}u000000\.m$" "$T/out") $(grep -c "${TAB}-$" "$T/out")"
+
 # ---- units bound in an artifact --------------------------------------------------------------------------------------
 
 # platform: these cases run drydock-objc, which no sanitized build replaces, so objc_own_source runs them alone.
@@ -588,6 +613,24 @@ analyze fat --dsym "$T/fat.dwarf" --own-source-receipt "$T/all.receipt"
 unbound >"$T/fat.unbound"
 if [ "$rc $(bound)" = '0 5' ] && cmp -s "$T/unbound" "$T/fat.unbound"; then pass binds_universal_app_with_unbound_arm64
 else fail "binds_universal_app_with_unbound_arm64: exit $rc, $(bound) bound"; fi
+
+# spec: objc_own_unit gives the receipt unit whose text and ARC the compile unit has, in the slice asked for, whatever
+#       the names. The labels' order isn't their MD5s'; one.dSYM stands for an unbound arm64 slice, before the others.
+"$T/makefat" "$T/second.dwarf" "$T/one.dSYM/Contents/Resources/DWARF/one" 0x100000c 0 14 \
+  "$T/all.dSYM/Contents/Resources/DWARF/all" 0x1000007 3 12 >/dev/null &&
+  "$T/makefat" "$T/pair.dwarf" "$T/all.dSYM/Contents/Resources/DWARF/all" 0x1000007 3 12 \
+    "$T/twin.dSYM/Contents/Resources/DWARF/twin" 0x1000007 8 12 >/dev/null || stop makefat
+awk -F"$TAB" '$1 == "unit" { print $4 }' "$T/all.receipt" >"$T/md5s"
+if sort -c "$T/md5s" 2>/dev/null; then fail 'labels in the order of their MD5s'; fi
+# labels CASE DWARF WANT: "ARCH NAME LABEL" of each unit, but for x86_64's unbound ones
+labels() {
+  driver "$T/out" --bound "$T/all.receipt" "$2"
+  is "$1" "0 $3" "$rc $(awk -F"$TAB" '$1 == "bound" && ($2 != "x86_64" || $4 != "-") { print $2, $3, $4 }' "$T/out" | sort | tr '\n' '|')"
+}
+ALL='x86_64 arc.m arc.m|x86_64 flagged.m flagged.m|x86_64 plain.m plain.m|x86_64 quiet.m quiet.m|x86_64 renamed.m same.m|'
+labels labels_of_two_x86_64_slices "$T/pair.dwarf" "${ALL}x86_64h twin.m twin.m|"
+labels labels_after_an_arm64_slice "$T/second.dwarf" "arm64 plain.m -|$ALL"
+is an_unbound_unit_has_no_label 16 "$(awk -F"$TAB" '$2 == "x86_64" && $4 == "-"' "$T/out" | wc -l | tr -d ' ')"
 
 # refused CASE CODE PATTERN: the last analysis was exit 4, for CODE alone, and says PATTERN
 refused() {
