@@ -60,6 +60,11 @@ void legacy(void) { [[WebLegacyThing alloc] legacy]; }
 id any(id x) { [x class]; return [x description]; }
 BOOL ios_only(void) { return [[WKWebView alloc] iosOnly]; }
 Class store_result(id x) { return [[WKWebsiteDataStore dataStoreForIdentifier:x] classForCoder]; }
+void guarded_close(void) {
+  WKWebView *w = [WKWebView alloc];
+  if ([w respondsToSelector:@selector(_close)]) [w _close];
+  if ([w respondsToSelector:@selector(drydockNotInAqua)]) [w drydockNotInAqua];
+}
 void open_close(id x) { [x _close]; }
 @class AppConfiguration;
 id app_description(void) { return [[AppConfiguration alloc] description]; }

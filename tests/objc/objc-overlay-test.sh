@@ -72,6 +72,8 @@ pass
 case=app_subclass_of_spi_class
 want '-\[AppConfiguration relayDescription\]' description spi 'none of its Headers declares class _WKWebsiteDataStoreConfiguration available'
 pass
+case=guarded_spi; want _guarded_close _close spi "\"overlay aqua-fixture: -WKWebView _close resolves to -WKWebView in WebKit, $SPI"
+want _guarded_close drydockNotInAqua unresolved 'absent from the floor; a respondsToSelector: guard is measured at'; pass
 case=open_receiver_spi; want _open_close _close unresolved 'receiver not closed'; pass
 case=summary_spi_only_with_overlay
 has "\"unresolved\": $(count '"verdict": "unresolved"'), \"spi\": $(count '"verdict": "spi"')}"

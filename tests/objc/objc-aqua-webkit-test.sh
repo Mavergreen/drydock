@@ -22,7 +22,7 @@ OV="$ROOT/reference/objc-overlays/$NAME" PIN="$ROOT/reference/objc-overlays/$NAM
 [ -f "$OV/manifest.json" ] || fail "no overlay $NAME, which the pin names"
 
 S="$T/stubs" Q="$T/aqua"
-mkdir -p "$T/root/bin" "$Q"
+mkdir -p "$T/root/bin" "$Q/sys"
 overlay_stubs "$S"
 overlay_dylib "$Q/WebKit" "$WEBKIT" -DSTUB "$OVFX/aqua-sends.m" -framework AppKit -framework Foundation -lobjc
 A="$T/root/bin/sends" C="$T/root/bin/close" M="$T/root/bin/methods"
@@ -68,6 +68,11 @@ has "\"applied_to\": [\"$(findings _close_one _close | sed 's/.*{"id": "\([^"]*\
 method WKWebView - _close bin/sends "$PROOF"
 analyze "$A" inventory --overlay "$OV" --exceptions "$T/method.list"; measured
 deviated _close_one _close M1; deviated _close_two _close M1
+applied=
+for f in _close_one _close_two '-\[AppWebView relay\]' '-\[AppWebView relaySuper\]' _guarded_close; do
+  applied="${applied:+$applied, }\"$(findings "$f" _close | sed 's/.*{"id": "\([^"]*\)".*/\1/')\""
+done
+has "\"applied_to\": [$applied]}"
 pass
 
 case=aqua_no_overlay_unchanged
