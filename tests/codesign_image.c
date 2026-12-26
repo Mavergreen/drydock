@@ -62,7 +62,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(kind, "leftover")) {       /* 1,200 bytes in __LINKEDIT that nothing names */
         struct mach_header_64 *h;
         struct segment_command_64 *g;
-        b = realloc(gi_image(GI_ROOM, &size), size + 1200);
+        b = gi_image(GI_ROOM, &size);
+        b = realloc(b, size + 1200);
         if (!b) return 2;
         memset(b + size, 'x', 1200);
         size += 1200;
