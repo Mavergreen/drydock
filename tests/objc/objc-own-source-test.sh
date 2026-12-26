@@ -447,11 +447,11 @@ flags include_directory_is_no_flag noarc '/c/clang -c a.m -I -DX=1 -isystem -DY'
 flags empty_value noarc '/c/clang -c a.m -I '
 flags a_long_word_is_cut "no: compiled with -Q$(printf '%0197d' 0)..." "/c/clang -c a.m -Q$(printf '%0500d' 0)"
 # as clang22 (its cfg, and its -### with each flag below) records them
-flags every_allowed_flag arc '/c/clang-22 --target=x86_64-apple-macos -isysroot /s -mmacos-version-min=10.9 -isystem /i --mavergreen-own-libcxx -Wl,-headerpad_max_install_names -fno-cxx-modules -mlinker-version=2.46 -m64 -c -w -pipe -Os -O2 -O -g -gdwarf-5 -grecord-command-line -Wall -W -Wno-x -std=gnu99 -mmacosx-version-min=10.9 -F. -fno-objc-arc -fblocks -fPIC -fno-common -fvisibility=hidden -fstack-protector -fstack-protector-strong -fno-omit-frame-pointer -ffile-prefix-map=a=b -fdebug-prefix-map=a=b -flto -flto=thin -fuse-ld=lld -Ix -I x -target x86_64-apple-macos10.9 -arch x86_64 -iframework f -idirafter d -resource-dir r -x objective-c -mllvm -enable-tail-merge=0 -mllvm -sink-common-insts=0 -fobjc-arc a.m -o a.o'
+flags every_allowed_flag arc '/c/clang-22 --target=x86_64-apple-macos -isysroot /s -mmacos-version-min=10.9 -isystem /i --mavergreen-own-libcxx -Wl,-headerpad_max_install_names -fno-cxx-modules -mlinker-version=2.46 -m64 -c -w -pipe -Os -O2 -O -g -gdwarf-5 -grecord-command-line -Wall -W -Wno-x -std=gnu99 -mmacosx-version-min=10.9 -F. -fno-objc-arc -fblocks -fPIC -fno-common -fvisibility=hidden -fstack-protector -fstack-protector-strong -fno-omit-frame-pointer -ffile-prefix-map=a=b -fdebug-prefix-map=a=b -flto -flto=thin -fuse-ld=lld --ld-path=/l/ld64.lld -Ix -I x -target x86_64-apple-macos10.9 -arch x86_64 -iframework f -idirafter d -resource-dir r -x objective-c -mllvm -enable-tail-merge=0 -mllvm -sink-common-insts=0 -fobjc-arc a.m -o a.o'
 n=0
 for f in '-D X' -DX '-U X' -UX '-include x' '--include x' --include=x '-imacros x' '-include-pch x' -Wp,-DX=1 -Wa,-x '-Xclang -w' '-Xpreprocessor -DX' \
   -fmodules -fobjc-gc -funsigned-char -fno-blocks -ObjC -ansi -trigraphs -undef -nostdinc @flags --config=x -mllvm=-enable-tail-merge=0 \
-  -mllvm-version-min=1 '-mllvm -inline-threshold=9' '-x objective-c++' '-x objective-c-cpp-output' '-x c' '-x none' -ob.o -sectcreate -fPIC2 -cc1 --; do
+  -mllvm-version-min=1 '-mllvm -inline-threshold=9' '-x objective-c++' '-x objective-c-cpp-output' '-x c' '-x none' -ob.o -sectcreate '--ld-path /l' -fPIC2 -cc1 --; do
   own "$T/out" --flags "/c/clang -c a.m $f"
   case $f in '-mllvm '*|'-x '*) want=$f ;; *) want=${f%% *} ;; esac
   case "$(cat "$T/out")" in
@@ -460,7 +460,7 @@ for f in '-D X' -DX '-U X' -UX '-include x' '--include x' --include=x '-imacros 
   esac
   n=$((n + 1))
 done
-is flags_not_on_the_list 36 "$n"
+is flags_not_on_the_list 37 "$n"
 
 # ---- units bound in an artifact --------------------------------------------------------------------------------------
 
@@ -512,7 +512,7 @@ compiled "$U" $R5 -fno-objc-arc -fobjc-arc arc.m
 compiled "$U" $R5 -fobjc-arc -fno-objc-arc quiet.m
 compiled "$U" $R5 -x objective-c -std=gnu99 -Wall -pipe -fblocks -fPIC -fno-common -fvisibility=hidden -fstack-protector-strong \
   -fno-omit-frame-pointer -I "a dir" -Fq -idirafter q -iframework q -mllvm -enable-tail-merge=0 -mllvm -sink-common-insts=0 \
-  -ffile-prefix-map=q=r -target x86_64-apple-macos10.9 -mmacosx-version-min=10.9 -arch x86_64 -fuse-ld=lld flagged.m
+  -ffile-prefix-map=q=r -target x86_64-apple-macos10.9 -mmacosx-version-min=10.9 -arch x86_64 -fuse-ld=lld --ld-path=/l/ld64.lld flagged.m
 compiled "$U" -gdwarf-4 -grecord-command-line dwarf4.m
 compiled "$U" $R5 -DUNUSED=1 define.m
 compiled "$U" $R5 -Wp,-DUNUSED=1 wp.m

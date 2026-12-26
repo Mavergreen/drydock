@@ -305,7 +305,7 @@ static const OwnFlag OWN_FLAGS[] = {
     {"-fobjc-arc", ALONE, {0}}, {"-fno-objc-arc", ALONE, {0}}, {"-fblocks", ALONE, {0}}, {"-fPIC", ALONE, {0}}, {"-fno-common", ALONE, {0}},
     {"-fvisibility=", JOINED, {0}}, {"-fstack-protector", JOINED, {0}}, {"-fno-omit-frame-pointer", ALONE, {0}},
     {"-fno-cxx-modules", ALONE, {0}}, {"-ffile-prefix-map=", JOINED, {0}}, {"-fdebug-prefix-map=", JOINED, {0}}, {"-flto", JOINED, {0}},
-    {"--mavergreen-own-libcxx", ALONE, {0}}, {"-fuse-ld=", JOINED, {0}},
+    {"--mavergreen-own-libcxx", ALONE, {0}}, {"-fuse-ld=", JOINED, {0}}, {"--ld-path=", JOINED, {0}},
     {"-I", VALUE, {0}}, {"-I", JOINED, {0}}, {"-F", JOINED, {0}}, {"-isystem", VALUE, {0}}, {"-iframework", VALUE, {0}}, {"-idirafter", VALUE, {0}},
     {"-isysroot", VALUE, {0}}, {"-resource-dir", VALUE, {0}}, {"-o", VALUE, {0}},
     {"-x", VALUE, {"objective-c"}}, {"-mllvm", VALUE, {"-enable-tail-merge=0", "-sink-common-insts=0"}},
