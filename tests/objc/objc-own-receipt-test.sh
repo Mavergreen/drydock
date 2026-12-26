@@ -244,6 +244,21 @@ unit pragma.m '#pragma mark /* x\n#line 7\nint x; /* */\n'
 refuses refuses_comment_opened_in_a_pragma "$T/in/pragma.m" 'pragma\.m:1: .*#pragma'
 unit raw.m '#pragma mark R"(\n#line 77\n__attribute__((objc_root_class)) @interface R + (R *)r; @end\nvoid f(void) { [R r]; }\n/* )" */\n'
 refuses refuses_raw_string_opened_in_a_pragma "$T/in/raw.m" 'raw\.m:1: .*#pragma'
+# hidden CASE PRAGMA END: PRAGMA opens a token that END closes, and a #line and a send are between them
+hidden() {
+  unit hidden.m "$2\n#line 77\n__attribute__((objc_root_class)) @interface R + (R *)r; @end\nvoid f(void) { [R r]; }\n$3\n"
+  refuses "refuses_continued_pragma: $1" "$T/in/hidden.m" 'hidden\.m:1: .*#pragma'
+}
+hidden 'a raw string' '#pragma mark x \\\n R"(' '/* )" */'
+hidden 'a comment' '#pragma mark x \\\n /* y' '/* z */'
+hidden 'before its name' '#pragma \\\nmark R"(' '/* )" */'
+hidden 'a space after the backslash' '#pragma mark x \\ \n R"(' '/* )" */'
+hidden 'a tab and CRLF after the backslash' '#pragma mark x \\\t\r\n R"(' '/* )" */'
+unit cr.m '#pragma mark R"(\r#line 77\rint x; /* )" */\n'
+refuses 'refuses_raw_string_opened_in_a_pragma: lines ending in CR' "$T/in/cr.m" 'cr\.m:1: .*#pragma'
+unit backslash.m '#pragma mark a \\ b\nint x;\n'
+own "$T/backslash" --unit "$T/in/backslash.m"
+[ "$rc" = 0 ] && pass 'a backslash inside a #pragma line is taken' || fail "a backslash inside a #pragma line: exit $rc"
 : >"$T/in/empty.h"
 unit include.m 'int x;\n#include "empty.h"\n'; refuses refuses_include "$T/in/include.m" 'include\.m:2: .*directive'
 unit import.m 'int x;\n@import Foundation;\n'; refuses refuses_import_module "$T/in/import.m" 'import\.m:2: .*module'

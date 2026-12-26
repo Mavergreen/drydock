@@ -101,10 +101,18 @@ static char *taken(CXString s) {
 
 /* ---- what is refused before the walk ---- */
 
+/* Whether a backslash continues the line that the unit's byte AT is on; clang allows whitespace after it. */
+static int continued(const Unit *u, size_t at) {
+    size_t end = at;
+    while (end < u->size && u->buf[end] != '\n' && u->buf[end] != '\r') end++;
+    if (end == u->size) return 0;
+    while (end > at && strchr(" \t\f\v", u->buf[end - 1]) && u->buf[end - 1]) end--;
+    return end > at && u->buf[end - 1] == '\\';
+}
 /* Every directive but #pragma is refused: a preprocessed unit has none, and one here could move a line or include text. */
 static void scan_tokens(Unit *u) {
     CXToken *toks = NULL;
-    unsigned nt = 0, i, last_line = 0, directive_line = 0, bracket = 0;
+    unsigned nt = 0, i, last_line = 0, directive_line = 0, directive = 0, bracket = 0;
     enum { NONE, HASH, PRAGMA, CLANG } state = NONE;
     char before = 0;   /* the last token, when it is `@` or `[` */
     clang_tokenize(u->tu, clang_getCursorExtent(clang_getTranslationUnitCursor(u->tu)), &toks, &nt);
@@ -114,16 +122,17 @@ static void scan_tokens(Unit *u) {
         Place p = place(clang_getTokenLocation(u->tu, toks[i]));
         if (!s) refuse("%s:%u: an unreadable token", u->label, p.line);
         /* #pragma mark takes its line as text, so a comment or raw string that opens there hides code the compiler sees. */
-        if (p.line == directive_line && strchr(s, '\n')) refuse("%s:%u: a token opened in a #pragma runs past its line", u->label, p.line);
+        if (p.line == directive_line && strpbrk(s, "\r\n")) refuse("%s:%u: a token opened in a #pragma runs past its line", u->label, p.line);
         if (!strncmp(s, "//", 2) || !strncmp(s, "/*", 2)) {
             clang_disposeString(spelling);
             continue;
         }
         if (state == HASH && strcmp(s, "pragma")) refuse("%s:%u: a preprocessor directive other than #pragma", u->label, directive_line);
+        if (state == HASH && continued(u, directive)) refuse("%s:%u: a #pragma continued on another line", u->label, directive_line);
         if ((state == CLANG && !strcmp(s, "module")) || (before == '@' && !strcmp(s, "import")))
             refuse("%s:%u: a module import", u->label, p.line);
         state = state == HASH ? PRAGMA : state == PRAGMA && !strcmp(s, "clang") ? CLANG : NONE;
-        if ((!strcmp(s, "#") || !strcmp(s, "%:")) && p.line != last_line) { state = HASH; directive_line = p.line; }
+        if ((!strcmp(s, "#") || !strcmp(s, "%:")) && p.line != last_line) { state = HASH; directive_line = p.line; directive = p.offset; }
         if (!strcmp(s, "_Pragma")) refuse("%s:%u: _Pragma, which preprocessing replaces", u->label, p.line);
         if (!strcmp(s, "objc_runtime_name") || !strcmp(s, "__objc_runtime_name__"))
             refuse("%s:%u: %s gives a class another name in the binary", u->label, p.line, s);
