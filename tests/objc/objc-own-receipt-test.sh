@@ -244,21 +244,36 @@ unit pragma.m '#pragma mark /* x\n#line 7\nint x; /* */\n'
 refuses refuses_comment_opened_in_a_pragma "$T/in/pragma.m" 'pragma\.m:1: .*#pragma'
 unit raw.m '#pragma mark R"(\n#line 77\n__attribute__((objc_root_class)) @interface R + (R *)r; @end\nvoid f(void) { [R r]; }\n/* )" */\n'
 refuses refuses_raw_string_opened_in_a_pragma "$T/in/raw.m" 'raw\.m:1: .*#pragma'
-# hidden CASE PRAGMA END: PRAGMA opens a token that END closes, and a #line and a send are between them
+# Bytes that a unit can't hold anywhere, literals included: `clang -E -P` leaves them only in a raw string, or `??/` in a
+# string.
+unit nul.m 'int x;\n/* \000 */\n';               refuses refuses_nul "$T/in/nul.m" 'nul\.m:2: a NUL byte; .*leave this unit out'
+unit cr.m 'int x;\nint y;\r\n';                  refuses refuses_cr "$T/in/cr.m" 'cr\.m:2: a carriage return; .*leave this unit out'
+unit splice.m 'int x;\nint \\\ny;\n';            refuses refuses_continued_line "$T/in/splice.m" 'splice\.m:2: a backslash continues this line; .*leave this unit out'
+unit blank.m 'int x;\nint \\ \t\v\f\ny;\n';      refuses 'refuses_continued_line: whitespace after the backslash' "$T/in/blank.m" 'blank\.m:2: a backslash'
+unit rawline.m 'char *r = R"(ab\\\ncd)";\n';     refuses 'refuses_continued_line: in a raw string' "$T/in/rawline.m" 'rawline\.m:1: a backslash'
+unit trigraph.m 'char *t = "what??/";\n';        refuses refuses_trigraph "$T/in/trigraph.m" 'trigraph\.m:1: the trigraph \?\?/.*leave this unit out'
+# hidden CASE OPENING CLOSING PATTERN: a #line and a send between them, which the tokens alone would not show
 hidden() {
-  unit hidden.m "$2\n#line 77\n__attribute__((objc_root_class)) @interface R + (R *)r; @end\nvoid f(void) { [R r]; }\n$3\n"
-  refuses "refuses_continued_pragma: $1" "$T/in/hidden.m" 'hidden\.m:1: .*#pragma'
+  unit hidden.m "$2#line 77\n__attribute__((objc_root_class)) @interface R + (R *)r; @end\nvoid f(void) { [R r]; }\n$3\n"
+  refuses "refuses_hidden_line: $1" "$T/in/hidden.m" "hidden\\.m:$4"
 }
-hidden 'a raw string' '#pragma mark x \\\n R"(' '/* )" */'
-hidden 'a comment' '#pragma mark x \\\n /* y' '/* z */'
-hidden 'before its name' '#pragma \\\nmark R"(' '/* )" */'
-hidden 'a space after the backslash' '#pragma mark x \\ \n R"(' '/* )" */'
-hidden 'a tab and CRLF after the backslash' '#pragma mark x \\\t\r\n R"(' '/* )" */'
-unit cr.m '#pragma mark R"(\r#line 77\rint x; /* )" */\n'
-refuses 'refuses_raw_string_opened_in_a_pragma: lines ending in CR' "$T/in/cr.m" 'cr\.m:1: .*#pragma'
-unit backslash.m '#pragma mark a \\ b\nint x;\n'
+hidden 'a NUL in a raw string' '#pragma mark R"(\000\n' '/* )" */' '1: a NUL'
+hidden 'a NUL in a comment' '#pragma mark /* \000\n' '/* z */' '1: a NUL'
+hidden 'a splice before #' '\\\n' '' '1: a backslash'
+hidden 'a splice before #pragma' '\\\n#pragma mark R"(\n' '/* )" */' '1: a backslash'
+hidden 'a raw string on a continued line' '#pragma mark x \\\n R"(\n' '/* )" */' '1: a backslash'
+hidden 'a comment on a continued line' '#pragma mark x \\\n /* y\n' '/* z */' '1: a backslash'
+hidden 'a continued #pragma' '#pragma \\\nmark R"(\n' '/* )" */' '1: a backslash'
+hidden 'a space after the backslash' '#pragma mark x \\ \n R"(\n' '/* )" */' '1: a backslash'
+hidden 'CRLF after the backslash' '#pragma mark x \\\t\r\n R"(\n' '/* )" */' '1: a carriage return'
+hidden 'lines ending in CR' '#pragma mark R"(\r' '/* )" */' '1: a carriage return'
+# The compiler reads a Unicode space as whitespace, so a # after it starts a directive.
+hidden 'a Unicode space before #' '\302\240' '' '1: .*directive'
+hidden 'a Unicode space before #pragma' '\302\240#pragma mark R"(\n' '/* )" */' '1: a token opened in a #pragma'
+unit percent.m '%%\\\n:line 77\nint x;\n'; refuses 'refuses_hidden_line: a splice inside %:' "$T/in/percent.m" 'percent\.m:1: a backslash'
+unit backslash.m '#pragma mark a \\ b #1 # 2\nint x;\n'
 own "$T/backslash" --unit "$T/in/backslash.m"
-[ "$rc" = 0 ] && pass 'a backslash inside a #pragma line is taken' || fail "a backslash inside a #pragma line: exit $rc"
+[ "$rc" = 0 ] && pass 'a backslash or # inside a #pragma line is taken' || fail "a backslash or # inside a #pragma line: exit $rc"
 : >"$T/in/empty.h"
 unit include.m 'int x;\n#include "empty.h"\n'; refuses refuses_include "$T/in/include.m" 'include\.m:2: .*directive'
 unit import.m 'int x;\n@import Foundation;\n'; refuses refuses_import_module "$T/in/import.m" 'import\.m:2: .*module'
@@ -279,7 +294,7 @@ refuses refuses_over_16_mib "$T/in/big.m" 'big\.m.*16 MiB'
 [ "$exact" = 0 ] && pass 'refuses_over_16_mib: 16 MiB is taken' || fail "refuses_over_16_mib: exit $exact at 16 MiB"
 rm -f "$T/in/big.m"
 
-unit string.m '/*\n#line 5\n@import X; objc_runtime_name _Pragma */\n#pragma pack(push, 4)\nchar *s = "\\\\\n#line 7";\nchar *t = "objc_runtime_name";\n'
+unit string.m '/*\n#line 5\n@import X; objc_runtime_name _Pragma */\n#pragma pack(push, 4)\nchar *s = R"(\n#line 7\n)";\nchar *t = "objc_runtime_name";\n'
 own "$T/string" --unit "$T/in/string.m"
 [ "$rc" = 0 ] && pass directive_in_string_is_not_one || fail "directive_in_string_is_not_one: exit $rc"
 

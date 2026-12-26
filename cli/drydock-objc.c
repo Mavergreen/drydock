@@ -141,7 +141,8 @@
  *             id<...>, sorted and joined by commas; or blocked, CLASS being - and TYPE the receiver's
  *             type or the reason. A blocked row says that a send is here whose receiver this can't name
  * Refused, naming the unit and line: a directive other than #pragma, a module import, _Pragma, a
- * #pragma continued on another line or holding a token that runs past it, objc_runtime_name, and any error diagnostic.
+ * token opened in a #pragma that runs past its line, objc_runtime_name, and any error diagnostic; and,
+ * literals included, a NUL, a carriage return, a backslash that continues a line, and the trigraph for one.
  *
  * Nothing is fetched or executed: the analyzer and the receipt tool read their
  * inputs as data.
