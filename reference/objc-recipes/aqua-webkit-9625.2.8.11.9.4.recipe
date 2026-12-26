@@ -1,7 +1,7 @@
-# Aqua WebKit 9625.2.8.11.9.3's overlay: what scripts/objc-reference-set.sh overlay reads (its header has the keys).
+# Aqua WebKit 9625.2.8.11.9.4's overlay: what scripts/objc-reference-set.sh overlay reads (its header has the keys).
 # components/aquawebkit/version pins the disk image; the two must name one version.
-name aqua-webkit-9625.2.8.11.9.3
-input Aqua.WebKit-9625.2.8.11.9.3.dmg
+name aqua-webkit-9625.2.8.11.9.4
+input Aqua.WebKit-9625.2.8.11.9.4.dmg
 # The installer's other three packages carry a Dashboard widget and two empty payloads, no image WebKit loads.
 package WebKit_Frameworks.pkg
 # WebKit and every payload image it loads, directly or through others.
@@ -61,6 +61,6 @@ headers System/Library/Frameworks/JavaScriptCore.framework
 # The headers name declarations of newer SDKs than 10.9's, so the 11.3 SDK parses them, for 10.9.
 parse-sdk-arch arm64
 parse-target x86_64-apple-macos10.9
-prelude aqua-webkit-9625.2.8.11.9.3.h
+prelude aqua-webkit-9625.2.8.11.9.4.h
 # WKFoundation.h defines this as nothing, so what macOS lacks would read as public.
 unavailable-macro WebKit/WKFoundation.h WK_API_UNAVAILABLE

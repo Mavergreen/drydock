@@ -926,11 +926,11 @@ image	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.
 image	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libsqlite3.dylib	-	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libsqlite3.dylib	4C4C4443-5555-3144-A185-21EDDAB41962	required	unsigned
 image	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libxml2.2.dylib	-	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libxml2.2.dylib	4C4C442C-5555-3144-A121-7541E0FDE949	required	unsigned
 image	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libxslt.1.dylib	-	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libxslt.1.dylib	4C4C446F-5555-3144-A1CB-9F6AC17C7D71	required	unsigned
-image	JavaScriptCore	-	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore	4C4C446E-5555-3144-A138-545755F29EC6	required	unsigned
-image	WebCore	-	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	4C4C4450-5555-3144-A1DC-F6C80F6338B9	required	unsigned
+image	JavaScriptCore	-	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore	4C4C441D-5555-3144-A1E9-383F86CF1B24	required	unsigned
+image	WebCore	-	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore	4C4C44BD-5555-3144-A103-0150722E356A	required	unsigned
 image	WebInspectorUI	-	/System/Library/PrivateFrameworks/WebInspectorUI.framework/Versions/A/WebInspectorUI	EFFDE856-CDE9-37BD-B046-8B024472CD37	required	anchor-apple
-image	WebKit	-	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	4C4C4455-5555-3144-A121-678B4F6D8090	required	unsigned
-image	WebKitLegacy	-	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebKitLegacy.framework/Versions/A/WebKitLegacy	4C4C4432-5555-3144-A195-B2868A31E31C	required	unsigned
+image	WebKit	-	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	4C4C4497-5555-3144-A188-A04D6FF9949F	required	unsigned
+image	WebKitLegacy	-	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebKitLegacy.framework/Versions/A/WebKitLegacy	4C4C44AC-5555-3144-A1C6-18E8753F1B1E	required	unsigned
 image	libarchive.2.dylib	-	/usr/lib/libarchive.2.dylib	2FDDB8DF-C7C6-31B9-BB49-28A206A53B22	required	anchor-apple
 image	libavcodec.63.dylib	-	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libavcodec.63.dylib	4C4C443B-5555-3144-A11B-1A602D5D359E	required	unsigned
 image	libavformat.63.dylib	-	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libavformat.63.dylib	4C4C4488-5555-3144-A1C5-2168D1240795	required	unsigned
@@ -964,7 +964,7 @@ image	liborc-0.4.0.dylib	-	/System/Library/Frameworks/WebKit.framework/Versions/
 image	libpolyfill_classes.dylib	-	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libpolyfill_classes.dylib	4C4C4442-5555-3144-A1AB-CA27A732920E	required	unsigned
 image	libpsl.5.dylib	-	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libpsl.5.dylib	4C4C44F9-5555-3144-A145-7B04706DE256	required	unsigned
 image	libssl.dylib	-	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libssl.dylib	4C4C44FB-5555-3144-A19E-13F509B8FBE8	required	unsigned
-image	libwebrtc.dylib	-	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libwebrtc.dylib	4C4C44BD-5555-3144-A10D-140F39565CF1	required	unsigned
+image	libwebrtc.dylib	-	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libwebrtc.dylib	4C4C44EA-5555-3144-A1DB-5CDCE7077607	required	unsigned
 image	libzstd.1.dylib	-	/System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libzstd.1.dylib	4C4C4492-5555-3144-A1AD-FEDB860A4708	required	unsigned
 image-dep	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libc++.1.dylib	-	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation	load	-	-
 image-dep	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libc++.1.dylib	-	/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libc++abi.1.dylib	load	-	-
