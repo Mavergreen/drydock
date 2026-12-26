@@ -716,7 +716,7 @@ unit map_peer peer -DTYPE=NSDictionary -DCOUNT=map_count -DSHARED=map_shared
 unit set_peer peer -DTYPE=NSSet -DCOUNT=set_count -DSHARED=set_shared
 unit loose peer -DTYPE=NSSet -DCOUNT=loose_count -DSHARED=loose_shared -funsigned-char
 unit first folded -DFIRST; unit second folded -DSECOND=; unit static folded -DSECOND=static; unit web web
-unit tested stands; unit proxy stands -DPROXY; unit classed stands -DCLASS
+unit direct direct; unit tested stands; unit proxy stands -DPROXY; unit classed stands -DCLASS
 set --; for u in "$C5"/*.m; do set -- "$@" --unit "$u"; done
 receipt "$T/close.receipt" "$@" --arc "$C5/arc.m"
 # the link's order isn't the labels'
@@ -744,6 +744,13 @@ is superclass_receiver_uses_subclass_rules '-NSObject own-source unresolved' "$(
 proves superclass_receiver_names_a_subclass _superclass_receiver length 'a class cluster or private subclass may answer'
 is redeclared_class_name '-NSColor own-source unsupported' "$(sends _redeclared drydockNewer)"
 proves a_closed_send_names_its_place _later containsString: "\"receiver_basis\": \"own-source receipt $(shasum -a 256 "$T/close.receipt" | cut -c1-16): message containsString: at closes.m:$(at closes.m '[s containsString:s]; }') in _later, static type NSString *\""
+
+# spec: a direct method's call is no send, and inlined without debug information it leaves its body's sends at its own place
+linked bare '' direct
+closing bare
+is direct_method_without_debug_info "open unresolved|open unresolved|open unresolved|open unresolved" "$(sends _bare_message title)|$(sends _bare_property title)|$(sends _bare_shared_start objectAtIndexedSubscript:)"
+is send_beside_a_direct_call_closes 'open unresolved|-NSArray own-source floor-supported' "$(sends _bare_apart objectAtIndexedSubscript:)"
+closing closing
 
 # open CASE FUNCTION SELECTOR WHY: the only such send, and what is said of it
 open_at() { is "$1" "open unresolved $4" "$(sends "$2" "$3") $(why "$2" "$3")"; }

@@ -156,6 +156,38 @@ rows rows_protocol protocol <<'R'
 3:5|message|-|hush|Loud,Quiet|protocol|id<Quiet,Loud>
 4:7|property-get|-|cry|Loud|protocol|id<Loud>
 R
+NOT='-|blocked|a direct method, called and not sent'
+rows rows_direct_methods direct <<R
+2:5|message|?|one|$NOT
+3:5|message|?|two|$NOT
+4:5|message|?|three|$NOT
+5:7|property-set|?|putP:|$NOT
+5:13|property-get|?|isP|$NOT
+6:7|property-get|?|q|$NOT
+7:7|property-get|?|cp|$NOT
+8:7|property-get|?|one|$NOT
+9:5|subscript-get|?|objectForKeyedSubscript:|$NOT
+10:5|message|?|one|$NOT
+11:7|property-get|?|isP|$NOT
+12:5|message|?|list|$NOT
+12:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+19:28|message|?|hidden|$NOT
+22:5|message|-|old|D|typed|D *
+23:5|message|+|one|D|typed|D
+24:7|property-get|-|sent|D|typed|D *
+25:7|property-get|+|direct|D|typed|D
+26:5|message|-|me|D|typed|D *
+27:5|message|?|pragged|$NOT
+R
+# With nodebug in the unit, whatever a direct method's body sends could be at its call's place.
+rows rows_direct_methods_beside_nodebug direct-nodebug <<R
+2:5|message|?|?|$NOT
+3:7|property-get|?|?|$NOT
+4:5|message|?|?|$NOT
+4:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+5:5|message|-|old|D|typed|D *
+5:6|message|?|?|$NOT
+R
 rows rows_super_is_blocked super <<'R'
 3:11|property-set|?|setN:|-|blocked|super
 3:21|property-get|?|n|-|blocked|super

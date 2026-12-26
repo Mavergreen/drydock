@@ -65,7 +65,7 @@ static void md5(const void *p, size_t n, char out[33]) {
 typedef struct { unsigned line, col, offset; } Place;
 typedef struct { Place start, end; } Span;
 typedef struct { Place at; Span expr; int unmodelled; char *text; } Send;
-typedef struct { char *selector, *cls; CXCursor decl; } Method;   /* CLS is NULL for a protocol's */
+typedef struct { char *selector, *cls; CXCursor decl; int direct; } Method;   /* CLS is NULL for a protocol's */
 typedef struct { char *name, *super; } Class;
 typedef struct {
     CXTranslationUnit tu;
@@ -74,9 +74,11 @@ typedef struct {
     Send *sends; size_t nsends, capsends;
     Place *calls; size_t ncalls, capcalls;   /* where each call that isn't a send by name starts */
     unsigned *supers; size_t nsupers, capsupers;   /* offsets of each `super`, and of the `[` before one, ascending */
-    int declared;   /* whether these two are read */
+    int directs, nodebug;   /* whether a token could make a method direct, or a function one without line rows */
+    int declared;   /* whether these three are read */
     Method *methods; size_t nmethods, capmethods;
     Class *classes; size_t nclasses, capclasses;   /* each class that has a superclass */
+    unsigned *direct_properties; size_t ndirect_properties, capdirect_properties;   /* the offset of each @property(direct)'s name */
     char **protocols; size_t nprotocols, capprotocols;   /* those that a send row names, and those they inherit from */
 } Unit;
 
@@ -152,6 +154,8 @@ static void scan_tokens(Unit *u) {
         if (!strcmp(s, "_Pragma")) refuse("%s:%u: _Pragma, which preprocessing replaces", u->label, p.line);
         if (!strcmp(s, "objc_runtime_name") || !strcmp(s, "__objc_runtime_name__"))
             refuse("%s:%u: %s gives a class another name in the binary", u->label, p.line, s);
+        u->directs |= !strcmp(s, "direct") || strstr(s, "objc_direct") != NULL;
+        u->nodebug |= !strcmp(s, "nodebug") || !strcmp(s, "__nodebug__");
         if (!strcmp(s, "super")) {
             u->supers = room(u->supers, u->nsupers + 1, &u->capsupers, sizeof *u->supers);
             if (before == '[') u->supers[u->nsupers++] = bracket;
@@ -375,41 +379,79 @@ static char *child_refers_to(CXCursor c, enum CXCursorKind kind) {
     clang_visitChildren(c, find_kind, &f);
     return clang_Cursor_isNull(f.found) ? NULL : taken(clang_getCursorSpelling(clang_getCursorReferenced(f.found)));
 }
-typedef struct { Unit *u; const char *cls; } Container;
+/* The class that C, an @interface, @implementation or category, is of, or NULL. */
+static char *class_of(CXCursor c) {
+    switch (clang_getCursorKind(c)) {
+    case CXCursor_ObjCInterfaceDecl: case CXCursor_ObjCImplementationDecl: return taken(clang_getCursorSpelling(c));
+    case CXCursor_ObjCCategoryDecl: case CXCursor_ObjCCategoryImplDecl: return child_refers_to(c, CXCursor_ObjCClassRef);
+    default: return NULL;
+    }
+}
+typedef struct { const Unit *u; const char *name; size_t length; int found; } Attribute;
+static enum CXChildVisitResult find_attribute(CXCursor c, CXCursor parent, CXClientData data) {
+    Attribute *a = data;
+    Span s = span(c);
+    size_t at;
+    (void)parent;
+    if (clang_getCursorKind(c) != CXCursor_UnexposedAttr) return CXChildVisit_Continue;
+    for (at = s.start.offset; at + a->length <= s.end.offset; at++) a->found |= !memcmp(a->u->buf + at, a->name, a->length);
+    return a->found ? CXChildVisit_Break : CXChildVisit_Continue;
+}
+static int has_attribute(const Unit *u, CXCursor c, const char *name) {
+    Attribute a;
+    a.u = u; a.name = name; a.length = strlen(name); a.found = 0;
+    clang_visitChildren(c, find_attribute, &a);
+    return a.found;
+}
+/* Whether the property C says `direct` in its parentheses: libclang has no flag for it. */
+static int says_direct(const Unit *u, CXCursor c) {
+    CXToken *toks = NULL;
+    unsigned nt = 0, i;
+    int found = 0, end = 0;
+    clang_tokenize(u->tu, clang_getCursorExtent(c), &toks, &nt);
+    for (i = 2; i < nt && !found && !end; i++) {   /* after @property */
+        char *s = taken(clang_getTokenSpelling(u->tu, toks[i]));
+        found = !strcmp(s, "direct");
+        end = !strcmp(s, ")") || (i == 2 && strcmp(s, "("));
+        free(s);
+    }
+    if (toks) clang_disposeTokens(u->tu, toks, nt);
+    return found;
+}
+typedef struct { Unit *u; const char *cls; int direct; } Container;   /* DIRECT: marked objc_direct_members */
 static enum CXChildVisitResult read_method(CXCursor c, CXCursor parent, CXClientData data) {
     Container *in = data;
     Unit *u = in->u;
     Method *m;
     (void)parent;
+    if (u->directs && clang_getCursorKind(c) == CXCursor_ObjCPropertyDecl && says_direct(u, c)) {
+        u->direct_properties = room(u->direct_properties, u->ndirect_properties, &u->capdirect_properties, sizeof *u->direct_properties);
+        u->direct_properties[u->ndirect_properties++] = place(clang_getCursorLocation(c)).offset;
+    }
     if (clang_getCursorKind(c) != CXCursor_ObjCInstanceMethodDecl && clang_getCursorKind(c) != CXCursor_ObjCClassMethodDecl) return CXChildVisit_Continue;
     u->methods = room(u->methods, u->nmethods, &u->capmethods, sizeof *u->methods);
     m = &u->methods[u->nmethods++];
     m->selector = taken(clang_getCursorSpelling(c));
     m->cls = in->cls ? copy(in->cls) : NULL;
     m->decl = c;
+    /* An attribute that clang adds by itself, as for objc_direct_members, has no cursor, but is counted. */
+    m->direct = u->directs && clang_Cursor_hasAttrs(c) && (in->direct || has_attribute(u, c, "objc_direct"));
     return CXChildVisit_Continue;
 }
 static enum CXChildVisitResult read_declaration(CXCursor c, CXCursor parent, CXClientData data) {
     Unit *u = data;
     Container in;
-    char *cls = NULL, *super;
+    char *cls = class_of(c), *super;
     (void)parent;
-    switch (clang_getCursorKind(c)) {
-    case CXCursor_ObjCInterfaceDecl:
-        cls = taken(clang_getCursorSpelling(c));
-        if ((super = child_refers_to(c, CXCursor_ObjCSuperClassRef))) {
-            u->classes = room(u->classes, u->nclasses, &u->capclasses, sizeof *u->classes);
-            u->classes[u->nclasses].name = copy(cls);
-            u->classes[u->nclasses++].super = super;
-        }
-        break;
-    case CXCursor_ObjCImplementationDecl: cls = taken(clang_getCursorSpelling(c)); break;
-    case CXCursor_ObjCCategoryDecl: case CXCursor_ObjCCategoryImplDecl: cls = child_refers_to(c, CXCursor_ObjCClassRef); break;
-    case CXCursor_ObjCProtocolDecl: break;
-    default: return CXChildVisit_Continue;
+    if (!cls && clang_getCursorKind(c) != CXCursor_ObjCProtocolDecl) return CXChildVisit_Continue;
+    if (clang_getCursorKind(c) == CXCursor_ObjCInterfaceDecl && (super = child_refers_to(c, CXCursor_ObjCSuperClassRef))) {
+        u->classes = room(u->classes, u->nclasses, &u->capclasses, sizeof *u->classes);
+        u->classes[u->nclasses].name = copy(cls);
+        u->classes[u->nclasses++].super = super;
     }
     in.u = u;
     in.cls = cls;
+    in.direct = u->directs && has_attribute(u, c, "objc_direct_members");
     clang_visitChildren(c, read_method, &in);
     free(cls);
     return CXChildVisit_Continue;
@@ -422,6 +464,36 @@ static int is_or_inherits(const Unit *u, const char *cls, const char *from) {
         cls = u->classes[i].super;
     }
     return 1;
+}
+static void read_declarations(Unit *u) {
+    size_t i, k;
+    if (u->declared) return;
+    u->declared = 1;
+    clang_visitChildren(clang_getTranslationUnitCursor(u->tu), read_declaration, u);
+    /* Its accessors are declared at the property's name. */
+    for (i = 0; u->ndirect_properties && i < u->nmethods; i++) {
+        unsigned at = place(clang_getCursorLocation(u->methods[i].decl)).offset;
+        for (k = 0; k < u->ndirect_properties; k++) u->methods[i].direct |= at == u->direct_properties[k];
+    }
+}
+/* Whether SELECTOR is a direct method of CLS, META a class method: the compiler refuses a subclass one of the same name. */
+static int is_direct(Unit *u, const char *cls, int meta, const char *selector) {
+    size_t i;
+    if (!u->directs || !cls || !selector) return 0;
+    read_declarations(u);
+    for (i = 0; i < u->nmethods; i++) {
+        const Method *m = &u->methods[i];
+        if (m->direct && m->cls && meta == (clang_getCursorKind(m->decl) == CXCursor_ObjCClassMethodDecl) &&
+            !strcmp(m->selector, selector) && is_or_inherits(u, cls, m->cls)) return 1;
+    }
+    return 0;
+}
+static int is_direct_on(Unit *u, CXType receiver, const char *selector) {
+    int meta, yes;
+    char *cls = receiver_class(receiver, &meta);
+    yes = is_direct(u, cls, meta, selector);
+    free(cls);
+    return yes;
 }
 static CXType no_type(void) { return clang_getCursorType(clang_getNullCursor()); }
 /* Whether the selector S is in the method family NAME, as the compiler tells families. */
@@ -450,10 +522,7 @@ static CXType sent_type(Unit *u, CXType receiver, const char *selector, CXType d
     char *cls = receiver_class(receiver, &meta);
     size_t i, found = 0;
     if (!cls && !is_protocol_id(receiver, &object)) return no_type();
-    if (!u->declared) {
-        u->declared = 1;
-        clang_visitChildren(clang_getTranslationUnitCursor(u->tu), read_declaration, u);
-    }
+    read_declarations(u);
     for (i = 0; i < u->nmethods; i++) {
         const Method *m = &u->methods[i];
         if (strcmp(m->selector, selector) || (m->cls && !(cls && is_or_inherits(u, cls, m->cls)))) continue;
@@ -547,10 +616,20 @@ static int runtime_call(Unit *u, CXCursor c) {
 
 /* ---- the walk ---- */
 
+/* The row of a direct method's call, which sends nothing. Inlined without debug information, its body's own sends are at
+ * the call's place, whatever their selectors. */
+static void direct_row(Unit *u, CXCursor c, Place at, const char *form, char *selector) {
+    if (u->nodebug) { free(selector); selector = NULL; }
+    emit_send(u, c, at, form, selector, blocked("a direct method, called and not sent"));
+}
 typedef enum { READ, SET, READ_SET, UNCLEAR } Use;   /* what an expression's parent does with it */
 typedef struct { Unit *u; Use first, rest; int loose; } Children;   /* LOOSE: in the body of a for-in without braces */
 
 static void property_row(Unit *u, CXCursor c, const char *form, char *selector, Use use) {
+    if (is_direct_on(u, clang_Cursor_getReceiverType(c), selector)) {
+        direct_row(u, c, place(clang_getCursorLocation(c)), form, selector);
+        return;
+    }
     emit_send(u, c, place(clang_getCursorLocation(c)), form, selector,
               is_super(u, c) ? blocked("super") : use == UNCLEAR ? blocked("read or written") : receiver(clang_Cursor_getReceiverType(c)));
 }
@@ -596,8 +675,13 @@ static void subscript(Unit *u, CXCursor c, const Kids *kids, Use use) {
     clang_visitChildren(c, find_call, &call);   /* that call can itself send, from the subscript's own position */
     for (set = 0; set < 2; set++) {
         const char *selector = subscript_selector(index, set);
+        const char *form = set ? "subscript-set" : "subscript-get";
         if (use == (set ? READ : SET)) continue;
-        emit_send(u, c, span(c).start, set ? "subscript-set" : "subscript-get", selector ? copy(selector) : NULL,
+        if (is_direct_on(u, value_type(u, kids->k[0]), selector)) {
+            direct_row(u, c, span(c).start, form, copy(selector));
+            continue;
+        }
+        emit_send(u, c, span(c).start, form, selector ? copy(selector) : NULL,
                   use == UNCLEAR ? blocked("read or written")
                   : call.found   ? blocked("a call starts here too")
                                  : value_receiver(u, kids->k[0]));
@@ -673,8 +757,15 @@ static enum CXChildVisitResult visit(CXCursor c, CXCursor parent, CXClientData d
     sub.loose = of->loose;
     if (k == CXCursor_ObjCMessageExpr) {
         int super = is_super(u, c);
-        emit_send(u, c, span(c).start, super ? "super" : "message", taken(clang_getCursorSpelling(c)),
-                  super ? blocked("super") : receiver(clang_Cursor_getReceiverType(c)));
+        CXCursor method = clang_getCursorReferenced(c);
+        char *selector = taken(clang_getCursorSpelling(c)), *cls = class_of(clang_getCursorSemanticParent(method));
+        /* By the method it names: `self` in a class method has no class of its own. */
+        if (is_direct(u, cls, clang_getCursorKind(method) == CXCursor_ObjCClassMethodDecl, selector))
+            direct_row(u, c, span(c).start, "message", selector);
+        else
+            emit_send(u, c, span(c).start, super ? "super" : "message", selector,
+                      super ? blocked("super") : receiver(clang_Cursor_getReceiverType(c)));
+        free(cls);
     } else if (k == CXCursor_CallExpr) {
         if (!runtime_call(u, c)) {
             u->calls = room(u->calls, u->ncalls, &u->capcalls, sizeof *u->calls);
@@ -804,7 +895,7 @@ static void read_unit(CXIndex index, const char *path, const char *label, int ar
     for (i = 0; i < u.nmethods; i++) { free(u.methods[i].selector); free(u.methods[i].cls); }
     for (i = 0; i < u.nclasses; i++) { free(u.classes[i].name); free(u.classes[i].super); }
     for (i = 0; i < u.nprotocols; i++) free(u.protocols[i]);
-    free(u.methods); free(u.classes); free(u.protocols);
+    free(u.methods); free(u.classes); free(u.direct_properties); free(u.protocols);
     free(u.sends); free(u.calls); free(u.supers); free(name); free(buf);
 }
 

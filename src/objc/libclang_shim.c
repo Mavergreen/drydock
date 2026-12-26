@@ -20,6 +20,7 @@
     X(int, clang_Cursor_getNumArguments, (CXCursor c), (c)) \
     X(CXString, clang_Cursor_getObjCPropertySetterName, (CXCursor c), (c)) \
     X(CXType, clang_Cursor_getReceiverType, (CXCursor c), (c)) \
+    X(unsigned, clang_Cursor_hasAttrs, (CXCursor c), (c)) \
     X(int, clang_Cursor_isNull, (CXCursor c), (c)) \
     X(unsigned, clang_Cursor_isObjCOptional, (CXCursor c), (c)) \
     X(CXType, clang_Type_getObjCObjectBaseType, (CXType t), (t)) \
