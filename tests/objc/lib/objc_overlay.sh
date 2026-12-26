@@ -93,7 +93,7 @@ fixture_overlay() {
     printf ' "root_exceptions": %s,\n' "$(while [ $# -gt 0 ]; do [ "$1" != --root-exception ] || echo "$2"; shift 2; done | LC_ALL=C sort -u | json_list)"
     printf ' "omitted": %s,\n' "$(tr '\t' ' ' <"$_facts/omitted.tsv" | LC_ALL=C sort -u | json_list)"
     printf ' "header_parse": {"sdk_archive": "fixture", "sdk_archive_sha256": "%s", "header_tree_sha256": "%s", "parsed_target": "fixture",\n' "$_zero" "$_zero"
-    printf '  "producer_sha256": "%s", "wrapper_sha256": "%s", "clang_package": "fixture", "headers": ["fixture.h"], "prelude": null},\n' "$_zero" "$_zero"
+    printf '  "producer_sha256": "%s", "wrapper_sha256": "%s", "clang_package": "fixture", "headers": ["fixture.h"], "prelude": null, "unavailable_macro": null},\n' "$_zero" "$_zero"
     printf ' "witness": "derived",\n "files": []}\n'
   } >"$_dir/manifest.json"
   overlay_rehash "$_dir"

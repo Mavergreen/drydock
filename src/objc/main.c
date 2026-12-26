@@ -2367,7 +2367,7 @@ static int overlay_files(ObjcAnalysis *a, const json_t *m, const char *where, Ob
 static int overlay_from(ObjcAnalysis *a, const json_t *m, const char *where, const char *floor_sha, ObjcOverlay *ov) {
     static const char *const HEX[] = { "sdk_archive_sha256", "header_tree_sha256", "producer_sha256", "wrapper_sha256" };
     static const char *const TEXT[] = { "sdk_archive", "parsed_target", "clang_package" };
-    const json_t *src, *hp, *pre, *e;
+    const json_t *src, *hp, *pre, *mac, *e;
     uint64_t bytes;
     size_t i;
     if (overlay_keys(a, m, where, KEYS("schema", "kind", "name", "floor_manifest_sha256", "source", "images", "weak_absent", "root_exceptions", "omitted",
@@ -2382,7 +2382,7 @@ static int overlay_from(ObjcAnalysis *a, const json_t *m, const char *where, con
     src = member(m, "source"); hp = member(m, "header_parse");
     if (overlay_keys(a, src, where, KEYS("input", "url", "sha256", "bytes", "packages")) ||
         overlay_keys(a, hp, where, KEYS("sdk_archive", "sdk_archive_sha256", "header_tree_sha256", "parsed_target", "producer_sha256", "wrapper_sha256",
-                                        "clang_package", "headers", "prelude")) ||
+                                        "clang_package", "headers", "prelude", "unavailable_macro")) ||
         overlay_strings(a, src, where, "packages", 0, NULL, NULL) || overlay_strings(a, hp, where, "headers", 0, NULL, NULL) ||
         overlay_strings(a, m, where, "weak_absent", 1, &ov->weak_absent, &ov->n_weak_absent) ||
         overlay_strings(a, m, where, "root_exceptions", 1, &ov->root_exceptions, &ov->n_root_exceptions) ||
@@ -2395,6 +2395,9 @@ static int overlay_from(ObjcAnalysis *a, const json_t *m, const char *where, con
     pre = member(hp, "prelude");
     if (!json_is_null(pre) && (!exact_keys(pre, KEYS("name", "sha256")) || !has_text(pre, "name") || !hex64(S(pre, "sha256"))))
         return objc_fail(a, MOV, NULL, 0, "%s: header_parse.prelude is neither null nor {name, sha256}", where);
+    mac = member(hp, "unavailable_macro");
+    if (!json_is_null(mac) && (!exact_keys(mac, KEYS("header", "macro")) || !has_text(mac, "header") || !has_text(mac, "macro")))
+        return objc_fail(a, MOV, NULL, 0, "%s: header_parse.unavailable_macro is neither null nor {header, macro}", where);
     if (!json_array_size(arr(m, "images"))) return objc_fail(a, MOV, NULL, 0, "%s: images is not a non-empty list", where);
     json_array_foreach(arr(m, "images"), i, e) if (overlay_image(a, e, where, ov)) return OBJC_CANNOT_MEASURE;
     return overlay_files(a, m, where, ov);
