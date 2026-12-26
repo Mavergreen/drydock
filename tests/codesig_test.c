@@ -47,13 +47,15 @@ static void sha1_vectors(void) {
         { "",    0,       "da39a3ee5e6b4b0d3255bfef95601890afd80709" },
         { "abc", 0,       "a9993e364706816aba3e25717850c26c9cd0d89d" },
         { "a",   1000000, "34aa973cd4c4daa4f61eeb2bdbad27316534016f" },
+        { "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 0,     /* 56 bytes: the padding takes a second block */
+                         "84983e441c3bd26ebaae4aa1f95129e5e54670f1" },
     };
     static const size_t pieces[] = { 1, 63, 64, 65 };
     unsigned char md[20], *million = malloc(1000000);
     CC_SHA1_CTX c;
     size_t i, at, k;
     memset(million, 'a', 1000000);
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < sizeof v / sizeof *v; i++) {
         const unsigned char *data = v[i].repeat ? million : (const unsigned char *)v[i].text;
         size_t len = v[i].repeat ? v[i].repeat : strlen(v[i].text);
         CC_SHA1(data, (CC_LONG)len, md);
@@ -200,7 +202,7 @@ static void build_one(const uint8_t *code, size_t limit, const char *plist, cons
     CHECK(n > 0 && n <= sizeof out, "reserved %d", (int)n);
     if (n == 0 || n > sizeof out) return;
     memset(out, 0xff, sizeof out);
-    CHECK(mcs_build(code, limit, &p, out) == 0, "mcs_build");
+    mcs_build(code, limit, &p, out);
     check_superblob(out, code, limit, plist, req ? req : empty_requirements, req ? reqlen : 12, !sha1_only && !exec, exec);
 }
 

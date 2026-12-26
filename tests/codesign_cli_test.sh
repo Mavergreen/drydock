@@ -183,6 +183,19 @@ resigned "with SHA-256 added" "" $B
 rm -f ../bound; "$C" sign $I signable ../bound 2>/dev/null
 resigned "with requirements and Info.plist where there were none" "" $B
 
+# digest SHA-256 ARG...: OUTPUT's, pinned, because sign writes the same bytes on every host
+digest() {
+  want=$1; shift
+  rm -f ../o; "$C" sign --identifier org.example.t "$@" ../o 2>"$T/err" || { bad "digest of $*"; cat "$T/err"; return; }
+  got=$(shasum -a 256 <../o | cut -d' ' -f1)
+  [ "$got" = "$want" ] && ok "the same bytes on every host: $*" || bad "$*: SHA-256 $got, not $want"
+}
+digest 35ac19391c274eabc1ab37f133f00538edf9c3d1096c2774708619e4707085d3 signable
+digest 35ac19391c274eabc1ab37f133f00538edf9c3d1096c2774708619e4707085d3 leftover
+digest f18b2d4c11d90eb527fa080ce4ef59d2eb6872876a5c4bddc1eed58570a62510 growable
+digest 23f1f63556ff7f6de69a172b1edbebf8051ec28cb2dbc1f44c1fdcc74fc843e1 arm64-new
+digest a2c63ef16fe6bd09fc2ef84359b5022f0cefbe7327b49251be668516a87347c0 --info-plist Info.plist --requirement identifier signable
+
 X='signed ad hoc as org.example.new: sha256, 384 bytes, 384 reserved'
 signs "an arm64 file" "../o: $X" $I arm64-new
 expect "... has SHA-256 alone" 0 "../o: ad hoc, identifier org.example.new, sha256, valid" verify ../o
