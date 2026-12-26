@@ -1,4 +1,5 @@
-/* own-source.c -- reads an own-source receipt, and binds the .dSYM's compile units to the texts it was read from. */
+/* own-source.c -- reads an own-source receipt, binds the .dSYM's compile units to the texts it was read from, and closes
+ * the artifact's sends by its rows. */
 #include <CommonCrypto/CommonDigest.h>
 #include <errno.h>
 #include <stdarg.h>
@@ -451,6 +452,164 @@ size_t objc_own_unit(const ObjcAnalysis *a, size_t slice, const ObjcDsymUnit *u)
     const ObjcOwnSource *o = a->own;
     if (!o || !o->bound || slice >= o->nbounds || !o->bound[slice]) return SIZE_MAX;
     return o->bound[slice][u - a->dsym->slices[slice].units];
+}
+
+/* ---- the sends ---- */
+
+/* The outermost function holding VA, as its DIE, or UINT64_MAX for none, or more than one. */
+static uint64_t outermost(const ObjcInlineMap *m, uint64_t va) {
+    uint32_t node;
+    size_t n = objc_inline_chain(m, va, &node, 1);
+    return n && n != OBJC_INLINE_AMBIGUOUS ? m->nodes[node].die : UINT64_MAX;
+}
+/* How many symbols the function holding E has: 0 too where the nearest one before E isn't at the function's start. */
+static size_t symbols_of(const ObjcDsymSlice *d, const ObjcEvidence *e) {
+    size_t lo = 0, hi = d->nfunctions, n = 0;
+    uint64_t at;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (d->functions[mid] <= e->address) lo = mid + 1; else hi = mid;
+    }
+    if (!lo) return 0;
+    at = d->functions[lo - 1];
+    if (outermost(&d->map, at) != e->chain_die[0] || (at && outermost(&d->map, at - 1) == e->chain_die[0])) return 0;
+    while (n < lo && d->functions[lo - 1 - n] == at) n++;
+    return n;
+}
+/* The one row that the receipt has for S, typed, or NULL with why set. */
+static const ObjcOwnRow *row_of(const ObjcAnalysis *a, const ObjcSend *s, char *why, size_t whysz) {
+    const ObjcEvidence *e = &a->evidence[s->evidence];
+    const ObjcOwnSource *o = a->own;
+    const ObjcDsymSlice *d;
+    const ObjcDsymUnit *u;
+    const ObjcDwarfRow *at;
+    const ObjcOwnRow *rows, *hit = NULL;
+    size_t slice, unit, i, n, count = 0, symbols;
+    uint64_t die;
+    int found;
+    char type[80];   /* ASCII, as a proof cuts a long reason anywhere */
+    for (slice = 0; slice < a->dsym->nslices && strcmp(a->dsym->slices[slice].arch, e->slice); slice++) ;
+    if (slice == a->dsym->nslices) { why_not(why, whysz, "the .dSYM lacks its slice"); return NULL; }
+    d = &a->dsym->slices[slice];
+    if (!s->selector) { why_not(why, whysz, "the binary gives no selector to look for"); return NULL; }
+    if (e->chain_ambiguous) { why_not(why, whysz, "the .dSYM has two functions, or two inlined copies, at its address"); return NULL; }
+    if (!e->nchain) { why_not(why, whysz, "the .dSYM has no function at its address"); return NULL; }
+    if (!d->has_locals) { why_not(why, whysz, "the .dSYM has no local symbols, so two functions could be folded into this one"); return NULL; }
+    if ((symbols = symbols_of(d, e)) != 1) {
+        why_not(why, whysz, symbols ? "two functions are folded into this one" : "the .dSYM has no symbol for its function, so another could be folded into it");
+        return NULL;
+    }
+    if ((found = objc_dsym_line(d, e->address, &u, &at)) != 1) {
+        why_not(why, whysz, found ? "the .dSYM has two line tables, or two parts of one, at its address" : "the .dSYM has no line for it");
+        return NULL;
+    }
+    die = e->chain_die[e->nchain - 1];
+    if (die < u->lo || die >= u->hi) { why_not(why, whysz, "the .dSYM has its function in one unit and its line in another"); return NULL; }
+    if ((unit = objc_own_unit(a, slice, u)) == SIZE_MAX) { why_not(why, whysz, "its compile unit isn't bound to the receipt"); return NULL; }
+    if (!at->line || !at->col) { why_not(why, whysz, "the compiler gives it no line and column, as it does a call merged from two"); return NULL; }
+    n = objc_own_rows(o, unit, at->line, at->col, &rows);
+    for (i = 0; i < n; i++) if (!strcmp(rows[i].selector, s->selector) || !strcmp(rows[i].selector, "?")) { hit = &rows[i]; count++; }
+    if (count == 1 && hit->state == OBJC_OWN_TYPED) return hit;
+    if (count != 1)
+        why_not(why, whysz, "the receipt has %zu rows for it at %s:%u:%u, not one", count, o->units[unit].label, (unsigned)at->line, (unsigned)at->col);
+    else {
+        for (i = 0; i + 1 < sizeof type && hit->type[i]; i++) type[i] = hit->type[i] < 0x20 || hit->type[i] > 0x7e ? '?' : hit->type[i];
+        type[i] = 0;
+        why_not(why, whysz, "at %s:%u:%u the source gives its receiver no class: %s", o->units[unit].label, (unsigned)at->line, (unsigned)at->col, type);
+    }
+    return NULL;
+}
+
+/* CLS and its superclasses, the first by the reference to LIB where not NULL, to a root: how many, or 0 where one isn't known. */
+static size_t ancestry(const ObjcAnalysis *a, const char *cls, const char *lib, const char *chain[OBJC_CHAIN_MAX]) {
+    size_t n;
+    for (n = 0; n < OBJC_CHAIN_MAX; n++) {
+        ObjcFloorClass q;
+        const ObjcEvidence *c;
+        ObjcFloorStatus st = objc_floor_class_bound(a, cls, lib, &q);
+        chain[n] = cls;
+        if (st == OBJC_FLOOR_ONE) {
+            if (!q.one->super) return n + 1;
+            cls = q.one->super; lib = NULL;
+        } else {
+            if (st == OBJC_FLOOR_COLLIDES || st == OBJC_FLOOR_SEVERAL || q.bound_maybe || !(c = objc_app_class(a, cls))) return 0;
+            if (c->symbol && !strcmp(c->symbol, "root")) return n + 1;
+            if (!c->owner) return 0;
+            cls = c->owner; lib = c->bound;
+        }
+    }
+    return 0;
+}
+typedef enum { RELATED, UNRELATED, NOT_KNOWN } Relation;
+/* Whether class X, by the reference to XLIB, and class Y are one, or one is the other's ancestor. */
+static Relation relation(const ObjcAnalysis *a, const char *x, const char *xlib, const char *y) {
+    const char *p[OBJC_CHAIN_MAX], *q[OBJC_CHAIN_MAX];
+    size_t np = ancestry(a, x, xlib, p), nq = ancestry(a, y, NULL, q), i;
+    if (!np || !nq) return NOT_KNOWN;
+    for (i = 0; i < np; i++) if (!strcmp(p[i], y)) return RELATED;
+    for (i = 0; i < nq; i++) if (!strcmp(q[i], x)) return RELATED;
+    return UNRELATED;
+}
+
+static int in_provider(const ObjcAnalysis *a, uint64_t va) {
+    size_t i, k;
+    for (i = 0; i < a->n_providers; i++)
+        for (k = 0; k < a->providers[i].n_ranges; k++)
+            if (va >= a->providers[i].ranges[2 * k] && va < a->providers[i].ranges[2 * k + 1]) return 1;
+    return 0;
+}
+/* A new string, or NULL when out of memory. */
+static char *text(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static char *text(const char *fmt, ...) {
+    va_list ap;
+    char *s;
+    int n;
+    va_start(ap, fmt); n = vsnprintf(NULL, 0, fmt, ap); va_end(ap);
+    if (n < 0 || !(s = malloc((size_t)n + 1))) return NULL;
+    va_start(ap, fmt); vsnprintf(s, (size_t)n + 1, fmt, ap); va_end(ap);
+    return s;
+}
+static int close_send(ObjcAnalysis *a, ObjcSend *s, const ObjcOwnRow *r) {
+    const ObjcOwnUnit *u = &a->own->units[r->unit];
+    const char *function = a->evidence[s->evidence].function;
+    char kind[2] = {r->kind, 0};
+    char *basis = text("own-source receipt %.16s: %s %s at %s:%u:%u in %s, static type %s", a->own->sha256, r->form, r->selector,
+                       u->label, (unsigned)r->line, (unsigned)r->col, function ? function : "-", r->type);
+    int bad = !basis || objc_set_string(&s->receiver, r->cls) || objc_set_string(&s->method_kind, kind) ||
+              objc_set_string(&s->basis, basis) || objc_set_string(&s->reason, NULL);
+    free(basis);
+    if (bad) return objc_fail(a, "out-of-memory", NULL, 0, "own source");
+    s->origin = OBJC_ORIGIN_OWN_SOURCE; s->exact = 0; s->allocated = 0;
+    a->own->closed++;
+    return OBJC_OK;
+}
+static int leave_open(ObjcAnalysis *a, ObjcSend *s, const char *why) {
+    char *reason = text("%s; own source: %s", s->reason ? s->reason : "-", why);
+    int bad = !reason || objc_set_string(&s->reason, reason);
+    free(reason);
+    return bad ? objc_fail(a, "out-of-memory", NULL, 0, "own source") : OBJC_OK;
+}
+int objc_apply_own_source(ObjcAnalysis *a) {
+    size_t i;
+    int status = OBJC_OK;
+    if (!a->own) return OBJC_OK;
+    for (i = 0; i < a->n_sends; i++) {
+        ObjcSend *s = &a->sends[i];
+        const ObjcEvidence *e = &a->evidence[s->evidence];
+        const ObjcOwnRow *r;
+        char why[300];
+        if (e->incoming || e->image || in_provider(a, e->address)) continue;
+        r = row_of(a, s, why, sizeof why);
+        if (s->origin == OBJC_ORIGIN_OPEN) {
+            if (r ? close_send(a, s, r) : leave_open(a, s, why)) return OBJC_CANNOT_MEASURE;
+        } else if (r && (s->origin == OBJC_ORIGIN_MEASURED || s->origin == OBJC_ORIGIN_DOWNCAST)) {
+            Relation is = relation(a, s->receiver, s->bound, r->cls);
+            if (is == UNRELATED || (is == RELATED && s->method_kind[0] != r->kind))
+                status = objc_fail(a, "own-source-disagreement", e->slice, e->address, "%s: the artifact measures the receiver %s%s; the receipt at %s:%u:%u says %c%s",
+                                   s->selector, s->method_kind, s->receiver, a->own->units[r->unit].label, (unsigned)r->line, (unsigned)r->col, r->kind, r->cls);
+        }
+    }
+    return status;
 }
 
 void objc_own_free(ObjcOwnSource *o) {

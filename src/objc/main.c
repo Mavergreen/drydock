@@ -1866,7 +1866,7 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
                          const char *manifest_sha, const RefInputs *ref_inputs, const char *be_path,
                          const char *be_sha, const char *analyzer_id, int complete, int volume) {
     size_t i, j;
-    size_t closed[7] = {0}, verdicts[6] = {0}, r1 = 0;
+    size_t closed[OBJC_ORIGINS] = {0}, verdicts[6] = {0}, r1 = 0;
     raw(o, "{"); key(o, "schema", 1); raw(o, "1");
     kstr(o, "mode", mode, 0);
     key(o, "complete_within_boundary", 0); raw(o, complete ? "true" : "false");
@@ -1894,6 +1894,10 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
                 raw(o, ", "); jstr(o, buf);
             }
         } else jstr(o, LIMITS[i]);
+    }
+    if (a->own) {
+        raw(o, ", "); jstr(o, "a send closed by the artifact's own source has the static type that source gives its receiver: a wrong type or cast there is believed");
+        raw(o, ", "); jstr(o, "both sends of d[x][y] stay open: they share one place, and the own source can't tell them apart");
     }
     if (a->map) {
         raw(o, ", ");
@@ -2128,6 +2132,7 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
     key(o, "downcast", 0); fmt(o, "%zu", closed[OBJC_ORIGIN_DOWNCAST]);
     key(o, "source", 0); fmt(o, "%zu", closed[OBJC_ORIGIN_SOURCE]);
     key(o, "R3", 0); fmt(o, "%zu", closed[OBJC_ORIGIN_R3]);
+    if (a->own) { key(o, "own-source", 0); fmt(o, "%zu", closed[OBJC_ORIGIN_OWN_SOURCE]); }
     raw(o, "}");
     key(o, "R1", 0); fmt(o, "%zu", r1);
     key(o, "unused_type_evidence", 0); raw(o, "[");

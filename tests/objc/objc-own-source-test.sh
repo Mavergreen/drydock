@@ -5,7 +5,8 @@
 #       governs an address; what can't be read gives a unit no files, and what is in doubt is ambiguous.
 # spec: src/objc/own-source.h, src/objc/main.c --own-source-receipt -- a unit is bound to a receipt when its one source file has a
 #       receipt text's MD5 and its recorded command line compiles that text as own-receipt read it; the report names every
-#       other unit, and with none bound the exit is 4.
+#       other unit, and with none bound the exit is 4. An open send that has one typed row at its place is closed by it; any
+#       doubt leaves it open and says why, and a row at odds with what the binary measured is exit 4.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
@@ -529,7 +530,7 @@ analyze() {
 }
 # bound: the count; unbound: NAME: REASON of each
 bound() { sed -n 's/.*"own_source_receipt": {"sha256": "[0-9a-f]*", "bound": \([0-9a-z]*\),.*/\1/p' "$T/report"; }
-unbound() { perl -0ne 'if (/"own_source_receipt": \{"sha256": "[0-9a-f]+", "bound": \w+, "unbound": \[(.*?)\], "closed": 0\}/s) {
+unbound() { perl -0ne 'if (/"own_source_receipt": \{"sha256": "[0-9a-f]+", "bound": \w+, "unbound": \[(.*?)\], "closed": \d+\}/s) {
   my $l = $1; print "$1: $2\n" while $l =~ /\{"name": "((?:[^"\\]|\\.)*)", "reason": "((?:[^"\\]|\\.)*)"\}/g }' "$T/report"; }
 
 U=$T/units
@@ -596,10 +597,15 @@ left unit_without_inline_line_tables direct 'compiled with -gno-inline-line-tabl
 left unit_with_const_strings strings 'compiled with -Wwrite-strings'
 left assembly_unit assembled 'it has no line table that names a file' s
 is no_other_unit_is_unbound 16 "$(wc -l <"$T/unbound" | tr -d ' ')"
-sed 's/, "own_source_receipt": {.*, "closed": 0}//' "$T/report" >"$T/stripped"
-if cmp -s "$T/without" "$T/stripped" && ! cmp -s "$T/without" "$T/report" && ! grep own_source "$T/without" >/dev/null
-then pass option_adds_its_key_alone; else fail option_adds_its_key_alone; fi
 is receipt_is_named_by_its_sha256 1 "$(grep -c "\"own_source_receipt\": {\"sha256\": \"$(if command -v sha256sum >/dev/null 2>&1; then sha256sum "$T/all.receipt"; else shasum -a 256 "$T/all.receipt"; fi | cut -c1-64)\"" "$T/report")"
+
+# spec: where no row closes a send, the option adds its input, two limits, its count and a clause to an open send's reason, and nothing else
+sed -e '/^send/d' -e '$d' "$T/all.receipt" >"$T/r"; ended
+analyze all --dsym "$T/all.dSYM" --own-source-receipt "$T/r"
+sed -e 's/, "own_source_receipt": {.*, "closed": 0}//' -e 's/, "a send closed by the artifact.s own source [^"]*", "both sends of d\[x\]\[y\] [^"]*"//' -e 's/, "own-source": 0//' \
+  -e 's/; own source: [^";)]*//' "$T/report" >"$T/stripped"
+if [ "$rc" = 0 ] && cmp -s "$T/without" "$T/stripped" && [ "$(grep -c '; own source: ' "$T/report")" = 21 ] && ! grep -E 'own.source' "$T/without" >/dev/null
+then pass option_adds_its_own_alone; else fail option_adds_its_own_alone; fi
 
 analyze twin --dsym "$T/twin.dSYM" --own-source-receipt "$T/all.receipt"
 is binds_one_text_read_with_and_without_arc '0 1' "$rc $(bound)"
@@ -664,6 +670,293 @@ analyze one --own-source-receipt "$T/one.receipt"
 [ "$rc" = 2 ] && [ ! -e "$T/report" ] && grep -- '--own-source-receipt needs --dsym' "$T/err" >/dev/null && pass needs_dsym || fail "needs_dsym: exit $rc"
 analyze one --dsym "$T/one.dSYM" --own-source-receipt "$T/one.receipt" --own-source-receipt "$T/one.receipt"
 is option_given_twice 2 "$rc"
+
+# ---- sends that the source closes ------------------------------------------------------------------------------------
+
+FX5="$HERE/fixtures/own-source/close"
+C5=$T/close
+mkdir -p "$C5"
+# unit NAME SOURCE FLAGS...: $C5/NAME.m, SOURCE.m preprocessed with the FLAGS that are -D, and NAME.o, compiled with the rest
+unit() {
+  unit_name=$1 unit_of=$2 unit_d= unit_f=; shift 2
+  for f in "$@"; do case $f in -D*) unit_d="$unit_d $f" ;; *) unit_f="$unit_f $f" ;; esac; done
+  env -i PATH=/usr/bin:/bin "$CC" -E -P $unit_d "$FX5/$unit_of.m" -o "$C5/$unit_name.m" 2>"$T/err" || stop "$unit_name does not preprocess"
+  compiled "$C5" $R5 $unit_f "$unit_name.m"
+}
+# linked NAME LDFLAGS UNIT...: $T/app/NAME of those units' objects, and $T/NAME.dSYM
+linked() {
+  linked_as=$1 linked_with=$2; shift 2
+  for u in "$@"; do set -- "$@" "$C5/$u.o"; shift; done
+  app "$linked_as" "$@" $linked_with -Wl,-undefined,dynamic_lookup -framework AppKit -framework Foundation
+}
+# closing NAME ARG...: the analysis of that app with its .dSYM and $T/close.receipt
+closing() { closing_of=$1; shift; analyze "$closing_of" --dsym "$T/$closing_of.dSYM" --own-source-receipt "$T/close.receipt" "$@"; }
+# sends FUNCTION SELECTOR: "KIND+CLASS CLOSURE VERDICT", or "open VERDICT", of each such send, in the order of their addresses
+sends() {
+  perl -ne 'BEGIN { ($f, $s) = splice @ARGV, 0, 2 } next unless /"function": "\Q$f\E"/ && /"selector": "\Q$s\E"/;
+    /"site": "0x(\w+)".*"receiver": (?:"([^"]*)"|null).*"method_kind": (?:"(.)"|null).*"receiver_closure": (?:"([^"]*)"|null).*"verdict": "([^"]*)"/;
+    push @o, [hex $1, defined $4 ? "$3$2 $4 $5" : "open $5"]; END { print join "|", map $_->[1], sort { $a->[0] <=> $b->[0] } @o }' -- "$1" "$2" "$T/report"
+}
+# why FUNCTION SELECTOR: what each such send's proof says after its first clause, "-" for nothing
+why() {
+  perl -ne 'BEGIN { ($f, $s) = splice @ARGV, 0, 2 } next unless /"function": "\Q$f\E"/ && /"selector": "\Q$s\E"/;
+    /"site": "0x(\w+)"/; $a = hex $1; push @o, [$a, /; own source: ([^"]*)"/ ? $1 : "-"]; END { print join "|", map $_->[1], sort { $a->[0] <=> $b->[0] } @o }' \
+    -- "$1" "$2" "$T/report"
+}
+# proves CASE FUNCTION SELECTOR TEXT: such a send's finding holds TEXT
+proves() { if grep -F "\"function\": \"$2\"" "$T/report" | grep -F "\"selector\": \"$3\"" | grep -F -- "$4" >/dev/null; then pass "$1"; else fail "$1: no '$4': $(why "$2" "$3")"; fi; }
+# at LABEL TEXT: LINE:COL of TEXT in that unit, where it is once
+at() { awk -v t="$2" '(i = index($0, t)) { n++; r = FNR ":" i } END { print (n == 1 ? r : "not once") }' "$C5/$1"; }
+NEXT=countByEnumeratingWithState:objects:count:
+
+unit closes closes; unit opens opens; unit merged merged -O2; unit arc arc -fobjc-arc; unit agree agree; unit order order
+unit paths paths -mllvm -sink-common-insts=0
+unit array_peer peer -DTYPE=NSArray -DCOUNT=array_count -DSHARED=array_shared
+unit map_peer peer -DTYPE=NSDictionary -DCOUNT=map_count -DSHARED=map_shared
+unit set_peer peer -DTYPE=NSSet -DCOUNT=set_count -DSHARED=set_shared
+unit loose peer -DTYPE=NSSet -DCOUNT=loose_count -DSHARED=loose_shared -funsigned-char
+unit first folded -DFIRST; unit second folded -DSECOND=; unit static folded -DSECOND=static; unit web web
+set --; for u in "$C5"/*.m; do set -- "$@" --unit "$u"; done
+receipt "$T/close.receipt" "$@" --arc "$C5/arc.m"
+# the link's order isn't the labels'
+PEERS='set_peer array_peer map_peer'
+linked closing '' closes opens merged paths loose $PEERS arc agree order
+closing closing
+is closing_is_analyzed '0 10' "$rc $(bound)"
+[ "$rc" = 0 ] || exit 1
+
+STR='-NSString own-source floor-supported'
+is closes_ivar_parameter_property "$STR|$STR|$STR -MyView own-source floor-supported" "$(sends '-[MyView lengths:]' length) $(sends '-[MyView lengths:]' title)"
+is closes_subscript_and_forin "-NSDictionary own-source floor-supported $STR|$STR -NSArray own-source floor-supported|-NSArray own-source floor-supported" \
+  "$(sends _subscript_and_forin objectForKeyedSubscript:) $(sends _subscript_and_forin length) $(sends _subscript_and_forin $NEXT)"
+is closes_forin_over_property "-NSArray own-source floor-supported|-NSArray own-source floor-supported" "$(sends '-[MyView eachName]' $NEXT)"
+is closes_header_inline_in_two_units "$STR $STR" "$(sends _array_shared length) $(sends _set_shared length)"
+is closes_inlined_static_function '-NSArray own-source floor-supported' "$(sends _inlines count)"
+is closes_category_method "$STR" "$(sends '-[NSString(Mine) twice]' length)"
+is closes_arc_unit "$STR" "$(sends '-[Keeper keep:]' length)"
+is closes_beside_unbraced_loop "$STR -NSArray own-source floor-supported|open unresolved" "$(sends _unbraced_loop lowercaseString) $(sends _unbraced_loop $NEXT)"
+is units_alike_close_by_their_own_rows '-NSArray own-source floor-supported -NSDictionary own-source floor-supported -NSSet own-source floor-supported' \
+  "$(sends _array_count count) $(sends _map_count count) $(sends _set_count count)"
+is later_api_is_unsupported '-NSString own-source unsupported' "$(sends _later containsString:)"
+proves later_api_names_its_release _later containsString: 'introduced 10.10'
+is superclass_receiver_uses_subclass_rules '-NSObject own-source unresolved' "$(sends _superclass_receiver length)"
+proves superclass_receiver_names_a_subclass _superclass_receiver length 'a class cluster or private subclass may answer'
+is redeclared_class_name '-NSColor own-source unsupported' "$(sends _redeclared drydockNewer)"
+proves a_closed_send_names_its_place _later containsString: "\"receiver_basis\": \"own-source receipt $(shasum -a 256 "$T/close.receipt" | cut -c1-16): message containsString: at closes.m:$(at closes.m '[s containsString:s]; }') in _later, static type NSString *\""
+
+# open CASE FUNCTION SELECTOR WHY: the only such send, and what is said of it
+open_at() { is "$1" "open unresolved $4" "$(sends "$2" "$3") $(why "$2" "$3")"; }
+two() { echo "the receipt has ${3:-2} rows for it at $1:$2, not one"; }
+P=$(two opens.m "$(at opens.m 'd[x][y]')")
+is nested_subscript "open unresolved|open unresolved $P|$P" "$(sends _nested_subscript objectForKeyedSubscript:) $(why _nested_subscript objectForKeyedSubscript:)"
+L=$(at opens.m 'for (id o in a) for (id i in d)'); L=${L%:*}
+is forin_shared_brace "-NSArray own-source floor-supported|open unresolved|open unresolved|open unresolved -|$(two opens.m "$L:21")|$(two opens.m "$L:47")|$(two opens.m "$L:47")" \
+  "$(sends _shared_brace $NEXT) $(why _shared_brace $NEXT)"
+is forin_do_while_body '-NSArray own-source floor-supported|open unresolved|open unresolved|open unresolved' "$(sends _do_while $NEXT)"
+open_at subscript_of_call _subscript_of_call objectAtIndexedSubscript: "$(two opens.m "$(at opens.m 'list()[0]')")"
+open_at subscript_of_property_of_call _subscript_of_property_of_call objectForKeyedSubscript: "$(two opens.m "$(at opens.m 'owner().map')")"
+open_at id_receiver _id_receiver length "at opens.m:$(at opens.m '[o length]; }') the source gives its receiver no class: id"
+open_at protocol_receiver _protocol_receiver count "at opens.m:$(at opens.m '[o count]; }') the source gives its receiver no class: id<Counted>"
+MERGED='the compiler gives it no line and column, as it does a call merged from two'
+open_at merged_from_two_lines _two_lines length "$MERGED"
+open_at merged_from_one_macro _one_macro length "$MERGED"
+is merged_call_judged_by_path 'open unresolved|open unresolved -|-' "$(sends _by_path count) $(why _by_path count)"
+open_at send_of_unbound_unit _loose_count count "its compile unit isn't bound to the receipt"
+
+is downcast_wins_over_declared_type '-NSString downcast floor-supported' "$(sends _downcast length)"
+is class_receiver_of_root_instance_method_agrees '+NSString measured floor-supported' "$(sends _class_receiver respondsToSelector:)"
+is own_subclass_against_floor_superclass_agrees '-AgreeView measured floor-supported' "$(sends _subclass_as_ancestor display)"
+
+# spec: the count, the two limits and the closure's name are there with the option, and only then
+N=$(grep -c '"receiver_closure": "own-source"' "$T/report") || :
+is closed_is_counted "$N $N" "$(sed -n 's/.*"own_source_receipt": {.*, "closed": \([0-9]*\)}.*/\1/p' "$T/report") $(sed -n 's/.*"R3": [0-9]*, "own-source": \([0-9]*\)}.*/\1/p' "$T/report")"
+limits() { grep -c 'a wrong type or cast there is believed", "both sends of d\[x\]\[y\] stay open' "$T/report" || :; }
+W=$(limits)
+cp "$T/report" "$T/closing.report"
+analyze closing --dsym "$T/closing.dSYM"
+is option_adds_its_limits_and_count '1 0 0' "$W $(limits) $(grep -c own-source "$T/report" || :)"
+
+# spec: a check of the analyzer's own from outside: of the sends that the binary closes by itself, each that has one typed
+#       row in the receipt has its class or an ancestor there
+awk -F'"' '/"receiver_closure": "measured"/ && !/"incoming": "/ { print }' "$T/closing.report" |
+  perl -ne '/"site": "(\w+)".*"receiver": "([^"]*)".*"method_kind": "(.)", "selector": "([^"]*)"/ and print "$1\t$3\t$2\t$4\n"' >"$T/measured"
+driver "$T/places" "$T/closing.dSYM" $(cut -f1 "$T/measured")
+driver "$T/listing" "$T/closing.dSYM"
+perl -F'\t' -lane 'if ($ARGV =~ /listing$/) { $name[$F[2]] = $F[3] if $F[0] eq "unit" }
+  elsif ($ARGV =~ /places$/) { $place{$F[2]} = $name[$F[3]] . "\t$F[4]:$F[5]" if @F > 5 }
+  elsif ($ARGV =~ /\.receipt$/) { push @{$row{"$F[1]\t$F[2]"}}, [@F[4 .. 7]] if $F[0] eq "send" }
+  elsif ($ARGV =~ /runtime\.tsv$/) { $super{$F[1]} = $F[3] if $F[0] eq "class" }
+  elsif ($ARGV =~ /\.m$/) { $super{$1} ||= $2 if /^\@interface (\w+) : (\w+)/ }
+  else { my ($at, $kind, $cls, $sel) = @F; my @r = grep { $_->[1] eq $sel || $_->[1] eq "?" } @{$row{$place{$at} || "-"} || []};
+    next unless @r == 1 && $r[0][3] eq "typed"; $n++; my $c = $cls; $c = $super{$c} while defined $c && $c ne $r[0][2];
+    print "$at: $kind$cls $sel, the receipt $r[0][0]$r[0][2]" unless defined $c && $r[0][0] eq $kind }
+  END { print "compared ", $n >= 15 ? "enough" : $n + 0 }' \
+  "$T/listing" "$T/places" "$T/close.receipt" "$ROOT/reference/objc/floor-runtime.tsv" "$C5/agree.m" "$T/measured" >"$T/compared"
+is source_agrees_with_every_binary_closed_send 'compared enough' "$(cat "$T/compared")"
+
+# spec: a universal app closes as its x86_64 slice alone does, whatever is before that slice
+linked others '' map_peer closes set_peer opens array_peer
+linked peers '' $PEERS
+P='-NSArray own-source floor-supported|-NSDictionary own-source floor-supported|-NSSet own-source floor-supported|-NSString own-source floor-supported'
+"$T/makefat" "$T/app/both.app" "$T/app/others" 0x100000c 0 14 "$T/app/peers" 0x1000007 3 12 >/dev/null &&
+  "$T/makefat" "$T/both.dwarf" "$T/others.dSYM/Contents/Resources/DWARF/others" 0x100000c 0 14 \
+    "$T/peers.dSYM/Contents/Resources/DWARF/peers" 0x1000007 3 12 >/dev/null || stop makefat
+analyze both.app --dsym "$T/both.dwarf" --own-source-receipt "$T/close.receipt"
+is closes_in_a_universal_app "0 $P" "$rc $(sends _array_count count)|$(sends _map_count count)|$(sends _set_count count)|$(sends _array_shared length)"
+
+# ---- sends in doubt
+
+FOLDED='two functions are folded into this one'
+COUNTS='-NSArray own-source floor-supported'
+linked folded -Wl,--icf=all first second
+closing folded
+is folded_functions "open unresolved $FOLDED $COUNTS" "$(sends _first count) $(why _first count) $(sends _alone count)"
+( cd "$C5" && env -i PATH=/usr/bin:/bin "$CC" -Os -w -c second.m -o plain.o ) || stop plain.o
+linked plainly -Wl,--icf=all first plain
+closing plainly
+is folded_with_a_function_of_no_debug_info "open unresolved $FOLDED" "$(sends _first count) $(why _first count)"
+linked nolocals -Wl,--icf=all,-x first static
+closing nolocals
+open_at folded_functions_no_locals _first count 'the .dSYM has no local symbols, so two functions could be folded into this one'
+
+# edited NAME: $T/NAME.dSYM, a copy of the .dSYM of first.o alone, its DWARF file $DW
+linked lone '' first
+edited() { cp -R "$T/lone.dSYM" "$T/$1.dSYM"; DW=$T/$1.dSYM/Contents/Resources/DWARF/lone; }
+doubted() { analyze lone --dsym "$T/$1.dSYM" --own-source-receipt "$T/close.receipt"; }
+edited same; doubted same
+is unedited_copy_closes "$COUNTS $COUNTS" "$(sends _first count) $(sends _alone count)"
+edited hidden
+# symbol AT PACKED: AT bytes into _alone's symbol in $DW, its type at 4 and its value at 8, those bytes instead
+symbol() {
+  AT=$1 BE=$2 perl -0777 -pi -e '$o = 32; $o += unpack "x$o x4 V", $_ while unpack("x$o V", $_) != 2; ($s, $n, $t) = unpack "x$o x8 VVV", $_;
+  for $i (0 .. $n - 1) { $x = unpack "x$s x" . 16 * $i . " V", $_;
+    substr($_, $s + 16 * $i + $ENV{AT}, length($ENV{BE}) / 2) = pack("H*", $ENV{BE}), $hid++ if unpack("x$t x$x Z*", $_) eq "_alone" } die "$hid symbols\n" unless $hid == 1' "$DW" || stop "editing _alone's symbol"
+}
+symbol 4 2e   # a stab, as if a strip had dropped it
+doubted hidden
+is function_without_a_symbol "open unresolved the .dSYM has no symbol for its function, so another could be folded into it $COUNTS" \
+  "$(sends _alone count) $(why _alone count) $(sends _first count)"
+edited inside
+symbol 8 "$("$NM" "$DW" | awk '$3 == "_alone" { print substr($1, 15) }' | { read -r low; printf '%02x' $((0x$low + 4)); })"
+doubted inside
+is symbol_inside_the_function 'open unresolved the .dSYM has no symbol for its function, so another could be folded into it' "$(sends _alone count) $(why _alone count)"
+# info FILE: where its __debug_info is
+info() { "$OTOOL" -l "$1" | awk '$1 == "sectname" { s = $2 } $1 == "offset" && s == "__debug_info" { print $2; exit }'; }
+edited overlap
+"$DWARFDUMP" --debug-info "$DW" | awk '/DW_TAG_subprogram/ { d = $1 } /DW_AT_name/ && /"first"/ { sub(/:.*/, "", d); print d }' >"$T/die"
+# perl: first's length, after its abbreviation and its address's index, now past the start of alone
+perl -0777 -pi -e 'BEGIN { ($at, $die) = splice @ARGV, 0, 2; $at += 2 + hex $die } $n = unpack "x$at V", $_;
+  die "a length of $n\n" unless $n > 8 && $n < 64; substr($_, $at, 4) = pack "V", $n + 32' "$(info "$DW")" "$(cat "$T/die")" "$DW" || stop 'widening first'
+doubted overlap
+is chain_ambiguous "open unresolved the .dSYM has two functions, or two inlined copies, at its address $COUNTS" \
+  "$(sends _alone count) $(why _alone count) $(sends _first count)"
+cp -R "$T/peers.dSYM" "$T/swapped.dSYM"; DW=$T/swapped.dSYM/Contents/Resources/DWARF/peers
+driver "$T/listing" "$DW"
+"$DWARFDUMP" --debug-line "$DW" | sed -n 's/^debug_line\[\(0x[0-9a-f]*\)\].*/\1/p' >"$T/tables"
+# perl: the last two units' DW_AT_stmt_list exchanged, each in the 32 bytes after its unit's header
+perl -0777 -pi -e 'BEGIN { ($info, $lo1, $lo2, $t0, $t1, $t2) = map { /^0x/ ? hex : $_ } splice @ARGV, 0, 6 }
+  for $u ([$lo1, $t1, $t2], [$lo2, $t2, $t1]) { $from = $info + $u->[0] + 12; $i = index substr($_, $from, 32), pack "V", $u->[1];
+    die "no table of $u->[1]\n" if $i < 0; substr($_, $from + $i, 4) = pack "V", $u->[2] }' \
+  "$(info "$DW")" $(awk -F'\t' '$1 == "unit" && $3 > 0 { print $10 }' "$T/listing") $(cat "$T/tables") "$DW" || stop 'exchanging two line tables'
+analyze peers --dsym "$T/swapped.dSYM" --own-source-receipt "$T/close.receipt"
+is function_and_line_in_two_units "-NSSet own-source floor-supported open unresolved the .dSYM has its function in one unit and its line in another" \
+  "$(sends _set_count count) $(sends _map_count count) $(why _map_count count)"
+
+# with_rows CASE-RECEIPT SED [ROW...]: $T/$1, $T/close.receipt edited by SED, with the ROWs added
+with_rows() {
+  sed -e '$d' -e "$2" "$T/close.receipt" >"$T/r"; rows_to=$1; shift 2
+  for row in "$@"; do printf '%s\n' "$row" | tr ';' '\t' >>"$T/r"; done
+  ended; mv "$T/r" "$T/$rows_to"
+}
+L=$(at array_peer.m '[o count];')
+with_rows double '' "send;array_peer.m;$L;message;-;count;NSArray;typed;NSArray *"
+analyze peers --dsym "$T/peers.dSYM" --own-source-receipt "$T/double"
+is two_sends_same_position "open unresolved $(two array_peer.m "$L") -NSSet own-source floor-supported" "$(sends _array_count count) $(why _array_count count) $(sends _set_count count)"
+with_rows unread '' "send;array_peer.m;$L;runtime;?;?;-;blocked;no readable selector" "send;set_peer.m;$L;message;?;other;-;blocked;id"
+analyze peers --dsym "$T/peers.dSYM" --own-source-receipt "$T/unread"
+is unread_selector_counts_and_another_one_does_not "open unresolved $(two array_peer.m "$L") -NSSet own-source floor-supported" \
+  "$(sends _array_count count) $(why _array_count count) $(sends _set_count count)"
+M=$(at merged.m '((c) ?'); M=${M%:*}
+with_rows zero '' "send;merged.m;0:0;message;-;length;NSString;typed;NSString *" "send;merged.m;$M:0;message;-;length;NSString;typed;NSString *" \
+  $(awk 'BEGIN { for (c = 1; c <= 60; c++) print "send;merged.m;0:" c ";message;-;lowercaseString;NSString;typed;NSString" }')
+analyze closing --dsym "$T/closing.dSYM" --own-source-receipt "$T/zero"
+is line_zero "open unresolved $MERGED open unresolved $MERGED" "$(sends _two_lines length) $(why _two_lines length) $(sends _one_macro length) $(why _one_macro length)"
+is line_zero_with_a_column "open unresolved $MERGED" "$(sends _column_alone lowercaseString) $(why _column_alone lowercaseString)"
+
+# spec: a provider's own code is never looked up; perl: the parity app's UUID, given to a .dSYM that binds
+PAR=$HERE/parity
+uuid() { "$OTOOL" -l "$1" | awk '$1 == "uuid" { gsub("-", "", $2); print $2; exit }'; }
+edited provider
+perl -0777 -pi -e 'BEGIN { ($from, $to) = map { pack "H*", $_ } splice @ARGV, 0, 2 } s/\Q$from\E/$to/ == 1 or die "no UUID\n"' \
+  "$(uuid "$DW")" "$(uuid "$PAR/root/bin/body")" "$DW" || stop 'another UUID'
+rm -f "$T/report"
+rc=0; "$DRYDOCK_OBJC" analyze --artifact "$PAR/root/bin/body" --root "$PAR/root" --references "$ROOT/reference/objc" --report "$T/report" \
+  --build-evidence "$PAR/body.evidence" --provider-prefix "$PAR/pfx" --dsym "$DW" --own-source-receipt "$T/close.receipt" 2>"$T/err" || rc=$?
+is provider_code_is_never_looked_up '0 open unresolved -' "$rc $(sends ___fixture_objc_workspace_open_urls count) $(why ___fixture_objc_workspace_open_urls count)"
+
+# ---- a source that says otherwise than the binary
+
+S=$(at agree.m '[s length] +')
+# says NAME KIND CLASS: the receipt with that receiver for [s length] of agree.m, which the binary measures as an NSString
+says() { with_rows "$1" "s/^\(send${TAB}agree.m${TAB}$S${TAB}message${TAB}\)-\(${TAB}length${TAB}\)NSString/\1$2\2$3/"; analyze closing --dsym "$T/closing.dSYM" --own-source-receipt "$T/$1"; }
+says array - NSArray
+refused source_contradicts_binary own-source-disagreement "length: the artifact measures the receiver -NSString; the receipt at agree\.m:$S says -NSArray"
+with_rows own "s/^\(send${TAB}agree.m${TAB}$(at agree.m '[v display]')${TAB}.*${TAB}\)NSView${TAB}/\1NSArray${TAB}/"
+analyze closing --dsym "$T/closing.dSYM" --own-source-receipt "$T/own"
+refused source_contradicts_binary_of_an_own_class own-source-disagreement 'measures the receiver -AgreeView; .* says -NSArray'
+with_rows cast "s/^\(send${TAB}order.m${TAB}$(at order.m '[o length];')${TAB}.*${TAB}\)NSObject${TAB}/\1NSArray${TAB}/"
+analyze closing --dsym "$T/closing.dSYM" --own-source-receipt "$T/cast"
+refused source_contradicts_a_downcast own-source-disagreement 'measures the receiver -NSString; .* says -NSArray'
+says kind + NSString
+refused source_contradicts_binary_in_kind own-source-disagreement 'the receipt at agree\.m:.* says +NSString'
+says ancestor - NSObject; is ancestor_agrees 0 "$rc"
+says descendant - NSMutableString; is descendant_agrees 0 "$rc"
+says unknown - DrydockNowhere; is class_of_no_known_chain_contradicts_nothing 0 "$rc"
+
+# ---- with build evidence
+
+SRCID='"revision": "r", "patches_sha256": "p", "features": "f"'
+# evidence GUARDS POSITIONS
+evidence() {
+  cat >"$T/evidence" <<EOF
+{"schema": 1, "kind": "objc-build-evidence", "artifact": {"path": "closing", "sha256": "$(shasum -a 256 "$T/app/closing" | cut -c1-64)"},
+ "source": {$SRCID}, "crates": [{"name": "fixture", "version": "1", "checksum": "c", "disambiguator": "1234"}],
+ "type_map": [], "type_evidence": [], "binding_receipt": [], "guards": [$1], "position_evidence": [$2]}
+EOF
+  closing closing --build-evidence "$T/evidence"
+}
+PLACED='{"id": "p", "symbol": "__RNvCs1234_7fixture6placed", "selectors": ["length"], "kind": "-", "class": "NSString", "position": {"form": "result", "selector": "thing"}, "source": "s"}'
+evidence "{\"id\": \"g\", \"function\": \"_guarded\", \"selector\": \"containsString:\", \"guard\": \"respondsToSelector:\", \"fallback\": \"returns 0\",
+  \"source\": {\"file\": \"closes.m\", \"line\": 7, \"sha256\": \"s\", $SRCID}, \"review\": {\"status\": \"reviewed\", \"reviewer\": \"A. Reviewer\", \"reason\": \"why\"}}" \
+  "$PLACED"
+is guarded_send_is_guarded '0 -NSString own-source guarded' "$rc $(sends _guarded containsString:)"
+is position_record_of_subclass_is_no_contradiction '0 -NSString R3 floor-supported' "$rc $(sends __RNvCs1234_7fixture6placed length)"
+
+with_rows misplaced "s/^\(send${TAB}order.m${TAB}$(at order.m '[[o thing] length]')${TAB}.*${TAB}length${TAB}\)NSObject${TAB}/\1NSArray${TAB}/"
+grep "^send${TAB}order.m.*NSArray" "$T/misplaced" >/dev/null || stop 'editing the row of a position record'
+cp "$T/close.receipt" "$T/kept"; cp "$T/misplaced" "$T/close.receipt"
+evidence '' "$PLACED"
+cp "$T/kept" "$T/close.receipt"
+is reviewed_record_is_not_compared '0 -NSString R3 floor-supported' "$rc $(sends __RNvCs1234_7fixture6placed length)"
+
+# ---- with an overlay
+
+# In a subshell, as the overlay helpers have names of their own for what is above.
+(
+  FULL="$ROOT/reference/objc" REF="$ROOT/reference/objc" ARTIFACTS=$T T=$T/overlay
+  mkdir -p "$T/root/bin"
+  . "$HERE/lib/objc_overlay.sh"
+  cut_reference "$T/reference"; REF=$T/reference
+  overlay_stubs "$T/stubs"
+  fixture_overlay "$T" aqua-fixture --image "$T/stubs/WebKit" --image "$T/stubs/WebKitLegacy"
+  env -i PATH=/usr/bin:/bin "$CC" -dynamiclib "$C5/web.o" -Wl,-syslibroot,"$T/stubs/sys" -framework AppKit -framework Foundation -lobjc \
+    "$T/stubs/WebKit" -o "$T/root/bin/web" && "$DSYMUTIL" "$T/root/bin/web" -o "$T/web.dSYM" || exit 1
+  analyze "$T/root/bin/web" inventory --overlay "$T/aqua-fixture" --dsym "$T/web.dSYM" --own-source-receipt "$ARTIFACTS/close.receipt"
+  [ "$rc" = 0 ] || exit 1
+  cp "$T/report" "$ARTIFACTS/web.report"
+) >"$T/out" 2>"$T/err" || stop 'the overlay analysis'
+cp "$T/web.report" "$T/report"
+is overlay_send_is_spi '-WKWebView own-source spi' "$(sends _close_view _close)"
 
 # spec: without the option, a report's bytes are what they were; objc-report-parity-test.sh compares the other fixtures
 for n in classify merged closure; do

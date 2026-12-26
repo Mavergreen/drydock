@@ -62,7 +62,7 @@
  * both kinds' sets together -- the six -- as its risk. Classes loaded later
  * (bundles, plug-ins) are outside the measurement, a stated limit. With no witness rows R1 never
  * applies. */
-#include "report.h"
+#include "own-source.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -978,6 +978,7 @@ int objc_classify_findings(ObjcAnalysis *a) {
     if ((rc = objc_apply_source_receipt(a))) return rc;
     if ((rc = refine_downcasts(a))) return rc;
     if ((rc = objc_apply_position_evidence(a))) return rc;
+    if ((rc = objc_apply_own_source(a))) return rc;   /* last: the others are more exact, and act on open sends too */
     if ((rc = measure_class_roots(a))) return rc;
     if ((rc = measure_uncovered(a))) return rc;
     for (i = 0; i < a->n_sends; i++) {
@@ -986,7 +987,7 @@ int objc_classify_findings(ObjcAnalysis *a) {
         Verdict v;
         ObjcFinding f;
         char id[1024];
-        static const char *CLOSURE[] = { NULL, "measured", "receipt", "R2", "downcast", "source", "R3" };
+        static const char *CLOSURE[OBJC_ORIGINS] = { NULL, "measured", "receipt", "R2", "downcast", "source", "R3", "own-source" };
         verdict_of(a, i, &v);
         /* One path of a merged call: the predecessor's last instruction keeps the id one finding's. */
         if (e->incoming) snprintf(id, sizeof id, "%s@0x%llx/0x%llx:%s[%s %s]", e->slice, (unsigned long long)e->address,

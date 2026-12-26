@@ -1102,11 +1102,12 @@ printf '%s\n' "$by_name" | grep -Fx 'classify.c:floor_subclass_with' >/dev/null 
 [ "$(fns 'if [(]objc_floor_class[(]a, c->name, &q[)] == OBJC_FLOOR_COLLIDES[)] return NULL;')" = 'reference.c:objc_rt_method_anywhere ' ] ||
   fail 'floor lookup sweep: objc_rt_method_anywhere no longer refuses a collision'
 # spec: src/objc/report.h objc_floor_class_bound -- a bound class reference is narrowed where one enters the floor from
-#       the artifact: a send's receiver (its verdict and a provider's claim on it), and the superclass edge out of an
-#       artifact class (the verdict's chain, the floor ancestor providers use, and R1's class roots); or from an overlay
+#       the artifact: a send's receiver (its verdict, a provider's claim on it, and its comparison with the own source), and the
+#       superclass edge out of an artifact class (the verdict's chain, the floor ancestor providers use, R1's class roots, and
+#       that comparison); or from an overlay
 #       image (a superclass or category target, and a class symbol that hides the floor's). It only narrows
 #       objc_floor_class's answer.
-[ "$(fns 'objc_floor_class_bound[(]')" = 'classify.c:measure_class_roots classify.c:measured_verdict classify.c:objc_floor_ancestor overlay.c:floor_class_behind overlay.c:supplied provider.c:objc_provide_findings reference.c:objc_floor_class_bound report.h:- ' ] ||
+[ "$(fns 'objc_floor_class_bound[(]')" = 'classify.c:measure_class_roots classify.c:measured_verdict classify.c:objc_floor_ancestor overlay.c:floor_class_behind overlay.c:supplied own-source.c:ancestry provider.c:objc_provide_findings reference.c:objc_floor_class_bound report.h:- ' ] ||
   fail "bound lookup sweep: objc_floor_class_bound is called in $(fns 'objc_floor_class_bound[(]')"
 [ "$(fns 'ObjcFloorStatus st = objc_floor_class[(]a, name, q[)];')" = 'reference.c:objc_floor_class_bound ' ] ||
   fail 'bound lookup sweep: objc_floor_class_bound no longer starts from objc_floor_class'

@@ -176,7 +176,9 @@ typedef enum {
     OBJC_ORIGIN_R2,         /* reviewed Rust monomorphized type evidence (source-evidence.c) */
     OBJC_ORIGIN_DOWNCAST,   /* a proven isKindOfClass: YES on the same value (classify.c) */
     OBJC_ORIGIN_SOURCE,     /* a provider body's source receipt, by its line table (source-evidence.c) */
-    OBJC_ORIGIN_R3          /* a reviewed positional row (source-evidence.c) */
+    OBJC_ORIGIN_R3,         /* a reviewed positional row (source-evidence.c) */
+    OBJC_ORIGIN_OWN_SOURCE, /* a row of the artifact's own-source receipt (own-source.c) */
+    OBJC_ORIGINS
 } ObjcOrigin;
 
 /* Where an open receiver comes from, as far as the reader models it (binding.c): R3 checks a row's
@@ -302,7 +304,7 @@ typedef struct {
     size_t send;        /* index into sends */
     ObjcVerdict verdict;
     char *framework;    /* image/framework of the implementation or later declaration, or NULL */
-    char *closure;      /* measured | receipt | R1 | R2 | downcast | source | NULL (receiver open) */
+    char *closure;      /* measured | receipt | R1 | R2 | downcast | source | R3 | own-source | NULL (receiver open) */
     char *proof;        /* the basis of the verdict, or why it is unresolved */
     char *alternatives; /* space-joined classes a receiver could still be, or NULL */
     char *spi_owner;    /* OBJC_SPI: the class that implements the undeclared method, or the undeclared class itself; NULL, with the
