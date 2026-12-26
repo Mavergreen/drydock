@@ -1,6 +1,6 @@
 /* A .dSYM: the bundle's one DWARF Mach-O (or that file named directly), each 64-bit slice's arch, LC_UUID and
- * inline map (dwarf-info.c), its units, their line rows (dwarf-line.c) and its functions, and the file's SHA-256. The Mach-O is read with image.h and fat.h, as the
- * artifact is. */
+ * inline map (dwarf-info.c), its units, their line rows (dwarf-line.c) and its functions, and the file's SHA-256.
+ * The Mach-O is read with image.h and fat.h, as the artifact is. */
 #include "dwarf-info.h"
 #include "image.h"
 #include "fat.h"
@@ -98,6 +98,7 @@ static int functions(const mi_image *im, ObjcDsymSlice *out, const char *path, c
         struct nlist_64 nl;
         memcpy(&nl, im->buf + c.st->symoff + (size_t)i * sizeof nl, sizeof nl);
         if ((nl.n_type & N_STAB) || (nl.n_type & N_TYPE) != N_SECT) continue;
+        if (!(nl.n_type & N_EXT)) out->has_locals = 1;
         if (nl.n_value < c.code[nl.n_sect].lo || nl.n_value - c.code[nl.n_sect].lo >= c.code[nl.n_sect].n) continue;
         out->functions[out->nfunctions++] = nl.n_value;
     }

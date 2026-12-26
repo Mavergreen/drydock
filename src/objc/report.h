@@ -670,8 +670,7 @@ int objc_apply_type_evidence(ObjcAnalysis *a);
 /* The source receipt: parse it (0 or 4), and close open sends in verified provider code with it. */
 int objc_load_source_receipt(ObjcAnalysis *a, const char *path);
 int objc_apply_source_receipt(ObjcAnalysis *a);
-/* DWARF 2-5 .debug_line of one object, rows at object addresses; see dwarf-line.c. */
-/* `reloc` says whether the operand at a section offset is a supported address relocation and
+/* DWARF 2-5 .debug_line of one object, rows at object addresses; see dwarf-line.c. `reloc` says whether the operand at a section offset is a supported address relocation and
  * gives its object address; 0 yes, -1 no. 0 parsed, -1 refused (why set). */
 int objc_dwarf_lines(const uint8_t *sect, size_t size, const uint8_t *line_str, size_t line_str_size,
                      int (*reloc)(void *ctx, uint64_t off, uint64_t *addr), void *ctx,

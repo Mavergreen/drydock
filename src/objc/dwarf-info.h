@@ -39,6 +39,7 @@ typedef struct { uint64_t addr; char *file; uint32_t line, col; int end; } ObjcD
 typedef struct {
     char *name;                 /* DW_AT_name, for messages only, or NULL */
     char *flags;                /* DW_AT_APPLE_flags, or NULL */
+    uint64_t lo, hi;            /* its .debug_info offsets, [lo, hi): an ObjcInlineNode whose die is in them is its own */
     uint64_t table;             /* DW_AT_stmt_list, or UINT64_MAX */
     uint32_t language;          /* DW_AT_language, or 0 */
     uint16_t line_version;      /* the line table's, or 0 */
@@ -62,6 +63,9 @@ typedef struct {
     ObjcDsymUnit *units; size_t nunits;
     ObjcLineSpan *spans; size_t nspans;
     uint64_t *functions; size_t nfunctions;
+    /* Whether the symbol table holds any defined, non-stab symbol that is local. 0: folding can't be ruled out, as a
+     * linker's -x drops a static function folded into a global one. A strip of chosen locals only is not detected. */
+    int has_locals;
 } ObjcDsymSlice;
 typedef struct { ObjcDsymSlice *slices; size_t nslices; char sha256[65]; uint8_t *buf; } ObjcDsym;
 /* A .dSYM bundle directory or its Contents/Resources/DWARF Mach-O, thin or fat: each 64-bit slice's
@@ -71,7 +75,8 @@ int objc_dsym_open(const char *path, ObjcDsym *d, int units, char *why, size_t w
 /* The map, units and spans of one slice's sections, which must outlive it. 0, or -1 with why set. */
 int objc_dsym_units(const ObjcDwarfSections *s, ObjcDsymSlice *out, char *why, size_t whysz);
 /* The unit and row governing va: 1; 0 for none; -1 when rows of two units, or of two sequences of one, cover it, or
- * may. *unit and *row are NULL but for 1. */
+ * may. *unit and *row are NULL but for 1. A unit whose line table gave no rows makes no address ambiguous: check that
+ * the inline map's node for va is in the same unit. */
 int objc_dsym_line(const ObjcDsymSlice *s, uint64_t va, const ObjcDsymUnit **unit, const ObjcDwarfRow **row);
 void objc_dsym_slice_free(ObjcDsymSlice *s);
 void objc_dsym_free(ObjcDsym *d);

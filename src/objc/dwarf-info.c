@@ -335,6 +335,7 @@ static int add_unit(Ctx *c, const Unit *u, const Val *name, const Val *flags, co
     memset(x, 0, sizeof *x);
     if (name->form) { if (str_of(c, u, name, &s)) return -1; x->name = (char *)s; }
     if (flags->form) { if (str_of(c, u, flags, &s)) return -1; x->flags = (char *)s; }
+    x->lo = u->off; x->hi = u->end;
     x->table = table->form ? table->u : UINT64_MAX;
     if (language->u <= UINT32_MAX) x->language = (uint32_t)language->u;
     c->nunits++;

@@ -5,8 +5,8 @@
  *
  * DIR holds raw sections as files named info, abbrev, str, str_offsets, addr, ranges, rnglists, line and line_str (a
  * missing one is empty), read as one slice of arch "-". With no ADDR, tab-separated lines: "unit ARCH INDEX NAME
- * VERSION NFILES MD5 LANGUAGE FLAGS" (what is absent is "-"), after it "row ARCH INDEX ADDR LINE COL [end]" for each
- * row, and after a slice's units "function ARCH ADDR" for each function. With ADDRs, one line per slice per ADDR:
+ * VERSION NFILES MD5 LANGUAGE FLAGS LO HI" (what is absent is "-"), after it "row ARCH INDEX ADDR LINE COL [end]" for each
+ * row, and after a slice's units "function ARCH ADDR" for each function and "locals ARCH HAS_LOCALS". With ADDRs, one line per slice per ADDR:
  * "line ARCH ADDR INDEX LINE COL", or "none" or "ambiguous" after ADDR. Exit 0, 2 usage, 4 refused (stderr says why). */
 #include "dwarf-info.h"
 #include <stdio.h>
@@ -30,12 +30,14 @@ static void dump(const ObjcDsymSlice *s, const char *arch, int nq, char **q) {
         const ObjcDsymUnit *u = &s->units[i];
         printf("unit\t%s\t%zu\t%s\t%u\t%zu\t", arch, i, u->name ? u->name : "-", u->line_version, u->nfiles);
         for (k = 0; u->has_md5 && k < 16; k++) printf("%02x", u->md5[k]);
-        printf("%s\t0x%x\t%s\n", u->has_md5 ? "" : "-", u->language, u->flags ? u->flags : "-");
+        printf("%s\t0x%x\t%s\t0x%llx\t0x%llx\n", u->has_md5 ? "" : "-", u->language, u->flags ? u->flags : "-",
+               (unsigned long long)u->lo, (unsigned long long)u->hi);
         for (k = 0; k < u->nrows; k++)
             printf("row\t%s\t%zu\t0x%llx\t%u\t%u%s\n", arch, i, (unsigned long long)u->rows[k].addr, u->rows[k].line,
                    u->rows[k].col, u->rows[k].end ? "\tend" : "");
     }
     for (i = 0; i < s->nfunctions; i++) printf("function\t%s\t0x%llx\n", arch, (unsigned long long)s->functions[i]);
+    printf("locals\t%s\t%d\n", arch, s->has_locals);
 }
 
 static int slurp(const char *dir, const char *name, ObjcBytes *b) {

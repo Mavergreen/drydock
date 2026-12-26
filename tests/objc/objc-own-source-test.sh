@@ -21,11 +21,12 @@ stop() { echo "FAIL: $*"; [ ! -s "$T/err" ] || tail -5 "$T/err"; exit 1; }
 md5of() { if command -v md5sum >/dev/null 2>&1; then md5sum "$1" | cut -c1-32; else md5 -q "$1"; fi; }
 TAB=$(printf '\t')
 
-# driver OUTPUT ARG...: the driver under a limit of memory, where the host enforces one, and 60 seconds, what it frees overwritten; exit in $rc
+# driver OUTPUT ARG...: the driver under 60 seconds and a limit of memory, where the host enforces one, with what it
+# frees overwritten; exit in $rc. platform: a sanitized driver reserves far more address space than the limit.
 driver() {
   driver_out=$1; shift
   rc=0
-  ( ulimit -v 4000000 2>/dev/null || :
+  ( [ -n "${DRYDOCK_OBJC_UNITS_SANITIZED:-}" ] || ulimit -v 4000000 2>/dev/null || :
     MallocScribble=1 MALLOC_PERTURB_=85 exec perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' 60 "$D" "$@" ) >"$driver_out" 2>"$T/err" || rc=$?
 }
 # is CASE EXPECTED ACTUAL
@@ -71,6 +72,11 @@ case $(field 9 0 "$T/both.got") in
   *) fail "flags_survive_dsymutil: '$(field 9 0 "$T/both.got")'" ;;
 esac
 is no_flags_is_null - "$(field 9 1 "$T/old.got")"
+
+# spec: a unit's offsets hold its own DIEs, so an inline map's node tells its unit
+"$DWARFDUMP" --debug-info "$T/both.dSYM" | awk '/^0x[0-9a-f]+: Compile Unit:/ { sub(/:$/, "", $1); sub(/\)$/, "", $NF); print $1, $NF }' >"$T/want"
+awk -F'\t' '$1 == "unit" { print $10, $11 }' "$T/both.got" | while read -r lo hi; do printf '0x%08x 0x%08x\n' "$lo" "$hi"; done >"$T/rows"
+if [ "$(wc -l <"$T/want")" -eq 2 ] && diff "$T/want" "$T/rows" >"$T/err"; then pass units_hold_their_dies; else fail units_hold_their_dies; fi
 
 # spec: every row llvm-dwarfdump reads, but for one at its sequence's end, which covers no address
 facts() {
@@ -119,6 +125,25 @@ done
 is folded_functions_share_an_address '1 0' \
   "$(grep '^function' "$T/both.got" | uniq -d | wc -l | tr -d ' ') $(grep '^function' "$T/plain.got" | uniq -d | wc -l | tr -d ' ')"
 
+# spec: a static function folded into a global one is seen by its symbol, and where -x drops the local symbols the slice
+#       says that it has none. A unit with a send has one without any static function, as its selector reference is local.
+obj statics statics.m $G5
+obj sends sends.m $G5
+for x in '' ,-x; do
+  dsym "folded$x" "-dynamiclib -Wl,-dead_strip,--icf=all$x" "$T/statics/u.o"
+  dsym "lone$x" "-dynamiclib -Wl,-dead_strip$x" "$T/sends/u.o"
+done
+# locals NAME: "EXIT HAS_LOCALS FUNCTIONS FOLDED BOUND"
+locals() {
+  driver "$T/out" "$T/$1.dSYM"
+  echo "$rc $(awk -F'\t' '$1 == "locals" { print $3 }' "$T/out") $(grep -c '^function' "$T/out")" \
+    "$(grep '^function' "$T/out" | uniq -d | wc -l | tr -d ' ') $(field 6 0 "$T/out")"
+}
+is folded_static_has_a_symbol '0 1 6 1 1' "$(locals folded)"
+is dropped_locals_are_told '0 0 3 0 1' "$(locals folded,-x)"
+is a_send_alone_has_a_local '0 1 1 0 1' "$(locals lone)"
+is a_send_alone_without_locals '0 0 1 0 1' "$(locals lone,-x)"
+
 # spec: each slice has its own units.
 # platform: the arm64 slice is an x86_64 DWARF file under arm64's cputype, as 10.9's clang22 has no AArch64 backend.
 if [ -x "${DRYDOCK_MAKEFAT:-}" ]; then cp "$DRYDOCK_MAKEFAT" "$T/makefat"
@@ -142,7 +167,8 @@ for w in info:__debug_info abbrev:__debug_abbrev str:__debug_str str_offsets:__d
 done
 cp "$T/raw"/* "$T/cut/"
 driver "$T/whole" --sections "$T/raw"
-grep -v '^function' "$T/both.got" | sed "s/^\([a-z]*\)${TAB}x86_64/\1${TAB}-/" | diff - "$T/whole" >"$T/err" ||
+grep '^[ur][no][iw]' "$T/both.got" | sed "s/^\([a-z]*\)${TAB}x86_64/\1${TAB}-/" >"$T/want"
+grep '^[ur][no][iw]' "$T/whole" | diff "$T/want" - >"$T/err" ||
   stop 'the sections read otherwise than their .dSYM'
 
 # spec: cut at every 64th byte, the tables that end before the cut read whole, and the other units have no files or rows
@@ -225,6 +251,14 @@ files tables_inside_another_are_nobodys "\$line = pack(q(V), 0); unit(q(b), tabl
   substr(\$line, 0, 4) = pack(q(V), length(\$line) - 4); unit(q(a), 0)" ' 0 0 - 0; 0 0 - 0; 0 0 - 0;'
 files md5_of_another_form "my \$t = table([q(A)], $S); substr(\$line, index(\$line, qq(\\x05\\x1e)) + 1, 1) = qq(\\x08); \$line =~ s/A{16}/\\0/;
   substr(\$line, 0, 4) = pack(q(V), length(\$line) - 4); substr(\$line, 8, 4) = pack(q(V), unpack(q(x8 V), \$line) - 15); unit(q(a), \$t)" ' 5 1 - 2;'
+files formed_by_hand "unit(q(a), formed(qq(\\x02\\x01\\x08\\x02\\x0b\\x01f\\0\\0), $S))" ' 5 1 - 2;'
+files two_paths_in_a_format "unit(q(a), formed(qq(\\x03\\x01\\x08\\x01\\x08\\x02\\x0b\\x01f\\0g\\0\\0), $S))" ' 5 0 - 0;'
+files two_directories_in_a_format "unit(q(a), formed(qq(\\x03\\x01\\x08\\x02\\x0b\\x02\\x0b\\x01f\\0\\0\\0), $S))" ' 5 0 - 0;'
+files two_md5s_in_a_format "unit(q(a), formed(qq(\\x03\\x01\\x08\\x05\\x1e\\x05\\x1e\\x01f\\0) . q(A) x 16 . q(B) x 16, $S))" ' 5 0 - 0;'
+files two_sizes_in_a_format "unit(q(a), formed(qq(\\x03\\x01\\x08\\x04\\x0b\\x04\\x0b\\x01f\\0\\0\\0), $S))" ' 5 1 - 2;'
+files header_past_its_files "unit(q(a), formed(qq(\\x02\\x01\\x08\\x02\\x0b\\x01f\\0\\0\\x0a), $S))" ' 5 0 - 0;'
+files files_past_their_header "my \$t = table([q(A)], qq(\\x0a), $S); substr(\$line, 8, 4) = pack(q(V), unpack(q(x8 V), \$line) - 1); substr(\$line, 12 + unpack(q(x8 V), \$line), 1) = qq(\\x0a);
+  unit(q(a), \$t)" ' 5 0 - 0;'
 files partial_unit_is_no_unit "cu(qq(\\x04p\\0\\0\\0\\0\\0)); unit(q(a), table([q(A)], $S))" ' 5 1 41 2;'
 files address_going_back "unit(q(a), table([q(A)], seq(0x1000, [0, 5, 1], [8, 6, 1], [-4, 7, 1], 16)))" ' 5 0 - 0;'
 files open_sequence "unit(q(a), table([q(A)], $S, seq(0x2000, [0, 5, 1], undef)))" ' 5 0 - 0;'
@@ -243,6 +277,7 @@ governs gap_between_sequences "unit(q(a), table([q(A)], seq(0x1000, [0, 5, 1], 1
 governs two_units_at_one_address "unit(q(a), table([q(A)], $S)); unit(q(b), table([q(B)], seq(0x1008, [0, 9, 1], 16)))" \
   ' 0:5 ambiguous ambiguous 1:9' 1007 1008 100f 1010
 governs two_sequences_at_one_address "unit(q(a), table([q(A)], $S, seq(0x1008, [0, 9, 1], 16)))" ' 0:5 ambiguous ambiguous' 1007 1008 100f
+governs a_refused_unit_says_nothing "my \$t = table([q(A)], $S); unit(q(a), \$t); unit(q(c), \$t); unit(q(b), table([q(B)], seq(0x1000, [0, 9, 1], 16)))" ' 2:9' 1000
 governs after_a_sequence_inside_another "unit(q(a), table([q(A)], seq(0x1000, [0, 5, 1], 64), seq(0x1010, [0, 9, 1], 16)))" \
   ' 0:5 ambiguous ambiguous' 100f 1018 1030
 governs three_units_then_one "unit(q(a), table([q(A)], seq(0x1000, [0, 5, 1], 48))); unit(q(b), table([q(B)], $S)); unit(q(c), table([q(C)], $S))" \

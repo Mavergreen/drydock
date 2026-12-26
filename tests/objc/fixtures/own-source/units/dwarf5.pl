@@ -26,9 +26,14 @@ sub seq {
 sub table {
   my ($files, @prog) = @_;
   my $md5 = grep { defined } @$files;
-  my $h = "\x01\x01\x01\xfb\x0e\x0d" . "\0\x01\x01\x01\x01\0\0\0\x01\0\0\x01" . "\x01\x01\x08\x01d\0";
-  $h .= $md5 ? "\x03\x01\x08\x02\x0b\x05\x1e" : "\x02\x01\x08\x02\x0b";
+  my $h = $md5 ? "\x03\x01\x08\x02\x0b\x05\x1e" : "\x02\x01\x08\x02\x0b";
   $h .= uleb(scalar @$files) . join '', map { "f\0\0" . ($md5 ? $_ x 16 : '') } @$files;
+  formed($h, @prog)
+}
+# formed(FILES, PROGRAM...): the same, FILES being the file formats' count, the formats, the files' count and the files.
+sub formed {
+  my ($files, @prog) = @_;
+  my $h = "\x01\x01\x01\xfb\x0e\x0d" . "\0\x01\x01\x01\x01\0\0\0\x01\0\0\x01" . "\x01\x01\x08\x01d\0" . $files;
   raw(pack('v', 5) . "\x08\0" . pack('V', length $h) . $h . join '', @prog)
 }
 sub raw { my $at = length $line; $line .= pack('V', length $_[0]) . $_[0]; $at }

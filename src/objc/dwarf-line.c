@@ -51,9 +51,15 @@ static int add_file(Files *f, const uint8_t *md5) {
 /* One DWARF 5 entry-format list: path, directory index and, for f, MD5 only (timestamps and sizes skipped). */
 static int v5_entries(Rd *r, const uint8_t *ls, size_t lsz, const Strs *dirs, Strs *out, int is_dir, Files *f, char *why, size_t whysz) {
     uint64_t fmt[16][2], count, i;
-    unsigned nfmt = (unsigned)rd_n(r, 1), k;
+    unsigned nfmt = (unsigned)rd_n(r, 1), k, j;
     if (nfmt > 16) { snprintf(why, whysz, "a DWARF 5 entry format with %u fields", nfmt); return -1; }
     for (k = 0; k < nfmt; k++) { fmt[k][0] = rd_uleb(r); fmt[k][1] = rd_uleb(r); }
+    for (k = 0; f && k < nfmt; k++)
+        for (j = 0; j < k; j++)
+            if (fmt[j][0] == fmt[k][0] && (fmt[k][0] == 1 || fmt[k][0] == 2 || fmt[k][0] == 5)) {
+                snprintf(why, whysz, "a DWARF 5 entry format with two fields of type %llu", (unsigned long long)fmt[k][0]);
+                return -1;
+            }
     count = rd_uleb(r);
     if (r->bad || count > 100000) { snprintf(why, whysz, "truncated DWARF 5 entry formats"); return -1; }
     for (i = 0; i < count; i++) {
@@ -158,6 +164,7 @@ static int read_lines(const uint8_t *sect, size_t size, const uint8_t *line_str,
         } else if (v5_entries(&r, line_str, line_str_size, NULL, &dirs, 1, f, why, whysz) ||
                    v5_entries(&r, line_str, line_str_size, &dirs, &files, 0, f, why, whysz))
             goto refuse;
+        if (f && r.p != prog.p) { snprintf(why, whysz, "a line table header that does not end with its files"); goto refuse; }
         file = version == 5 ? 0 : 1;
         while (prog.p < prog.end && !prog.bad) {
             unsigned op = (unsigned)rd_n(&prog, 1);
@@ -230,7 +237,7 @@ static int read_lines(const uint8_t *sect, size_t size, const uint8_t *line_str,
 int objc_dwarf_lines(const uint8_t *sect, size_t size, const uint8_t *line_str, size_t line_str_size,
                      int (*reloc)(void *ctx, uint64_t off, uint64_t *addr), void *ctx,
                      ObjcDwarfRow **rows, size_t *nrows, char *why, size_t whysz) {
-    return read_lines(sect, size, line_str, line_str_size, reloc, ctx, rows, nrows, NULL, why, whysz);
+    return read_lines(sect, size, line_str, line_str_size, reloc, ctx, rows, nrows, NULL, why, whysz) ? -1 : 0;
 }
 
 /* ---- a .dSYM's units -------------------------------------------------------------------------- */
