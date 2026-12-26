@@ -92,7 +92,7 @@ slice x86_64: signed ad hoc as org.example.app: sha1+sha256, 556 bytes, 560 rese
 slice x86_64: __LINKEDIT re\-packed, 1,200 unreferenced bytes dropped
 slice x86_64: replaced the signature of com.example.old; its entitlements are not kept; its flags (kill) are not kept
 slice arm64: signed ad hoc as org.example.app: sha256, 384 bytes, 384 reserved
-slice i386: not signed: 32-bit, passed through unchanged
+slice i386: 32-bit, passed through unchanged with any signature it has
 .fi
 .PP
 A replaced signature that breaks the format\(aqs rules is \fBa malformed signature\fR, without its identifier.
@@ -101,7 +101,7 @@ The line also says when the old signature had a resource seal, requirements or a
 \fBsign\fR refuses an object, an archive, a file without a 64-bit slice, and a file with an arm64e or arm64_32 slice, for which use \fBcodesign\fR.
 It also refuses a fat file with a byte other than zero that is in no slice, because that byte would be lost.
 .PP
-A 32-bit slice stays unsigned, and plain \fBcodesign \-v\fR judges every slice.
+A 32-bit slice is left as it is, with its old signature or none, and plain \fBcodesign \-v\fR judges every slice.
 MEASURED on 10.9.5 (13F1911): of a signed fat file with an unsigned i386 slice it said "code object is not signed at all" (exit status 1), and \fBcodesign \-v \-a x86_64\fR accepted it.
 .PP
 MEASURED on 10.9.5 (13F1911), by \fItests/codesig_host_test.sh\fR: \fBcodesign \-v\fR accepted a program and a dylib so signed, and both ran.

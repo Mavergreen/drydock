@@ -210,7 +210,7 @@ slice arm64: $X" $I fat-arm64
 expect "... has each by its own rule" 0 "slice x86_64: ad hoc, identifier org.example.new, sha1+sha256, valid
 slice arm64: ad hoc, identifier org.example.new, sha256, valid" verify ../o
 signs "a fat file, x86_64 and i386" "slice x86_64: $D
-slice i386: not signed: 32-bit, passed through unchanged" $I fat-new
+slice i386: 32-bit, passed through unchanged with any signature it has" $I fat-new
 "$C" sign $I growable ../o 2>"$T/err" && grep -q '^LC_CODE_SIGNATURE: grew the header pad by 4096 bytes' "$T/err" \
   && "$C" verify ../o >/dev/null && ok "a full header grows, and stderr says so" || { bad "a full header"; cat "$T/err"; }
 

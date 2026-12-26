@@ -288,7 +288,7 @@ static int sign_slice(uint8_t **buf, size_t *size, const mfat_arch *a, uint32_t 
             return not_signed(s, MR_REFUSED, in, "an arm64_32 image is not signed here; use codesign");
         if (!a || a->cputype == CPU_TYPE_X86_64 || a->cputype == CPU_TYPE_ARM64)
             return not_signed(s, MR_REFUSED, in, "not a 64-bit Mach-O");
-        say(s, "%s: not signed: %s, passed through unchanged\n", HEAD, a->cputype & CPU_ARCH_ABI64 ? "not a 64-bit Mach-O" : "32-bit");
+        say(s, "%s: %s, passed through unchanged with any signature it has\n", HEAD, a->cputype & CPU_ARCH_ABI64 ? "not a 64-bit Mach-O" : "32-bit");
         return 0;
     }
     mcs_read(&im, &old);
