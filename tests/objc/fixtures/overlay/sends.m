@@ -21,9 +21,25 @@
 - (void)drydockSub;
 @end
 
+#ifdef REBUILT
+int rebuilt(int x) { return x + 1; }
+#endif
 void close_one(void) { [[WKWebView alloc] _close]; }
 #ifndef ONLY_CLOSE
 void close_two(void) { [[WKWebView alloc] _close]; }
+
+@interface AppWebView : WKWebView
+@end
+@implementation AppWebView
+- (void)relay { [self _close]; }
+#ifndef ONLY_CLOSES
+- (void)relaySuper { [super _close]; }
+- (id)relayDescription { return [self description]; }
+#endif
+@end
+#endif
+
+#if !defined(ONLY_CLOSE) && !defined(ONLY_CLOSES)
 id data_store(id identifier) { return [WKWebsiteDataStore dataStoreForIdentifier:identifier]; }
 void set_frame(void) { [[WKWebView alloc] setFrame:NSMakeRect(0, 0, 1, 1)]; }
 void set_frame_size(void) { [[WKWebView alloc] setFrameSize:NSMakeSize(1, 1)]; }
@@ -41,19 +57,12 @@ id any(id x) { [x class]; return [x description]; }
 BOOL ios_only(void) { return [[WKWebView alloc] iosOnly]; }
 void open_close(id x) { [x _close]; }
 
-@interface AppWebView : WKWebView
-@end
-@implementation AppWebView
-- (void)relay { [self _close]; }
-- (void)relaySuper { [super _close]; }
-- (id)relayDescription { return [self description]; }
-@end
-
 @interface AppConfiguration : _WKWebsiteDataStoreConfiguration
 @end
 @implementation AppConfiguration
 - (id)relayDescription { return [self description]; }
 @end
+id app_description(void) { return [[AppConfiguration alloc] description]; }
 #endif
 
 int main(void) { return 0; }

@@ -1,0 +1,1 @@
+An spi-method deviation names one Objective-C method and an overlay, and excuses every spi send of that method in one artifact across rebuilds until the overlay changes.

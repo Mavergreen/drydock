@@ -1473,7 +1473,7 @@ static const char *LIMITS[] = {
  *   evidence {artifact_sha256, build_evidence_sha256, source_revision, patches_sha256}
  *                                 this artifact's digest, and the build evidence's digest and
  *                                 source identity, or null where this run has none
- *   basis {kind, proof}           kind guard, fallback or false-positive, with its proof
+ *   basis {kind, proof}           kind guard, fallback, false-positive, or spi for an spi finding alone, with its proof
  *   reviewer, review_reason, retire_when   non-empty; review_reason is the declared reason
  * Anything else -- a missing, unknown or empty key, a wildcard, another basis, a reason that is not
  * the declared one, an absent record -- is cannot-measure. A record applies only to a blocking
@@ -1490,11 +1490,22 @@ static const char *LIMITS[] = {
  *   reviewer, review_reason, retire_when   as above
  *   unreached_other {count, statement}   optional: the count (above 0) of F's prefix code no path reaches that is
  *                                 not padding, and its reviewer's judgement of that code
- * and any other "record" value is cannot-measure, as are two such records naming one symbol for one artifact. It
+ * and two such records naming one symbol for one artifact are cannot-measure. It
  * waives the lea-taint walk for F's tail alone (macho-reader.c tail_excuses), and only while the unreached other code
  * is exactly the declared count (0 without one); the report and stderr say what it applied to, the walk's refusal it
  * waived, with the prefix code no path reaches and the other tails it keeps proven (a list that may over-attribute but
- * never under-attributes: retiring any one excuse a tail names re-blocks it), or why not. */
+ * never under-attributes: retiring any one excuse a tail names re-blocks it), or why not.
+ *
+ * A record with "record": "spi-method" excuses every spi send of one method in one artifact, with exactly
+ *   record, id                    as above
+ *   artifact_glob                 one literal path, as a tail excuse's
+ *   class, kind, selector         the class that implements the method (ObjcFinding.spi_owner), or the receiver's class where
+ *                                 an overlay's class is itself undeclared; "+" or "-"; the selector; no wildcard characters
+ *   overlay {name, manifest_sha256}   the overlay whose facts made the finding
+ *   basis {kind, proof}           kind spi, with its proof
+ *   reviewer, review_reason, retire_when   as above
+ * It names no site and no artifact digest, so it holds across rebuilds, until the overlay's manifest changes. It applies to
+ * no finding that several classes' methods answer. Any other "record" value is cannot-measure. */
 typedef struct {
     char *evidence, *id, *reason, *glob, *cls, *kind, *sel, *fid, *site, *fn, *asha, *besha, *srcrev, *patches;
     char *basis, *proof, *reviewer, *retire, sha[65];
@@ -1502,6 +1513,7 @@ typedef struct {
     char *symbol, *fsha;           /* a tail excuse's; NULL for an objc-api record */
     int other; char *other_stmt;   /* a tail excuse's declared unreached other code: its count, why its reviewer judged it */
     ObjcTailExcuse *tail;          /* its entry in the analysis, or NULL when its artifact_glob does not match */
+    char *overlay, *pin;           /* an spi-method record's overlay and its manifest's SHA-256; NULL for the others */
 } ObjcException;
 static ObjcException *g_exc;
 static size_t g_nexc;
@@ -1518,6 +1530,8 @@ static int str_or_null(const json_t *d, const char *k, int null_ok, const char *
     return null_ok && json_is_null(v);
 }
 static int same(const char *x, const char *y) { return (!x && !y) || (x && y && !strcmp(x, y)); }
+
+static int hex_sha256(const char *h) { return strlen(h) == 64 && strspn(h, "0123456789abcdef") == 64; }
 
 static int load_tail_excuse(ObjcAnalysis *a, ObjcException *e, const json_t *r) {
     const json_t *ba, *uo;
@@ -1539,7 +1553,7 @@ static int load_tail_excuse(ObjcAnalysis *a, ObjcException *e, const json_t *r) 
     if (!nonempty(ba, "kind") || !nonempty(ba, "proof") || strcmp(S(ba, "kind"), "prover-limit"))
         return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: a tail excuse's basis is prover-limit, with its proof", e->evidence, e->id);
     h = S(r, "function_sha256");
-    if (strlen(h) != 64 || strspn(h, "0123456789abcdef") != 64)
+    if (!hex_sha256(h))
         return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: function_sha256 is not a lowercase hex SHA-256", e->evidence, e->id);
     g = S(r, "artifact_glob");
     if (has_wildcard(g) || strchr(g, '\\') || has_wildcard(S(r, "symbol")))
@@ -1554,13 +1568,45 @@ static int load_tail_excuse(ObjcAnalysis *a, ObjcException *e, const json_t *r) 
     return OBJC_OK;
 }
 
+static int load_spi_method(ObjcAnalysis *a, ObjcException *e, const json_t *r) {
+    const json_t *ba, *ov;
+    const char *g, *kind;
+    if (only_keys_as(a, "malformed-exception", r, "spi-method record", KEYS("record", "id", "artifact_glob", "class", "kind", "selector", "overlay", "basis", "reviewer", "review_reason", "retire_when")))
+        return OBJC_CANNOT_MEASURE;
+    if (!nonempty(r, "artifact_glob") || !nonempty(r, "class") || !nonempty(r, "kind") || !nonempty(r, "selector") || !nonempty(r, "reviewer") ||
+        !nonempty(r, "review_reason") || !nonempty(r, "retire_when") || !(ov = obj(r, "overlay")) || !(ba = obj(r, "basis")))
+        return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: a required field is missing, empty or of the wrong type", e->evidence, e->id);
+    if (only_keys_as(a, "malformed-exception", ov, "spi-method overlay", KEYS("name", "manifest_sha256")) ||
+        only_keys_as(a, "malformed-exception", ba, "spi-method basis", KEYS("kind", "proof")))
+        return OBJC_CANNOT_MEASURE;
+    if (!nonempty(ov, "name") || !nonempty(ov, "manifest_sha256") || !hex_sha256(S(ov, "manifest_sha256")))
+        return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: its overlay is not a name and a lowercase hex SHA-256", e->evidence, e->id);
+    if (!is(ba, "kind", "spi") || !nonempty(ba, "proof"))
+        return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: an spi-method record's basis is spi, with its proof", e->evidence, e->id);
+    kind = S(r, "kind");
+    if (strcmp(kind, "+") && strcmp(kind, "-"))
+        return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: kind %s is not + or -", e->evidence, e->id, kind);
+    g = S(r, "artifact_glob");
+    if (has_wildcard(g) || strchr(g, '\\') || has_wildcard(S(r, "class")) || has_wildcard(S(r, "selector")))
+        return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: a wildcard scope or API; an spi-method record names one artifact and one method", e->evidence, e->id);
+    if (strcmp(S(r, "review_reason"), e->reason))
+        return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: its review_reason is not the declared reason \"%s\"", e->evidence, e->id, e->reason);
+    e->glob = strdup(g); e->cls = strdup(S(r, "class")); e->kind = strdup(kind); e->sel = strdup(S(r, "selector"));
+    e->overlay = strdup(S(ov, "name")); e->pin = strdup(S(ov, "manifest_sha256")); e->basis = strdup(S(ba, "kind"));
+    e->proof = strdup(S(ba, "proof")); e->reviewer = strdup(S(r, "reviewer")); e->retire = strdup(S(r, "retire_when"));
+    if (!e->glob || !e->cls || !e->kind || !e->sel || !e->overlay || !e->pin || !e->basis || !e->proof || !e->reviewer || !e->retire)
+        return objc_fail(a, "out-of-memory", NULL, 0, "exceptions");
+    return OBJC_OK;
+}
+
 static int load_exception(ObjcAnalysis *a, ObjcException *e, const json_t *r) {
     const json_t *fd, *ev, *ba;
     const char *cls, *kind, *fn, *besha, *srcrev, *patches;
     const char *g;
     if (member(r, "record")) {
+        if (is(r, "record", "spi-method")) return load_spi_method(a, e, r);
         if (!is(r, "record", "tail-excuse"))
-            return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: record is not tail-excuse", e->evidence, e->id);
+            return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: record is neither tail-excuse nor spi-method", e->evidence, e->id);
         return load_tail_excuse(a, e, r);
     }
     if (only_keys_as(a, "malformed-exception", r, "objc-api exception record", KEYS("id", "artifact_glob", "class", "kind", "selector", "finding", "evidence", "basis", "reviewer", "review_reason", "retire_when")))
@@ -1577,8 +1623,9 @@ static int load_exception(ObjcAnalysis *a, ObjcException *e, const json_t *r) {
         !str_or_null(ev, "build_evidence_sha256", 1, &besha) || !str_or_null(ev, "source_revision", 1, &srcrev) ||
         !str_or_null(ev, "patches_sha256", 1, &patches) || !nonempty(ba, "kind") || !nonempty(ba, "proof"))
         return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: its finding, evidence or basis is incomplete", e->evidence, e->id);
-    if (strcmp(S(ba, "kind"), "guard") && strcmp(S(ba, "kind"), "fallback") && strcmp(S(ba, "kind"), "false-positive"))
-        return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: basis %s is not guard, fallback or false-positive", e->evidence, e->id, S(ba, "kind"));
+    if (strcmp(S(ba, "kind"), "guard") && strcmp(S(ba, "kind"), "fallback") && strcmp(S(ba, "kind"), "false-positive") &&
+        strcmp(S(ba, "kind"), "spi"))
+        return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: basis %s is not guard, fallback, false-positive or spi", e->evidence, e->id, S(ba, "kind"));
     if (kind && strcmp(kind, "+") && strcmp(kind, "-"))
         return objc_fail(a, "malformed-exception", NULL, 0, "%s#%s: kind %s is not + or -", e->evidence, e->id, kind);
     g = S(r, "artifact_glob");
@@ -1700,6 +1747,35 @@ static int blocks(const ObjcFinding *f) {
     return !f->deviation && (f->verdict == OBJC_UNSUPPORTED || f->verdict == OBJC_UNRESOLVED || f->verdict == OBJC_SPI);
 }
 
+static int excuse(ObjcAnalysis *a, ObjcException *e, ObjcFinding *f) {
+    if (objc_set_string(&f->deviation, e->id) || objc_strv_push(&e->applied, &e->n_applied, f->id))
+        return objc_fail(a, "out-of-memory", NULL, 0, "exceptions");
+    fprintf(stderr, "objc-compat: deviation: %s applies to %s (%s, %s, reviewed by %s): %s\n", e->id, f->id,
+            objc_verdict_name(f->verdict), e->basis, e->reviewer, e->reason);
+    return OBJC_OK;
+}
+
+/* Whether spi-method record E names the method, or the message to an undeclared class, that blocking finding F is for. */
+static int names_spi(const ObjcAnalysis *a, const ObjcException *e, const ObjcFinding *f) {
+    const char *cls = f->spi == OBJC_SPI_METHOD ? f->spi_owner : f->spi == OBJC_SPI_CLASS ? a->sends[f->send].receiver : NULL;
+    return f->verdict == OBJC_SPI && cls && !strcmp(cls, e->cls) && same(f->spi_kind, e->kind) && same(f->spi_selector, e->sel) &&
+           same(f->spi_overlay, e->overlay);
+}
+
+static int apply_spi_method(ObjcAnalysis *a, ObjcException *e, const char *rel) {
+    int scoped = fnmatch(e->glob, rel, 0) == 0, pinned = 0;
+    size_t i;
+    for (i = 0; i < a->n_overlays; i++)
+        if (!strcmp(a->overlays[i].name, e->overlay) && !strcmp(a->overlays[i].manifest_sha256, e->pin)) pinned = 1;
+    for (i = 0; scoped && pinned && i < a->n_findings; i++)
+        if (blocks(&a->findings[i]) && names_spi(a, e, &a->findings[i]) && excuse(a, e, &a->findings[i])) return OBJC_CANNOT_MEASURE;
+    if (!e->n_applied)
+        fprintf(stderr, "objc-compat: deviation: %s applies to no blocking finding (%s)\n", e->id,
+                !scoped ? "its artifact_glob does not match this artifact" : !pinned ? "its overlay pin is not this run's"
+                                                                                    : "no spi finding is the method it names");
+    return OBJC_OK;
+}
+
 /* Mark each blocking finding that a record names exactly; say what applied. */
 static int apply_exceptions(ObjcAnalysis *a, const char *rel, const char *be_sha) {
     size_t i, k;
@@ -1707,6 +1783,7 @@ static int apply_exceptions(ObjcAnalysis *a, const char *rel, const char *be_sha
         ObjcException *e = &g_exc[k];
         int scoped = fnmatch(e->glob, rel, 0) == 0;
         if (e->symbol) continue;
+        if (e->overlay) { if (apply_spi_method(a, e, rel)) return OBJC_CANNOT_MEASURE; continue; }
         int digest = same(e->asha, a->artifact_sha256) && same(e->besha, be_sha) && same(e->srcrev, a->be_source_revision) &&
                      same(e->patches, a->be_patches_sha256);
         for (i = 0; scoped && digest && i < a->n_findings; i++) {
@@ -1714,15 +1791,12 @@ static int apply_exceptions(ObjcAnalysis *a, const char *rel, const char *be_sha
             const ObjcSend *s = &a->sends[f->send];
             const ObjcEvidence *ev = &a->evidence[s->evidence];
             char site[32];
-            if (!blocks(f)) continue;
+            if (!blocks(f) || (!strcmp(e->basis, "spi") && f->verdict != OBJC_SPI)) continue;
             snprintf(site, sizeof site, "0x%llx", (unsigned long long)ev->address);
             if (strcmp(f->id, e->fid) || strcmp(site, e->site) || !same(ev->function, e->fn) || !same(s->selector, e->sel) ||
                 !same(s->receiver, e->cls) || !same(s->method_kind, e->kind))
                 continue;
-            if (objc_set_string(&f->deviation, e->id) || objc_strv_push(&e->applied, &e->n_applied, f->id))
-                return objc_fail(a, "out-of-memory", NULL, 0, "exceptions");
-            fprintf(stderr, "objc-compat: deviation: %s applies to %s (%s, %s, reviewed by %s): %s\n", e->id, f->id,
-                    objc_verdict_name(f->verdict), e->basis, e->reviewer, e->reason);
+            if (excuse(a, e, f)) return OBJC_CANNOT_MEASURE;
         }
         if (!e->n_applied)
             fprintf(stderr, "objc-compat: deviation: %s applies to no blocking finding (%s)\n", e->id,
@@ -1779,7 +1853,13 @@ static void write_deviations(Out *o) {
             raw(o, "}");
             continue;
         }
-        raw(o, "{"); kstr(o, "id", e->id, 1); kstr(o, "evidence_sha256", e->sha, 0); kstr(o, "artifact_glob", e->glob, 0);
+        raw(o, "{"); kstr(o, "id", e->id, 1);
+        if (e->overlay) kstr(o, "record", "spi-method", 0);
+        kstr(o, "evidence_sha256", e->sha, 0); kstr(o, "artifact_glob", e->glob, 0);
+        if (e->overlay) {
+            kstr(o, "class", e->cls, 0); kstr(o, "kind", e->kind, 0); kstr(o, "selector", e->sel, 0);
+            key(o, "overlay", 0); raw(o, "{"); kstr(o, "name", e->overlay, 1); kstr(o, "manifest_sha256", e->pin, 0); raw(o, "}");
+        }
         kstr(o, "basis", e->basis, 0); kstr(o, "proof", e->proof, 0); kstr(o, "reviewer", e->reviewer, 0);
         kstr(o, "review_reason", e->reason, 0); kstr(o, "retire_when", e->retire, 0);
         key(o, "applied_to", 0); raw(o, "[");

@@ -12,7 +12,8 @@
  * FixtureBridgedBase : NSView implementing -accessibilityAttributeNames; BRIDGE_COLLIDE adds the same two classes with
  * no methods at all (a floor class may share FixtureBridgedBase's name); BRIDGE_ROOTLESS adds FixtureBridgedRoot, a
  * root class; BRIDGE_POINTER adds a call through a function pointer; BRIDGE_UNUSED makes no direct call at all (with
- * BRIDGE_POINTER, only that one); BRIDGE_CELL_LACKS leaves -accessibilityRole off FixtureBridgedCell; BRIDGE_META adds
+ * BRIDGE_POINTER, only that one); BRIDGE_CELL_LACKS leaves -accessibilityRole off FixtureBridgedCell, and
+ * BRIDGE_VIEW_LACKS off FixtureBridgedView; BRIDGE_META adds
  * FixtureBridge(objc_getMetaClass("FixtureBridgedMeta")), BRIDGE_META_CLASS [that class], FixtureBridgedMeta an NSView
  * named nowhere else; BRIDGE_SUPERREF adds a tail jump with FixtureBridgedView's metaclass from a superref slot;
  * BRIDGE_NESTED adds FixtureBridgedNested, a subclass of FixtureBridgedView; BRIDGE_HELPER calls FixtureBridgeAdd
@@ -46,7 +47,9 @@ extern void FixtureBridge(Class cls);
 @interface FixtureBridgedView : NSView
 @end
 @implementation FixtureBridgedView
+#ifndef BRIDGE_VIEW_LACKS
 - (id)accessibilityRole { return nil; }
+#endif
 #ifdef BRIDGE_OWN_MEMBER
 - (BOOL)accessibilityIsIgnored { return NO; }
 #endif

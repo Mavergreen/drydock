@@ -70,6 +70,12 @@ On Linux, using \fBreceipt\fR needs a host with glibc 2.35 or newer (Ubuntu 22.0
 \fBanalyze\fR takes \fB\-\-mode inventory|strict\fR; inventory is the default.
 In strict mode \fBanalyze\fR exits 1 when any send is unsupported, unresolved or spi that no \fB\-\-exceptions\fR record accepts, and names each one on standard error.
 \fB\-\-exceptions FILE\fR names reviewed objc\-api deviation records; a blocking send that one of them names exactly keeps its verdict, is marked in the report, and no longer blocks.
+A record whose basis is \fBspi\fR accepts only an spi send.
+A record with \fB"record": "spi\-method"\fR accepts instead every spi send of one method in one artifact, across rebuilds, until the overlay\(aqs manifest changes.
+Its \fBclass\fR, \fBkind\fR and \fBselector\fR name the method, \fBclass\fR being the one that implements it, so that a record for \-[WKWebView _close] also accepts \fB[self _close]\fR in the artifact\(aqs own subclass.
+Where the verdict is that no header declares the receiver\(aqs class, \fBclass\fR is instead the receiver\(aqs class.
+Its \fBartifact_glob\fR is one literal path, its \fBoverlay\fR is \fB{"name": "...", "manifest_sha256": "..."}\fR, the overlay the verdict rests on, and its basis is \fBspi\fR.
+No such record accepts a send that the methods of several classes answer.
 A record with \fB"record": "tail\-excuse"\fR names instead one function, by its symbol and the SHA\-256 of its bytes up to the next function start, in one artifact its \fBartifact_glob\fR names literally, with no wildcard or backslash.
 For that function's tail alone it waives the check that the table address it takes cannot escape, while the hash matches and nothing else reaches the tail.
 The report and standard error say which tail it proved, the walk\(aqs refusal it waived (its rule and instruction: the first, since the walk stops there), how much of the function no path reaches, or why it did not apply.

@@ -67,7 +67,7 @@ want _set_frame setFrame: floor-supported '"overlay aqua-fixture: -WKWebView set
 want _set_frame_size setFrameSize: floor-supported
 pass
 case=public_data_store; want _data_store dataStoreForIdentifier: floor-supported; pass
-case=unavailable_is_spi; want _ios_only iosOnly spi; pass
+case=unavailable_is_spi; want _ios_only iosOnly spi '"overlay aqua-fixture: -WKWebView iosOnly resolves to -WKWebView in WebKit, which WKWebView declares unavailable"'; pass
 case=lacks_unsupported; want _lacks drydockNotInAqua unsupported 'absent from the floor runtime for -WKWebView'; pass
 case=spi_class_whole
 want _spi_class alloc spi '"overlay aqua-fixture: class _WKWebsiteDataStoreConfiguration is declared in none of its Headers"'
@@ -422,14 +422,14 @@ case=public_inherited; copy; declares "$C/public.tsv" 'method NSView - _close 0 
 judged _close_one _close floor-supported; want '-\[AppWebView relay\]' _close floor-supported; pass
 case=spi_unavailable_below; copy; cp -R "$CUT" "$T/ref.below"; REF="$T/ref.below"
 declares "$REF/floor-sdk.tsv" 'method NSView - iosOnly 0 interface'
-refloor; judged _ios_only iosOnly spi 'resolves to -WKWebView in WebKit'; REF=$CUT; pass
+refloor; judged _ios_only iosOnly spi 'resolves to -WKWebView in WebKit, which WKWebView declares unavailable"'; REF=$CUT; pass
 OLD='method NSView - _close 0 interface
 category WKWebView - Old UNAVAILABLE -
 method WKWebView - _close 0 category:Old'
 case=spi_unavailable_category_below; copy; declares "$C/public.tsv" "$(echo "$OLD" | sed s/UNAVAILABLE/0/)"
 judged _close_one _close floor-supported; rm -rf "$C"
 copy; declares "$C/public.tsv" "$(echo "$OLD" | sed s/UNAVAILABLE/1/)"
-judged _close_one _close spi; want '-\[AppWebView relay\]' _close spi; pass
+judged _close_one _close spi 'which WKWebView declares unavailable"'; want '-\[AppWebView relay\]' _close spi 'which WKWebView declares unavailable"'; pass
 case=spi_declared_both_ways; copy; declares "$C/public.tsv" 'method WKWebView - iosOnly 0 interface'
 judged _ios_only iosOnly spi; pass
 case=spi_unavailable_despite_protocol; copy; declares "$C/public.tsv" 'protocol Phone - - 0 -
@@ -438,7 +438,14 @@ conformance WKWebView - Phone 0 interface'
 judged _ios_only iosOnly spi; pass
 case=spi_unavailable_between; copy; declares "$C/public.tsv" 'method NSResponder - _close 0 interface'
 judged _close_one _close floor-supported
-declares "$C/public.tsv" 'method NSView - _close 1 interface'; judged _close_one _close spi; pass
+declares "$C/public.tsv" 'method NSView - _close 1 interface'; judged _close_one _close spi 'which NSView declares unavailable"'; pass
+OLD='class NSView - NSResponder UNAVAILABLE -
+method NSView - _close 0 interface
+method NSResponder - _close 0 interface'
+case=spi_unavailable_class_between; copy; declares "$C/public.tsv" "$(echo "$OLD" | sed s/UNAVAILABLE/0/)"
+judged _close_one _close floor-supported; rm -rf "$C"
+copy; declares "$C/public.tsv" "$(echo "$OLD" | sed s/UNAVAILABLE/1/)"
+judged _close_one _close spi 'which NSView declares unavailable"'; pass
 case=public_past_unavailable_protocol; copy; declares "$C/public.tsv" 'protocol Closing - - 0 -
 protocol-method Closing - _close 1 protocol:required
 conformance WKWebView - Closing 0 interface'
@@ -451,6 +458,11 @@ case=spi_class_in_floor_sdk; copy; edit public.tsv '$1 != "class" || $3 != "WKWe
 judged _close_one alloc spi 'class WKWebView is declared in none of its Headers'
 cp -R "$CUT" "$T/ref.class"; REF="$T/ref.class"; declares "$REF/floor-sdk.tsv" 'class WKWebView - NSView 0 -'
 refloor; judged _close_one alloc floor-supported; REF=$CUT; pass
+
+# An R1 witness that does not hold is another fault than the undeclared class, so no record for the class covers it.
+case=untrusted_r1_beats_spi; copy; judged _app_description description spi 'is declared in none of its Headers'
+edit runtime.tsv '$1 == "witness" && $2 == "_WKWebsiteDataStoreConfiguration" && $3 == "-" && $4 == "description" { $6 = "GameKit" } { print }'
+judged _app_description description unresolved 'but R1 does not hold: the witness resolves -_WKWebsiteDataStoreConfiguration description'; pass
 
 # deep N: WKWebView's superclass is Deep1, and so on through DeepN to NSView; the last declares -_close.
 deep() {
@@ -472,6 +484,135 @@ printf 'method\tNSPlaceholderString\t-\t%s\t@40@0:8r^v16Q24Q32\tWebKit\tactive\n
 refloor; judged _cluster_dup "$INIT" floor-supported 'cluster witness'
 awk -F'\t' -v s="$INIT" '$5 != s' "$REF/floor-sdk.tsv" >"$T/edit"; mv "$T/edit" "$REF/floor-sdk.tsv"
 refloor; judged _cluster_dup "$INIT" spi 'resolves to -NSPlaceholderString in WebKit'; REF=$CUT; pass
+
+# ---- spi-method records
+E="$T/root/bin/closes"
+sends -DONLY_CLOSES -Wl,-dead_strip_dylibs -o "$E"
+# method CLASS KIND SELECTOR [ARTIFACT]: $T/method.list, one spi-method record M1 for that method under the pin of overlay $PIN.
+method() {
+  cat >"$T/method.json" <<EOF
+{"schema": 1, "kind": "objc-exceptions", "records": [{"record": "spi-method", "id": "M1", "artifact_glob": "${4:-bin/closes}",
+  "class": "$1", "kind": "$2", "selector": "$3", "overlay": {"name": "${PIN##*/}", "manifest_sha256": "$(sha "$PIN/manifest.json")"},
+  "basis": {"kind": "spi", "proof": "p"}, "reviewer": "r", "review_reason": "why", "retire_when": "never"}]}
+EOF
+  printf '%s\tM1\twhy\n' "$T/method.json" >"$T/method.list"
+}
+excused() { analyze "$1" "$2" --overlay "$OV" --exceptions "$T/method.list"; }
+# deviated FUNCTION SELECTOR [ID]: every such send has deviation ID, or none has one.
+deviated() {
+  _got=$(findings "$1" "$2" | sed 's/.*"deviation": "\([^"]*\)".*/\1/; /^ *{/s/.*/none/' | sort -u | tr '\n' ' ')
+  [ "$_got" = "${3:-none} " ] || fail "$1 $2: deviation '$_got', want ${3:-none}"
+}
+unapplied() {
+  grep -Fx "objc-compat: deviation: M1 applies to no blocking finding ($1)" "$T/err" >/dev/null || fail "stderr does not say '$1'"
+  has '"applied_to": []'; hasnt '"deviation": "'
+}
+id_of() { findings "$1" "$2" | sed 's/.*{"id": "\([^"]*\)".*/\1/'; }
+covers_closes() {
+  [ "$rc" = 0 ] || fail "exit $rc, want 0"
+  for f in _close_one _close_two '-\[AppWebView relay\]'; do want "$f" _close spi; deviated "$f" _close M1; done
+  [ "$(count '"deviation": "M1"')" = 3 ] || fail 'not three deviations'
+}
+PIN=$OV NONE='no spi finding is the method it names'
+method WKWebView - _close
+case=spi_method_covers_two_sites
+analyze "$E" strict --overlay "$OV"; [ "$rc" = 1 ] || fail "without the record: exit $rc, want 1"
+excused "$E" strict; covers_closes
+! grep -F blocking: "$T/err" >/dev/null || fail 'one still blocks'
+[ "$(grep -c '^objc-compat: deviation: M1 applies to x86_64@.* (spi, spi, reviewed by r): why$' "$T/err")" = 3 ] || fail 'stderr does not say what it applies to'
+applied=
+for f in $(grep -F '"deviation": "M1"' "$T/report" | sed 's/.*{"id": "\([^"]*\)".*/\1/; s/ /~/g'); do applied="${applied:+$applied, }\"$(echo "$f" | tr '~' ' ')\""; done
+has "{\"id\": \"M1\", \"record\": \"spi-method\", \"evidence_sha256\": \"$(sha "$T/method.json")\", \"artifact_glob\": \"bin/closes\", \"class\": \"WKWebView\", \"kind\": \"-\", \"selector\": \"_close\", \"overlay\": {\"name\": \"aqua-fixture\", \"manifest_sha256\": \"$(sha "$OV/manifest.json")\"}, \"basis\": \"spi\", \"proof\": \"p\", \"reviewer\": \"r\", \"review_reason\": \"why\", \"retire_when\": \"never\", \"applied_to\": [$applied]}"
+pass
+
+case=spi_method_new_pin_reopens; copy; restate 's|https://example.invalid/fixture|&-2|'
+analyze "$E" strict --overlay "$C"; [ "$rc" = 1 ] || fail "the new pin does not load: exit $rc"
+analyze "$E" strict --overlay "$C" --exceptions "$T/method.list"
+[ "$rc" = 1 ] || fail "exit $rc, want 1"; unapplied "its overlay pin is not this run's"
+analyze "$E" strict --overlay "$C" --overlay "$T/cut/nope-fixture" --exceptions "$T/method.list"
+[ "$rc" = 1 ] || fail "beside another overlay: exit $rc, want 1"; unapplied "its overlay pin is not this run's"; pass
+case=spi_method_no_overlay; analyze "$E" inventory --exceptions "$T/method.list"; measured; unapplied "its overlay pin is not this run's"; pass
+case=spi_method_other_overlay; PIN="$T/cut/nope-fixture"; method WKWebView - _close; PIN=$OV
+analyze "$E" strict --overlay "$OV" --overlay "$T/cut/nope-fixture" --exceptions "$T/method.list"
+[ "$rc" = 1 ] || fail "exit $rc, want 1"; unapplied "$NONE"; pass
+case=spi_method_other_artifact; method WKWebView - _close bin/other; excused "$E" strict
+[ "$rc" = 1 ] || fail "exit $rc, want 1"; unapplied 'its artifact_glob does not match this artifact'; pass
+# The receiver's class is not the one that implements it, nor is another kind or selector the same method.
+for m in 'AppWebView - _close' 'NSView - _close' 'WKWebView + _close' 'WKWebView - iosOnly'; do
+  case="spi_method_other_method $m"; method $m; excused "$E" strict
+  [ "$rc" = 1 ] || fail "exit $rc, want 1"; unapplied "$NONE"; pass
+done
+
+# Only an spi finding: not one the overlay lacks, collides on, or whose receiver is open.
+case=spi_method_not_unsupported; method WKWebView - drydockNotInAqua bin/sends; excused "$A" inventory; measured
+want _lacks drydockNotInAqua unsupported; unapplied "$NONE"; pass
+case=spi_method_not_unresolved; method NSAttributedString - _wk_dup bin/sends; excused "$A" inventory; measured
+want _wk_dup _wk_dup unresolved; unapplied "$NONE"
+method WKWebView - _close bin/sends; excused "$A" inventory; measured
+deviated _close_two _close M1; deviated '-\[AppWebView relaySuper\]' _close M1
+want _open_close _close unresolved; deviated _open_close _close; pass
+# An undeclared class's sends answer to the receiver's class, not to the class that implements the method.
+case=spi_method_class; method _WKWebsiteDataStoreConfiguration + alloc bin/sends; excused "$A" inventory; measured
+deviated _spi_class alloc M1; deviated _spi_result alloc M1; deviated _spi_class initWithDirectory:; deviated _app_description alloc
+method AppConfiguration - description bin/sends; excused "$A" inventory; measured
+deviated _app_description description M1; deviated '-\[AppConfiguration relayDescription\]' description M1
+for m in 'NSObject + alloc' '_WKWebsiteDataStoreConfiguration - description' 'NSObject - description'; do
+  method $m bin/sends; excused "$A" inventory; measured; unapplied "$NONE"
+done
+pass
+
+# site FUNCTION SELECTOR BASIS: $T/site.list, one per-site record P1 for that finding of $A.
+site() {
+  _f=$(findings "$1" "$2")
+  cat >"$T/site.json" <<EOF
+{"schema": 1, "kind": "objc-exceptions", "records": [{"id": "P1", "artifact_glob": "bin/sends", "class": "WKWebView", "kind": "-",
+  "selector": "$2", "finding": {"id": "$(id_of "$1" "$2")", "site": "$(echo "$_f" | sed 's/.*"site": "\([^"]*\)".*/\1/')", "function": "$1"},
+  "evidence": {"artifact_sha256": "$(sha "$A")", "build_evidence_sha256": null, "source_revision": null, "patches_sha256": null},
+  "basis": {"kind": "$3", "proof": "p"}, "reviewer": "r", "review_reason": "why", "retire_when": "never"}]}
+EOF
+  printf '%s\tP1\twhy\n' "$T/site.json" >"$T/site.list"
+}
+case=spi_basis_per_site
+site _close_one _close spi; analyze "$A" inventory --overlay "$OV" --exceptions "$T/site.list"; measured
+deviated _close_one _close P1; deviated _close_two _close
+site _lacks drydockNotInAqua spi; analyze "$A" inventory --overlay "$OV" --exceptions "$T/site.list"; measured
+deviated _lacks drydockNotInAqua
+grep -F 'P1 applies to no blocking finding (no blocking finding is the one it names)' "$T/err" >/dev/null || fail 'stderr does not say why not'
+site _lacks drydockNotInAqua guard; analyze "$A" inventory --overlay "$OV" --exceptions "$T/site.list"; measured
+deviated _lacks drydockNotInAqua P1; pass
+
+# spi_malformed NAME SED FRAGMENT: a record edited so is refused.
+spi_malformed() {
+  case="spi_method_malformed $1"; method WKWebView - _close; sed "$2" "$T/method.json" >"$T/edit"
+  ! cmp -s "$T/edit" "$T/method.json" || fail 'the record is unchanged'
+  mv "$T/edit" "$T/method.json"; excused "$E" strict; errs malformed-exception "$3"
+  hasnt '"deviation": "'; pass
+}
+spi_malformed selector_wildcard 's/"_close"/"_clos*"/' 'wildcard'
+spi_malformed class_wildcard 's/"WKWebView"/"WK?ebView"/' 'wildcard'
+spi_malformed glob_wildcard 's/"bin.closes"/"bin\/*"/' 'wildcard'
+spi_malformed glob_escape 's/"bin.closes"/"bin\/\\\\closes"/' 'wildcard'
+spi_malformed kind_null 's/"kind": "-"/"kind": null/' 'missing, empty or of the wrong type'
+spi_malformed kind_other 's/"kind": "-"/"kind": "x"/' 'kind x is not + or -'
+spi_malformed class_null 's/"class": "WKWebView"/"class": null/' 'missing, empty or of the wrong type'
+spi_malformed no_overlay 's/"overlay": {[^}]*}, *//' 'missing, empty or of the wrong type'
+spi_malformed overlay_key 's/"overlay": {/&"x": 1, /' 'unknown key x'
+spi_malformed overlay_no_name 's/"name": "aqua-fixture", //' 'its overlay is not a name and a lowercase hex SHA-256'
+spi_malformed overlay_sha 's/"manifest_sha256": "./&g/' 'its overlay is not a name and a lowercase hex SHA-256'
+spi_malformed basis_guard 's/"kind": "spi"/"kind": "guard"/' "basis is spi"
+spi_malformed basis_no_proof 's/"proof": "p"/"proof": ""/' "basis is spi"
+spi_malformed extra_key 's/"id": "M1"/&, "finding": null/' 'unknown key finding'
+spi_malformed reason 's/"why"/"because"/' 'not the declared reason'
+spi_malformed record 's/"spi-method"/"spi"/' 'record is neither tail-excuse nor spi-method'
+
+# Last: it replaces $E.
+case=spi_method_survives_rebuild; method WKWebView - _close; excused "$E" strict; covers_closes
+was=$(sha "$E") id=$(id_of _close_one _close)
+sends -DONLY_CLOSES -DREBUILT -Wl,-dead_strip_dylibs -O2 -o "$E"
+[ "$(sha "$E")" != "$was" ] || fail 'the rebuilt artifact is the same'
+excused "$E" strict; covers_closes
+[ "$(id_of _close_one _close)" != "$id" ] || fail 'the rebuilt site has not moved'
+pass
 
 case=overlay_weak_absent; analyze "$A" inventory --overlay "$T/cut/mock-fixture" --overlay "$OV"; measured; pass
 case=overlay_weak_absent_other; analyze "$A" inventory --overlay "$T/cut/mock-fixture" --overlay "$T/cut/nope-fixture"

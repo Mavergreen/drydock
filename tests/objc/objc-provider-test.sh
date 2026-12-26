@@ -460,12 +460,12 @@ bridge_refused() {  # bridge_refused WHY CODE TEXT: cannot-measure with CODE say
   exit_is 4 "$1"; error_is "$2" "$1"; says "$3" "$1"; no_provided "$1"
 }
 
-with_overlay() {  # with_overlay NAME: the group $T/root/bin/NAME links, under overlay $T/aqua-fixture, by objc_overlay.sh's analyze
-  G="$T/root/bin/$1"
+with_overlay() {  # with_overlay NAME [ARGS...]: the group $T/root/bin/NAME links, under overlay $T/aqua-fixture, by objc_overlay.sh's analyze
+  G="$T/root/bin/$1" g_n=$1; shift
   rm -f "$T/ev/overlay.json"
-  "$DRYDOCK_OBJC" evidence --artifact "$G" --prestrip "$G" --source-root "$FX" --link-map "$G.map" --provider-prefix "$T/$1" \
+  "$DRYDOCK_OBJC" evidence --artifact "$G" --prestrip "$G" --source-root "$FX" --link-map "$G.map" --provider-prefix "$T/$g_n" \
     --references "$REF" --overlay "$T/aqua-fixture" --output "$T/ev/overlay.json" 2>"$T/err" || fail 'overlay: build evidence'
-  analyze "$G" strict --build-evidence "$T/ev/overlay.json" --provider-prefix "$T/$1" --overlay "$T/aqua-fixture"
+  analyze "$G" strict --build-evidence "$T/ev/overlay.json" --provider-prefix "$T/$g_n" --overlay "$T/aqua-fixture" "$@"
 }
 
 group_prefix tab; group tab tab
@@ -912,6 +912,7 @@ imp_sends accessibilityRole unsupported 'bridged class FixtureBridgedCell lacks 
 # spec: src/objc/classify.c spi_verdict -- a method of a bridged class's floor ancestor that only an overlay's image
 #       implements, and no header declares, closes no send in a bridge IMP: not one a guard covers, nor a super fallback's.
 bridge spi - -DBRIDGE_CELL_LACKS -framework WebKit
+bridge spilacks UNGUARDED -DBRIDGE_CELL_LACKS -DBRIDGE_VIEW_LACKS -framework WebKit
 (
   . "$HERE/lib/objc_overlay.sh"
   mkdir "$T/ref.spi"; cp "$REF"/* "$T/ref.spi/"
@@ -928,6 +929,38 @@ bridge spi - -DBRIDGE_CELL_LACKS -framework WebKit
     "bridge: an overlay's undeclared method"
   [ "$(super_send FixtureBridge_isIgnored)" = 'spi ' ] || fail "bridge: a super fallback to one: $(super_send FixtureBridge_isIgnored)"
   [ "$(super_send FixtureBridge_attributeValue)" = 'floor-supported ' ] || fail "bridge: a super fallback beside it: $(super_send FixtureBridge_attributeValue)"
+  # spec: src/objc/main.c "objc-api scoped deviations" -- a bridge's finding has no receiver; an spi-method record names the
+  #       class that implements the method, and none names a finding two classes' methods answer.
+  spi_records() {  # spi_records NAME 'CLASS SELECTOR'...: $T/spi.list, records M1, M2... for those instance methods in bin/NAME
+    b=$1 k=0 sep=; shift; : >"$T/spi.list"
+    printf '{"schema": 1, "kind": "objc-exceptions", "records": [' >"$T/spi.json"
+    for m in "$@"; do
+      k=$((k + 1))
+      printf '%s{"record": "spi-method", "id": "M%s", "artifact_glob": "bin/%s", "class": "%s", "kind": "-", "selector": "%s", "overlay": {"name": "aqua-fixture", "manifest_sha256": "%s"}, "basis": {"kind": "spi", "proof": "p"}, "reviewer": "r", "review_reason": "why", "retire_when": "never"}' \
+        "$sep" "$k" "$b" "${m% *}" "${m#* }" "$(sha "$T/aqua-fixture/manifest.json")" >>"$T/spi.json"
+      printf '%s\tM%s\twhy\n' "$T/spi.json" "$k" >>"$T/spi.list"
+      sep=', '
+    done
+    printf ']}\n' >>"$T/spi.json"
+  }
+  excused_by() { grep -cF "\"deviation\": \"$1\"" "$T/report" || :; }
+  spi_records g-b-spi 'NSActionCell accessibilityRole'
+  with_overlay g-b-spi --exceptions "$T/spi.list"
+  [ "$rc $(excused_by M1)" = '1 3' ] || fail "bridge: a record for the getter: exit $rc, $(excused_by M1) excused"
+  spi_records g-b-spi 'NSActionCell accessibilityRole' 'NSActionCell accessibilityIsIgnored'
+  with_overlay g-b-spi --exceptions "$T/spi.list"
+  [ "$rc $(excused_by M1) $(excused_by M2)" = '0 3 1' ] || fail "bridge: records for both methods: exit $rc, $(excused_by M1) and $(excused_by M2) excused"
+  spi_records g-b-spilacks 'NSActionCell accessibilityRole' 'NSView accessibilityRole'
+  with_overlay g-b-spilacks --exceptions "$T/spi.list"
+  imp_sends accessibilityRole unsupported 'bridged class FixtureBridgedView lacks -accessibilityRole and nothing guards it' \
+    'bridge: a getter one class lacks and another has undeclared'
+  [ "$rc $(excused_by M1) $(excused_by M2)" = '1 0 0' ] || fail "bridge: a record excuses a send one class lacks: exit $rc"
+  printf 'method\tNSView\t-\taccessibilityRole\t@16@0:8\tWebKit\tactive\n' >>"$T/aqua-fixture/runtime.tsv"
+  overlay_rehash "$T/aqua-fixture"
+  spi_records g-b-spilacks 'NSActionCell accessibilityRole' 'NSView accessibilityRole'
+  with_overlay g-b-spilacks --exceptions "$T/spi.list"
+  imp_sends accessibilityRole spi 'accessibilityRole resolves to ' "bridge: two classes' undeclared methods"
+  [ "$rc $(excused_by M1) $(excused_by M2)" = '1 0 0' ] || fail "bridge: a record excuses a send two classes' methods answer: exit $rc"
 )
 [ $? = 0 ] || exit 1
 bridge elsewhere IMP_ELSEWHERE

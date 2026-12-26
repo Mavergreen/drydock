@@ -296,6 +296,9 @@ typedef struct { char arch[16]; uint8_t uuid[16]; int has_uuid; } ObjcSliceUuid;
 typedef struct { char *symbol, *name; uint64_t addr; } ObjcClassExport;
 
 typedef enum { OBJC_FLOOR_SUPPORTED, OBJC_PROVIDED, OBJC_GUARDED, OBJC_UNSUPPORTED, OBJC_UNRESOLVED, OBJC_SPI } ObjcVerdict;
+/* What makes a finding OBJC_SPI: one class's method no header declares; the receiver's class, which none declares; or, for
+ * a send several classes answer, more than one such method or class, which no one record can name. */
+typedef enum { OBJC_SPI_NONE, OBJC_SPI_METHOD, OBJC_SPI_CLASS, OBJC_SPI_SEVERAL } ObjcSpiBasis;
 typedef struct {
     char *id;
     size_t send;        /* index into sends */
@@ -304,7 +307,10 @@ typedef struct {
     char *closure;      /* measured | receipt | R1 | R2 | downcast | source | NULL (receiver open) */
     char *proof;        /* the basis of the verdict, or why it is unresolved */
     char *alternatives; /* space-joined classes a receiver could still be, or NULL */
-    char *spi_owner;    /* OBJC_SPI for a method no header declares: the class that implements it; else NULL */
+    ObjcSpiBasis spi;
+    char *spi_overlay;  /* METHOD and CLASS: the overlay whose facts say so, and the message sent; else NULL */
+    char *spi_kind, *spi_selector;
+    char *spi_owner;    /* METHOD: the class that implements it; CLASS: the undeclared class, the receiver's or its ancestor */
     int r1;             /* availability rests on the R1 root-method witness */
     size_t image;       /* the image whose code closed it: 0 none (the floor, or nothing), 1 the
                          * artifact, k + 1 shipped[k - 1] */
@@ -431,7 +437,7 @@ typedef struct {
     ObjcMap *ov_image;            /* overlay image ID -> overlay name */
     /* What each public.tsv and the floor SDK declare, a row left out when it or its class, category or protocol is unavailable: */
     ObjcMap *pub_method;          /* "class\tkind\tselector" -> "1", methods and property accessors */
-    ObjcMap *pub_unavailable;     /* the same keys, for those the class or a category of it declares unavailable */
+    ObjcMap *pub_unavailable;     /* the same keys, for those declared unavailable, by themselves, their category or their class */
     ObjcMap *pub_class;           /* class -> "1" */
     ObjcMap *pub_proto;           /* "protocol\tkind\tselector" -> "1" */
     char **pub_conforms; size_t n_pub_conforms;   /* "class\tprotocol" */
@@ -574,9 +580,9 @@ const char *objc_rt_collision(const ObjcAnalysis *a, const ObjcRtClass *c, const
 /* The overlay image ID IMAGE belongs to, by name, or NULL for the floor's own. */
 const char *objc_overlay_of_image(const ObjcAnalysis *a, const char *image);
 /* Whether an overlay's headers or the floor SDK's declare KIND SEL on floor class CLS, on a superclass of the captured
- * chain, or in a protocol one of them adopts; 0 from a class that declares it unavailable up. 0 when that chain is not
- * known, or longer than OBJC_CHAIN_MAX. */
-int objc_overlay_public(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel);
+ * chain, or in a protocol one of them adopts; 0 from a class that declares it unavailable, or is unavailable and declares
+ * it, up, and *UNAVAILABLE is then that class, else NULL. 0 when that chain is not known, or longer than OBJC_CHAIN_MAX. */
+int objc_overlay_public(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel, const char **unavailable);
 /* Whether those headers declare class CLS, or no overlay image defines it; 0 when which image does is not known. */
 int objc_overlay_public_class(const ObjcAnalysis *a, const char *cls);
 int objc_in_floor_closure(const ObjcAnalysis *a, const char *image);

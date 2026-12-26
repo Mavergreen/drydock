@@ -864,9 +864,10 @@ static int public_row(ObjcAnalysis *a, const ObjcOverlay *ov, const char *name, 
     else if (m == a->pub_class) n = snprintf(v, sizeof v, "%s", c[2]);
     else n = snprintf(v, sizeof v, "%s\t%s\t%s", c[2], c[3], c[4]);
     if (n < 0 || n >= (int)sizeof v) return objc_fail(a, malformed(ov), NULL, 0, "%s:%zu too long", name, lineno);
-    unavailable = strcmp(c[8], "0") || (!strncmp(c[10], "category:", 9) && !container_available(gone, "category", c[2], c[10] + 9));
+    unavailable = strcmp(c[8], "0") || (!strncmp(c[10], "category:", 9) && !container_available(gone, "category", c[2], c[10] + 9)) ||
+                  !container_available(gone, !strncmp(c[0], "protocol", 8) ? "protocol" : "class", c[2], "-");
     if (unavailable && m == a->pub_method) m = a->pub_unavailable;
-    else if (unavailable || !container_available(gone, !strncmp(c[0], "protocol", 8) ? "protocol" : "class", c[2], "-")) return OBJC_OK;
+    else if (unavailable) return OBJC_OK;
     r = m ? objc_map_put(m, v, "1") : conforms ? objc_strv_push(&a->pub_conforms, &a->n_pub_conforms, v)
                                                : objc_strv_push(&a->pub_inherits, &a->n_pub_inherits, v);
     return r < 0 ? objc_fail(a, "out-of-memory", NULL, 0, "public declarations") : OBJC_OK;
@@ -1346,7 +1347,7 @@ done:
 }
 
 /* Whether CLS itself, or a protocol it adopts, declares KIND SEL publicly: 1, 0 when neither does, or -1 when CLS or a
- * category of it declares it unavailable, whatever else declares it. */
+ * category of it declares it unavailable or, being unavailable, declares it at all, whatever else does. */
 static int declares_public(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel) {
     char key[1024], **ps = NULL;
     size_t np = 0, i;
@@ -1362,13 +1363,15 @@ static int declares_public(const ObjcAnalysis *a, const char *cls, const char *k
     return hit;
 }
 
-int objc_overlay_public(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel) {
+int objc_overlay_public(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel, const char **unavailable) {
     int depth;
+    *unavailable = NULL;
     for (depth = 0; cls && depth < OBJC_CHAIN_MAX; depth++) {
         ObjcFloorClass q;
         int is;
         if (objc_floor_class(a, cls, &q) != OBJC_FLOOR_ONE) return 0;
-        if ((is = declares_public(a, cls, kind, sel))) return is > 0;
+        if ((is = declares_public(a, cls, kind, sel)) < 0) *unavailable = cls;
+        if (is) return is > 0;
         cls = q.one->super;
     }
     return 0;

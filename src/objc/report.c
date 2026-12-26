@@ -139,7 +139,8 @@ static void destroy_pipeline(ObjcAnalysis *a) {
     free(a->src_inputs); free(a->src_rows); free(a->src_path); free(a->src_sha256); free(a->src_sdk); free(a->src_libclang);
     for (i = 0; i < a->n_findings; i++) {
         ObjcFinding *f = &a->findings[i];
-        free(f->id); free(f->framework); free(f->closure); free(f->proof); free(f->alternatives); free(f->spi_owner); free(f->deviation);
+        free(f->id); free(f->framework); free(f->closure); free(f->proof); free(f->alternatives);
+        free(f->spi_owner); free(f->spi_overlay); free(f->spi_kind); free(f->spi_selector); free(f->deviation);
     }
     free(a->findings);
     for (i = 0; i < a->n_providers; i++) {
@@ -391,12 +392,15 @@ int objc_add_dylib(ObjcAnalysis *a, const char *slice, const char *path, const c
 int objc_add_finding(ObjcAnalysis *a, const ObjcFinding *src) {
     ObjcFinding f;
     memset(&f, 0, sizeof f);
-    f.send = src->send; f.verdict = src->verdict; f.r1 = src->r1; f.image = src->image;
+    f.send = src->send; f.verdict = src->verdict; f.r1 = src->r1; f.image = src->image; f.spi = src->spi;
     if (grow((void **)&a->findings, &a->cap_findings, a->n_findings, sizeof f) ||
         objc_set_string(&f.id, src->id) || objc_set_string(&f.framework, src->framework) ||
         objc_set_string(&f.closure, src->closure) || objc_set_string(&f.proof, src->proof) ||
-        objc_set_string(&f.alternatives, src->alternatives) || objc_set_string(&f.spi_owner, src->spi_owner)) {
-        free(f.spi_owner); free(f.id); free(f.framework); free(f.closure); free(f.proof); free(f.alternatives);
+        objc_set_string(&f.alternatives, src->alternatives) || objc_set_string(&f.spi_owner, src->spi_owner) ||
+        objc_set_string(&f.spi_overlay, src->spi_overlay) || objc_set_string(&f.spi_kind, src->spi_kind) ||
+        objc_set_string(&f.spi_selector, src->spi_selector)) {
+        free(f.spi_owner); free(f.spi_overlay); free(f.spi_kind); free(f.spi_selector);
+        free(f.id); free(f.framework); free(f.closure); free(f.proof); free(f.alternatives);
         objc_fail(a, "out-of-memory", NULL, 0, "storing finding");
         return -1;
     }
