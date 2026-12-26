@@ -327,7 +327,7 @@ static int check_gaps(const signing *s, const uint8_t *buf, size_t size) {
         size_t end = i < n ? (size_t)slices[i].offset : size;
         while (at < end && !buf[at]) at++;
         if (at < end) break;
-        if (i < n) at = end + (size_t)slices[i].size;
+        if (i < n && end + (size_t)slices[i].size > at) at = end + (size_t)slices[i].size;
     }
     free(slices);
     if (i > n) return 0;

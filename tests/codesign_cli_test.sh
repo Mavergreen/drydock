@@ -250,6 +250,15 @@ cp fat-new ../stray && printf '\0\0\0\0' >>../stray
 "$C" sign $I ../stray ../o 2>/dev/null && ok "zeros after the last slice are padding" || bad "zeros after the last slice are refused"
 { dd if=fat-new bs=1 count=8; dd if=fat-new bs=1 skip=28 count=20; dd if=fat-new bs=1 skip=8 count=20; dd if=fat-new bs=1 skip=48; } >../stray 2>/dev/null
 "$C" sign $I ../stray ../o 2>/dev/null && "$C" verify ../o >/dev/null && ok "a table in another order than its slices" || bad "a table in another order than its slices"
+# an empty i386 slice at the x86_64 one's offset, listed before it and after it
+head8() { printf '\312\376\272\276\0\0\0\2'; }
+full() { dd if=fat-new bs=1 skip=8 count=20 2>/dev/null; }
+none() { printf '\0\0\0\7\0\0\0\3\0\0\20\0\0\0\0\0\0\0\0\14'; }
+rest() { dd if=fat-new bs=1 skip=48 count=4048 2>/dev/null; cat signable; }
+{ head8; none; full; rest; } >../stray
+"$C" sign $I ../stray ../o 2>"$T/err" && "$C" verify ../o >/dev/null && ok "an empty slice before a full one at its offset" || { bad "an empty slice before a full one"; cat "$T/err"; }
+{ head8; full; none; rest; } >../stray
+"$C" sign $I ../stray ../o 2>"$T/err" && "$C" verify ../o >/dev/null && ok "an empty slice after a full one at its offset" || { bad "an empty slice after a full one"; cat "$T/err"; }
 stops "an x86_64 slice that is no Mach-O" 1 "slice x86_64h: not a 64-bit Mach-O" $I fat-text ../o
 stops "a 64-bit fat container" 1 "fat_arch_64" $I ../fat64 ../o
 left=
