@@ -450,6 +450,24 @@ conformance WKWebView - Closing 0 interface'
 judged _close_one _close spi
 declares "$C/public.tsv" 'method NSView - _close 0 interface'; judged _close_one _close floor-supported; pass
 
+# signs FILE OWNER KIND SELECTOR RESULT: one signature more in FILE.
+signs() { printf 'method\t%s\t%s\t%s\t%s\t-\tx.h:1\tinterface\t0\t0\n' "$2" "$3" "$4" "$5" >>"$1"; }
+STORE=dataStoreForIdentifier:
+case=signature_replaces_floor; copy; cp -R "$CUT" "$T/ref.signs"; REF="$T/ref.signs"
+judged _store_result classForCoder floor-supported
+signs "$REF/floor-signatures.tsv" WKWebsiteDataStore + $STORE id
+refloor; judged _store_result classForCoder floor-supported; pass
+case=signature_floor_class_kept; judged _spi_result length floor-supported
+signs "$C/overlay-signatures.tsv" NSObject - className id
+judged _spi_result length unresolved 'result of -[_WKWebsiteDataStoreConfiguration className]: conflicting declarations'; pass
+case=signature_overlays_disagree; ONE="$T/case/signature_replaces_floor/aqua-fixture"
+cp "$T/cut/aqua-fixture/overlay-signatures.tsv" "$ONE/"; overlay_rehash "$ONE"
+copy nope-fixture; refloor; analyze "$A" inventory --overlay "$ONE" --overlay "$C"; measured
+want _store_result classForCoder floor-supported
+edit overlay-signatures.tsv '$2 == "WKWebsiteDataStore" { $5 = "id" } { print }'; overlay_rehash "$C"
+analyze "$A" inventory --overlay "$ONE" --overlay "$C"; measured
+want _store_result classForCoder unresolved "result of +[WKWebsiteDataStore $STORE]: conflicting declarations"; REF=$CUT; pass
+
 case=spi_class_listed_both; copy; judged _close_one alloc floor-supported
 declares "$C/public.tsv" 'class WKWebView - NSView 1 -'; judged _close_one alloc spi 'class WKWebView is declared in none of its Headers'; pass
 case=spi_class_in_floor_sdk; copy; edit public.tsv '$1 != "class" || $3 != "WKWebView"'

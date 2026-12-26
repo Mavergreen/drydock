@@ -350,23 +350,31 @@ static int descends(const ObjcAnalysis *a, const char *cls, const char *ancestor
     return 0;
 }
 
+/* Whether the one floor definition of CLS is an overlay image's: the floor SDK's declarations describe the image it replaced. */
+static int overlay_defines(const ObjcAnalysis *a, const char *cls) {
+    ObjcFloorClass q;
+    return objc_floor_class(a, cls, &q) == OBJC_FLOOR_ONE && objc_overlay_of_image(a, q.one->image) != NULL;
+}
+
 /* The declared result of kind/selector on cls or its first declaring superclass: 1 found (rk,
- * rc set), 0 none declared, -1 conflicting declarations at the first declaring class. */
+ * rc set), 0 none declared, -1 conflicting declarations at the first declaring class. On a class an
+ * overlay defines, what overlays declare replaces what the SDK does. */
 static int declared_result(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel,
                            const char **rk, const char **rc, const char **owner) {
     int depth, known;
     for (depth = 0; cls && depth < CLOSE_MAX_DEPTH; depth++) {
         size_t i;
-        int found = 0;
+        int found = 0, conflict = 0, replaced = 0;
         for (i = 0; i < a->n_signatures; i++) {
             const ObjcSignature *s = &a->signatures[i];
             if (strcmp(s->owner, cls) || strcmp(s->method_kind, kind) || strcmp(s->selector, sel) ||
                 (strcmp(s->record, "method") && strcmp(s->record, "property-get"))) continue;
+            if (s->overlay && !replaced && overlay_defines(a, cls)) { found = conflict = 0; replaced = 1; }   /* the SDK's rows come first */
             if (found && (strcmp(*rk, s->result_kind) || (!*rc) != (!s->result_class) ||
-                          (*rc && strcmp(*rc, s->result_class)))) return -1;
+                          (*rc && strcmp(*rc, s->result_class)))) conflict = 1;
             *rk = s->result_kind; *rc = s->result_class; *owner = s->owner; found = 1;
         }
-        if (found) return 1;
+        if (found) return conflict ? -1 : 1;
         if (objc_app_class(a, cls) && objc_app_method(a, cls, kind, sel)) return 0;   /* an artifact class's override declares nothing */
         cls = super_of(a, cls, &known);
     }

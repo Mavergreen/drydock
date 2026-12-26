@@ -161,6 +161,7 @@ typedef struct {
 typedef struct {
     char *record, *owner, *method_kind, *selector, *result_kind, *result_class, *source;
     int gprs, variadic;
+    int overlay;   /* an overlay's Headers declare it, not an SDK's */
 } ObjcSignature;
 
 /* An interface and its declared superclass ("-" for a root), from the eleven-column facts. */

@@ -105,6 +105,12 @@ JavaScriptCore -JSContext evaluateScript:
 WebKitLegacy -WebView mainFrame
 EOF
 
+# The 10.9 SDK declares these two initialisers id, Aqua's own Headers instancetype.
+case=aqua_signature_replaces_floor
+want _typed_sends stopLoading: floor-supported "\"overlay $NAME: -WebView stopLoading: in WebKitLegacy"
+want _typed_sends evaluateScript: floor-supported "\"overlay $NAME: -JSContext evaluateScript: in JavaScriptCore\""
+pass
+
 case=aqua_unavailable
 want _unavailable_sends isLookToScrollEnabled spi \
   "\"overlay $NAME: -WKPreferences isLookToScrollEnabled resolves to -WKPreferences in WebKit, which WKPreferences declares unavailable\""

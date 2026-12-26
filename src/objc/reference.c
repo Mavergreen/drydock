@@ -109,7 +109,7 @@ static int load_file(ObjcAnalysis *a, const char *path, const char *name, int si
             }
             s.record = col[0]; s.owner = col[1]; s.method_kind = col[2]; s.selector = col[3];
             s.result_kind = col[4]; s.result_class = !strcmp(col[5], "-") ? NULL : col[5]; s.source = col[6];
-            s.variadic = col[9][0] == '1';
+            s.variadic = col[9][0] == '1'; s.overlay = ov != NULL;
             if (objc_add_signature(a, &s)) status = OBJC_CANNOT_MEASURE;
         } else {
             ObjcClassFact c;

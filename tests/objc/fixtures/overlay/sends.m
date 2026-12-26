@@ -59,6 +59,7 @@ void legacy(void) { [[WebLegacyThing alloc] legacy]; }
 #endif
 id any(id x) { [x class]; return [x description]; }
 BOOL ios_only(void) { return [[WKWebView alloc] iosOnly]; }
+Class store_result(id x) { return [[WKWebsiteDataStore dataStoreForIdentifier:x] classForCoder]; }
 void open_close(id x) { [x _close]; }
 @class AppConfiguration;
 id app_description(void) { return [[AppConfiguration alloc] description]; }

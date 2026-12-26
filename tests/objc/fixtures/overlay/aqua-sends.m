@@ -53,6 +53,13 @@
 + (id)pageWorld;
 - (id)mainFrame;
 - (BOOL)isLookToScrollEnabled;
+- (id)initWithFrame:(NSRect)frame frameName:(id)name groupName:(id)group;
+- (void)stopLoading:(id)sender;
+@end
+
+@interface AppLegacyView : WebView
+@end
+@implementation AppLegacyView
 @end
 
 void private_sends(id x) {
@@ -79,6 +86,11 @@ void public_sends(id x) {
 void unavailable_sends(void) {
   [[WKPreferences alloc] isLookToScrollEnabled];
   [WKImmersiveEnvironment alloc];
+}
+
+void typed_sends(id x) {
+  [[[AppLegacyView alloc] initWithFrame:NSZeroRect frameName:x groupName:x] stopLoading:x];
+  [[[JSContext alloc] init] evaluateScript:x];
 }
 
 int main(void) { return 0; }
