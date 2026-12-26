@@ -48,7 +48,7 @@ want _set_frame_size setFrameSize: floor-supported "\"overlay $NAME: -WKWebView 
 pass
 case=aqua_lacks_unsupported; want _lacks drydockNotInAqua unsupported 'absent from the floor runtime for -WKWebView'; pass
 case=aqua_config_spi
-want _spi_class alloc spi "\"overlay $NAME: class _WKWebsiteDataStoreConfiguration is declared in none of its Headers\""
+want _spi_class alloc spi "\"overlay $NAME: none of its Headers declares class _WKWebsiteDataStoreConfiguration available\""
 want _spi_class initWithDirectory: spi "\"overlay $NAME: -_WKWebsiteDataStoreConfiguration initWithDirectory: resolves to -_WKWebsiteDataStoreConfiguration in WebKit, $UNDECLARED"
 method WKWebView - _close bin/sends
 analyze "$A" inventory --overlay "$OV" --exceptions "$T/method.list"; measured
@@ -114,7 +114,7 @@ pass
 case=aqua_unavailable
 want _unavailable_sends isLookToScrollEnabled spi \
   "\"overlay $NAME: -WKPreferences isLookToScrollEnabled resolves to -WKPreferences in WebKit, which WKPreferences declares unavailable\""
-[ "$(findings _unavailable_sends alloc | grep -c 'class WKImmersiveEnvironment is declared in none of its Headers')" = 1 ] ||
+[ "$(findings _unavailable_sends alloc | grep -c 'none of its Headers declares class WKImmersiveEnvironment available"')" = 1 ] ||
   fail 'a class its header marks unavailable is taken as public'
 pass
 

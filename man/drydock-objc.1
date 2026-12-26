@@ -73,10 +73,10 @@ In strict mode \fBanalyze\fR exits 1 when any send is unsupported, unresolved or
 A record whose basis is \fBspi\fR accepts only an spi send.
 A record with \fB"record": "spi\-method"\fR accepts instead every spi send of one method in one artifact, across rebuilds, until the overlay\(aqs manifest changes.
 Its \fBclass\fR, \fBkind\fR and \fBselector\fR name the method, \fBclass\fR being the one that implements it, so that a record for \-[WKWebView _close] also accepts \fB[self _close]\fR in the artifact\(aqs own subclass.
-Where the verdict is that no header declares a class, \fBclass\fR is instead that class, which the proof names, even when the receiver is the artifact\(aqs own subclass of it.
+Where the verdict is that no header declares a class available, \fBclass\fR is instead that class, which the proof names, even when the receiver is the artifact\(aqs own subclass of it.
 \fBkind\fR is the kind sent: + for a message to a class, even one that a root class\(aqs instance method answers.
 Its \fBartifact_glob\fR is one literal path, its \fBoverlay\fR is \fB{"name": "...", "manifest_sha256": "..."}\fR, the overlay the verdict rests on, and its basis is \fBspi\fR.
-No such record accepts a send that the methods of several classes answer.
+No such record accepts a send that several undeclared methods or classes answer.
 A record with \fB"record": "tail\-excuse"\fR names instead one function, by its symbol and the SHA\-256 of its bytes up to the next function start, in one artifact its \fBartifact_glob\fR names literally, with no wildcard or backslash.
 For that function's tail alone it waives the check that the table address it takes cannot escape, while the hash matches and nothing else reaches the tail.
 The report and standard error say which tail it proved, the walk\(aqs refusal it waived (its rule and instruction: the first, since the walk stops there), how much of the function no path reaches, or why it did not apply.
@@ -131,7 +131,7 @@ The report\(aqs \fBlimits\fR name this section.
 .IP \[bu] 2
 \fBunresolved\fR: anything the analyzer cannot prove either way, such as an open receiver or selector, or a class from an image the floor capture did not record.
 .IP \[bu] 2
-\fBspi\fR: only with \fB\-\-overlay\fR: the method resolves in an overlay\(aqs image, but neither the overlay\(aqs headers, the 10.9 SDK nor a protocol they adopt declares it on the receiver\(aqs class or a superclass, or the nearest class that declares it calls it unavailable; or the receiver\(aqs class is one of an overlay\(aqs images\(aq that no header declares.
+\fBspi\fR: only with \fB\-\-overlay\fR: the method resolves in an overlay\(aqs image, but neither the overlay\(aqs headers, the 10.9 SDK nor a protocol they adopt declares it on the receiver\(aqs class or a superclass, or the nearest class that declares it calls it unavailable; or the receiver\(aqs class is one of an overlay\(aqs images\(aq that no header declares available.
 .SS Input strictness
 Every JSON input (the reference manifest and cluster witnesses, build evidence, a provider declaration, objc-api exception evidence, reviewed evidence for \fBresolve\fR) must be one UTF-8 JSON object.
 From 0.7.0 these are refused as cannot-measure (exit 4), where 0.6 took them:

@@ -161,7 +161,7 @@ The why is a fixed phrase, after the address of the member the check failed at w
 \fBobjc\fR, at \fBfull\fR depth: each image (each slice of a fat file) analysed by \fBdrydock\-objc analyze \-\-mode strict\fR with the reference set, in a child process in the temporary directory, and its report read back.
 Where each library the image loads is, the input\(aqs own included, is what the \fBloads\fR check found, given to drydock-objc as its \fB\-\-dependency\-map\fR, with each image named by its address.
 A weak load of a library the input ships is read as any other load; one of a library it does not ship is no load.
-Each send it leaves open, \fBunsupported\fR or \fBunresolved\fR, is a blocker whose subject is \fISELECTOR\fB on \fIRECEIVER\fB @\fISITE\fR, its evidence drydock-objc\(aqs own \fBverdict\fR, \fBproof\fR and \fBfunction\fR, remedy \fBnone-known\fR.
+Each send it leaves open, \fBunsupported\fR, \fBunresolved\fR or \fBspi\fR, is a blocker whose subject is \fISELECTOR\fB on \fIRECEIVER\fB @\fISITE\fR, its evidence drydock-objc\(aqs own \fBverdict\fR, \fBproof\fR and \fBfunction\fR, remedy \fBnone-known\fR.
 That includes a send into a class defined only in a library drydock-objc did not read.
 When drydock-objc cannot measure all of the image (its exit 4), each send it classified first is still one, and each of its errors is a finding whose subject is \fICODE\fR and the library it is about, or \fICODE\fB @\fIADDRESS\fR.
 Its evidence is the error\(aqs \fBdetail\fR up to the first stage or reference-set path, said as \fB(stage)\fR or \fB(references)\fR, and nothing after it; a detail of drydock-objc\(aqs longest that holds no such path is not shown.

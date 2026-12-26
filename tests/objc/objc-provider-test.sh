@@ -960,6 +960,8 @@ bridge spilacks UNGUARDED -DBRIDGE_CELL_LACKS -DBRIDGE_VIEW_LACKS -framework Web
   spi_records g-b-spilacks 'NSActionCell accessibilityRole' 'NSView accessibilityRole'
   with_overlay g-b-spilacks --exceptions "$T/spi.list"
   imp_sends accessibilityRole spi 'accessibilityRole resolves to ' "bridge: two classes' undeclared methods"
+  imp_sends accessibilityRole spi 'several undeclared methods or classes answer, so no spi-method record can name this send' \
+    "bridge: two classes' undeclared methods"
   [ "$rc $(excused_by M1) $(excused_by M2)" = '1 0 0' ] || fail "bridge: a record excuses a send two classes' methods answer: exit $rc"
 )
 [ $? = 0 ] || exit 1

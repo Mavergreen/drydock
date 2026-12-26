@@ -60,7 +60,7 @@ case=public_data_store; want _data_store dataStoreForIdentifier: floor-supported
 case=unavailable_is_spi; want _ios_only iosOnly spi '"overlay aqua-fixture: -WKWebView iosOnly resolves to -WKWebView in WebKit, which WKWebView declares unavailable"'; pass
 case=lacks_unsupported; want _lacks drydockNotInAqua unsupported 'absent from the floor runtime for -WKWebView'; pass
 case=spi_class_whole
-want _spi_class alloc spi '"overlay aqua-fixture: class _WKWebsiteDataStoreConfiguration is declared in none of its Headers"'
+want _spi_class alloc spi '"overlay aqua-fixture: none of its Headers declares class _WKWebsiteDataStoreConfiguration available"'
 want _spi_class initWithDirectory: spi
 want _spi_result className spi
 pass
@@ -70,7 +70,7 @@ want '-\[AppWebView relaySuper\]' _close spi
 pass
 # Untyped, self is a receiver of unknown class, which R1 credits with -description.
 case=app_subclass_of_spi_class
-want '-\[AppConfiguration relayDescription\]' description spi 'class _WKWebsiteDataStoreConfiguration is declared in none'
+want '-\[AppConfiguration relayDescription\]' description spi 'none of its Headers declares class _WKWebsiteDataStoreConfiguration available'
 pass
 case=open_receiver_spi; want _open_close _close unresolved 'receiver not closed'; pass
 case=summary_spi_only_with_overlay
@@ -91,7 +91,7 @@ has "derived from its images' metadata, not measured on the floor"
 pass
 
 case=overlay_collision
-want _wk_dup _wk_dup unresolved 'the order of categories for -NSAttributedString _wk_dup between WebKit and WebKitLegacy is not measured'
+want _wk_dup _wk_dup unresolved 'which definition of -NSAttributedString _wk_dup the runtime uses, between WebKit and WebKitLegacy, is not measured'
 want _floor_dup string floor-supported
 want _cluster_dup initWithBytes:length:encoding: floor-supported 'cluster witness'
 want _sub_dup drydockSub unsupported 'absent from the floor runtime for -NSAttributedString'
@@ -482,14 +482,14 @@ analyze "$A" inventory --overlay "$ONE" --overlay "$C"; measured
 want _store_result classForCoder unresolved "result of +[WKWebsiteDataStore $STORE]: conflicting declarations"; REF=$CUT; pass
 
 case=spi_class_listed_both; copy; judged _close_one alloc floor-supported
-declares "$C/public.tsv" 'class WKWebView - NSView 1 -'; judged _close_one alloc spi 'class WKWebView is declared in none of its Headers'; pass
+declares "$C/public.tsv" 'class WKWebView - NSView 1 -'; judged _close_one alloc spi 'none of its Headers declares class WKWebView available'; pass
 case=spi_class_in_floor_sdk; copy; edit public.tsv '$1 != "class" || $3 != "WKWebView"'
-judged _close_one alloc spi 'class WKWebView is declared in none of its Headers'
+judged _close_one alloc spi 'none of its Headers declares class WKWebView available'
 cp -R "$CUT" "$T/ref.class"; REF="$T/ref.class"; declares "$REF/floor-sdk.tsv" 'class WKWebView - NSView 0 -'
 refloor; judged _close_one alloc floor-supported; REF=$CUT; pass
 
 # An R1 witness that does not hold is another fault than the undeclared class, so no record for the class covers it.
-case=untrusted_r1_beats_spi; copy; judged _app_description description spi 'is declared in none of its Headers'
+case=untrusted_r1_beats_spi; copy; judged _app_description description spi 'none of its Headers declares class '
 edit runtime.tsv '$1 == "witness" && $2 == "_WKWebsiteDataStoreConfiguration" && $3 == "-" && $4 == "description" { $6 = "GameKit" } { print }'
 judged _app_description description unresolved 'but R1 does not hold: the witness resolves -_WKWebsiteDataStoreConfiguration description'; pass
 
@@ -576,7 +576,7 @@ sends -DONLY_CONFIGURATION -DREPARENTED -Wl,-dead_strip_dylibs -o "$P"
 for m in '_WKWebsiteDataStoreConfiguration - description' 'AppConfiguration - description'; do
   method $m bin/parent; excused "$P" strict
   [ "$rc" = 1 ] || fail "after, a record for ${m%% *}: exit $rc, want 1"
-  want '-\[AppConfiguration relayDescription\]' description spi 'class _WKProcessPoolConfiguration is declared in none of its Headers'
+  want '-\[AppConfiguration relayDescription\]' description spi 'none of its Headers declares class _WKProcessPoolConfiguration available'
   unapplied "$NONE"
 done
 pass
@@ -674,7 +674,7 @@ for state in collides active; do
   edit runtime.tsv "{ print } END { print \"method\", \"NSAttributedString\", \"-\", \"string\", \"@16@0:8\", \"WebKit\", \"$state\" }"
   overlay_rehash "$C"
   analyze "$A" inventory --overlay "$C"; measured
-  want _floor_dup string unresolved 'the order of categories for -NSAttributedString string between Foundation and WebKit is not measured'
+  want _floor_dup string unresolved 'which definition of -NSAttributedString string the runtime uses, between Foundation and WebKit, is not measured'
   pass
 done
 fi

@@ -246,7 +246,8 @@ static int floor_resolves(const ObjcAnalysis *a, const char *cls, const char *ki
     return 0;
 }
 
-/* The verdict of a send that OWNER ("-CLASS"), a floor class, answers with its SEL in IMAGE; SUB is the application classn * that inherits it, or NULL. */
+/* The verdict of a send that OWNER ("-CLASS"), a floor class, answers with its SEL in IMAGE; SUB is the application class
+ * that inherits it, or NULL. */
 static void floor_proof(const ObjcAnalysis *a, Verdict *o, const char *owner, const char *sel, const char *image, const char *sub) {
     const char *ov = objc_overlay_of_image(a, image);
     char buf[2048];
@@ -278,7 +279,7 @@ static int spi_verdict(const ObjcAnalysis *a, const char *recv, const char *kind
         return set_spi(o, ov, owner + 1, kind, sel);
     }
     if (objc_floor_class(a, recv, &q) != OBJC_FLOOR_ONE || !(ov = objc_overlay_of_image(a, q.one->image)) || objc_overlay_public_class(a, recv)) return 0;
-    set(o, OBJC_SPI, image, "overlay %s: class %s is declared in none of its Headers", ov, recv, NULL);
+    set(o, OBJC_SPI, image, "overlay %s: none of its Headers declares class %s available", ov, recv, NULL);
     return set_spi(o, ov, recv, kind, sel);
 }
 
@@ -303,7 +304,7 @@ static const char *unmeasured_why(const ObjcAnalysis *a, int r, const char *owne
     ObjcFloorClass q;
     ObjcFloorStatus st;
     if (r == -1) { snprintf(buf, bufsz, "the floor capture did not record the methods of %s (image %s)", owner, image ? image : "-"); return buf; }
-    if (r == -4) { snprintf(buf, bufsz, "the order of categories for %s between %s is not measured", owner, image); return buf; }
+    if (r == -4) { snprintf(buf, bufsz, "which definition of %s the runtime uses, between %s, is not measured", owner, image); return buf; }
     if ((st = objc_floor_class(a, owner, &q)) == OBJC_FLOOR_COLLIDES) objc_floor_collision(&q, owner, buf, bufsz);
     else if (st == OBJC_FLOOR_SEVERAL)
         snprintf(buf, bufsz, "superclass %s is defined by %s, both in the artifact's floor closure: which one the runtime uses is not measured", owner, q.images);
@@ -600,11 +601,14 @@ static void absent_verdict(ObjcAnalysis *a, size_t ev, const ObjcSend *s, const 
     }
 }
 
-/* Adds ONE, spi_verdict's for one bridged class, to *ALL, theirs together: with two owners, it has none. */
+/* Adds ONE, spi_verdict's for one bridged class, to *ALL, theirs together: with two owners, it has none, and says so. */
 static void add_spi(Verdict *all, const Verdict *one) {
     if (!all->proof[0]) *all = *one;
-    else if (all->spi.overlay && (strcmp(all->spi.owner, one->spi.owner) || strcmp(all->spi.overlay, one->spi.overlay)))
+    else if (all->spi.overlay && (strcmp(all->spi.owner, one->spi.owner) || strcmp(all->spi.overlay, one->spi.overlay))) {
+        size_t at = strlen(all->proof);
+        snprintf(all->proof + at, sizeof all->proof - at, "; several undeclared methods or classes answer, so no spi-method record can name this send");
         memset(&all->spi, 0, sizeof all->spi);
+    }
 }
 
 /* A send inside a member IMP of an own-absent group (provider.c header, own-absent (5)): in a dormant group's, any send;
