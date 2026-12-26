@@ -1,0 +1,157 @@
+name: apple-silicon-signing
+
+# Settles whether a real macOS on Apple Silicon accepts and runs what `drydock-codesign sign` writes for arm64, which
+# neither Linux nor 10.9 can say. release.yml's modern-smoke asks the same of the packaged tools, but only when
+# publishing: dispatch this before a release whose signer (src/codesig.c, cli/drydock-codesign.c) changed.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-silicon-signing-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TARGETS: drydock-macho-rewrite drydock-codesign codesig_test codesign_image patch_image makefat
+
+jobs:
+  # The same arm64 programs, cross-built on Linux, so that code that does not compile takes no macOS runner.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+
+      - name: The test scripts parse
+        run: |
+          set -eu
+          for f in tests/apple_silicon_signing_test.sh tests/codesign_cli_test.sh tests/lib/toolchain.sh tests/lib/exec-arch.sh; do
+            sh -n "$f"
+          done
+
+      - name: Cross-build the arm64 programs the macOS job builds
+        run: |
+          set -eu
+          shipyard-cmake --preset arm64
+          shipyard-cmake --build --preset arm64 --target $TARGETS
+
+  sign:
+    needs: [gate]
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      # Rosetta writes a translation under /var/db/oah for each x86_64 binary it runs, so a file that appears
+      # there between this step and this job's last is something the job ran translated. The last step names it.
+      - name: Snapshot Rosetta's translations, before this job runs anything
+        run: |
+          set -eu
+          sudo -n true || { echo "::error::sudo needs a password here, so /var/db/oah cannot be read"; exit 1; }
+          if ! sudo test -d /var/db/oah; then
+            echo "no /var/db/oah: Rosetta is not installed, so nothing this job runs can run translated"
+            : > "$RUNNER_TEMP/oah-absent"
+            exit 0
+          fi
+          sudo find /var/db/oah/ -type f > "$RUNNER_TEMP/oah.raw"
+          LC_ALL=C sort "$RUNNER_TEMP/oah.raw" > "$RUNNER_TEMP/oah-before"
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+
+      - name: Record the source tree
+        run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
+
+      - name: Configure + build arm64 with clang22, only what the tests below run
+        id: build
+        run: |
+          set -eu
+          [ "$(uname -m)" = arm64 ] && [ "$(arch)" = arm64 ] || { echo "::error::this runner is not running arm64 natively"; exit 1; }
+          sw_vers
+          CLANG22="$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$SHIPYARD_SCRIPTS/../components/clang22")"
+          shipyard-cmake --preset arm64 -DMAVERICKS_REQUIRE_APPLECLANG=OFF -DCMAKE_C_COMPILER="$CLANG22/bin/clang" \
+            -DCMAKE_AR="$CLANG22/bin/llvm-ar" -DCMAKE_RANLIB="$CLANG22/bin/llvm-ranlib" \
+            -DCMAKE_INSTALL_NAME_TOOL="$CLANG22/bin/llvm-install-name-tool" -DDRYDOCK_CLANG22="$CLANG22"
+          shipyard-cmake --build --preset arm64 --target $TARGETS
+          ARM64="${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/$(basename "$PWD")-arm64"
+          [ -x "$ARM64/drydock-codesign" ] || { echo "::error::no drydock-codesign in $ARM64"; exit 1; }
+          echo "ARM64=$ARM64" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/signing/generated"
+
+      # Each step below runs whatever the one before it found: a macOS run should bring back all it can.
+      - name: codesig_test and codesign_cli_test, natively
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -eu
+          rc=0
+          DRYDOCK_REQUIRE_EXEC=arm64 shipyard-ctest --preset arm64 -V --no-tests=error \
+            -R '^(codesig_test|codesign_cli_test)$' > "$RUNNER_TEMP/signing/ctest.log" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/signing/ctest.log"
+          [ "$rc" -eq 0 ] || exit "$rc"
+          [ "$(grep -c '^ *[12]/2 Test .* Passed ' "$RUNNER_TEMP/signing/ctest.log")" = 2 ] \
+            || { echo "::error::ctest did not run and pass exactly two tests"; exit 1; }
+
+      # The same loop, run on Linux or 10.9 with that host's build, prints the same digests.
+      - name: SHA-256 of what drydock-codesign signs from generated images
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/signing/generated"
+          for k in signable leftover growable arm64-new; do
+            "$ARM64/codesign_image" "$k" "$k"
+            "$ARM64/drydock-codesign" sign --identifier org.example.t "$k" "$k.signed"
+          done
+          shasum -a 256 *.signed | tee SHA256SUMS
+
+      - name: Apple's codesign and kernel on what drydock-codesign signs (a skip fails)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -eu
+          rc=0
+          DRYDOCK_KEEP_SIGNED="$RUNNER_TEMP/signing/judged" sh tests/apple_silicon_signing_test.sh "$ARM64" \
+            > "$RUNNER_TEMP/signing/apple_silicon_signing_test.log" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/signing/apple_silicon_signing_test.log"
+          if [ "$rc" = 77 ]; then
+            echo "::error::apple_silicon_signing_test SKIPPED on the arm64 runner -- it should run here"
+            exit 1
+          fi
+          exit "$rc"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          name: apple-silicon-signing
+          path: ${{ runner.temp }}/signing/
+          if-no-files-found: error
+
+      - name: The build and the tests must not have written into the source tree
+        run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
+
+      - name: Nothing this job ran was translated by Rosetta
+        if: always()
+        run: |
+          set -eu
+          if [ -f "$RUNNER_TEMP/oah-absent" ]; then
+            ! sudo test -d /var/db/oah || { echo "::error::/var/db/oah appeared during this job"; exit 1; }
+            echo "no /var/db/oah: Rosetta is not installed, so nothing this job ran ran translated"
+            exit 0
+          fi
+          [ -f "$RUNNER_TEMP/oah-before" ] || { echo "::error::no snapshot of /var/db/oah was taken before this job ran anything"; exit 1; }
+          sudo find /var/db/oah/ -type f > "$RUNNER_TEMP/oah.raw"
+          LC_ALL=C sort "$RUNNER_TEMP/oah.raw" > "$RUNNER_TEMP/oah-after"
+          LC_ALL=C comm -13 "$RUNNER_TEMP/oah-before" "$RUNNER_TEMP/oah-after" > "$RUNNER_TEMP/oah-new"
+          if [ -s "$RUNNER_TEMP/oah-new" ]; then
+            while IFS= read -r f; do echo "::error::Rosetta translated $f during this job"; done < "$RUNNER_TEMP/oah-new"
+            exit 1
+          fi
+          echo "/var/db/oah gained nothing: this job ran no x86_64 code"
