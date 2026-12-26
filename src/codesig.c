@@ -120,7 +120,7 @@ static void put_directory(uint8_t *out, const uint8_t *code, uint64_t limit, con
     }
 }
 
-int mcs_build(const uint8_t *code, uint64_t limit, const mcs_params *p, uint8_t *out) {
+void mcs_build(const uint8_t *code, uint64_t limit, const mcs_params *p, uint8_t *out) {
     uint32_t count = part_count(p), i = 0;
     size_t at = 12 + 8 * count;
 
@@ -142,7 +142,6 @@ int mcs_build(const uint8_t *code, uint64_t limit, const mcs_params *p, uint8_t 
     put32(out + at + 4, WRAPPER_BYTES);
     PART(SLOT_WRAPPER, WRAPPER_BYTES);
 #undef PART
-    return 0;
 }
 
 size_t mcs_requirement_identifier(const char *identifier, uint8_t *out, size_t cap) {
@@ -532,7 +531,7 @@ int mcs_sign(uint8_t **pbuf, size_t *psize, const mcs_params *p, char *why, size
     *pbuf = grown;
     *psize = (size_t)end;
     if (at) bound.info_plist = grown + at;
-    if (mcs_build(grown, limit, &bound, grown + limit) != 0) return stop(MR_FAIL, why, whysz, "out of memory");
+    mcs_build(grown, limit, &bound, grown + limit);
     return 0;
 }
 
@@ -546,6 +545,7 @@ int mcs_sign_image(uint8_t **pbuf, size_t *psize, const mcs_params *p, uint64_t 
     mlo_pack_report packed;
     mi_image im;
 
+    *dropped = 0;
     if (check_params(p, why, whysz) != 0) return MR_REFUSED;
     if (before > UINT32_MAX) REFUSE("the image is 4 GiB or more, and a signature's lengths are 32 bits");
     if (mi_wrap(*pbuf, *psize, &im) != 0) REFUSE("not a readable 64-bit Mach-O");

@@ -88,7 +88,7 @@ int main(int argc, char **argv) {
         if (!strcmp(kind, "arm64")) {
             ((struct mach_header_64 *)(void *)b)->cputype = CPU_TYPE_ARM64;
             ((struct mach_header_64 *)(void *)b)->cpusubtype = CPU_SUBTYPE_ARM64_ALL;
-            if (mcs_build(b, CI_LIMIT, &p, sig)) return 2;
+            mcs_build(b, CI_LIMIT, &p, sig);
         }
         memcpy(one, sig + 16, 4);
         memcpy(sig + 16, sig + 32, 4);

@@ -22,8 +22,8 @@ typedef struct {
 
 /* Bytes that a signature of `limit` bytes of code reserves: the superblob plus room, rounded up to 16. */
 size_t mcs_reserved(uint64_t limit, const mcs_params *p);
-/* Writes exactly mcs_reserved(limit, p) bytes at out, zero past the superblob. 0, or -1 for no memory. */
-int mcs_build(const uint8_t *code, uint64_t limit, const mcs_params *p, uint8_t *out);
+/* Writes exactly mcs_reserved(limit, p) bytes at out, zero past the superblob. */
+void mcs_build(const uint8_t *code, uint64_t limit, const mcs_params *p, uint8_t *out);
 /* The requirements blob `designated => identifier "ID"`; returns its length, 0 when cap is too small. */
 size_t mcs_requirement_identifier(const char *identifier, uint8_t *out, size_t cap);
 
@@ -42,8 +42,8 @@ int mcs_ensure_command(uint8_t **pbuf, size_t *psize, char *why, size_t whysz);
  * with it. */
 int mcs_sign(uint8_t **pbuf, size_t *psize, const mcs_params *p, char *why, size_t whysz);
 /* All of it for one 64-bit slice: the load command, the UUID (growing a dylib replaces it; a stamped one is stamped
- * again), __LINKEDIT packed as mlo_pack does it, then the signature. Checks *p. *dropped is mlo_unreferenced of the
- * image as given. */
+ * again), __LINKEDIT packed as mlo_pack does it, then the signature. Checks *p. *dropped, never NULL, is
+ * mlo_unreferenced of the image as given, or 0 when it is refused before that is counted. */
 int mcs_sign_image(uint8_t **pbuf, size_t *psize, const mcs_params *p, uint64_t *dropped, char *why, size_t whysz);
 
 enum { MCS_NONE, MCS_VALID, MCS_STALE, MCS_MALFORMED };

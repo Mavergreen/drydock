@@ -243,7 +243,7 @@ static void build_room(void) {
     p.room = 9000;
     CHECK(mcs_reserved(36864, &p) == 9328, "room 9000 reserves %d", (int)mcs_reserved(36864, &p));
     memset(out, 0xff, sizeof out);
-    CHECK(mcs_build(code, 36864, &p, out) == 0, "mcs_build");
+    mcs_build(code, 36864, &p, out);
     CHECK(be32(out + 4) == 326, "superblob length %u", be32(out + 4));
     CHECK(all_zero(out + 326, 9328 - 326), "bytes past the superblob are not zero");
     CHECK(out[9328] == 0xff, "a byte past the reserved size was written");
@@ -263,7 +263,8 @@ static void build_is_deterministic(void) {
     CHECK(n > 0 && n <= sizeof a, "reserved %d", (int)n);
     memset(a, 0x00, sizeof a);
     memset(b, 0xff, sizeof b);
-    CHECK(mcs_build(code, 9000, &p, a) == 0 && mcs_build(code, 9000, &p, b) == 0, "mcs_build");
+    mcs_build(code, 9000, &p, a);
+    mcs_build(code, 9000, &p, b);
     CHECK(n <= sizeof a && memcmp(a, b, n) == 0, "two builds differ");
     free(code);
 }
@@ -698,6 +699,7 @@ static void read_flipped_bytes(void) {
 /* ---- mcs_sign_image ---- */
 
 typedef struct { uint8_t *b; size_t size; int rc; uint64_t dropped; char why[256]; } outcome;
+#define UNSET UINT64_MAX
 
 /* Signs a copy of the image. */
 static outcome sign(const uint8_t *image, size_t size, const mcs_params *p) {
@@ -706,6 +708,7 @@ static outcome sign(const uint8_t *image, size_t size, const mcs_params *p) {
     o.b = malloc(size);
     o.size = size;
     memcpy(o.b, image, size);
+    o.dropped = UNSET;
     o.rc = mcs_sign_image(&o.b, &o.size, p, &o.dropped, o.why, sizeof o.why);
     return o;
 }
@@ -1053,6 +1056,7 @@ static void sign_replaces(void) {
 static void refuses(const uint8_t *b, size_t size, const mcs_params *p, const char *reason, const char *label) {
     outcome o = sign(b, size, p);
     CHECK(o.rc == MR_REFUSED && strstr(o.why, reason), "%s: %d ('%s'), not '%s'", label, o.rc, o.why, reason);
+    CHECK(o.dropped != UNSET, "%s: refused without setting *dropped", label);
     free(o.b);
 }
 

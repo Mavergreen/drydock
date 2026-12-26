@@ -37,7 +37,7 @@ static uint8_t *ci_image(const mcs_params *p, size_t *size) {
     memcpy(b + sizeof h, &text, sizeof text);
     memcpy(b + sizeof h + sizeof text, &link, sizeof link);
     if (p) memcpy(b + CI_SIGNATURE_LC, &sig, sizeof sig);
-    if (p && mcs_build(b, CI_LIMIT, p, b + CI_LIMIT)) abort();
+    if (p) mcs_build(b, CI_LIMIT, p, b + CI_LIMIT);
     *size = CI_LIMIT + reserved;
     return b;
 }
