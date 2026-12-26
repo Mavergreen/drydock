@@ -1579,16 +1579,18 @@ prelude_check() {
 }
 
 ov_tmp= ov_mnt= ov_work=
+overlay_mounted() { mount | grep -F " on $ov_mnt (" >/dev/null; }
 overlay_detach() {
   # platform: a scanner can hold a new volume for a moment; forced, a read-only one loses nothing.
-  [ -z "$ov_mnt" ] || hdiutil detach "$ov_mnt" >/dev/null 2>&1 || hdiutil detach -force "$ov_mnt" >/dev/null 2>&1 ||
+  [ -z "$ov_mnt" ] || hdiutil detach "$ov_mnt" >/dev/null 2>&1 || hdiutil detach -force "$ov_mnt" >/dev/null 2>&1 || ! overlay_mounted ||
     { echo "objc-reference-set: cannot detach $ov_mnt" >&2; return 1; }
   ov_mnt=
 }
 overlay_cleanup() {
-  overlay_detach || return 0
-  [ -z "$ov_tmp" ] || rm -rf "$ov_tmp"
   [ -z "$ov_work" ] || rm -rf "$ov_work"
+  [ -n "$ov_tmp" ] || return 0
+  if overlay_detach; then rm -rf "$ov_tmp"
+  else find "$ov_tmp" -mindepth 1 -maxdepth 1 ! -name mnt -exec rm -rf {} +; fi
 }
 
 overlay_payload() {  # unpacks the recipe's packages into $ov_tmp/root; sets ov_url, ov_sha and ov_bytes
