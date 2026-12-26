@@ -178,6 +178,13 @@ static int header_row(Reader *r, int at, char **col, int n) {
                          r->path, col[1], OBJC_OWN_SOURCE_INVENTORY_SHA256);
     return OBJC_OK;
 }
+/* The line that ends a receipt; REST is what follows it. */
+static int end_row(const Reader *r, char **col, int n, const char *rest) {
+    uint32_t count;
+    if (n != 2 || !number(col[1], 0, UINT32_MAX, &count)) return damaged(r, "a malformed end line");
+    if (count != r->line - 1) return damaged(r, "an end line that counts other than the lines before it");
+    return *rest ? damaged(r, "a line after the end line") : OBJC_OK;
+}
 static int read_rows(Reader *r, char *s) {
     static const struct { const char *name; int (*row)(Reader *, char **, int); } KIND[] = {
         {"unit", unit_row}, {"protocol", protocol_row}, {"send", send_row}};
@@ -190,6 +197,10 @@ static int read_rows(Reader *r, char *s) {
         while (n < 10) { col[n++] = p; if (!(p = strchr(p, '\t'))) break; *p++ = 0; }
         s = end + 1;
         if (at < 4) { if ((rc = header_row(r, at++, col, n))) return rc; continue; }
+        if (!strcmp(col[0], "end")) {
+            if ((rc = end_row(r, col, n, s))) return rc;
+            return last ? OBJC_OK : units_read(r);
+        }
         for (k = 0; k < 3 && strcmp(col[0], KIND[k].name); k++) ;
         if (k == 3) return damaged(r, "an unknown row");
         if (k < last) return damaged(r, "a row out of place");
@@ -197,8 +208,7 @@ static int read_rows(Reader *r, char *s) {
         last = k;
         if ((rc = KIND[k].row(r, col, n))) return rc;
     }
-    if (at < 4) return damaged(r, "no complete header");
-    return last ? OBJC_OK : units_read(r);
+    return damaged(r, at < 4 ? "no complete header" : "no end line, so it is cut short");
 }
 /* FILE's bytes, NUL-terminated: 0, 1 past OWN_RECEIPT_MAX, or -1. */
 static int slurp(FILE *f, char **buf, size_t *size) {

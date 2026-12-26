@@ -305,21 +305,24 @@ X64=$(printf '%064d' 0) X32=$(printf '%032d' 0)
 own "$T/tool" --tool
 HEAD="# objc-own-source-receipt 1|libclang${TAB}clang version 22|sdk${TAB}$X64|$(cat "$T/tool")|"
 UNITS="unit${TAB}a.m${TAB}$X64${TAB}$X32${TAB}noarc|unit${TAB}b.m${TAB}$X64${TAB}$X32${TAB}arc|"
-# written TEXT: $T/r, TEXT with each | a newline
-written() { printf %s "$1" | tr '|' '\n' >"$T/r"; }
-# receives CASE ROWS WANT ARG...: what the driver prints for a receipt of units a.m (noarc) and b.m (arc) with ROWS, where
-# `;` is a tab
+# raw TEXT: $T/r, TEXT with each | a newline and each ; a tab
+raw() { printf %s "$1" | tr '|;' '\n\t' >"$T/r"; }
+# ended: the end line that $T/r needs, added to it
+ended() { printf 'end\t%d\n' "$(wc -l <"$T/r")" >>"$T/r"; }
+written() { raw "$1"; ended; }
+# receives CASE ROWS WANT ARG...: what the driver prints for a receipt of units a.m (noarc) and b.m (arc) with ROWS
 receives() {
   receives_case=$1 receives_want=$3
-  written "$HEAD$UNITS$(printf %s "$2" | tr ';' '\t')"; shift 3
+  written "$HEAD$UNITS$2"; shift 3
   own "$T/out" "$T/r" "$@"
   is "$receives_case" "0 $receives_want" "$rc $(tr '\n' '|' <"$T/out")"
 }
-# damaged CASE TEXT PATTERN: TEXT as a receipt is refused as malformed, saying PATTERN
-damaged() {
-  written "$(printf %s "$2" | tr ';' '\t')"
+# damaged CASE TEXT PATTERN: TEXT and its end line are refused as malformed, saying PATTERN; cut_short, TEXT alone
+damaged() { written "$2"; malformed "$1" "$3"; }
+cut_short() { raw "$2"; malformed "$1" "$3"; }
+malformed() {
   own "$T/out" "$T/r"
-  if [ "$rc" = 4 ] && grep "^malformed-own-source-receipt: .*$3" "$T/err" >/dev/null; then pass "$1"; else fail "$1: exit $rc, want 4 and '$3'"; fi
+  if [ "$rc" = 4 ] && grep "^malformed-own-source-receipt: .*$2" "$T/err" >/dev/null; then pass "$1"; else fail "$1: exit $rc, want 4 and '$2'"; fi
 }
 SEND='send;a.m;5:9;message;-;hash;NSObject;typed;NSObject *|'
 receives receipt_without_sends '' 'unit a.m noarc|unit b.m arc|'
@@ -336,12 +339,12 @@ receives no_rows_at_line_0_or_column_0 'send;a.m;0:0;message;-;x;A;typed;A *|sen
 receives a_method_required_and_optional 'protocol;a.m;P;-;x;optional|protocol;a.m;P;-;x;required|protocol;a.m;P;-;Q;inherits|protocol;b.m;P;+;y;required|' \
   'unit a.m noarc|unit b.m arc|protocol a.m P - x optional|protocol a.m P - x required|protocol a.m P   Q inherits|protocol b.m P + y required|'
 
-damaged empty_receipt '' 'not newline-terminated text'
+cut_short empty_receipt '' 'not newline-terminated text'
 damaged header_alone "$HEAD" 'no units'
-damaged half_a_header "${HEAD%%tool*}" 'no complete header'
+cut_short half_a_header "${HEAD%%tool*}" 'no complete header'
 damaged another_schema "# objc-own-source-receipt 2|$UNITS" 'header'
 damaged a_provider_receipt '# objc-source-receipt 1|' 'header'
-damaged unterminated_line "$HEAD${UNITS%|}" 'not newline-terminated text'
+cut_short unterminated_line "$HEAD${UNITS%|}" 'not newline-terminated text'
 damaged empty_line "$HEAD$UNITS|" 'an unknown row'
 damaged unit_after_a_send "$HEAD$UNITS${SEND}unit;c.m;$X64;$X32;arc|" 'out of place'
 damaged repeated_label "$HEAD$UNITS$(printf %s "$UNITS" | cut -d'|' -f1)|" 'two units'
@@ -351,6 +354,31 @@ damaged upper_case_md5 "$HEAD${UNITS}unit;c.m;$X64;${X32%0}A;arc|" 'unit row'
 damaged neither_arc_nor_noarc "$HEAD${UNITS}unit;c.m;$X64;$X32;maybe|" 'unit row'
 damaged unit_with_a_path "$HEAD${UNITS}unit;d/c.m;$X64;$X32;arc|" 'unit row'
 damaged send_of_no_unit "$HEAD${UNITS}send;c.m;5:9;message;-;x;A;typed;A *|" 'no unit'
+cut_short no_end_line "$HEAD$UNITS$SEND" 'no end line'
+cut_short unterminated_end_line "$HEAD$UNITS${SEND}end;7" 'not newline-terminated text'
+for n in 6 8 '' 07 +7 '7;' ' 7'; do cut_short "end_line_of_another_count ('$n')" "$HEAD$UNITS${SEND}end;$n|" 'end line'; done
+cut_short end_line_without_a_count "$HEAD$UNITS${SEND}end|" 'end line'
+cut_short doubled_end_line "$HEAD$UNITS${SEND}end;7|end;7|" 'after the end line'
+cut_short two_right_end_lines "$HEAD$UNITS${SEND}end;7|end;8|" 'after the end line'
+cut_short row_after_the_end_line "$HEAD$UNITS${SEND}end;7|$SEND" 'after the end line'
+cut_short rows_between_two_end_lines "$HEAD$UNITS${SEND}end;7|${SEND}end;9|" 'after the end line'
+cut_short empty_line_after_the_end_line "$HEAD$UNITS${SEND}end;7||" 'after the end line'
+# cut_anywhere CASE FILE: each of its first lines alone, without the last one or more, is refused
+cut_anywhere() {
+  whole=$(wc -l <"$2" | tr -d ' ') n=0 bad=
+  own "$T/out" "$2"; [ "$rc" = 0 ] || bad="whole: exit $rc"
+  while [ "$n" -lt "$whole" ]; do
+    awk -v n="$n" 'NR <= n' "$2" >"$T/r"
+    own "$T/out" "$T/r"
+    [ "$rc" = 4 ] && grep '^malformed-own-source-receipt: ' "$T/err" >/dev/null || bad="$bad $n lines: exit $rc;"
+    n=$((n + 1))
+  done
+  [ -z "$bad" ] && [ "$whole" -gt 6 ] && pass "$1 ($whole)" || fail "$1: $bad"
+}
+written "$HEAD${UNITS}protocol;a.m;P;-;x;required|protocol;a.m;P;-;Q;inherits|$SEND$SEND"
+cp "$T/r" "$T/kinds"
+cut_anywhere cut_at_every_line "$T/kinds"
+
 n=0
 for row in 'send;a.m;5;message;-;x;A;typed;A *' 'send;a.m;5:;message;-;x;A;typed;A *' 'send;a.m;:9;message;-;x;A;typed;A *' \
   'send;a.m;05:9;message;-;x;A;typed;A *' 'send;a.m;+5:9;message;-;x;A;typed;A *' 'send;a.m;5:9 ;message;-;x;A;typed;A *' \
@@ -361,7 +389,7 @@ for row in 'send;a.m;5;message;-;x;A;typed;A *' 'send;a.m;5:;message;-;x;A;typed
   'send;a.m;5:9;message;-;x;A;typed;' 'send;a.m;5:9;message;-;x;A;typed' 'send;a.m;5:9;message;-;x;A;typed;A *;' \
   'send;a.m;5:9;message;-;x;P,;protocol;id<P>' 'send;a.m;5:9;message;-;x;-;blocked;why' 'send;a.m;5:9;message;?;x;A;blocked;why' \
   'send;a.m;5:9;message;-;x;A;exact;A *'; do
-  written "$(printf %s "$HEAD$UNITS$row|" | tr ';' '\t')"
+  written "$HEAD$UNITS$row|"
   own "$T/out" "$T/r"
   [ "$rc" = 4 ] && grep '^malformed-own-source-receipt: .*:7: a malformed send row' "$T/err" >/dev/null || fail "malformed_send_rows: exit $rc for '$row'"
   n=$((n + 1))
@@ -370,16 +398,16 @@ is malformed_send_rows 24 "$n"
 n=0
 for row in 'protocol;a.m;P;-;x' 'protocol;a.m;P;-;x;maybe' 'protocol;a.m;P;+;Q;inherits' 'protocol;a.m;P;?;x;required' \
   'protocol;a.m;;-;x;required' 'protocol;a.m;P;-;;required' 'protocol;a.m;P;-;?;required' 'protocol;a.m;P;-;a:;inherits'; do
-  written "$(printf %s "$HEAD$UNITS$row|" | tr ';' '\t')"
+  written "$HEAD$UNITS$row|"
   own "$T/out" "$T/r"
   [ "$rc" = 4 ] && grep '^malformed-own-source-receipt: .*:7: a malformed protocol row' "$T/err" >/dev/null || fail "malformed_protocol_rows: exit $rc for '$row'"
   n=$((n + 1))
 done
 is malformed_protocol_rows 8 "$n"
-written "$HEAD$UNITS"; printf 'send\0\n' >>"$T/r"
+raw "$HEAD$UNITS"; printf 'send\0\n' >>"$T/r"; ended
 own "$T/out" "$T/r"
 [ "$rc" = 4 ] && grep '^malformed-own-source-receipt: .*not newline-terminated text' "$T/err" >/dev/null && pass nul_in_a_receipt || fail "nul_in_a_receipt: exit $rc"
-written "$HEAD$UNITS"; printf 'send\ta.m\t5:9\tmessage\t-\tx\t\377\ttyped\tA *\n' >>"$T/r"
+raw "$HEAD$UNITS"; printf 'send\ta.m\t5:9\tmessage\t-\tx\t\377\ttyped\tA *\n' >>"$T/r"; ended
 own "$T/out" "$T/r"
 [ "$rc" = 4 ] && grep '^malformed-own-source-receipt: .*not UTF-8' "$T/err" >/dev/null && pass receipt_not_utf8 || fail "receipt_not_utf8: exit $rc"
 
@@ -387,7 +415,8 @@ own "$T/out" "$T/r"
 perl -e 'my ($head, $x64, $all) = @ARGV; $head =~ tr/|/\n/; print $head;
   printf "unit\tu%03d.m\t%s\t%032x\tarc\n", $_, $x64, $_ for 0 .. 399;
   for my $i (0 .. 399999) { my $n = 399999 - $i;
-    printf "send\tu%03d.m\t%d:9\tmessage\t-\thash\tNSObject\ttyped\tNSObject *\n", $all ? 0 : $n % 400, $all ? 5 : int($n / 400) + 1 }' \
+    printf "send\tu%03d.m\t%d:9\tmessage\t-\thash\tNSObject\ttyped\tNSObject *\n", $all ? 0 : $n % 400, $all ? 5 : int($n / 400) + 1 }
+  print "end\t400404\n"' \
   "$HEAD" "$X64" '' >"$T/big"
 own "$T/out" "$T/big" u000.m 1 9 u399.m 1000 9
 is many_rows '0 1 1' "$rc $(grep -v send "$T/out" | tr '\n' ' ' | sed 's/ $//')"
@@ -575,6 +604,10 @@ refused other_tool own-source-tool-mismatch 'not this drydock-objc'
 head -c $(($(wc -c <"$T/one.receipt") - 5)) "$T/one.receipt" >"$T/r"
 analyze one --dsym "$T/one.dSYM" --own-source-receipt "$T/r"
 refused truncated_receipt malformed-own-source-receipt 'not newline-terminated text'
+sed '$d' "$T/one.receipt" >"$T/r"
+analyze one --dsym "$T/one.dSYM" --own-source-receipt "$T/r"
+refused receipt_without_its_last_line malformed-own-source-receipt 'no end line'
+cut_anywhere a_written_receipt_cut_at_every_line "$T/one.receipt"
 analyze one --own-source-receipt "$T/one.receipt"
 [ "$rc" = 2 ] && [ ! -e "$T/report" ] && grep -- '--own-source-receipt needs --dsym' "$T/err" >/dev/null && pass needs_dsym || fail "needs_dsym: exit $rc"
 analyze one --dsym "$T/one.dSYM" --own-source-receipt "$T/one.receipt" --own-source-receipt "$T/one.receipt"

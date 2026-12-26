@@ -134,6 +134,9 @@
  *   protocol LABEL NAME KIND SELECTOR required|optional                (sorted)
  *   protocol LABEL NAME - PARENT inherits
  *   send     LABEL LINE:COL FORM KIND SELECTOR CLASS STATE TYPE        (sorted, repeats kept)
+ *   end      N
+ *   N         how many lines stand before the end line: the four header lines, the "#" one included, and
+ *             every unit, protocol and send row. The end line is the last, so a receipt cut short lacks it
  *   NAME      a protocol that a protocol send row names, or that such a one inherits from: a row for
  *             each method the unit declares in it, and for each protocol it inherits from directly
  *   LINE:COL  where the compiler puts the call: the property's name for a property, else the

@@ -820,13 +820,14 @@ static void write_receipt(const char *output, const char *sdk_sha, const char *t
     static const char *const ORDER[] = {"unit\t", "protocol\t", "send\t"};
     char *temporary = format("%s.XXXXXX", output), *version = taken(clang_getClangVersion());
     FILE *out;
-    size_t o, i;
+    size_t o, i, lines = 4;   /* the header's */
     int fd = mkstemp(temporary), failed;
     if (fd < 0 || !(out = fdopen(fd, "w"))) refuse("cannot create a temporary beside %s", output);
     if (nrows > 1) qsort(rows, nrows, sizeof *rows, compare);
     fprintf(out, "# objc-own-source-receipt 1\nlibclang\t%s\nsdk\t%s\ntool\t%s\n", version, sdk_sha, tool);
     for (o = 0; o < sizeof ORDER / sizeof *ORDER; o++)
-        for (i = 0; i < nrows; i++) if (!strncmp(rows[i], ORDER[o], strlen(ORDER[o]))) fprintf(out, "%s\n", rows[i]);
+        for (i = 0; i < nrows; i++) if (!strncmp(rows[i], ORDER[o], strlen(ORDER[o]))) { fprintf(out, "%s\n", rows[i]); lines++; }
+    fprintf(out, "end\t%zu\n", lines);
     failed = fflush(out) || ferror(out) || fsync(fd);
     if (fclose(out) || failed) { unlink(temporary); refuse("cannot write the receipt"); }
     /* link(2), unlike rename(2), never replaces a file that appeared meanwhile. */

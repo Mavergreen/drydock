@@ -651,10 +651,10 @@ cat "$ROOT/tools/objc-own-source-inventory.c" "$ROOT/tools/objc-source-inventory
   printf 'sdk\t%s\ntool\t%s\n' "$(sha "$SDK/SDKSettings.plist")" "$(sha "$T/tool")"
   printf 'unit\tu.m\t%s\t%s\tarc\n' "$(sha "$T/one/u.m")" "$(md5of "$T/one/u.m")"
   printf 'unit\tu.m#2\t%s\t%s\tnoarc\n' "$(sha "$T/two/u.m")" "$(md5of "$T/two/u.m")"
-  printf 'send\tu.m\t2:16\tmessage\t+\tr\tR\ttyped\tR\nsend\tu.m#2\t2:17\tmessage\t+\tr\tR\ttyped\tR\n'
+  printf 'send\tu.m\t2:16\tmessage\t+\tr\tR\ttyped\tR\nsend\tu.m#2\t2:17\tmessage\t+\tr\tR\ttyped\tR\nend\t8\n'
 } >"$T/want"
 [ "$rc" = 0 ] && cmp -s "$T/want" "$T/two.receipt" && sed -n 2p "$T/two.receipt" | grep '^libclang	clang version 22\.' >/dev/null &&
-  pass 'receipt_is_exact: the header, two units of one name, and their rows' || { fail "receipt_is_exact: exit $rc"; diff "$T/want" "$T/two.receipt" || :; }
+  pass 'receipt_is_exact: the header, two units of one name, their rows, and how many lines that is' || { fail "receipt_is_exact: exit $rc"; diff "$T/want" "$T/two.receipt" || :; }
 case $(ls -ln "$T/two.receipt") in -rw-r--r--*) pass receipt_mode ;; *) fail "receipt_mode: $(ls -ln "$T/two.receipt")" ;; esac
 
 # Lengths on both sides of where MD5's padding takes one more block.
