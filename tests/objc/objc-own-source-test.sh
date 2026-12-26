@@ -447,11 +447,15 @@ flags include_directory_is_no_flag noarc '/c/clang -c a.m -I -DX=1 -isystem -DY'
 flags empty_value noarc '/c/clang -c a.m -I '
 flags a_long_word_is_cut "no: compiled with -Q$(printf '%0197d' 0)..." "/c/clang -c a.m -Q$(printf '%0500d' 0)"
 # as clang22 (its cfg, and its -### with each flag below) records them
-flags every_allowed_flag arc '/c/clang-22 --target=x86_64-apple-macos -isysroot /s -mmacos-version-min=10.9 -isystem /i --mavergreen-own-libcxx -Wl,-headerpad_max_install_names -fno-cxx-modules -mlinker-version=2.46 -m64 -c -w -pipe -Os -O2 -O -g -gdwarf-5 -grecord-command-line -Wall -W -Wno-x -std=gnu99 -mmacosx-version-min=10.9 -F. -fno-objc-arc -fblocks -fPIC -fno-common -fvisibility=hidden -fstack-protector -fstack-protector-strong -fno-omit-frame-pointer -ffile-prefix-map=a=b -fdebug-prefix-map=a=b -flto -flto=thin -fuse-ld=lld --ld-path=/l/ld64.lld -Ix -I x -target x86_64-apple-macos10.9 -arch x86_64 -iframework f -idirafter d -resource-dir r -x objective-c -mllvm -enable-tail-merge=0 -mllvm -sink-common-insts=0 -fobjc-arc a.m -o a.o'
+flags every_allowed_flag arc '/c/clang-22 --target=x86_64-apple-macos -isysroot /s -mmacos-version-min=10.9 -isystem /i --mavergreen-own-libcxx -Wl,-headerpad_max_install_names -fno-cxx-modules -mlinker-version=2.46 -m64 -c -w -pipe -Os -O2 -O -g -gdwarf-5 -gline-tables-only -grecord-command-line -Wall -W -Wno-x -Wno-write-strings -std=gnu99 -std=gnu9x -std=gnu11 -std=gnu1x -std=gnu17 -std=gnu18 -mmacosx-version-min=10.9 -F. -fno-objc-arc -fblocks -fPIC -fno-common -fvisibility=hidden -fstack-protector -fstack-protector-strong -fno-omit-frame-pointer -ffile-prefix-map=a=b -fdebug-prefix-map=a=b -flto -flto=thin -fuse-ld=lld --ld-path=/l/ld64.lld -Ix -I x --target=x86_64-apple-macosx10.9 --target=x86_64-apple-macos10.15.1 --target=x86_64-apple-darwin13 -arch x86_64 -iframework f -idirafter d -resource-dir r -x objective-c -mllvm -enable-tail-merge=0 -mllvm -sink-common-insts=0 -fobjc-arc a.m -o a.o'
 n=0
 for f in '-D X' -DX '-U X' -UX '-include x' '--include x' --include=x '-imacros x' '-include-pch x' -Wp,-DX=1 -Wa,-x '-Xclang -w' '-Xpreprocessor -DX' \
   -fmodules -fobjc-gc -funsigned-char -fno-blocks -ObjC -ansi -trigraphs -undef -nostdinc @flags --config=x -mllvm=-enable-tail-merge=0 \
-  -mllvm-version-min=1 '-mllvm -inline-threshold=9' '-x objective-c++' '-x objective-c-cpp-output' '-x c' '-x none' -ob.o -sectcreate '--ld-path /l' -fPIC2 -cc1 --; do
+  -mllvm-version-min=1 '-mllvm -inline-threshold=9' '-x objective-c++' '-x objective-c-cpp-output' '-x c' '-x none' -ob.o -sectcreate '--ld-path /l' -fPIC2 -cc1 -- \
+  -gno-inline-line-tables -gno-column-info -g0 -g2 -gdwarf-4 -gdwarf-55 -gmodules -gz -gline-tables-only=x -grecord-command-line=x \
+  -Wwrite-strings -std=c89 -std=gnu89 -std=iso9899:199409 -std=c99 -std=c11 -std=c17 -std=gnu23 -std=c23 -std=gnu2y -std=gnu999 -std= \
+  --target=x86_64-pc-windows-macho --target=x86_64-unknown-linux-gnux32-macho --target=x86_64-apple-macos10.9-gnux32 --target=x86_64-apple-macosx10.9- \
+  --target=x86_64-apple-darwin13-gnux32-macho --target=i386-apple-macos10.9 '-target x86_64-apple-macos10.9'; do
   own "$T/out" --flags "/c/clang -c a.m $f"
   case $f in '-mllvm '*|'-x '*) want=$f ;; *) want=${f%% *} ;; esac
   case "$(cat "$T/out")" in
@@ -460,7 +464,7 @@ for f in '-D X' -DX '-U X' -UX '-include x' '--include x' --include=x '-imacros 
   esac
   n=$((n + 1))
 done
-is flags_not_on_the_list 37 "$n"
+is flags_not_on_the_list 66 "$n"
 
 # ---- units bound in an artifact --------------------------------------------------------------------------------------
 
@@ -472,8 +476,8 @@ if [ "$(uname -s)" = Darwin ]; then gate_test "${DRYDOCK_OBJC_ARCH:-$(uname -m)}
 RECEIPT_CLANG=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$ROOT/components/objc-receipt-clang") || stop 'cannot fetch the pinned receipt clang'
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64) || stop 'cannot fetch the pinned floor SDK'
 
-# text DIR NAME: DIR/NAME.m, the preprocessed text of a unit whose function is NAME
-text() { mkdir -p "$1"; env -i PATH=/usr/bin:/bin "$CC" -E -P "-DNAME=$2" "$BX/unit.m" -o "$1/$2.m" 2>"$T/err" || stop "$2 does not preprocess"; }
+# text DIR NAME [SOURCE]: DIR/NAME.m, the preprocessed text of SOURCE.m, or of unit.m, its function called NAME
+text() { mkdir -p "$1"; env -i PATH=/usr/bin:/bin "$CC" -E -P "-DNAME=$2" "$BX/${3:-unit}.m" -o "$1/$2.m" 2>"$T/err" || stop "$2 does not preprocess"; }
 # compiled DIR ARG...: clang22 in DIR, with what every unit is compiled with
 compiled() {
   compiled_in=$1; shift
@@ -505,6 +509,7 @@ unbound() { perl -0ne 'if (/"own_source_receipt": \{"sha256": "[0-9a-f]+", "boun
 
 U=$T/units
 for u in plain arc quiet flagged dwarf4 define wp include unlisted two_a two_b objcxx unread_arc unread_noarc unrecorded cppout same missing; do text "$U" $u; done
+text "$U" direct direct; text "$U" strings strings
 R5='-gdwarf-5 -grecord-command-line'
 mkdir -p "$U/a dir"; echo '#define UNUSED 1' >"$U/extra.h"
 compiled "$U" $R5 plain.m
@@ -525,6 +530,8 @@ compiled "$U" $R5 unread_noarc.m
 compiled "$U" -gdwarf-5 unrecorded.m
 compiled "$U" $R5 -x objective-c-cpp-output cppout.m
 compiled "$U" $R5 missing.m
+compiled "$U" $R5 -gno-inline-line-tables direct.m
+compiled "$U" $R5 -Wwrite-strings strings.m
 printf '.globl _assembled\n_assembled:\n  ret\n' >"$U/assembled.s"; compiled "$U" $R5 assembled.s
 mv "$U/same.m" "$U/renamed.m"; compiled "$U" $R5 renamed.m; mv "$U/renamed.m" "$U/same.m"
 app all "$U"/*.o
@@ -560,8 +567,10 @@ left arc_mismatch unread_arc 'compiled with ARC, but the receipt read it without
 left arc_mismatch unread_noarc 'compiled without ARC, but the receipt read it with'
 left unit_without_recorded_flags unrecorded 'it records no command line'
 left unit_compiled_as_preprocessor_output cppout 'compiled with -x objective-c-cpp-output'
+left unit_without_inline_line_tables direct 'compiled with -gno-inline-line-tables'
+left unit_with_const_strings strings 'compiled with -Wwrite-strings'
 left assembly_unit assembled 'it has no line table that names a file' s
-is no_other_unit_is_unbound 14 "$(wc -l <"$T/unbound" | tr -d ' ')"
+is no_other_unit_is_unbound 16 "$(wc -l <"$T/unbound" | tr -d ' ')"
 sed 's/, "own_source_receipt": {.*, "closed": 0}//' "$T/report" >"$T/stripped"
 if cmp -s "$T/without" "$T/stripped" && ! cmp -s "$T/without" "$T/report" && ! grep own_source "$T/without" >/dev/null
 then pass option_adds_its_key_alone; else fail option_adds_its_key_alone; fi

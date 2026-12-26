@@ -294,14 +294,21 @@ static int why_not(char *why, size_t whysz, const char *fmt, ...) {
 }
 
 /* What own-receipt's own parse makes no difference of: the text includes nothing and has no directive but #pragma. */
-enum { ALONE, JOINED, VALUE, REFUSED };   /* the word itself; anything that starts with it; it and a next word; no such start */
+/* The word itself; anything that starts with it; it and a version, digits and dots; it and a next word; no such start. */
+enum { ALONE, JOINED, VERSIONED, VALUE, REFUSED };
 typedef struct { const char *word; int how; const char *value[2]; } OwnFlag;
 static const OwnFlag OWN_FLAGS[] = {
-    {"-Wp,", REFUSED, {0}}, {"-Wa,", REFUSED, {0}}, {"-ObjC", REFUSED, {0}},
-    {"-W", JOINED, {0}}, {"-O", JOINED, {0}}, {"-g", JOINED, {0}}, {"-std=", JOINED, {0}},
+    {"-Wp,", REFUSED, {0}}, {"-Wa,", REFUSED, {0}}, {"-ObjC", REFUSED, {0}}, {"-Wwrite-strings", REFUSED, {0}},
+    {"-W", JOINED, {0}}, {"-O", JOINED, {0}},
+    /* Not every -g: -gno-inline-line-tables gives an inlined send its caller's place. */
+    {"-g", ALONE, {0}}, {"-gdwarf-5", ALONE, {0}}, {"-gline-tables-only", ALONE, {0}}, {"-grecord-command-line", ALONE, {0}},
+    /* Not the strict ones, which read trigraphs, nor C89 and C23, whose literals have other types. */
+    {"-std=gnu99", ALONE, {0}}, {"-std=gnu9x", ALONE, {0}}, {"-std=gnu11", ALONE, {0}}, {"-std=gnu1x", ALONE, {0}},
+    {"-std=gnu17", ALONE, {0}}, {"-std=gnu18", ALONE, {0}},
     {"-c", ALONE, {0}}, {"-w", ALONE, {0}}, {"-pipe", ALONE, {0}}, {"-m64", ALONE, {0}},
     {"-mmacos-version-min=", JOINED, {0}}, {"-mmacosx-version-min=", JOINED, {0}}, {"-mlinker-version=", JOINED, {0}},
-    {"--target=", JOINED, {0}}, {"-target", VALUE, {0}}, {"-arch", VALUE, {0}},
+    {"--target=x86_64-apple-macos", VERSIONED, {0}}, {"--target=x86_64-apple-macosx", VERSIONED, {0}}, {"--target=x86_64-apple-darwin", VERSIONED, {0}},
+    {"-arch", VALUE, {0}},
     {"-fobjc-arc", ALONE, {0}}, {"-fno-objc-arc", ALONE, {0}}, {"-fblocks", ALONE, {0}}, {"-fPIC", ALONE, {0}}, {"-fno-common", ALONE, {0}},
     {"-fvisibility=", JOINED, {0}}, {"-fstack-protector", JOINED, {0}}, {"-fno-omit-frame-pointer", ALONE, {0}},
     {"-fno-cxx-modules", ALONE, {0}}, {"-ffile-prefix-map=", JOINED, {0}}, {"-fdebug-prefix-map=", JOINED, {0}}, {"-flto", JOINED, {0}},
@@ -330,7 +337,8 @@ static const OwnFlag *listed(const char *w) {
     for (k = 0; k < sizeof OWN_FLAGS / sizeof *OWN_FLAGS; k++) {
         const OwnFlag *f = &OWN_FLAGS[k];
         n = strlen(f->word);
-        if (!strncmp(w, f->word, n) && (!w[n] || f->how == JOINED || f->how == REFUSED)) return f->how == REFUSED ? NULL : f;
+        if (!strncmp(w, f->word, n) && (!w[n] || f->how == JOINED || f->how == REFUSED || (f->how == VERSIONED && !w[n + strspn(w + n, "0123456789.")])))
+            return f->how == REFUSED ? NULL : f;
     }
     return NULL;
 }
