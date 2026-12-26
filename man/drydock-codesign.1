@@ -73,8 +73,9 @@ SHA-1 is always there, and first, because 10.9 enforces no other: see \fBTHE ANS
 An arm64 slice gets one CodeDirectory, of SHA-256 hashes, in slot 0.
 Its version is 0x20400, which also says where \fB__TEXT\fR lies in the file and whether the file is a program, as in arm64 files that a linker signed.
 .PP
-UNVERIFIED: that modern macOS accepts and runs what \fBsign\fR signs, x86_64 or arm64.
-\fItests/apple_silicon_signing_test.sh\fR asks it.
+On macOS 26.7.3, Apple's \fBcodesign \-\-verify \-\-strict\fR accepts what \fBsign\fR signs, x86_64 and arm64, and the arm64 files run.
+\fItests/apple_silicon_signing_test.sh\fR measured that.
+UNVERIFIED: that the x86_64 files run there.
 .PP
 Before it signs, \fBsign\fR puts \fB__LINKEDIT\fR in the order \fBcodesign_allocate\fR wants, which drops bytes there that no load command names, and says how many.
 A header without room for the signature\(aqs load command grows as \fBdrydock\-macho\-rewrite\fR grows it, or \fIINPUT\fR is refused.

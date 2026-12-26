@@ -173,15 +173,19 @@ CodeDirectory, SHA-256, in slot 0, version 0x20400, flags 0x2 (ad hoc),
   15 programs and 0 in the 6 libraries. In the 7 arm64 files signed by
   `codesign`, the pages are 4,096 bytes too, and the 6 with an executable
   segment give it the same meaning.
-- UNVERIFIED: `codesign --verify --strict` accepts an arm64 program and dylib
-  edited and then signed so, and refuses them with one byte changed.
-- UNVERIFIED: both run.
-- UNVERIFIED: `codesign --verify --strict` accepts an x86_64 program, and a fat
-  file of both, signed so.
+- MEASURED on macOS 26.7.3 (25G342), GitHub's macos-26 runner, by
+  `tests/apple_silicon_signing_test.sh`: `codesign --verify --strict` accepts an
+  arm64 program and dylib edited and then signed so, an x86_64 program, and a
+  fat file of both, and refuses each with one byte changed.
+- MEASURED there: the arm64 program, the arm64 dylib in its host and in a host
+  signed `-o kill`, and the fat file's arm64 slice all run (exit 0).
+- MEASURED: `sign` writes the same bytes there as on Linux and 10.9.5, by the
+  SHA-256 of four generated images.
+- UNVERIFIED: the x86_64 program runs there.
 
-`tests/apple_silicon_signing_test.sh` judges the three on GitHub's macos-26
-runner. There a process lacks `CS_KILL` (above), so its running a file shows
-less than `codesign`'s verdict does.
+A process on that runner lacks `CS_KILL` (above), so its running a file shows
+less than `codesign`'s verdict does. `.github/workflows/apple-silicon-signing.yml`
+runs this by hand.
 
 ## Drydock and a default arm64 output
 
