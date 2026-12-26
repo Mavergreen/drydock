@@ -2262,6 +2262,12 @@ static int pairs(int argc, char **argv, const char **names, size_t n, const char
     return 0;
 }
 
+static void say_errors(const ObjcAnalysis *a) {
+    size_t k;
+    for (k = 0; k < a->n_errors; k++)
+        fprintf(stderr, "objc-compat: %s: %s\n", a->errors[k].code, a->errors[k].detail ? a->errors[k].detail : "");
+}
+
 static int control_free(const char *s) {
     for (; *s; s++) if ((unsigned char)*s < 0x20 || *s == 0x7f) return 0;
     return 1;
@@ -2325,6 +2331,17 @@ static long long overlay_rows(const char *path) {
     fclose(f);
     return n > 0 && first == '#' ? n - 1 : n;
 }
+/* The number of PATH's first line that is not UTF-8, or 0. */
+static long long overlay_bad_line(const char *path) {
+    FILE *f = fopen(path, "rb");
+    char *line = NULL;
+    size_t cap = 0;
+    long long n = 0, bad = 0;
+    while (f && !bad && getline(&line, &cap, f) > 0) { n++; if (!utf8_ok((const unsigned char *)line)) bad = n; }
+    free(line);
+    if (f) fclose(f);
+    return bad;
+}
 static int overlay_files(ObjcAnalysis *a, const json_t *m, const char *where, ObjcOverlay *ov) {
     const json_t *l = arr(m, "files"), *e;
     Strv listed = { NULL, 0 };
@@ -2353,6 +2370,8 @@ static int overlay_files(ObjcAnalysis *a, const json_t *m, const char *where, Ob
         else if (n != json_integer_value(rows))
             rc = objc_fail(a, MOV, NULL, 0, "overlay %s/%s has %lld rows, its manifest says %lld", ov->name, objc_overlay_file[k], n,
                            (long long)json_integer_value(rows));
+        else if ((n = overlay_bad_line(fp)))
+            rc = objc_fail(a, MOV, NULL, 0, "overlay %s/%s:%lld not UTF-8", ov->name, objc_overlay_file[k], n);
         else if (objc_set_string(&ov->file_sha256[k], got) || strv_add(&listed, objc_overlay_file[k])) rc = objc_fail(a, "out-of-memory", NULL, 0, "overlay");
         if (rc) break;
     }
@@ -3574,6 +3593,7 @@ int main(int argc, char **argv) {
     write_report(&o, a, mode, shown(rel), manifest_sha, &ref_inputs, evidence, evidence ? be_sha : NULL, analyzer_id, rc == OBJC_OK, volume);
     if (o.bad) {
         fprintf(stderr, "objc-compat: no report written: %s\n", o.why);
+        say_errors(a);
         free(o.b); objc_analysis_destroy(a);
         return 4;
     }
@@ -3586,8 +3606,7 @@ int main(int argc, char **argv) {
             if (blocks(&a->findings[k]))
                 fprintf(stderr, "objc-compat: blocking: %s %s: %s\n", a->findings[k].id, objc_verdict_name(a->findings[k].verdict),
                         a->findings[k].proof ? a->findings[k].proof : "");
-    for (k = 0; k < a->n_errors; k++)
-        fprintf(stderr, "objc-compat: %s: %s\n", a->errors[k].code, a->errors[k].detail ? a->errors[k].detail : "");
+    say_errors(a);
     objc_analysis_destroy(a);
     if (rc) return 4;
     return !strcmp(mode, "strict") && blocking ? 1 : 0;

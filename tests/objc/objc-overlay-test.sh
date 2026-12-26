@@ -256,6 +256,12 @@ appended overlay_dep_kind image-dep WebKit - /usr/lib/libz.1.dylib sideways - - 
 appended overlay_dep_long image-dep WebKit - "/$(printf '%2000s' '' | tr ' ' x)" load - - -- $MO 'too long'
 appended overlay_absent_unnamed image-dep WebKit - "$METAL" weak-absent - - -- $MO "$METAL, a weak-absent dependency, is not in its manifest"
 appended overlay_absent_load image-dep WebKit - "$METAL" load-absent - - -- $MO "$METAL, a load-absent dependency"
+for f in runtime.tsv public.tsv overlay-signatures.tsv; do
+  case="overlay_not_utf8 $f"; copy
+  LC_ALL=C sed "2s/^[a-z]*\($TAB.*\)WebKit/&$(printf '\377')/" "$C/$f" >"$C.edit"; ! cmp -s "$C.edit" "$C/$f" || fail "$f is unchanged"
+  mv "$C.edit" "$C/$f"; overlay_rehash "$C"
+  refuses $MO "overlay aqua-fixture/$f:2 not UTF-8"; pass
+done
 damaged overlay_malformed_header runtime.tsv 'NR == 1 { $0 = "# objc-overlay-runtime 2" } { print }' $MO 'aqua-fixture/runtime.tsv:1 not schema 1'
 damaged overlay_image_twice runtime.tsv '{ print } $1 == "image" && $2 == "WebKit"' $MO "image WebKit ($WEBKIT) is there already"
 damaged overlay_image_missing runtime.tsv '$1 != "image" || $2 != "WebKitLegacy"' $MO 'no image row for WebKitLegacy'
@@ -333,6 +339,13 @@ case=overlay_schema1_floor; copy
 . "$HERE/lib/objc_schema1_ref.sh"
 schema1_ref "$REF" "$T/ref.one"; REF="$T/ref.one"; refloor
 refuses stale-overlay 'needs a schema-2 floor capture'; REF=$CUT; pass
+
+case=floor_not_utf8; copy; cp -R "$CUT" "$T/ref.utf8"; REF="$T/ref.utf8"
+printf 'b\377d\tx\t-\t-\t-\t-\t-\n' >>"$REF/floor-runtime.tsv"
+refloor; analyze "$A" inventory; [ "$rc" = 4 ] || fail "exit $rc, want 4"
+LC_ALL=C grep -F "objc-compat: malformed-reference: floor-runtime.tsv:$(wc -l <"$REF/floor-runtime.tsv" | tr -d ' ') unknown record b" "$T/err" >/dev/null ||
+  fail 'stderr does not name the row'
+REF=$CUT; pass
 
 if [ "${DRYDOCK_OBJC_GMALLOC:-}" != 1 ]; then
 case=overlays_overlap; copy; mv "$C" "${C%/*}/aqua-copy"; C="${C%/*}/aqua-copy"; restate 's/"name": "aqua-fixture"/"name": "aqua-copy"/'
