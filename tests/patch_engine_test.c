@@ -521,8 +521,14 @@ int main(void) {
         CHECK(run(DP_STATUS, m, 1, NULL) == 0 && strstr(OUT, " base "));
         CHECK(run(DP_STATUS, m, 1, "") == 0 && strstr(OUT, " base "));
         dp_free(&m[0]);
-        manifest(&m[0], p, p, TEXT2, 2, "stale", 0);
-        CHECK(run(DP_STATUS, m, 1, NULL) == 1 && strstr(ERR, "symlink"));
+        /* ...so a target through a symlinked component is refused: conf-link, since
+         * $TMPDIR need not hold one (platform: Linux's /__w/_temp holds none) */
+        {
+            char via[1600];
+            snprintf(via, sizeof via, "%s/System/Library/A", link);
+            manifest(&m[0], p, via, TEXT2, 2, "stale", 0);
+        }
+        CHECK(run(DP_STATUS, m, 1, NULL) == 1 && strstr(ERR, "symlink") && strstr(ERR, "conf-link"));
         dp_free(&m[0]);
     }
 
