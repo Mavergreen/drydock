@@ -1,1 +1,1 @@
-drydock-codesign, on any host, signs an x86_64 Mach-O file ad hoc so that 10.9 enforces the signature, and says whether a file's signature matches it.
+drydock-codesign, on any host, signs an x86_64 or arm64 Mach-O file ad hoc, so that 10.9 enforces the x86_64 signature, and says whether a file's signature matches it.

@@ -29,6 +29,8 @@ static uint32_t be32(const uint8_t *p) {
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
+static uint64_t be64(const uint8_t *p) { return (uint64_t)be32(p) << 32 | be32(p + 4); }
+
 static int all_zero(const uint8_t *p, size_t n) {
     while (n--) if (*p++) return 0;
     return 1;
@@ -107,48 +109,54 @@ static void requirement_identifier(void) {
     CHECK(n == 0 && out[0] == 0xff && out[47] == 0xff, "a cap one byte short returned %d or wrote", (int)n);
 }
 
-/* Every field of the CodeDirectory at `d`, for identifier "a.b". */
+/* Every field of the CodeDirectory at `d`, for identifier "a.b". `exec` is arm64's executable segment: its offset, its
+ * size and its flags; NULL for x86_64. */
 static void check_directory(const uint8_t *d, const uint8_t *code, size_t limit, const char *plist,
-                            const uint8_t *req, size_t reqlen, int type) {
-    size_t hs = type == 1 ? 20 : 32, np = (limit + 4095) / 4096, i;
+                            const uint8_t *req, size_t reqlen, int type, const uint64_t *exec) {
+    size_t hs = type == 1 ? 20 : 32, np = (limit + 4095) / 4096, head = exec ? 88 : 48, i;
     uint8_t md[32];
     CHECK(be32(d) == 0xfade0c02, "type %d: directory magic %08x", type, be32(d));
-    CHECK(be32(d + 4) == 48 + 4 + hs * (2 + np), "type %d: directory length %u", type, be32(d + 4));
-    CHECK(be32(d + 8) == 0x20100, "type %d: version %x", type, be32(d + 8));
+    CHECK(be32(d + 4) == head + 4 + hs * (2 + np), "type %d: directory length %u", type, be32(d + 4));
+    CHECK(be32(d + 8) == (exec ? 0x20400 : 0x20100), "type %d: version %x", type, be32(d + 8));
     CHECK(be32(d + 12) == 2, "type %d: flags %x", type, be32(d + 12));
-    CHECK(be32(d + 16) == 48 + 4 + 2 * hs, "type %d: hashOffset %u", type, be32(d + 16));
-    CHECK(be32(d + 20) == 48, "type %d: identOffset %u", type, be32(d + 20));
+    CHECK(be32(d + 16) == head + 4 + 2 * hs, "type %d: hashOffset %u", type, be32(d + 16));
+    CHECK(be32(d + 20) == head, "type %d: identOffset %u", type, be32(d + 20));
     CHECK(be32(d + 24) == 2, "type %d: nSpecialSlots %u", type, be32(d + 24));
     CHECK(be32(d + 28) == np, "type %d: nCodeSlots %u", type, be32(d + 28));
     CHECK(be32(d + 32) == limit, "type %d: codeLimit %u", type, be32(d + 32));
     CHECK(d[36] == hs && d[37] == type, "type %d: hashSize %d, hashType %d", type, d[36], d[37]);
     CHECK(d[38] == 0 && d[39] == 12, "type %d: platform %d, pageSize %d", type, d[38], d[39]);
     CHECK(be32(d + 40) == 0 && be32(d + 44) == 0, "type %d: spare2 or scatterOffset not zero", type);
-    CHECK(memcmp(d + 48, "a.b", 4) == 0, "type %d: identifier", type);
+    if (exec) {
+        CHECK(all_zero(d + 48, 16), "type %d: a team, a spare field or a 64-bit limit", type);
+        for (i = 0; i < 3; i++) CHECK(be64(d + 64 + 8 * i) == exec[i], "type %d: executable segment field %d is %llx, not %llx",
+                                      type, (int)i, (unsigned long long)be64(d + 64 + 8 * i), (unsigned long long)exec[i]);
+    }
+    CHECK(memcmp(d + head, "a.b", 4) == 0, "type %d: identifier", type);
 
     if (type == 1) CC_SHA1(req, (CC_LONG)reqlen, md); else CC_SHA256(req, (CC_LONG)reqlen, md);
-    CHECK(memcmp(d + 52, md, hs) == 0, "type %d: the requirements' slot", type);
+    CHECK(memcmp(d + head + 4, md, hs) == 0, "type %d: the requirements' slot", type);
     if (plist) {
         if (type == 1) CC_SHA1(plist, (CC_LONG)strlen(plist), md); else CC_SHA256(plist, (CC_LONG)strlen(plist), md);
-        CHECK(memcmp(d + 52 + hs, md, hs) == 0, "type %d: Info.plist's slot", type);
+        CHECK(memcmp(d + head + 4 + hs, md, hs) == 0, "type %d: Info.plist's slot", type);
     } else {
-        CHECK(all_zero(d + 52 + hs, hs), "type %d: Info.plist's slot without an Info.plist is not zero", type);
+        CHECK(all_zero(d + head + 4 + hs, hs), "type %d: Info.plist's slot without an Info.plist is not zero", type);
     }
     for (i = 0; i < np; i++) {
         size_t n = limit - 4096 * i < 4096 ? limit - 4096 * i : 4096;
         if (type == 1) CC_SHA1(code + 4096 * i, (CC_LONG)n, md); else CC_SHA256(code + 4096 * i, (CC_LONG)n, md);
-        CHECK(memcmp(d + 52 + (2 + i) * hs, md, hs) == 0, "type %d: hash of page %d", type, (int)i);
+        CHECK(memcmp(d + head + 4 + (2 + i) * hs, md, hs) == 0, "type %d: hash of page %d", type, (int)i);
     }
 }
 
 static const uint8_t empty_requirements[12] = { 0xfa, 0xde, 0x0c, 0x01, 0, 0, 0, 12, 0, 0, 0, 0 };
 static const uint8_t wrapper[8] = { 0xfa, 0xde, 0x0b, 0x01, 0, 0, 0, 8 };
 
-/* The superblob at `out`: its index in the stated order, every part back to back. */
+/* The superblob at `out`: its index in the stated order, every part back to back. With `exec`, arm64's: SHA-256 alone. */
 static void check_superblob(const uint8_t *out, const uint8_t *code, size_t limit, const char *plist,
-                            const uint8_t *req, size_t reqlen, int dual) {
+                            const uint8_t *req, size_t reqlen, int dual, const uint64_t *exec) {
     size_t np = (limit + 4095) / 4096;
-    size_t one = 52 + 20 * (2 + np), two = dual ? 52 + 32 * (2 + np) : 0;
+    size_t one = exec ? 92 + 32 * (2 + np) : 52 + 20 * (2 + np), two = dual ? 52 + 32 * (2 + np) : 0;
     uint32_t count = dual ? 4 : 3, i = 0;
     size_t at = 12 + 8 * count;
     CHECK(be32(out) == 0xfade0cc0, "superblob magic %08x", be32(out));
@@ -164,9 +172,9 @@ static void check_superblob(const uint8_t *out, const uint8_t *code, size_t limi
     ENTRY(0x10000, 8);
 #undef ENTRY
     at = 12 + 8 * count;
-    check_directory(out + at, code, limit, plist, req, reqlen, 1);
+    check_directory(out + at, code, limit, plist, req, reqlen, exec ? 2 : 1, exec);
     CHECK(memcmp(out + at + one, req, reqlen) == 0, "the requirements blob");
-    if (dual) check_directory(out + at + one + reqlen, code, limit, plist, req, reqlen, 2);
+    if (dual) check_directory(out + at + one + reqlen, code, limit, plist, req, reqlen, 2, NULL);
     CHECK(memcmp(out + at + one + reqlen + two, wrapper, 8) == 0, "the CMS wrapper");
 }
 
@@ -179,7 +187,7 @@ static uint8_t *pattern(size_t n) {
 }
 
 static void build_one(const uint8_t *code, size_t limit, const char *plist, const uint8_t *req, size_t reqlen,
-                      int sha1_only) {
+                      int sha1_only, const uint64_t *exec) {
     mcs_params p = { "a.b" };
     uint8_t out[1024];
     size_t n;
@@ -188,22 +196,23 @@ static void build_one(const uint8_t *code, size_t limit, const char *plist, cons
     p.requirements = req;
     p.requirements_len = reqlen;
     p.sha1_only = sha1_only;
+    if (exec) { p.arm64 = 1; p.exec_base = exec[0]; p.exec_limit = exec[1]; p.exec_flags = exec[2]; }
     n = mcs_reserved(limit, &p);
     CHECK(n > 0 && n <= sizeof out, "reserved %d", (int)n);
     if (n == 0 || n > sizeof out) return;
     memset(out, 0xff, sizeof out);
     CHECK(mcs_build(code, limit, &p, out) == 0, "mcs_build");
-    check_superblob(out, code, limit, plist, req ? req : empty_requirements, req ? reqlen : 12, !sha1_only);
+    check_superblob(out, code, limit, plist, req ? req : empty_requirements, req ? reqlen : 12, !sha1_only && !exec, exec);
 }
 
 static void build_layout(void) {
     uint8_t code[5000], *pages = pattern(9000), req[64];
     size_t reqlen = mcs_requirement_identifier("a.b", req, sizeof req);
     memset(code, 'x', sizeof code);
-    build_one(code, 5000, "plist", NULL, 0, 1);
-    build_one(pages, 9000, "plist", NULL, 0, 1);
-    build_one(pages, 4096, NULL, NULL, 0, 1);
-    build_one(pages, 8192, NULL, req, reqlen, 1);
+    build_one(code, 5000, "plist", NULL, 0, 1, NULL);
+    build_one(pages, 9000, "plist", NULL, 0, 1, NULL);
+    build_one(pages, 4096, NULL, NULL, 0, 1, NULL);
+    build_one(pages, 8192, NULL, req, reqlen, 1, NULL);
     free(pages);
 }
 
@@ -211,8 +220,17 @@ static void build_dual(void) {
     uint8_t code[5000], *pages = pattern(9000), req[64];
     size_t reqlen = mcs_requirement_identifier("a.b", req, sizeof req);
     memset(code, 'x', sizeof code);
-    build_one(code, 5000, "plist", NULL, 0, 0);
-    build_one(pages, 9000, NULL, req, reqlen, 0);
+    build_one(code, 5000, "plist", NULL, 0, 0, NULL);
+    build_one(pages, 9000, NULL, req, reqlen, 0, NULL);
+    free(pages);
+}
+
+static void build_arm64(void) {
+    static const uint64_t exec[3] = { 0x0102030405060708ULL, 0x1112131415161718ULL, 0x2122232425262728ULL };
+    uint8_t *pages = pattern(20000), req[64];
+    size_t reqlen = mcs_requirement_identifier("a.b", req, sizeof req);
+    build_one(pages, 20000, "plist", NULL, 0, 0, exec);
+    build_one(pages, 16384, NULL, req, reqlen, 0, exec);
     free(pages);
 }
 
@@ -533,6 +551,7 @@ static void read_hand_written(void) {
       EXPECT(m, MCS_MALFORMED, "index ends past", "an index one entry too long"); }
     { image m = hand_image(0x20300, 64, NULL); put32(m.one + 60, CI_LIMIT); EXPECT(m, MCS_VALID, "", "the same length of code twice"); }
     { image m = hand_image(0x20300, 64, NULL); put32(m.one + 60, 4096); EXPECT(m, MCS_MALFORMED, "two lengths", "two lengths of code"); }
+    { image m = hand_image(0x20400, 88, NULL); put32(m.one + 72, 1); EXPECT(m, MCS_VALID, "", "an executable segment, judged only for arm64"); }
     { image m = hand_image(0x20300, 64, NULL); put32(m.one + 56, 1); EXPECT(m, MCS_MALFORMED, "two lengths", "code over 4 GiB"); }
     {   /* the image ends 8 bytes into the CodeDirectory */
         image m = hand_image(0x20100, 48, NULL);
@@ -717,25 +736,28 @@ static size_t command_at(uint8_t *b, size_t size, uint32_t cmd) {
 static void check_signed(outcome *o, const mcs_params *p, const char *label) {
     struct segment_command_64 link;
     struct linkedit_data_command sig;
+    mcs_params with = *p;
     mi_image im;
     mcs_info got;
-    size_t at;
+    size_t at, page;
     CHECK(o->rc == 0, "%s: %d (%s)", label, o->rc, o->why);
     if (o->rc) return;
+    with.arm64 = ((struct mach_header_64 *)(void *)o->b)->cputype == CPU_TYPE_ARM64;
+    page = with.arm64 ? 0x4000 : 0x1000;
     got = read_image(o->b, o->size);
     CHECK(got.state == MCS_VALID, "%s: state %d (%s)", label, got.state, got.why);
-    CHECK(!strcmp(got.identifier, p->identifier) && got.flags == 2 && got.slot0 == 1 && got.sha256 == !p->sha1_only,
-          "%s: identifier %s, flags %x, slot 0 of type %d, sha256 %d", label, got.identifier, got.flags, got.slot0, got.sha256);
+    CHECK(!strcmp(got.identifier, p->identifier) && got.flags == 2 && got.slot0 == (with.arm64 ? 2 : 1) && got.sha1 == !with.arm64 &&
+          got.sha256 == !p->sha1_only, "%s: identifier %s, flags %x, slot 0 of type %d, sha256 %d", label, got.identifier, got.flags, got.slot0, got.sha256);
     at = command_at(o->b, o->size, LC_CODE_SIGNATURE);
     CHECK(at, "%s: not one LC_CODE_SIGNATURE", label);
     if (!at || mi_wrap(o->b, o->size, &im) != 0) return;
     memcpy(&sig, o->b + at, sizeof sig);
     memcpy(&link, mi_find_segment(&im, "__LINKEDIT"), sizeof link);
     CHECK(sig.dataoff % 16 == 0 && sig.dataoff + (size_t)sig.datasize == o->size, "%s: a signature at %u of %u bytes", label, sig.dataoff, sig.datasize);
-    CHECK(sig.datasize == mcs_reserved(sig.dataoff, p) && got.reserved == sig.datasize, "%s: reserved %u, read as %u", label, sig.datasize, got.reserved);
+    CHECK(sig.datasize == mcs_reserved(sig.dataoff, &with) && got.reserved == sig.datasize, "%s: reserved %u, read as %u", label, sig.datasize, got.reserved);
     CHECK(got.length == be32(o->b + sig.dataoff + 4), "%s: length read as %u", label, got.length);
     CHECK(link.fileoff + link.filesize == o->size, "%s: __LINKEDIT does not end the file", label);
-    CHECK(link.vmsize == ((link.filesize + 0xfff) & ~0xfffULL), "%s: vmsize %llx for filesize %llx", label,
+    CHECK(link.vmsize == ((link.filesize + page - 1) & ~(uint64_t)(page - 1)), "%s: vmsize %llx for filesize %llx", label,
           (unsigned long long)link.vmsize, (unsigned long long)link.filesize);
 }
 
@@ -743,7 +765,7 @@ static int same(const outcome *a, const outcome *b) { return a->size == b->size 
 
 /* `opts`' image signed with *p; signed again; and signed after another signature, larger or smaller: all one file. */
 static void sign_one(int opts, const mcs_params *p, const char *label) {
-    static const mcs_params small = { "z", .sha1_only = 1 }, large = { "org.example.another", .room = 9000 };
+    const mcs_params small = { "z", .sha1_only = !(opts & GI_ARM64) }, large = { "org.example.another", .room = 9000 };
     outcome once = sign_new(opts, p), other, again;
     check_signed(&once, p, label);
     if (once.rc == 0) {
@@ -775,6 +797,142 @@ static void sign_images(void) {
     sign_one(GI_ROOM | GI_DYLIB, &plain, "a dylib");
     sign_one(0, &plain, "a program that grows");
     sign_one(GI_DYLIB, &plain, "a dylib that grows");
+    full.sha1_only = 0;
+    sign_one(GI_ARM64 | GI_ROOM, &plain, "an arm64 program");
+    sign_one(GI_ARM64 | GI_ROOM, &full, "an arm64 program, every parameter");
+    sign_one(GI_ARM64 | GI_ROOM | GI_DYLIB, &plain, "an arm64 dylib");
+}
+
+static struct segment_command_64 *segment(uint8_t *b, size_t size, const char *name) {
+    mi_image im;
+    if (mi_wrap(b, size, &im) != 0) { printf("FAIL: the image is no Mach-O\n"); exit(1); }
+    return mi_find_segment(&im, name);
+}
+
+/* __LINKEDIT that ends exactly with a page takes no other. */
+static void sign_fills_a_page(void) {
+    int i;
+    for (i = 0; i < 2; i++) {
+        mcs_params p = { "a.b" };
+        uint64_t page = i ? 0x4000 : 0x1000;
+        outcome o = sign_new(GI_ROOM | (i ? GI_ARM64 : 0), &p);
+        p.room = (size_t)(page - segment(o.b, o.size, "__LINKEDIT")->filesize);
+        free(o.b);
+        o = sign_new(GI_ROOM | (i ? GI_ARM64 : 0), &p);
+        check_signed(&o, &p, "a full page");
+        CHECK(segment(o.b, o.size, "__LINKEDIT")->vmsize == page, "a full page of %d bytes is more than one", (int)page);
+        free(o.b);
+    }
+}
+
+/* The executable segment is __TEXT's range in the file, not in memory. */
+static void sign_describes_arm64(void) {
+    static const struct { int opts, filetype; uint64_t off, size, flags; } v[] = {
+        { 0, MH_EXECUTE, 0, 0x4000, 1 }, { GI_DYLIB, MH_DYLIB, 0, 0x4000, 0 }, { GI_DYLIB, MH_BUNDLE, 0, 0x4000, 0 },
+        { 0, MH_EXECUTE, 0, 0x3ff0, 1 }, { 0, MH_EXECUTE, 8, 0x3ff0, 1 } };
+    mcs_params p = { "a.b" };
+    size_t i;
+    for (i = 0; i < sizeof v / sizeof *v; i++) {
+        const uint64_t exec[3] = { v[i].off, v[i].size, v[i].flags };
+        size_t size, at;
+        uint8_t *b = gi_image(GI_ARM64 | GI_ROOM | v[i].opts, &size);
+        struct segment_command_64 *text = segment(b, size, "__TEXT");
+        struct linkedit_data_command sig;
+        outcome o;
+        text->fileoff = v[i].off;
+        text->filesize = v[i].size;
+        ((struct mach_header_64 *)(void *)b)->filetype = (uint32_t)v[i].filetype;
+        o = sign(b, size, &p);
+        check_signed(&o, &p, "an arm64 image");
+        if (!o.rc && (at = command_at(o.b, o.size, LC_CODE_SIGNATURE))) {
+            memcpy(&sig, o.b + at, sizeof sig);
+            check_superblob(o.b + sig.dataoff, o.b, sig.dataoff, NULL, empty_requirements, 12, 0, exec);
+        }
+        free(b); free(o.b);
+    }
+}
+
+/* Every page signed, the last byte of each, and what the header says of __TEXT. */
+static void read_arm64(void) {
+    static const struct { int at; uint8_t v; int state; const char *why, *label; } v[] = {
+        { 71, 1, MCS_MALFORMED, "executable segment", "another offset" },
+        { 79, 1, MCS_MALFORMED, "executable segment", "another size" },
+        { 64, 0x80, MCS_MALFORMED, "executable segment", "an offset past 2^63" },
+        { 87, 0, MCS_MALFORMED, "executable segment", "a program not said to be one" },
+        { 87, 3, MCS_VALID, "", "another flag beside the program's" } };
+    mcs_params p = { "a.b" };
+    outcome o = sign_new(GI_ARM64 | GI_ROOM, &p), dylib = sign_new(GI_ARM64 | GI_ROOM | GI_DYLIB, &p);
+    size_t i, limit;
+    uint8_t *d;
+    mcs_info got;
+    CHECK(o.rc == 0 && dylib.rc == 0, "an arm64 image is not signed: %s%s", o.why, dylib.why);
+    if (o.rc || dylib.rc) return;
+    limit = ((struct linkedit_data_command *)(void *)(o.b + command_at(o.b, o.size, LC_CODE_SIGNATURE)))->dataoff;
+    for (i = 4095; i < limit; i += 4096) {
+        char want[24];
+        snprintf(want, sizeof want, "page %d", (int)(i / 4096));
+        o.b[i] ^= 1;
+        got = read_image(o.b, o.size);
+        CHECK(got.state == MCS_STALE && !strcmp(got.why, want), "arm64 byte %d: state %d (%s)", (int)i, got.state, got.why);
+        o.b[i] ^= 1;
+    }
+    d = o.b + limit + be32(o.b + limit + 16);
+    for (i = 0; i < sizeof v / sizeof *v; i++) {
+        uint8_t was = d[v[i].at];
+        d[v[i].at] = v[i].v;
+        got = read_image(o.b, o.size);
+        CHECK(got.state == v[i].state && strstr(got.why, v[i].why), "arm64, %s: state %d (%s)", v[i].label, got.state, got.why);
+        d[v[i].at] = was;
+    }
+    memcpy(segment(o.b, o.size, "__TEXT")->segname, "__TEXX", 6);
+    got = read_image(o.b, o.size);
+    CHECK(got.state == MCS_MALFORMED && strstr(got.why, "executable segment"), "arm64 without __TEXT: state %d (%s)", got.state, got.why);
+    memcpy(segment(o.b, o.size, "__TEXX")->segname, "__TEXT", 6);
+    memset(d + 64, 0, 24);          /* nothing said */
+    got = read_image(o.b, o.size);
+    CHECK(got.state == MCS_VALID, "arm64, no executable segment: state %d (%s)", got.state, got.why);
+    limit = ((struct linkedit_data_command *)(void *)(dylib.b + command_at(dylib.b, dylib.size, LC_CODE_SIGNATURE)))->dataoff;
+    d = dylib.b + limit + be32(dylib.b + limit + 16);
+    d[87] = 1;
+    got = read_image(dylib.b, dylib.size);
+    CHECK(got.state == MCS_MALFORMED && strstr(got.why, "executable segment"), "a dylib said to be a program: state %d (%s)", got.state, got.why);
+    free(o.b); free(dylib.b);
+}
+
+/* Every byte of an arm64 signature, flipped, and every length, count and offset of it at its extremes. */
+static void read_arm64_hostile(void) {
+    static const uint32_t values[] = { 0, 1, 0x7fffffff, 0xffffffffu };
+    mcs_params p = { "a.b" };
+    outcome o = sign_new(GI_ARM64 | GI_ROOM, &p);
+    size_t i, k, used;
+    uint8_t *sig;
+    mcs_info got;
+    CHECK(o.rc == 0, "an arm64 image is not signed: %s", o.why);
+    if (o.rc) return;
+    sig = o.b + ((struct linkedit_data_command *)(void *)(o.b + command_at(o.b, o.size, LC_CODE_SIGNATURE)))->dataoff;
+    used = be32(sig + 4);
+    CHECK(be32(sig + 16) == 36, "the CodeDirectory is at %u", be32(sig + 16));
+    for (i = 0; i < used; i++) {
+        size_t in = i - 36;         /* in the CodeDirectory */
+        /* Not judged: the wrapper made a slot of no meaning, the version's low byte, every flag but the ad hoc one,
+         * platform, two spare fields, the team, every flag of the executable segment but a program's, the identifier,
+         * which nothing repeats, and Info.plist's hash. */
+        int known = (i >= 28 && i < 32) || in == 11 || (in >= 12 && in < 16) || in == 38 || (in >= 40 && in < 44) ||
+                    (in >= 48 && in < 56) || (in >= 80 && in < 87) || (in >= 88 && in < 91) || (in >= 124 && in < 156);
+        sig[i] ^= 0xff;
+        got = read_image(o.b, o.size);
+        CHECK(known || got.state != MCS_VALID, "byte %d of an arm64 signature is not judged", (int)i);
+        sig[i] ^= 0xff;
+    }
+    for (i = 0; i + 4 <= 36 + 92; i += 4) for (k = 0; k < 4; k++) {
+        uint8_t was[4];
+        memcpy(was, sig + i, 4);
+        put32(sig + i, values[k]);
+        got = read_image(o.b, o.size);      /* never a read outside the image */
+        CHECK(got.state == MCS_VALID || got.why[0], "arm64 signature, %08x at %d: no reason", values[k], (int)i);
+        memcpy(sig + i, was, 4);
+    }
+    free(o.b);
 }
 
 static void sign_keeps_the_rest(void) {
@@ -832,12 +990,6 @@ static void sign_binds_an_embedded_plist(void) {
         CHECK(c.rc == 0 && !same(&a, &c), "grow %d: a given Info.plist does not win", grow);
         free(a.b); free(b.b); free(c.b);
     }
-}
-
-static struct segment_command_64 *segment(uint8_t *b, size_t size, const char *name) {
-    mi_image im;
-    if (mi_wrap(b, size, &im) != 0) { printf("FAIL: the image is no Mach-O\n"); exit(1); }
-    return mi_find_segment(&im, name);
 }
 
 /* What signing drops with `extra` more bytes in __LINKEDIT, all zero but byte `at`, if any. Signing again drops none. */
@@ -911,6 +1063,44 @@ static void refuses_new(int opts, const char *reason, const char *label) {
     free(b);
 }
 
+static void sign_refuses_arm64(void) {
+    static const uint32_t subtypes[] = { 1, 2, 0x80000002u, 0x80000000u };
+    static const uint64_t ranges[][2] = {   /* __TEXT's fileoff and filesize */
+        { 0, 0x4100 }, { 0x4100, 0 }, { (uint64_t)-8, 16 }, { 8, (uint64_t)-8 }, { 0, UINT64_MAX } };
+    mcs_params p = { "a.b" }, sha1_only = { "a.b", .sha1_only = 1 }, roomy = { "a.b", .room = 0x4000 };
+    size_t size, i;
+    uint8_t *b;
+    refuses_new(GI_ARM64, "no room for the load command", "an arm64 program with a full header");
+    refuses_new(GI_ARM64 | GI_DYLIB, "no room for the load command", "an arm64 dylib with a full header");
+
+    b = gi_image(GI_ARM64 | GI_ROOM, &size);
+    refuses(b, size, &sha1_only, "SHA-256", "SHA-1 alone for arm64");
+    for (i = 0; i < sizeof subtypes / sizeof *subtypes; i++) {
+        ((struct mach_header_64 *)(void *)b)->cpusubtype = (int)subtypes[i];
+        refuses(b, size, &p, subtypes[i] & 2 ? "arm64e" : "subtype", "an arm64 image of another subtype");
+    }
+    free(b);
+
+    for (i = 0; i <= sizeof ranges / sizeof *ranges; i++) {      /* mcs_sign alone: mlo_pack refuses most of these too */
+        outcome o = sign_new(GI_ARM64 | GI_ROOM, &p);
+        struct segment_command_64 *text;
+        const char *reason = "__TEXT lies outside";
+        CHECK(o.rc == 0, "an arm64 image is not signed: %s", o.why);
+        text = segment(o.b, o.size, "__TEXT");
+        if (i < sizeof ranges / sizeof *ranges) { text->fileoff = ranges[i][0]; text->filesize = ranges[i][1]; }
+        else { memcpy(text->segname, "__TEXX", 6); reason = "no __TEXT"; }
+        o.rc = mcs_sign(&o.b, &o.size, &p, o.why, sizeof o.why);
+        CHECK(o.rc == MR_REFUSED && strstr(o.why, reason), "arm64 __TEXT %d: %d ('%s'), not '%s'", (int)i, o.rc, o.why, reason);
+        free(o.b);
+    }
+
+    b = gi_image(GI_ARM64 | GI_ROOM | GI_AFTER, &size);
+    { outcome o = sign(b, size, &roomy); check_signed(&o, &roomy, "a segment straight after an arm64 __LINKEDIT"); free(o.b); }
+    segment(b, size, "__AFTER")->vmaddr -= 0x1000;      /* what is left is five pages of 4 KB, and two of 16 KB are needed */
+    refuses(b, size, &roomy, "overlap", "an arm64 signature that reaches the next segment");
+    free(b);
+}
+
 static void sign_refuses_images(void) {
     mcs_params p = { "a.b" }, roomy = { "a.b", .room = 0x1000 };
     size_t size, at;
@@ -931,8 +1121,6 @@ static void sign_refuses_images(void) {
     h->filetype = MH_OBJECT;
     refuses(b, size, &p, "an object", "an object");
     h->filetype = MH_EXECUTE;
-    h->cputype = CPU_TYPE_ARM64;
-    refuses(b, size, &p, "codesign", "an arm64 image");
     h->cputype = 0x01000012;
     refuses(b, size, &p, "x86_64", "a ppc64 image");
     h->cputype = CPU_TYPE_X86_64;
@@ -956,6 +1144,8 @@ static void sign_refuses_images(void) {
     { mi_image im; mi_wrap(b, size, &im); mi_find_segment(&im, "__TEXT")->vmsize = 0x2000; }
     refuses(b, size, &p, "overlap", "a segment that reaches into __LINKEDIT");
     free(b);
+
+    sign_refuses_arm64();
 
     b = gi_image(GI_ROOM | GI_PLIST, &size);
     { mi_image im; mi_wrap(b, size, &im); mi_find_section(&im, "__TEXT", "__info_plist")->size = (uint64_t)-1; }
@@ -1007,15 +1197,24 @@ static void sign_refuses_ranges_that_wrap(void) {
 }
 
 /* Every 32-bit and every 64-bit field of the header and the load commands at boundary values, over images that have
- * room, must grow, and are signed: refused, or signed so that mcs_read accepts it. */
+ * room, must grow, and are signed, of either CPU: refused, or signed so that mcs_read accepts it. */
 static void sign_survives_any_field(void) {
     mcs_params p = { "a.b" };
     int k, tried = 0, taken = 0, quiet = dup(2), null = open("/dev/null", O_WRONLY);
     dup2(null, 2);      /* what a grow says of itself */
-    for (k = 0; k < 5; k++) {
+    for (k = 0; k < 8; k++) {
+        static const int arm64[] = { GI_ROOM | GI_PLIST, GI_DYLIB | GI_ROOM | GI_AFTER, GI_ROOM };
         size_t size, end, at, width, v;
-        uint8_t *b = k == 0 ? gi_image(GI_ROOM | GI_PLIST, &size) : k == 1 ? gi_image(0, &size) : k == 2 ? gi_image(GI_DYLIB, &size) :
+        uint8_t *b = k >= 5 ? gi_image(GI_ARM64 | arm64[k - 5], &size) :
+                     k == 0 ? gi_image(GI_ROOM | GI_PLIST, &size) : k == 1 ? gi_image(0, &size) : k == 2 ? gi_image(GI_DYLIB, &size) :
                      k == 3 ? ci_image(&p, &size) : gi_image(GI_ROOM | GI_DYLIB | GI_AFTER, &size);
+        if (k == 7) {
+            outcome o = sign(b, size, &p);
+            CHECK(o.rc == 0, "an arm64 image is not signed: %s", o.why);
+            free(b);
+            b = o.b;
+            size = o.size;
+        }
         end = sizeof(struct mach_header_64) + ((struct mach_header_64 *)(void *)b)->sizeofcmds;
         for (width = 4; width <= 8; width += 4) for (at = 0; at + width <= end; at += width) {
             uint64_t was = 0, top = width == 4 ? 0xffffffffu : UINT64_MAX;
@@ -1118,6 +1317,7 @@ int main(void) {
     requirement_identifier();
     build_layout();
     build_dual();
+    build_arm64();
     build_room();
     build_is_deterministic();
     read_valid();
@@ -1135,6 +1335,10 @@ int main(void) {
     read_hostile_fields();
     read_flipped_bytes();
     sign_images();
+    sign_fills_a_page();
+    sign_describes_arm64();
+    read_arm64();
+    read_arm64_hostile();
     sign_keeps_the_rest();
     sign_grows();
     sign_keeps_a_stamp();

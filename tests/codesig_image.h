@@ -1,5 +1,5 @@
 /* tests/codesig_image.h -- a small x86_64 Mach-O, unsigned or signed by src/codesig.c, for codesig_test.c and
- * codesign_image.c; and an unsigned one whose header can grow. Nothing here is ever run. */
+ * codesign_image.c; and an unsigned one, x86_64 or arm64, whose header can grow where grow.c grows it. Nothing here is ever run. */
 #ifndef CODESIG_IMAGE_H
 #define CODESIG_IMAGE_H
 #include "codesig.h"
@@ -49,6 +49,7 @@ static uint8_t *ci_image(const mcs_params *p, size_t *size) {
 #define GI_BAD_INIT  16     /* an initializer that is no function: mg_plausible refuses it */
 #define GI_AFTER     32     /* a zero-fill segment one page past __LINKEDIT */
 #define GI_PLIST     64     /* a __TEXT,__info_plist section that holds GI_PLIST_TEXT */
+#define GI_ARM64    128     /* arm64, with pages of 16 KB; its header cannot grow */
 #define GI_PLIST_TEXT "<plist/>"
 
 static void *gi_command(uint8_t *b, uint32_t cmd, uint32_t size) {
@@ -75,7 +76,8 @@ static struct segment_command_64 *gi_segment(uint8_t *b, const char *name, uint6
 static uint8_t *gi_image(int opts, size_t *size) {
     static const char strings[] = "\0_f";
     uint64_t base = opts & GI_DYLIB ? 0 : 0x100000000ULL, first;
-    size_t total = 0x1000 + 8 + sizeof(struct nlist_64) + sizeof strings;
+    uint32_t page = opts & GI_ARM64 ? 0x4000 : 0x1000;
+    size_t total = page + 8 + sizeof(struct nlist_64) + sizeof strings;
     uint8_t *b = calloc(1, total);
     struct mach_header_64 *h = (struct mach_header_64 *)(void *)b;
     struct segment_command_64 *text;
@@ -88,14 +90,14 @@ static uint8_t *gi_image(int opts, size_t *size) {
     int i;
     if (!b) abort();
     h->magic = MH_MAGIC_64;
-    h->cputype = CPU_TYPE_X86_64;
-    h->cpusubtype = 3;
+    h->cputype = opts & GI_ARM64 ? CPU_TYPE_ARM64 : CPU_TYPE_X86_64;
+    h->cpusubtype = opts & GI_ARM64 ? 0 : 3;
     h->filetype = opts & GI_DYLIB ? MH_DYLIB : MH_EXECUTE;
     h->flags = MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | (opts & GI_DYLIB ? 0 : MH_PIE);
     if (!(opts & (GI_DYLIB | GI_NO_ZERO))) gi_segment(b, "__PAGEZERO", 0, base, 0, 0, 0);
-    text = gi_segment(b, "__TEXT", base, 0x1000, 0, 0x1000, opts & GI_PLIST ? 3 : 2);
-    gi_segment(b, "__LINKEDIT", base + 0x1000, 0x1000, 0x1000, total - 0x1000, 0);
-    if (opts & GI_AFTER) gi_segment(b, "__AFTER", base + 0x3000, 0x1000, 0, 0, 0);
+    text = gi_segment(b, "__TEXT", base, page, 0, page, opts & GI_PLIST ? 3 : 2);
+    gi_segment(b, "__LINKEDIT", base + page, page, page, total - page, 0);
+    if (opts & GI_AFTER) gi_segment(b, "__AFTER", base + 3 * page, page, 0, 0, 0);
     if (opts & GI_DYLIB) {
         struct dylib_command *id = gi_command(b, LC_ID_DYLIB, sizeof *id + 16);
         id->dylib.name.offset = sizeof *id;
@@ -103,7 +105,7 @@ static uint8_t *gi_image(int opts, size_t *size) {
     }
     gi_command(b, LC_DYLD_INFO_ONLY, sizeof(struct dyld_info_command));     /* nothing to rebase or bind */
     st = gi_command(b, LC_SYMTAB, sizeof *st);
-    st->symoff = 0x1008; st->nsyms = 1;
+    st->symoff = page + 8; st->nsyms = 1;
     st->stroff = (uint32_t)(st->symoff + sizeof *n); st->strsize = sizeof strings;
     ds = gi_command(b, LC_DYSYMTAB, sizeof *ds);
     ds->nextdefsym = 1;
@@ -112,7 +114,7 @@ static uint8_t *gi_image(int opts, size_t *size) {
     for (i = 0; i < 16; i++) u->uuid[i] = (uint8_t)(0x10 + i);
     if (opts & GI_STAMPED) { u->uuid[0] = 0xdd; u->uuid[1] = 0x0c; u->uuid[6] = 0x46; u->uuid[8] = 0x88; }
     fs = gi_command(b, LC_FUNCTION_STARTS, sizeof *fs);
-    fs->dataoff = 0x1000; fs->datasize = 8;
+    fs->dataoff = page; fs->datasize = 8;
 
     first = sizeof *h + h->sizeofcmds + (opts & GI_ROOM ? 64 : 0);
     s = (struct section_64 *)(text + 1);
@@ -135,9 +137,9 @@ static uint8_t *gi_image(int opts, size_t *size) {
     memset(b + first, 0x90, 0x20);
     b[first + 0x1f] = 0xc3;
     { uint32_t init = (uint32_t)first + (opts & GI_BAD_INIT ? 4 : 0); memcpy(b + first + 0x20, &init, 4); }
-    b[0x1000] = (uint8_t)(0x80 | (first & 0x7f));       /* the one function start, a ULEB128 */
-    b[0x1001] = (uint8_t)(first >> 7);
-    n = (struct nlist_64 *)(void *)(b + 0x1008);
+    b[page] = (uint8_t)(0x80 | (first & 0x7f));       /* the one function start, a ULEB128 */
+    b[page + 1] = (uint8_t)(first >> 7);
+    n = (struct nlist_64 *)(void *)(b + page + 8);
     n->n_un.n_strx = 1; n->n_type = N_SECT | N_EXT; n->n_sect = 1; n->n_value = base + first;
     memcpy(b + st->stroff, strings, sizeof strings);
     *size = total;

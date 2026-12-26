@@ -14,7 +14,10 @@ typedef struct {
     const uint8_t *requirements;   /* a whole 0xfade0c01 blob, or NULL: an empty one */
     size_t         requirements_len;
     size_t         room;           /* unused bytes kept after the signature */
-    int            sha1_only;      /* leave out the SHA-256 alternate */
+    int            sha1_only;      /* leave out the SHA-256 alternate; mcs_sign refuses it for arm64 */
+    /* mcs_sign sets these from the image. */
+    uint64_t       exec_base, exec_limit, exec_flags;      /* arm64 alone: __TEXT's bytes in the file; 1 for a program */
+    int            arm64;          /* one CodeDirectory, SHA-256, in slot 0, and pages of 16 KB in memory */
 } mcs_params;
 
 /* Bytes that a signature of `limit` bytes of code reserves: the superblob plus room, rounded up to 16. */

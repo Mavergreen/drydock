@@ -23,7 +23,7 @@ It runs on macOS and Linux, and gives the same bytes and the same answer on each
 .SH COMMANDS
 .TP
 \fBsign\fR \fIOPTIONS INPUT OUTPUT\fR
-Writes \fIOUTPUT\fR, a copy of \fIINPUT\fR in which every x86_64 slice is signed ad hoc, and says so on standard error.
+Writes \fIOUTPUT\fR, a copy of \fIINPUT\fR in which every x86_64 and arm64 slice is signed ad hoc, and says so on standard error.
 A signature that is there already is replaced.
 \fIINPUT\fR is never written, and \fIOUTPUT\fR is written only when the exit status is 0.
 An \fIINPUT\fR that starts with \fB\-\fR goes after \fB\-\-\fR.
@@ -52,6 +52,7 @@ Takes the requirements from \fIFILE\fR, a compiled blob: magic number 0xfade0c01
 .TP
 \fB\-\-digest sha1\fR
 Leaves out the SHA-256 CodeDirectory.
+An \fIINPUT\fR with an arm64 slice, which is signed with SHA-256 alone, is refused.
 .TP
 \fB\-\-room\fR \fIBYTES\fR
 Reserves up to 1048576 more bytes, zeros, after the signature.
@@ -66,11 +67,18 @@ The output depends only on \fIINPUT\fR, the options and the files they name.
 So to learn whether a signed file is a given original, sign the original again with the same options and compare the two.
 Deleting the signature does not give the original back.
 .PP
-The signature is a CodeDirectory of SHA-1 hashes in slot 0, and one of SHA-256 hashes beside it in slot 0x1000.
+The signature of an x86_64 slice is a CodeDirectory of SHA-1 hashes in slot 0, and one of SHA-256 hashes beside it in slot 0x1000.
 SHA-1 is always there, and first, because 10.9 enforces no other: see \fBTHE ANSWER\fR for the measurement.
+.PP
+An arm64 slice gets one CodeDirectory, of SHA-256 hashes, in slot 0.
+Its version is 0x20400, which also says where \fB__TEXT\fR lies in the file and whether the file is a program, as in arm64 files that a linker signed.
+.PP
+UNVERIFIED: that modern macOS accepts and runs what \fBsign\fR signs, x86_64 or arm64.
+\fItests/apple_silicon_signing_test.sh\fR asks it.
 .PP
 Before it signs, \fBsign\fR puts \fB__LINKEDIT\fR in the order \fBcodesign_allocate\fR wants, which drops bytes there that no load command names, and says how many.
 A header without room for the signature\(aqs load command grows as \fBdrydock\-macho\-rewrite\fR grows it, or \fIINPUT\fR is refused.
+An arm64 header cannot grow, but \fBld\fR gives an arm64 file a signature, and so the load command, unasked.
 Growing a dylib gives it a new UUID; one that \fBdrydock\-macho\-rewrite\fR had stamped is stamped again.
 .PP
 \fBsign\fR never writes entitlements, a certificate, flags other than ad hoc, or the seal over a bundle\(aqs other files, and never keeps those of a signature it replaces.
@@ -83,13 +91,14 @@ The report has a line for each slice, headed as \fBverify\fR\(aqs are, with \fIO
 slice x86_64: signed ad hoc as org.example.app: sha1+sha256, 556 bytes, 560 reserved
 slice x86_64: __LINKEDIT re\-packed, 1,200 unreferenced bytes dropped
 slice x86_64: replaced the signature of com.example.old; its entitlements are not kept; its flags (kill) are not kept
+slice arm64: signed ad hoc as org.example.app: sha256, 384 bytes, 384 reserved
 slice i386: not signed: 32-bit, passed through unchanged
 .fi
 .PP
 A replaced signature that breaks the format\(aqs rules is \fBa malformed signature\fR, without its identifier.
 The line also says when the old signature had a resource seal, requirements or a hash of Info.plist that the new one lacks or has otherwise.
 .PP
-\fBsign\fR refuses an object, an archive, a file without a 64-bit slice, and a file with an arm64 slice, for which use \fBcodesign\fR.
+\fBsign\fR refuses an object, an archive, a file without a 64-bit slice, and a file with an arm64e or arm64_32 slice, for which use \fBcodesign\fR.
 It also refuses a fat file with a byte other than zero that is in no slice, because that byte would be lost.
 .PP
 A 32-bit slice stays unsigned, and plain \fBcodesign \-v\fR judges every slice.
@@ -119,6 +128,7 @@ When the identifier cannot be read, the line is only \fBmalformed (WHY)\fR.
 \fBpage N\fR is the first page that differs, counted from 0 as \fBcodesign \-dvvvvvv\fR counts them.
 .PP
 \fBmalformed\fR means that the signature breaks the format\(aqs rules, or uses something \fBverify\fR does not support, such as a hash that is neither SHA-1 nor SHA-256.
+An arm64 signature is malformed too if it says something else of \fB__TEXT\fR or the file type than the file does.
 A signature whose CodeDirectories have different identifiers is malformed too, though 10.9\(aqs \fBcodesign\fR accepts it.
 .PP
 An x86_64 signature whose first CodeDirectory, the one in slot 0, is not SHA-1 also says \fB10.9 does not enforce it\fR, even with SHA-1 beside it.

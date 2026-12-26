@@ -123,6 +123,9 @@ struct mc_build_version { uint32_t cmd, cmdsize, platform, minos, sdk, ntools; }
 #ifndef CPU_TYPE_ARM64
 #define CPU_TYPE_ARM64 ((cpu_type_t)(CPU_TYPE_ARM | CPU_ARCH_ABI64))
 #endif
+#ifndef CPU_TYPE_ARM64_32
+#define CPU_TYPE_ARM64_32 ((cpu_type_t)(CPU_TYPE_ARM | 0x02000000))
+#endif
 #ifndef CPU_SUBTYPE_ARM64_ALL
 #define CPU_SUBTYPE_ARM64_ALL ((cpu_subtype_t)0)
 #endif

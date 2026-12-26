@@ -15,6 +15,12 @@
 #   the signature removed by `load-command delete codesig`, it is refused,
 #   by SIGKILL or by dyld's abort (134); re-signed by `codesign -s - -f`, it
 #   runs. Linked dylib and program alike.
+# - arm64: the edit, signed by `drydock-codesign sign`, is accepted by
+#   `codesign --verify --strict` and runs; with one byte changed after that,
+#   `codesign --verify` refuses it. An x86_64 program, and a fat file of both,
+#   are signed and judged the same way; the x86_64 code is never run.
+#   For each, the log has `codesign -dvvv` of ours beside that of the same
+#   file signed by `codesign -s -`, and both CodeDirectories' first bytes.
 # - Built without the pad (32 bytes is ld's), an arm64 dylib or program is
 #   refused by Drydock itself, saying why, and nothing is written.
 #
@@ -37,7 +43,10 @@ set -u
 BIN="${1:?usage: apple_silicon_signing_test.sh <bindir>}"
 BIN=$(cd "$BIN" && pwd) || exit 1
 DMR="$BIN/drydock-macho-rewrite"
-[ -x "$DMR" ] || { echo "apple_silicon_signing_test: $DMR not found or not executable" >&2; exit 1; }
+DCS="$BIN/drydock-codesign"
+for f in "$DMR" "$DCS"; do
+    [ -x "$f" ] || { echo "apple_silicon_signing_test: $f not found or not executable" >&2; exit 1; }
+done
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib/toolchain.sh"
 . "$ROOT/tests/lib/exec-arch.sh"
@@ -117,6 +126,7 @@ state() {
     stripped) edit "$2" "$3.e" "$APPEND" && edit "$3.e" "$3" 'load-command delete codesig' &&
               { signed "$3" && return 1; return 0; } ;;
     resigned) edit "$2" "$3" "$APPEND" && codesign -s - -f "$3" >/dev/null 2>&1 && valid "$3" ;;
+    ours)     edit "$2" "$3.e" "$APPEND" && "$DCS" sign --identifier org.example.ours "$3.e" "$3" 2>"$3.sign.dd" ;;
     esac
 }
 
@@ -144,6 +154,9 @@ expect() {
         ok "$1: $4 (exit $rc)"
     else
         bad "$1" "expected $4, got exit $rc, stdout '$(tr '\n' ' ' <"$2/stdout")', stderr '$(head -c 300 "$2/stderr" | tr '\n' ' ')'"
+        echo "INFO $1: what the kernel logged of code signing in the last 2 minutes:"
+        log show --last 2m --style compact --predicate \
+            'eventMessage CONTAINS "AMFI" OR eventMessage CONTAINS "CODE SIGNING"' 2>&1 | tail -20
     fi
 }
 
@@ -176,6 +189,46 @@ alone() {
     state "$3" "$src" "$d/self" ||
         { bad "$1" "could not make a $3 self: $(cat "$d"/*.dd 2>/dev/null)"; return; }
     expect "$1" "$d" self "$4"
+}
+
+# directory FILE: the superblob's index and the first 128 bytes of slot 0's CodeDirectory, of a thin FILE
+directory() {
+    sig=$("$OTOOL" -l "$1" | awk '/LC_CODE_SIGNATURE/ { f = 1 } f && $1 == "dataoff" { print $2; exit }')
+    [ -n "$sig" ] || { echo "no LC_CODE_SIGNATURE"; return; }
+    at=$(od -An -tx1 -j $((sig + 16)) -N 4 "$1" | tr -d ' \n')
+    echo "superblob at $sig:"
+    od -An -v -tx1 -j "$sig" -N 48 "$1" | awk 'NF { $1 = $1; printf "%3d %s\n", 16 * (NR - 1), $0 }'
+    echo "CodeDirectory at $sig + $((0x$at)):"
+    od -An -v -tx1 -j $((sig + 0x$at)) -N 128 "$1" | awk 'NF { $1 = $1; printf "%3d %s\n", 16 * (NR - 1), $0 }'
+}
+
+# beside LEFT RIGHT: two files, side by side
+beside() { paste "$1" "$2" | awk -F '\t' '{ printf "  %-88s | %s\n", $1, $2 }'; }
+
+# judged NAME FILE: FILE, unsigned or with a stale signature, signed by drydock-codesign as FILE.ours: codesign accepts
+# that, and refuses it with byte 4196, in the header's pad, changed
+judged() {
+    cp "$2" "$2.theirs" && codesign -s - -f -i org.example.ours "$2.theirs" >"$2.cs" 2>&1 ||
+        bad "$1" "codesign -s - cannot sign it: $(cat "$2.cs")"
+    "$DCS" sign --identifier org.example.ours "$2" "$2.ours" 2>"$2.dcs" ||
+        { bad "$1" "drydock-codesign sign, exit $?: $(cat "$2.dcs")"; return; }
+    sed 's/^/INFO /' "$2.dcs"
+    for f in ours theirs; do codesign -dvvv "$2.$f" 2>&1 | grep -v ^Executable= >"$2.$f.dv"; done
+    echo "INFO $1: codesign -dvvv, drydock-codesign's | codesign -s -'s"
+    beside "$2.ours.dv" "$2.theirs.dv"
+    if [ "$("$LIPO" -archs "$2" | wc -w)" -eq 1 ]; then     # each slice of the fat file is also a row of its own
+        for f in ours theirs; do directory "$2.$f" >"$2.$f.cd"; done
+        echo "INFO $1: bytes, drydock-codesign's | codesign -s -'s"
+        beside "$2.ours.cd" "$2.theirs.cd"
+    fi
+    vrc=0; codesign --verify --strict --verbose=4 "$2.ours" >"$2.v" 2>&1 || vrc=$?
+    if [ "$vrc" = 0 ]; then ok "$1: codesign --verify --strict accepts it"
+    else bad "$1" "codesign --verify --strict, exit $vrc: $(cat "$2.v")"; fi
+    cp "$2.ours" "$2.flipped" && printf '\377' | dd of="$2.flipped" bs=1 seek="${3:-4196}" conv=notrunc 2>/dev/null
+    vrc=0; codesign --verify "$2.flipped" >"$2.v" 2>&1 || vrc=$?
+    if cmp -s "$2.ours" "$2.flipped"; then bad "$1, a byte changed" "the byte was 0xff already"
+    elif [ "$vrc" != 0 ]; then ok "$1, a byte changed: codesign --verify refuses it, exit $vrc: $(tr '\n' ' ' <"$2.v")"
+    else bad "$1, a byte changed" "codesign --verify accepts it"; fi
 }
 
 # control ARCH TRANSLATED: the unedited subjects run, translated or not
@@ -228,6 +281,29 @@ else
 fi
 linked "arm64 linked, re-signed"   arm64 resigned runs
 alone  "arm64 program, re-signed"  arm64 resigned runs
+
+j=$T/judged; mkdir -p "$j" || exit 1
+for f in self libfoo.dylib; do
+    edit "$T/base/arm64/$f" "$j/$f" "$APPEND" || bad "arm64 $f" "cannot edit it: $(cat "$j/$f.dd")"
+    judged "arm64 $f, signed by drydock-codesign" "$j/$f"
+done
+linked "arm64 linked, signed by drydock-codesign"  arm64 ours runs
+alone  "arm64 program, signed by drydock-codesign" arm64 ours runs
+echo "INFO arm64 program, signed by drydock-codesign: $(tr '\n' ' ' <"$d/stdout")"
+if "$CC" -O1 "$PAD" -o "$j/x86.in" probe.c && edit "$j/x86.in" "$j/x86" "$APPEND"; then
+    judged "x86_64 program, signed by drydock-codesign" "$j/x86"
+    if "$LIPO" -create "$j/x86" "$j/self" -output "$j/fat"; then
+        # 16384 + 4196 is in the pad of a first slice at 4096 or 16384
+        judged "fat program, signed by drydock-codesign" "$j/fat" 20580
+        run "$j" fat.ours
+        if is runs "$j" ok; then ok "fat program, signed by drydock-codesign: its arm64 slice runs"
+        else bad "fat program, signed by drydock-codesign" "exit $rc, stderr '$(cat "$j/stderr")'"; fi
+    else
+        bad "fat program" "lipo cannot make it"
+    fi
+else
+    bad "x86_64 program" "cannot build and edit it: $(cat "$j/x86.dd" 2>/dev/null)"
+fi
 
 build "$T/build/arm64-nopad" || { echo "apple_silicon_signing_test: building the unpadded arm64 subjects failed" >&2; exit 1; }
 for f in libfoo.dylib:'only an x86_64 dylib or bundle can be grown' self:'which arm64 cannot load'; do

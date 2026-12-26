@@ -3,6 +3,7 @@
 #include "codesig.h"
 #include "grow.h"
 #include "linkedit_order.h"
+#include "mach_compat.h"
 #include "rewrite.h"
 #include "uuid.h"
 #include <CommonCrypto/CommonDigest.h>
@@ -14,11 +15,11 @@
 
 #define PAGE_LOG2 12
 #define PAGE_BYTES       ((uint64_t)1 << PAGE_LOG2)
-#define DIRECTORY_HEAD   48         /* a CodeDirectory of version 0x20100, magic and length included */
 #define SPECIAL_SLOTS    2          /* -2 the requirements, -1 Info.plist */
 #define WRAPPER_BYTES    8
 
 #define FLAG_ADHOC       0x2u
+#define EXEC_MAIN_BINARY 0x1u
 
 #define MAGIC_SUPERBLOB    0xfade0cc0u
 #define MAGIC_DIRECTORY    0xfade0c02u
@@ -51,21 +52,36 @@ static void put32(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
 }
 
+static void put64(uint8_t *p, uint64_t v) { put32(p, (uint32_t)(v >> 32)); put32(p + 4, (uint32_t)v); }
+
+/* The bytes of a CodeDirectory before its identifier, magic and length included. */
+static uint32_t fixed_header(uint32_t version) {
+    return version >= 0x20600 ? 108 : version >= 0x20500 ? 96 : version >= 0x20400 ? 88 : version >= 0x20300 ? 64 :
+           version >= 0x20200 ? 52 : version >= 0x20100 ? 48 : 44;
+}
+
+static uint32_t directory_version(const mcs_params *p) { return p->arm64 ? 0x20400 : 0x20100; }
+
+/* Slot 0's: 10.9 enforces only SHA-1, and runs no arm64. */
+static const digest *first_digest(const mcs_params *p) { return p->arm64 ? &SHA256_DIGEST : &SHA1_DIGEST; }
+
+static int has_alternate(const mcs_params *p) { return !p->arm64 && !p->sha1_only; }
+
 static size_t page_count(uint64_t limit) { return (size_t)(limit / PAGE_BYTES + (limit % PAGE_BYTES != 0)); }
 
 static size_t directory_size(uint64_t limit, const mcs_params *p, const digest *d) {
-    return DIRECTORY_HEAD + strlen(p->identifier) + 1 + d->size * (SPECIAL_SLOTS + page_count(limit));
+    return fixed_header(directory_version(p)) + strlen(p->identifier) + 1 + d->size * (SPECIAL_SLOTS + page_count(limit));
 }
 
 static size_t requirements_size(const mcs_params *p) {
     return p->requirements ? p->requirements_len : sizeof NO_REQUIREMENTS;
 }
 
-static uint32_t part_count(const mcs_params *p) { return p->sha1_only ? 3 : 4; }
+static uint32_t part_count(const mcs_params *p) { return has_alternate(p) ? 4 : 3; }
 
 static size_t superblob_size(uint64_t limit, const mcs_params *p) {
-    size_t n = 12 + 8 * part_count(p) + directory_size(limit, p, &SHA1_DIGEST) + requirements_size(p) + WRAPPER_BYTES;
-    if (!p->sha1_only) n += directory_size(limit, p, &SHA256_DIGEST);
+    size_t n = 12 + 8 * part_count(p) + directory_size(limit, p, first_digest(p)) + requirements_size(p) + WRAPPER_BYTES;
+    if (has_alternate(p)) n += directory_size(limit, p, &SHA256_DIGEST);
     return n;
 }
 
@@ -76,20 +92,26 @@ size_t mcs_reserved(uint64_t limit, const mcs_params *p) {
 /* Into zeroed bytes. */
 static void put_directory(uint8_t *out, const uint8_t *code, uint64_t limit, const mcs_params *p, const digest *d) {
     size_t name = strlen(p->identifier) + 1, pages = page_count(limit), i;
-    size_t hashes = DIRECTORY_HEAD + name + SPECIAL_SLOTS * d->size;    /* code slot 0; special slots lie below */
+    uint32_t head = fixed_header(directory_version(p));
+    size_t hashes = head + name + SPECIAL_SLOTS * d->size;    /* code slot 0; special slots lie below */
     put32(out, MAGIC_DIRECTORY);
     put32(out + 4, (uint32_t)directory_size(limit, p, d));
-    put32(out + 8, 0x20100);                                            /* version */
+    put32(out + 8, directory_version(p));
     put32(out + 12, FLAG_ADHOC);
     put32(out + 16, (uint32_t)hashes);
-    put32(out + 20, DIRECTORY_HEAD);                                    /* identOffset */
+    put32(out + 20, head);                                              /* identOffset */
     put32(out + 24, SPECIAL_SLOTS);
     put32(out + 28, (uint32_t)pages);
     put32(out + 32, (uint32_t)limit);
     out[36] = d->size;
     out[37] = d->type;
     out[39] = PAGE_LOG2;
-    memcpy(out + DIRECTORY_HEAD, p->identifier, name);
+    if (p->arm64) {
+        put64(out + 64, p->exec_base);
+        put64(out + 72, p->exec_limit);
+        put64(out + 80, p->exec_flags);
+    }
+    memcpy(out + head, p->identifier, name);
     d->hash(p->requirements ? p->requirements : NO_REQUIREMENTS, requirements_size(p), out + hashes - 2 * d->size);
     if (p->info_plist) d->hash(p->info_plist, p->info_plist_len, out + hashes - d->size);
     for (i = 0; i < pages; i++) {
@@ -108,11 +130,11 @@ int mcs_build(const uint8_t *code, uint64_t limit, const mcs_params *p, uint8_t 
     put32(out + 8, count);
 
 #define PART(slot, size) (put32(out + 12 + 8 * i, (slot)), put32(out + 16 + 8 * i, (uint32_t)at), i++, at += (size))
-    put_directory(out + at, code, limit, p, &SHA1_DIGEST);
-    PART(SLOT_DIRECTORY, directory_size(limit, p, &SHA1_DIGEST));
+    put_directory(out + at, code, limit, p, first_digest(p));
+    PART(SLOT_DIRECTORY, directory_size(limit, p, first_digest(p)));
     memcpy(out + at, p->requirements ? p->requirements : NO_REQUIREMENTS, requirements_size(p));
     PART(SLOT_REQUIREMENTS, requirements_size(p));
-    if (!p->sha1_only) {
+    if (has_alternate(p)) {
         put_directory(out + at, code, limit, p, &SHA256_DIGEST);
         PART(SLOT_ALTERNATE, directory_size(limit, p, &SHA256_DIGEST));
     }
@@ -183,13 +205,20 @@ static int blob_at(blob box, uint32_t off, uint32_t least, blob *out) {
     return 0;
 }
 
-static uint32_t fixed_header(uint32_t version) {
-    return version >= 0x20600 ? 108 : version >= 0x20500 ? 96 : version >= 0x20400 ? 88 : version >= 0x20300 ? 64 :
-           version >= 0x20200 ? 52 : version >= 0x20100 ? 48 : 44;
+static uint64_t get64(const uint8_t *p) { return (uint64_t)get32(p) << 32 | get32(p + 4); }
+
+/* Whether an arm64 image's CodeDirectory at `p`, of version 0x20400 or later, says of __TEXT and the file type what
+ * they are. One that says nothing does. */
+static int describes_text(const uint8_t *p, const mi_image *im) {
+    const struct segment_command_64 *text = mi_find_segment(im, "__TEXT");
+    uint64_t base = get64(p + 64), length = get64(p + 72), flags = get64(p + 80);
+    if (!base && !length && !flags) return 1;
+    return text && base == text->fileoff && length == text->filesize &&
+           !!(flags & EXEC_MAIN_BINARY) == (im->hdr->filetype == MH_EXECUTE);
 }
 
 /* The directory `b`, bounds-checked, into *d. Returns 0, or -1 with the reason in *o. */
-static int read_directory(blob b, uint32_t limit, directory *d, mcs_info *o) {
+static int read_directory(blob b, const mi_image *im, uint32_t limit, directory *d, mcs_info *o) {
     const uint8_t *p = b.p;
     uint32_t version = get32(p + 8), hashes = get32(p + 16), identifier = get32(p + 20), covered = get32(p + 32), head, i;
     uint64_t want;
@@ -225,6 +254,8 @@ static int read_directory(blob b, uint32_t limit, directory *d, mcs_info *o) {
     if (d->pages != want) BAD("%u page hashes for %u bytes in pages of %llu", d->pages, covered, (unsigned long long)d->page);
     if (version >= 0x20300 && (get32(p + 56) || (get32(p + 60) && get32(p + 60) != covered)))
         BAD("two lengths of code");
+    if (version >= 0x20400 && im->hdr->cputype == CPU_TYPE_ARM64 && !describes_text(p, im))
+        BAD("its executable segment is not __TEXT, or not of this file type");
 #undef BAD
     if (covered != limit) {
         judge(o, MCS_STALE, "it covers %u of %u bytes", covered, limit);
@@ -267,7 +298,7 @@ static void check_directory(const directory *d, const uint8_t *code, uint32_t li
 
 /* The superblob `box` signs the `limit` bytes of code before it. A slot is taken once, which bounds the
  * work: for each of DIRECTORIES directories, the code once, and SPECIALS_MAX blobs, which may overlap. */
-static void read_superblob(blob box, const uint8_t *code, uint32_t limit, mcs_info *o) {
+static void read_superblob(blob box, const mi_image *im, uint32_t limit, mcs_info *o) {
     blob all, b, dirs[DIRECTORIES], specials[SPECIALS_MAX + 1];
     directory d[DIRECTORIES];
     int have[DIRECTORIES] = { 0 }, wrapper = 0;
@@ -303,7 +334,7 @@ static void read_superblob(blob box, const uint8_t *code, uint32_t limit, mcs_in
             judge(o, MCS_MALFORMED, "a slot for a CodeDirectory holds none");
             continue;
         }
-        have[i] = read_directory(dirs[i], limit, &d[i], o) == 0;
+        have[i] = read_directory(dirs[i], im, limit, &d[i], o) == 0;
         if (i || !have[0]) continue;
         o->slot0 = d[0].digest->type;
         o->flags = get32(dirs[0].p + 12);
@@ -318,7 +349,7 @@ static void read_superblob(blob box, const uint8_t *code, uint32_t limit, mcs_in
         if (have[0] && have[i] && strcmp(d[0].identifier, d[i].identifier))
             judge(o, MCS_MALFORMED, "the CodeDirectories' identifiers differ");
     for (i = 0; i < DIRECTORIES; i++)
-        if (have[i]) check_directory(&d[i], code, limit, specials, o);
+        if (have[i]) check_directory(&d[i], im->buf, limit, specials, o);
 #undef BAD
 }
 
@@ -355,7 +386,7 @@ void mcs_read(const mi_image *im, mcs_info *out) {
         judge(out, MCS_STALE, "%llu bytes follow it", (unsigned long long)(im->size - at.off - at.len));
     box.p = im->buf + at.off;
     box.len = out->reserved = at.len;
-    read_superblob(box, im->buf, at.off, out);
+    read_superblob(box, im, at.off, out);
     if (!out->state) out->state = MCS_VALID;
 }
 
@@ -453,8 +484,9 @@ int mcs_sign(uint8_t **pbuf, size_t *psize, const mcs_params *p, char *why, size
     struct linkedit_data_command *sig;
     struct segment_command_64 *link;
     const struct section_64 *plist;
+    const struct segment_command_64 *text;
     mcs_params bound = *p;
-    uint64_t end;
+    uint64_t end, page;
     uint32_t limit, at = 0;
     reach r;
     mi_image im;
@@ -470,11 +502,21 @@ int mcs_sign(uint8_t **pbuf, size_t *psize, const mcs_params *p, char *why, size
     if (limit % 16 || limit < link->fileoff || limit > *psize || sig->datasize != *psize - limit ||
         limit < sizeof *im.hdr + im.hdr->sizeofcmds)
         REFUSE("the signature is not the last piece of __LINKEDIT, at a multiple of 16");
-    end = limit + (uint64_t)mcs_reserved(limit, p);
+    bound.arm64 = im.hdr->cputype == CPU_TYPE_ARM64;
+    if (bound.arm64) {
+        if (p->sha1_only) REFUSE("SHA-1 alone (--digest sha1) is not for an arm64 image, which is signed with SHA-256");
+        if (!(text = mi_find_segment(&im, "__TEXT"))) REFUSE("the image has no __TEXT");
+        if (text->fileoff > limit || text->filesize > limit - text->fileoff) REFUSE("__TEXT lies outside the signed bytes");
+        bound.exec_base = text->fileoff;
+        bound.exec_limit = text->filesize;
+        bound.exec_flags = im.hdr->filetype == MH_EXECUTE ? EXEC_MAIN_BINARY : 0;
+    }
+    page = bound.arm64 ? 0x4000 : 0x1000;
+    end = limit + (uint64_t)mcs_reserved(limit, &bound);
     if (end > UINT32_MAX) REFUSE(PAST_4GIB);
 
     r.link = link;
-    r.vmsize = (end - link->fileoff + 0xfff) & ~(uint64_t)0xfff;
+    r.vmsize = (end - link->fileoff + page - 1) & ~(page - 1);
     memset(r.hit, 0, sizeof r.hit);
     if (!mi_each_lc(&im, find_overlap, &r)) REFUSE("__LINKEDIT would overlap %s in memory", r.hit);
     if (!p->info_plist && (plist = mi_find_section(&im, "__TEXT", "__info_plist")) && plist->size) {
@@ -508,8 +550,11 @@ int mcs_sign_image(uint8_t **pbuf, size_t *psize, const mcs_params *p, uint64_t 
     if (before > UINT32_MAX) REFUSE("the image is 4 GiB or more, and a signature's lengths are 32 bits");
     if (mi_wrap(*pbuf, *psize, &im) != 0) REFUSE("not a readable 64-bit Mach-O");
     if (im.hdr->filetype == MH_OBJECT) REFUSE("an object is not signed; sign what it is linked into");
-    if (im.hdr->cputype == CPU_TYPE_ARM64) REFUSE("an arm64 image is not signed here; use codesign");
-    if (im.hdr->cputype != CPU_TYPE_X86_64) REFUSE("only an x86_64 image is signed");
+    if (im.hdr->cputype == CPU_TYPE_ARM64) {
+        uint32_t subtype = (uint32_t)im.hdr->cpusubtype;
+        if ((subtype & ~(uint32_t)CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E) REFUSE("an arm64e image is not signed here; use codesign");
+        if (subtype != CPU_SUBTYPE_ARM64_ALL) REFUSE("an arm64 image of subtype 0x%x is not signed here; use codesign", subtype);
+    } else if (im.hdr->cputype != CPU_TYPE_X86_64) REFUSE("only an x86_64 or arm64 image is signed");
 
     if ((u = command(*pbuf, *psize, LC_UUID))) {
         memcpy(uuid, u->uuid, 16);

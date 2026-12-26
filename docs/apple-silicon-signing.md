@@ -161,6 +161,28 @@ runner they were 0x22020001 (no `CS_KILL`), "System Integrity Protection
 status: disabled." and an empty `kern.bootargs`. INFERRED: SIP being off is
 why the default `CS_KILL` and AMFI's refusal of unsigned code are missing.
 
+## Signed by `drydock-codesign`
+
+`drydock-codesign sign` signs an arm64 slice on any host, Linux included: one
+CodeDirectory, SHA-256, in slot 0, version 0x20400, flags 0x2 (ad hoc),
+4,096-byte pages, with `__TEXT`'s range in the file as its executable segment.
+
+- MEASURED on 10.9.5, by reading the files: in 21 arm64 files signed by a
+  linker (`openssl35`'s libraries, `ed25519`'s programs, Go's tools), slot 0
+  has that version, hash, page size and executable segment, with flag 1 in the
+  15 programs and 0 in the 6 libraries. In the 7 arm64 files signed by
+  `codesign`, the pages are 4,096 bytes too, and the 6 with an executable
+  segment give it the same meaning.
+- UNVERIFIED: `codesign --verify --strict` accepts an arm64 program and dylib
+  edited and then signed so, and refuses them with one byte changed.
+- UNVERIFIED: both run.
+- UNVERIFIED: `codesign --verify --strict` accepts an x86_64 program, and a fat
+  file of both, signed so.
+
+`tests/apple_silicon_signing_test.sh` judges the three on GitHub's macos-26
+runner. There a process lacks `CS_KILL` (above), so its running a file shows
+less than `codesign`'s verdict does.
+
 ## Drydock and a default arm64 output
 
 MEASURED: `ld` leaves 32 bytes of header pad in an arm64 output, less than

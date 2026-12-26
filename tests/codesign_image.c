@@ -59,6 +59,8 @@ int main(int argc, char **argv) {
                   !strcmp(kind, "entitled") || !strcmp(kind, "sealed") || !strcmp(kind, "slot4");
     if (p.sha1_only) p.room = 200;
     if (!strcmp(kind, "signable")) b = gi_image(GI_ROOM, &size);
+    else if (!strcmp(kind, "arm64-new")) b = gi_image(GI_ARM64 | GI_ROOM, &size);
+    else if (!strcmp(kind, "arm64-full")) b = gi_image(GI_ARM64, &size);
     else if (!strcmp(kind, "leftover")) {       /* 1,200 bytes in __LINKEDIT that nothing names */
         struct mach_header_64 *h;
         struct segment_command_64 *g;
@@ -75,7 +77,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(kind, "stuck")) b = gi_image(GI_NO_ZERO, &size);
     else b = ci_image(strcmp(kind, "unsigned") ? &p : NULL, &size);
     sig = b + CI_LIMIT;
-    if (!strcmp(kind, "signable") || !strcmp(kind, "leftover") || !strcmp(kind, "growable") || !strcmp(kind, "stuck") || !strcmp(kind, "c1") ||
+    if (!strcmp(kind, "signable") || !strncmp(kind, "arm64-", 6) || !strcmp(kind, "leftover") || !strcmp(kind, "growable") || !strcmp(kind, "stuck") || !strcmp(kind, "c1") ||
         !strcmp(kind, "unsigned") || !strcmp(kind, "sha1") || !strcmp(kind, "dual")) {
         /* as built */
     } else if (!strcmp(kind, "stale")) {
@@ -85,6 +87,7 @@ int main(int argc, char **argv) {
         uint8_t one[4];
         if (!strcmp(kind, "arm64")) {
             ((struct mach_header_64 *)(void *)b)->cputype = CPU_TYPE_ARM64;
+            ((struct mach_header_64 *)(void *)b)->cpusubtype = CPU_SUBTYPE_ARM64_ALL;
             if (mcs_build(b, CI_LIMIT, &p, sig)) return 2;
         }
         memcpy(one, sig + 16, 4);
@@ -99,6 +102,7 @@ int main(int argc, char **argv) {
         sig[7]++;
     } else {
         fprintf(stderr, "usage: codesign_image unsigned|signable|leftover|growable|stuck|sha1|dual|stale|sha256|swapped|arm64|"
+                "arm64-new|arm64-full|"
                 "c1|entitled|sealed|slot4|newline|certificate OUT\n");
         return 2;
     }

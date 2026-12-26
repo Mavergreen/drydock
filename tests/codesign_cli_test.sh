@@ -30,17 +30,21 @@ expect() {
 }
 says() { grep -q -- "$1" "$T/err" && ok "$2" || { bad "$2"; cat "$T/err"; }; }
 
-for k in signable leftover growable stuck c1 entitled sealed slot4 unsigned sha1 dual stale sha256 swapped arm64 newline certificate; do
+for k in signable leftover growable stuck c1 entitled sealed slot4 unsigned sha1 dual stale sha256 swapped arm64 arm64-new arm64-full newline certificate; do
   "$DRYDOCK_CODESIGN_IMAGE" $k $k || { echo "FAIL: cannot build $k"; exit 1; }
 done
 printf 'not a Mach-O, only text that is long enough to hold a header\n' >text
+cp arm64-new arm64e && printf '\2\0\0\200' | dd of=arm64e bs=1 seek=8 conv=notrunc 2>/dev/null
 "$DRYDOCK_PATCH_IMAGE" i386 i386 && "$DRYDOCK_MAKEFAT" fat i386 7 3 12 dual 0x01000007 3 12 \
   && "$DRYDOCK_MAKEFAT" fat-stale dual 0x01000007 3 12 stale 0x01000007 8 12 \
   && "$DRYDOCK_MAKEFAT" fat-unsigned dual 0x01000007 3 12 unsigned 0x0100000c 0 12 \
   && "$DRYDOCK_MAKEFAT" fat32 i386 7 3 12 i386 7 4 12 \
   && "$DRYDOCK_MAKEFAT" fat-odd i386 7 3 0 dual 0x01000007 3 0 \
   && "$DRYDOCK_MAKEFAT" fat-new signable 0x01000007 3 12 i386 7 3 12 \
-  && "$DRYDOCK_MAKEFAT" fat-arm64 signable 0x01000007 3 12 arm64 0x0100000c 0 14 \
+  && "$DRYDOCK_MAKEFAT" fat-arm64 signable 0x01000007 3 12 arm64-new 0x0100000c 0 14 \
+  && "$DRYDOCK_MAKEFAT" fat-arm64e signable 0x01000007 3 12 arm64e 0x0100000c 0x80000002 14 \
+  && "$DRYDOCK_MAKEFAT" fat-arm64_32 signable 0x01000007 3 12 i386 0x0200000c 1 14 \
+  && "$DRYDOCK_MAKEFAT" fat-text-arm64 signable 0x01000007 3 12 text 0x0100000c 0 14 \
   && "$DRYDOCK_MAKEFAT" fat-text signable 0x01000007 3 12 text 0x01000007 8 12 \
   || { echo "FAIL: cannot build the fat files"; exit 1; }
 printf '!<arch>\n' >archive
@@ -179,6 +183,19 @@ resigned "with SHA-256 added" "" $B
 rm -f ../bound; "$C" sign $I signable ../bound 2>/dev/null
 resigned "with requirements and Info.plist where there were none" "" $B
 
+X='signed ad hoc as org.example.new: sha256, 384 bytes, 384 reserved'
+signs "an arm64 file" "../o: $X" $I arm64-new
+expect "... has SHA-256 alone" 0 "../o: ad hoc, identifier org.example.new, sha256, valid" verify ../o
+cp ../o "$T/once"
+rm -f ../again; "$C" sign $I ../o ../again 2>"$T/err" && cmp -s ../again "$T/once" && ok "signing arm64 twice is signing once" \
+  || bad "signing arm64 twice: $(cat "$T/err")"
+signs "a signed arm64 file" "../o: signed ad hoc as org.example.new: sha256, 320 bytes, 320 reserved
+../o: __LINKEDIT re-packed, 256 unreferenced bytes dropped
+../o: replaced the signature of org.example.t" $I arm64
+signs "a fat file, x86_64 and arm64" "slice x86_64: $D
+slice arm64: $X" $I fat-arm64
+expect "... has each by its own rule" 0 "slice x86_64: ad hoc, identifier org.example.new, sha1+sha256, valid
+slice arm64: ad hoc, identifier org.example.new, sha256, valid" verify ../o
 signs "a fat file, x86_64 and i386" "slice x86_64: $D
 slice i386: not signed: 32-bit, passed through unchanged" $I fat-new
 "$C" sign $I growable ../o 2>"$T/err" && grep -q '^LC_CODE_SIGNATURE: grew the header pad by 4096 bytes' "$T/err" \
@@ -222,9 +239,14 @@ stops "empty requirements" 1 "empty: empty" $I --requirements empty signable ../
 stops "requirements longer than their file" 1 "requirements-long: not one whole" $I --requirements requirements-long signable ../o
 stops "requirements cut short" 1 "requirements-short: not one whole" $I --requirements requirements-short signable ../o
 stops "requirements of another kind" 1 "text: not one whole" $I --requirements text signable ../o
-stops "an arm64 file" 1 "use codesign" $I arm64 ../o
-stops "a fat file with an arm64 slice" 1 "slice arm64: .*use codesign" $I fat-arm64 ../o
+stops "--digest sha1 for arm64" 1 "arm64-new: .*--digest sha1.*SHA-256" $I --digest sha1 arm64-new ../o
+stops "--digest sha1 for a fat file with an arm64 slice" 1 "slice arm64: .*--digest sha1.*SHA-256" $I --digest sha1 fat-arm64 ../o
 grep -q 'signed ad hoc' "$T/err" && bad "... and a refused run says it signed a slice" || ok "... and it says of no slice that it is signed"
+stops "an arm64 file with a full header" 1 "no room for the load command" $I arm64-full ../o
+stops "an arm64e file" 1 "arm64e: an arm64e image.*use codesign" $I arm64e ../o
+stops "a fat file with an arm64e slice" 1 "slice arm64e: an arm64e image.*use codesign" $I fat-arm64e ../o
+stops "a fat file with an arm64_32 slice" 1 "slice cputype 0x200000c: an arm64_32 image.*use codesign" $I fat-arm64_32 ../o
+stops "an arm64 slice that is no Mach-O" 1 "slice arm64: not a 64-bit Mach-O" $I fat-text-arm64 ../o
 stops "an i386 file" 1 "i386: not a 64-bit Mach-O; ../o not written" $I i386 ../o
 stops "a fat file of 32-bit slices" 1 "no 64-bit slice" $I fat32 ../o
 stops "a text file" 1 "text: not a 64-bit Mach-O" $I text ../o

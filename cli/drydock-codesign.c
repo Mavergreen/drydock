@@ -3,8 +3,9 @@
  *
  *   drydock-codesign sign --identifier ID [--info-plist FILE] [--requirement identifier | --requirements FILE]
  *                         [--digest sha1] [--room BYTES] INPUT OUTPUT
- *     Writes OUTPUT, INPUT with every x86_64 slice signed ad hoc, and says on standard error what it signed and what
- *     it replaced. Exit 0 signed; 1 refused; 2 usage or an operational failure. Nothing is written unless it exits 0.
+ *     Writes OUTPUT, INPUT with every x86_64 and arm64 slice signed ad hoc, and says on standard error what it signed
+ *     and what it replaced. Exit 0 signed; 1 refused; 2 usage or an operational failure. Nothing is written unless it
+ *     exits 0.
  *
  *   drydock-codesign verify FILE
  *     One line for a thin file, one for each slice of a fat one: how it is signed, and whether the signature matches
@@ -77,6 +78,10 @@ fail:
     return NULL;
 }
 
+static const char *digests(const mcs_info *s) {
+    return s->sha1 && s->sha256 ? "sha1+sha256" : s->sha1 ? "sha1" : "sha256";
+}
+
 /* Prints what the image's signature is and returns whether it is valid. */
 static int report(const mi_image *im) {
     static const char *const states[] = { "not signed", "valid", "stale", "malformed" };
@@ -84,8 +89,7 @@ static int report(const mi_image *im) {
     int unenforced;
     mcs_read(im, &s);
     if (s.identifier[0])
-        printf("%s, identifier %s, %s, ", s.cms ? "certificate" : "ad hoc", s.identifier,
-               s.sha1 && s.sha256 ? "sha1+sha256" : s.sha1 ? "sha1" : "sha256");
+        printf("%s, identifier %s, %s, ", s.cms ? "certificate" : "ad hoc", s.identifier, digests(&s));
     printf("%s", states[s.state]);
     if (s.why[0]) printf(" (%s)", s.why);
     /* A changed program ran on 10.9.5 with SHA-256 in slot 0, even with SHA-1 beside it. 10.9 runs no arm64. */
@@ -280,7 +284,10 @@ static int sign_slice(uint8_t **buf, size_t *size, const mfat_arch *a, uint32_t 
     if (*size >= 8 && !memcmp(*buf, "!<arch>\n", 8)) return not_signed(s, MR_REFUSED, in, "an archive is not signed");
     if (mi_wrap(*buf, *size, &im) != 0) {
         if (mi_malformed_64(*buf, *size)) return not_signed(s, MR_REFUSED, in, "malformed load commands");
-        if (!a || a->cputype == CPU_TYPE_X86_64) return not_signed(s, MR_REFUSED, in, "not a 64-bit Mach-O");
+        if (a && a->cputype == CPU_TYPE_ARM64_32)
+            return not_signed(s, MR_REFUSED, in, "an arm64_32 image is not signed here; use codesign");
+        if (!a || a->cputype == CPU_TYPE_X86_64 || a->cputype == CPU_TYPE_ARM64)
+            return not_signed(s, MR_REFUSED, in, "not a 64-bit Mach-O");
         say(s, "%s: not signed: %s, passed through unchanged\n", HEAD, a->cputype & CPU_ARCH_ABI64 ? "not a 64-bit Mach-O" : "32-bit");
         return 0;
     }
@@ -291,7 +298,7 @@ static int sign_slice(uint8_t **buf, size_t *size, const mfat_arch *a, uint32_t 
     if (now.state != MCS_VALID) return not_signed(s, MR_FAIL, in, "internal error: the new signature is not valid");
 
     say(s, "%s: signed ad hoc as %s: %s, %u bytes, %u reserved\n", HEAD, s->params->identifier,
-        s->params->sha1_only ? "sha1" : "sha1+sha256", now.length, now.reserved);
+        digests(&now), now.length, now.reserved);
     if (dropped) say(s, "%s: __LINKEDIT re-packed, %s unreferenced bytes dropped\n", HEAD, count(dropped, number));
     if (old.state != MCS_NONE) {
         if (old.state == MCS_MALFORMED) say(s, "%s: replaced a malformed signature", HEAD);
