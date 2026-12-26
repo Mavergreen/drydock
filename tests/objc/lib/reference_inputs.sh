@@ -3,7 +3,8 @@
 # spec: those two tests prove reference/objc is what the committed recipe makes from pinned inputs, so when none of
 #       those inputs changed since a pass on this host, the result cannot have changed. The inputs are every file
 #       the staged tree (stage_objc_scripts: shipyard's scripts, the copied scripts, tools/, components/,
-#       reference/) reaches, the test script, its fixtures/ and the libs it sources (build/msc.sh among them), the
+#       reference/, tests/lib/, tests/data/) reaches, the test script, its fixtures/ and the libs it sources
+#       (build/msc.sh among them), the
 #       drydock-objc and drydock-macho-rewrite it runs, the host clang's version and the CLANG22 path the fixtures
 #       are built with, the path (not the contents) of a clang prefix override, and the system the runtime capture
 #       reads: SystemVersion.plist (the OS build), and the installed-package receipts, which move with an update

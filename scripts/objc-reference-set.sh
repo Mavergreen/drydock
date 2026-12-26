@@ -12,6 +12,8 @@
 #          objc-reference-set.sh coverage [--recipe FILE] REF_DIR SDK_ROOT floor|newer
 #          objc-reference-set.sh units [--recipe FILE] [--owners FILE] SDK_DIR floor|newer
 #          objc-reference-set.sh diff OLD_DIR NEW_DIR
+#          objc-reference-set.sh overlay --recipe FILE --clang-prefix PREFIX --references REF_DIR --output NEW_DIR
+#          objc-reference-set.sh overlay-verify --recipe FILE --clang-prefix PREFIX --references REF_DIR OVERLAY_DIR
 #          The versioned Objective-C reference set: SDK declaration facts from the pinned floor (10.9)
 #          and newer (11.3) SDKs, and a runtime capture from a real clean floor host, bound together by
 #          manifest.json. Apple bytes never enter it, only derived facts and the identities of what
@@ -203,6 +205,28 @@
 #          reports each changed identity (recipe, SDK pins, clang, runtime) as KEY old -> new, a block
 #          such as reached_headers as one line of counts. A summary line per changed FILE follows, FILE,
 #          +ADDED, -REMOVED, ~CHANGED. Exit 0 whatever it found: a diff is a report, not a failure.
+#          overlay writes an overlay, what drydock-objc analyze --overlay reads beside a reference set: the facts of a
+#          replacement for system frameworks, from its installer's own bytes. It makes NEW_DIR/{runtime.tsv,public.tsv,
+#          overlay-signatures.tsv,manifest.json}, NEW_DIR named as the recipe's name, for the reference set at REF_DIR.
+#          Its recipe has the same line rules and these keys: name; input, the NAME tests/lib/pinned-input.sh fetches, a
+#          disk image holding one installer package; package, each component package whose payload is
+#          unpacked, in order; image, the install name of each payload image measured; floor-added PATH SHA256, a library
+#          of the 10.9 system the capture lacks, read from this host, whose bytes must have that SHA-256; weak-absent PATH,
+#          a library 10.9 lacks that the images load weakly; root-exception CLASS, a class that is its own root; headers,
+#          each framework, relative to the payload, whose Headers replace the parse SDK's and whose umbrella header is
+#          parsed, in order; parse-sdk-arch and parse-target, the arch whose pinned SDK is parsed and the target it is
+#          parsed for; prelude FILE, a header beside the recipe parsed first; unavailable-macro HEADER MACRO, a macro that
+#          <HEADER> of one of those frameworks defines and that is given the SDK's API_UNAVAILABLE instead. name,
+#          input, parse-sdk-arch and parse-target are given once, prelude and unavailable-macro at most once, package,
+#          image and headers at least once.
+#          A prelude holds imports of <headers> and declarations: any other directive, and anything that could spell one,
+#          is refused. MACRO is refused if HEADER does not define it, or if it is defined before HEADER.
+#          public.tsv and overlay-signatures.tsv keep only the rows declared under the replaced Headers, and any parse
+#          error refuses. Everything drydock-objc overlay-facts refuses is refused.
+#          The disk image is mounted read-only at a private directory and detached on exit; nothing in it is run.
+#          overlay needs DRYDOCK_OBJC, as build does.
+#          overlay-verify makes the overlay again and compares it with OVERLAY_DIR: 0 when they are the same bytes, 1 with
+#          the differences when not.
 #          Exit 0 done, 2 usage, 4 cannot measure (nothing is left at NEW_DIR).
 set -eu
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH SDKROOT CCC_OVERRIDE_OPTIONS
@@ -214,7 +238,7 @@ ROOT=$(CDPATH= cd -- "$HERE/.." && pwd)
 RECIPE="$ROOT/reference/objc-recipes/mavericks-10.9.recipe"
 TOOL_SRC="$ROOT/tools/objc-runtime-inventory.m"
 
-usage() { echo "usage: objc-reference-set.sh capture|capture-tool|dyld-check|build|verify|lookup|coverage|units|diff ... (see the header)" >&2; exit 2; }
+usage() { echo "usage: objc-reference-set.sh capture|capture-tool|dyld-check|build|verify|lookup|coverage|units|diff|overlay|overlay-verify ... (see the header)" >&2; exit 2; }
 fail() { echo "objc-reference-set: $*" >&2; exit 4; }
 sha() { shasum -a 256 "$1" | cut -c1-64; }
 # spec: scripts/objc-reference-set.sh header -- a manifest value must be plain: no quote,
@@ -223,10 +247,11 @@ plain() { printf '%s' "$1" | LC_ALL=C grep -Eq '^[A-Za-z0-9 ._:;/()+,=-]*$' || f
 
 # spec: scripts/objc-reference-set.sh header -- a recipe is data: every key has one form, and a line
 #       outside it, an unknown key, a missing key or a repeated single key refuses the whole recipe.
-recipe_check() {
+recipe_check() {  # $1 the recipe's kind, reference or overlay
   [ -f "$RECIPE" ] && [ -r "$RECIPE" ] || fail "unreadable recipe $RECIPE"
-  LC_ALL=C awk -v file="$RECIPE" '
+  LC_ALL=C awk -v file="$RECIPE" -v kind="$1" '
     function bad(m) { print "objc-reference-set: " file ": " m > "/dev/stderr"; failed = 1 }
+    function keys(set, words,   s, n, i) { split("", set); n = split(words, s, " "); for (i = 1; i <= n; i++) set[s[i]] = 1 }
     BEGIN {
       id = "[A-Za-z_][A-Za-z0-9_]*"; sel = "[A-Za-z_][A-Za-z0-9_:]*"; path = "[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*"
       form["name"] = "[A-Za-z0-9._-]+"
@@ -248,18 +273,31 @@ recipe_check() {
       form["unit-include"] = form["unit-context"] = "(floor|newer) [^ ]+ [^ ]+"
       last["unit-exclusion"] = last["header-exclusion"] = last["out-of-scope"] = 3; last["usr-include-unit"] = 4; last["unit-headers"] = 1000000
       last["unit-include"] = last["unit-context"] = 4; several["unit-include"] = several["unit-context"] = 1
-      n = split("name floor-os floor-build floor-arch floor-sdk-arch newer-sdk-arch absent-target floor-parse-target newer-parse-target", s, " ")
-      for (i = 1; i <= n; i++) single[s[i]] = 1
-      optional["floor-parse-target"] = optional["newer-parse-target"] = 1
-      n = split("floor-image root-selector root-exception behavior-class behavior-selector", s, " ")
-      for (i = 1; i <= n; i++) listed[s[i]] = 1
+      keys(single, "name floor-os floor-build floor-arch floor-sdk-arch newer-sdk-arch absent-target floor-parse-target newer-parse-target")
+      keys(optional, "floor-parse-target newer-parse-target")
+      keys(listed, "floor-image root-selector root-exception behavior-class behavior-selector")
+      form["parse-sdk-arch"] = form["floor-sdk-arch"]; form["parse-target"] = form["floor-parse-target"]
+      form["input"] = "[A-Za-z0-9][A-Za-z0-9._-]*"
+      form["package"] = form["input"] "\\.pkg"
+      form["image"] = form["weak-absent"] = form["floor-image"]
+      form["floor-added"] = "/" path " [0-9a-f]+"
+      form["headers"] = path "\\.framework"
+      form["prelude"] = form["input"] "\\.h"
+      form["unavailable-macro"] = "[A-Za-z0-9_]+/" path "\\.h " id
+      if (kind == "overlay") {
+        keys(single, "name input parse-sdk-arch parse-target prelude unavailable-macro")
+        keys(optional, "prelude unavailable-macro")
+        keys(listed, "package image headers")
+        keys(known, "name input package image floor-added weak-absent root-exception headers parse-sdk-arch parse-target prelude unavailable-macro")
+      } else keys(other, "input package image floor-added weak-absent headers parse-sdk-arch parse-target prelude unavailable-macro")
     }
     /^#/ || /^$/ { next }
     {
       k = $0; sub(/ .*/, "", k); v = substr($0, length(k) + 2)
-      if (!(k in form)) { bad("unknown key " k); next }
+      if (!(k in form) || (kind == "overlay" ? !(k in known) : k in other)) { bad("unknown key " k); next }
       if ($0 ~ /[\001-\037\177]/) { bad("a control character in a " k " value"); next }
-      if (v !~ ("^(" form[k] ")$") || (k ~ /(image|header|override)$/ && ("/" v "/") ~ /\/\.\.?\//)) { bad("unexpected value: " $0); next }
+      if (v !~ ("^(" form[k] ")$") || (k ~ /(image|header|override)$/ && ("/" v "/") ~ /\/\.\.?\//) ||
+          (kind == "overlay" && (" " v " ") ~ /[ \/]\.\.?[ \/]/) || (k == "floor-added" && length($3) != 64)) { bad("unexpected value: " $0); next }
       seen[k]++
       if (!(k in single) && (k SUBSEP v) in lines) { bad("repeated " $0); next }
       lines[k SUBSEP v] = 1
@@ -293,7 +331,7 @@ recipe_get() {  # $1 key: its one value
 }
 recipe_words() { recipe_list "$1" | tr '\n' ' ' | sed 's/ $//'; }
 recipe_load() {
-  recipe_check
+  recipe_check reference
   FLOOR_OS=$(recipe_get floor-os)
   FLOOR_BUILD=$(recipe_get floor-build)
   FLOOR_ARCH=$(recipe_get floor-arch)
@@ -607,6 +645,16 @@ check_runtime() {  # $1 capture dir
   done; done
 }
 
+pinned_sdk() {  # $1 arch: sets sf_sdk, its extracted tree, and sf_tarball and sf_sha, its archive's name and pin, attested
+  sf_pin=$(shipyard_sdk_pin "$1") || fail "no SDK pin for $1"
+  sf_sha=$(printf '%s\n' "$sf_pin" | cut -d' ' -f2)
+  sf_tarball=$(printf '%s\n' "$sf_pin" | cut -d' ' -f3)
+  sf_sdk=$(sh "$HERE/fetch_sdk.sh" --arch "$1") || fail "cannot fetch the pinned $1 SDK"
+  sf_archive="$(dirname -- "$sf_sdk")/$sf_tarball"
+  [ -r "$sf_archive" ] || fail "the pinned archive $sf_tarball is not beside $sf_sdk; it cannot be attested"
+  [ "$(sha "$sf_archive")" = "$sf_sha" ] || fail "$sf_archive does not match its pin"
+}
+
 sdk_facts() {  # $1 arch  $2 floor|newer  $3 work  $4 header list file (empty: the recipe's SIDE-header list)  $5 SDK tree (empty: the pinned one)
   sf_arch=$1 sf_side=$2 sf_work=$3 sf_list=$4
   sf_target=$(recipe_list "$sf_side-parse-target")
@@ -616,13 +664,7 @@ sdk_facts() {  # $1 arch  $2 floor|newer  $3 work  $4 header list file (empty: t
     sf_sdk=$(CDPATH= cd -P -- "$5" 2>/dev/null && pwd -P) || fail "no $sf_side SDK tree at $5"
     sf_tarball=fixture sf_sha=-
   else
-    sf_pin=$(shipyard_sdk_pin "$sf_arch") || fail "no SDK pin for $sf_arch"
-    sf_sha=$(printf '%s\n' "$sf_pin" | cut -d' ' -f2)
-    sf_tarball=$(printf '%s\n' "$sf_pin" | cut -d' ' -f3)
-    sf_sdk=$(sh "$HERE/fetch_sdk.sh" --arch "$sf_arch") || fail "cannot fetch the pinned $sf_arch SDK"
-    sf_archive="$(dirname -- "$sf_sdk")/$sf_tarball"
-    [ -r "$sf_archive" ] || fail "the pinned archive $sf_tarball is not beside $sf_sdk; it cannot be attested"
-    [ "$(sha "$sf_archive")" = "$sf_sha" ] || fail "$sf_archive does not match its pin"
+    pinned_sdk "$sf_arch"
   fi
   if [ -s "$sf_list" ]; then cp "$sf_list" "$sf_work/$sf_side.args"
   else
@@ -1215,7 +1257,7 @@ units() {
   [ "$#" = 2 ] || usage
   side=$2
   case "$side" in floor|newer) ;; *) usage ;; esac
-  recipe_check
+  recipe_check reference
   sdk=$(CDPATH= cd -P -- "$1" 2>/dev/null && pwd -P) || fail "no SDK tree at $1"
   uw=$(mktemp -d "${TMPDIR:-/tmp}/objc-reference-units.XXXXXX") || fail 'cannot create a temporary'
   trap 'rm -rf "$uw"' EXIT
@@ -1526,6 +1568,236 @@ json_flatten() {
     cur != "" { print "B\t" cur "\t" strip($0) }'
 }
 
+# spec: scripts/objc-reference-set.sh header -- a line of a prelude is an import of a <header> or has nothing in it that
+#       could be, join or hide a directive.
+prelude_check() {
+  [ -f "$1" ] && [ -r "$1" ] || fail "unreadable prelude $1"
+  LC_ALL=C awk '
+    /^[ \t]*#[ \t]*(import|include)[ \t]*<[A-Za-z0-9_.\/+-]+>[ \t]*$/ { next }
+    /#|%:|\?\?|\\|_Pragma|[^\t -~]/ { print "objc-reference-set: prelude line " NR " is neither an import of a <header> nor a declaration: " $0 > "/dev/stderr"; bad = 1 }
+    END { exit bad }' "$1" || fail "refusing prelude $1"
+}
+
+ov_tmp= ov_mnt= ov_work=
+overlay_detach() {
+  # platform: a scanner can hold a new volume for a moment; forced, a read-only one loses nothing.
+  [ -z "$ov_mnt" ] || hdiutil detach "$ov_mnt" >/dev/null 2>&1 || hdiutil detach -force "$ov_mnt" >/dev/null 2>&1 ||
+    { echo "objc-reference-set: cannot detach $ov_mnt" >&2; return 1; }
+  ov_mnt=
+}
+overlay_cleanup() {
+  overlay_detach || return 0
+  [ -z "$ov_tmp" ] || rm -rf "$ov_tmp"
+  [ -z "$ov_work" ] || rm -rf "$ov_work"
+}
+
+overlay_payload() {  # unpacks the recipe's packages into $ov_tmp/root; sets ov_url, ov_sha and ov_bytes
+  ov_row=$(sh "$ROOT/tests/lib/pinned-input.sh" row "$ov_input") || fail "no pinned input $ov_input"
+  ov_url=$(printf '%s\n' "$ov_row" | cut -f2) ov_sha=$(printf '%s\n' "$ov_row" | cut -f3)
+  ov_dmg=$(sh "$ROOT/tests/lib/pinned-input.sh" fetch "$ov_input") || fail "cannot fetch $ov_input"
+  ov_bytes=$(wc -c <"$ov_dmg" | tr -d ' ')
+  mkdir "$ov_tmp/mnt" "$ov_tmp/pkg" "$ov_tmp/root"
+  ov_mnt="$ov_tmp/mnt"
+  hdiutil attach -nobrowse -readonly -mountpoint "$ov_mnt" "$ov_dmg" >/dev/null || { ov_mnt=; fail "cannot mount $ov_input"; }
+  set -- "$ov_mnt"/*.pkg
+  [ "$#" = 1 ] && [ -f "$1" ] && [ ! -L "$1" ] || fail "$ov_input does not hold one installer package"
+  (cd "$ov_tmp/pkg" && xar -xf "$1") || fail "cannot unpack the installer in $ov_input"
+  overlay_detach || exit 4
+  recipe_list package >"$ov_tmp/packages"
+  while IFS= read -r ov_p; do
+    [ -f "$ov_tmp/pkg/$ov_p/Payload" ] && [ ! -L "$ov_tmp/pkg/$ov_p" ] || fail "$ov_input has no package $ov_p with a payload"
+    gzip -dc <"$ov_tmp/pkg/$ov_p/Payload" >"$ov_tmp/cpio" || fail "the payload of $ov_p is not gzip"
+    (cd "$ov_tmp/root" && cpio -idmu --quiet <"$ov_tmp/cpio") || fail "cannot unpack the payload of $ov_p"
+    rm -f "$ov_tmp/cpio"
+  done <"$ov_tmp/packages"
+  rm -rf "$ov_tmp/pkg"
+}
+
+overlay_facts() {  # $ov_tmp/facts: what overlay-facts derives from the recipe's images
+  set --
+  while IFS= read -r ov_i; do
+    # an image at its own path, through no link: a payload's link could lead to this host's files
+    [ -f "$ov_tmp/root$ov_i" ] && [ ! -L "$ov_tmp/root$ov_i" ] &&
+      [ "$(CDPATH= cd -P -- "$(dirname -- "$ov_tmp/root$ov_i")" && pwd -P)" = "$ov_tmp/root${ov_i%/*}" ] || fail "the payload has no image $ov_i"
+    set -- "$@" --image "$ov_tmp/root$ov_i"
+  done <"$ov_tmp/images"
+  while read -r ov_i ov_h; do set -- "$@" --floor-added "$ov_i"; done <"$ov_tmp/added"
+  while IFS= read -r ov_i; do set -- "$@" --weak-absent "$ov_i"; done <"$ov_tmp/absent"
+  while IFS= read -r ov_i; do set -- "$@" --root-exception "$ov_i"; done <"$ov_tmp/roots"
+  "$DRYDOCK_OBJC" overlay-facts --references "$ov_refs" "$@" --output "$ov_tmp/facts" || fail 'overlay-facts refused the images'
+  { sed "s/\$/${TAB}payload/" "$ov_tmp/images"; sed "s/ .*/${TAB}floor-added/" "$ov_tmp/added"; } | LC_ALL=C sort >"$ov_tmp/want"
+  cut -f2,6 "$ov_tmp/facts/images.tsv" | LC_ALL=C sort | diff "$ov_tmp/want" - >&2 || fail 'the images are not the ones the recipe names'
+}
+
+overlay_headers() {  # $ov_tmp/{public.tsv,signatures.tsv,headers} from the payload's Headers in the pinned parse SDK
+  pinned_sdk "$(recipe_get parse-sdk-arch)"
+  ov_sdk=$(CDPATH= cd -P -- "$sf_sdk" && pwd -P) || fail 'cannot read the parse SDK'
+  recipe_list headers >"$ov_tmp/frameworks"
+  : >"$ov_tmp/headers"; : >"$ov_tmp/under"
+  while IFS= read -r ov_f; do
+    ov_from=$(CDPATH= cd -P -- "$ov_tmp/root/$ov_f/Headers" 2>/dev/null && pwd -P) || fail "the payload has no $ov_f/Headers"
+    ov_to=$(CDPATH= cd -P -- "$ov_sdk/$ov_f/Headers" 2>/dev/null && pwd -P) || fail "the parse SDK has no $ov_f/Headers"
+    ov_rel=${ov_from#"$ov_tmp/root/"}
+    [ "$ov_from" = "$ov_tmp/root/$ov_rel" ] && [ "$ov_to" = "$ov_sdk/$ov_rel" ] ||
+      fail "$ov_f/Headers is $ov_from in the payload and $ov_to in the parse SDK"
+    [ -z "$(find "$ov_from" ! -type f ! -type d)" ] || fail "$ov_f/Headers holds something that is neither a file nor a directory"
+    ov_u=${ov_f##*/}; ov_u="$ov_rel/${ov_u%.framework}.h"
+    [ -f "$ov_from/${ov_u##*/}" ] || fail "the payload has no umbrella header $ov_u"
+    printf '%s\n' "$ov_u" >>"$ov_tmp/headers"
+    printf '%s/\n' "$ov_rel" >>"$ov_tmp/under"
+  done <"$ov_tmp/frameworks"
+  set -- --clang-prefix "$prefix" --sdk "$ov_tmp/sdk" --target "$ov_target" --signature-output "$ov_tmp/all-signatures"
+  [ -z "$ov_prelude" ] || set -- "$@" --header "$ov_prelude"
+  if [ -n "$ov_macro" ]; then
+    ov_mh=${ov_macro%% *} ov_mm=${ov_macro#* }
+    # platform: the 11.3 SDK's API_UNAVAILABLE knows no visionos, which clang does; any other platform it lacks is a
+    #           parse error. An SDK gives a compiler it does not know an empty API_UNAVAILABLE, so the last line asks.
+    cat >"$ov_tmp/unavailable.h" <<EOF_UNAVAILABLE
+#include <os/availability.h>
+#ifdef $ov_mm
+#error $ov_mm is defined before <$ov_mh>
+#endif
+#import <$ov_mh>
+#ifndef $ov_mm
+#error <$ov_mh> does not define $ov_mm
+#endif
+#undef $ov_mm
+#define $ov_mm(...) API_UNAVAILABLE(__VA_ARGS__)
+#ifndef __API_UNAVAILABLE_PLATFORM_visionos
+#define __API_UNAVAILABLE_PLATFORM_visionos visionos,unavailable
+#endif
+#define DRYDOCK_TEXT_(...) #__VA_ARGS__
+#define DRYDOCK_TEXT(...) DRYDOCK_TEXT_(__VA_ARGS__)
+_Static_assert(sizeof DRYDOCK_TEXT($ov_mm(macos)) > 1, "the SDK's API_UNAVAILABLE is empty");
+EOF_UNAVAILABLE
+    grep -Eq "(^|/)${ov_mh%%/*}\\.framework\$" "$ov_tmp/frameworks" || fail "unavailable-macro: <$ov_mh> is in no headers framework"
+    set -- "$@" --header "$ov_tmp/unavailable.h"
+  fi
+  cp -R "$sf_sdk" "$ov_tmp/sdk" || fail 'cannot copy the parse SDK'
+  while IFS= read -r ov_u; do
+    ov_rel=${ov_u%/*}
+    rm -rf "$ov_tmp/sdk/$ov_rel" && cp -R "$ov_tmp/root/$ov_rel" "$ov_tmp/sdk/$ov_rel" || fail "cannot replace $ov_rel"
+    set -- "$@" --header "$ov_tmp/sdk/$ov_u"
+  done <"$ov_tmp/headers"
+  sh "$HERE/objc-sdk-inventory.sh" "$@" >"$ov_tmp/all-public" 2>"$ov_tmp/log" ||
+    { grep -E 'error:|^objc-sdk-inventory: ' "$ov_tmp/log" | head -5 >&2; fail 'the header parse failed'; }
+  awk -F '\t' 'NR == FNR { under[$0]; next } { for (u in under) if (index($10, u) == 1) { print; next } }' "$ov_tmp/under" "$ov_tmp/all-public" >"$ov_tmp/public.tsv"
+  awk -F '\t' 'NR == FNR { under[$0]; next } FNR == 1 { print; next } { for (u in under) if (index($7, u) == 1) { print; next } }' \
+    "$ov_tmp/under" "$ov_tmp/all-signatures" >"$ov_tmp/signatures.tsv"
+  [ -s "$ov_tmp/public.tsv" ] && [ "$(rows "$ov_tmp/signatures.tsv")" -gt 0 ] || fail 'the Headers declare nothing'
+  ov_tree=$("$DRYDOCK_OBJC" evidence --sdk-digest-only --sdk-root "$ov_tmp/sdk") || fail "cannot digest the parse SDK's header tree"
+}
+
+overlay_manifest() {  # $ov_work/manifest.json, from what the steps above left
+  ov_package=$(tr -d '[:space:]' <"$ROOT/components/objc-reference-clang/version")
+  for v in "$ov_name" "$ov_input" "$ov_url" "$sf_tarball" "$ov_target" "$ov_package"; do plain "$v"; done
+  [ -z "$ov_macro" ] || plain "$ov_macro"
+  [ -z "$ov_prelude" ] || plain "${ov_prelude##*/}"
+  tr '\t' '\n' <"$ov_tmp/facts/images.tsv" | while IFS= read -r v; do plain "$v"; done || exit 4
+  tr '\t' ' ' <"$ov_tmp/facts/omitted.tsv" | LC_ALL=C sort -u >"$ov_tmp/omitted"
+  for f in packages headers absent roots omitted; do json_list <"$ov_tmp/$f" >"$ov_tmp/$f.json" || exit 4; done
+  {
+    printf '{\n  "schema": 1,\n  "kind": "objc-overlay",\n  "name": "%s",\n' "$ov_name"
+    printf '  "floor_manifest_sha256": "%s",\n' "$(sha "$ov_refs/manifest.json")"
+    printf '  "source": {\n    "input": "%s",\n    "url": "%s",\n    "sha256": "%s",\n    "bytes": %s,\n    "packages": [%s]\n  },\n' \
+      "$ov_input" "$ov_url" "$ov_sha" "$ov_bytes" "$(cat "$ov_tmp/packages.json")"
+    printf '  "images": [\n'
+    # images.tsv: ID, install name, UUID, x86_64 SHA-256, the floor image replaced or -, origin
+    awk 'NR == FNR { file[$1] = $2; next }
+      function kv(k, v) { return sprintf("%c%s%c: %c%s%c", 34, k, 34, 34, v, 34) }
+      { split($0, c, "\t")
+        printf "%s    {%s, %s, %s, %s, %s, %s%s}", (n++ ? ",\n" : ""), kv("id", c[1]), kv("install_name", c[2]), kv("uuid", c[3]), kv("x86_64_sha256", c[4]),
+          (c[5] == "-" ? sprintf("%creplaces%c: null", 34, 34) : kv("replaces", c[5])), kv("origin", c[6]),
+          (c[6] == "floor-added" ? ", " kv("file_sha256", file[c[2]]) : "") }
+      END { printf "\n" }' "$ov_tmp/added" "$ov_tmp/facts/images.tsv"
+    printf '  ],\n  "weak_absent": [%s],\n  "root_exceptions": [%s],\n  "omitted": [%s],\n' \
+      "$(cat "$ov_tmp/absent.json")" "$(cat "$ov_tmp/roots.json")" "$(cat "$ov_tmp/omitted.json")"
+    printf '  "header_parse": {\n    "sdk_archive": "%s",\n    "sdk_archive_sha256": "%s",\n    "header_tree_sha256": "%s",\n' "$sf_tarball" "$sf_sha" "$ov_tree"
+    printf '    "parsed_target": "%s",\n    "producer_sha256": "%s",\n    "wrapper_sha256": "%s",\n    "clang_package": "%s",\n    "headers": [%s],\n' \
+      "$ov_target" "$(sha "$ROOT/tools/objc-sdk-inventory.c")" "$(sha "$HERE/objc-sdk-inventory.sh")" "$ov_package" "$(cat "$ov_tmp/headers.json")"
+    if [ -n "$ov_prelude" ]; then printf '    "prelude": {"name": "%s", "sha256": "%s"},\n' "${ov_prelude##*/}" "$(sha "$ov_prelude")"
+    else printf '    "prelude": null,\n'; fi
+    if [ -n "$ov_macro" ]; then printf '    "unavailable_macro": {"header": "%s", "macro": "%s"}\n' "${ov_macro%% *}" "${ov_macro#* }"
+    else printf '    "unavailable_macro": null\n'; fi
+    printf '  },\n  "witness": "derived",\n  "files": [\n'
+    for f in overlay-signatures.tsv public.tsv runtime.tsv; do
+      printf '    {"name": "%s", "sha256": "%s", "rows": %s}' "$f" "$(sha "$ov_work/$f")" "$(rows "$ov_work/$f")"
+      [ "$f" = runtime.tsv ] || printf ','
+      printf '\n'
+    done
+    printf '  ]\n}\n'
+  } >"$ov_work/manifest.json"
+}
+
+overlay_make() {  # $1 a new directory, named as the recipe's name
+  [ -n "$prefix" ] && [ -n "$ov_refs" ] && [ -n "$ov_recipe" ] && [ -n "$1" ] || usage
+  RECIPE=$ov_recipe
+  recipe_check overlay
+  ov_name=$(recipe_get name) ov_input=$(recipe_get input) ov_target=$(recipe_get parse-target)
+  ov_macro=$(recipe_list unavailable-macro) ov_prelude=$(recipe_list prelude)
+  [ "$(basename -- "$1")" = "$ov_name" ] || fail "an overlay's directory has its name: $1 is not $ov_name"
+  if [ -n "$ov_prelude" ]; then
+    ov_prelude="$(dirname -- "$RECIPE")/$ov_prelude"
+    prelude_check "$ov_prelude"
+  fi
+  [ "$(uname -s)" = Darwin ] || fail 'an overlay is made on macOS, whose tools read a disk image and its packages'
+  [ -r "$ov_refs/manifest.json" ] || fail "no readable manifest in $ov_refs"
+  [ -n "${DRYDOCK_OBJC:-}" ] && [ -x "$DRYDOCK_OBJC" ] || fail 'overlay needs DRYDOCK_OBJC, the built drydock-objc'
+  ov_tmp=$(mktemp -d "${TMPDIR:-/tmp}/objc-overlay.XXXXXX") && ov_tmp=$(CDPATH= cd -P -- "$ov_tmp" && pwd -P) || fail 'cannot create a temporary'
+  recipe_list image >"$ov_tmp/images"
+  recipe_list floor-added >"$ov_tmp/added"
+  recipe_list weak-absent | LC_ALL=C sort >"$ov_tmp/absent"
+  recipe_list root-exception | LC_ALL=C sort >"$ov_tmp/roots"
+  while read -r ov_i ov_h; do
+    [ -f "$ov_i" ] && [ -r "$ov_i" ] || fail "this host has no $ov_i"
+    [ "$(sha "$ov_i")" = "$ov_h" ] || fail "$ov_i on this host is not the recipe's: its SHA-256 is $(sha "$ov_i"), not $ov_h"
+  done <"$ov_tmp/added"
+  ov_work=$(new_dir "$1")
+  overlay_payload
+  overlay_facts
+  overlay_headers
+  cp "$ov_tmp/facts/runtime.tsv" "$ov_tmp/public.tsv" "$ov_work/" && cp "$ov_tmp/signatures.tsv" "$ov_work/overlay-signatures.tsv" ||
+    fail 'cannot write the overlay'
+  overlay_manifest
+  chmod 755 "$ov_work" && chmod 644 "$ov_work"/* || fail 'cannot make the overlay readable'
+  mv "$ov_work" "$1" || fail "cannot move the overlay into $1"
+  ov_work=
+}
+
+overlay_args() {  # sets prefix, ov_refs, ov_recipe, and ov_out from --output or ov_dir from an operand
+  prefix= ov_refs= ov_recipe= ov_out= ov_dir=
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --clang-prefix) [ "$#" -ge 2 ] && [ -z "$prefix" ] || usage; prefix=$2; shift 2 ;;
+      --references) [ "$#" -ge 2 ] && [ -z "$ov_refs" ] || usage; ov_refs=$2; shift 2 ;;
+      --recipe) [ "$#" -ge 2 ] && [ -z "$ov_recipe" ] || usage; ov_recipe=$2; shift 2 ;;
+      --output) [ "$#" -ge 2 ] && [ -z "$ov_out" ] || usage; ov_out=$2; shift 2 ;;
+      -*|'') usage ;;
+      *) [ -z "$ov_dir" ] || usage; ov_dir=$1; shift ;;
+    esac
+  done
+  trap overlay_cleanup EXIT
+  trap 'exit 4' HUP INT TERM
+}
+
+overlay() {
+  overlay_args "$@"
+  [ -z "$ov_dir" ] || usage
+  overlay_make "$ov_out"
+  echo "objc-reference-set: made $ov_out" >&2
+}
+
+overlay_verify() {
+  overlay_args "$@"
+  [ -z "$ov_out" ] && [ -n "$ov_dir" ] || usage
+  [ -d "$ov_dir" ] || fail "no overlay at $ov_dir"
+  ov_again=$(mktemp -d "${TMPDIR:-/tmp}/objc-overlay-verify.XXXXXX") || fail 'cannot create a temporary'
+  trap 'overlay_cleanup; rm -rf "$ov_again"' EXIT
+  overlay_make "$ov_again/$(basename -- "$ov_dir")"
+  diff -r "$ov_dir" "$ov_again/$ov_name" || { echo "objc-reference-set: $ov_dir is not what $RECIPE makes" >&2; exit 1; }
+  echo "objc-reference-set: $ov_dir is what $RECIPE makes"
+}
+
 [ "$#" -ge 1 ] || usage
 cmd=$1; shift
 case "$cmd" in
@@ -1540,5 +1812,7 @@ case "$cmd" in
   coverage) coverage "$@" ;;
   units) units "$@" ;;
   diff) diff_sets "$@" ;;
+  overlay) overlay "$@" ;;
+  overlay-verify) overlay_verify "$@" ;;
   *) usage ;;
 esac

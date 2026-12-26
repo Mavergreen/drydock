@@ -681,6 +681,10 @@ foreach(t sdk-inventory sdk-signatures)
   set_tests_properties(objc_${n}_macos PROPERTIES TIMEOUT 3600 ENVIRONMENT
     "DRYDOCK_OBJC_ARCH=${CMAKE_OSX_ARCHITECTURES};SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS}")
 endforeach()
+drydock_macos_test(objc_overlay_generate_macos "it makes and mounts a disk image, and runs a Mach-O libclang reader"
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/objc/objc-overlay-generate-macos-test.sh")
+set_tests_properties(objc_overlay_generate_macos PROPERTIES TIMEOUT 3600 ENVIRONMENT
+  "DRYDOCK_OBJC=${DRYDOCK_OBJC_EXE};DRYDOCK_OBJC_ARCH=${CMAKE_OSX_ARCHITECTURES};SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS}")
 # platform: its input is codex's kept repro under one maintainer's ~/Library/Caches, so it runs on that Mac alone and
 # skips (77) wherever the repro is absent; on Linux it is macos-only.
 if(APPLE)
