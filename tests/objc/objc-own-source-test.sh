@@ -1,7 +1,11 @@
 #!/bin/sh
-# platform: host-agnostic -- builds the fixtures with clang22, lld and its dsymutil, and parses the .dSYM alone
+# platform: host-agnostic -- builds the fixtures with clang22, lld and its dsymutil, and parses the .dSYM; own-receipt
+#           loads the pinned clang22's libclang, on a Mac and on Linux
 # spec: src/objc/dwarf-info.h -- a .dSYM's compile units with their source's MD5, flags and line rows, and the row that
 #       governs an address; what can't be read gives a unit no files, and what is in doubt is ambiguous.
+# spec: src/objc/own-source.h, src/objc/main.c --own-source-receipt -- a unit is bound to a receipt when its one source file has a
+#       receipt text's MD5 and its recorded command line compiles that text as own-receipt read it; the report names every
+#       other unit, and with none bound the exit is 4.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
@@ -9,6 +13,7 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 . "$ROOT/tests/lib/toolchain.sh"
 : "${DRYDOCK_OBJC_UNITS_DRIVER:?names the built objc-units-driver (CTest sets it)}"
 : "${DRYDOCK_OBJC_INLINE_DRIVER:?names the built objc-inline-driver (CTest sets it)}"
+: "${DRYDOCK_OBJC_OWN_DRIVER:?names the built own-source-driver (CTest sets it)}"
 D=$DRYDOCK_OBJC_UNITS_DRIVER
 FX="$HERE/fixtures/own-source/units"
 T=$(mktemp -d "${TMPDIR:-/tmp}/objc-own-source-test.XXXXXX")
@@ -292,6 +297,297 @@ hand a_long_name_in_every_unit "my $long; \$str = \$x; cu(qq(\\x03) . pack(q(VV)
 driver "$T/out" --sections "$T/a_long_name_in_every_unit" 1000
 is a_long_name_in_every_unit '0 none' "$rc $(cut -f4 "$T/out")"
 
+# ---- the receipt -----------------------------------------------------------------------------------------------------
+
+# own OUTPUT ARG...: the receipt driver, as driver() runs the units'
+own() { D=$DRYDOCK_OBJC_OWN_DRIVER; driver "$@"; D=$DRYDOCK_OBJC_UNITS_DRIVER; }
+X64=$(printf '%064d' 0) X32=$(printf '%032d' 0)
+own "$T/tool" --tool
+HEAD="# objc-own-source-receipt 1|libclang${TAB}clang version 22|sdk${TAB}$X64|$(cat "$T/tool")|"
+UNITS="unit${TAB}a.m${TAB}$X64${TAB}$X32${TAB}noarc|unit${TAB}b.m${TAB}$X64${TAB}$X32${TAB}arc|"
+# written TEXT: $T/r, TEXT with each | a newline
+written() { printf %s "$1" | tr '|' '\n' >"$T/r"; }
+# receives CASE ROWS WANT ARG...: what the driver prints for a receipt of units a.m (noarc) and b.m (arc) with ROWS, where
+# `;` is a tab
+receives() {
+  receives_case=$1 receives_want=$3
+  written "$HEAD$UNITS$(printf %s "$2" | tr ';' '\t')"; shift 3
+  own "$T/out" "$T/r" "$@"
+  is "$receives_case" "0 $receives_want" "$rc $(tr '\n' '|' <"$T/out")"
+}
+# damaged CASE TEXT PATTERN: TEXT as a receipt is refused as malformed, saying PATTERN
+damaged() {
+  written "$(printf %s "$2" | tr ';' '\t')"
+  own "$T/out" "$T/r"
+  if [ "$rc" = 4 ] && grep "^malformed-own-source-receipt: .*$3" "$T/err" >/dev/null; then pass "$1"; else fail "$1: exit $rc, want 4 and '$3'"; fi
+}
+SEND='send;a.m;5:9;message;-;hash;NSObject;typed;NSObject *|'
+receives receipt_without_sends '' 'unit a.m noarc|unit b.m arc|'
+receives repeated_rows_are_kept "$SEND$SEND" "2|${ROW:=send a.m 5:9 message - hash NSObject typed NSObject *|}$ROW" a.m 5 9
+receives rows_at_exactly_one_place "${SEND}send;a.m;5:10;message;-;me;A;typed;A *|send;a.m;6:9;message;-;me;B;typed;B *|send;b.m;5:9;message;-;me;C;typed;C *|" \
+  "1|${ROW}0|0|0|1|send b.m 5:9 message - me C typed C *|" a.m 5 9 a.m 5 8 a.m 4 9 a.m 7 1 b.m 5 9
+receives rows_in_any_order_are_found "send;b.m;5:9;message;-;me;C;typed;C *|send;a.m;10:2;message;-;me;B;typed;B *|send;a.m;9:2;message;-;me;A;typed;A *|$SEND" \
+  "1|${ROW}1|send a.m 9:2 message - me A typed A *|1|send a.m 10:2 message - me B typed B *|1|send b.m 5:9 message - me C typed C *|" \
+  a.m 5 9 a.m 9 2 a.m 10 2 b.m 5 9
+receives every_state_and_kind "send;a.m;5:9;runtime;?;?;-;blocked;no readable selector|send;a.m;5:9;message;+;new;A;typed;A|send;a.m;5:9;message;-;x;P,Q;protocol;id<P, Q>|" \
+  '3|send a.m 5:9 runtime ? ? - blocked no readable selector|send a.m 5:9 message + new A typed A|send a.m 5:9 message - x P,Q protocol id<P, Q>|' a.m 5 9
+receives no_rows_at_line_0_or_column_0 'send;a.m;0:0;message;-;x;A;typed;A *|send;a.m;0:9;message;-;x;A;typed;A *|send;a.m;5:0;message;-;x;A;typed;A *|' \
+  '0|0|0|' a.m 0 0 a.m 0 9 a.m 5 0
+receives a_method_required_and_optional 'protocol;a.m;P;-;x;optional|protocol;a.m;P;-;x;required|protocol;a.m;P;-;Q;inherits|protocol;b.m;P;+;y;required|' \
+  'unit a.m noarc|unit b.m arc|protocol a.m P - x optional|protocol a.m P - x required|protocol a.m P   Q inherits|protocol b.m P + y required|'
+
+damaged empty_receipt '' 'not newline-terminated text'
+damaged header_alone "$HEAD" 'no units'
+damaged half_a_header "${HEAD%%tool*}" 'no complete header'
+damaged another_schema "# objc-own-source-receipt 2|$UNITS" 'header'
+damaged a_provider_receipt '# objc-source-receipt 1|' 'header'
+damaged unterminated_line "$HEAD${UNITS%|}" 'not newline-terminated text'
+damaged empty_line "$HEAD$UNITS|" 'an unknown row'
+damaged unit_after_a_send "$HEAD$UNITS${SEND}unit;c.m;$X64;$X32;arc|" 'out of place'
+damaged repeated_label "$HEAD$UNITS$(printf %s "$UNITS" | cut -d'|' -f1)|" 'two units'
+damaged one_md5_of_two_texts "$HEAD${UNITS}unit;c.m;$(echo "$X64" | tr 0 1);$X32;arc|" 'one MD5'
+damaged md5_of_31_digits "$HEAD${UNITS}unit;c.m;$X64;${X32%0};arc|" 'unit row'
+damaged upper_case_md5 "$HEAD${UNITS}unit;c.m;$X64;${X32%0}A;arc|" 'unit row'
+damaged neither_arc_nor_noarc "$HEAD${UNITS}unit;c.m;$X64;$X32;maybe|" 'unit row'
+damaged unit_with_a_path "$HEAD${UNITS}unit;d/c.m;$X64;$X32;arc|" 'unit row'
+damaged send_of_no_unit "$HEAD${UNITS}send;c.m;5:9;message;-;x;A;typed;A *|" 'no unit'
+n=0
+for row in 'send;a.m;5;message;-;x;A;typed;A *' 'send;a.m;5:;message;-;x;A;typed;A *' 'send;a.m;:9;message;-;x;A;typed;A *' \
+  'send;a.m;05:9;message;-;x;A;typed;A *' 'send;a.m;+5:9;message;-;x;A;typed;A *' 'send;a.m;5:9 ;message;-;x;A;typed;A *' \
+  'send;a.m;4294967301:9;message;-;x;A;typed;A *' 'send;a.m;5:18446744073709551625;message;-;x;A;typed;A *' \
+  'send;a.m;5:100001;message;-;x;A;typed;A *' 'send;a.m;5:9;letter;-;x;A;typed;A *' 'send;a.m;5:9;message;?;x;A;typed;A *' \
+  'send;a.m;5:9;message;*;x;A;typed;A *' 'send;a.m;5:9;message;-;?;A;typed;A *' 'send;a.m;5:9;message;-;;A;typed;A *' \
+  'send;a.m;5:9;message;-;x y;A;typed;A *' 'send;a.m;5:9;message;-;x;-;typed;A *' 'send;a.m;5:9;message;-;x;A,B;typed;A *' \
+  'send;a.m;5:9;message;-;x;A;typed;' 'send;a.m;5:9;message;-;x;A;typed' 'send;a.m;5:9;message;-;x;A;typed;A *;' \
+  'send;a.m;5:9;message;-;x;P,;protocol;id<P>' 'send;a.m;5:9;message;-;x;-;blocked;why' 'send;a.m;5:9;message;?;x;A;blocked;why' \
+  'send;a.m;5:9;message;-;x;A;exact;A *'; do
+  written "$(printf %s "$HEAD$UNITS$row|" | tr ';' '\t')"
+  own "$T/out" "$T/r"
+  [ "$rc" = 4 ] && grep '^malformed-own-source-receipt: .*:7: a malformed send row' "$T/err" >/dev/null || fail "malformed_send_rows: exit $rc for '$row'"
+  n=$((n + 1))
+done
+is malformed_send_rows 24 "$n"
+n=0
+for row in 'protocol;a.m;P;-;x' 'protocol;a.m;P;-;x;maybe' 'protocol;a.m;P;+;Q;inherits' 'protocol;a.m;P;?;x;required' \
+  'protocol;a.m;;-;x;required' 'protocol;a.m;P;-;;required' 'protocol;a.m;P;-;?;required' 'protocol;a.m;P;-;a:;inherits'; do
+  written "$(printf %s "$HEAD$UNITS$row|" | tr ';' '\t')"
+  own "$T/out" "$T/r"
+  [ "$rc" = 4 ] && grep '^malformed-own-source-receipt: .*:7: a malformed protocol row' "$T/err" >/dev/null || fail "malformed_protocol_rows: exit $rc for '$row'"
+  n=$((n + 1))
+done
+is malformed_protocol_rows 8 "$n"
+written "$HEAD$UNITS"; printf 'send\0\n' >>"$T/r"
+own "$T/out" "$T/r"
+[ "$rc" = 4 ] && grep '^malformed-own-source-receipt: .*not newline-terminated text' "$T/err" >/dev/null && pass nul_in_a_receipt || fail "nul_in_a_receipt: exit $rc"
+written "$HEAD$UNITS"; printf 'send\ta.m\t5:9\tmessage\t-\tx\t\377\ttyped\tA *\n' >>"$T/r"
+own "$T/out" "$T/r"
+[ "$rc" = 4 ] && grep '^malformed-own-source-receipt: .*not UTF-8' "$T/err" >/dev/null && pass receipt_not_utf8 || fail "receipt_not_utf8: exit $rc"
+
+# spec: 400 units and 400000 rows, all at one place or in reverse, load and answer within the driver's 60 seconds
+perl -e 'my ($head, $x64, $all) = @ARGV; $head =~ tr/|/\n/; print $head;
+  printf "unit\tu%03d.m\t%s\t%032x\tarc\n", $_, $x64, $_ for 0 .. 399;
+  for my $i (0 .. 399999) { my $n = 399999 - $i;
+    printf "send\tu%03d.m\t%d:9\tmessage\t-\thash\tNSObject\ttyped\tNSObject *\n", $all ? 0 : $n % 400, $all ? 5 : int($n / 400) + 1 }' \
+  "$HEAD" "$X64" '' >"$T/big"
+own "$T/out" "$T/big" u000.m 1 9 u399.m 1000 9
+is many_rows '0 1 1' "$rc $(grep -v send "$T/out" | tr '\n' ' ' | sed 's/ $//')"
+sed "s/^send${TAB}[^${TAB}]*${TAB}[0-9]*:/send${TAB}u000.m${TAB}5:/" "$T/big" >"$T/r"
+own "$T/out" "$T/r" u000.m 5 9
+is many_rows_at_one_place '0 400000' "$rc $(head -1 "$T/out")"
+
+# ---- the command line ------------------------------------------------------------------------------------------------
+
+# flags CASE WANT LINE
+flags() { own "$T/out" --flags "$3"; is "$1" "$2" "$(cat "$T/out")"; }
+flags no_arc_flag noarc '/c/clang -c a.m'
+flags last_arc_flag_is_arc arc '/c/clang -fno-objc-arc -c a.m -fobjc-arc'
+flags last_arc_flag_is_noarc noarc '/c/clang -fobjc-arc -c a.m -fno-objc-arc'
+flags spaces_and_backslashes_are_escaped noarc '/c\ d/clang -I x\ -DX=1 -I a\\ -c my\ a.m'
+flags an_escaped_word_is_named 'no: compiled with -DX=a b\q' '/c/clang -DX=a\ b\\q -c a.m'
+flags a_tab_splits_nothing "no: compiled with -Q\\x09-c" "/c/clang -Q${TAB}-c a.m"
+flags a_byte_that_is_no_utf8 'no: compiled with -Q\xff\xc3\xa9' "/c/clang -Q$(printf '\377\303\251') -c a.m"
+flags a_name_in_utf8_is_kept "no: compiled with -Q$(printf '\303\251')" "/c/clang -Q$(printf '\303\251') -c a.m"
+flags line_ending_in_a_backslash 'no: its recorded command line can'"'"'t be split into words' '/c/clang -c a.m \'
+flags unknown_escape 'no: its recorded command line can'"'"'t be split into words' '/c/clang -c a\.m'
+flags empty_line 'no: its recorded command line names no compiler' ''
+flags no_input 'no: its recorded command line names no input file' '/c/clang -c'
+flags two_inputs 'no: its recorded command line names two input files, a.m and b.m' '/c/clang -c a.m b.m'
+flags value_missing 'no: its recorded command line ends at -o' '/c/clang -c a.m -o'
+flags standard_input 'no: compiled with -' '/c/clang -c -x objective-c -'
+flags include_directory_is_no_flag noarc '/c/clang -c a.m -I -DX=1 -isystem -DY'
+flags empty_value noarc '/c/clang -c a.m -I '
+flags a_long_word_is_cut "no: compiled with -Q$(printf '%0197d' 0)..." "/c/clang -c a.m -Q$(printf '%0500d' 0)"
+# as clang22 (its cfg, and its -### with each flag below) records them
+flags every_allowed_flag arc '/c/clang-22 --target=x86_64-apple-macos -isysroot /s -mmacos-version-min=10.9 -isystem /i --mavergreen-own-libcxx -Wl,-headerpad_max_install_names -fno-cxx-modules -mlinker-version=2.46 -m64 -c -w -pipe -Os -O2 -O -g -gdwarf-5 -grecord-command-line -Wall -W -Wno-x -std=gnu99 -mmacosx-version-min=10.9 -F. -fno-objc-arc -fblocks -fPIC -fno-common -fvisibility=hidden -fstack-protector -fstack-protector-strong -fno-omit-frame-pointer -ffile-prefix-map=a=b -fdebug-prefix-map=a=b -flto -flto=thin -fuse-ld=lld -Ix -I x -target x86_64-apple-macos10.9 -arch x86_64 -iframework f -idirafter d -resource-dir r -x objective-c -mllvm -enable-tail-merge=0 -mllvm -sink-common-insts=0 -fobjc-arc a.m -o a.o'
+n=0
+for f in '-D X' -DX '-U X' -UX '-include x' '--include x' --include=x '-imacros x' '-include-pch x' -Wp,-DX=1 -Wa,-x '-Xclang -w' '-Xpreprocessor -DX' \
+  -fmodules -fobjc-gc -funsigned-char -fno-blocks -ObjC -ansi -trigraphs -undef -nostdinc @flags --config=x -mllvm=-enable-tail-merge=0 \
+  -mllvm-version-min=1 '-mllvm -inline-threshold=9' '-x objective-c++' '-x objective-c-cpp-output' '-x c' '-x none' -ob.o -sectcreate -fPIC2 -cc1 --; do
+  own "$T/out" --flags "/c/clang -c a.m $f"
+  case $f in '-mllvm '*|'-x '*) want=$f ;; *) want=${f%% *} ;; esac
+  case "$(cat "$T/out")" in
+    "no: compiled with $want"*) ;;
+    *) [ "$f" = @flags ] && grep 'two input files' "$T/out" >/dev/null || fail "flags_not_on_the_list: '$f' gives '$(cat "$T/out")'" ;;
+  esac
+  n=$((n + 1))
+done
+is flags_not_on_the_list 36 "$n"
+
+# ---- units bound in an artifact --------------------------------------------------------------------------------------
+
+# platform: these cases run drydock-objc, which no sanitized build replaces, so objc_own_source runs them alone.
+if [ -z "${DRYDOCK_OBJC_UNITS_SANITIZED:-}" ]; then
+: "${DRYDOCK_OBJC:?names the built drydock-objc (CTest sets it)}"
+BX="$HERE/fixtures/own-source/bind"
+if [ "$(uname -s)" = Darwin ]; then gate_test "${DRYDOCK_OBJC_ARCH:-$(uname -m)}"; fi
+RECEIPT_CLANG=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$ROOT/components/objc-receipt-clang") || stop 'cannot fetch the pinned receipt clang'
+SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64) || stop 'cannot fetch the pinned floor SDK'
+
+# text DIR NAME: DIR/NAME.m, the preprocessed text of a unit whose function is NAME
+text() { mkdir -p "$1"; env -i PATH=/usr/bin:/bin "$CC" -E -P "-DNAME=$2" "$BX/unit.m" -o "$1/$2.m" 2>"$T/err" || stop "$2 does not preprocess"; }
+# compiled DIR ARG...: clang22 in DIR, with what every unit is compiled with
+compiled() {
+  compiled_in=$1; shift
+  ( cd "$compiled_in" && env -i PATH=/usr/bin:/bin "$CC" -Os -w -c "$@" ) 2>"$T/err" || stop "$* does not compile"
+}
+# app NAME OBJ...: $T/app/NAME, linked from OBJs, and $T/NAME.dSYM
+app() {
+  app_name=$1; shift
+  mkdir -p "$T/app"
+  env -i PATH=/usr/bin:/bin "$CC" -dynamiclib "$@" -lobjc -o "$T/app/$app_name" 2>"$T/err" &&
+    "$DSYMUTIL" "$T/app/$app_name" -o "$T/$app_name.dSYM" 2>"$T/err" || stop "$app_name does not link"
+}
+# receipt OUTPUT ARG...
+receipt() {
+  receipt_out=$1; shift
+  "$DRYDOCK_OBJC" own-receipt --clang-prefix "$RECEIPT_CLANG" --sdk "$SDK" "$@" --output "$receipt_out" 2>"$T/err" || stop "own-receipt $receipt_out"
+}
+# analyze NAME ARG...: exit in $rc, $T/report and $T/err
+analyze() {
+  analyze_of=$1; shift
+  rm -f "$T/report"
+  rc=0; "$DRYDOCK_OBJC" analyze --artifact "$T/app/$analyze_of" --root "$T/app" --references "$ROOT/reference/objc" --report "$T/report" \
+    "$@" 2>"$T/err" || rc=$?
+}
+# bound: the count; unbound: NAME: REASON of each
+bound() { sed -n 's/.*"own_source_receipt": {"sha256": "[0-9a-f]*", "bound": \([0-9a-z]*\),.*/\1/p' "$T/report"; }
+unbound() { perl -0ne 'if (/"own_source_receipt": \{"sha256": "[0-9a-f]+", "bound": \w+, "unbound": \[(.*?)\], "closed": 0\}/s) {
+  my $l = $1; print "$1: $2\n" while $l =~ /\{"name": "((?:[^"\\]|\\.)*)", "reason": "((?:[^"\\]|\\.)*)"\}/g }' "$T/report"; }
+
+U=$T/units
+for u in plain arc quiet flagged dwarf4 define wp include unlisted two_a two_b objcxx unread_arc unread_noarc unrecorded cppout same missing; do text "$U" $u; done
+R5='-gdwarf-5 -grecord-command-line'
+mkdir -p "$U/a dir"; echo '#define UNUSED 1' >"$U/extra.h"
+compiled "$U" $R5 plain.m
+compiled "$U" $R5 -fno-objc-arc -fobjc-arc arc.m
+compiled "$U" $R5 -fobjc-arc -fno-objc-arc quiet.m
+compiled "$U" $R5 -x objective-c -std=gnu99 -Wall -pipe -fblocks -fPIC -fno-common -fvisibility=hidden -fstack-protector-strong \
+  -fno-omit-frame-pointer -I "a dir" -Fq -idirafter q -iframework q -mllvm -enable-tail-merge=0 -mllvm -sink-common-insts=0 \
+  -ffile-prefix-map=q=r -target x86_64-apple-macos10.9 -mmacosx-version-min=10.9 -arch x86_64 -fuse-ld=lld flagged.m
+compiled "$U" -gdwarf-4 -grecord-command-line dwarf4.m
+compiled "$U" $R5 -DUNUSED=1 define.m
+compiled "$U" $R5 -Wp,-DUNUSED=1 wp.m
+compiled "$U" $R5 --include=extra.h include.m
+compiled "$U" $R5 -funsigned-char unlisted.m
+compiled "$U" $R5 two_a.m two_b.m
+compiled "$U" $R5 -x objective-c++ objcxx.m
+compiled "$U" $R5 -fobjc-arc unread_arc.m
+compiled "$U" $R5 unread_noarc.m
+compiled "$U" -gdwarf-5 unrecorded.m
+compiled "$U" $R5 -x objective-c-cpp-output cppout.m
+compiled "$U" $R5 missing.m
+printf '.globl _assembled\n_assembled:\n  ret\n' >"$U/assembled.s"; compiled "$U" $R5 assembled.s
+mv "$U/same.m" "$U/renamed.m"; compiled "$U" $R5 renamed.m; mv "$U/renamed.m" "$U/same.m"
+app all "$U"/*.o
+cp "$U/plain.m" "$U/twin.m"; compiled "$U" $R5 -fobjc-arc twin.m
+app twin "$U/twin.o"
+# the receipt's missing.m is another text, and its same.m is what renamed.m was
+mkdir -p "$T/other"; sed 's/hash/ hash/' "$U/missing.m" >"$T/other/missing.m"
+set --; for u in "$U"/*.m; do [ "$u" = "$U/missing.m" ] || set -- "$@" --unit "$u"; done
+receipt "$T/all.receipt" "$@" --unit "$T/other/missing.m" --arc "$U/arc.m" --arc "$U/twin.m" --arc "$U/unread_noarc.m"
+
+analyze all --dsym "$T/all.dSYM"
+is analyzed_without_the_option 0 "$rc"
+cp "$T/report" "$T/without"
+analyze all --dsym "$T/all.dSYM" --own-source-receipt "$T/all.receipt"
+is analyzed_with_the_option 0 "$rc"
+unbound >"$T/unbound"
+is binds_every_unit 5 "$(bound)"
+for u in plain:binds_every_unit arc:binds_arc_unit quiet:last_arc_flag_counts flagged:binds_unit_with_allowed_flags renamed:binds_by_text_not_by_name; do
+  if [ "$(bound)" = 5 ] && ! grep "^${u%:*}\.m: " "$T/unbound" >/dev/null; then pass "${u#*:}"; else fail "${u#*:}: $(grep "^${u%:*}\.m: " "$T/unbound")"; fi
+done
+# left CASE NAME REASON: the report names the unit, and says REASON
+left() { if grep -F -- "$2.${4:-m}: $3" "$T/unbound" >/dev/null; then pass "$1"; else fail "$1: '$(grep "^$2\.m: " "$T/unbound")', want '$3'"; fi; }
+left unit_missing_from_receipt missing "no text of the receipt has its MD5, $(md5of "$U/missing.m")"
+left dwarf4_unit dwarf4 'its line table is DWARF 4, not 5'
+left unit_compiled_with_D define 'compiled with -D'
+left unit_compiled_with_Wp_D wp 'compiled with -Wp,-DUNUSED=1'
+left unit_compiled_with_long_include include 'compiled with -include'
+left unit_with_unlisted_flag unlisted 'compiled with -funsigned-char'
+left unit_with_two_inputs two_a 'its recorded command line names two input files, two_a.m and two_b.m'
+left unit_with_two_inputs two_b 'its recorded command line names two input files, two_a.m and two_b.m'
+left unit_compiled_as_objcxx objcxx 'its language is not Objective-C'
+left arc_mismatch unread_arc 'compiled with ARC, but the receipt read it without'
+left arc_mismatch unread_noarc 'compiled without ARC, but the receipt read it with'
+left unit_without_recorded_flags unrecorded 'it records no command line'
+left unit_compiled_as_preprocessor_output cppout 'compiled with -x objective-c-cpp-output'
+left assembly_unit assembled 'it has no line table that names a file' s
+is no_other_unit_is_unbound 14 "$(wc -l <"$T/unbound" | tr -d ' ')"
+sed 's/, "own_source_receipt": {.*, "closed": 0}//' "$T/report" >"$T/stripped"
+if cmp -s "$T/without" "$T/stripped" && ! cmp -s "$T/without" "$T/report" && ! grep own_source "$T/without" >/dev/null
+then pass option_adds_its_key_alone; else fail option_adds_its_key_alone; fi
+is receipt_is_named_by_its_sha256 1 "$(grep -c "\"own_source_receipt\": {\"sha256\": \"$(if command -v sha256sum >/dev/null 2>&1; then sha256sum "$T/all.receipt"; else shasum -a 256 "$T/all.receipt"; fi | cut -c1-64)\"" "$T/report")"
+
+analyze twin --dsym "$T/twin.dSYM" --own-source-receipt "$T/all.receipt"
+is binds_one_text_read_with_and_without_arc '0 1' "$rc $(bound)"
+
+# spec: only the x86_64 slice binds, and only its units are reported
+app one "$U/plain.o"
+"$T/makefat" "$T/app/fat" "$T/app/all" 0x1000007 3 12 "$T/app/one" 0x100000c 0 14 >/dev/null &&
+  "$T/makefat" "$T/fat.dwarf" "$T/all.dSYM/Contents/Resources/DWARF/all" 0x1000007 3 12 \
+    "$T/one.dSYM/Contents/Resources/DWARF/one" 0x100000c 0 14 >/dev/null || stop makefat
+analyze fat --dsym "$T/fat.dwarf" --own-source-receipt "$T/all.receipt"
+unbound >"$T/fat.unbound"
+if [ "$rc $(bound)" = '0 5' ] && cmp -s "$T/unbound" "$T/fat.unbound"; then pass binds_universal_app_with_unbound_arm64
+else fail "binds_universal_app_with_unbound_arm64: exit $rc, $(bound) bound"; fi
+
+# refused CASE CODE PATTERN: the last analysis was exit 4, for CODE alone, and says PATTERN
+refused() {
+  if [ "$rc" = 4 ] && [ -s "$T/err" ] && ! grep -v "^objc-compat: $2: " "$T/err" >/dev/null && grep -e "$3" "$T/err" >/dev/null &&
+    grep "\"code\": \"$2\"" "$T/report" >/dev/null; then pass "$1"; else fail "$1: exit $rc"; fi
+}
+sed 's/hash\]/hash ]/' "$U/plain.m" >"$T/other/plain.m"
+receipt "$T/edited.receipt" --unit "$T/other/plain.m"
+analyze one --dsym "$T/one.dSYM" --own-source-receipt "$T/edited.receipt"
+refused edited_after_build own-source-unbound "plain\.m: no text of the receipt has its MD5, $(md5of "$U/plain.m")"
+is the_report_names_them_too "0 1" "$(bound) $(unbound | grep -c '^plain\.m: ')"
+receipt "$T/one.receipt" --unit "$U/plain.m"
+cp "$BX/unit.m" "$BX/unit.h" "$T/other/"
+compiled "$T/other" $R5 -DNAME=plain unit.m
+app original "$T/other/unit.o"
+analyze original --dsym "$T/original.dSYM" --own-source-receipt "$T/one.receipt"
+refused original_file_compiled own-source-unbound 'unit\.m: its line table names 2 files.*clang -E -P'
+analyze one --dsym "$T/original.dSYM" --own-source-receipt "$T/one.receipt"
+refused wrong_dsym dsym-mismatch x86_64
+sed "s/^tool${TAB}.*/tool${TAB}$X64/" "$T/one.receipt" >"$T/r"
+analyze one --dsym "$T/one.dSYM" --own-source-receipt "$T/r"
+refused other_tool own-source-tool-mismatch 'not this drydock-objc'
+head -c $(($(wc -c <"$T/one.receipt") - 5)) "$T/one.receipt" >"$T/r"
+analyze one --dsym "$T/one.dSYM" --own-source-receipt "$T/r"
+refused truncated_receipt malformed-own-source-receipt 'not newline-terminated text'
+analyze one --own-source-receipt "$T/one.receipt"
+[ "$rc" = 2 ] && [ ! -e "$T/report" ] && grep -- '--own-source-receipt needs --dsym' "$T/err" >/dev/null && pass needs_dsym || fail "needs_dsym: exit $rc"
+analyze one --dsym "$T/one.dSYM" --own-source-receipt "$T/one.receipt" --own-source-receipt "$T/one.receipt"
+is option_given_twice 2 "$rc"
+
+# spec: without the option, a report's bytes are what they were; objc-report-parity-test.sh compares the other fixtures
+for n in classify merged closure; do
+  rm -f "$T/report"
+  "$DRYDOCK_OBJC" analyze --artifact "$HERE/parity/root/bin/$n" --root "$HERE/parity/root" --references "$ROOT/reference/objc" --mode inventory \
+    --analyzer-id drydock-objc-parity --report "$T/report" 2>"$T/err" || :
+  is report_identical_without_option "$(awk -F'\t' -v n=$n '$1 == n { print $2 }' "$HERE/parity/digests.tsv")" "$(shasum -a 256 "$T/report" | cut -c1-64)"
+done
+fi
 [ "$fails" = 0 ] || { echo "objc-own-source-test: $fails failed"; exit 1; }
 passed=1
 echo 'PASS: objc-own-source-test.sh'

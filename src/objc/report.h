@@ -386,6 +386,7 @@ typedef struct {
     char *src_path, *src_sha256, *src_sdk, *src_libclang;
     ObjcSourceInput *src_inputs; size_t n_src_inputs;
     ObjcSourceRow *src_rows; size_t n_src_rows;
+    struct ObjcOwnSource *own;    /* --own-source-receipt, read (own-source.h) */
     ObjcFinding *findings;  size_t n_findings, cap_findings;
     /* Providers (provider.c): declarations from --provider-prefix, their build evidence and what
      * verification found. */
@@ -447,6 +448,8 @@ ObjcAnalysis *objc_analysis_create(void);
 void objc_analysis_destroy(ObjcAnalysis *a);
 /* Copies the strings. Return 0, or -1 when out of memory (which also records an error). */
 int objc_set_string(char **slot, const char *value);
+/* Whether s is UTF-8 without overlongs, surrogates or code points past U+10FFFF: the report carries nothing else. */
+int objc_utf8_ok(const unsigned char *s);
 int objc_add_evidence(ObjcAnalysis *a, const ObjcEvidence *ev);
 int objc_add_binding(ObjcAnalysis *a, const ObjcBinding *b);
 /* Always returns OBJC_CANNOT_MEASURE, so a stage can `return objc_fail(...)`. */

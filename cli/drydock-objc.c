@@ -12,7 +12,8 @@
  *                                    [--provider-prefix DIR
  *                                    [--source-receipt FILE]] [--mode inventory|strict]
  *                                    [--exceptions FILE] [--analyzer-id ID]
- *                                    [--root-kind tree|volume] [--dsym DSYM]
+ *                                    [--root-kind tree|volume] [--dsym DSYM
+ *                                    [--own-source-receipt FILE]]
  *                                    [--dependency-map FILE] [--overlay DIR|NAME]...
  *                                    (a NAME, without a slash, is the installed overlay
  *                                    of that name, share/drydock/objc/overlays/NAME)

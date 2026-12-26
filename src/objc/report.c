@@ -1,6 +1,7 @@
 /* report.c -- storage lifetime for the records report.h declares. */
 #include "report.h"
 #include "attest.h"
+#include "own-source.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -207,6 +208,7 @@ void objc_analysis_destroy(ObjcAnalysis *a) {
     for (i = 0; a->dsym && a->dsym_paths && i < a->dsym->nslices; i++)
         if (a->dsym_paths[i]) objc_inline_node_paths_free(a->dsym_paths[i], a->dsym->slices[i].map.nnodes);
     free(a->dsym_paths);
+    objc_own_free(a->own);
     if (a->dsym) objc_dsym_free(a->dsym);
     for (i = 0; i < a->n_class_exports; i++) { free(a->class_exports[i].symbol); free(a->class_exports[i].name); }
     free(a->class_exports); free(a->install_name); free(a->objc_section);
@@ -221,6 +223,21 @@ int objc_set_string(char **slot, const char *value) {
     free(*slot);
     *slot = copy;
     return 0;
+}
+
+int objc_utf8_ok(const unsigned char *s) {
+    while (*s) {
+        unsigned c = *s, n, cp, i;
+        if (c < 0x80) { s++; continue; }
+        if (c >= 0xC2 && c <= 0xDF) { n = 1; cp = c & 0x1F; }
+        else if (c >= 0xE0 && c <= 0xEF) { n = 2; cp = c & 0x0F; }
+        else if (c >= 0xF0 && c <= 0xF4) { n = 3; cp = c & 0x07; }
+        else return 0;
+        for (i = 1; i <= n; i++) { if ((s[i] & 0xC0) != 0x80) return 0; cp = (cp << 6) | (s[i] & 0x3F); }
+        if ((n == 2 && cp < 0x800) || (n == 3 && cp < 0x10000) || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return 0;
+        s += n + 1;
+    }
+    return 1;
 }
 
 static int grow(void **v, size_t *cap, size_t n, size_t each) {

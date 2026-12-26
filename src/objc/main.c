@@ -8,7 +8,7 @@
  *   objc-compat --artifact FILE --root SHIPPED_ROOT --references REF_DIR --report NEW_FILE
  *               [--build-evidence FILE] [--provider-prefix DIR [--source-receipt FILE]] [--mode inventory|strict]
  *               [--exceptions FILE] [--analyzer-id ID] [--source-root DIR] [--crate-sources DIR] [--sdk-root DIR]
- *               [--root-kind tree|volume] [--link-map FILE [--object-dir DIR]...] [--dsym DSYM] [--overlay DIR]...
+ *               [--root-kind tree|volume] [--link-map FILE [--object-dir DIR]...] [--dsym DSYM [--own-source-receipt FILE]] [--overlay DIR]...
  *   objc-compat provider-link-args --prefix DIR --link-map FILE           (scripts/objc-provider-link-args.sh)
  *   objc-compat emit-build-evidence --artifact FILE --prestrip FILE --source-root DIR [--link-map FILE
  *               [--provider-prefix DIR]] --references REF_DIR [--overlay DIR]... --output NEW_FILE
@@ -22,7 +22,9 @@
  * file), bound to every 64-bit artifact slice by LC_UUID (source-evidence.c objc_dsym_bind).
  * --provider-prefix loads a provider declaration (load_provider_prefix); its build-evidence record
  * and provider.c decide whether it is active. --source-receipt names the provider body's source receipt
- * (tools/objc-source-inventory.c); source-evidence.c maps it into verified provider code only. Every run recomputes the artifact, reference,
+ * (tools/objc-source-inventory.c); source-evidence.c maps it into verified provider code only. --own-source-receipt
+ * names the receipt of the artifact's own preprocessed units (tools/objc-own-source-inventory.c); own-source.c binds the
+ * .dSYM's compile units to it. Every run recomputes the artifact, reference,
  * evidence, declaration and archive hashes; an earlier report, however clean, is never an input.
  *
  * --overlay names a directory of facts (load_overlay) of images that replace the floor's of the same install names, or
@@ -77,6 +79,7 @@
 #include "json.h"
 #include "refresh.h"
 #include "overlay.h"
+#include "own-source.h"
 
 #define JSON_MAX (16u << 20)
 #define MANIFEST_MAX (1u << 20)
@@ -84,7 +87,7 @@
 static int usage(const char *why) {
     fprintf(stderr, "objc-compat: %s\nusage: objc-compat --artifact FILE --root SHIPPED_ROOT --references REF_DIR "
                     "--report NEW_FILE [--build-evidence FILE [--source-root DIR] [--crate-sources DIR] [--sdk-root DIR] [--link-map FILE [--object-dir DIR]...]] "
-                    "[--provider-prefix DIR [--source-receipt FILE]] [--mode inventory|strict] [--exceptions FILE] [--root-kind tree|volume] [--dsym DSYM] [--dependency-map FILE] [--overlay DIR]...\n", why);
+                    "[--provider-prefix DIR [--source-receipt FILE]] [--mode inventory|strict] [--exceptions FILE] [--root-kind tree|volume] [--dsym DSYM [--own-source-receipt FILE]] [--dependency-map FILE] [--overlay DIR]...\n", why);
     return 2;
 }
 
@@ -988,8 +991,6 @@ static int load_evidence_providers(ObjcAnalysis *a, const json_t *list) {
 
 #define SHIPPED_MAX 64
 
-static int utf8_ok(const unsigned char *s);
-
 static int system_path(const char *p) { return !strncmp(p, "/usr/lib/", 9) || !strncmp(p, "/System/Library/", 16); }
 
 static char g_dep_sha[65];   /* the --dependency-map's SHA-256, empty without one */
@@ -1109,7 +1110,7 @@ static int add_shipped(ObjcAnalysis *a, size_t loader, const ObjcDylib *d, const
         return objc_fail(a, "out-of-memory", NULL, 0, "shipped image");
     a->n_shipped++;
     idx = a->n_shipped;
-    if (!utf8_ok((const unsigned char *)im->path)) return objc_fail(a, "malformed-input", NULL, 0, "a shipped image path is not UTF-8");
+    if (!objc_utf8_ok((const unsigned char *)im->path)) return objc_fail(a, "malformed-input", NULL, 0, "a shipped image path is not UTF-8");
     if (!(sub = objc_analysis_create()) || objc_set_string(&sub->artifact_path, found) ||
         (g_dep_sha[0] && objc_set_string(&sub->artifact_name, shown(im->path)))) { objc_analysis_destroy(sub); return objc_fail(a, "out-of-memory", NULL, 0, "shipped image"); }
     sub->metadata_only = 1;
@@ -1192,7 +1193,7 @@ static int load_dependency_map(ObjcAnalysis *a, const char *path, const char *re
     if (!(f = fopen(path, "rb")) || fread(buf, 1, n + 1, f) != n) { if (f) fclose(f); free(buf); return objc_fail(a, "unreadable-input", NULL, 0, "dependency map %s", path); }
     fclose(f);
     buf[n] = 0;
-    if (strlen(buf) != n || !utf8_ok((const unsigned char *)buf)) BAD("not UTF-8 text");
+    if (strlen(buf) != n || !objc_utf8_ok((const unsigned char *)buf)) BAD("not UTF-8 text");
     if (strncmp(buf, DEP_MAP_HEAD, sizeof DEP_MAP_HEAD - 1)) BAD("line 1: not \"drydock-objc dependency map 1\"");
     for (line = buf + sizeof DEP_MAP_HEAD - 1; *line; line = next) {
         char *nl = strchr(line, '\n'), *fld[6];
@@ -1383,26 +1384,10 @@ static void fmt(Out *o, const char *f, ...) {
     put(o, buf, (size_t)k);
 }
 
-/* Valid UTF-8 (no overlongs, surrogates or code points past U+10FFFF), or the report refuses. */
-static int utf8_ok(const unsigned char *s) {
-    while (*s) {
-        unsigned c = *s, n, cp, i;
-        if (c < 0x80) { s++; continue; }
-        if (c >= 0xC2 && c <= 0xDF) { n = 1; cp = c & 0x1F; }
-        else if (c >= 0xE0 && c <= 0xEF) { n = 2; cp = c & 0x0F; }
-        else if (c >= 0xF0 && c <= 0xF4) { n = 3; cp = c & 0x07; }
-        else return 0;
-        for (i = 1; i <= n; i++) { if ((s[i] & 0xC0) != 0x80) return 0; cp = (cp << 6) | (s[i] & 0x3F); }
-        if ((n == 2 && cp < 0x800) || (n == 3 && cp < 0x10000) || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return 0;
-        s += n + 1;
-    }
-    return 1;
-}
-
 static void jstr(Out *o, const char *s) {
     const unsigned char *p;
     if (!s) { raw(o, "null"); return; }
-    if (!utf8_ok((const unsigned char *)s)) {
+    if (!objc_utf8_ok((const unsigned char *)s)) {
         o->bad = 1; snprintf(o->why, sizeof o->why, "malformed UTF-8 in a reported string");
         return;
     }
@@ -1680,7 +1665,7 @@ static int load_exceptions(ObjcAnalysis *a, const char *list) {
             fclose(f); return objc_fail(a, "malformed-input", NULL, 0, "exceptions %s: a line is not EVIDENCE<TAB>ID<TAB>REASON", list);
         }
         nl = line + n - 1; *nl = 0; *t1 = 0; *t2 = 0;
-        if (!*line || !t1[1] || !t2[1] || !utf8_ok((const unsigned char *)line) || !utf8_ok((const unsigned char *)t2 + 1)) {
+        if (!*line || !t1[1] || !t2[1] || !objc_utf8_ok((const unsigned char *)line) || !objc_utf8_ok((const unsigned char *)t2 + 1)) {
             fclose(f); return objc_fail(a, "malformed-input", NULL, 0, "exceptions %s: an empty or malformed field", list);
         }
         if (!(g_exc = realloc(g_exc, (g_nexc + 1) * sizeof *g_exc))) { fclose(f); return objc_fail(a, "out-of-memory", NULL, 0, "exceptions"); }
@@ -2050,6 +2035,21 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
     if (a->src_sha256) { key(o, "source_receipt", 0); raw(o, "{"); kstr(o, "sha256", a->src_sha256, 1); raw(o, "}"); }
     if (a->map) { key(o, "link_map", 0); raw(o, "{"); kstr(o, "sha256", a->link_map_sha256, 1); raw(o, "}"); }
     if (a->dsym) { key(o, "dsym", 0); raw(o, "{"); kstr(o, "sha256", a->dsym->sha256, 1); raw(o, "}"); }
+    if (a->own && a->own->sha256[0]) {
+        const ObjcOwnSource *own = a->own;
+        key(o, "own_source_receipt", 0); raw(o, "{"); kstr(o, "sha256", own->sha256, 1);
+        key(o, "bound", 0); if (own->measured) fmt(o, "%zu", own->nbound); else raw(o, "null");
+        key(o, "unbound", 0);
+        if (own->measured) {
+            raw(o, "[");
+            for (i = 0; i < own->nunbound; i++) {
+                if (i) raw(o, ", ");
+                raw(o, "{"); kstr(o, "name", own->unbound[i].name, 1); kstr(o, "reason", own->unbound[i].reason, 0); raw(o, "}");
+            }
+            raw(o, "]");
+        } else raw(o, "null");
+        key(o, "closed", 0); fmt(o, "%zu", own->closed); raw(o, "}");
+    }
     if (g_dep_sha[0]) { key(o, "dependency_map", 0); raw(o, "{"); kstr(o, "sha256", g_dep_sha, 1); raw(o, "}"); }
     kstr(o, "analyzer", analyzer_id, 0);
     kstr(o, "reader_profile", "objc2-0.6 caches; objc_msgSend family; x86_64", 0);
@@ -2337,7 +2337,7 @@ static long long overlay_bad_line(const char *path) {
     char *line = NULL;
     size_t cap = 0;
     long long n = 0, bad = 0;
-    while (f && !bad && getline(&line, &cap, f) > 0) { n++; if (!utf8_ok((const unsigned char *)line)) bad = n; }
+    while (f && !bad && getline(&line, &cap, f) > 0) { n++; if (!objc_utf8_ok((const unsigned char *)line)) bad = n; }
     free(line);
     if (f) fclose(f);
     return bad;
@@ -2469,7 +2469,7 @@ static int overlay_dir(const char *arg, Strv *dirs) {
     const char *base;
     if (!realpath(arg, real) || stat(real, &st) != 0 || !S_ISDIR(st.st_mode)) { fprintf(stderr, "objc-compat: --overlay %s is not a directory\n", arg); return -1; }
     base = strrchr(real, '/') + 1;
-    if (!*base || !control_free(base) || !utf8_ok((const unsigned char *)base)) { fprintf(stderr, "objc-compat: --overlay %s has no name a report can carry\n", arg); return -1; }
+    if (!*base || !control_free(base) || !objc_utf8_ok((const unsigned char *)base)) { fprintf(stderr, "objc-compat: --overlay %s has no name a report can carry\n", arg); return -1; }
     if (strv_add(dirs, real)) { fprintf(stderr, "objc-compat: out of memory\n"); return -1; }
     return 0;
 }
@@ -2495,7 +2495,7 @@ static int link_args_main(int argc, char **argv) {
     for (i0 = 1; i0 < argc; i0++) {
         if (!strcmp(argv[i0], "--provider")) {
             const char *id = i0 + 1 < argc ? argv[i0 + 1] : NULL;
-            if (!id || !*id || !control_free(id) || !utf8_ok((const unsigned char *)id)) {
+            if (!id || !*id || !control_free(id) || !objc_utf8_ok((const unsigned char *)id)) {
                 fprintf(stderr, "objc-compat provider-link-args: --provider takes a non-empty provider ID without control characters\n%s", USAGE);
                 free(rest);
                 strv_free(&want);
@@ -2515,7 +2515,7 @@ static int link_args_main(int argc, char **argv) {
         return 2;
     }
     free(rest);
-    if (!control_free(v[0]) || !control_free(v[1]) || !utf8_ok((const unsigned char *)v[0]) || !utf8_ok((const unsigned char *)v[1])) {
+    if (!control_free(v[0]) || !control_free(v[1]) || !objc_utf8_ok((const unsigned char *)v[0]) || !objc_utf8_ok((const unsigned char *)v[1])) {
         fprintf(stderr, "objc-compat provider-link-args: a path with a control character (CR, LF, ...) or bad UTF-8 cannot be one argument per line\n");
         strv_free(&want);
         return 2;
@@ -2753,12 +2753,12 @@ static int rv_pins(const RvPins *p, const char *name, size_t len, const char *di
 }
 
 /* --dsym: the link-time .dSYM, opened; objc_dsym_bind binds it once the artifact's slices are read. */
-static int load_dsym(ObjcAnalysis *a, const char *path) {
+static int load_dsym(ObjcAnalysis *a, const char *path, int units) {
     char why[1024];
     struct stat st;
     if (stat(path, &st) != 0) return objc_fail(a, "unreadable-input", NULL, 0, ".dSYM %s: %s", path, strerror(errno));
     if (!(a->dsym = calloc(1, sizeof *a->dsym))) return objc_fail(a, "out-of-memory", NULL, 0, "%s", ".dSYM");
-    if (objc_dsym_open(path, a->dsym, 0, why, sizeof why)) {
+    if (objc_dsym_open(path, a->dsym, units, why, sizeof why)) {
         free(a->dsym); a->dsym = NULL;
         return objc_fail(a, "malformed-input", NULL, 0, ".dSYM %s", why);
     }
@@ -2980,7 +2980,7 @@ static int resolve_document(ObjcAnalysis *a, json_t *b, const char *artifact, co
     int last_so = 0, rc = 0, measured = 0;
     if (objc_image_open(a, artifact, &im)) goto done;
     if (dsym) {
-        if (load_dsym(a, dsym) || (rc = rv_measure(a, im, artifact))) goto done;
+        if (load_dsym(a, dsym, 0) || (rc = rv_measure(a, im, artifact))) goto done;
         measured = 1;
     }
     if (a->dsym && !(a->dsym_paths = calloc(a->dsym->nslices + 1, sizeof *a->dsym_paths))) { objc_fail(a, "out-of-memory", NULL, 0, "resolve"); goto done; }
@@ -3465,15 +3465,16 @@ int main(int argc, char **argv) {
     int i, rc = OBJC_OK, blocking = 0;
     size_t k;
     Out o;
-    int seen[19] = {0}, volume = 0;
+    int seen[20] = {0}, volume = 0;
     Strv overlays = { NULL, 0 };
     const char *root_kind = "tree", *prefix = NULL, *receipt = NULL, *exceptions = NULL, *source_root = NULL, *crate_sources = NULL, *sdk_root = NULL;
-    const char *link_map = NULL, *dsym = NULL, *dep_map = NULL;
+    const char *link_map = NULL, *dsym = NULL, *dep_map = NULL, *own_receipt = NULL;
     char **object_dirs = NULL;
     size_t n_object_dirs = 0;
     static const char *OPT[] = { "--artifact", "--root", "--references", "--report", "--build-evidence", "--mode", "--analyzer-id",
                                  "--provider-prefix", "--source-receipt", "--exceptions", "--source-root", "--crate-sources",
-                                 "--sdk-root", "--root-kind", "--link-map", "--object-dir", "--dsym", "--dependency-map", "--overlay" };
+                                 "--sdk-root", "--root-kind", "--link-map", "--object-dir", "--dsym", "--dependency-map", "--overlay",
+                                 "--own-source-receipt" };
     if (argc > 1 && !strcmp(argv[1], "provider-link-args")) return link_args_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "emit-build-evidence")) return build_evidence_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "resolve")) return resolve_main(argc - 1, argv + 1);
@@ -3481,8 +3482,8 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "overlay-facts")) return overlay_facts_main(argc - 1, argv + 1);
     for (i = 1; i < argc; i++) {
         int n;
-        for (n = 0; n < 19 && strcmp(argv[i], OPT[n]); n++) ;
-        if (n == 19) return usage("unknown argument");
+        for (n = 0; n < 20 && strcmp(argv[i], OPT[n]); n++) ;
+        if (n == 20) return usage("unknown argument");
         if (i + 1 >= argc || !*argv[i + 1]) return usage("option without a value");
         if (seen[n]++ && n != 15 && n != 18) return usage("option given twice");
         switch (n) {
@@ -3504,6 +3505,7 @@ int main(int argc, char **argv) {
         case 16: dsym = argv[++i]; break;
         case 17: dep_map = argv[++i]; break;
         case 18: if (overlay_dir(argv[++i], &overlays)) return 2; break;
+        case 19: own_receipt = argv[++i]; break;
         default:
             if (stat(argv[++i], &st) != 0 || !S_ISDIR(st.st_mode)) return usage("--object-dir is not a directory");
             if (objc_strv_push(&object_dirs, &n_object_dirs, argv[i])) { fprintf(stderr, "objc-compat: out of memory\n"); return 4; }
@@ -3514,6 +3516,7 @@ int main(int argc, char **argv) {
     if (strcmp(mode, "inventory") && strcmp(mode, "strict")) return usage("--mode is inventory or strict");
     if (strcmp(root_kind, "tree") && !(volume = !strcmp(root_kind, "volume"))) return usage("--root-kind is tree or volume");
     if (receipt && (!prefix || !evidence)) return usage("--source-receipt needs --provider-prefix and --build-evidence");
+    if (own_receipt && !dsym) return usage("--own-source-receipt needs --dsym");
     if ((source_root || crate_sources || sdk_root) && !evidence)
         return usage("--source-root, --crate-sources and --sdk-root need --build-evidence");
     if (link_map && !evidence) return usage("--link-map needs --build-evidence");
@@ -3537,7 +3540,7 @@ int main(int argc, char **argv) {
     if (strncmp(rart, rroot, k) || (rart[k] != '/' && strcmp(rroot, "/"))) return usage("--artifact is not inside --root");
     rel = rart + k + (strcmp(rroot, "/") ? 1 : 0);
     if (!realpath(refs, rrefs)) return usage("--references is not a directory");
-    if (!utf8_ok((const unsigned char *)rart) || !utf8_ok((const unsigned char *)rrefs)) return usage("paths must be UTF-8");
+    if (!objc_utf8_ok((const unsigned char *)rart) || !objc_utf8_ok((const unsigned char *)rrefs)) return usage("paths must be UTF-8");
 
     if (!(a = objc_analysis_create()) || objc_set_string(&a->artifact_path, rart) || objc_set_string(&a->source_root, source_root) ||
         objc_set_string(&a->crate_sources, crate_sources) || objc_set_string(&a->sdk_root, sdk_root)) {
@@ -3561,9 +3564,10 @@ int main(int argc, char **argv) {
         else rc = load_build_evidence(a, evidence, manifest_sha);
     }
     if (!rc && link_map) rc = load_link_map(a, link_map, evidence);
-    if (!rc && dsym) rc = load_dsym(a, dsym);
+    if (!rc && dsym) rc = load_dsym(a, dsym, own_receipt != NULL);
     if (!rc && !dsym) rc = rows_without_inlining(a);
     if (!rc && receipt) rc = objc_load_source_receipt(a, receipt);
+    if (!rc && own_receipt) rc = objc_load_own_receipt(a, own_receipt);
     if (!rc && exceptions) rc = load_exceptions(a, exceptions);
     if (!rc && exceptions) rc = scope_tail_excuses(a, rel);
     if (!rc) rc = objc_load_references(a);
@@ -3573,6 +3577,7 @@ int main(int argc, char **argv) {
     if (!rc) rc = objc_self_callers(a);
     if (!rc) rc = objc_collect_artifacts(a);
     if (!rc) rc = objc_dsym_bind(a);
+    if (!rc) rc = objc_bind_own_source(a);
     if (!rc) rc = shipped_closure(a, rroot, rel, volume);
     if (!rc) rc = objc_floor_closure(a);
     if (!rc) {

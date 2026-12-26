@@ -1,0 +1,441 @@
+/* own-source.c -- reads an own-source receipt, and binds the .dSYM's compile units to the texts it was read from. */
+#include <CommonCrypto/CommonDigest.h>
+#include <errno.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "own-source.h"
+
+#ifndef OBJC_OWN_SOURCE_INVENTORY_SHA256
+#error "OBJC_OWN_SOURCE_INVENTORY_SHA256 is computed by CMakeLists.txt"
+#endif
+
+#define OWN_RECEIPT_MAX ((size_t)256 << 20)
+#define COLUMN_MAX 100000u
+#define FLAGS_MAX ((size_t)256 << 10)
+#define SHOWN_MAX 200u           /* bytes of a name or word from the .dSYM that a message or the report repeats */
+#define DW_LANG_OBJC 0x10u
+
+/* ---- the receipt ---- */
+
+/* V with room for one more item of EACH bytes after N, or NULL. */
+static void *room(void *v, size_t n, size_t *cap, size_t each) {
+    void *g;
+    size_t want = *cap ? *cap * 2 : 256;
+    if (n < *cap) return v;
+    if (want < *cap || want > SIZE_MAX / each || !(g = realloc(v, want * each))) return NULL;
+    *cap = want;
+    return g;
+}
+static int hex(const char *s, size_t n) { return strlen(s) == n && strspn(s, "0123456789abcdef") == n; }
+static int digit(char c) { return c <= '9' ? c - '0' : c - 'a' + 10; }
+
+/* S up to the byte END, a decimal number of at most MAX as printf writes it; the rest after END, or NULL. */
+static char *number(char *s, char end, uint32_t max, uint32_t *out) {
+    uint64_t v = 0;
+    char *p = s;
+    for (; *p >= '0' && *p <= '9' && v <= max; p++) v = v * 10 + (uint64_t)(*p - '0');
+    if (p == s || *p != end || v > max || (*s == '0' && p - s > 1)) return NULL;
+    *out = (uint32_t)v;
+    return end ? p + 1 : p;
+}
+static int name_byte(unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$' || c >= 0x80;
+}
+/* Whether S is one name or more, a byte of ALSO allowed in it. */
+static int named(const char *s, const char *also) {
+    if (!*s) return 0;
+    for (; *s; s++) if (!name_byte((unsigned char)*s) && !strchr(also, *s)) return 0;
+    return 1;
+}
+static int names(const char *s) {   /* names joined by commas */
+    return named(s, ",") && *s != ',' && s[strlen(s) - 1] != ',' && !strstr(s, ",,");
+}
+/* The producer's label: a base name, and #N where another unit had it first. */
+static int label_ok(const char *s) {
+    size_t n = strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-");
+    if (!n) return 0;
+    if (!s[n]) return 1;
+    return s[n] == '#' && s[n + 1] && strspn(s + n + 1, "0123456789") == strlen(s + n + 1);
+}
+
+static int by_label(const void *x, const void *y) { return strcmp(((const ObjcOwnUnit *)x)->label, ((const ObjcOwnUnit *)y)->label); }
+/* By MD5, then no ARC first, then label. */
+static int by_text(const void *x, const void *y) {
+    const ObjcOwnUnit *p = *(const ObjcOwnUnit *const *)x, *q = *(const ObjcOwnUnit *const *)y;
+    int c = memcmp(p->md5, q->md5, 16);
+    if (!c) c = p->arc - q->arc;
+    return c ? c : by_label(p, q);
+}
+static int by_place(const ObjcOwnRow *r, size_t unit, uint32_t line, uint32_t col) {
+    if (r->unit != unit) return r->unit < unit ? -1 : 1;
+    if (r->line != line) return r->line < line ? -1 : 1;
+    return (r->col > col) - (r->col < col);
+}
+/* Strings of one receipt stand in its order. */
+static int rows_order(const void *x, const void *y) {
+    const ObjcOwnRow *p = x, *q = y;
+    int c = by_place(p, q->unit, q->line, q->col);
+    return c ? c : (p->form > q->form) - (p->form < q->form);
+}
+static int members_order(const void *x, const void *y) {
+    const ObjcOwnMember *p = x, *q = y;
+    int c = (p->unit > q->unit) - (p->unit < q->unit);
+    if (!c) c = strcmp(p->name, q->name);
+    return c ? c : (p->name > q->name) - (p->name < q->name);
+}
+
+typedef struct { size_t units, rows, members, last; const char *path; size_t line; ObjcAnalysis *a; ObjcOwnSource *o; } Reader;
+
+static int damaged(const Reader *r, const char *what) {
+    return objc_fail(r->a, "malformed-own-source-receipt", NULL, 0, "%s:%zu: %s", r->path, r->line, what);
+}
+/* The unit with LABEL, once the unit rows are sorted, or SIZE_MAX. */
+static size_t labelled(Reader *r, const char *label) {
+    ObjcOwnUnit key, *hit;
+    if (r->last < r->o->nunits && !strcmp(r->o->units[r->last].label, label)) return r->last;
+    key.label = label;
+    if (!(hit = bsearch(&key, r->o->units, r->o->nunits, sizeof key, by_label))) return SIZE_MAX;
+    return r->last = (size_t)(hit - r->o->units);
+}
+static int unit_row(Reader *r, char **col, int n) {
+    ObjcOwnSource *o = r->o;
+    ObjcOwnUnit *u;
+    int i, arc = n == 5 && !strcmp(col[4], "arc");
+    if (n != 5 || !label_ok(col[1]) || !hex(col[2], 64) || !hex(col[3], 32) || (!arc && strcmp(col[4], "noarc")))
+        return damaged(r, "a malformed unit row");
+    if (!(u = room(o->units, o->nunits, &r->units, sizeof *u))) return objc_fail(r->a, "out-of-memory", NULL, 0, "own-source receipt");
+    o->units = u; u += o->nunits++;
+    u->label = col[1]; u->sha256 = col[2]; u->arc = arc;
+    for (i = 0; i < 16; i++) u->md5[i] = (uint8_t)(digit(col[3][2 * i]) << 4 | digit(col[3][2 * i + 1]));
+    return OBJC_OK;
+}
+static int send_row(Reader *r, char **col, int n) {
+    static const char *const FORMS[] = {"message", "super", "property-get", "property-set", "subscript-get", "subscript-set",
+                                        "for-in", "literal", "runtime", "unmodelled", NULL};
+    ObjcOwnSource *o = r->o;
+    ObjcOwnRow *w, row;
+    char *p;
+    int k, ok = n == 9;
+    memset(&row, 0, sizeof row);
+    if (ok) {
+        for (k = 0; FORMS[k] && strcmp(FORMS[k], col[3]); k++) ;
+        ok = FORMS[k] && (p = number(col[2], ':', UINT32_MAX, &row.line)) && number(p, 0, COLUMN_MAX, &row.col) &&
+             (named(col[5], ":") || !strcmp(col[5], "?")) && *col[8] && col[4][0] && !col[4][1];
+        row.kind = col[4][0];
+        if (!strcmp(col[7], "blocked")) { row.state = OBJC_OWN_BLOCKED; ok = ok && row.kind == '?' && !strcmp(col[6], "-"); }
+        else {
+            row.state = !strcmp(col[7], "typed") ? OBJC_OWN_TYPED : OBJC_OWN_PROTOCOL;
+            ok = ok && (row.kind == '+' || row.kind == '-') && *col[5] != '?' &&
+                 (row.state == OBJC_OWN_TYPED ? named(col[6], "") : !strcmp(col[7], "protocol") && names(col[6]));
+        }
+    }
+    if (!ok) return damaged(r, "a malformed send row");
+    if ((row.unit = labelled(r, col[1])) == SIZE_MAX) return damaged(r, "a row of no unit");
+    row.form = col[3]; row.selector = col[5]; row.cls = col[6]; row.type = col[8];
+    if (!(w = room(o->rows, o->nrows, &r->rows, sizeof *w))) return objc_fail(r->a, "out-of-memory", NULL, 0, "own-source receipt");
+    o->rows = w; w[o->nrows++] = row;
+    return OBJC_OK;
+}
+static int protocol_row(Reader *r, char **col, int n) {
+    ObjcOwnSource *o = r->o;
+    ObjcOwnMember *w, m;
+    int inherits = n == 6 && !strcmp(col[5], "inherits");
+    memset(&m, 0, sizeof m);
+    if (n != 6 || !named(col[2], "") || (inherits ? strcmp(col[3], "-") || !named(col[4], "")
+                                                  : (strcmp(col[3], "+") && strcmp(col[3], "-")) || !named(col[4], ":") ||
+                                                    (strcmp(col[5], "required") && strcmp(col[5], "optional"))))
+        return damaged(r, "a malformed protocol row");
+    if ((m.unit = labelled(r, col[1])) == SIZE_MAX) return damaged(r, "a row of no unit");
+    m.name = col[2]; m.member = col[4]; m.kind = inherits ? 0 : col[3][0]; m.required = !strcmp(col[5], "required");
+    if (!(w = room(o->members, o->nmembers, &r->members, sizeof *w))) return objc_fail(r->a, "out-of-memory", NULL, 0, "own-source receipt");
+    o->members = w; w[o->nmembers++] = m;
+    return OBJC_OK;
+}
+/* The unit rows are all read: by label, no two alike, and one MD5 one text. */
+static int units_read(Reader *r) {
+    ObjcOwnSource *o = r->o;
+    size_t i;
+    if (!o->nunits) return damaged(r, "no units");
+    qsort(o->units, o->nunits, sizeof *o->units, by_label);
+    for (i = 1; i < o->nunits; i++) if (!by_label(&o->units[i - 1], &o->units[i])) return damaged(r, "two units of one label");
+    if (!(o->texts = malloc(o->nunits * sizeof *o->texts))) return objc_fail(r->a, "out-of-memory", NULL, 0, "own-source receipt");
+    for (i = 0; i < o->nunits; i++) o->texts[i] = &o->units[i];
+    qsort(o->texts, o->nunits, sizeof *o->texts, by_text);
+    for (i = 1; i < o->nunits; i++)
+        if (!memcmp(o->texts[i - 1]->md5, o->texts[i]->md5, 16) && strcmp(o->texts[i - 1]->sha256, o->texts[i]->sha256))
+            return damaged(r, "one MD5 of two texts");
+    return OBJC_OK;
+}
+static int header_row(Reader *r, int at, char **col, int n) {
+    static const char *const KEY[] = {"# objc-own-source-receipt 1", "libclang", "sdk", "tool"};
+    if (n != (at ? 2 : 1) || strcmp(col[0], KEY[at]) || (at == 1 && !*col[1]) || (at > 1 && !hex(col[1], 64)))
+        return damaged(r, "not the header of an own-source receipt, format 1");
+    if (at == 3 && strcmp(col[1], OBJC_OWN_SOURCE_INVENTORY_SHA256))
+        return objc_fail(r->a, "own-source-tool-mismatch", NULL, 0,
+                         "%s was written by receipt tool %.16s..., not this drydock-objc's (%.16s...): run its own-receipt again",
+                         r->path, col[1], OBJC_OWN_SOURCE_INVENTORY_SHA256);
+    return OBJC_OK;
+}
+static int read_rows(Reader *r, char *s) {
+    static const struct { const char *name; int (*row)(Reader *, char **, int); } KIND[] = {
+        {"unit", unit_row}, {"protocol", protocol_row}, {"send", send_row}};
+    int at = 0, k, last = 0, rc;
+    while (*s) {
+        char *col[10], *end = strchr(s, '\n'), *p = s;
+        int n = 0;
+        *end = 0;
+        r->line++;
+        while (n < 10) { col[n++] = p; if (!(p = strchr(p, '\t'))) break; *p++ = 0; }
+        s = end + 1;
+        if (at < 4) { if ((rc = header_row(r, at++, col, n))) return rc; continue; }
+        for (k = 0; k < 3 && strcmp(col[0], KIND[k].name); k++) ;
+        if (k == 3) return damaged(r, "an unknown row");
+        if (k < last) return damaged(r, "a row out of place");
+        if (k && !last && (rc = units_read(r))) return rc;
+        last = k;
+        if ((rc = KIND[k].row(r, col, n))) return rc;
+    }
+    if (at < 4) return damaged(r, "no complete header");
+    return last ? OBJC_OK : units_read(r);
+}
+/* FILE's bytes, NUL-terminated: 0, 1 past OWN_RECEIPT_MAX, or -1. */
+static int slurp(FILE *f, char **buf, size_t *size) {
+    size_t cap = (size_t)1 << 20, got;
+    char *b = malloc(cap + 1), *g;
+    *size = 0;
+    while (b && (got = fread(b + *size, 1, cap - *size, f)) > 0) {
+        *size += got;
+        if (*size > OWN_RECEIPT_MAX) { free(b); return 1; }
+        if (*size < cap) continue;
+        cap *= 2;
+        if (!(g = realloc(b, cap + 1))) { free(b); b = NULL; } else b = g;
+    }
+    if (!b || ferror(f)) { free(b); return -1; }
+    b[*size] = 0;
+    *buf = b;
+    return 0;
+}
+int objc_load_own_receipt(ObjcAnalysis *a, const char *path) {
+    unsigned char d[CC_SHA256_DIGEST_LENGTH];
+    ObjcOwnSource *o = calloc(1, sizeof *o);
+    FILE *f;
+    Reader r;
+    size_t size;
+    int i, rc;
+    if (!o) return objc_fail(a, "out-of-memory", NULL, 0, "own-source receipt");
+    a->own = o;
+    if (!(f = fopen(path, "rb"))) return objc_fail(a, "unreadable-input", NULL, 0, "own-source receipt %s: %s", path, strerror(errno));
+    rc = slurp(f, &o->buf, &size);
+    fclose(f);
+    if (rc) return objc_fail(a, rc > 0 ? "oversized-input" : "unreadable-input", NULL, 0, "own-source receipt %s", path);
+    CC_SHA256(o->buf, (CC_LONG)size, d);
+    for (i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) snprintf(o->sha256 + 2 * i, 3, "%02x", d[i]);
+    memset(&r, 0, sizeof r);
+    r.path = path; r.a = a; r.o = o; r.last = SIZE_MAX;
+    if (!size || strlen(o->buf) != size || o->buf[size - 1] != '\n') return damaged(&r, "not newline-terminated text");
+    if (!objc_utf8_ok((const unsigned char *)o->buf)) return damaged(&r, "not UTF-8");
+    if ((rc = read_rows(&r, o->buf))) return rc;
+    if (o->nrows) qsort(o->rows, o->nrows, sizeof *o->rows, rows_order);
+    if (o->nmembers) qsort(o->members, o->nmembers, sizeof *o->members, members_order);
+    return OBJC_OK;
+}
+
+size_t objc_own_rows(const ObjcOwnSource *o, size_t unit, uint32_t line, uint32_t col, const ObjcOwnRow **rows) {
+    size_t lo = 0, hi = o->nrows, end;
+    *rows = NULL;
+    if (!line || !col) return 0;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (by_place(&o->rows[mid], unit, line, col) < 0) lo = mid + 1; else hi = mid;
+    }
+    for (end = lo, hi = o->nrows; end < hi;) {
+        size_t mid = end + (hi - end) / 2;
+        if (by_place(&o->rows[mid], unit, line, col) <= 0) end = mid + 1; else hi = mid;
+    }
+    if (end > lo) *rows = &o->rows[lo];
+    return end - lo;
+}
+
+/* ---- the units ---- */
+
+/* The first SHOWN_MAX bytes of S as a new string that a report can carry, or NULL when out of memory. */
+static char *legible(const char *s) {
+    size_t n = strnlen(s, SHOWN_MAX + 1), i;
+    int cut = n > SHOWN_MAX, plain = 1;
+    char *t = malloc(4 * (size_t)SHOWN_MAX + 4), *p = t;
+    if (!t) return NULL;
+    if (cut) for (n = SHOWN_MAX - 1; n && ((unsigned char)s[n] & 0xc0) == 0x80; n--) ;
+    memcpy(t, s, n); t[n] = 0;
+    for (i = 0; i < n; i++) plain &= (unsigned char)t[i] >= 0x20 && t[i] != 0x7f;
+    if (plain && objc_utf8_ok((const unsigned char *)t)) p += n;
+    else for (i = 0; i < n; i++) p += sprintf(p, s[i] < 0x20 || s[i] > 0x7e ? "\\x%02x" : "%c", (unsigned char)s[i]);
+    strcpy(p, cut ? "..." : "");
+    return t;
+}
+static int why_not(char *why, size_t whysz, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static int why_not(char *why, size_t whysz, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(why, whysz, fmt, ap);
+    va_end(ap);
+    return -1;
+}
+
+/* What own-receipt's own parse makes no difference of: the text includes nothing and has no directive but #pragma. */
+enum { ALONE, JOINED, VALUE, REFUSED };   /* the word itself; anything that starts with it; it and a next word; no such start */
+typedef struct { const char *word; int how; const char *value[2]; } OwnFlag;
+static const OwnFlag OWN_FLAGS[] = {
+    {"-Wp,", REFUSED, {0}}, {"-Wa,", REFUSED, {0}}, {"-ObjC", REFUSED, {0}},
+    {"-W", JOINED, {0}}, {"-O", JOINED, {0}}, {"-g", JOINED, {0}}, {"-std=", JOINED, {0}},
+    {"-c", ALONE, {0}}, {"-w", ALONE, {0}}, {"-pipe", ALONE, {0}}, {"-m64", ALONE, {0}},
+    {"-mmacos-version-min=", JOINED, {0}}, {"-mmacosx-version-min=", JOINED, {0}}, {"-mlinker-version=", JOINED, {0}},
+    {"--target=", JOINED, {0}}, {"-target", VALUE, {0}}, {"-arch", VALUE, {0}},
+    {"-fobjc-arc", ALONE, {0}}, {"-fno-objc-arc", ALONE, {0}}, {"-fblocks", ALONE, {0}}, {"-fPIC", ALONE, {0}}, {"-fno-common", ALONE, {0}},
+    {"-fvisibility=", JOINED, {0}}, {"-fstack-protector", JOINED, {0}}, {"-fno-omit-frame-pointer", ALONE, {0}},
+    {"-fno-cxx-modules", ALONE, {0}}, {"-ffile-prefix-map=", JOINED, {0}}, {"-fdebug-prefix-map=", JOINED, {0}}, {"-flto", JOINED, {0}},
+    {"--mavergreen-own-libcxx", ALONE, {0}}, {"-fuse-ld=", JOINED, {0}},
+    {"-I", VALUE, {0}}, {"-I", JOINED, {0}}, {"-F", JOINED, {0}}, {"-isystem", VALUE, {0}}, {"-iframework", VALUE, {0}}, {"-idirafter", VALUE, {0}},
+    {"-isysroot", VALUE, {0}}, {"-resource-dir", VALUE, {0}}, {"-o", VALUE, {0}},
+    {"-x", VALUE, {"objective-c"}}, {"-mllvm", VALUE, {"-enable-tail-merge=0", "-sink-common-insts=0"}},
+};
+
+/* The next word of *S into W, as clang writes DW_AT_APPLE_flags: words split by one space, a space or backslash in a word
+ * after a backslash. 1; 0 at the end; -1 where clang can't have written it. */
+static int next_word(const char **s, char *w) {
+    const char *p = *s;
+    if (!p) return 0;
+    for (; *p && *p != ' '; p++) {
+        if (*p == '\\' && *++p != '\\' && *p != ' ') return -1;
+        *w++ = *p;
+    }
+    *w = 0;
+    *s = *p ? p + 1 : NULL;
+    return 1;
+}
+/* The entry of OWN_FLAGS that lists the word W, or NULL. */
+static const OwnFlag *listed(const char *w) {
+    size_t k, n;
+    for (k = 0; k < sizeof OWN_FLAGS / sizeof *OWN_FLAGS; k++) {
+        const OwnFlag *f = &OWN_FLAGS[k];
+        n = strlen(f->word);
+        if (!strncmp(w, f->word, n) && (!w[n] || f->how == JOINED || f->how == REFUSED)) return f->how == REFUSED ? NULL : f;
+    }
+    return NULL;
+}
+/* W holds the longest word of S. *INPUT, NULL at first, is the caller's to free. */
+static int judge_flags(const char *s, char *w, char **input, int *arc, char *why, size_t whysz) {
+    int got = next_word(&s, w);
+    *arc = 0;
+    if (got == 1 && (!*w || *w == '-')) return why_not(why, whysz, "its recorded command line names no compiler");
+    while (got == 1 && (got = next_word(&s, w)) == 1) {
+        const OwnFlag *f = *w == '-' ? listed(w) : NULL;
+        char *shown;
+        if (f && f->how == VALUE) {
+            if (!(got = next_word(&s, w))) return why_not(why, whysz, "its recorded command line ends at %s", f->word);
+            if (got < 0 || !f->value[0] || !strcmp(w, f->value[0]) || (f->value[1] && !strcmp(w, f->value[1]))) continue;
+        } else if (f) {
+            if (!strcmp(w, "-fobjc-arc")) *arc = 1;
+            if (!strcmp(w, "-fno-objc-arc")) *arc = 0;
+            continue;
+        }
+        if (!(shown = legible(w))) return why_not(why, whysz, "out of memory");
+        if (!f && *w && *w != '-' && !*input) { *input = shown; continue; }
+        if (!f && *w && *w != '-') why_not(why, whysz, "its recorded command line names two input files, %s and %s", *input, shown);
+        else why_not(why, whysz, "compiled with %s%s%s", f ? f->word : "", f ? " " : "", shown);
+        free(shown);
+        return -1;
+    }
+    if (got < 0) return why_not(why, whysz, "its recorded command line can't be split into words");
+    return *input ? 0 : why_not(why, whysz, "its recorded command line names no input file");
+}
+int objc_own_flags(const char *flags, int *arc, char *why, size_t whysz) {
+    size_t n = strnlen(flags, FLAGS_MAX + 1);
+    char *w, *input = NULL;
+    int rc;
+    if (n > FLAGS_MAX) return why_not(why, whysz, "its recorded command line is over 256 KiB");
+    if (!(w = malloc(n + 1))) return why_not(why, whysz, "out of memory");
+    rc = judge_flags(flags, w, &input, arc, why, whysz);
+    free(w); free(input);
+    return rc;
+}
+
+/* The first of O's units, by_text, with MD5, or SIZE_MAX. */
+static size_t text_of(const ObjcOwnSource *o, const uint8_t md5[16]) {
+    size_t lo = 0, hi = o->nunits;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (memcmp(o->texts[mid]->md5, md5, 16) < 0) lo = mid + 1; else hi = mid;
+    }
+    return lo < o->nunits && !memcmp(o->texts[lo]->md5, md5, 16) ? lo : SIZE_MAX;
+}
+/* The receipt unit U was compiled from, in *TO: 0, or -1 with why set. */
+static int bind_unit(const ObjcOwnSource *o, const ObjcDsymUnit *u, size_t *to, char *why, size_t whysz) {
+    char md5[33];
+    size_t t;
+    int arc, i;
+    if (u->line_version && u->line_version != 5)
+        return why_not(why, whysz, "its line table is DWARF %u, not 5: compile it with -gdwarf-5", (unsigned)u->line_version);
+    if (!u->nfiles) return why_not(why, whysz, "it has no line table that names a file");
+    if (u->nfiles > 1)
+        return why_not(why, whysz, "its line table names %zu files, not one: compile the output of clang -E -P, in a .m file, and not the original",
+                       u->nfiles);
+    if (!u->has_md5) return why_not(why, whysz, "its line table gives no MD5 of its file");
+    if (u->language != DW_LANG_OBJC) return why_not(why, whysz, "its language is not Objective-C");
+    if ((t = text_of(o, u->md5)) == SIZE_MAX) {
+        for (i = 0; i < 16; i++) snprintf(md5 + 2 * i, 3, "%02x", u->md5[i]);
+        return why_not(why, whysz, "no text of the receipt has its MD5, %s: compile the very file, an output of clang -E -P, that own-receipt read", md5);
+    }
+    if (!u->flags) return why_not(why, whysz, "it records no command line: compile it with -grecord-command-line");
+    if (objc_own_flags(u->flags, &arc, why, whysz)) return -1;
+    for (; t < o->nunits && !memcmp(o->texts[t]->md5, u->md5, 16); t++)
+        if (o->texts[t]->arc == arc) { *to = (size_t)(o->texts[t] - o->units); return 0; }
+    return why_not(why, whysz, arc ? "compiled with ARC, but the receipt read it without: give own-receipt --arc for it"
+                                   : "compiled without ARC, but the receipt read it with --arc");
+}
+
+int objc_bind_own_source(ObjcAnalysis *a) {
+    ObjcOwnSource *o = a->own;
+    size_t i, j, k, cap = 0;
+    int any = 0;
+    if (!o) return OBJC_OK;
+    if (!(o->bound = calloc(a->dsym->nslices ? a->dsym->nslices : 1, sizeof *o->bound))) return objc_fail(a, "out-of-memory", NULL, 0, "compile units");
+    o->nbounds = a->dsym->nslices;
+    for (i = 0; i < a->dsym->nslices; i++) {
+        const ObjcDsymSlice *s = &a->dsym->slices[i];
+        for (k = 0; k < a->n_slice_uuids && strcmp(a->slice_uuids[k].arch, s->arch); k++) ;
+        if (k == a->n_slice_uuids || strncmp(s->arch, "x86_64", 6)) continue;
+        if (!(o->bound[i] = malloc((s->nunits ? s->nunits : 1) * sizeof **o->bound))) return objc_fail(a, "out-of-memory", NULL, 0, "compile units");
+        for (j = 0; j < s->nunits; j++) {
+            char why[1024];
+            ObjcOwnUnbound *w;
+            any = 1;
+            o->bound[i][j] = SIZE_MAX;
+            if (!bind_unit(o, &s->units[j], &o->bound[i][j], why, sizeof why)) { o->nbound++; continue; }
+            if (!(w = room(o->unbound, o->nunbound, &cap, sizeof *w))) return objc_fail(a, "out-of-memory", NULL, 0, "compile units");
+            o->unbound = w; w += o->nunbound++;
+            w->name = s->units[j].name ? legible(s->units[j].name) : NULL;
+            if (!(w->reason = strdup(why)) || (s->units[j].name && !w->name)) return objc_fail(a, "out-of-memory", NULL, 0, "compile units");
+        }
+    }
+    o->measured = 1;
+    if (o->nbound) return OBJC_OK;
+    for (i = 0; i < o->nunbound; i++)
+        objc_fail(a, "own-source-unbound", NULL, 0, "%s: %s", o->unbound[i].name ? o->unbound[i].name : "a unit without a name", o->unbound[i].reason);
+    return any ? OBJC_CANNOT_MEASURE : objc_fail(a, "own-source-unbound", NULL, 0, "the .dSYM's x86_64 slice has no compile unit");
+}
+size_t objc_own_unit(const ObjcAnalysis *a, size_t slice, const ObjcDsymUnit *u) {
+    const ObjcOwnSource *o = a->own;
+    if (!o || !o->bound || slice >= o->nbounds || !o->bound[slice]) return SIZE_MAX;
+    return o->bound[slice][u - a->dsym->slices[slice].units];
+}
+
+void objc_own_free(ObjcOwnSource *o) {
+    size_t i;
+    if (!o) return;
+    for (i = 0; o->bound && i < o->nbounds; i++) free(o->bound[i]);
+    for (i = 0; i < o->nunbound; i++) { free(o->unbound[i].name); free(o->unbound[i].reason); }
+    free(o->bound); free(o->unbound); free(o->units); free(o->texts); free(o->rows); free(o->members); free(o->buf);
+    free(o);
+}
