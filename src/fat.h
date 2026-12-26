@@ -36,7 +36,7 @@ typedef struct {
  * EX_REFUSED/EX_FAIL, src/rewrite.c's/src/version_min.c's MR_REFUSED/
  * MR_FAIL). mfat_parse takes an already-read buffer, not a path, so it has
  * no open/fstat/read of its own to fail -- its ONE environment failure is
- * the two `malloc`s it uses to track slice offsets/sizes while checking for
+ * the allocations it uses to track slice offsets/sizes while checking for
  * overlaps. Every other failure (bad magic, arch table past the end, a
  * slice out of bounds or overlapping the header/table, two slices
  * overlapping each other) is a decision about the file's own content. */

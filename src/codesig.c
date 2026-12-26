@@ -258,8 +258,8 @@ static void check_directory(const directory *d, const uint8_t *code, uint32_t li
     }
 }
 
-/* The superblob `box` signs the `limit` bytes of code before it. A slot is taken once, so the work is at most
- * DIRECTORIES readings of the file. */
+/* The superblob `box` signs the `limit` bytes of code before it. A slot is taken once, which bounds the
+ * work: for each of DIRECTORIES directories, the code once, and SPECIALS_MAX blobs, which may overlap. */
 static void read_superblob(blob box, const uint8_t *code, uint32_t limit, mcs_info *o) {
     blob all, b, dirs[DIRECTORIES], specials[SPECIALS_MAX + 1];
     directory d[DIRECTORIES];
@@ -297,6 +297,7 @@ static void read_superblob(blob box, const uint8_t *code, uint32_t limit, mcs_in
         }
         have[i] = read_directory(dirs[i], limit, &d[i], o) == 0;
         if (i || !have[0]) continue;
+        o->slot0 = d[0].digest->type;
         o->flags = get32(dirs[0].p + 12);
         o->entitlements = specials[SLOT_ENTITLEMENTS].p != NULL;
         strcpy(o->identifier, d[0].identifier);

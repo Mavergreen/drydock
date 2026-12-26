@@ -68,13 +68,16 @@ fail:
 static int report(const mi_image *im) {
     static const char *const states[] = { "not signed", "valid", "stale", "malformed" };
     mcs_info s;
+    int unenforced;
     mcs_read(im, &s);
     if (s.identifier[0])
         printf("%s, identifier %s, %s, ", s.cms ? "certificate" : "ad hoc", s.identifier,
                s.sha1 && s.sha256 ? "sha1+sha256" : s.sha1 ? "sha1" : "sha256");
     printf("%s", states[s.state]);
     if (s.why[0]) printf(" (%s)", s.why);
-    printf("%s\n", s.identifier[0] && !s.sha1 ? "; 10.9 does not enforce it" : "");
+    /* A changed program ran on 10.9.5 with SHA-256 in slot 0, even with SHA-1 beside it. 10.9 runs no arm64. */
+    unenforced = s.slot0 && s.slot0 != 1 && im->hdr->cputype == CPU_TYPE_X86_64;
+    printf("%s\n", unenforced ? "; 10.9 does not enforce it" : "");
     return s.state == MCS_VALID;
 }
 

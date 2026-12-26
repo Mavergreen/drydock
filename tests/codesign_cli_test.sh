@@ -30,7 +30,7 @@ expect() {
 }
 says() { grep -q -- "$1" "$T/err" && ok "$2" || { bad "$2"; cat "$T/err"; }; }
 
-for k in unsigned sha1 dual stale sha256 newline certificate; do
+for k in unsigned sha1 dual stale sha256 swapped arm64 newline certificate; do
   "$DRYDOCK_CODESIGN_IMAGE" $k $k || { echo "FAIL: cannot build $k"; exit 1; }
 done
 "$DRYDOCK_PATCH_IMAGE" i386 i386 && "$DRYDOCK_MAKEFAT" fat i386 7 3 12 dual 0x01000007 3 12 \
@@ -48,6 +48,8 @@ expect "an unsigned file" 1 "unsigned: not signed" verify unsigned
 expect "SHA-1 alone" 0 "sha1: ad hoc, $A, sha1, valid" verify sha1
 expect "SHA-1 and SHA-256" 0 "dual: ad hoc, $A, sha1+sha256, valid" verify dual
 expect "SHA-256 alone" 0 "sha256: ad hoc, $A, sha256, valid; 10.9 does not enforce it" verify sha256
+expect "SHA-256 in slot 0, SHA-1 beside it" 0 "swapped: ad hoc, $A, sha1+sha256, valid; 10.9 does not enforce it" verify swapped
+expect "SHA-256 alone for arm64, which 10.9 cannot run" 0 "arm64: ad hoc, $A, sha256, valid" verify arm64
 expect "a changed page" 1 "stale: ad hoc, $A, sha1+sha256, stale (page 2)" verify stale
 expect "a certificate" 0 "certificate: certificate, $A, sha1, valid" verify certificate
 expect "a newline in the identifier forges no line" 1 "newline: malformed (a control byte in the identifier)" verify newline

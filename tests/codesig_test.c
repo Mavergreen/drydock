@@ -317,6 +317,7 @@ static void read_valid(void) {
         got = read_image(b, size);
         CHECK(got.state == MCS_VALID && !got.why[0], "signature %d: state %d (%s)", (int)i, got.state, got.why);
         CHECK(got.sha1 == 1 && got.sha256 == !(i & 1), "signature %d: sha1 %d, sha256 %d", (int)i, got.sha1, got.sha256);
+        CHECK(got.slot0 == 1, "signature %d: slot 0 is of hash type %d", (int)i, got.slot0);
         CHECK(got.flags == 2 && !got.cms && !got.entitlements, "signature %d: flags %x, cms %d", (int)i, got.flags, got.cms);
         CHECK(strcmp(got.identifier, "org.example.t") == 0, "signature %d: identifier %s", (int)i, got.identifier);
         free(b);
@@ -357,6 +358,14 @@ static void read_sha256_alone(void) {
     mcs_info got = read_image(m.b, m.size);
     CHECK(got.state == MCS_VALID && !got.sha1 && got.sha256, "SHA-256 alone: state %d (%s), sha1 %d, sha256 %d",
           got.state, got.why, got.sha1, got.sha256);
+    CHECK(got.slot0 == 2, "SHA-256 alone: slot 0 is of hash type %d", got.slot0);
+    free(m.b);
+    m = new_image(0);                   /* the two directories swapped */
+    memcpy(m.sig + 16, m.sig + 32, 4);
+    put32(m.sig + 32, (uint32_t)(m.one - m.sig));
+    got = read_image(m.b, m.size);
+    CHECK(got.state == MCS_VALID && got.sha1 && got.sha256 && got.slot0 == 2,
+          "swapped: state %d (%s), slot 0 is of hash type %d", got.state, got.why, got.slot0);
     free(m.b);
 }
 

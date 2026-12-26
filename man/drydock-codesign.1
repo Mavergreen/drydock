@@ -40,9 +40,10 @@ When the identifier cannot be read, the line is only \fBmalformed (WHY)\fR.
 \fBpage N\fR is the first page that differs, counted from 0 as \fBcodesign \-dvvvvvv\fR counts them.
 .PP
 \fBmalformed\fR means that the signature breaks the format\(aqs rules, or uses something \fBverify\fR does not support, such as a hash that is neither SHA-1 nor SHA-256.
+A signature whose CodeDirectories have different identifiers is malformed too, though 10.9\(aqs \fBcodesign\fR accepts it.
 .PP
-A signature with SHA-256 alone also says \fB10.9 does not enforce it\fR.
-MEASURED on 10.9.5 (13F1911): programs signed with the \fBkill\fR flag, then changed by one byte, were killed when the signature held SHA-1, and ran when it held only SHA-256.
+An x86_64 signature whose first CodeDirectory, the one in slot 0, is not SHA-1 also says \fB10.9 does not enforce it\fR, even with SHA-1 beside it.
+MEASURED on 10.9.5 (13F1911): programs signed with the \fBkill\fR flag, then changed by one byte and run, were killed (exit status 137) with SHA-1 in slot 0, and ran with SHA-256 there, alone or with SHA-1 in slot 0x1000.
 .SH WHAT IS NOT CHECKED
 .IP \[bu] 2
 A certificate: \fBcertificate\fR says that one\(aqs signature is there, not that it is genuine, current or trusted.

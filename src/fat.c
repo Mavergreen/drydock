@@ -24,6 +24,38 @@ static uint64_t mfat_rd64(const uint8_t *p, int swap) {
     return swap ? ((uint64_t)mfat_swap32((uint32_t)v) << 32) | mfat_swap32((uint32_t)(v >> 32)) : v;
 }
 
+typedef struct { uint64_t start, end; } mfat_range;
+
+/* Do any two slices overlap: does each start before the other ends? An empty slice then overlaps one that holds it
+ * strictly inside, and nothing at an edge. 1, 0, or -1 for no memory. A merge sort, because the table is the file's
+ * and qsort promises no bound; then, while no two overlap, only the last non-empty slice can reach the next one. */
+static int mfat_overlaps(const mfat_arch64 *t, uint32_t n) {
+    if (n < 2) return 0;
+    mfat_range *from = (mfat_range *)calloc(n, sizeof *from), *to = (mfat_range *)calloc(n, sizeof *to);
+    mfat_range last = { 0, 0 };
+    int found = from && to ? 0 : -1;
+    for (uint32_t i = 0; found == 0 && i < n; i++) {
+        from[i].start = t[i].offset;
+        from[i].end = t[i].offset + t[i].size;
+    }
+    for (size_t run = 1; found == 0 && run < n; run *= 2) {
+        for (size_t lo = 0; lo < n; lo += 2 * run) {
+            size_t mid = lo + run < n ? lo + run : n, hi = mid + run < n ? mid + run : n, a = lo, b = mid;
+            for (size_t k = lo; k < hi; k++)
+                to[k] = b == hi || (a < mid && from[a].start <= from[b].start) ? from[a++] : from[b++];
+        }
+        mfat_range *swap = from; from = to; to = swap;
+    }
+    for (uint32_t i = 0; found == 0 && i < n; i++) {
+        int empty = from[i].start == from[i].end;
+        if (from[i].start < last.end && (!empty || last.start < from[i].start)) found = 1;
+        if (!empty) last = from[i];
+    }
+    free(from);
+    free(to);
+    return found;
+}
+
 /* One validator for both container widths; `allow64` admits FAT_MAGIC_64/
  * FAT_CIGAM_64. Entries are checked in 64 bits throughout, so a wide offset
  * or size cannot wrap. On success *tab (if non-NULL) receives a malloc'd
@@ -85,13 +117,8 @@ static int mfat_validate(const uint8_t *buf, size_t size, int allow64, uint32_t 
         }
     }
 
-    for (uint32_t i = 0; i < narch; i++) {
-        uint64_t a0 = t[i].offset, a1 = a0 + t[i].size;
-        for (uint32_t j = i + 1; j < narch; j++) {
-            uint64_t b0 = t[j].offset, b1 = b0 + t[j].size;
-            if (a0 < b1 && b0 < a1) { free(t); return MFAT_MALFORMED; }
-        }
-    }
+    int overlap = mfat_overlaps(t, narch);
+    if (overlap) { free(t); return overlap < 0 ? MFAT_IO_ERROR : MFAT_MALFORMED; }
     if (tab) *tab = t; else free(t);
 
     *narch_out = narch;

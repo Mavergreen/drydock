@@ -279,10 +279,103 @@ static void test_parse_any_reads_32bit(void) {
     free(b2); free(buf);
 }
 
+/* The rule as pairs: two slices overlap when each starts before the other ends. */
+static int pair_overlaps(uint32_t n, const uint32_t *off, const uint32_t *sz) {
+    for (uint32_t i = 0; i < n; i++)
+        for (uint32_t j = i + 1; j < n; j++)
+            if (off[i] < off[j] + sz[j] && off[j] < off[i] + sz[i]) return 1;
+    return 0;
+}
+
+#define PAYLOAD 12
+
+/* One small table; returns whether it was refused, and checks that against the pairs. */
+static int one_table(uint32_t n, const uint32_t *at, const uint32_t *sz) {
+    uint8_t buf[8 + 8 * 20 + PAYLOAD];
+    uint32_t off[8], region = 8 + 20 * n, narch, m, i;
+    int swap, want;
+    memset(buf, 0, sizeof buf);
+    struct fat_header fh = { OSSwapHostToBigInt32(FAT_MAGIC), OSSwapHostToBigInt32(n) };
+    memcpy(buf, &fh, sizeof fh);
+    for (i = 0; i < n; i++) {
+        off[i] = region + at[i];
+        struct fat_arch fa = { 0, 0, OSSwapHostToBigInt32(off[i]), OSSwapHostToBigInt32(sz[i]), 0 };
+        memcpy(buf + 8 + 20 * i, &fa, sizeof fa);
+    }
+    want = pair_overlaps(n, off, sz) ? MFAT_MALFORMED : 0;
+    mfat_arch64 *t;
+    int got = mfat_parse(buf, region + PAYLOAD, &narch, &swap);
+    int any = mfat_parse_any(buf, region + PAYLOAD, &t, &m);
+    int same = got == want && any == want;
+    for (i = 0; any == 0 && i < n; i++) same = same && t[i].offset == off[i] && t[i].size == sz[i];
+    if (!same) {
+        printf("table of %u:", n);
+        for (i = 0; i < n; i++) printf(" [%u+%u)", at[i], sz[i]);
+        printf("\n");
+    }
+    CHECK(same, "overlap: mfat_parse %d, mfat_parse_any %d, the pairs %d", got, any, want);
+    free(t);
+    return want != 0;
+}
+
+static void test_overlap_agrees_with_every_pair(void) {
+    uint32_t at[8], sz[8], seed = 1, k, i;
+    int refused = 0, taken = 0;
+    /* every table of three slices in five bytes, then random larger ones */
+    for (k = 0; k < 21 * 21 * 21; k++) {
+        uint32_t code[3] = { k % 21, k / 21 % 21, k / 441 };
+        for (i = 0; i < 3; i++) {
+            uint32_t c = code[i], a = 0;
+            while (c > 5 - a) { c -= 6 - a; a++; }
+            at[i] = a; sz[i] = c;
+        }
+        if (one_table(3, at, sz)) refused++; else taken++;
+    }
+    for (k = 0; k < 200000 && fails < 20; k++) {
+        uint32_t n = 2 + k % 7;
+        for (i = 0; i < n; i++) {
+            seed = seed * 1103515245u + 12345u;
+            at[i] = (seed >> 16) % (PAYLOAD + 1);
+            seed = seed * 1103515245u + 12345u;
+            sz[i] = (seed >> 16) % 3 ? (seed >> 20) % 4 : 0;
+            if (sz[i] > PAYLOAD - at[i]) sz[i] = PAYLOAD - at[i];
+        }
+        if (one_table(n, at, sz)) refused++; else taken++;
+    }
+    CHECK(refused > 1000 && taken > 1000, "overlap: %d tables refused and %d taken", refused, taken);
+}
+
+/* A table that fills the file. Pair by pair it takes minutes; the alarm ends the test. */
+static void test_a_large_table_is_quick(void) {
+    const uint32_t n = 400000, region = 8 + 20 * n;
+    size_t size = (size_t)region + n;
+    uint8_t *buf = (uint8_t *)calloc(1, size);
+    struct fat_header fh = { OSSwapHostToBigInt32(FAT_MAGIC), OSSwapHostToBigInt32(n) };
+    memcpy(buf, &fh, sizeof fh);
+    fflush(stdout);
+    alarm(30);
+    for (int shape = 0; shape < 5; shape++) {
+        uint32_t narch;
+        int swap;
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t at = shape == 0 ? 0 : shape == 1 ? i : shape == 2 ? n - 1 - i :
+                          shape == 3 ? (i < n / 2 ? 2 * i : 2 * (n - 1 - i) + 1) : (uint32_t)((uint64_t)i * 7919 % n);
+            struct fat_arch fa = { 0, 0, OSSwapHostToBigInt32(region + at), OSSwapHostToBigInt32(shape != 0), 0 };
+            memcpy(buf + 8 + 20 * (size_t)i, &fa, sizeof fa);
+        }
+        int rc = mfat_parse(buf, size, &narch, &swap);
+        CHECK(rc == 0 && narch == n, "a table of %u slices, shape %d: %d", n, shape, rc);
+    }
+    alarm(0);
+    free(buf);
+}
+
 int main(void) {
     test_fat64_reads_both_slices();
     test_fat64_slice_past_end();
     test_parse_any_reads_32bit();
+    test_overlap_agrees_with_every_pair();
+    test_a_large_table_is_quick();
     test_arch_names_round_trip();
     test_rewrite_nothing_changed_leaves_the_input();
     test_rewrite_a_grown_slice_moves_the_next();

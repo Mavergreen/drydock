@@ -633,7 +633,7 @@ if(NOT APPLE)
   # platform: non-Apple only -- the built ELF executables against the Linux archive's glibc floor. Not registered
   # on macOS, so the 10.9 guest's did-not-run allowlist never meets it; on an old-glibc host it SKIPs (77).
   drydock_add_test(NAME linux_glibc_floor_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/linux_glibc_floor_test.sh
-    "${DRYDOCK_DMR}" "${DRYDOCK_OBJC_EXE}" "${DRYDOCK_RESOURCES_EXE}" "${DRYDOCK_VERDICT_EXE}" "${DRYDOCK_PATCH_EXE}" "${DRYDOCK_XCODE_EXE}")
+    "${DRYDOCK_CODESIGN_EXE}" "${DRYDOCK_DMR}" "${DRYDOCK_OBJC_EXE}" "${DRYDOCK_RESOURCES_EXE}" "${DRYDOCK_VERDICT_EXE}" "${DRYDOCK_PATCH_EXE}" "${DRYDOCK_XCODE_EXE}")
 endif()
 
 # The hardware gate every test is launched through.

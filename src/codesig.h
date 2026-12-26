@@ -29,6 +29,7 @@ typedef struct {
     int      state;
     int      cms;                 /* a certificate's signature is there; it is not checked */
     int      sha1, sha256;        /* which directories are there */
+    int      slot0;               /* the hash type of slot 0's: 1 is SHA-1, 2 is SHA-256, 0 is unread */
     uint32_t flags;
     int      entitlements;
     char     identifier[MCS_ID_MAX + 1];
