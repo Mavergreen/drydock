@@ -1,0 +1,1 @@
+drydock-macho-rewrite refuses a file whose function starts lie past its end when the header must grow, instead of crashing.
