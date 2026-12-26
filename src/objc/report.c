@@ -392,7 +392,7 @@ int objc_add_dylib(ObjcAnalysis *a, const char *slice, const char *path, const c
 int objc_add_finding(ObjcAnalysis *a, const ObjcFinding *src) {
     ObjcFinding f;
     memset(&f, 0, sizeof f);
-    f.send = src->send; f.verdict = src->verdict; f.r1 = src->r1; f.image = src->image; f.spi = src->spi;
+    f.send = src->send; f.verdict = src->verdict; f.r1 = src->r1; f.image = src->image;
     if (grow((void **)&a->findings, &a->cap_findings, a->n_findings, sizeof f) ||
         objc_set_string(&f.id, src->id) || objc_set_string(&f.framework, src->framework) ||
         objc_set_string(&f.closure, src->closure) || objc_set_string(&f.proof, src->proof) ||

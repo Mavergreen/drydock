@@ -551,12 +551,33 @@ want _wk_dup _wk_dup unresolved; unapplied "$NONE"
 method WKWebView - _close bin/sends; excused "$A" inventory; measured
 deviated _close_two _close M1; deviated '-\[AppWebView relaySuper\]' _close M1
 want _open_close _close unresolved; deviated _open_close _close; pass
-# An undeclared class's sends answer to the receiver's class, not to the class that implements the method.
+# A rebuild that gives the app's class another undeclared superclass is not what the record's reviewer saw.
+case=spi_method_reparented; P="$T/root/bin/parent"
+sends -DONLY_CONFIGURATION -Wl,-dead_strip_dylibs -o "$P"
+method _WKWebsiteDataStoreConfiguration - description bin/parent; excused "$P" strict
+[ "$rc" = 0 ] || fail "before: exit $rc, want 0"
+deviated '-\[AppConfiguration relayDescription\]' description M1
+sends -DONLY_CONFIGURATION -DREPARENTED -Wl,-dead_strip_dylibs -o "$P"
+for m in '_WKWebsiteDataStoreConfiguration - description' 'AppConfiguration - description'; do
+  method $m bin/parent; excused "$P" strict
+  [ "$rc" = 1 ] || fail "after, a record for ${m%% *}: exit $rc, want 1"
+  want '-\[AppConfiguration relayDescription\]' description spi 'class _WKProcessPoolConfiguration is declared in none of its Headers'
+  unapplied "$NONE"
+done
+pass
+case=spi_method_covered_already; method WKWebView - _close
+sed 's/"M1"/"M2"/' "$T/method.json" >"$T/method2.json"
+printf '%s\tM2\twhy\n' "$T/method2.json" >>"$T/method.list"
+excused "$E" strict; covers_closes
+grep -Fx 'objc-compat: deviation: M2 applies to no blocking finding (another record already covers the method it names)' "$T/err" >/dev/null ||
+  fail 'stderr does not say that M1 covers it'
+pass
+# An undeclared class's sends answer to that class, not to the receiver's own nor to the class that implements the method.
 case=spi_method_class; method _WKWebsiteDataStoreConfiguration + alloc bin/sends; excused "$A" inventory; measured
-deviated _spi_class alloc M1; deviated _spi_result alloc M1; deviated _spi_class initWithDirectory:; deviated _app_description alloc
-method AppConfiguration - description bin/sends; excused "$A" inventory; measured
+deviated _spi_class alloc M1; deviated _spi_result alloc M1; deviated _spi_class initWithDirectory:; deviated _app_description alloc M1
+method _WKWebsiteDataStoreConfiguration - description bin/sends; excused "$A" inventory; measured
 deviated _app_description description M1; deviated '-\[AppConfiguration relayDescription\]' description M1
-for m in 'NSObject + alloc' '_WKWebsiteDataStoreConfiguration - description' 'NSObject - description'; do
+for m in 'NSObject + alloc' 'AppConfiguration - description' 'NSObject - description'; do
   method $m bin/sends; excused "$A" inventory; measured; unapplied "$NONE"
 done
 pass

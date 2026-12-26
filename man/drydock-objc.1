@@ -73,7 +73,8 @@ In strict mode \fBanalyze\fR exits 1 when any send is unsupported, unresolved or
 A record whose basis is \fBspi\fR accepts only an spi send.
 A record with \fB"record": "spi\-method"\fR accepts instead every spi send of one method in one artifact, across rebuilds, until the overlay\(aqs manifest changes.
 Its \fBclass\fR, \fBkind\fR and \fBselector\fR name the method, \fBclass\fR being the one that implements it, so that a record for \-[WKWebView _close] also accepts \fB[self _close]\fR in the artifact\(aqs own subclass.
-Where the verdict is that no header declares the receiver\(aqs class, \fBclass\fR is instead the receiver\(aqs class.
+Where the verdict is that no header declares a class, \fBclass\fR is instead that class, which the proof names, even when the receiver is the artifact\(aqs own subclass of it.
+\fBkind\fR is the kind sent: + for a message to a class, even one that a root class\(aqs instance method answers.
 Its \fBartifact_glob\fR is one literal path, its \fBoverlay\fR is \fB{"name": "...", "manifest_sha256": "..."}\fR, the overlay the verdict rests on, and its basis is \fBspi\fR.
 No such record accepts a send that the methods of several classes answer.
 A record with \fB"record": "tail\-excuse"\fR names instead one function, by its symbol and the SHA\-256 of its bytes up to the next function start, in one artifact its \fBartifact_glob\fR names literally, with no wildcard or backslash.

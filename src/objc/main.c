@@ -1499,8 +1499,8 @@ static const char *LIMITS[] = {
  * A record with "record": "spi-method" excuses every spi send of one method in one artifact, with exactly
  *   record, id                    as above
  *   artifact_glob                 one literal path, as a tail excuse's
- *   class, kind, selector         the class that implements the method (ObjcFinding.spi_owner), or the receiver's class where
- *                                 an overlay's class is itself undeclared; "+" or "-"; the selector; no wildcard characters
+ *   class, kind, selector         the class that implements the method, or, where a class is itself undeclared, that class
+ *                                 (ObjcFinding.spi_owner); the kind sent, "+" or "-"; the selector; no wildcard characters
  *   overlay {name, manifest_sha256}   the overlay whose facts made the finding
  *   basis {kind, proof}           kind spi, with its proof
  *   reviewer, review_reason, retire_when   as above
@@ -1755,24 +1755,27 @@ static int excuse(ObjcAnalysis *a, ObjcException *e, ObjcFinding *f) {
     return OBJC_OK;
 }
 
-/* Whether spi-method record E names the method, or the message to an undeclared class, that blocking finding F is for. */
-static int names_spi(const ObjcAnalysis *a, const ObjcException *e, const ObjcFinding *f) {
-    const char *cls = f->spi == OBJC_SPI_METHOD ? f->spi_owner : f->spi == OBJC_SPI_CLASS ? a->sends[f->send].receiver : NULL;
-    return f->verdict == OBJC_SPI && cls && !strcmp(cls, e->cls) && same(f->spi_kind, e->kind) && same(f->spi_selector, e->sel) &&
+/* Whether spi-method record E names the method, or the message to an undeclared class, that finding F is for. */
+static int names_spi(const ObjcException *e, const ObjcFinding *f) {
+    return f->verdict == OBJC_SPI && same(f->spi_owner, e->cls) && same(f->spi_kind, e->kind) && same(f->spi_selector, e->sel) &&
            same(f->spi_overlay, e->overlay);
 }
 
 static int apply_spi_method(ObjcAnalysis *a, ObjcException *e, const char *rel) {
-    int scoped = fnmatch(e->glob, rel, 0) == 0, pinned = 0;
+    int scoped = fnmatch(e->glob, rel, 0) == 0, pinned = 0, named = 0;
     size_t i;
     for (i = 0; i < a->n_overlays; i++)
         if (!strcmp(a->overlays[i].name, e->overlay) && !strcmp(a->overlays[i].manifest_sha256, e->pin)) pinned = 1;
-    for (i = 0; scoped && pinned && i < a->n_findings; i++)
-        if (blocks(&a->findings[i]) && names_spi(a, e, &a->findings[i]) && excuse(a, e, &a->findings[i])) return OBJC_CANNOT_MEASURE;
+    for (i = 0; scoped && pinned && i < a->n_findings; i++) {
+        ObjcFinding *f = &a->findings[i];
+        if (!names_spi(e, f)) continue;
+        named = 1;
+        if (blocks(f) && excuse(a, e, f)) return OBJC_CANNOT_MEASURE;
+    }
     if (!e->n_applied)
         fprintf(stderr, "objc-compat: deviation: %s applies to no blocking finding (%s)\n", e->id,
-                !scoped ? "its artifact_glob does not match this artifact" : !pinned ? "its overlay pin is not this run's"
-                                                                                    : "no spi finding is the method it names");
+                !scoped ? "its artifact_glob does not match this artifact" : !pinned ? "its overlay pin is not this run's" :
+                named ? "another record already covers the method it names" : "no spi finding is the method it names");
     return OBJC_OK;
 }
 

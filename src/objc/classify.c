@@ -195,7 +195,7 @@ static int refine_downcasts(ObjcAnalysis *a) {
 /* ---- verdicts ------------------------------------------------------------------------------ */
 
 /* ObjcFinding's spi fields. */
-typedef struct { ObjcSpiBasis basis; const char *overlay, *kind, *selector; char owner[256]; } Spi;
+typedef struct { const char *overlay, *kind, *selector; char owner[256]; } Spi;
 
 typedef struct {
     ObjcVerdict v;
@@ -259,8 +259,8 @@ static void floor_proof(const ObjcAnalysis *a, Verdict *o, const char *owner, co
     set(o, OBJC_FLOOR_SUPPORTED, image, "%s", buf, NULL, NULL);
 }
 
-static int set_spi(Verdict *o, ObjcSpiBasis basis, const char *overlay, const char *owner, const char *kind, const char *sel) {
-    o->spi.basis = basis; o->spi.overlay = overlay; o->spi.kind = kind; o->spi.selector = sel;
+static int set_spi(Verdict *o, const char *overlay, const char *owner, const char *kind, const char *sel) {
+    o->spi.overlay = overlay; o->spi.kind = kind; o->spi.selector = sel;
     snprintf(o->spi.owner, sizeof o->spi.owner, "%s", owner);
     return 1;
 }
@@ -275,11 +275,11 @@ static int spi_verdict(const ObjcAnalysis *a, const char *recv, const char *kind
         snprintf(buf, sizeof buf, "overlay %s: %s%s %s resolves to %s in %s, which %s%s", ov, kind, recv, sel, owner, image,
                  gone ? gone : "neither its Headers, the 10.9 SDK nor a protocol they adopt declares", gone ? " declares unavailable" : "");
         set(o, OBJC_SPI, image, "%s", buf, NULL, NULL);
-        return set_spi(o, OBJC_SPI_METHOD, ov, owner + 1, kind, sel);
+        return set_spi(o, ov, owner + 1, kind, sel);
     }
     if (objc_floor_class(a, recv, &q) != OBJC_FLOOR_ONE || !(ov = objc_overlay_of_image(a, q.one->image)) || objc_overlay_public_class(a, recv)) return 0;
     set(o, OBJC_SPI, image, "overlay %s: class %s is declared in none of its Headers", ov, recv, NULL);
-    return set_spi(o, OBJC_SPI_CLASS, ov, recv, kind, sel);
+    return set_spi(o, ov, recv, kind, sel);
 }
 
 /* A class reference's floor definition objc_floor_class_bound set aside, appended to a proof. */
@@ -600,13 +600,11 @@ static void absent_verdict(ObjcAnalysis *a, size_t ev, const ObjcSend *s, const 
     }
 }
 
-/* Adds ONE, spi_verdict's for one bridged class, to *ALL, theirs together. */
+/* Adds ONE, spi_verdict's for one bridged class, to *ALL, theirs together: with two owners, it has none. */
 static void add_spi(Verdict *all, const Verdict *one) {
     if (!all->proof[0]) *all = *one;
-    else if (all->spi.basis != one->spi.basis || strcmp(all->spi.owner, one->spi.owner) || strcmp(all->spi.overlay, one->spi.overlay)) {
+    else if (all->spi.overlay && (strcmp(all->spi.owner, one->spi.owner) || strcmp(all->spi.overlay, one->spi.overlay)))
         memset(&all->spi, 0, sizeof all->spi);
-        all->spi.basis = OBJC_SPI_SEVERAL;
-    }
 }
 
 /* A send inside a member IMP of an own-absent group (provider.c header, own-absent (5)): in a dormant group's, any send;
@@ -1003,7 +1001,6 @@ int objc_classify_findings(ObjcAnalysis *a) {
         f.closure = (char *)CLOSURE[s->origin];
         f.proof = v.proof;
         f.alternatives = v.alternatives[0] ? v.alternatives : NULL;
-        f.spi = v.spi.basis;
         f.spi_owner = v.spi.owner[0] ? v.spi.owner : NULL;
         f.spi_overlay = (char *)v.spi.overlay; f.spi_kind = (char *)v.spi.kind; f.spi_selector = (char *)v.spi.selector;
         if (objc_add_finding(a, &f)) return OBJC_CANNOT_MEASURE;

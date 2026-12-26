@@ -26,6 +26,11 @@
 - (id)initWithDirectory:(id)directory { (void)directory; return self; }
 @end
 
+@interface _WKProcessPoolConfiguration : NSObject
+@end
+@implementation _WKProcessPoolConfiguration
+@end
+
 @interface NSAttributedString (WKDup)
 - (id)_wk_dup;
 @end

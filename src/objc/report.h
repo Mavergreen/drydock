@@ -296,9 +296,6 @@ typedef struct { char arch[16]; uint8_t uuid[16]; int has_uuid; } ObjcSliceUuid;
 typedef struct { char *symbol, *name; uint64_t addr; } ObjcClassExport;
 
 typedef enum { OBJC_FLOOR_SUPPORTED, OBJC_PROVIDED, OBJC_GUARDED, OBJC_UNSUPPORTED, OBJC_UNRESOLVED, OBJC_SPI } ObjcVerdict;
-/* What makes a finding OBJC_SPI: one class's method no header declares; the receiver's class, which none declares; or, for
- * a send several classes answer, more than one such method or class, which no one record can name. */
-typedef enum { OBJC_SPI_NONE, OBJC_SPI_METHOD, OBJC_SPI_CLASS, OBJC_SPI_SEVERAL } ObjcSpiBasis;
 typedef struct {
     char *id;
     size_t send;        /* index into sends */
@@ -307,10 +304,10 @@ typedef struct {
     char *closure;      /* measured | receipt | R1 | R2 | downcast | source | NULL (receiver open) */
     char *proof;        /* the basis of the verdict, or why it is unresolved */
     char *alternatives; /* space-joined classes a receiver could still be, or NULL */
-    ObjcSpiBasis spi;
-    char *spi_overlay;  /* METHOD and CLASS: the overlay whose facts say so, and the message sent; else NULL */
-    char *spi_kind, *spi_selector;
-    char *spi_owner;    /* METHOD: the class that implements it; CLASS: the undeclared class, the receiver's or its ancestor */
+    char *spi_owner;    /* OBJC_SPI: the class that implements the undeclared method, or the undeclared class itself; NULL, with the
+                         * three below, for any other verdict and for a send that more than one such class answers */
+    char *spi_overlay;  /* the overlay whose facts say so */
+    char *spi_kind, *spi_selector;   /* the message sent */
     int r1;             /* availability rests on the R1 root-method witness */
     size_t image;       /* the image whose code closed it: 0 none (the floor, or nothing), 1 the
                          * artifact, k + 1 shipped[k - 1] */

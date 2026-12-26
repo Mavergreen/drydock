@@ -13,6 +13,8 @@
 @interface _WKWebsiteDataStoreConfiguration : NSObject
 - (id)initWithDirectory:(id)directory;
 @end
+@interface _WKProcessPoolConfiguration : NSObject
+@end
 @interface WebLegacyThing : NSObject
 - (void)legacy;
 @end
@@ -24,8 +26,10 @@
 #ifdef REBUILT
 int rebuilt(int x) { return x + 1; }
 #endif
+#ifndef ONLY_CONFIGURATION
 void close_one(void) { [[WKWebView alloc] _close]; }
-#ifndef ONLY_CLOSE
+#endif
+#if !defined(ONLY_CLOSE) && !defined(ONLY_CONFIGURATION)
 void close_two(void) { [[WKWebView alloc] _close]; }
 
 @interface AppWebView : WKWebView
@@ -39,7 +43,7 @@ void close_two(void) { [[WKWebView alloc] _close]; }
 @end
 #endif
 
-#if !defined(ONLY_CLOSE) && !defined(ONLY_CLOSES)
+#if !defined(ONLY_CLOSE) && !defined(ONLY_CLOSES) && !defined(ONLY_CONFIGURATION)
 id data_store(id identifier) { return [WKWebsiteDataStore dataStoreForIdentifier:identifier]; }
 void set_frame(void) { [[WKWebView alloc] setFrame:NSMakeRect(0, 0, 1, 1)]; }
 void set_frame_size(void) { [[WKWebView alloc] setFrameSize:NSMakeSize(1, 1)]; }
@@ -56,13 +60,20 @@ void legacy(void) { [[WebLegacyThing alloc] legacy]; }
 id any(id x) { [x class]; return [x description]; }
 BOOL ios_only(void) { return [[WKWebView alloc] iosOnly]; }
 void open_close(id x) { [x _close]; }
+@class AppConfiguration;
+id app_description(void) { return [[AppConfiguration alloc] description]; }
+#endif
 
+#if !defined(ONLY_CLOSE) && !defined(ONLY_CLOSES)
+#ifdef REPARENTED
+@interface AppConfiguration : _WKProcessPoolConfiguration
+#else
 @interface AppConfiguration : _WKWebsiteDataStoreConfiguration
+#endif
 @end
 @implementation AppConfiguration
 - (id)relayDescription { return [self description]; }
 @end
-id app_description(void) { return [[AppConfiguration alloc] description]; }
 #endif
 
 int main(void) { return 0; }
