@@ -1,0 +1,81 @@
+/* Test-only harness for a .dSYM's compile units, their line rows and objc_dsym_line (objc-own-source-test.sh).
+ *
+ *   units-driver DSYM [ADDR...]
+ *   units-driver --sections DIR [ADDR...]
+ *
+ * DIR holds raw sections as files named info, abbrev, str, str_offsets, addr, ranges, rnglists, line and line_str (a
+ * missing one is empty), read as one slice of arch "-". With no ADDR, tab-separated lines: "unit ARCH INDEX NAME
+ * VERSION NFILES MD5 LANGUAGE FLAGS" (what is absent is "-"), after it "row ARCH INDEX ADDR LINE COL [end]" for each
+ * row, and after a slice's units "function ARCH ADDR" for each function. With ADDRs, one line per slice per ADDR:
+ * "line ARCH ADDR INDEX LINE COL", or "none" or "ambiguous" after ADDR. Exit 0, 2 usage, 4 refused (stderr says why). */
+#include "dwarf-info.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void dump(const ObjcDsymSlice *s, const char *arch, int nq, char **q) {
+    size_t i, k;
+    int j;
+    for (j = 0; j < nq; j++) {
+        unsigned long long va = strtoull(q[j], NULL, 16);
+        const ObjcDsymUnit *u;
+        const ObjcDwarfRow *w;
+        int rc = objc_dsym_line(s, va, &u, &w);
+        printf("line\t%s\t0x%llx\t", arch, va);
+        if (rc == 1) printf("%zu\t%u\t%u\n", (size_t)(u - s->units), w->line, w->col);
+        else puts(rc ? "ambiguous" : "none");
+    }
+    if (nq) return;
+    for (i = 0; i < s->nunits; i++) {
+        const ObjcDsymUnit *u = &s->units[i];
+        printf("unit\t%s\t%zu\t%s\t%u\t%zu\t", arch, i, u->name ? u->name : "-", u->line_version, u->nfiles);
+        for (k = 0; u->has_md5 && k < 16; k++) printf("%02x", u->md5[k]);
+        printf("%s\t0x%x\t%s\n", u->has_md5 ? "" : "-", u->language, u->flags ? u->flags : "-");
+        for (k = 0; k < u->nrows; k++)
+            printf("row\t%s\t%zu\t0x%llx\t%u\t%u%s\n", arch, i, (unsigned long long)u->rows[k].addr, u->rows[k].line,
+                   u->rows[k].col, u->rows[k].end ? "\tend" : "");
+    }
+    for (i = 0; i < s->nfunctions; i++) printf("function\t%s\t0x%llx\n", arch, (unsigned long long)s->functions[i]);
+}
+
+static int slurp(const char *dir, const char *name, ObjcBytes *b) {
+    char p[4096];
+    FILE *f;
+    long n;
+    uint8_t *buf;
+    snprintf(p, sizeof p, "%s/%s", dir, name);
+    if (!(f = fopen(p, "rb"))) return 0;
+    if (fseek(f, 0, SEEK_END) || (n = ftell(f)) < 0 || fseek(f, 0, SEEK_SET) || !(buf = malloc(n ? (size_t)n : 1)) ||
+        fread(buf, 1, (size_t)n, f) != (size_t)n) { fclose(f); return -1; }
+    fclose(f);
+    b->p = buf; b->n = (size_t)n;
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    char why[1024];
+    size_t i;
+    if (argc >= 3 && !strcmp(argv[1], "--sections")) {
+        static const char *const NAME[] = {"info", "abbrev", "str", "str_offsets", "addr", "ranges", "rnglists", "line", "line_str"};
+        ObjcDwarfSections s = {{0}};
+        ObjcBytes *b[] = {&s.info, &s.abbrev, &s.str, &s.str_offsets, &s.addr, &s.ranges, &s.rnglists, &s.line, &s.line_str};
+        ObjcDsymSlice one = {{0}};
+        int rc;
+        for (i = 0; i < sizeof b / sizeof *b; i++)
+            if (slurp(argv[2], NAME[i], b[i])) { fprintf(stderr, "units-driver: cannot read %s\n", argv[2]); return 2; }
+        if ((rc = objc_dsym_units(&s, &one, why, sizeof why))) fprintf(stderr, "units-driver: %s\n", why);
+        else dump(&one, "-", argc - 3, argv + 3);
+        objc_dsym_slice_free(&one);
+        for (i = 0; i < sizeof b / sizeof *b; i++) free((void *)b[i]->p);
+        if (rc) return 4;
+    } else if (argc >= 2 && argv[1][0] != '-') {
+        ObjcDsym d;
+        if (objc_dsym_open(argv[1], &d, 1, why, sizeof why)) { fprintf(stderr, "units-driver: %s\n", why); return 4; }
+        for (i = 0; i < d.nslices; i++) dump(&d.slices[i], d.slices[i].arch, argc - 2, argv + 2);
+        objc_dsym_free(&d);
+    } else {
+        fprintf(stderr, "usage: units-driver DSYM [ADDR...] | --sections DIR [ADDR...]\n");
+        return 2;
+    }
+    return fflush(stdout) || ferror(stdout) ? 4 : 0;
+}

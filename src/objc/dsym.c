@@ -1,5 +1,5 @@
 /* A .dSYM: the bundle's one DWARF Mach-O (or that file named directly), each 64-bit slice's arch, LC_UUID and
- * inline map (dwarf-info.c), and the file's SHA-256. The Mach-O is read with image.h and fat.h, as the
+ * inline map (dwarf-info.c), its units, their line rows (dwarf-line.c) and its functions, and the file's SHA-256. The Mach-O is read with image.h and fat.h, as the
  * artifact is. */
 #include "dwarf-info.h"
 #include "image.h"
@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
+#include <mach-o/nlist.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,10 +62,83 @@ static int section(const mi_image *im, const char *name, ObjcBytes *b, const cha
     return 0;
 }
 
-static int read_slice(uint8_t *buf, size_t len, uint32_t cpu, uint32_t sub, const char *path, ObjcDsymSlice *out,
+/* The sections of code, by ordinal, and the symbol table's command. */
+typedef struct { struct { uint64_t lo, n; } code[256]; unsigned nsects; const struct symtab_command *st; } SymCtx;
+static int sym_cb(const struct load_command *lc, void *ctx) {
+    SymCtx *c = ctx;
+    if (lc->cmd == LC_SYMTAB && lc->cmdsize >= sizeof *c->st) c->st = (const struct symtab_command *)lc;
+    if (lc->cmd == LC_SEGMENT_64) {
+        const struct segment_command_64 *sg = (const struct segment_command_64 *)lc;
+        const struct section_64 *s = (const struct section_64 *)(sg + 1);
+        uint32_t i;
+        for (i = 0; i < sg->nsects && c->nsects < 255; i++) {
+            c->nsects++;   /* an nlist_64's n_sect counts from 1 */
+            if (!(s[i].flags & (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS)) || (s[i].flags & SECTION_TYPE) == S_SYMBOL_STUBS) continue;
+            c->code[c->nsects].lo = s[i].addr; c->code[c->nsects].n = s[i].size;
+        }
+    }
+    return 0;
+}
+static int cmp_address(const void *x, const void *y) {
+    uint64_t a = *(const uint64_t *)x, b = *(const uint64_t *)y;
+    return a < b ? -1 : a > b;
+}
+static int functions(const mi_image *im, ObjcDsymSlice *out, const char *path, char *why, size_t whysz) {
+    SymCtx c;
+    uint32_t i;
+    memset(&c, 0, sizeof c);
+    mi_each_lc(im, sym_cb, &c);
+    if (!c.st || !c.st->nsyms) return 0;
+    if (c.st->symoff > im->size || c.st->nsyms > (im->size - c.st->symoff) / sizeof(struct nlist_64)) {
+        snprintf(why, whysz, "%s: its %s slice's symbol table lies outside its slice", path, out->arch);
+        return -1;
+    }
+    if (!(out->functions = malloc(c.st->nsyms * sizeof *out->functions))) { snprintf(why, whysz, "%s: out of memory", path); return -1; }
+    for (i = 0; i < c.st->nsyms; i++) {
+        struct nlist_64 nl;
+        memcpy(&nl, im->buf + c.st->symoff + (size_t)i * sizeof nl, sizeof nl);
+        if ((nl.n_type & N_STAB) || (nl.n_type & N_TYPE) != N_SECT) continue;
+        if (nl.n_value < c.code[nl.n_sect].lo || nl.n_value - c.code[nl.n_sect].lo >= c.code[nl.n_sect].n) continue;
+        out->functions[out->nfunctions++] = nl.n_value;
+    }
+    qsort(out->functions, out->nfunctions, sizeof *out->functions, cmp_address);
+    return 0;
+}
+
+int objc_dsym_units(const ObjcDwarfSections *in, ObjcDsymSlice *out, char *why, size_t whysz) {
+    ObjcDwarfSections s = *in;
+    while (s.str.n && s.str.p[s.str.n - 1]) s.str.n--;   /* a string there has no end; none is looked for again */
+    if (objc_dwarf_units(&s, &out->map, &out->units, &out->nunits, why, whysz)) return -1;
+    if (!objc_dwarf_unit_lines(&s, out->units, out->nunits, &out->spans, &out->nspans)) return 0;
+    snprintf(why, whysz, "out of memory");
+    return -1;
+}
+
+int objc_dsym_line(const ObjcDsymSlice *s, uint64_t va, const ObjcDsymUnit **unit, const ObjcDwarfRow **row) {
+    size_t lo = 0, hi = s->nspans;
+    const ObjcDsymUnit *u;
+    *unit = NULL; *row = NULL;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (s->spans[mid].lo <= va) lo = mid + 1; else hi = mid;
+    }
+    if (!lo || va >= s->spans[lo - 1].hi) return 0;
+    if (s->spans[lo - 1].unit == SIZE_MAX) return -1;
+    u = &s->units[s->spans[lo - 1].unit];
+    lo = 0; hi = u->nrows;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (u->rows[mid].addr <= va) lo = mid + 1; else hi = mid;
+    }
+    if (!lo || u->rows[lo - 1].end) return -1;   /* the end of another sequence, inside the one that covers va */
+    *unit = u; *row = &u->rows[lo - 1];
+    return 1;
+}
+
+static int read_slice(uint8_t *buf, size_t len, uint32_t cpu, uint32_t sub, const char *path, int units, ObjcDsymSlice *out,
                       char *why, size_t whysz) {
     mi_image im;
-    ObjcDwarfSections s;
+    ObjcDwarfSections s = {{0}};
     UuidCtx u = {0};
     char arch[32], sub_why[512];
     memset(out, 0, sizeof *out);
@@ -80,13 +154,15 @@ static int read_slice(uint8_t *buf, size_t len, uint32_t cpu, uint32_t sub, cons
         section(&im, "__debug_addr", &s.addr, path, why, whysz) || section(&im, "__debug_ranges", &s.ranges, path, why, whysz) ||
         section(&im, "__debug_rnglists", &s.rnglists, path, why, whysz))
         return -1;
-    if (objc_dwarf_inline_map(&s, &out->map, sub_why, sizeof sub_why)) {
+    if (units && (section(&im, "__debug_line", &s.line, path, why, whysz) || section(&im, "__debug_line_str", &s.line_str, path, why, whysz)))
+        return -1;
+    if (units ? objc_dsym_units(&s, out, sub_why, sizeof sub_why) : objc_dwarf_inline_map(&s, &out->map, sub_why, sizeof sub_why)) {
         snprintf(why, whysz, "%s: its %s slice's DWARF: %s", path, arch, sub_why);
         return -1;
     }
     snprintf(out->arch, sizeof out->arch, "%s", arch);
     memcpy(out->uuid, u.uuid, 16);
-    return 0;
+    return units ? functions(&im, out, path, why, whysz) : 0;
 }
 
 static void sha256_hex(const uint8_t *buf, size_t size, char out[65]) {
@@ -103,7 +179,7 @@ static void sha256_hex(const uint8_t *buf, size_t size, char out[65]) {
     for (i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) snprintf(out + 2 * i, 3, "%02x", d[i]);
 }
 
-int objc_dsym_open(const char *path, ObjcDsym *d, char *why, size_t whysz) {
+int objc_dsym_open(const char *path, ObjcDsym *d, int units, char *why, size_t whysz) {
     char file[4096];
     struct stat st;
     FILE *f = NULL;
@@ -141,15 +217,14 @@ int objc_dsym_open(const char *path, ObjcDsym *d, char *why, size_t whysz) {
             if (ar.size < 4) { snprintf(why, whysz, "%s: fat slice %u is empty", file, k); goto fail; }
             memcpy(&m, buf + ar.offset, 4);
             if (m != MH_MAGIC_64) continue;
-            if (read_slice(buf + ar.offset, ar.size, ar.cputype, ar.cpusubtype, file, &d->slices[d->nslices], why, whysz)) goto fail;
-            d->nslices++;
+            if (read_slice(buf + ar.offset, ar.size, ar.cputype, ar.cpusubtype, file, units, &d->slices[d->nslices++], why, whysz)) goto fail;
         }
     } else if (magic == MH_MAGIC_64 && size >= 12) {
         uint32_t cpu, sub;
         memcpy(&cpu, buf + 4, 4); memcpy(&sub, buf + 8, 4);
         if (!(d->slices = calloc(1, sizeof *d->slices))) { snprintf(why, whysz, "%s: out of memory", file); goto fail; }
-        if (read_slice(buf, size, cpu, sub, file, &d->slices[0], why, whysz)) goto fail;
         d->nslices = 1;
+        if (read_slice(buf, size, cpu, sub, file, units, &d->slices[0], why, whysz)) goto fail;
     }
     if (!d->nslices) { snprintf(why, whysz, "%s: not a 64-bit DWARF Mach-O, thin or fat", file); goto fail; }
     for (i = 1; i < d->nslices; i++) {
@@ -157,7 +232,7 @@ int objc_dsym_open(const char *path, ObjcDsym *d, char *why, size_t whysz) {
         for (j = 0; j < i; j++)
             if (!strcmp(d->slices[i].arch, d->slices[j].arch)) { snprintf(why, whysz, "%s: two %s slices", file, d->slices[i].arch); goto fail; }
     }
-    free(buf);
+    if (units) d->buf = buf; else free(buf);
     return 0;
 fail:
     if (f) fclose(f);
@@ -166,9 +241,17 @@ fail:
     return -1;
 }
 
+void objc_dsym_slice_free(ObjcDsymSlice *s) {
+    size_t i;
+    objc_inline_map_free(&s->map);
+    for (i = 0; i < s->nunits; i++) free(s->units[i].rows);
+    free(s->units); free(s->spans); free(s->functions);
+    memset(s, 0, sizeof *s);
+}
+
 void objc_dsym_free(ObjcDsym *d) {
     size_t i;
-    for (i = 0; i < d->nslices; i++) objc_inline_map_free(&d->slices[i].map);
-    free(d->slices);
+    for (i = 0; i < d->nslices; i++) objc_dsym_slice_free(&d->slices[i]);
+    free(d->slices); free(d->buf);
     memset(d, 0, sizeof *d);
 }

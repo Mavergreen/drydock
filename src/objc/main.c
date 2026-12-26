@@ -2758,7 +2758,7 @@ static int load_dsym(ObjcAnalysis *a, const char *path) {
     struct stat st;
     if (stat(path, &st) != 0) return objc_fail(a, "unreadable-input", NULL, 0, ".dSYM %s: %s", path, strerror(errno));
     if (!(a->dsym = calloc(1, sizeof *a->dsym))) return objc_fail(a, "out-of-memory", NULL, 0, "%s", ".dSYM");
-    if (objc_dsym_open(path, a->dsym, why, sizeof why)) {
+    if (objc_dsym_open(path, a->dsym, 0, why, sizeof why)) {
         free(a->dsym); a->dsym = NULL;
         return objc_fail(a, "malformed-input", NULL, 0, ".dSYM %s", why);
     }

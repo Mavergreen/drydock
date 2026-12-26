@@ -84,7 +84,7 @@ int main(int argc, char **argv) {
     } else if (argc >= 2 && argv[1][0] != '-') {
         ObjcDsym d;
         size_t i;
-        if (objc_dsym_open(argv[1], &d, why, sizeof why)) { fprintf(stderr, "inline-driver: %s\n", why); return 4; }
+        if (objc_dsym_open(argv[1], &d, 0, why, sizeof why)) { fprintf(stderr, "inline-driver: %s\n", why); return 4; }
         for (i = 0; i < d.nslices; i++) dump(d.slices[i].arch, &d.slices[i].map, argc - 2, argv + 2);
         objc_dsym_free(&d);
     } else {

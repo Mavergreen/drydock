@@ -28,18 +28,18 @@ static inline uint64_t rd_uleb(Rd *r) {
     return v;
 }
 static inline int64_t rd_sleb(Rd *r) {
-    int64_t v = 0;
+    uint64_t v = 0;
     int shift = 0;
     uint8_t b = 0;
     while (!r->bad) {
         if (r->p >= r->end || shift > 63) { r->bad = 1; return 0; }
         b = *r->p++;
-        v |= (int64_t)(b & 0x7f) << shift;
+        v |= (uint64_t)(b & 0x7f) << shift;
         shift += 7;
         if (!(b & 0x80)) break;
     }
-    if (shift < 64 && (b & 0x40)) v |= -((int64_t)1 << shift);
-    return v;
+    if (shift < 64 && (b & 0x40)) v |= UINT64_MAX << shift;
+    return (int64_t)v;
 }
 
 #endif

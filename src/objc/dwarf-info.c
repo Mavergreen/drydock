@@ -1,7 +1,7 @@
 /* DWARF 2-5 .debug_info: every DW_TAG_subprogram with code and every DW_TAG_inlined_subroutine, with
  * address ranges and linkage names, as an inline map (dwarf-info.h). One pass per unit; 32-bit DWARF
  * with 8-byte addresses only. Anything malformed refuses the whole map; ranges that do not nest as the DIE tree
- * does only make the addresses they cover ambiguous. */
+ * does only make the addresses they cover ambiguous. The same pass can record the compile units. */
 #include "dwarf-info.h"
 #include "dwarf-rd.h"
 #include <stdarg.h>
@@ -14,6 +14,7 @@
 
 enum {
     TAG_INLINED = 0x1d, TAG_COMPILE_UNIT = 0x11, TAG_SUBPROGRAM = 0x2e, TAG_PARTIAL_UNIT = 0x3c, TAG_TYPE_UNIT = 0x41,
+    AT_NAME = 0x03, AT_STMT_LIST = 0x10, AT_LANGUAGE = 0x13, AT_APPLE_FLAGS = 0x3fe2,
     AT_LOW_PC = 0x11, AT_HIGH_PC = 0x12, AT_ABSTRACT_ORIGIN = 0x31, AT_SPECIFICATION = 0x47, AT_RANGES = 0x55,
     AT_LINKAGE_NAME = 0x6e, AT_STR_OFFSETS_BASE = 0x72, AT_ADDR_BASE = 0x73, AT_RNGLISTS_BASE = 0x74,
     AT_MIPS_LINKAGE_NAME = 0x2007
@@ -47,6 +48,9 @@ typedef struct {
     DieRef *refs;
     size_t nrefs, caprefs, capnodes, capranges;
     ObjcInlineMap *m;
+    ObjcDsymUnit *units;
+    size_t nunits, capunits;
+    int want_units;
 } Ctx;
 
 static int refuse(Ctx *c, const char *fmt, ...) {
@@ -216,7 +220,7 @@ static int str_of(Ctx *c, const Unit *u, const Val *v, const char **out) {
     } else if (v->form != 0x0e) {
         return refuse(c, "a name of form 0x%llx", (unsigned long long)v->form);
     }
-    if (off >= st->n || !memchr(st->p + off, 0, st->n - off)) return refuse(c, "string offset 0x%llx is past .debug_str", (unsigned long long)off);
+    if (off >= st->n || (st->p[st->n - 1] && !memchr(st->p + off, 0, st->n - off))) return refuse(c, "string offset 0x%llx is past .debug_str", (unsigned long long)off);
     *out = (const char *)st->p + off;
     return 0;
 }
@@ -319,6 +323,24 @@ static int add_node(Ctx *c, uint64_t die, uint32_t parent, uint32_t *idx) {
     return 0;
 }
 
+static int add_unit(Ctx *c, const Unit *u, const Val *name, const Val *flags, const Val *table, const Val *language) {
+    ObjcDsymUnit *x;
+    const char *s;
+    if (c->nunits == c->capunits) {
+        ObjcDsymUnit *g = realloc(c->units, (c->capunits = c->capunits ? c->capunits * 2 : 64) * sizeof *g);
+        if (!g) return refuse(c, "out of memory");
+        c->units = g;
+    }
+    x = &c->units[c->nunits];
+    memset(x, 0, sizeof *x);
+    if (name->form) { if (str_of(c, u, name, &s)) return -1; x->name = (char *)s; }
+    if (flags->form) { if (str_of(c, u, flags, &s)) return -1; x->flags = (char *)s; }
+    x->table = table->form ? table->u : UINT64_MAX;
+    if (language->u <= UINT32_MAX) x->language = (uint32_t)language->u;
+    c->nunits++;
+    return 0;
+}
+
 static int unit(Ctx *c, uint64_t off, uint64_t *next) {
     const ObjcBytes *info = &c->s->info;
     Unit u = {0};
@@ -353,6 +375,7 @@ static int unit(Ctx *c, uint64_t off, uint64_t *next) {
         uint64_t die = (uint64_t)(r.p - info->p), code = rd_uleb(&r);
         const Abbrev *a;
         Val low = {0}, high = {0}, rng = {0}, origin = {0}, spec = {0}, link = {0};
+        Val name = {0}, flags = {0}, table = {0}, language = {0};
         int has_low = 0, has_high = 0, has_rng = 0, has_origin = 0, has_spec = 0, has_link = 0;
         uint32_t cur = level ? encl[level - 1] : UINT32_MAX, self = UINT32_MAX;
         const char *linkage = NULL;
@@ -376,6 +399,10 @@ static int unit(Ctx *c, uint64_t off, uint64_t *next) {
             case AT_STR_OFFSETS_BASE: if (first) { u.str_base = v.u; u.has_str_base = 1; } break;
             case AT_ADDR_BASE: if (first) { u.addr_base = v.u; u.has_addr_base = 1; } break;
             case AT_RNGLISTS_BASE: if (first) { u.rng_base = v.u; u.has_rng_base = 1; } break;
+            case AT_NAME: name = v; break;
+            case AT_APPLE_FLAGS: flags = v; break;
+            case AT_STMT_LIST: table = v; break;
+            case AT_LANGUAGE: language = v; break;
             }
         }
         if (r.bad) return refuse(c, "the unit at 0x%llx is truncated at DIE 0x%llx", (unsigned long long)off, (unsigned long long)die);
@@ -383,6 +410,7 @@ static int unit(Ctx *c, uint64_t off, uint64_t *next) {
             if (a->tag != TAG_COMPILE_UNIT && a->tag != TAG_PARTIAL_UNIT && a->tag != TAG_TYPE_UNIT)
                 return refuse(c, "the unit at 0x%llx starts with tag 0x%llx", (unsigned long long)off, (unsigned long long)a->tag);
             if (has_low && addr_of(c, &u, &low, &u.base_pc)) return -1;
+            if (c->want_units && a->tag == TAG_COMPILE_UNIT && add_unit(c, &u, &name, &flags, &table, &language)) return -1;
             first = 0;
         } else {
             const Val *rv = has_origin ? &origin : has_spec ? &spec : NULL;
@@ -529,13 +557,17 @@ out:
 }
 
 int objc_dwarf_inline_map(const ObjcDwarfSections *s, ObjcInlineMap *m, char *why, size_t whysz) {
+    return objc_dwarf_units(s, m, NULL, NULL, why, whysz);
+}
+
+int objc_dwarf_units(const ObjcDwarfSections *s, ObjcInlineMap *m, ObjcDsymUnit **units, size_t *nunits, char *why, size_t whysz) {
     Ctx c;
     uint64_t off = 0, next;
     size_t i;
     int rc = 0;
     memset(m, 0, sizeof *m);
     memset(&c, 0, sizeof c);
-    c.s = s; c.why = why; c.whysz = whysz; c.m = m;
+    c.s = s; c.why = why; c.whysz = whysz; c.m = m; c.want_units = units != NULL;
     if (whysz) why[0] = 0;
     while (!rc && off < s->info.n) {
         rc = unit(&c, off, &next);
@@ -546,7 +578,8 @@ int objc_dwarf_inline_map(const ObjcDwarfSections *s, ObjcInlineMap *m, char *wh
     for (i = 0; i < c.ntables; i++) { free(c.tables[i].v); free(c.tables[i].specs); }
     free(c.tables);
     free(c.refs);
-    if (rc) objc_inline_map_free(m);
+    if (rc) { objc_inline_map_free(m); free(c.units); c.units = NULL; c.nunits = 0; }
+    if (units) { *units = c.units; *nunits = c.nunits; }
     return rc;
 }
 
