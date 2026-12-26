@@ -1,0 +1,4 @@
+# Pinned inputs whose version and SHA-256 are components/COMPONENT/version's VERSION= and SHA256= lines, {VERSION} standing
+# for that VERSION. tests/lib/pinned-input.sh's fetch reads them; its fetch-all, which a release runs, does not.
+# NAME<TAB>URL<TAB>COMPONENT
+Aqua.WebKit-{VERSION}.dmg	https://github.com/Wowfunhappy/WebKit/releases/download/{VERSION}/Aqua.WebKit.dmg	aquawebkit
