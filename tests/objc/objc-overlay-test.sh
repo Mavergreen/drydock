@@ -411,11 +411,39 @@ protocol Older - - UNAVAILABLE -
 protocol-inherits Older - Closing 0 protocol'
 case=spi_floor_sdk; copy; cp -R "$CUT" "$T/ref.category"; REF="$T/ref.category"
 declares "$REF/floor-sdk.tsv" 'category NSView - Old 1 -
-method NSView - _close 0 category:Old
-method NSView - iosOnly 1 interface'
-refloor; judged _close_one _close spi; want _ios_only iosOnly spi
-declares "$REF/floor-sdk.tsv" 'method NSView - _close 0 interface'
+method NSView - _close 0 category:Old'
+refloor; judged _close_one _close spi
+awk -F'\t' -v OFS="$TAB" '$1 == "category" && $3 == "NSView" && $5 == "Old" { $9 = "0" } { print }' "$REF/floor-sdk.tsv" >"$T/edit"
+mv "$T/edit" "$REF/floor-sdk.tsv"
 refloor; judged _close_one _close floor-supported; REF=$CUT; pass
+
+# What a superclass declares is public on a class whose own headers say nothing, and not on one they call unavailable.
+case=public_inherited; copy; declares "$C/public.tsv" 'method NSView - _close 0 interface'
+judged _close_one _close floor-supported; want '-\[AppWebView relay\]' _close floor-supported; pass
+case=spi_unavailable_below; copy; cp -R "$CUT" "$T/ref.below"; REF="$T/ref.below"
+declares "$REF/floor-sdk.tsv" 'method NSView - iosOnly 0 interface'
+refloor; judged _ios_only iosOnly spi 'resolves to -WKWebView in WebKit'; REF=$CUT; pass
+OLD='method NSView - _close 0 interface
+category WKWebView - Old UNAVAILABLE -
+method WKWebView - _close 0 category:Old'
+case=spi_unavailable_category_below; copy; declares "$C/public.tsv" "$(echo "$OLD" | sed s/UNAVAILABLE/0/)"
+judged _close_one _close floor-supported; rm -rf "$C"
+copy; declares "$C/public.tsv" "$(echo "$OLD" | sed s/UNAVAILABLE/1/)"
+judged _close_one _close spi; want '-\[AppWebView relay\]' _close spi; pass
+case=spi_declared_both_ways; copy; declares "$C/public.tsv" 'method WKWebView - iosOnly 0 interface'
+judged _ios_only iosOnly spi; pass
+case=spi_unavailable_despite_protocol; copy; declares "$C/public.tsv" 'protocol Phone - - 0 -
+protocol-method Phone - iosOnly 0 protocol:required
+conformance WKWebView - Phone 0 interface'
+judged _ios_only iosOnly spi; pass
+case=spi_unavailable_between; copy; declares "$C/public.tsv" 'method NSResponder - _close 0 interface'
+judged _close_one _close floor-supported
+declares "$C/public.tsv" 'method NSView - _close 1 interface'; judged _close_one _close spi; pass
+case=public_past_unavailable_protocol; copy; declares "$C/public.tsv" 'protocol Closing - - 0 -
+protocol-method Closing - _close 1 protocol:required
+conformance WKWebView - Closing 0 interface'
+judged _close_one _close spi
+declares "$C/public.tsv" 'method NSView - _close 0 interface'; judged _close_one _close floor-supported; pass
 
 case=spi_class_listed_both; copy; judged _close_one alloc floor-supported
 declares "$C/public.tsv" 'class WKWebView - NSView 1 -'; judged _close_one alloc spi 'class WKWebView is declared in none of its Headers'; pass

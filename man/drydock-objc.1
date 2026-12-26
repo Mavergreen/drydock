@@ -124,7 +124,7 @@ The report\(aqs \fBlimits\fR name this section.
 .IP \[bu] 2
 \fBunresolved\fR: anything the analyzer cannot prove either way, such as an open receiver or selector, or a class from an image the floor capture did not record.
 .IP \[bu] 2
-\fBspi\fR: only with \fB\-\-overlay\fR: the method resolves in an overlay\(aqs image, but neither the overlay\(aqs headers, the 10.9 SDK nor a protocol they adopt declares it on the receiver\(aqs class or a superclass; or the receiver\(aqs class is one of an overlay\(aqs images\(aq that no header declares.
+\fBspi\fR: only with \fB\-\-overlay\fR: the method resolves in an overlay\(aqs image, but neither the overlay\(aqs headers, the 10.9 SDK nor a protocol they adopt declares it on the receiver\(aqs class or a superclass, or the nearest class that declares it calls it unavailable; or the receiver\(aqs class is one of an overlay\(aqs images\(aq that no header declares.
 .SS Input strictness
 Every JSON input (the reference manifest and cluster witnesses, build evidence, a provider declaration, objc-api exception evidence, reviewed evidence for \fBresolve\fR) must be one UTF-8 JSON object.
 From 0.7.0 these are refused as cannot-measure (exit 4), where 0.6 took them:

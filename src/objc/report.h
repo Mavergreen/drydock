@@ -431,6 +431,7 @@ typedef struct {
     ObjcMap *ov_image;            /* overlay image ID -> overlay name */
     /* What each public.tsv and the floor SDK declare, a row left out when it or its class, category or protocol is unavailable: */
     ObjcMap *pub_method;          /* "class\tkind\tselector" -> "1", methods and property accessors */
+    ObjcMap *pub_unavailable;     /* the same keys, for those the class or a category of it declares unavailable */
     ObjcMap *pub_class;           /* class -> "1" */
     ObjcMap *pub_proto;           /* "protocol\tkind\tselector" -> "1" */
     char **pub_conforms; size_t n_pub_conforms;   /* "class\tprotocol" */
@@ -573,7 +574,8 @@ const char *objc_rt_collision(const ObjcAnalysis *a, const ObjcRtClass *c, const
 /* The overlay image ID IMAGE belongs to, by name, or NULL for the floor's own. */
 const char *objc_overlay_of_image(const ObjcAnalysis *a, const char *image);
 /* Whether an overlay's headers or the floor SDK's declare KIND SEL on floor class CLS, on a superclass of the captured
- * chain, or in a protocol one of them adopts. 0 when that chain is not known, or longer than OBJC_CHAIN_MAX. */
+ * chain, or in a protocol one of them adopts; 0 from a class that declares it unavailable up. 0 when that chain is not
+ * known, or longer than OBJC_CHAIN_MAX. */
 int objc_overlay_public(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel);
 /* Whether those headers declare class CLS, or no overlay image defines it; 0 when which image does is not known. */
 int objc_overlay_public_class(const ObjcAnalysis *a, const char *cls);

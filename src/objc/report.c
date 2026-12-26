@@ -53,7 +53,7 @@ static void destroy_pipeline(ObjcAnalysis *a) {
     size_t i, j;
     for (i = 0; i < a->n_overlays; i++) objc_overlay_free(&a->overlays[i]);
     free(a->overlays);
-    objc_map_destroy(a->ov_image); objc_map_destroy(a->pub_method); objc_map_destroy(a->pub_class);
+    objc_map_destroy(a->ov_image); objc_map_destroy(a->pub_method); objc_map_destroy(a->pub_unavailable); objc_map_destroy(a->pub_class);
     objc_map_destroy(a->pub_proto); objc_map_destroy(a->rt_method_collides);
     free_strv(a->pub_conforms, a->n_pub_conforms); free_strv(a->pub_inherits, a->n_pub_inherits);
     for (i = 0; i < a->n_dylibs; i++) { free(a->dylibs[i].slice); free(a->dylibs[i].path); free(a->dylibs[i].how); }

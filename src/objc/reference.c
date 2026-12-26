@@ -827,7 +827,7 @@ static int later_than_floor(const char *v) {
 
 /* The protocols, classes and categories of F, eleven-column rows, that are unavailable, into M; F is then back at its
  * start. The producer marks such a container's own row and not its members'. A malformed row is the caller's to refuse, and
- * a name too long for a key is public_row_available's. */
+ * a name too long for a key is container_available's. */
 static int unavailable_containers(ObjcAnalysis *a, FILE *f, const char *name, char *line, ObjcMap *m) {
     while (fgets(line, LINE_MAX_BYTES, f)) {
         char *c[12], key[1024];
@@ -844,14 +844,10 @@ static int unavailable_containers(ObjcAnalysis *a, FILE *f, const char *name, ch
     return OBJC_OK;
 }
 
-/* Whether eleven-column row C is available, and the class or protocol and the category that hold it are by GONE
- * (unavailable_containers). A row whose container's key is too long is not. */
-static int public_row_available(char **c, const ObjcMap *gone) {
+/* Whether GONE (unavailable_containers) lacks NAME of OWNER, a RECORD; 0 for one whose key is too long. */
+static int container_available(const ObjcMap *gone, const char *record, const char *owner, const char *name) {
     char key[1024];
-    int cat = !strncmp(c[10], "category:", 9);
-    if (strcmp(c[8], "0")) return 0;
-    if (snprintf(key, sizeof key, "%s\t%s\t-", !strncmp(c[0], "protocol", 8) ? "protocol" : "class", c[2]) >= (int)sizeof key || objc_map_get(gone, key)) return 0;
-    return !cat || (snprintf(key, sizeof key, "category\t%s\t%s", c[2], c[10] + 9) < (int)sizeof key && !objc_map_get(gone, key));
+    return snprintf(key, sizeof key, "%s\t%s\t%s", record, owner, name) < (int)sizeof key && !objc_map_get(gone, key);
 }
 static int protocol_member(char **c) {
     return !strcmp(c[0], "protocol-method") || !strcmp(c[0], "protocol-property-get") || !strcmp(c[0], "protocol-property-set");
@@ -859,7 +855,7 @@ static int protocol_member(char **c) {
 
 /* Eleven-column row C, NAME:LINENO of overlay OV or of the floor SDK (OV NULL), into the pub_ maps and lists (report.h). */
 static int public_row(ObjcAnalysis *a, const ObjcOverlay *ov, const char *name, size_t lineno, char **c, const ObjcMap *gone) {
-    int conforms = !strcmp(c[0], "conformance"), inherits = !strcmp(c[0], "protocol-inherits"), n, r;
+    int conforms = !strcmp(c[0], "conformance"), inherits = !strcmp(c[0], "protocol-inherits"), n, r, unavailable;
     ObjcMap *m = protocol_member(c) ? a->pub_proto : !strcmp(c[0], "class") ? a->pub_class :
                  !strcmp(c[0], "method") || !strcmp(c[0], "property-get") || !strcmp(c[0], "property-set") ? a->pub_method : NULL;
     char v[1024];
@@ -868,7 +864,9 @@ static int public_row(ObjcAnalysis *a, const ObjcOverlay *ov, const char *name, 
     else if (m == a->pub_class) n = snprintf(v, sizeof v, "%s", c[2]);
     else n = snprintf(v, sizeof v, "%s\t%s\t%s", c[2], c[3], c[4]);
     if (n < 0 || n >= (int)sizeof v) return objc_fail(a, malformed(ov), NULL, 0, "%s:%zu too long", name, lineno);
-    if (!public_row_available(c, gone)) return OBJC_OK;
+    unavailable = strcmp(c[8], "0") || (!strncmp(c[10], "category:", 9) && !container_available(gone, "category", c[2], c[10] + 9));
+    if (unavailable && m == a->pub_method) m = a->pub_unavailable;
+    else if (unavailable || !container_available(gone, !strncmp(c[0], "protocol", 8) ? "protocol" : "class", c[2], "-")) return OBJC_OK;
     r = m ? objc_map_put(m, v, "1") : conforms ? objc_strv_push(&a->pub_conforms, &a->n_pub_conforms, v)
                                                : objc_strv_push(&a->pub_inherits, &a->n_pub_inherits, v);
     return r < 0 ? objc_fail(a, "out-of-memory", NULL, 0, "public declarations") : OBJC_OK;
@@ -1347,12 +1345,16 @@ done:
     return hit;
 }
 
-/* Whether CLS itself declares KIND SEL publicly, or a protocol it adopts does. */
+/* Whether CLS itself, or a protocol it adopts, declares KIND SEL publicly: 1, 0 when neither does, or -1 when CLS or a
+ * category of it declares it unavailable, whatever else declares it. */
 static int declares_public(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel) {
     char key[1024], **ps = NULL;
     size_t np = 0, i;
     int hit = 0;
-    if (snprintf(key, sizeof key, "%s\t%s\t%s", cls, kind, sel) < (int)sizeof key && objc_map_get(a->pub_method, key)) return 1;
+    if (snprintf(key, sizeof key, "%s\t%s\t%s", cls, kind, sel) < (int)sizeof key) {
+        if (objc_map_get(a->pub_unavailable, key)) return -1;
+        if (objc_map_get(a->pub_method, key)) return 1;
+    }
     if (!adopted(a->pub_conforms, a->n_pub_conforms, cls, &ps, &np) && !protocol_closure(a->pub_inherits, a->n_pub_inherits, &ps, &np))
         for (i = 0; i < np && !hit; i++)
             hit = snprintf(key, sizeof key, "%s\t%s\t%s", ps[i], kind, sel) < (int)sizeof key && objc_map_get(a->pub_proto, key);
@@ -1364,8 +1366,9 @@ int objc_overlay_public(const ObjcAnalysis *a, const char *cls, const char *kind
     int depth;
     for (depth = 0; cls && depth < OBJC_CHAIN_MAX; depth++) {
         ObjcFloorClass q;
+        int is;
         if (objc_floor_class(a, cls, &q) != OBJC_FLOOR_ONE) return 0;
-        if (declares_public(a, cls, kind, sel)) return 1;
+        if ((is = declares_public(a, cls, kind, sel))) return is > 0;
         cls = q.one->super;
     }
     return 0;
@@ -1389,7 +1392,8 @@ int objc_load_declarations(ObjcAnalysis *a) {
         (!a->nw_proto_encoding && !(a->nw_proto_encoding = objc_map_create())) || (!a->coverage && !(a->coverage = objc_map_create())) ||
         (!a->unit_images && !(a->unit_images = objc_map_create())) || (!a->floor_units && !(a->floor_units = objc_map_create())))
         return objc_fail(a, "out-of-memory", NULL, 0, "reference maps");
-    if (a->n_overlays && (!(a->pub_method = objc_map_create()) || !(a->pub_class = objc_map_create()) || !(a->pub_proto = objc_map_create())))
+    if (a->n_overlays && (!(a->pub_method = objc_map_create()) || !(a->pub_unavailable = objc_map_create()) || !(a->pub_class = objc_map_create()) ||
+                          !(a->pub_proto = objc_map_create())))
         return objc_fail(a, "out-of-memory", NULL, 0, "overlay");
     if ((rc = load_sdk(a, "newer-sdk.tsv", a->nw_method, a->nw_class))) return rc;
     if ((rc = load_sdk(a, "floor-sdk.tsv", a->fl_method, a->fl_class))) return rc;
