@@ -116,7 +116,7 @@ rows rows_literals literals <<'R'
 5:11|literal|+|numberWithChar:|NSNumber|typed|NSNumber *
 6:11|literal|+|numberWithInt:|NSNumber|typed|NSNumber *
 7:11|literal|+|numberWithDouble:|NSNumber|typed|NSNumber *
-8:11|literal|+|numberWithInteger:|NSNumber|typed|NSNumber *
+8:11|literal|?|?|-|blocked|no readable selector
 8:15|property-get|-|n|A|typed|A *
 9:11|literal|+|numberWithInteger:|NSNumber|typed|NSNumber *
 9:15|property-get|-|level|A|typed|A *
@@ -124,6 +124,21 @@ rows rows_literals literals <<'R'
 11:11|literal|+|stringWithUTF8String:|NSString|typed|NSString *
 12:11|literal|+|valueWithBytes:objCType:|NSValue|typed|NSValue *
 13:11|literal|+|numberWithUnsignedInt:|NSNumber|typed|NSNumber *
+17:30|literal|?|?|-|blocked|no readable selector
+18:39|literal|?|?|-|blocked|no readable selector
+19:35|literal|?|?|-|blocked|no readable selector
+19:18|property-get|-|isOn|A|typed|A *
+20:11|literal|?|?|-|blocked|no readable selector
+21:11|literal|?|?|-|blocked|no readable selector
+21:15|property-get|-|tn|Typed|typed|Typed *
+22:11|literal|?|?|-|blocked|no readable selector
+22:15|property-get|-|k|Typed|typed|Typed *
+23:11|literal|?|?|-|blocked|no readable selector
+23:15|property-get|-|k|Retyped|typed|Retyped *
+24:11|literal|+|numberWithInt:|NSNumber|typed|NSNumber *
+24:15|property-get|-|m|Typed|typed|Typed *
+25:11|literal|+|numberWithInteger:|NSNumber|typed|NSNumber *
+25:15|property-get|-|m|Retyped|typed|Retyped *
 R
 rows rows_elvis elvis <<'R'
 2:5|message|-|me|A|typed|A *
@@ -226,7 +241,9 @@ unit last.m 'int x;\n#';                       refuses 'refuses_line_marker: # a
 unit after.m '/**/#line 77 "z.m"\nint x;\n';   refuses refuses_line_after_comment "$T/in/after.m" 'after\.m:1: .*directive'
 unit lines.m '/*\n*/ #line 7\nint x;\n';       refuses 'refuses_line_after_comment: of two lines' "$T/in/lines.m" 'lines\.m:2: .*directive'
 unit pragma.m '#pragma mark /* x\n#line 7\nint x; /* */\n'
-refuses refuses_comment_opened_in_a_pragma "$T/in/pragma.m" 'pragma\.m:1: .*comment'
+refuses refuses_comment_opened_in_a_pragma "$T/in/pragma.m" 'pragma\.m:1: .*#pragma'
+unit raw.m '#pragma mark R"(\n#line 77\n__attribute__((objc_root_class)) @interface R + (R *)r; @end\nvoid f(void) { [R r]; }\n/* )" */\n'
+refuses refuses_raw_string_opened_in_a_pragma "$T/in/raw.m" 'raw\.m:1: .*#pragma'
 : >"$T/in/empty.h"
 unit include.m 'int x;\n#include "empty.h"\n'; refuses refuses_include "$T/in/include.m" 'include\.m:2: .*directive'
 unit import.m 'int x;\n@import Foundation;\n'; refuses refuses_import_module "$T/in/import.m" 'import\.m:2: .*module'

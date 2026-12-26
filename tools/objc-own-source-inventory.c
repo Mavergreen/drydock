@@ -113,9 +113,9 @@ static void scan_tokens(Unit *u) {
         const char *s = clang_getCString(spelling);
         Place p = place(clang_getTokenLocation(u->tu, toks[i]));
         if (!s) refuse("%s:%u: an unreadable token", u->label, p.line);
+        /* #pragma mark takes its line as text, so a comment or raw string that opens there hides code the compiler sees. */
+        if (p.line == directive_line && strchr(s, '\n')) refuse("%s:%u: a token opened in a #pragma runs past its line", u->label, p.line);
         if (!strncmp(s, "//", 2) || !strncmp(s, "/*", 2)) {
-            /* #pragma mark takes its line as text, so what this reads as a comment is code to the compiler. */
-            if (p.line == directive_line && strchr(s, '\n')) refuse("%s:%u: a comment opened in a #pragma runs past its line", u->label, p.line);
             clang_disposeString(spelling);
             continue;
         }
@@ -271,7 +271,8 @@ static int is_super(const Unit *u, CXCursor c) {
     return u->nsupers && bsearch(&at, u->supers, u->nsupers, sizeof at, by_offset) != NULL;
 }
 
-/* The NSNumber method that boxes a value of type T, by the names clang gives BOOL, NSInteger and NSUInteger. */
+/* The NSNumber method that boxes a value of type T, or NULL: clang chooses by the names BOOL, NSInteger and NSUInteger,
+ * and libclang can't look for one through __auto_type or __typeof__. */
 static char *number_selector(CXType t) {
     static const struct { enum CXTypeKind kind; const char *selector; } KINDS[] = {
         {CXType_Bool, "numberWithBool:"}, {CXType_Char_S, "numberWithChar:"}, {CXType_SChar, "numberWithChar:"},
@@ -291,7 +292,6 @@ static char *number_selector(CXType t) {
         if (i < sizeof NAMES / sizeof *NAMES) return copy(NAMES[i].selector);
         t = clang_getTypedefDeclUnderlyingType(d);
     }
-    t = clang_getCanonicalType(t);
     for (i = 0; i < sizeof KINDS / sizeof *KINDS; i++) if (t.kind == KINDS[i].kind) return copy(KINDS[i].selector);
     return NULL;
 }
@@ -307,10 +307,10 @@ static void literal(Unit *u, CXCursor c) {
         CXCursor value = only_child(c), ref;
         if (!clang_Cursor_isNull(value)) {
             CXType t = clang_getCursorType(value);
-            if (is_property(strip(value, 0))) {
-                ref = clang_getCursorReferenced(strip(value, 0));
-                t = clang_getCursorKind(ref) == CXCursor_ObjCPropertyDecl ? clang_getCursorType(ref) : clang_getCursorResultType(ref);
-            }
+            /* Dot syntax without a @property refers to the getter itself. A @property's own type isn't its getter's when a
+             * subclass or category declares another, so that stays a pseudo-object, which has no selector here. */
+            if (is_property(strip(value, 0)) && clang_getCursorKind(ref = clang_getCursorReferenced(strip(value, 0))) != CXCursor_ObjCPropertyDecl)
+                t = clang_getCursorResultType(ref);
             selector = number_selector(t);
         }
     }
