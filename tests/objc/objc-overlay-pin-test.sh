@@ -21,6 +21,8 @@ tied() (
   name=aqua-webkit-$version
   m="$1/reference/objc-overlays/$name/manifest.json" r="$1/reference/objc-recipes/$name.recipe"
   [ -f "$m" ] && [ -f "$r" ] || no "no overlay or no recipe $name"
+  dirs=$(ls -A "$1/reference/objc-overlays")
+  [ "$dirs" = "$name" ] || no "reference/objc-overlays holds $(echo $dirs), not $name alone"
   row=$(sh "$1/tests/lib/pinned-input.sh" row "Aqua.WebKit-$version.dmg") || no 'no pinned input'
   [ "$(text name)" = "$name" ] || no "the manifest's name is $(text name)"
   [ "$(from sha256)" = "$pinned" ] || no "the manifest's source.sha256 is $(from sha256), the pin's $pinned"
@@ -35,18 +37,26 @@ tied() (
 why=$(tied "$ROOT") || { echo "FAIL: $why: regenerate the overlay on 10.9 with scripts/objc-reference-set.sh overlay" >&2; exit 1; }
 echo 'PASS: overlay_pin'
 
-# broken CASE FILE SED FRAGMENT: this checkout with FILE edited is not tied, and says why.
-broken() {
+# copied CASE: $T/root, a copy of this checkout, which is tied.
+copied() {
   rm -rf "$T/root"
   mkdir -p "$T/root/tests"
   cp -R "$ROOT/components" "$ROOT/reference" "$T/root/"
   cp -R "$ROOT/tests/lib" "$ROOT/tests/data" "$T/root/tests/"
   why=$(tied "$T/root") || { echo "FAIL: $1: an unchanged copy is refused: $why" >&2; exit 1; }
+}
+# refused CASE FRAGMENT: $T/root is not tied, and says why.
+refused() {
+  if why=$(tied "$T/root" 2>&1); then echo "FAIL: $1: not refused" >&2; exit 1; fi
+  case "$why" in *"$2"*) echo "PASS: $1" ;; *) echo "FAIL: $1: says '$why', not '$2'" >&2; exit 1 ;; esac
+}
+# broken CASE FILE SED FRAGMENT: refused with FILE edited.
+broken() {
+  copied "$1"
   sed "$3" "$T/root/$2" >"$T/edited"
   ! cmp -s "$T/edited" "$T/root/$2" || { echo "FAIL: $1: $2 is unchanged" >&2; exit 1; }
   cp "$T/edited" "$T/root/$2"
-  if why=$(tied "$T/root" 2>&1); then echo "FAIL: $1: not refused" >&2; exit 1; fi
-  case "$why" in *"$4"*) echo "PASS: $1" ;; *) echo "FAIL: $1: says '$why', not '$4'" >&2; exit 1 ;; esac
+  refused "$1" "$4"
 }
 version=$(sed -n 's/^VERSION=//p' "$ROOT/components/aquawebkit/version")
 O=reference/objc-overlays/aqua-webkit-$version/manifest.json R=reference/objc-recipes/aqua-webkit-$version
@@ -58,5 +68,9 @@ broken overlay_pin_input $O 's|"input": "|&x|' "source.input is x"
 broken overlay_pin_recipe $R.recipe 's/^input .*/&x/' 'names another release'
 broken overlay_pin_prelude $R.h '1s/$/ /' "the prelude is not the manifest's"
 broken overlay_pin_floor reference/objc/manifest.json '1s/$/ /' 'against another reference/objc'
+for d in aqua-webkit-1.0 .objc-reference.XXXXXX; do
+  copied "overlay_pin_leftover $d"; mkdir "$T/root/reference/objc-overlays/$d"
+  refused "overlay_pin_leftover $d" "$d"
+done
 passed=1
 echo 'PASS: objc-overlay-pin-test.sh'

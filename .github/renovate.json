@@ -88,7 +88,7 @@
       ],
       "automerge": false,
       "prBodyNotes": [
-        "Before merging, regenerate the reference set on a Mac (scripts/objc-reference-set.sh) and commit reference/objc/manifest.json with the new clang_package."
+        "Before merging, regenerate the reference set on a Mac (scripts/objc-reference-set.sh) and commit reference/objc/manifest.json with the new clang_package. That changes the manifest digest every overlay is made against, so in the same pull request regenerate each of reference/objc-overlays on 10.9 (scripts/objc-reference-set.sh overlay). A regenerated overlay has a new manifest digest too, so every spi-method deviation record that names it stops applying until it is reviewed again."
       ]
     },
     {
