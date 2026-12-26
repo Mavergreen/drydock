@@ -1,4 +1,4 @@
-/* A bounded little-endian reader for DWARF sections (source-evidence.c's .debug_line, dwarf-info.c's .debug_info):
+/* A bounded little-endian reader for DWARF sections (dwarf-line.c's .debug_line, dwarf-info.c's .debug_info):
  * a read past `end` sets `bad` and yields 0. */
 #ifndef DRYDOCK_OBJC_DWARF_RD_H
 #define DRYDOCK_OBJC_DWARF_RD_H
