@@ -29,6 +29,7 @@ grep -v '^#' "$P/apple-packages.txt" | while read -r name url sha signer extra; 
   esac
   hex64 "$sha" || fail "apple-packages.txt: $name: bad SHA-256"
 done
+[ $? -eq 0 ] || exit 1
 [ "$(grep -v '^#' "$P/apple-packages.txt" | awk '{print $1}' | sort | uniq -d | wc -l)" -eq 0 ] || fail "apple-packages.txt: duplicate NAME"
 
 grep -v '^#' "$P/originals.txt" | while read -r t name comp base extra; do
@@ -37,6 +38,7 @@ grep -v '^#' "$P/originals.txt" | while read -r t name comp base extra; do
   hex64 "$base" || fail "originals.txt: $t: bad BASE-SHA256"
   [ "$(awk -v n="$name" '$1 == n' "$P/apple-packages.txt" | wc -l)" -eq 1 ] || fail "originals.txt: $t: package $name is not once in apple-packages.txt"
 done
+[ $? -eq 0 ] || exit 1
 [ "$(grep -v '^#' "$P/originals.txt" | awk '{print $1}' | sort | uniq -d | wc -l)" -eq 0 ] || fail "originals.txt: duplicate TARGET"
 
 n=0
