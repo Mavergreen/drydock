@@ -409,6 +409,10 @@ static void test_the_pass_declines(void) {
         { "a signed __LINKEDIT not 16-aligned", "is not a multiple of 16" },
         { "load commands past their size", "not a readable 64-bit Mach-O" },
         { "an unsigned __LINKEDIT not 16-aligned", "even in codesign_allocate's order" },
+        { "__LINKEDIT whose end wraps to the file's", "__LINKEDIT does not end the file" },
+        { "__LINKEDIT that starts past the end", "__LINKEDIT does not end the file" },
+        { "a segment whose end wraps", "lies in or after __LINKEDIT" },
+        { "a section whose end wraps", "lies in __LINKEDIT" },
     };
     for (size_t k = 0; k < sizeof lay / sizeof lay[0]; k++) {
         uint8_t *buf = (uint8_t *)malloc(LKF_CAP);
@@ -445,6 +449,10 @@ static void test_the_pass_declines(void) {
             le->filesize += 8;
             da->filesize -= 8;
             break;
+        case 9: le->fileoff = (uint64_t)-8; le->filesize = n + 8; break;
+        case 10: le->fileoff = n + 16; le->filesize = (uint64_t)-16; break;
+        case 11: da->fileoff = 0x1000; da->filesize = (uint64_t)-0x1000; break;
+        case 12: data->size = -(uint64_t)data->offset; break;
         }
         uint8_t *copy = (uint8_t *)malloc(n);
         memcpy(copy, buf, n);

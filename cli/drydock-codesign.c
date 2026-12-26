@@ -232,13 +232,44 @@ static void say_flags(signing *s, uint32_t flags) {
     say(s, ") are not kept");
 }
 
+/* What the old signature bound that the new one does not, or binds to something else. */
+static void say_unbound(signing *s, const mcs_info *old, const mcs_info *now) {
+    static const uint8_t none[32];
+    uint32_t lost = old->bound & ~now->bound;
+    int i, compared = 0, differs = 0;
+    if (memcmp(old->requirements, none, 32) && memcmp(old->requirements, now->requirements, 32))
+        say(s, "; its requirements are not kept");
+    for (i = 0; i < 2; i++) {
+        if (!memcmp(old->info_plist[i], none, 32) || !memcmp(now->info_plist[i], none, 32)) continue;
+        compared = 1;
+        if (memcmp(old->info_plist[i], now->info_plist[i], 32)) differs = 1;
+    }
+    if (old->bound & 1u << 1 && (!compared || differs)) say(s, "; its Info.plist hash is not kept");
+    if (lost & 1u << 3) say(s, "; its resource seal is not kept");
+    for (i = 4; i < 32; i++)
+        if (i != 5 && lost & 1u << i) say(s, "; its special slot 0x%x is not kept", (unsigned)i);
+}
+
+/* n with commas, as drydock-macho-rewrite's report writes a count. */
+static const char *count(uint64_t n, char out[32]) {
+    char digits[24];
+    int len = snprintf(digits, sizeof digits, "%llu", (unsigned long long)n), i, at = 0;
+    for (i = 0; i < len; i++) {
+        if (i && (len - i) % 3 == 0) out[at++] = ',';
+        out[at++] = digits[i];
+    }
+    out[at] = 0;
+    return out;
+}
+
 /* An mfat_slice_fn, and a thin file's too, with `a` NULL. */
 static int sign_slice(uint8_t **buf, size_t *size, const mfat_arch *a, uint32_t index, int *changed, void *ctx) {
     signing *s = ctx;
-    char slice[32] = "", head[64] = "", why[256] = "", old_id[4 * MCS_ID_MAX + 8];
+    char slice[32] = "", head[64] = "", why[256] = "", old_id[4 * MCS_ID_MAX + 8], number[32];
     const char *in = a ? slice : NULL;
     mcs_info old, now;
     mi_image im;
+    uint64_t dropped = 0;
     int rc;
     (void)index;
     if (a) {
@@ -249,23 +280,25 @@ static int sign_slice(uint8_t **buf, size_t *size, const mfat_arch *a, uint32_t 
     if (*size >= 8 && !memcmp(*buf, "!<arch>\n", 8)) return not_signed(s, MR_REFUSED, in, "an archive is not signed");
     if (mi_wrap(*buf, *size, &im) != 0) {
         if (mi_malformed_64(*buf, *size)) return not_signed(s, MR_REFUSED, in, "malformed load commands");
-        if (!a) return not_signed(s, MR_REFUSED, in, "not a 64-bit Mach-O");
+        if (!a || a->cputype == CPU_TYPE_X86_64) return not_signed(s, MR_REFUSED, in, "not a 64-bit Mach-O");
         say(s, "%s: not signed: %s, passed through unchanged\n", HEAD, a->cputype & CPU_ARCH_ABI64 ? "not a 64-bit Mach-O" : "32-bit");
         return 0;
     }
     mcs_read(&im, &old);
-    if ((rc = mcs_sign_image(buf, size, s->params, why, sizeof why)) != 0) return not_signed(s, rc, in, why);
+    if ((rc = mcs_sign_image(buf, size, s->params, &dropped, why, sizeof why)) != 0) return not_signed(s, rc, in, why);
     if (mi_wrap(*buf, *size, &im) != 0) return not_signed(s, MR_FAIL, in, "internal error: the signed image does not wrap");
     mcs_read(&im, &now);
     if (now.state != MCS_VALID) return not_signed(s, MR_FAIL, in, "internal error: the new signature is not valid");
 
     say(s, "%s: signed ad hoc as %s: %s, %u bytes, %u reserved\n", HEAD, s->params->identifier,
         s->params->sha1_only ? "sha1" : "sha1+sha256", now.length, now.reserved);
+    if (dropped) say(s, "%s: __LINKEDIT re-packed, %s unreferenced bytes dropped\n", HEAD, count(dropped, number));
     if (old.state != MCS_NONE) {
         if (old.state == MCS_MALFORMED) say(s, "%s: replaced a malformed signature", HEAD);
         else say(s, "%s: replaced the signature of %s", HEAD, printable(old.identifier, old_id, sizeof old_id));
         if (old.cms) say(s, "; its certificate is not kept");
         if (old.entitlements) say(s, "; its entitlements are not kept");
+        say_unbound(s, &old, &now);
         say_flags(s, old.flags);
         say(s, "\n");
     }
@@ -273,6 +306,33 @@ static int sign_slice(uint8_t **buf, size_t *size, const mfat_arch *a, uint32_t 
     s->signed_slices++;
     *changed = 1;
     return 0;
+}
+
+static int by_offset(const void *a, const void *b) {
+    uint64_t x = ((const mfat_arch64 *)a)->offset, y = ((const mfat_arch64 *)b)->offset;
+    return x < y ? -1 : x > y;
+}
+
+/* 0, or why the fat file cannot be laid out again without losing a byte that lies in no slice. */
+static int check_gaps(const signing *s, const uint8_t *buf, size_t size) {
+    char why[80];
+    mfat_arch64 *slices;
+    uint32_t n, i;
+    size_t at;
+    int rc = mfat_parse_any(buf, size, &slices, &n);
+    if (rc != 0) return rc;
+    if (n) qsort(slices, n, sizeof *slices, by_offset);
+    at = sizeof(struct fat_header) + n * sizeof(struct fat_arch);
+    for (i = 0; i <= n; i++) {
+        size_t end = i < n ? (size_t)slices[i].offset : size;
+        while (at < end && !buf[at]) at++;
+        if (at < end) break;
+        if (i < n) at = end + (size_t)slices[i].size;
+    }
+    free(slices);
+    if (i > n) return 0;
+    snprintf(why, sizeof why, "the byte at offset %llu is not zero and in no slice", (unsigned long long)at);
+    return not_signed(s, MR_REFUSED, NULL, why);
 }
 
 static int sign_file(signing *s) {
@@ -286,7 +346,8 @@ static int sign_file(signing *s) {
     if (magic == FAT_MAGIC_64 || magic == FAT_CIGAM_64) {
         rc = not_signed(s, MR_REFUSED, NULL, "a 64-bit fat container (fat_arch_64) is not read");
     } else if (magic == FAT_MAGIC || magic == FAT_CIGAM) {
-        rc = mfat_parse(buf, size, &slices, &swapped);
+        rc = check_gaps(s, buf, size);
+        if (rc == 0) rc = mfat_parse(buf, size, &slices, &swapped);
         if (rc == 0) rc = mfat_rewrite(&buf, &size, slices, swapped, sign_slice, NULL, s, &modified);
         if (rc == MFAT_IO_ERROR) rc = not_signed(s, MR_FAIL, NULL, "out of memory");
         else if (rc == MFAT_MALFORMED) rc = not_signed(s, MR_REFUSED, NULL, "a malformed fat file, or one whose slices cannot be laid out again");

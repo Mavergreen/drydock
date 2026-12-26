@@ -1174,8 +1174,14 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS AND DRYDOCK_ASAN_UBSAN_RUNS)
   # which reads nothing; with a count above 0 the read itself is ASan's to catch.
   set(DRYDOCK_SANITIZE -O1 -g -fsanitize=address,undefined -fno-sanitize=nonnull-attribute -fno-sanitize-recover=undefined
     -fno-omit-frame-pointer)
-  # codesig_test again, src/codesig.c itself under both sanitizers: it reads hostile signatures.
-  add_executable(codesig_asan_test tests/codesig_test.c tests/codesig_sha_linux.c src/codesig.c src/image.c)
+  # codesig_test again, with what signs, packs and grows under both sanitizers: it reads hostile images. A grow reads
+  # words where the image puts them, aligned or not, as every host the tools run on allows.
+  add_library(codesig_asan_grow OBJECT src/grow.c src/linkedit.c src/linkedit_order.c src/linkedit_pack.c src/hdrref.c
+    src/rebase.c src/trie.c src/uleb.c src/uuid.c src/x86len.c)
+  target_include_directories(codesig_asan_grow PRIVATE src)
+  target_compile_options(codesig_asan_grow PRIVATE ${DRYDOCK_SANITIZE} -fno-sanitize=alignment)
+  add_executable(codesig_asan_test tests/codesig_test.c tests/codesig_sha_linux.c src/codesig.c src/image.c
+    $<TARGET_OBJECTS:codesig_asan_grow>)
   target_include_directories(codesig_asan_test PRIVATE src)
   target_compile_definitions(codesig_asan_test PRIVATE
     DRYDOCK_VERSION_MAJOR=${PROJECT_VERSION_MAJOR} DRYDOCK_VERSION_MINOR=${PROJECT_VERSION_MINOR})

@@ -42,14 +42,35 @@ printf '<?xml version="1.0"?>\n<plist version="1.0"><dict><key>CFBundleIdentifie
 "$CC" -o prog prog.c && "$CC" -Wl,-sectcreate,__TEXT,__info_plist,Info.plist -o plisted prog.c && "$CC" -dynamiclib -install_name "$T/lib.dylib" -o lib.dylib lib.c && "$CC" -o host host.c \
   || die "cannot build the fixtures"
 
-for f in prog plisted lib.dylib; do
+
+# room FILE: the bytes between its load commands and its first section
+room() {
+  "$OTOOL" -hl "$1" | awk '$1 == "0xfeedfacf" { end = 32 + $7 } $1 == "offset" && $2 > 0 && (!first || $2 < first) { first = $2 }
+    END { print first - end }'
+}
+# full OUT COMMAND...: OUT built with rpaths until its header has no room for one more 16-byte command
+full() {
+  out=$1 left=99999 tries=0; shift
+  set -- "$@" -Wl,-headerpad,0
+  while "$@" -o "$out" && left=$(room "$out") && [ "$left" -ge 16 ] && [ $tries -lt 40 ]; do
+    n=$((left - left % 8)); [ $n -le 512 ] || n=512
+    tries=$((tries + 1))
+    set -- "$@" -Wl,-rpath,"/$(printf "%0$((n - 14))d" $tries)"      # 12 bytes, this path and its NUL: n in all
+  done
+  [ "$left" -ge 0 ] && [ "$left" -lt 16 ] || die "cannot fill the header of $out: $left bytes left"
+}
+full tight "$HOST_CC" prog.c
+full tight.dylib "$HOST_CC" -dynamiclib -install_name "$T/lib.dylib" lib.c
+
+for f in prog plisted lib.dylib tight tight.dylib; do
   for how in "" "--digest sha1" "--room 20000"; do
     "$S" sign --identifier org.example.t --requirement identifier $how $f signed 2>err || bad "$f $how: $(cat err)"
+    case $f in tight*) grep -q 'grew the header pad' err && ok "$f $how: its header grew" || bad "$f $how: its header did not grow: $(cat err)" ;; esac
     codesign -v signed 2>err && ok "$f $how: codesign -v accepts it" || bad "$f $how: codesign -v says $(cat err)"
     codesign -d -r- signed >out 2>err
     grep -qx 'designated => identifier "org.example.t"' out && ok "$f $how: codesign shows its requirement" \
       || bad "$f $how: codesign shows $(cat out err)"
-    if [ $f != lib.dylib ]; then run ./signed; else run ./host "$T/signed"; fi
+    if [ $f = "${f%.dylib}" ]; then run ./signed; else run ./host "$T/signed"; fi
     case "$rc $(cat out)" in "0 ran"|"0 the text in the dylib") ok "$f $how: runs" ;; *) bad "$f $how: exit $rc: $(cat out err)" ;; esac
   done
 done
@@ -66,6 +87,15 @@ printf ' ' >>T.app/Contents/Info.plist
 bundle no "whose Info.plist changed"
 "$S" sign --identifier org.example.t prog T.app/Contents/MacOS/prog 2>/dev/null
 bundle no "signed without --info-plist"
+
+# Plain codesign -v judges every slice, and sign leaves a 32-bit one as it is.
+fat32() {
+"$CC" -arch i386 -c -o i386.o lib.c && "$LIPO" -create prog i386.o -output fat || die "cannot build a fat file"
+"$S" sign --identifier org.example.t fat signed 2>err || bad "a fat file: $(cat err)"
+codesign -v signed 2>err && bad "codesign -v accepts a fat file whose i386 slice is unsigned" \
+  || { grep -q 'not signed at all' err && ok "codesign -v refuses a fat file for its unsigned i386 slice" || bad "codesign -v says $(cat err)"; }
+codesign -v -a x86_64 signed 2>err && ok "... and -a x86_64 accepts it" || bad "codesign -v -a x86_64 says $(cat err)"
+}
 
 oracle() {
 cat >requirements.c <<'C'
@@ -182,6 +212,7 @@ done
 
 case $(sw_vers -productVersion) in
   10.9|10.9.*)
+    fat32
     if codesign_allocate_path >/dev/null; then
       oracle
       enforcement
@@ -189,7 +220,7 @@ case $(sw_vers -productVersion) in
       echo "N/A the codesign oracle: no codesign_allocate on this host, so codesign cannot sign"
       echo "N/A enforcement: no codesign_allocate on this host, so codesign cannot sign"
     fi ;;
-  *) echo "SKIP the codesign oracle and enforcement: they are 10.9's; this is not 10.9" ;;
+  *) echo "SKIP the codesign oracle, enforcement and 32-bit slices: they are 10.9's; this is not 10.9" ;;
 esac
 echo "codesig_host_test: $fail failed"
 [ "$fail" -eq 0 ] || exit 1

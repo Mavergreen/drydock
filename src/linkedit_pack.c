@@ -265,16 +265,16 @@ int mlo_pack(uint8_t **pbuf, size_t *psize, mlo_pack_report *rep, char *why, siz
     if (mlo_find(buf, size, &ps, why, whysz) != 0) return MLO_DECLINED;
     struct segment_command_64 *le = ps.le;
     if (!le) { mlo_fail(why, whysz, "the image has no __LINKEDIT"); return MLO_DECLINED; }
-    uint64_t start = le->fileoff, end = le->fileoff + le->filesize;
+    if (le->fileoff > size || le->filesize != size - le->fileoff) {
+        mlo_fail(why, whysz, "__LINKEDIT does not end the file");
+        return MLO_DECLINED;
+    }
+    uint64_t start = le->fileoff, end = size;
     /* The packed image is allocated as start+len bytes, only the first
      * `start` of them copied from the input; a load command past that point
      * would read (and, copying pieces back, write) past that allocation. */
     if (start < sizeof(struct mach_header_64) + ((struct mach_header_64 *)buf)->sizeofcmds) {
         mlo_fail(why, whysz, "the load commands lie in __LINKEDIT");
-        return MLO_DECLINED;
-    }
-    if (end != size) {
-        mlo_fail(why, whysz, "__LINKEDIT does not end the file");
         return MLO_DECLINED;
     }
     /* codesign_allocate rounds the sum of the sizes where the order rounds
@@ -291,13 +291,13 @@ int mlo_pack(uint8_t **pbuf, size_t *psize, mlo_pack_report *rep, char *why, siz
         for (uint32_t i = 0; i < h->ncmds; i++, p += ((struct load_command *)p)->cmdsize) {
             struct segment_command_64 *sg = (struct segment_command_64 *)p;
             if (sg->cmd != LC_SEGMENT_64 || sg == le) continue;
-            if (sg->filesize != 0 && sg->fileoff + sg->filesize > start) {
+            if (sg->filesize != 0 && (sg->fileoff > start || sg->filesize > start - sg->fileoff)) {
                 mlo_fail(why, whysz, "%.16s lies in or after __LINKEDIT", sg->segname);
                 return MLO_DECLINED;
             }
             struct section_64 *s = (struct section_64 *)(sg + 1);
             for (uint32_t j = 0; j < sg->nsects; j++, s++)
-                if (s->size != 0 && s->offset != 0 && s->offset + s->size > start) {
+                if (s->size != 0 && s->offset != 0 && (s->offset > start || s->size > start - s->offset)) {
                     mlo_fail(why, whysz, "section %.16s,%.16s lies in __LINKEDIT", s->segname,
                              s->sectname);
                     return MLO_DECLINED;
@@ -484,6 +484,29 @@ static const struct segment_command_64 *mlo_le(const uint8_t *buf, size_t size) 
     if (mi_wrap((uint8_t *)buf, size, &im) != 0) return NULL;
     const struct segment_command_64 *le = mi_find_segment(&im, "__LINKEDIT");
     return le && le->fileoff <= size && le->filesize <= size - le->fileoff ? le : NULL;
+}
+
+uint64_t mlo_unreferenced(const uint8_t *buf, size_t size) {
+    const struct segment_command_64 *le = mlo_le(buf, size);
+    mlo_pieces ps;
+    char why[160];
+    if (!le || mlo_find((uint8_t *)buf, size, &ps, why, sizeof why) != 0) return 0;     /* it only reads */
+    uint64_t at = le->fileoff, n = 0;
+    while (at < size) {
+        uint64_t next = size, past = at;        /* the next piece's start, and the end of one that covers `at` */
+        for (int k = 0; k < MLO_P_N; k++) {
+            if (!ps.p[k].present || !ps.p[k].size) continue;
+            uint64_t off = *ps.p[k].off, end = off + ps.p[k].size;
+            if (off <= at && end > past) past = end;
+            if (off > at && off < next) next = off;
+        }
+        if (past > at) { at = past; continue; }
+        uint64_t zeros = 0;
+        while (zeros < next - at && !buf[at + zeros]) zeros++;
+        if (zeros < next - at || zeros >= 16) n += next - at;
+        at = next;
+    }
+    return n;
 }
 
 int mlo_changed(const uint8_t *a, size_t asize, const uint8_t *b, size_t bsize) {

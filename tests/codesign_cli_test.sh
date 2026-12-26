@@ -30,9 +30,10 @@ expect() {
 }
 says() { grep -q -- "$1" "$T/err" && ok "$2" || { bad "$2"; cat "$T/err"; }; }
 
-for k in signable growable stuck c1 entitled unsigned sha1 dual stale sha256 swapped arm64 newline certificate; do
+for k in signable leftover growable stuck c1 entitled sealed slot4 unsigned sha1 dual stale sha256 swapped arm64 newline certificate; do
   "$DRYDOCK_CODESIGN_IMAGE" $k $k || { echo "FAIL: cannot build $k"; exit 1; }
 done
+printf 'not a Mach-O, only text that is long enough to hold a header\n' >text
 "$DRYDOCK_PATCH_IMAGE" i386 i386 && "$DRYDOCK_MAKEFAT" fat i386 7 3 12 dual 0x01000007 3 12 \
   && "$DRYDOCK_MAKEFAT" fat-stale dual 0x01000007 3 12 stale 0x01000007 8 12 \
   && "$DRYDOCK_MAKEFAT" fat-unsigned dual 0x01000007 3 12 unsigned 0x0100000c 0 12 \
@@ -40,13 +41,13 @@ done
   && "$DRYDOCK_MAKEFAT" fat-odd i386 7 3 0 dual 0x01000007 3 0 \
   && "$DRYDOCK_MAKEFAT" fat-new signable 0x01000007 3 12 i386 7 3 12 \
   && "$DRYDOCK_MAKEFAT" fat-arm64 signable 0x01000007 3 12 arm64 0x0100000c 0 14 \
+  && "$DRYDOCK_MAKEFAT" fat-text signable 0x01000007 3 12 text 0x01000007 8 12 \
   || { echo "FAIL: cannot build the fat files"; exit 1; }
 printf '!<arch>\n' >archive
 printf '<plist/>' >Info.plist
 printf '\372\336\014\001\0\0\0\014\0\0\0\0' >requirements
 printf '\372\336\014\001\0\0\0\015\0\0\0\0' >requirements-long
 printf '\372\336\014\001' >requirements-short
-printf 'not a Mach-O, only text that is long enough to hold a header\n' >text
 : >empty
 cksum ./* >"$T/before"
 
@@ -119,7 +120,8 @@ stops() {
 }
 I='--identifier org.example.new'
 D='signed ad hoc as org.example.new: sha1+sha256, 400 bytes, 400 reserved'
-O='signed ad hoc as org.example.new: sha1+sha256, 452 bytes, 464 reserved'
+O='signed ad hoc as org.example.new: sha1+sha256, 452 bytes, 464 reserved
+../o: __LINKEDIT re-packed, 256 unreferenced bytes dropped'
 signs "an unsigned file" "../o: $D" $I signable
 cp ../o "$T/once"
 rm -f ../again; "$C" sign $I ../o ../again 2>"$T/err" && cmp -s ../again "$T/once" && ok "signing twice is signing once" \
@@ -143,12 +145,40 @@ signs "a stale signature" "../o: $O
 ../o: replaced the signature of org.example.t" $I stale
 signs "entitlements and flags" "../o: $O
 ../o: replaced the signature of org.example.t; its entitlements are not kept; its flags (kill, runtime, 0x40000) are not kept" $I entitled
+signs "a resource seal" "../o: $O
+../o: replaced the signature of org.example.t; its entitlements are not kept; its resource seal is not kept; its flags (kill, runtime, 0x40000) are not kept" $I sealed
+signs "a hash in another slot" "../o: $O
+../o: replaced a malformed signature; its entitlements are not kept; its resource seal is not kept; its special slot 0x4 is not kept; its flags (kill, runtime, 0x40000) are not kept" $I slot4
 signs "a certificate" "../o: $O
 ../o: replaced the signature of org.example.t; its certificate is not kept" $I certificate
 signs "a malformed signature" "../o: $O
 ../o: replaced a malformed signature" $I newline
 signs "an identifier with a terminal's escape in it" "../o: $O
 ../o: replaced the signature of a\\xc2\\x9b31m" $I c1
+signs "bytes in __LINKEDIT that nothing names" "../o: $D
+../o: __LINKEDIT re-packed, 1,200 unreferenced bytes dropped" $I leftover
+cmp -s ../o "$T/once" && ok "... leave no trace" || bad "unreferenced bytes change the output"
+
+# resigned LABEL WANT ARG...: ../bound, signed again so, says no more than that it was replaced, and WANT
+B="$I --requirement identifier --info-plist Info.plist"
+rm -f ../bound; "$C" sign $B signable ../bound 2>/dev/null || bad "cannot sign ../bound"
+resigned() {
+  label=$1 want="../o: replaced the signature of org.example.new$2"; shift 2
+  rm -f ../o; "$C" sign "$@" ../bound ../o 2>"$T/err"
+  [ "$(sed 1d "$T/err")" = "$want" ] && ok "signed again $label" || { bad "signed again $label"; cat "$T/err"; }
+}
+resigned "with the same options" "" $B
+resigned "with SHA-1 alone" "" $B --digest sha1
+resigned "without requirements" "; its requirements are not kept" $I --info-plist Info.plist
+resigned "with empty requirements" "; its requirements are not kept" $I --info-plist Info.plist --requirements requirements
+resigned "with another identifier in them" "; its requirements are not kept" --identifier other --requirement identifier --info-plist Info.plist
+resigned "without Info.plist" "; its Info.plist hash is not kept" $I --requirement identifier
+resigned "with another Info.plist" "; its Info.plist hash is not kept" $I --requirement identifier --info-plist requirements
+rm -f ../again; "$C" sign $B --digest sha1 ../bound ../again 2>/dev/null && mv ../again ../bound
+resigned "with SHA-256 added" "" $B
+rm -f ../bound; "$C" sign $I signable ../bound 2>/dev/null
+resigned "with requirements and Info.plist where there were none" "" $B
+
 signs "a fat file, x86_64 and i386" "slice x86_64: $D
 slice i386: not signed: 32-bit, passed through unchanged" $I fat-new
 "$C" sign $I growable ../o 2>"$T/err" && grep -q '^LC_CODE_SIGNATURE: grew the header pad by 4096 bytes' "$T/err" \
@@ -209,11 +239,23 @@ stops "load commands that end past the file" 1 "malformed load commands" $I ../c
 printf '\312\376\272\276\0\0\0\377' >../badfat
 stops "a malformed fat file" 1 "malformed fat file" $I ../badfat ../o
 printf '\312\376\272\277\0\0\0\0' >../fat64
+# a fat file's bytes outside its slices: the table is 48 bytes, x86_64 is at 4096 and i386 at 12288
+for at in 48 4095 12287 end; do
+  cp fat-new ../stray
+  [ $at = end ] && at=$(($(wc -c <fat-new) + 7))
+  printf x | dd of=../stray bs=1 seek=$at conv=notrunc 2>/dev/null
+  stops "a fat file with a byte at $at, in no slice" 1 "byte at offset $at .*in no slice" $I ../stray ../o
+done
+cp fat-new ../stray && printf '\0\0\0\0' >>../stray
+"$C" sign $I ../stray ../o 2>/dev/null && ok "zeros after the last slice are padding" || bad "zeros after the last slice are refused"
+{ dd if=fat-new bs=1 count=8; dd if=fat-new bs=1 skip=28 count=20; dd if=fat-new bs=1 skip=8 count=20; dd if=fat-new bs=1 skip=48; } >../stray 2>/dev/null
+"$C" sign $I ../stray ../o 2>/dev/null && "$C" verify ../o >/dev/null && ok "a table in another order than its slices" || bad "a table in another order than its slices"
+stops "an x86_64 slice that is no Mach-O" 1 "slice x86_64h: not a 64-bit Mach-O" $I fat-text ../o
 stops "a 64-bit fat container" 1 "fat_arch_64" $I ../fat64 ../o
 left=
 for f in "$T"/* "$T"/.[!.]*; do
   case ${f##*/} in
-    again|badfat|before|cut|err|fat64|hard|in|link|mode|o|o2|object|once|out|want|'.[!.]*') ;;
+    again|badfat|before|bound|cut|err|fat64|hard|in|link|mode|o|o2|object|once|out|stray|want|'.[!.]*') ;;
     *) left="$left $f" ;;
   esac
 done

@@ -84,6 +84,10 @@ typedef struct {
  * is left alone. MLO_NOMEM: likewise, for an allocation. */
 int mlo_pack(uint8_t **pbuf, size_t *psize, mlo_pack_report *rep, char *why, size_t whysz);
 
+/* How many bytes of the slice's __LINKEDIT no piece covers, its code signature being one: what mlo_pack would drop.
+ * Fewer than 16 zeros on end are alignment, and are not counted. 0 for an image mlo_pack would decline to read. */
+uint64_t mlo_unreferenced(const uint8_t *buf, size_t size);
+
 /* Whether a run changed a piece of a slice: its set of pieces, any piece's
  * offset, size or bytes, or __LINKEDIT's fileoff or filesize. `a` is the
  * slice as read, `b` as the statements left it. */

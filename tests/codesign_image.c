@@ -13,8 +13,9 @@ static void put32(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
 }
 
-/* The SHA-1 signature at `sig` again, with entitlements in slot 5 and the flags kill, runtime and an unknown one. */
-static void entitle(uint8_t *sig) {
+/* The SHA-1 signature at `sig` again, with entitlements in slot 5 and the flags kill, runtime and an unknown one; and
+ * hashes in the slots from 3, the resource seal's, up to `last`. */
+static void entitle(uint8_t *sig, int last) {
     static const uint8_t entitlements[12] = { 0xfa, 0xde, 0x71, 0x71, 0, 0, 0, 12, '<', '/', '>', '\n' };
     static const uint8_t requirements[12] = { 0xfa, 0xde, 0x0c, 0x01, 0, 0, 0, 12, 0, 0, 0, 0 };
     static const uint8_t wrapper[8] = { 0xfa, 0xde, 0x0b, 0x01, 0, 0, 0, 8 };
@@ -28,6 +29,7 @@ static void entitle(uint8_t *sig) {
     memset(sig, 0, sizeof old);
     memcpy(d, was, hashes);
     CC_SHA1(entitlements, sizeof entitlements, d + hashes);
+    for (i = 3; i <= (uint32_t)last; i++) memset(d + hashes + 20 * (5 - i), 0x55, 20);
     memcpy(d + hashes + 60, was + hashes, length - hashes);
     put32(d + 4, length + 60);
     put32(d + 12, 0x50202);
@@ -53,14 +55,26 @@ int main(int argc, char **argv) {
     FILE *f;
     memset(&p, 0, sizeof p);
     p.identifier = !strcmp(kind, "c1") ? "a\xc2\x9b" "31m" : "org.example.t";
-    p.sha1_only = !strcmp(kind, "sha1") || !strcmp(kind, "certificate") || !strcmp(kind, "entitled");
-    if (!strcmp(kind, "entitled")) p.room = 200;
+    p.sha1_only = !strcmp(kind, "sha1") || !strcmp(kind, "certificate") ||
+                  !strcmp(kind, "entitled") || !strcmp(kind, "sealed") || !strcmp(kind, "slot4");
+    if (p.sha1_only) p.room = 200;
     if (!strcmp(kind, "signable")) b = gi_image(GI_ROOM, &size);
-    else if (!strcmp(kind, "growable")) b = gi_image(0, &size);
+    else if (!strcmp(kind, "leftover")) {       /* 1,200 bytes in __LINKEDIT that nothing names */
+        struct mach_header_64 *h;
+        struct segment_command_64 *g;
+        b = realloc(gi_image(GI_ROOM, &size), size + 1200);
+        if (!b) return 2;
+        memset(b + size, 'x', 1200);
+        size += 1200;
+        h = (struct mach_header_64 *)(void *)b;
+        for (g = (struct segment_command_64 *)(h + 1); strcmp(g->segname, "__LINKEDIT"); )
+            g = (struct segment_command_64 *)(void *)((uint8_t *)g + g->cmdsize);
+        g->filesize += 1200;
+    } else if (!strcmp(kind, "growable")) b = gi_image(0, &size);
     else if (!strcmp(kind, "stuck")) b = gi_image(GI_NO_ZERO, &size);
     else b = ci_image(strcmp(kind, "unsigned") ? &p : NULL, &size);
     sig = b + CI_LIMIT;
-    if (!strcmp(kind, "signable") || !strcmp(kind, "growable") || !strcmp(kind, "stuck") || !strcmp(kind, "c1") ||
+    if (!strcmp(kind, "signable") || !strcmp(kind, "leftover") || !strcmp(kind, "growable") || !strcmp(kind, "stuck") || !strcmp(kind, "c1") ||
         !strcmp(kind, "unsigned") || !strcmp(kind, "sha1") || !strcmp(kind, "dual")) {
         /* as built */
     } else if (!strcmp(kind, "stale")) {
@@ -75,16 +89,16 @@ int main(int argc, char **argv) {
         memcpy(one, sig + 16, 4);
         memcpy(sig + 16, sig + 32, 4);
         if (!strcmp(kind, "swapped")) memcpy(sig + 32, one, 4); else sig[29] = 2;
-    } else if (!strcmp(kind, "entitled")) {
-        entitle(sig);
+    } else if (!strcmp(kind, "entitled") || !strcmp(kind, "sealed") || !strcmp(kind, "slot4")) {
+        entitle(sig, !strcmp(kind, "sealed") ? 3 : !strcmp(kind, "slot4") ? 4 : 0);
     } else if (!strcmp(kind, "newline")) {
         sig[be32(sig + 16) + 48] = '\n';
     } else if (!strcmp(kind, "certificate")) {  /* a wrapper with one byte in it */
         sig[be32(sig + 32) + 7]++;
         sig[7]++;
     } else {
-        fprintf(stderr, "usage: codesign_image unsigned|signable|growable|stuck|sha1|dual|stale|sha256|swapped|arm64|"
-                "c1|entitled|newline|certificate OUT\n");
+        fprintf(stderr, "usage: codesign_image unsigned|signable|leftover|growable|stuck|sha1|dual|stale|sha256|swapped|arm64|"
+                "c1|entitled|sealed|slot4|newline|certificate OUT\n");
         return 2;
     }
     f = fopen(argv[2], "wb");

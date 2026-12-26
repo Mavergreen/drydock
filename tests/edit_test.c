@@ -624,6 +624,23 @@ static void test_statements_apply_in_order(void) {
     rm_dir();
 }
 
+static void test_function_starts_past_the_end_are_refused(void) {
+    fresh_dir();
+    char path[512], out[512], err[4096];
+    in_dir(path, sizeof path, "img");
+    in_dir(out, sizeof out, "img.out");
+    uint8_t *img = build_growable_image_at(GROWIMG_NO_PAD, 1);
+    poke_lc(img, LC_FUNCTION_STARTS, 0, 2, 0xfffffff8u);
+    write_file(path, img, GROWIMG_SIZE, 0755);
+    free(img);
+    snap before = take(path);
+    int rc = run_stderr(path, out, "rpath append /x\n", err, sizeof err);
+    CHECK(rc == MR_REFUSED && strstr(err, "LC_FUNCTION_STARTS lies past the end"),
+          "function starts past the end: refused (got %d: %s)", rc, err);
+    check_untouched("function starts past the end: the input", path, &before);
+    rm_dir();
+}
+
 /* THE PROPERTY THE WHOLE DESIGN EXISTS TO BUY. The first statement succeeds
  * and changes the in-memory image; the second is refused on its own merits (a
  * load command too long for the header pad of an image that cannot grow). Nothing may
@@ -1694,6 +1711,7 @@ static void test_fat_minos_decides_per_slice(void) {
 }
 
 int main(void) {
+    test_function_starts_past_the_end_are_refused();
     test_statements_apply_in_order();
     test_a_failure_part_way_writes_nothing();
     test_out_that_is_the_input_is_refused();

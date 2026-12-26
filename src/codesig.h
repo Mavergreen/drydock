@@ -39,8 +39,9 @@ int mcs_ensure_command(uint8_t **pbuf, size_t *psize, char *why, size_t whysz);
  * with it. */
 int mcs_sign(uint8_t **pbuf, size_t *psize, const mcs_params *p, char *why, size_t whysz);
 /* All of it for one 64-bit slice: the load command, the UUID (growing a dylib replaces it; a stamped one is stamped
- * again), __LINKEDIT packed as mlo_pack does it, then the signature. Checks *p. */
-int mcs_sign_image(uint8_t **pbuf, size_t *psize, const mcs_params *p, char *why, size_t whysz);
+ * again), __LINKEDIT packed as mlo_pack does it, then the signature. Checks *p. *dropped is mlo_unreferenced of the
+ * image as given. */
+int mcs_sign_image(uint8_t **pbuf, size_t *psize, const mcs_params *p, uint64_t *dropped, char *why, size_t whysz);
 
 enum { MCS_NONE, MCS_VALID, MCS_STALE, MCS_MALFORMED };
 typedef struct {
@@ -51,6 +52,10 @@ typedef struct {
     uint32_t length, reserved;    /* bytes of the superblob, and of the room its load command gives it */
     uint32_t flags;
     int      entitlements;
+    uint32_t bound;               /* bit n: some directory has a hash in special slot n; 1 is Info.plist, 2 the
+                                   * requirements, 3 the resource seal, 5 the entitlements */
+    uint8_t  info_plist[2][32];   /* slot 1 by SHA-1 and by SHA-256; zero where there is none */
+    uint8_t  requirements[32];    /* SHA-256 of the requirements blob, unless there is none or it is empty: zero */
     char     identifier[MCS_ID_MAX + 1];
     char     why[160];            /* for STALE and MALFORMED */
 } mcs_info;

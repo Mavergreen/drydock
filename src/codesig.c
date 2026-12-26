@@ -245,6 +245,8 @@ static void check_directory(const directory *d, const uint8_t *code, uint32_t li
     for (i = 1; i <= SPECIALS_MAX; i++) {
         const uint8_t *slot = i <= d->specials ? d->hashes - i * size : NULL;
         int hashed = slot && !all_zero(slot, size);
+        if (hashed) o->bound |= (uint32_t)1 << i;
+        if (hashed && i == SLOT_INFO_PLIST) memcpy(o->info_plist[d->digest->type - 1], slot, size);
         if (specials[i].p && !hashed) { judge(o, MCS_MALFORMED, "slot 0x%x has a blob and no hash", i); continue; }
         /* These two are of files outside the Mach-O. */
         if (!specials[i].p && hashed && i != SLOT_INFO_PLIST && i != SLOT_RESOURCES)
@@ -306,6 +308,9 @@ static void read_superblob(blob box, const uint8_t *code, uint32_t limit, mcs_in
         o->slot0 = d[0].digest->type;
         o->flags = get32(dirs[0].p + 12);
         o->entitlements = specials[SLOT_ENTITLEMENTS].p != NULL;
+        b = specials[SLOT_REQUIREMENTS];
+        if (b.p && (b.len != sizeof NO_REQUIREMENTS || memcmp(b.p, NO_REQUIREMENTS, sizeof NO_REQUIREMENTS)))
+            CC_SHA256(b.p, (CC_LONG)b.len, o->requirements);
         strcpy(o->identifier, d[0].identifier);
         if (!o->cms && !(o->flags & FLAG_ADHOC)) judge(o, MCS_MALFORMED, "neither ad hoc nor signed with a certificate");
     }
@@ -405,11 +410,21 @@ static void *command(uint8_t *buf, size_t size, uint32_t cmd) {
     return w.lc;
 }
 
+static int add_size(const struct load_command *lc, void *ctx) {
+    *(uint64_t *)ctx += lc->cmdsize;
+    return 0;
+}
+
 int mcs_ensure_command(uint8_t **pbuf, size_t *psize, char *why, size_t whysz) {
     struct linkedit_data_command add = { LC_CODE_SIGNATURE, sizeof add, 0, 0 };
     struct mach_header_64 *h;
+    uint64_t sum = 0;
     mi_image im;
     if (mi_wrap(*pbuf, *psize, &im) != 0) REFUSE("not a readable 64-bit Mach-O");
+    mi_each_lc(&im, add_size, &sum);
+    if (sum != im.hdr->sizeofcmds)      /* a command added after them would not be the next one counted */
+        REFUSE("the load commands do not add up: %u of them take %llu bytes, not %u", im.hdr->ncmds,
+               (unsigned long long)sum, im.hdr->sizeofcmds);
     if (command(*pbuf, *psize, LC_CODE_SIGNATURE)) return 0;
     if (im.hdr->sizeofcmds > INT32_MAX ||       /* the sum below would wrap */
         mg_ensure_pad(pbuf, psize, (uint32_t)(sizeof *h + im.hdr->sizeofcmds + sizeof add), "LC_CODE_SIGNATURE") != 0)
@@ -479,7 +494,7 @@ int mcs_sign(uint8_t **pbuf, size_t *psize, const mcs_params *p, char *why, size
     return 0;
 }
 
-int mcs_sign_image(uint8_t **pbuf, size_t *psize, const mcs_params *p, char *why, size_t whysz) {
+int mcs_sign_image(uint8_t **pbuf, size_t *psize, const mcs_params *p, uint64_t *dropped, char *why, size_t whysz) {
     size_t before = *psize;
     struct linkedit_data_command *sig;
     struct uuid_command *u;
@@ -500,6 +515,7 @@ int mcs_sign_image(uint8_t **pbuf, size_t *psize, const mcs_params *p, char *why
         memcpy(uuid, u->uuid, 16);
         stamped = muu_stamped_by(uuid, &major, &minor);
     }
+    *dropped = mlo_unreferenced(*pbuf, *psize);
     if ((rc = mcs_ensure_command(pbuf, psize, why, whysz)) != 0) return rc;
     grown = *psize != before;
     if (stamped && (u = command(*pbuf, *psize, LC_UUID)) && memcmp(u->uuid, uuid, 16))

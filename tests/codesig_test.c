@@ -12,6 +12,7 @@
 #include "rewrite.h"
 #include "uuid.h"
 #include <CommonCrypto/CommonDigest.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -676,7 +677,7 @@ static void read_flipped_bytes(void) {
 
 /* ---- mcs_sign_image ---- */
 
-typedef struct { uint8_t *b; size_t size; int rc; char why[256]; } outcome;
+typedef struct { uint8_t *b; size_t size; int rc; uint64_t dropped; char why[256]; } outcome;
 
 /* Signs a copy of the image. */
 static outcome sign(const uint8_t *image, size_t size, const mcs_params *p) {
@@ -685,7 +686,7 @@ static outcome sign(const uint8_t *image, size_t size, const mcs_params *p) {
     o.b = malloc(size);
     o.size = size;
     memcpy(o.b, image, size);
-    o.rc = mcs_sign_image(&o.b, &o.size, p, o.why, sizeof o.why);
+    o.rc = mcs_sign_image(&o.b, &o.size, p, &o.dropped, o.why, sizeof o.why);
     return o;
 }
 
@@ -833,6 +834,50 @@ static void sign_binds_an_embedded_plist(void) {
     }
 }
 
+static struct segment_command_64 *segment(uint8_t *b, size_t size, const char *name) {
+    mi_image im;
+    if (mi_wrap(b, size, &im) != 0) { printf("FAIL: the image is no Mach-O\n"); exit(1); }
+    return mi_find_segment(&im, name);
+}
+
+/* What signing drops with `extra` more bytes in __LINKEDIT, all zero but byte `at`, if any. Signing again drops none. */
+static uint64_t dropped(int opts, size_t extra, int at) {
+    static const mcs_params old = { "org.example.old", .room = 200 };
+    mcs_params p = { "a.b" };
+    size_t size;
+    uint64_t n;
+    uint8_t *b = gi_image(opts, &size);
+    outcome o;
+    b = realloc(b, size + extra);
+    memset(b + size, 0, extra);
+    if (at >= 0) b[size + at] = 1;
+    segment(b, size, "__LINKEDIT")->filesize += extra;
+    o = sign(b, size + extra, &p);
+    CHECK(o.rc == 0, "%d more bytes: %d (%s)", (int)extra, o.rc, o.why);
+    n = o.dropped;
+    if (!o.rc) {
+        outcome first = sign(b, size + extra, &old), again = sign(first.b, first.size, &p);
+        CHECK(again.rc == 0 && again.dropped == 0 && same(&again, &o), "signed again: %llu bytes dropped",
+              (unsigned long long)again.dropped);
+        free(first.b); free(again.b);
+    }
+    free(o.b); free(b);
+    return n;
+}
+
+/* Only what no load command names counts, and not the zeros of alignment, nor the signature replaced. */
+static void sign_counts_what_it_drops(void) {
+    static const struct { size_t extra; int at; uint64_t want; } v[] = {
+        { 0, -1, 0 }, { 15, -1, 0 }, { 16, -1, 16 }, { 1, 0, 1 }, { 15, 14, 15 }, { 1200, 700, 1200 } };
+    size_t i;
+    int opts;
+    for (opts = 0; opts < 4; opts++)        /* a program and a dylib, with room and without */
+        for (i = 0; i < sizeof v / sizeof *v; i++) {
+            uint64_t n = dropped(opts, v[i].extra, v[i].at);
+            CHECK(n == v[i].want, "image %d, %d more bytes: %llu dropped", opts, (int)v[i].extra, (unsigned long long)n);
+        }
+}
+
 /* An old signature in any state goes. */
 static void sign_replaces(void) {
     static const uint32_t places[][2] = {   /* dataoff, datasize */
@@ -872,6 +917,7 @@ static void sign_refuses_images(void) {
     uint8_t *b;
     struct mach_header_64 *h;
     char why[256] = "";
+    uint64_t dropped;
 
     refuses_new(GI_NO_ZERO, "no room for the load command", "a program that cannot grow");
     refuses_new(GI_BAD_INIT, "no room for the load command", "a grown program that is implausible");
@@ -895,7 +941,7 @@ static void sign_refuses_images(void) {
     refuses(b, size, &p, "not a readable 64-bit Mach-O", "no Mach-O");
     h->magic = MH_MAGIC_64;
     at = 0x100000000ULL;            /* never read: the size alone refuses it */
-    CHECK(mcs_sign_image(&b, &at, &p, why, sizeof why) == MR_REFUSED && strstr(why, "4 GiB"), "4 GiB of code: '%s'", why);
+    CHECK(mcs_sign_image(&b, &at, &p, &dropped, why, sizeof why) == MR_REFUSED && strstr(why, "4 GiB"), "4 GiB of code: '%s'", why);
     free(b);
 
     b = gi_image(GI_ROOM | GI_AFTER, &size);
@@ -913,7 +959,7 @@ static void sign_refuses_images(void) {
 
     b = gi_image(GI_ROOM | GI_PLIST, &size);
     { mi_image im; mi_wrap(b, size, &im); mi_find_section(&im, "__TEXT", "__info_plist")->size = (uint64_t)-1; }
-    refuses(b, size, &p, "__info_plist lies outside", "an embedded Info.plist past the end");
+    refuses(b, size, &p, "__info_plist lies", "an embedded Info.plist past the end");
     free(b);
 
     b = ci_image(&p, &size);        /* two LC_CODE_SIGNATURE */
@@ -923,6 +969,86 @@ static void sign_refuses_images(void) {
     h->sizeofcmds += 16;
     refuses(b, size, &p, "more than one", "two signatures");
     free(b);
+}
+
+/* The load commands' count and total size disagree, with a signature to replace and without. */
+static void sign_refuses_uncounted_commands(void) {
+    mcs_params p = { "a.b" };
+    int i;
+    for (i = 0; i < 2; i++) {
+        size_t size;
+        uint8_t *b = i ? ci_image(&p, &size) : gi_image(GI_ROOM, &size);
+        struct mach_header_64 *h = (struct mach_header_64 *)(void *)b;
+        h->ncmds--;
+        refuses(b, size, &p, "do not add up", "a command that is not counted");
+        h->ncmds++;
+        h->sizeofcmds += 16;
+        refuses(b, size, &p, "do not add up", "load commands said to be longer than they are");
+        free(b);
+    }
+}
+
+static void sign_refuses_ranges_that_wrap(void) {
+    static const uint32_t far[] = { 0xfffffff8u, 0xffffffffu, 0x2000 };
+    mcs_params p = { "a.b" };
+    size_t size, i;
+    uint8_t *b = ci_image(&p, &size);       /* nothing but the signature lies in its __LINKEDIT */
+    struct segment_command_64 *link = segment(b, size, "__LINKEDIT");
+    link->fileoff = (uint64_t)-8;
+    link->filesize = size + 8;
+    refuses(b, size, &p, "does not end the file", "__LINKEDIT whose end wraps to the file's");
+    free(b);
+    for (i = 0; i < sizeof far / sizeof *far; i++) {
+        b = gi_image(GI_DYLIB, &size);
+        ((struct linkedit_data_command *)(void *)(b + command_at(b, size, LC_FUNCTION_STARTS)))->dataoff = far[i];
+        refuses(b, size, &p, "no room for the load command", "function starts past the end, in a dylib that must grow");
+        free(b);
+    }
+}
+
+/* Every 32-bit and every 64-bit field of the header and the load commands at boundary values, over images that have
+ * room, must grow, and are signed: refused, or signed so that mcs_read accepts it. */
+static void sign_survives_any_field(void) {
+    mcs_params p = { "a.b" };
+    int k, tried = 0, taken = 0, quiet = dup(2), null = open("/dev/null", O_WRONLY);
+    dup2(null, 2);      /* what a grow says of itself */
+    for (k = 0; k < 5; k++) {
+        size_t size, end, at, width, v;
+        uint8_t *b = k == 0 ? gi_image(GI_ROOM | GI_PLIST, &size) : k == 1 ? gi_image(0, &size) : k == 2 ? gi_image(GI_DYLIB, &size) :
+                     k == 3 ? ci_image(&p, &size) : gi_image(GI_ROOM | GI_DYLIB | GI_AFTER, &size);
+        end = sizeof(struct mach_header_64) + ((struct mach_header_64 *)(void *)b)->sizeofcmds;
+        for (width = 4; width <= 8; width += 4) for (at = 0; at + width <= end; at += width) {
+            uint64_t was = 0, top = width == 4 ? 0xffffffffu : UINT64_MAX;
+            const uint64_t values[] = { 0, 1, 7, 8, 16, 0x1000, size, size + 8, top / 2, top / 2 + 1, top - 7, top - 0xfff, top };
+            memcpy(&was, b + at, width);    /* little-endian, as the images are */
+            for (v = 0; v < sizeof values / sizeof *values + 2; v++) {
+                uint64_t now = v < sizeof values / sizeof *values ? values[v] : was + (v & 1 ? 1 : -1);
+                outcome o;
+                mi_image im;
+                mcs_info got;
+                memcpy(b + at, &now, width);
+                o = sign(b, size, &p);
+                tried++;
+                if (o.rc == 0) {
+                    taken++;
+                    memset(&got, 0, sizeof got);
+                    if (mi_wrap(o.b, o.size, &im) == 0) mcs_read(&im, &got);
+                    CHECK(got.state == MCS_VALID, "image %d, %d bytes at %d as %llx: state %d (%s)", k, (int)width, (int)at,
+                          (unsigned long long)now, got.state, got.why);
+                } else {
+                    CHECK(o.rc == MR_REFUSED && o.why[0], "image %d, %d bytes at %d as %llx: %d (%s)", k, (int)width, (int)at,
+                          (unsigned long long)now, o.rc, o.why);
+                }
+                free(o.b);
+            }
+            memcpy(b + at, &was, width);
+        }
+        free(b);
+    }
+    dup2(quiet, 2);
+    close(quiet);
+    close(null);
+    CHECK(tried > 10000 && taken > 1000 && tried - taken > 1000, "%d fields tried, %d signed", tried, taken);
 }
 
 /* mcs_sign alone, on a signed image that something moved. */
@@ -987,6 +1113,7 @@ static void sign_refuses_parameters(void) {
 }
 
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);   /* a crash keeps what was said before it */
     sha1_vectors();
     requirement_identifier();
     build_layout();
@@ -1012,8 +1139,12 @@ int main(void) {
     sign_grows();
     sign_keeps_a_stamp();
     sign_binds_an_embedded_plist();
+    sign_counts_what_it_drops();
     sign_replaces();
     sign_refuses_images();
+    sign_refuses_uncounted_commands();
+    sign_refuses_ranges_that_wrap();
+    sign_survives_any_field();
     sign_wants_its_place();
     sign_refuses_parameters();
     if (fails) { printf("%d failure(s)\n", fails); return 1; }

@@ -13,6 +13,11 @@
 #include "hdrref.h"
 #include "ordinals.h"
 
+/* Whether [off, off + size) is not all in the image. The sum could wrap. */
+static int mg_outside(uint64_t off, uint64_t size, size_t fsize) {
+    return off > fsize || size > fsize - off;
+}
+
 /* mg_first_sect_off's mi_each_lc callback: track the lowest LC_SEGMENT_64
  * section file offset seen so far in ctx->first. Always returns 0 (never
  * stops early) -- every command must be visited, there is no refusal here. */
@@ -185,7 +190,7 @@ static int mg_init_offsets_cb(const struct load_command *lc, void *ctx_) {
     for (uint32_t j = 0; j < seg->nsects; j++) {
         if ((sect[j].flags & SECTION_TYPE) != S_INIT_FUNC_OFFSETS) continue;
         if (sect[j].size % 4) return -1;
-        if ((uint64_t)sect[j].offset + sect[j].size > (uint64_t)ctx->fsize) return -1;
+        if (mg_outside(sect[j].offset, sect[j].size, ctx->fsize)) return -1;
         uint32_t n = (uint32_t)(sect[j].size / 4);
         uint32_t *e = (uint32_t *)(ctx->buf + sect[j].offset);
         for (uint32_t k = 0; k < n; k++) {
@@ -210,8 +215,8 @@ int mg_trie_scan(const uint8_t *trie, uint32_t size, uint32_t off, int depth) {
     if (n == 0) return -1;
     p += n;
     if (term) {
+        if (term > (uint64_t)(end - p)) return -1;
         const uint8_t *tend = p + term;
-        if (tend > end) return -1;
         uint64_t flags; n = mu_decode(p, end, &flags);
         if (n == 0) return -1;
         p += n;
@@ -278,7 +283,7 @@ static int mg_collect_cb(const struct load_command *lc, void *ctx_) {
         const struct section_64 *sect = (const struct section_64 *)(seg + 1);
         for (uint32_t j = 0; j < seg->nsects; j++) {
             if ((sect[j].flags & SECTION_TYPE) != S_INIT_FUNC_OFFSETS) continue;
-            if ((size_t)sect[j].offset + sect[j].size > ctx->fsize) return -1;
+            if (mg_outside(sect[j].offset, sect[j].size, ctx->fsize)) return -1;
             const uint32_t *e = (const uint32_t *)(ctx->buf + sect[j].offset);
             uint64_t cnt = sect[j].size / sizeof(uint32_t);
             for (uint64_t k = 0; k < cnt; k++) {
@@ -1211,7 +1216,7 @@ static int mg_verify_unwind(const mi_image *oim, const uint8_t *buf, uint32_t gr
                             uint8_t *mask) {
     struct mg_unwind_sect u = { 0, 0, 0 };
     mi_each_lc(oim, mg_unwind_sect_cb, &u);
-    if (!u.found || !u.size || u.off + u.size > oim->size) return 0;
+    if (!u.found || !u.size || mg_outside(u.off, u.size, oim->size)) return 0;
     uint8_t *is = (uint8_t *)calloc(u.size / 4 + 1, 1);
     if (!is || mg_uw_offsets(oim->buf + u.off, u.size, is) != 0) {
         fprintf(stderr, "ERROR: verify FAILED -- compact unwind does not read as check 3 reads it; "
@@ -1943,7 +1948,7 @@ static int mg_unwind_find_cb(const struct load_command *lc, void *ctx_) {
     for (uint32_t j = 0; j < seg->nsects; j++) {
         if (strncmp(sect[j].sectname, "__unwind_info", sizeof sect[j].sectname)) continue;
         if (!sect[j].size) { ctx->zero_size = 1; return 1; }
-        if ((uint64_t)sect[j].offset + sect[j].size > ctx->fsize) { ctx->overflow = 1; return 1; }
+        if (mg_outside(sect[j].offset, sect[j].size, ctx->fsize)) { ctx->overflow = 1; return 1; }
         ctx->u = ctx->buf + sect[j].offset; ctx->usz = (uint32_t)sect[j].size;
         return 1;
     }
@@ -2084,8 +2089,8 @@ int mg_trie_node(uint8_t *trie, uint32_t size, uint32_t off, int depth,
     if (k == 0) return -1;
     p += k;
     if (term) {
+        if (term > (uint64_t)(end - p)) return -1;
         uint8_t *tend = p + term;
-        if (tend > end) return -1;
         uint64_t flags; k = mu_decode(p, end, &flags);
         if (k == 0) return -1;
         p += k;
@@ -3041,6 +3046,11 @@ int mg_grow_header(uint8_t **pbuf, size_t *pfsize, uint32_t grow_req) {
         fs_dataoff = fctx.dataoff; fs_datasize = fctx.datasize;
     }
     if (fs_dataoff && fs_datasize) {
+        if (mg_outside(fs_dataoff, fs_datasize, fsize)) {
+            fprintf(stderr, "ERROR: LC_FUNCTION_STARTS lies past the end of the image; "
+                            "refusing to grow it\n");
+            return -1;
+        }
         uint64_t d0; int n0 = mu_decode(buf + fs_dataoff,
                                              buf + fs_dataoff + fs_datasize, &d0);
         if (n0 == 0) {

@@ -20,6 +20,7 @@
 #include <mach-o/stab.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -5604,6 +5605,61 @@ static void test_raise_refuses_a_short_uuid(void) {
         "ERROR: image fails validation");
 }
 
+/* A one-section image whose section's end wraps back to the file's start, laid straight before a PROT_NONE page: a
+ * walk that adds offset and size reads into it. */
+static void test_walks_refuse_a_section_whose_end_wraps(void) {
+    size_t page = (size_t)sysconf(_SC_PAGESIZE), off = sizeof(struct mach_header_64) + sizeof(struct segment_command_64)
+                + sizeof(struct section_64), size = off + 64;
+    uint8_t *m = (uint8_t *)mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    static uint64_t addr[8192];
+    static uint8_t kinds[8192];
+    uint32_t n = 0, unwind[7] = { 1, 28, 0, 28, 0, 0x100, 1 };
+    if (m == MAP_FAILED || mprotect(m + page, page, PROT_NONE) != 0) { CHECK(0, "mmap"); return; }
+    uint8_t *buf = m + page - size;
+    struct mach_header_64 *h = (struct mach_header_64 *)buf;
+    struct segment_command_64 *g = (struct segment_command_64 *)(h + 1);
+    struct section_64 *s = (struct section_64 *)(g + 1);
+    h->magic = MH_MAGIC_64;
+    h->filetype = MH_EXECUTE;
+    h->ncmds = 1;
+    h->sizeofcmds = g->cmdsize = (uint32_t)(sizeof *g + sizeof *s);
+    g->cmd = LC_SEGMENT_64;
+    g->nsects = 1;
+    g->filesize = size;
+    s->offset = (uint32_t)off;
+    s->size = -(uint64_t)off;
+    s->flags = S_INIT_FUNC_OFFSETS;
+    CHECK(mg_init_offsets_pass(buf, size, 0x1000, 0) == -1, "initializer offsets whose end wraps are refused");
+    CHECK(mg_collect(buf, size, addr, kinds, 8192, &n) == -1, "... and not collected");
+    s->flags = 0;
+    memcpy(s->sectname, "__unwind_info", 13);
+    memcpy(buf + off, unwind, sizeof unwind);
+    CHECK(mg_unwind_walk(buf, size, 0x1000, 0, 0, NULL, NULL, NULL, 0) == -1, "compact unwind whose end wraps is refused");
+    munmap(m, 2 * page);
+}
+
+/* A terminal's size so large that its end wraps to before the node, where a childless node waits. */
+static void test_trie_walks_refuse_a_terminal_that_wraps(void) {
+    uint8_t b[32] = { 0 }, seen[16] = { 0 }, *trie = b + 8;
+    memcpy(trie, "\xf0\xff\xff\xff\xff\xff\xff\xff\xff\x01\0\0\0", 13);     /* 2^64 - 16, from trie + 10 */
+    CHECK(mg_trie_scan(trie, 16, 0, 0) == -1, "a scan refuses a terminal that wraps");
+    CHECK(mg_trie_node(trie, 16, 0, 0, 0x1000, 0, 0, NULL, NULL, NULL, 0, seen) == -1, "a walk refuses a terminal that wraps");
+}
+
+/* Its first entry is read before anything moves. */
+static void test_grow_refuses_function_starts_past_the_image(void) {
+    for (int i = 0; i < 6; i++) {
+        size_t fsize; uint32_t sect_off;
+        uint8_t *buf = i & 1 ? build_dylib(&fsize, 0) : build_image(&fsize, &sect_off, 0);
+        if (!(i & 1)) hr_add_lc(buf, LC_FUNCTION_STARTS, 6656, "\x80\x10\0\0\0\0\0\0", 8);
+        struct linkedit_data_command *fs = (struct linkedit_data_command *)dy_find(buf, LC_FUNCTION_STARTS);
+        if (i < 4) fs->dataoff = i < 2 ? 0xfffffff8u : 0xffffffffu;
+        else fs->datasize = (uint32_t)fsize - fs->dataoff + 1;
+        check_grow_refuses_header_refs("function starts past the image", buf, fsize,
+            "ERROR: LC_FUNCTION_STARTS lies past the end of the image");
+    }
+}
+
 /* Without an LC_UUID, a raise has none to replace, and says nothing of one. */
 static void test_ensure_pad_announces_no_uuid_it_has_not(void) {
     size_t fsize;
@@ -6504,6 +6560,9 @@ int main(void) {
     test_lowering_keeps_the_uuid();
     test_lowering_refuses_encrypted_pages();
     test_raise_refuses_a_short_uuid();
+    test_grow_refuses_function_starts_past_the_image();
+    test_walks_refuse_a_section_whose_end_wraps();
+    test_trie_walks_refuse_a_terminal_that_wraps();
     test_ensure_pad_announces_no_uuid_it_has_not();
     test_verify_watches_the_raised_bytes();
     test_verify_watches_what_the_raise_derives();
