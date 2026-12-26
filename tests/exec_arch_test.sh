@@ -45,7 +45,7 @@ check "launch on Intel passes the exit status through" 3 "$?"
 DRYDOCK_HOST_ARM64=1 DRYDOCK_REQUIRE_EXEC=x86_64 sh "$HELPER" --launch x86_64 -- true >/dev/null 2>&1
 check "strict launch exits 1" 1 "$?"
 
-EXECUTORS="apple_silicon_signing_test archive_rename_test bake_mavericks_shim_test change_dylib_test cli_test
+EXECUTORS="apple_silicon_signing_test archive_rename_test bake_mavericks_shim_test change_dylib_test cli_test codesig_host_test
 grown_binary_runs_test import_redirect_test legacysupport_rename_test raise_rich_test same_name_segments_test symbol_rename_test"
 NEVER_EXEC="chained-fixups codesign_order_test equivalence fixture_toolchain_test insert_dylib_test leaf-tool-crashes
 standalone_archive_test uuid_stamp_test weak_def_test wrapper_test loads_test loads_symbols_test import_weaken_test

@@ -95,10 +95,10 @@ size_t vd_bundle_main(const vd_ctx *c, struct vd_lookup *l, const char *b, size_
 /* Whether the staged property list M's LSEnvironment holds a key starting DYLD_: 1, 0, or -1 when it cannot be read. */
 int vd_plist_dyld_env(const vd_member *m);
 
-/* A code signature's first CodeDirectory: its version, hash type and log2 page size, and how many CodeDirectories
- * the signature holds. */
-typedef struct { uint32_t version, hash_type, page_log2, ncd; } vd_cd_shape;
-int vd_codesig_recognised(const vd_cd_shape *s);   /* 1 when 10.9's own signatures have this shape */
+/* A code signature's first CodeDirectory: its version, hash type and log2 page size; how many CodeDirectories the
+ * signature holds; and the hash type and log2 page size of the first alternate, 0 without one. */
+typedef struct { uint32_t version, hash_type, page_log2, ncd, alt_hash_type, alt_page_log2; } vd_cd_shape;
+int vd_codesig_recognised(const vd_cd_shape *s);   /* 1 when 10.9's own signatures or drydock-codesign's have it */
 /* Reads the shape of the SuperBlob blob[0..n): 0, or -1 when it is malformed or holds no CodeDirectory. */
 int vd_codesig_shape(const uint8_t *blob, size_t n, vd_cd_shape *s);
 

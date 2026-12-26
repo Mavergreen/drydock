@@ -1,9 +1,11 @@
 /* tests/codesig_image.h -- a small x86_64 Mach-O, unsigned or signed by src/codesig.c, for codesig_test.c and
- * codesign_image.c. Nothing here is ever run. */
+ * codesign_image.c; and an unsigned one whose header can grow. Nothing here is ever run. */
 #ifndef CODESIG_IMAGE_H
 #define CODESIG_IMAGE_H
 #include "codesig.h"
+#include "mach_compat.h"
 #include <mach-o/loader.h>
+#include <mach-o/nlist.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -37,6 +39,108 @@ static uint8_t *ci_image(const mcs_params *p, size_t *size) {
     if (p) memcpy(b + CI_SIGNATURE_LC, &sig, sizeof sig);
     if (p && mcs_build(b, CI_LIMIT, p, b + CI_LIMIT)) abort();
     *size = CI_LIMIT + reserved;
+    return b;
+}
+
+#define GI_DYLIB      1     /* else a PIE program */
+#define GI_ROOM       2     /* space after the load commands for one more */
+#define GI_STAMPED    4     /* a UUID that Drydock stamped */
+#define GI_NO_ZERO    8     /* a program without __PAGEZERO, which cannot grow */
+#define GI_BAD_INIT  16     /* an initializer that is no function: mg_plausible refuses it */
+#define GI_AFTER     32     /* a zero-fill segment one page past __LINKEDIT */
+#define GI_PLIST     64     /* a __TEXT,__info_plist section that holds GI_PLIST_TEXT */
+#define GI_PLIST_TEXT "<plist/>"
+
+static void *gi_command(uint8_t *b, uint32_t cmd, uint32_t size) {
+    struct mach_header_64 *h = (struct mach_header_64 *)(void *)b;
+    struct load_command *lc = (struct load_command *)(void *)(b + sizeof *h + h->sizeofcmds);
+    lc->cmd = cmd;
+    lc->cmdsize = size;
+    h->ncmds++;
+    h->sizeofcmds += size;
+    return lc;
+}
+
+static struct segment_command_64 *gi_segment(uint8_t *b, const char *name, uint64_t vm, uint64_t vmsize, uint64_t off,
+                                             uint64_t size, uint32_t sections) {
+    struct segment_command_64 *g = gi_command(b, LC_SEGMENT_64, (uint32_t)(sizeof *g + sections * sizeof(struct section_64)));
+    strcpy(g->segname, name);
+    g->vmaddr = vm; g->vmsize = vmsize; g->fileoff = off; g->filesize = size;
+    g->maxprot = 7; g->initprot = 5;
+    g->nsects = sections;
+    return g;
+}
+
+/* An unsigned image: __TEXT of one page, whose __text starts straight after the load commands, and __LINKEDIT. */
+static uint8_t *gi_image(int opts, size_t *size) {
+    static const char strings[] = "\0_f";
+    uint64_t base = opts & GI_DYLIB ? 0 : 0x100000000ULL, first;
+    size_t total = 0x1000 + 8 + sizeof(struct nlist_64) + sizeof strings;
+    uint8_t *b = calloc(1, total);
+    struct mach_header_64 *h = (struct mach_header_64 *)(void *)b;
+    struct segment_command_64 *text;
+    struct section_64 *s;
+    struct symtab_command *st;
+    struct dysymtab_command *ds;
+    struct uuid_command *u;
+    struct linkedit_data_command *fs;
+    struct nlist_64 *n;
+    int i;
+    if (!b) abort();
+    h->magic = MH_MAGIC_64;
+    h->cputype = CPU_TYPE_X86_64;
+    h->cpusubtype = 3;
+    h->filetype = opts & GI_DYLIB ? MH_DYLIB : MH_EXECUTE;
+    h->flags = MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | (opts & GI_DYLIB ? 0 : MH_PIE);
+    if (!(opts & (GI_DYLIB | GI_NO_ZERO))) gi_segment(b, "__PAGEZERO", 0, base, 0, 0, 0);
+    text = gi_segment(b, "__TEXT", base, 0x1000, 0, 0x1000, opts & GI_PLIST ? 3 : 2);
+    gi_segment(b, "__LINKEDIT", base + 0x1000, 0x1000, 0x1000, total - 0x1000, 0);
+    if (opts & GI_AFTER) gi_segment(b, "__AFTER", base + 0x3000, 0x1000, 0, 0, 0);
+    if (opts & GI_DYLIB) {
+        struct dylib_command *id = gi_command(b, LC_ID_DYLIB, sizeof *id + 16);
+        id->dylib.name.offset = sizeof *id;
+        strcpy((char *)(id + 1), "/libgi.dylib");
+    }
+    gi_command(b, LC_DYLD_INFO_ONLY, sizeof(struct dyld_info_command));     /* nothing to rebase or bind */
+    st = gi_command(b, LC_SYMTAB, sizeof *st);
+    st->symoff = 0x1008; st->nsyms = 1;
+    st->stroff = (uint32_t)(st->symoff + sizeof *n); st->strsize = sizeof strings;
+    ds = gi_command(b, LC_DYSYMTAB, sizeof *ds);
+    ds->nextdefsym = 1;
+    ds->iundefsym = 1;
+    u = gi_command(b, LC_UUID, sizeof *u);
+    for (i = 0; i < 16; i++) u->uuid[i] = (uint8_t)(0x10 + i);
+    if (opts & GI_STAMPED) { u->uuid[0] = 0xdd; u->uuid[1] = 0x0c; u->uuid[6] = 0x46; u->uuid[8] = 0x88; }
+    fs = gi_command(b, LC_FUNCTION_STARTS, sizeof *fs);
+    fs->dataoff = 0x1000; fs->datasize = 8;
+
+    first = sizeof *h + h->sizeofcmds + (opts & GI_ROOM ? 64 : 0);
+    s = (struct section_64 *)(text + 1);
+    strcpy(s[0].sectname, "__text");
+    strcpy(s[1].sectname, "__init_offsets");
+    if (opts & GI_PLIST) {
+        strcpy(s[2].sectname, "__info_plist");
+        s[2].size = strlen(GI_PLIST_TEXT);
+        memcpy(b + first + 0x40, GI_PLIST_TEXT, strlen(GI_PLIST_TEXT));
+    }
+    for (i = 0; i < (int)text->nsects; i++) {
+        strcpy(s[i].segname, "__TEXT");
+        s[i].offset = (uint32_t)first + 0x20 * i;
+        s[i].addr = base + s[i].offset;
+    }
+    s[0].size = 0x20;
+    s[0].flags = S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS;
+    s[1].size = 4;
+    s[1].flags = S_INIT_FUNC_OFFSETS;
+    memset(b + first, 0x90, 0x20);
+    b[first + 0x1f] = 0xc3;
+    { uint32_t init = (uint32_t)first + (opts & GI_BAD_INIT ? 4 : 0); memcpy(b + first + 0x20, &init, 4); }
+    b[0x1000] = (uint8_t)(0x80 | (first & 0x7f));       /* the one function start, a ULEB128 */
+    b[0x1001] = (uint8_t)(first >> 7);
+    n = (struct nlist_64 *)(void *)(b + 0x1008);
+    n->n_un.n_strx = 1; n->n_type = N_SECT | N_EXT; n->n_sect = 1; n->n_value = base + first;
+    memcpy(b + st->stroff, strings, sizeof strings);
+    *size = total;
     return b;
 }
 #endif

@@ -26,10 +26,12 @@ static uint32_t le32(const uint8_t *p) {
 }
 
 int vd_codesig_recognised(const vd_cd_shape *s) {
-    static const vd_cd_shape known[] = { { 0x20100, 1, 12, 1 }, { 0x20200, 1, 12, 1 } };
+    static const vd_cd_shape known[] = {
+        { 0x20100, 1, 12, 1, 0, 0 }, { 0x20200, 1, 12, 1, 0, 0 }, { 0x20100, 1, 12, 2, 2, 12 } };
     for (size_t i = 0; i < sizeof known / sizeof *known; i++)
         if (s->version == known[i].version && s->hash_type == known[i].hash_type &&
-            s->page_log2 == known[i].page_log2 && s->ncd == known[i].ncd)
+            s->page_log2 == known[i].page_log2 && s->ncd == known[i].ncd &&
+            s->alt_hash_type == known[i].alt_hash_type && s->alt_page_log2 == known[i].alt_page_log2)
             return 1;
     return 0;
 }
@@ -49,6 +51,10 @@ int vd_codesig_shape(const uint8_t *b, size_t n, vd_cd_shape *s) {
             return -1;
         }
         s->ncd++;
+        if (type != 0 && !s->alt_hash_type) {
+            s->alt_hash_type = b[off + 37];
+            s->alt_page_log2 = b[off + 39];
+        }
         if (primary || (s->ncd > 1 && type != 0)) continue;
         primary = type == 0;
         s->version = be32(b + off + 8);

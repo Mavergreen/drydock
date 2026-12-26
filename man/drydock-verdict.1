@@ -90,8 +90,9 @@ Relative method lists, subject \fBrelative-method-lists\fR, remedy \fBtarget 10.
 A required load command (\fBLC_REQ_DYLD\fR set) that the 10.9 SDK\(aqs \fI<mach-o/loader.h>\fR does not define, subject \fBload command\fR and its value, remedy \fBnone-known\fR: 10.9.5\(aqs dyld refused an executable and a \fBdlopen\fR(3) of a dylib with such a command (\(lqload command 0x80000099 is unknown\(rq).
 An image whose load commands are malformed is an \fBexamined\fR blocker, subject \fBformat: malformed load commands\fR, and no other check reads it.
 .IP \[bu] 2
-\fBcode-signature\fR, speculative: an \fBLC_CODE_SIGNATURE\fR whose first CodeDirectory has a shape none of 10.9\(aqs own signatures has.
+\fBcode-signature\fR, speculative: an \fBLC_CODE_SIGNATURE\fR whose CodeDirectories have a shape that neither 10.9\(aqs own signatures nor \fBdrydock\-codesign\fR(1)\(aqs have.
 Those shapes, measured on the Apple-signed images of the floor table on 10.9.5, are version 0x20100 or 0x20200, SHA-1 (hash type 1), 4096-byte pages, and one CodeDirectory.
+\fBdrydock\-codesign sign\fR writes version 0x20100, SHA-1 and 4096-byte pages, with one SHA-256 CodeDirectory of 4096-byte pages beside it.
 Which shapes 10.9 refuses is not known: an ad-hoc SHA-256 signature, version 0x20400, loaded on 10.9.5.
 The remedy is the recipe line \fBload-command delete codesig\fR.
 .IP \[bu] 2

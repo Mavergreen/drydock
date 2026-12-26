@@ -8,6 +8,9 @@
 #define _DEFAULT_SOURCE
 #include "codesig.h"
 #include "codesig_image.h"
+#include "grow.h"
+#include "rewrite.h"
+#include "uuid.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -671,6 +674,318 @@ static void read_flipped_bytes(void) {
     free(m.b);
 }
 
+/* ---- mcs_sign_image ---- */
+
+typedef struct { uint8_t *b; size_t size; int rc; char why[256]; } outcome;
+
+/* Signs a copy of the image. */
+static outcome sign(const uint8_t *image, size_t size, const mcs_params *p) {
+    outcome o;
+    memset(&o, 0, sizeof o);
+    o.b = malloc(size);
+    o.size = size;
+    memcpy(o.b, image, size);
+    o.rc = mcs_sign_image(&o.b, &o.size, p, o.why, sizeof o.why);
+    return o;
+}
+
+static outcome sign_new(int opts, const mcs_params *p) {
+    size_t size;
+    uint8_t *b = gi_image(opts, &size);
+    outcome o = sign(b, size, p);
+    free(b);
+    return o;
+}
+
+typedef struct { uint32_t cmd; size_t at; int n; const uint8_t *buf; } finding;
+static int find_command(const struct load_command *lc, void *ctx) {
+    finding *f = ctx;
+    if (lc->cmd == f->cmd) { f->at = (size_t)((const uint8_t *)lc - f->buf); f->n++; }
+    return 0;
+}
+
+/* The offset of the image's one `cmd`, or 0. */
+static size_t command_at(uint8_t *b, size_t size, uint32_t cmd) {
+    finding f = { cmd, 0, 0, b };
+    mi_image im;
+    if (mi_wrap(b, size, &im) == 0) mi_each_lc(&im, find_command, &f);
+    return f.n == 1 ? f.at : 0;
+}
+
+/* Signed, valid, and __LINKEDIT ends with the signature. */
+static void check_signed(outcome *o, const mcs_params *p, const char *label) {
+    struct segment_command_64 link;
+    struct linkedit_data_command sig;
+    mi_image im;
+    mcs_info got;
+    size_t at;
+    CHECK(o->rc == 0, "%s: %d (%s)", label, o->rc, o->why);
+    if (o->rc) return;
+    got = read_image(o->b, o->size);
+    CHECK(got.state == MCS_VALID, "%s: state %d (%s)", label, got.state, got.why);
+    CHECK(!strcmp(got.identifier, p->identifier) && got.flags == 2 && got.slot0 == 1 && got.sha256 == !p->sha1_only,
+          "%s: identifier %s, flags %x, slot 0 of type %d, sha256 %d", label, got.identifier, got.flags, got.slot0, got.sha256);
+    at = command_at(o->b, o->size, LC_CODE_SIGNATURE);
+    CHECK(at, "%s: not one LC_CODE_SIGNATURE", label);
+    if (!at || mi_wrap(o->b, o->size, &im) != 0) return;
+    memcpy(&sig, o->b + at, sizeof sig);
+    memcpy(&link, mi_find_segment(&im, "__LINKEDIT"), sizeof link);
+    CHECK(sig.dataoff % 16 == 0 && sig.dataoff + (size_t)sig.datasize == o->size, "%s: a signature at %u of %u bytes", label, sig.dataoff, sig.datasize);
+    CHECK(sig.datasize == mcs_reserved(sig.dataoff, p) && got.reserved == sig.datasize, "%s: reserved %u, read as %u", label, sig.datasize, got.reserved);
+    CHECK(got.length == be32(o->b + sig.dataoff + 4), "%s: length read as %u", label, got.length);
+    CHECK(link.fileoff + link.filesize == o->size, "%s: __LINKEDIT does not end the file", label);
+    CHECK(link.vmsize == ((link.filesize + 0xfff) & ~0xfffULL), "%s: vmsize %llx for filesize %llx", label,
+          (unsigned long long)link.vmsize, (unsigned long long)link.filesize);
+}
+
+static int same(const outcome *a, const outcome *b) { return a->size == b->size && !memcmp(a->b, b->b, a->size); }
+
+/* `opts`' image signed with *p; signed again; and signed after another signature, larger or smaller: all one file. */
+static void sign_one(int opts, const mcs_params *p, const char *label) {
+    static const mcs_params small = { "z", .sha1_only = 1 }, large = { "org.example.another", .room = 9000 };
+    outcome once = sign_new(opts, p), other, again;
+    check_signed(&once, p, label);
+    if (once.rc == 0) {
+        again = sign(once.b, once.size, p);
+        CHECK(again.rc == 0 && same(&once, &again), "%s: signing twice is not signing once (%s)", label, again.why);
+        free(again.b);
+        other = sign(once.b, once.size, &large);
+        again = sign(other.b, other.size, p);
+        CHECK(again.rc == 0 && same(&once, &again), "%s: a larger signature leaves a trace (%s)", label, again.why);
+        free(again.b); free(other.b);
+        other = sign(once.b, once.size, &small);
+        again = sign(other.b, other.size, p);
+        CHECK(again.rc == 0 && same(&once, &again), "%s: a smaller signature leaves a trace (%s)", label, again.why);
+        free(again.b); free(other.b);
+    }
+    free(once.b);
+}
+
+static void sign_images(void) {
+    static const uint8_t plist[] = "plist";
+    uint8_t req[64];
+    mcs_params plain = { "org.example.t" }, full = { "org.example.t", plist, 5 };
+    full.requirements = req;
+    full.requirements_len = mcs_requirement_identifier("org.example.t", req, sizeof req);
+    full.room = 5000;
+    full.sha1_only = 1;
+    sign_one(GI_ROOM, &plain, "a program");
+    sign_one(GI_ROOM, &full, "a program, every parameter");
+    sign_one(GI_ROOM | GI_DYLIB, &plain, "a dylib");
+    sign_one(0, &plain, "a program that grows");
+    sign_one(GI_DYLIB, &plain, "a dylib that grows");
+}
+
+static void sign_keeps_the_rest(void) {
+    mcs_params p = { "a.b" };
+    size_t size, end;
+    uint8_t *b = gi_image(GI_ROOM, &size);
+    outcome o = sign(b, size, &p);
+    struct mach_header_64 *h = (void *)b, *g = (void *)o.b;
+    end = sizeof *h + h->sizeofcmds;
+    CHECK(o.rc == 0 && command_at(o.b, o.size, LC_CODE_SIGNATURE) == end, "the load command is not last");
+    CHECK(g->ncmds == h->ncmds + 1 && g->sizeofcmds == h->sizeofcmds + 16, "%u commands of %u bytes", g->ncmds, g->sizeofcmds);
+    CHECK(!memcmp(b + end + 16, o.b + end + 16, size - end - 16), "a byte after the load commands changed");
+    free(b); free(o.b);
+}
+
+static void sign_grows(void) {
+    mcs_params p = { "a.b" };
+    int i;
+    for (i = 0; i < 2; i++) {
+        outcome o = sign_new(i ? GI_DYLIB : 0, &p);
+        CHECK(o.rc == 0 && mg_first_sect_off(o.b, o.size) > 0x1000, "image %d did not grow (%s)", i, o.why);
+        CHECK(o.rc == 0 && mg_plausible(o.b, o.size) == 0, "image %d is implausible", i);
+        free(o.b);
+    }
+}
+
+static void sign_keeps_a_stamp(void) {
+    mcs_params p = { "a.b" };
+    int i;
+    for (i = 0; i < 8; i++) {
+        int stamped = i & 1, dylib = i & 2, room = i & 4, kept;
+        unsigned major, minor;
+        size_t size;
+        uint8_t *b = gi_image((stamped ? GI_STAMPED : 0) | (dylib ? GI_DYLIB : 0) | (room ? GI_ROOM : 0), &size);
+        size_t was = command_at(b, size, LC_UUID) + 8, now;
+        outcome o = sign(b, size, &p);
+        now = command_at(o.b, o.size, LC_UUID) + 8;
+        kept = !memcmp(b + was, o.b + now, 16);
+        CHECK(o.rc == 0 && kept == !(dylib && !room), "image %d: the UUID %s", i, kept ? "was kept" : "changed");
+        CHECK(!!muu_stamped_by(o.b + now, &major, &minor) == stamped, "image %d: stamped %d", i, !stamped);
+        free(b); free(o.b);
+    }
+}
+
+/* As codesign does, an Info.plist inside the image is bound when no other is given. */
+static void sign_binds_an_embedded_plist(void) {
+    static const uint8_t text[] = GI_PLIST_TEXT, other[] = "<other/>";
+    int grow;
+    for (grow = 0; grow < 2; grow++) {
+        int opts = GI_PLIST | (grow ? 0 : GI_ROOM);
+        mcs_params p = { "a.b" }, same_one = { "a.b", text, sizeof text - 1 }, another = { "a.b", other, sizeof other - 1 };
+        outcome a = sign_new(opts, &p), b = sign_new(opts, &same_one), c = sign_new(opts, &another);
+        check_signed(&a, &p, "an embedded Info.plist");
+        CHECK(same(&a, &b), "grow %d: the embedded Info.plist is not the one bound", grow);
+        CHECK(c.rc == 0 && !same(&a, &c), "grow %d: a given Info.plist does not win", grow);
+        free(a.b); free(b.b); free(c.b);
+    }
+}
+
+/* An old signature in any state goes. */
+static void sign_replaces(void) {
+    static const uint32_t places[][2] = {   /* dataoff, datasize */
+        { 0, 0 }, { 0, 16 }, { 0xfffffff0u, 0xfffffff0u }, { 0x2000, 0xffffffffu }, { 0x3100, 0 } };
+    mcs_params p = { "a.b" }, old = { "org.example.old", .room = 200 };
+    size_t size, i;
+    uint8_t *b = ci_image(&old, &size);
+    outcome want = sign(b, size, &p), o;
+    check_signed(&want, &p, "a signed image");
+    for (i = 0; i < sizeof places / sizeof *places; i++) {
+        memcpy(b + CI_SIGNATURE_LC + 8, places[i], 8);
+        o = sign(b, size, &p);
+        CHECK(o.rc == 0 && same(&o, &want), "a signature at %x of %x bytes: %d (%s)", places[i][0], places[i][1], o.rc, o.why);
+        free(o.b);
+    }
+    free(want.b); free(b);
+}
+
+/* Refused, the reason holding `reason`. */
+static void refuses(const uint8_t *b, size_t size, const mcs_params *p, const char *reason, const char *label) {
+    outcome o = sign(b, size, p);
+    CHECK(o.rc == MR_REFUSED && strstr(o.why, reason), "%s: %d ('%s'), not '%s'", label, o.rc, o.why, reason);
+    free(o.b);
+}
+
+static void refuses_new(int opts, const char *reason, const char *label) {
+    mcs_params p = { "a.b" };
+    size_t size;
+    uint8_t *b = gi_image(opts, &size);
+    refuses(b, size, &p, reason, label);
+    free(b);
+}
+
+static void sign_refuses_images(void) {
+    mcs_params p = { "a.b" }, roomy = { "a.b", .room = 0x1000 };
+    size_t size, at;
+    uint8_t *b;
+    struct mach_header_64 *h;
+    char why[256] = "";
+
+    refuses_new(GI_NO_ZERO, "no room for the load command", "a program that cannot grow");
+    refuses_new(GI_BAD_INIT, "no room for the load command", "a grown program that is implausible");
+    refuses_new(GI_BAD_INIT | GI_DYLIB, "no room for the load command", "a grown dylib that is implausible");
+    b = ci_image(NULL, &size);
+    refuses(b, size, &p, "no room for the load command", "an image without sections");
+    free(b);
+
+    b = gi_image(GI_ROOM, &size);
+    h = (struct mach_header_64 *)(void *)b;
+    h->filetype = MH_OBJECT;
+    refuses(b, size, &p, "an object", "an object");
+    h->filetype = MH_EXECUTE;
+    h->cputype = CPU_TYPE_ARM64;
+    refuses(b, size, &p, "codesign", "an arm64 image");
+    h->cputype = 0x01000012;
+    refuses(b, size, &p, "x86_64", "a ppc64 image");
+    h->cputype = CPU_TYPE_X86_64;
+    refuses(b, size - 8, &p, "__LINKEDIT", "an image cut short");
+    h->magic = 0;
+    refuses(b, size, &p, "not a readable 64-bit Mach-O", "no Mach-O");
+    h->magic = MH_MAGIC_64;
+    at = 0x100000000ULL;            /* never read: the size alone refuses it */
+    CHECK(mcs_sign_image(&b, &at, &p, why, sizeof why) == MR_REFUSED && strstr(why, "4 GiB"), "4 GiB of code: '%s'", why);
+    free(b);
+
+    b = gi_image(GI_ROOM | GI_AFTER, &size);
+    { outcome o = sign(b, size, &roomy); check_signed(&o, &roomy, "a segment straight after __LINKEDIT"); free(o.b); }
+    roomy.room = 0x2000;            /* __LINKEDIT would take three pages where two are free */
+    refuses(b, size, &roomy, "overlap", "a signature that reaches the next segment");
+    { mi_image im; mi_wrap(b, size, &im); mi_find_segment(&im, "__AFTER")->vmsize = 0; }
+    { outcome o = sign(b, size, &roomy); check_signed(&o, &roomy, "an empty segment there"); free(o.b); }
+    free(b);
+
+    b = gi_image(GI_ROOM, &size);
+    { mi_image im; mi_wrap(b, size, &im); mi_find_segment(&im, "__TEXT")->vmsize = 0x2000; }
+    refuses(b, size, &p, "overlap", "a segment that reaches into __LINKEDIT");
+    free(b);
+
+    b = gi_image(GI_ROOM | GI_PLIST, &size);
+    { mi_image im; mi_wrap(b, size, &im); mi_find_section(&im, "__TEXT", "__info_plist")->size = (uint64_t)-1; }
+    refuses(b, size, &p, "__info_plist lies outside", "an embedded Info.plist past the end");
+    free(b);
+
+    b = ci_image(&p, &size);        /* two LC_CODE_SIGNATURE */
+    h = (struct mach_header_64 *)(void *)b;
+    memcpy(b + CI_SIGNATURE_LC + 16, b + CI_SIGNATURE_LC, 16);
+    h->ncmds++;
+    h->sizeofcmds += 16;
+    refuses(b, size, &p, "more than one", "two signatures");
+    free(b);
+}
+
+/* mcs_sign alone, on a signed image that something moved. */
+static void sign_wants_its_place(void) {
+    static const struct { const char *label; int off, len, link; const char *reason; } v[] = {
+        { "as signed", 0, 0, 0, NULL },
+        { "a signature 8 bytes on", 8, -8, 0, "last piece" },
+        { "a signature that stops short", 0, -16, 0, "last piece" },
+        { "a signature before __LINKEDIT", -0x1000, 0x1000, 0, "last piece" },
+        { "a signature past the end", 0x10000, 0, 0, "last piece" },
+        { "__LINKEDIT that stops short", 0, 0, -16, "does not end the file" },
+        { "__LINKEDIT that runs on", 0, 0, 16, "does not end the file" } };
+    mcs_params p = { "a.b" };
+    outcome o = sign_new(GI_ROOM, &p);
+    size_t i;
+    for (i = 0; i < sizeof v / sizeof *v; i++) {
+        outcome m = o;
+        struct linkedit_data_command *sig;
+        mi_image im;
+        m.b = malloc(o.size);
+        memcpy(m.b, o.b, o.size);
+        mi_wrap(m.b, m.size, &im);
+        sig = (void *)(m.b + command_at(m.b, m.size, LC_CODE_SIGNATURE));
+        sig->dataoff += (uint32_t)v[i].off;
+        sig->datasize += (uint32_t)v[i].len;
+        mi_find_segment(&im, "__LINKEDIT")->filesize += (uint64_t)(int64_t)v[i].link;
+        m.rc = mcs_sign(&m.b, &m.size, &p, m.why, sizeof m.why);
+        if (!v[i].reason) CHECK(m.rc == 0 && same(&m, &o), "%s: %d (%s)", v[i].label, m.rc, m.why);
+        else CHECK(m.rc == MR_REFUSED && strstr(m.why, v[i].reason), "%s: %d (%s)", v[i].label, m.rc, m.why);
+        free(m.b);
+    }
+    free(o.b);
+}
+
+static void sign_refuses_parameters(void) {
+    static const uint8_t wrong[] = { 0xfa, 0xde, 0x0c, 0x01, 0, 0, 0, 13, 0, 0, 0, 0 };
+    static const uint8_t other[] = { 0xfa, 0xde, 0x0c, 0x00, 0, 0, 0, 12, 0, 0, 0, 0 };
+    static const uint8_t uncounted[] = { 0xfa, 0xde, 0x0c, 0x01, 0, 0, 0, 8 };
+    char longest[MCS_ID_MAX + 2];
+    size_t size;
+    uint8_t *b = gi_image(GI_ROOM, &size);
+    memset(longest, 'i', sizeof longest - 1);
+    longest[MCS_ID_MAX + 1] = 0;
+#define WITH(reason, label, ...) do { mcs_params p = { __VA_ARGS__ }; refuses(b, size, &p, reason, label); } while (0)
+    WITH("identifier", "no identifier", NULL);
+    WITH("identifier", "an empty identifier", "");
+    WITH("identifier", "an identifier of 256 bytes", longest);
+    WITH("identifier", "a newline in the identifier", "a\nb");
+    WITH("identifier", "a DEL in the identifier", "a\177b");
+    WITH("Info.plist", "an empty Info.plist", "a.b", .info_plist = wrong);
+    WITH("requirements", "a length field one too large", "a.b", .requirements = wrong, .requirements_len = 12);
+    WITH("requirements", "a length field one too small", "a.b", .requirements = empty_requirements, .requirements_len = 13);
+    WITH("requirements", "another blob", "a.b", .requirements = other, .requirements_len = 12);
+    WITH("requirements", "no count", "a.b", .requirements = uncounted, .requirements_len = 8);
+    WITH("requirements", "no whole header", "a.b", .requirements = empty_requirements, .requirements_len = 4);
+    WITH("4 GiB", "a signature that ends past 4 GiB", "a.b", .room = 0xffffff00u);
+    WITH("4 GiB", "room that would wrap", "a.b", .room = (size_t)-1);
+#undef WITH
+    longest[MCS_ID_MAX] = 0;
+    { mcs_params p = { longest }; outcome o = sign(b, size, &p); check_signed(&o, &p, "an identifier of 255 bytes"); free(o.b); }
+    free(b);
+}
+
 int main(void) {
     sha1_vectors();
     requirement_identifier();
@@ -692,6 +1007,15 @@ int main(void) {
     read_place();
     read_hostile_fields();
     read_flipped_bytes();
+    sign_images();
+    sign_keeps_the_rest();
+    sign_grows();
+    sign_keeps_a_stamp();
+    sign_binds_an_embedded_plist();
+    sign_replaces();
+    sign_refuses_images();
+    sign_wants_its_place();
+    sign_refuses_parameters();
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
     printf("codesig: ok\n");
     return 0;

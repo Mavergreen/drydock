@@ -933,7 +933,7 @@ add_executable(codesig_test tests/codesig_test.c tests/codesig_sha_linux.c)
 target_compile_options(codesig_test PRIVATE -O2 -Wall)
 target_link_libraries(codesig_test PRIVATE drydockcore)
 drydock_add_test(NAME codesig_test COMMAND codesig_test)
-# platform: host-agnostic -- drydock-codesign verify over images built here and never run.
+# platform: host-agnostic -- drydock-codesign over images built here and never run.
 add_executable(codesign_image tests/codesign_image.c)
 target_compile_options(codesign_image PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(codesign_image PRIVATE drydockcore)
@@ -942,6 +942,8 @@ set_tests_properties(codesign_cli_test PROPERTIES ENVIRONMENT
   "DRYDOCK_CODESIGN=${DRYDOCK_CODESIGN_EXE};DRYDOCK_CODESIGN_IMAGE=$<TARGET_FILE:codesign_image>;DRYDOCK_PATCH_IMAGE=$<TARGET_FILE:patch_image>;DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>")
 drydock_macos_test(codesig_sweep_test "10.9's codesign as the oracle, on 10.9's own programs"
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/codesig_sweep_test.sh" "${DRYDOCK_BIN}")
+drydock_macos_test(codesig_host_test "codesign, dyld and the kernel judge a signed program and dylib"
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/codesig_host_test.sh" "${DRYDOCK_BIN}")
 
 add_executable(objc_x86_rel_test tests/objc/x86_rel_test.c $<TARGET_OBJECTS:drydock_objc_core>)
 target_include_directories(objc_x86_rel_test PRIVATE src/objc)
@@ -1175,6 +1177,9 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS AND DRYDOCK_ASAN_UBSAN_RUNS)
   # codesig_test again, src/codesig.c itself under both sanitizers: it reads hostile signatures.
   add_executable(codesig_asan_test tests/codesig_test.c tests/codesig_sha_linux.c src/codesig.c src/image.c)
   target_include_directories(codesig_asan_test PRIVATE src)
+  target_compile_definitions(codesig_asan_test PRIVATE
+    DRYDOCK_VERSION_MAJOR=${PROJECT_VERSION_MAJOR} DRYDOCK_VERSION_MINOR=${PROJECT_VERSION_MINOR})
+  target_link_libraries(codesig_asan_test PRIVATE drydockcore)
   target_compile_options(codesig_asan_test PRIVATE ${DRYDOCK_SANITIZE})
   target_link_options(codesig_asan_test PRIVATE -fsanitize=address,undefined)
   drydock_add_test(NAME codesig_asan_test COMMAND codesig_asan_test)

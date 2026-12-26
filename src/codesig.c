@@ -1,10 +1,15 @@
-/* codesig.c -- an ad hoc code signature's bytes, and the check of any; see codesig.h. Every multi-byte field is
- * big-endian. */
+/* codesig.c -- an ad hoc code signature, made and put into an image, and the check of any; see codesig.h. Every
+ * multi-byte field of a signature is big-endian. */
 #include "codesig.h"
+#include "grow.h"
+#include "linkedit_order.h"
+#include "rewrite.h"
+#include "uuid.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <mach-o/loader.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define PAGE_LOG2 12
@@ -269,6 +274,7 @@ static void read_superblob(blob box, const uint8_t *code, uint32_t limit, mcs_in
     memset(dirs, 0, sizeof dirs);
     memset(specials, 0, sizeof specials);
     if (blob_at(box, 0, 12, &all) || get32(all.p) != MAGIC_SUPERBLOB) BAD("no superblob");
+    o->length = all.len;
     count = get32(all.p + 8);
     if (count > (all.len - 12) / 8) BAD("the index ends past the superblob");
     for (i = 0; i < count; i++) {
@@ -343,7 +349,169 @@ void mcs_read(const mi_image *im, mcs_info *out) {
     if (at.off + (uint64_t)at.len != im->size)
         judge(out, MCS_STALE, "%llu bytes follow it", (unsigned long long)(im->size - at.off - at.len));
     box.p = im->buf + at.off;
-    box.len = at.len;
+    box.len = out->reserved = at.len;
     read_superblob(box, im->buf, at.off, out);
     if (!out->state) out->state = MCS_VALID;
+}
+
+/* ---- signing ---- */
+
+static int stop(int rc, char *why, size_t whysz, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
+static int stop(int rc, char *why, size_t whysz, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(why, whysz, fmt, ap);
+    va_end(ap);
+    return rc;
+}
+#define REFUSE(...) return stop(MR_REFUSED, why, whysz, __VA_ARGS__)
+#define PAST_4GIB "the signed image would pass 4 GiB, and a signature's lengths are 32 bits"
+
+int mcs_identifier_ok(const char *identifier) {
+    size_t i;
+    for (i = 0; identifier[i]; i++)
+        if (i == MCS_ID_MAX || (uint8_t)identifier[i] < 0x20 || identifier[i] == 0x7f) return 0;
+    return i > 0;
+}
+
+int mcs_requirements_ok(const uint8_t *blob, size_t len) {
+    return len >= sizeof NO_REQUIREMENTS && get32(blob) == MAGIC_REQUIREMENTS && get32(blob + 4) == len;
+}
+
+static int check_params(const mcs_params *p, char *why, size_t whysz) {
+    if (!p->identifier || !mcs_identifier_ok(p->identifier))
+        REFUSE("the identifier is empty, over %d bytes or holds a control byte", MCS_ID_MAX);
+    if (p->info_plist && (!p->info_plist_len || p->info_plist_len > UINT32_MAX)) REFUSE("Info.plist is empty or past 4 GiB");
+    if (p->requirements && !mcs_requirements_ok(p->requirements, p->requirements_len))
+        REFUSE("the requirements are not one whole 0xfade0c01 blob");
+    if (p->room > UINT32_MAX) REFUSE(PAST_4GIB);
+    return 0;
+}
+
+typedef struct { uint32_t cmd; struct load_command *lc; } wanted;
+
+static int find_first(const struct load_command *lc, void *ctx) {
+    wanted *w = ctx;
+    if (lc->cmd != w->cmd) return 0;
+    w->lc = (struct load_command *)lc;
+    return 1;
+}
+
+/* The image's first `cmd`, or NULL. */
+static void *command(uint8_t *buf, size_t size, uint32_t cmd) {
+    wanted w = { cmd, NULL };
+    mi_image im;
+    if (mi_wrap(buf, size, &im) == 0) mi_each_lc(&im, find_first, &w);
+    return w.lc;
+}
+
+int mcs_ensure_command(uint8_t **pbuf, size_t *psize, char *why, size_t whysz) {
+    struct linkedit_data_command add = { LC_CODE_SIGNATURE, sizeof add, 0, 0 };
+    struct mach_header_64 *h;
+    mi_image im;
+    if (mi_wrap(*pbuf, *psize, &im) != 0) REFUSE("not a readable 64-bit Mach-O");
+    if (command(*pbuf, *psize, LC_CODE_SIGNATURE)) return 0;
+    if (im.hdr->sizeofcmds > INT32_MAX ||       /* the sum below would wrap */
+        mg_ensure_pad(pbuf, psize, (uint32_t)(sizeof *h + im.hdr->sizeofcmds + sizeof add), "LC_CODE_SIGNATURE") != 0)
+        REFUSE("no room for the load command");
+    h = (struct mach_header_64 *)(void *)*pbuf;     /* a raise can also have dropped a command */
+    memcpy(*pbuf + sizeof *h + h->sizeofcmds, &add, sizeof add);
+    h->ncmds++;
+    h->sizeofcmds += sizeof add;
+    return 0;
+}
+
+typedef struct { const struct segment_command_64 *link; uint64_t vmsize; char hit[17]; } reach;
+
+/* Whether another segment lies in the `vmsize` bytes from __LINKEDIT's address. */
+static int find_overlap(const struct load_command *lc, void *ctx) {
+    const struct segment_command_64 *g = (const struct segment_command_64 *)lc;
+    reach *r = ctx;
+    if (lc->cmd != LC_SEGMENT_64 || g == r->link || !g->vmsize) return 0;
+    if (g->vmaddr >= r->link->vmaddr ? g->vmaddr - r->link->vmaddr >= r->vmsize : r->link->vmaddr - g->vmaddr >= g->vmsize)
+        return 0;
+    memcpy(r->hit, g->segname, 16);
+    return 1;
+}
+
+int mcs_sign(uint8_t **pbuf, size_t *psize, const mcs_params *p, char *why, size_t whysz) {
+    struct linkedit_data_command *sig;
+    struct segment_command_64 *link;
+    const struct section_64 *plist;
+    mcs_params bound = *p;
+    uint64_t end;
+    uint32_t limit, at = 0;
+    reach r;
+    mi_image im;
+    uint8_t *grown;
+
+    if (check_params(p, why, whysz) != 0) return MR_REFUSED;
+    if (mi_wrap(*pbuf, *psize, &im) != 0) REFUSE("not a readable 64-bit Mach-O");
+    sig = command(*pbuf, *psize, LC_CODE_SIGNATURE);
+    link = (struct segment_command_64 *)mi_find_segment(&im, "__LINKEDIT");
+    if (!sig || !link) REFUSE("the image has no %s", sig ? "__LINKEDIT" : "LC_CODE_SIGNATURE");
+    if (link->fileoff > *psize || link->filesize != *psize - link->fileoff) REFUSE("__LINKEDIT does not end the file");
+    limit = sig->dataoff;
+    if (limit % 16 || limit < link->fileoff || limit > *psize || sig->datasize != *psize - limit ||
+        limit < sizeof *im.hdr + im.hdr->sizeofcmds)
+        REFUSE("the signature is not the last piece of __LINKEDIT, at a multiple of 16");
+    end = limit + (uint64_t)mcs_reserved(limit, p);
+    if (end > UINT32_MAX) REFUSE(PAST_4GIB);
+
+    r.link = link;
+    r.vmsize = (end - link->fileoff + 0xfff) & ~(uint64_t)0xfff;
+    memset(r.hit, 0, sizeof r.hit);
+    if (!mi_each_lc(&im, find_overlap, &r)) REFUSE("__LINKEDIT would overlap %s in memory", r.hit);
+    if (!p->info_plist && (plist = mi_find_section(&im, "__TEXT", "__info_plist")) && plist->size) {
+        if (plist->offset > limit || plist->size > limit - plist->offset) REFUSE("__TEXT,__info_plist lies outside the signed bytes");
+        bound.info_plist_len = (size_t)plist->size;
+        at = plist->offset;
+    }
+    sig->datasize = (uint32_t)(end - limit);
+    link->filesize = end - link->fileoff;
+    link->vmsize = r.vmsize;
+
+    if (!(grown = realloc(*pbuf, (size_t)end))) return stop(MR_FAIL, why, whysz, "out of memory");
+    *pbuf = grown;
+    *psize = (size_t)end;
+    if (at) bound.info_plist = grown + at;
+    if (mcs_build(grown, limit, &bound, grown + limit) != 0) return stop(MR_FAIL, why, whysz, "out of memory");
+    return 0;
+}
+
+int mcs_sign_image(uint8_t **pbuf, size_t *psize, const mcs_params *p, char *why, size_t whysz) {
+    size_t before = *psize;
+    struct linkedit_data_command *sig;
+    struct uuid_command *u;
+    unsigned major, minor;
+    uint8_t uuid[16];
+    int stamped = 0, grown, rc;
+    mlo_pack_report packed;
+    mi_image im;
+
+    if (check_params(p, why, whysz) != 0) return MR_REFUSED;
+    if (before > UINT32_MAX) REFUSE("the image is 4 GiB or more, and a signature's lengths are 32 bits");
+    if (mi_wrap(*pbuf, *psize, &im) != 0) REFUSE("not a readable 64-bit Mach-O");
+    if (im.hdr->filetype == MH_OBJECT) REFUSE("an object is not signed; sign what it is linked into");
+    if (im.hdr->cputype == CPU_TYPE_ARM64) REFUSE("an arm64 image is not signed here; use codesign");
+    if (im.hdr->cputype != CPU_TYPE_X86_64) REFUSE("only an x86_64 image is signed");
+
+    if ((u = command(*pbuf, *psize, LC_UUID))) {
+        memcpy(uuid, u->uuid, 16);
+        stamped = muu_stamped_by(uuid, &major, &minor);
+    }
+    if ((rc = mcs_ensure_command(pbuf, psize, why, whysz)) != 0) return rc;
+    grown = *psize != before;
+    if (stamped && (u = command(*pbuf, *psize, LC_UUID)) && memcmp(u->uuid, uuid, 16))
+        muu_stamp(u->uuid, DRYDOCK_VERSION_MAJOR, DRYDOCK_VERSION_MINOR, u->uuid);
+
+    /* The old signature may lie anywhere: with no bytes, it is packed as a new one is. */
+    sig = command(*pbuf, *psize, LC_CODE_SIGNATURE);
+    sig->dataoff = sig->datasize = 0;
+    rc = mlo_pack(pbuf, psize, &packed, why, whysz);
+    if (rc == MLO_FAILED || rc == MLO_NOMEM) return MR_FAIL;
+    if (rc == MLO_DECLINED) return MR_REFUSED;
+    if ((rc = mcs_sign(pbuf, psize, p, why, whysz)) != 0) return rc;
+    if (grown && mg_plausible(*pbuf, *psize) != 0) REFUSE("the grown image is implausible");
+    return 0;
 }

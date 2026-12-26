@@ -1,24 +1,97 @@
 .TH DRYDOCK-CODESIGN 1 "2026-12-26" "Drydock" "User Commands"
 .SH NAME
-drydock\-codesign \- check the code signatures of Mach-O files
+drydock\-codesign \- sign Mach-O files ad hoc, and check code signatures
 .SH SYNOPSIS
+.B drydock\-codesign sign \-\-identifier
+.I ID
+.RB [ \-\-info\-plist
+.IR FILE ]
+.RB [ "\-\-requirement identifier" " | " \-\-requirements
+.IR FILE ]
+.RB [ "\-\-digest sha1" ]
+.RB [ \-\-room
+.IR BYTES ]
+.I INPUT OUTPUT
+.br
 .B drydock\-codesign verify
 .I FILE
 .br
 .B drydock\-codesign \-\-version
 .SH DESCRIPTION
-\fBdrydock\-codesign\fR reads the code signature inside a 64-bit Mach-O file, thin or fat, without Apple\(aqs \fBcodesign\fR.
-It runs on macOS and Linux, and gives the same answer on each.
+\fBdrydock\-codesign\fR writes and reads the code signature inside a 64-bit Mach-O file, thin or fat, without Apple\(aqs \fBcodesign\fR.
+It runs on macOS and Linux, and gives the same bytes and the same answer on each.
 .SH COMMANDS
+.TP
+\fBsign\fR \fIOPTIONS INPUT OUTPUT\fR
+Writes \fIOUTPUT\fR, a copy of \fIINPUT\fR in which every x86_64 slice is signed ad hoc, and says so on standard error.
+A signature that is there already is replaced.
+\fIINPUT\fR is never written, and \fIOUTPUT\fR is written only when the exit status is 0.
+An \fIINPUT\fR that starts with \fB\-\fR goes after \fB\-\-\fR.
 .TP
 \fBverify\fR \fIFILE\fR
 Says how \fIFILE\fR is signed and whether the signature matches it.
 Writes nothing but its answer.
 A \fIFILE\fR that starts with \fB\-\fR goes after \fB\-\-\fR.
 .SH OPTIONS
+The first six are for \fBsign\fR, each at most once.
+.TP
+\fB\-\-identifier\fR \fIID\fR
+The identifier in the signature, 1 to 255 bytes: for an app, its bundle identifier.
+There is no default.
+.TP
+\fB\-\-info\-plist\fR \fIFILE\fR
+Binds the signature to \fIFILE\fR, the bundle\(aqs Info.plist: give it for a bundle\(aqs main program, and sign again whenever \fIFILE\fR changes.
+Without it, the Info.plist in the slice\(aqs own \fB__TEXT,__info_plist\fR section is bound, if there is one, as \fBcodesign\fR does.
+.TP
+\fB\-\-requirement identifier\fR
+Gives the file the designated requirement \fBidentifier "\fR\fIID\fR\fB"\fR, which its next version, signed the same way, also meets.
+Without it an ad hoc signature\(aqs designated requirement is its own hash.
+.TP
+\fB\-\-requirements\fR \fIFILE\fR
+Takes the requirements from \fIFILE\fR, a compiled blob: magic number 0xfade0c01, then its length, which must be \fIFILE\fR\(aqs size.
+.TP
+\fB\-\-digest sha1\fR
+Leaves out the SHA-256 CodeDirectory.
+.TP
+\fB\-\-room\fR \fIBYTES\fR
+Reserves up to 1048576 more bytes, zeros, after the signature.
 .TP
 \fB\-\-version\fR
 Prints the version and exits 0.
+.SH SIGNING
+Sign last.
+Every later edit, with \fBdrydock\-macho\-rewrite\fR(1) or anything else, makes the signature stale.
+.PP
+The output depends only on \fIINPUT\fR, the options and the files they name.
+So to learn whether a signed file is a given original, sign the original again with the same options and compare the two.
+Deleting the signature does not give the original back.
+.PP
+The signature is a CodeDirectory of SHA-1 hashes in slot 0, and one of SHA-256 hashes beside it in slot 0x1000.
+SHA-1 is always there, and first, because 10.9 enforces no other: see \fBTHE ANSWER\fR for the measurement.
+.PP
+Before it signs, \fBsign\fR puts \fB__LINKEDIT\fR in the order \fBcodesign_allocate\fR wants, which drops bytes there that no load command names.
+A header without room for the signature\(aqs load command grows as \fBdrydock\-macho\-rewrite\fR grows it, or \fIINPUT\fR is refused.
+Growing a dylib gives it a new UUID; one that \fBdrydock\-macho\-rewrite\fR had stamped is stamped again.
+.PP
+\fBsign\fR never writes entitlements, a certificate, flags other than ad hoc, or the seal over a bundle\(aqs other files, and never keeps those of a signature it replaces.
+So \fBcodesign \-v\fR refuses a bundle whose main program is so signed, for want of the seal.
+MEASURED on 10.9.5 (13F1911): \fBcodesign \-v \-\-ignore\-resources\fR accepted one signed with \fB\-\-info\-plist\fR, and refused it once Info.plist had changed, or without that option.
+.PP
+The report has a line for each slice, headed as \fBverify\fR\(aqs are, with \fIOUTPUT\fR for a thin file:
+.IP
+.nf
+slice x86_64: signed ad hoc as org.example.app: sha1+sha256, 556 bytes, 560 reserved
+slice x86_64: replaced the signature of com.example.old; its entitlements are not kept; its flags (kill) are not kept
+slice i386: not signed: 32-bit, passed through unchanged
+.fi
+.PP
+A replaced signature that breaks the format\(aqs rules is \fBa malformed signature\fR, without its identifier.
+.PP
+\fBsign\fR refuses an object, an archive, a file without a 64-bit slice, and a file with an arm64 slice, for which use \fBcodesign\fR.
+.PP
+MEASURED on 10.9.5 (13F1911), by \fItests/codesig_host_test.sh\fR: \fBcodesign \-v\fR accepted a program and a dylib so signed, and both ran.
+With \fB\-\-digest sha1\fR, \fB\-\-room 8996\fR and the requirements that \fBcodesign \-s \-\fR had written, the files were \fBcodesign\fR\(aqs own, byte for byte.
+A program signed with the \fBkill\fR flag that read a changed page of a dylib so signed was killed (exit status 137).
 .SH THE ANSWER
 \fBverify\fR prints one line, headed \fBFILE:\fR for a thin file, and one for each slice of a fat file, headed \fBslice NAME:\fR.
 The rest of the line is one of:
@@ -56,6 +129,15 @@ Whether the file meets the signature\(aqs requirements.
 .PP
 So \fBcodesign \-v\fR can refuse a file that \fBverify\fR calls \fBvalid\fR.
 .SH EXIT STATUS
+Of \fBsign\fR:
+.IP \[bu] 2
+0: \fIOUTPUT\fR is written, signed.
+.IP \[bu] 2
+1: refused: \fIINPUT\fR, or a file an option names, cannot be used.
+.IP \[bu] 2
+2: a usage error, or an operation that failed, such as reading \fIINPUT\fR or writing \fIOUTPUT\fR.
+.PP
+Of \fBverify\fR:
 .IP \[bu] 2
 0: every 64-bit slice has a valid signature.
 .IP \[bu] 2

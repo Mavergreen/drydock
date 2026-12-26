@@ -389,6 +389,8 @@ nor a system path was not read.
 .SS Re-signing
 Every edit invalidates a code signature, and known port flows re-sign ad
 hoc afterwards (\fBcodesign --force --sign -\fR).
+\fBdrydock-codesign sign\fR does it for x86_64 on any host, Linux too; see
+\fBdrydock-codesign\fR(1).
 Sign last, after the last \fBdrydock-macho-rewrite\fR run.
 10.9\[aq]s own \fBcodesign\fR can re-sign what Drydock writes,
 because a run that changes anything in \fB__LINKEDIT\fR also puts

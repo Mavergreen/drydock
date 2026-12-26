@@ -1,4 +1,4 @@
-/* codesig.h -- the bytes of an ad hoc code signature, and whether a signature matches its file. */
+/* codesig.h -- signs a Mach-O image ad hoc, and says whether a signature matches its image. */
 #ifndef DRYDOCK_CODESIG_H
 #define DRYDOCK_CODESIG_H
 #include <stddef.h>
@@ -9,7 +9,7 @@
 
 typedef struct {
     const char    *identifier;     /* 1..MCS_ID_MAX bytes */
-    const uint8_t *info_plist;     /* NULL: unbound */
+    const uint8_t *info_plist;     /* NULL: unbound, or for mcs_sign the image's __TEXT,__info_plist */
     size_t         info_plist_len;
     const uint8_t *requirements;   /* a whole 0xfade0c01 blob, or NULL: an empty one */
     size_t         requirements_len;
@@ -24,12 +24,31 @@ int mcs_build(const uint8_t *code, uint64_t limit, const mcs_params *p, uint8_t 
 /* The requirements blob `designated => identifier "ID"`; returns its length, 0 when cap is too small. */
 size_t mcs_requirement_identifier(const char *identifier, uint8_t *out, size_t cap);
 
+/* Whether a file can carry it: 1..MCS_ID_MAX bytes and no control byte. */
+int mcs_identifier_ok(const char *identifier);
+/* Whether the bytes are one 0xfade0c01 blob, whole, whose length field is their count. */
+int mcs_requirements_ok(const uint8_t *blob, size_t len);
+
+/* The three below return 0, or MR_REFUSED or MR_FAIL (rewrite.h) with `why`. On failure *pbuf may be changed, and
+ * stays valid to free. */
+
+/* Gives the 64-bit image an LC_CODE_SIGNATURE if it has none, growing the header if it must. mg_ensure_pad says on
+ * stderr that it grew the header, or why it could not. */
+int mcs_ensure_command(uint8_t **pbuf, size_t *psize, char *why, size_t whysz);
+/* Replaces whatever the packed image's LC_CODE_SIGNATURE covers with a new signature, and sizes __LINKEDIT to end
+ * with it. */
+int mcs_sign(uint8_t **pbuf, size_t *psize, const mcs_params *p, char *why, size_t whysz);
+/* All of it for one 64-bit slice: the load command, the UUID (growing a dylib replaces it; a stamped one is stamped
+ * again), __LINKEDIT packed as mlo_pack does it, then the signature. Checks *p. */
+int mcs_sign_image(uint8_t **pbuf, size_t *psize, const mcs_params *p, char *why, size_t whysz);
+
 enum { MCS_NONE, MCS_VALID, MCS_STALE, MCS_MALFORMED };
 typedef struct {
     int      state;
     int      cms;                 /* a certificate's signature is there; it is not checked */
     int      sha1, sha256;        /* which directories are there */
     int      slot0;               /* the hash type of slot 0's: 1 is SHA-1, 2 is SHA-256, 0 is unread */
+    uint32_t length, reserved;    /* bytes of the superblob, and of the room its load command gives it */
     uint32_t flags;
     int      entitlements;
     char     identifier[MCS_ID_MAX + 1];

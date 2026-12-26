@@ -2,10 +2,47 @@
  * binary blobs. The images are never run. */
 #include "codesig_image.h"
 #include "mach_compat.h"
+#include <CommonCrypto/CommonDigest.h>
 #include <stdio.h>
 
 static uint32_t be32(const uint8_t *p) {
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static void put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
+}
+
+/* The SHA-1 signature at `sig` again, with entitlements in slot 5 and the flags kill, runtime and an unknown one. */
+static void entitle(uint8_t *sig) {
+    static const uint8_t entitlements[12] = { 0xfa, 0xde, 0x71, 0x71, 0, 0, 0, 12, '<', '/', '>', '\n' };
+    static const uint8_t requirements[12] = { 0xfa, 0xde, 0x0c, 0x01, 0, 0, 0, 12, 0, 0, 0, 0 };
+    static const uint8_t wrapper[8] = { 0xfa, 0xde, 0x0b, 0x01, 0, 0, 0, 8 };
+    uint8_t old[400], *d;
+    const uint8_t *was = old + be32(sig + 16);
+    uint32_t length, hashes, i;
+    memcpy(old, sig, sizeof old);
+    length = be32(was + 4);
+    hashes = be32(was + 16) - 2 * 20;       /* where the special slots start */
+    d = sig + 44;
+    memset(sig, 0, sizeof old);
+    memcpy(d, was, hashes);
+    CC_SHA1(entitlements, sizeof entitlements, d + hashes);
+    memcpy(d + hashes + 60, was + hashes, length - hashes);
+    put32(d + 4, length + 60);
+    put32(d + 12, 0x50202);
+    put32(d + 16, hashes + 100);
+    put32(d + 24, 5);
+    memcpy(d + length + 60, requirements, 12);
+    memcpy(d + length + 72, entitlements, 12);
+    memcpy(d + length + 84, wrapper, 8);
+    put32(sig, 0xfade0cc0);
+    put32(sig + 4, 44 + length + 92);
+    put32(sig + 8, 4);
+    {
+        const uint32_t index[4][2] = { { 0, 44 }, { 2, 44 + length + 60 }, { 5, 44 + length + 72 }, { 0x10000, 44 + length + 84 } };
+        for (i = 0; i < 4; i++) { put32(sig + 12 + 8 * i, index[i][0]); put32(sig + 16 + 8 * i, index[i][1]); }
+    }
 }
 
 int main(int argc, char **argv) {
@@ -15,11 +52,16 @@ int main(int argc, char **argv) {
     size_t size;
     FILE *f;
     memset(&p, 0, sizeof p);
-    p.identifier = "org.example.t";
-    p.sha1_only = !strcmp(kind, "sha1") || !strcmp(kind, "certificate");
-    b = ci_image(strcmp(kind, "unsigned") ? &p : NULL, &size);
+    p.identifier = !strcmp(kind, "c1") ? "a\xc2\x9b" "31m" : "org.example.t";
+    p.sha1_only = !strcmp(kind, "sha1") || !strcmp(kind, "certificate") || !strcmp(kind, "entitled");
+    if (!strcmp(kind, "entitled")) p.room = 200;
+    if (!strcmp(kind, "signable")) b = gi_image(GI_ROOM, &size);
+    else if (!strcmp(kind, "growable")) b = gi_image(0, &size);
+    else if (!strcmp(kind, "stuck")) b = gi_image(GI_NO_ZERO, &size);
+    else b = ci_image(strcmp(kind, "unsigned") ? &p : NULL, &size);
     sig = b + CI_LIMIT;
-    if (!strcmp(kind, "unsigned") || !strcmp(kind, "sha1") || !strcmp(kind, "dual")) {
+    if (!strcmp(kind, "signable") || !strcmp(kind, "growable") || !strcmp(kind, "stuck") || !strcmp(kind, "c1") ||
+        !strcmp(kind, "unsigned") || !strcmp(kind, "sha1") || !strcmp(kind, "dual")) {
         /* as built */
     } else if (!strcmp(kind, "stale")) {
         b[2 * 4096] ^= 1;
@@ -33,13 +75,16 @@ int main(int argc, char **argv) {
         memcpy(one, sig + 16, 4);
         memcpy(sig + 16, sig + 32, 4);
         if (!strcmp(kind, "swapped")) memcpy(sig + 32, one, 4); else sig[29] = 2;
+    } else if (!strcmp(kind, "entitled")) {
+        entitle(sig);
     } else if (!strcmp(kind, "newline")) {
         sig[be32(sig + 16) + 48] = '\n';
     } else if (!strcmp(kind, "certificate")) {  /* a wrapper with one byte in it */
         sig[be32(sig + 32) + 7]++;
         sig[7]++;
     } else {
-        fprintf(stderr, "usage: codesign_image unsigned|sha1|dual|stale|sha256|swapped|arm64|newline|certificate OUT\n");
+        fprintf(stderr, "usage: codesign_image unsigned|signable|growable|stuck|sha1|dual|stale|sha256|swapped|arm64|"
+                "c1|entitled|newline|certificate OUT\n");
         return 2;
     }
     f = fopen(argv[2], "wb");

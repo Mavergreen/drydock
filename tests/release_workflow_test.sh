@@ -107,10 +107,10 @@ has "the row parse has a positive control: symbol_rename_test's arm64 row, which
   "grep -qx 'symbol_rename_test: SKIP arm64' \"\$TMPDIR/rows\""
 rows=$(printf '%s\n' "$vm" | awk '/^ *row_allowed\(\) \{/ { f = 1; next } f && /case "\$1" in/ { next } f && /^ *\*\) return 1 ;;/ { exit } f' |
   grep -o '"[^"]*"' | tr -d '"' | LC_ALL=C sort | tr '\n' '|')
-want_rows="bake_mavericks_shim_test: N/A signed|codesign_order_test: N/A resign 10.9 against the oracle|fixture_toolchain_test: N/A positive control against abe8d68|fixture_toolchain_test: N/A positive control against c7c0f56|insert_dylib_test: SKIP --strip-codesig|insert_dylib_test: SKIP no tty, no --all-yes|objc_report: SKIP no x86_64 slice|symbol_rename_test: SKIP arm64|tool_dir_test: N/A the installed tools|wrapper_test: SKIP rename_segment|"
-[ "$rows" = "$want_rows" ] && ok "the guest allows exactly ten rows not to run" || bad "the guest's row allow-list is '$rows'"
+want_rows="bake_mavericks_shim_test: N/A signed|codesig_host_test: N/A enforcement|codesig_host_test: N/A the codesign oracle|codesign_order_test: N/A resign 10.9 against the oracle|fixture_toolchain_test: N/A positive control against abe8d68|fixture_toolchain_test: N/A positive control against c7c0f56|insert_dylib_test: SKIP --strip-codesig|insert_dylib_test: SKIP no tty, no --all-yes|objc_report: SKIP no x86_64 slice|symbol_rename_test: SKIP arm64|tool_dir_test: N/A the installed tools|wrapper_test: SKIP rename_segment|"
+[ "$rows" = "$want_rows" ] && ok "the guest allows exactly twelve rows not to run" || bad "the guest's row allow-list is '$rows'"
 why_rows=$(printf '%s\n' "$vm" | awk '/^ *# Rows of tests that ran, allowed/ { f = 1 } f && !/^ *#/ { exit } f')
-for t in bake_mavericks_shim_test codesign_order_test insert_dylib_test fixture_toolchain_test objc_report symbol_rename_test tool_dir_test wrapper_test; do
+for t in bake_mavericks_shim_test codesig_host_test codesign_order_test insert_dylib_test fixture_toolchain_test objc_report symbol_rename_test tool_dir_test wrapper_test; do
   has "the guest says why $t's rows may not run" "$why_rows" "$t "
 done
 for t in x86len_oracle_test rebase_oracle_test apple_silicon_signing_test macfuse_golden_test; do
@@ -358,6 +358,7 @@ raise_oracle_counts_test: SKIP: /usr/lib holds no dylibs here; the corpus is 10.
 hdrref_table_rule_test: SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own
 raise_runs_test: SKIP: these are 10.9's libraries and programs; this is not 10.9
 codesig_sweep_test: SKIP: these are 10.9's programs and codesign; this is not 10.9
+codesig_host_test: SKIP: cannot execute x86_64 on this host (Apple Silicon, no Rosetta by policy)
 weak_def_runs_test: SKIP: dyld2's weak-definition coalescing is 10.9's; this is not 10.9
 import_weaken_runs_test: SKIP: a lazy bind's weak-import handling is 10.9's dyld; this is not 10.9
 mantle_raise_test: SKIP: */Downloads/OpenCode.app/Contents/Frameworks/Mantle.framework/Versions/A/Mantle is absent
@@ -372,7 +373,7 @@ has "... or of 10.9's corpus" "$two" "is absent; the corpus is 10.9's own images
 has "rebase_oracle_test may not run, for want of dyldinfo" "$two" "SKIP: no dyldinfo here"
 has "... or of 10.9's corpus" "$two" "SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own"
 for t in resources_instantiate resources_macfuse_pane objc_attest_codex objc_tail_codex objc_reference_set objc_reference_rebuild objc_iterm2_acceptance codesign_order_test \
-         raise_corpus_test raise_oracle_counts_test hdrref_table_rule_test raise_runs_test codesig_sweep_test weak_def_runs_test import_weaken_runs_test mantle_raise_test \
+         raise_corpus_test raise_oracle_counts_test hdrref_table_rule_test raise_runs_test codesig_sweep_test codesig_host_test weak_def_runs_test import_weaken_runs_test mantle_raise_test \
          jfx_natives_test vnodeop_wrap_kxld_test legacysupport_rename_test x86len_oracle_test rebase_oracle_test; do
   has "the runner says why $t may not run" "$su" "#   $t: "
 done
