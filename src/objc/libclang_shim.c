@@ -21,6 +21,7 @@
     X(CXString, clang_Cursor_getObjCPropertySetterName, (CXCursor c), (c)) \
     X(CXType, clang_Cursor_getReceiverType, (CXCursor c), (c)) \
     X(int, clang_Cursor_isNull, (CXCursor c), (c)) \
+    X(unsigned, clang_Cursor_isObjCOptional, (CXCursor c), (c)) \
     X(CXType, clang_Type_getObjCObjectBaseType, (CXType t), (t)) \
     X(unsigned, clang_Type_getNumObjCProtocolRefs, (CXType t), (t)) \
     X(CXCursor, clang_Type_getObjCProtocolDecl, (CXType t, unsigned i), (t, i)) \
@@ -33,6 +34,7 @@
     V(clang_disposeTokens, (CXTranslationUnit tu, CXToken *tokens, unsigned n), (tu, tokens, n)) \
     V(clang_disposeTranslationUnit, (CXTranslationUnit tu), (tu)) \
     X(unsigned, clang_equalCursors, (CXCursor a, CXCursor b), (a, b)) \
+    X(unsigned, clang_equalTypes, (CXType a, CXType b), (a, b)) \
     X(CXString, clang_formatDiagnostic, (CXDiagnostic d, unsigned options), (d, options)) \
     X(const char *, clang_getCString, (CXString s), (s)) \
     X(CXType, clang_getCanonicalType, (CXType t), (t)) \

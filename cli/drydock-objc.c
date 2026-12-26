@@ -130,11 +130,18 @@
  *   sdk      SHA-256 of SDK/SDKSettings.plist
  *   tool     SHA-256 of tools/objc-own-source-inventory.c followed by tools/objc-source-inventory.c
  *   unit     LABEL SHA256 MD5 arc|noarc                                (sorted)
+ *   protocol LABEL NAME KIND SELECTOR required|optional                (sorted)
+ *   protocol LABEL NAME - PARENT inherits
  *   send     LABEL LINE:COL FORM KIND SELECTOR CLASS STATE TYPE        (sorted, repeats kept)
+ *   NAME      a protocol that a protocol send row names, or that such a one inherits from: a row for
+ *             each method the unit declares in it, and for each protocol it inherits from directly
  *   LINE:COL  where the compiler puts the call: the property's name for a property, else the
- *             expression's first token
- *   FORM      message, super, property-get, property-set, literal, runtime (a call of objc_msgSend or
- *             a variant, by name), or unmodelled (a subscript, a for-in, or a call of another send's value)
+ *             expression's first token. A for-in has a row at its `for` and one at its body's `}`; a
+ *             body that is neither { } nor ; has blocked rows at its first and last tokens and at every
+ *             row in it instead, as the loop's later calls can be at any, and its own loops are blocked
+ *   FORM      message, super, property-get, property-set, subscript-get, subscript-set, for-in, literal,
+ *             runtime (a call of objc_msgSend or a variant, by name), or unmodelled (an expression this
+ *             doesn't read, or a call at another row's position)
  *   KIND      + for a class receiver, else -; ? in a blocked row
  *   SELECTOR  ? when it can't be read
  *   STATE     typed, CLASS being the receiver's static class; protocol, CLASS being the protocols of an

@@ -16,6 +16,7 @@ __attribute__((objc_root_class)) @interface NSObject
 + (instancetype)alloc;
 + (Class)class;
 - (instancetype)init;
+- (void)dealloc;
 - (BOOL)respondsToSelector:(SEL)s;
 - (NSString *)description;
 @end
@@ -32,6 +33,13 @@ __attribute__((objc_root_class)) @interface NSObject
 @interface NSDictionary : NSObject
 + (instancetype)dictionaryWithObjects:(const id[])o forKeys:(const id[])k count:(NSUInteger)n;
 - (id)objectForKeyedSubscript:(id)k;
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)s objects:(id __unsafe_unretained[])o count:(NSUInteger)n;
+@end
+@interface NSMutableArray : NSArray
+- (void)setObject:(id)o atIndexedSubscript:(NSUInteger)i;
+@end
+@interface NSMutableDictionary : NSDictionary
+- (void)setObject:(id)o forKeyedSubscript:(id)k;
 @end
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)v objCType:(const char *)t;
@@ -56,3 +64,4 @@ __attribute__((objc_root_class)) @interface NSObject
 - (void)setLevel:(NSInteger)n;
 @end
 typedef A *APointer;
+void use(id);

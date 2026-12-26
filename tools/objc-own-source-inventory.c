@@ -65,6 +65,8 @@ static void md5(const void *p, size_t n, char out[33]) {
 typedef struct { unsigned line, col, offset; } Place;
 typedef struct { Place start, end; } Span;
 typedef struct { Place at; Span expr; int unmodelled; char *text; } Send;
+typedef struct { char *selector, *cls; CXCursor decl; } Method;   /* CLS is NULL for a protocol's */
+typedef struct { char *name, *super; } Class;
 typedef struct {
     CXTranslationUnit tu;
     const char *label, *buf;
@@ -72,6 +74,10 @@ typedef struct {
     Send *sends; size_t nsends, capsends;
     Place *calls; size_t ncalls, capcalls;   /* where each call that isn't a send by name starts */
     unsigned *supers; size_t nsupers, capsupers;   /* offsets of each `super`, and of the `[` before one, ascending */
+    int declared;   /* whether these two are read */
+    Method *methods; size_t nmethods, capmethods;
+    Class *classes; size_t nclasses, capclasses;   /* each class that has a superclass */
+    char **protocols; size_t nprotocols, capprotocols;   /* those that a send row names, and those they inherit from */
 } Unit;
 
 /* ARRAY with room for one more after its N */
@@ -222,6 +228,14 @@ static int selector_ok(const char *s) {
     while (name_char(*s) || *s == ':') s++;
     return !*s;
 }
+static void name_protocol(Unit *u, const char *name, size_t length) {
+    char *s = allocate(length + 1);
+    size_t i;
+    memcpy(s, name, length);
+    for (i = 0; i < u->nprotocols; i++) if (!strcmp(u->protocols[i], s)) { free(s); return; }
+    u->protocols = room(u->protocols, u->nprotocols, &u->capprotocols, sizeof *u->protocols);
+    u->protocols[u->nprotocols++] = s;
+}
 /* Adds the row of C's send at AT, and frees R and SELECTOR (NULL for one that can't be read). */
 static void emit_send(Unit *u, CXCursor c, Place at, const char *form, char *selector, Receiver r) {
     Send *s;
@@ -232,6 +246,8 @@ static void emit_send(Unit *u, CXCursor c, Place at, const char *form, char *sel
     else if (!selector && r.cls) why = "no readable selector";
     if (why) { free(r.cls); free(r.type); r = blocked(why); }
     for (t = r.type; *t; t++) if (*t == '\t' || *t == '\n') *t = ' ';
+    if (!strcmp(r.state, "protocol"))
+        for (t = r.cls; *t; t += strcspn(t, ","), t += *t == ',') name_protocol(u, t, strcspn(t, ","));
     u->sends = room(u->sends, u->nsends, &u->capsends, sizeof *u->sends);
     s = &u->sends[u->nsends++];
     s->at = at;
@@ -335,12 +351,144 @@ static void literal(Unit *u, CXCursor c) {
     if (r.cls) r.kind = "+";
     emit_send(u, c, span(c).start, "literal", selector, r);
 }
+
+/* ---- what a property or a subscript evaluates to ---- */
+
+typedef struct { enum CXCursorKind kind; CXCursor found; } Find;
+static enum CXChildVisitResult find_kind(CXCursor c, CXCursor parent, CXClientData data) {
+    Find *f = data;
+    (void)parent;
+    if (clang_getCursorKind(c) != f->kind) return CXChildVisit_Continue;
+    f->found = c;
+    return CXChildVisit_Break;
+}
+/* The name that C's first child of KIND refers to, or NULL. */
+static char *child_refers_to(CXCursor c, enum CXCursorKind kind) {
+    Find f;
+    f.kind = kind;
+    f.found = clang_getNullCursor();
+    clang_visitChildren(c, find_kind, &f);
+    return clang_Cursor_isNull(f.found) ? NULL : taken(clang_getCursorSpelling(clang_getCursorReferenced(f.found)));
+}
+typedef struct { Unit *u; const char *cls; } Container;
+static enum CXChildVisitResult read_method(CXCursor c, CXCursor parent, CXClientData data) {
+    Container *in = data;
+    Unit *u = in->u;
+    Method *m;
+    (void)parent;
+    if (clang_getCursorKind(c) != CXCursor_ObjCInstanceMethodDecl && clang_getCursorKind(c) != CXCursor_ObjCClassMethodDecl) return CXChildVisit_Continue;
+    u->methods = room(u->methods, u->nmethods, &u->capmethods, sizeof *u->methods);
+    m = &u->methods[u->nmethods++];
+    m->selector = taken(clang_getCursorSpelling(c));
+    m->cls = in->cls ? copy(in->cls) : NULL;
+    m->decl = c;
+    return CXChildVisit_Continue;
+}
+static enum CXChildVisitResult read_declaration(CXCursor c, CXCursor parent, CXClientData data) {
+    Unit *u = data;
+    Container in;
+    char *cls = NULL, *super;
+    (void)parent;
+    switch (clang_getCursorKind(c)) {
+    case CXCursor_ObjCInterfaceDecl:
+        cls = taken(clang_getCursorSpelling(c));
+        if ((super = child_refers_to(c, CXCursor_ObjCSuperClassRef))) {
+            u->classes = room(u->classes, u->nclasses, &u->capclasses, sizeof *u->classes);
+            u->classes[u->nclasses].name = copy(cls);
+            u->classes[u->nclasses++].super = super;
+        }
+        break;
+    case CXCursor_ObjCImplementationDecl: cls = taken(clang_getCursorSpelling(c)); break;
+    case CXCursor_ObjCCategoryDecl: case CXCursor_ObjCCategoryImplDecl: cls = child_refers_to(c, CXCursor_ObjCClassRef); break;
+    case CXCursor_ObjCProtocolDecl: break;
+    default: return CXChildVisit_Continue;
+    }
+    in.u = u;
+    in.cls = cls;
+    clang_visitChildren(c, read_method, &in);
+    free(cls);
+    return CXChildVisit_Continue;
+}
+static int is_or_inherits(const Unit *u, const char *cls, const char *from) {
+    size_t i;
+    while (strcmp(cls, from)) {
+        for (i = 0; i < u->nclasses && strcmp(u->classes[i].name, cls); i++) ;
+        if (i == u->nclasses) return 0;
+        cls = u->classes[i].super;
+    }
+    return 1;
+}
+static CXType no_type(void) { return clang_getCursorType(clang_getNullCursor()); }
+/* What SELECTOR returns when sent to a RECEIVER, DECLARED being a property's own type or no type. The compiler picks one
+ * method and libclang doesn't say which, so every one it could pick has to agree: those of the class, of its ancestors,
+ * and of any protocol. */
+static CXType sent_type(Unit *u, CXType receiver, const char *selector, CXType declared) {
+    CXType t = declared, result;
+    int meta;
+    char *cls = receiver_class(receiver, &meta);
+    size_t i, found = 0;
+    if (!u->declared) {
+        u->declared = 1;
+        clang_visitChildren(clang_getTranslationUnitCursor(u->tu), read_declaration, u);
+    }
+    for (i = 0; i < u->nmethods; i++) {
+        const Method *m = &u->methods[i];
+        if (strcmp(m->selector, selector) || (m->cls && !(cls && is_or_inherits(u, cls, m->cls)))) continue;
+        result = clang_getCursorResultType(m->decl);
+        if (t.kind == CXType_Invalid) t = result;
+        found++;
+        if (!clang_equalTypes(clang_getCanonicalType(result), clang_getCanonicalType(t))) { found = 0; break; }
+    }
+    free(cls);
+    return found ? t : no_type();
+}
+static int is_subscript(CXCursor c, Kids *kids) {
+    memset(kids, 0, sizeof *kids);
+    if (clang_getCursorKind(c) != CXCursor_UnexposedExpr || !is_pseudo_object(c)) return 0;
+    clang_visitChildren(c, collect_kids, kids);
+    return kids->n == 2;
+}
+/* The method that a subscript of INDEX's type calls, or NULL. */
+static const char *subscript_selector(CXType index, int set) {
+    enum CXTypeKind k = clang_getCanonicalType(index).kind;
+    if (k == CXType_Enum || (k >= CXType_Bool && k <= CXType_Int128)) return set ? "setObject:atIndexedSubscript:" : "objectAtIndexedSubscript:";
+    if (k == CXType_ObjCObjectPointer || k == CXType_ObjCId || k == CXType_ObjCClass) return set ? "setObject:forKeyedSubscript:" : "objectForKeyedSubscript:";
+    return NULL;
+}
+/* The type C has when it is read: none for a property or a subscript whose method isn't certain. */
+static CXType value_type(Unit *u, CXCursor c) {
+    CXType t = no_type();
+    CXCursor ref;
+    Kids kids;
+    if (!is_pseudo_object(c)) return clang_getCursorType(c);
+    c = strip(c, 0);
+    if (is_property(c)) {
+        ref = clang_getCursorReferenced(c);
+        if (is_super(u, c)) return t;
+        if (clang_getCursorKind(ref) == CXCursor_ObjCPropertyDecl) {
+            char *getter = taken(clang_Cursor_getObjCPropertyGetterName(ref));
+            t = sent_type(u, clang_Cursor_getReceiverType(c), getter, clang_getCursorType(ref));
+            free(getter);
+        } else t = clang_getCursorResultType(ref);
+    } else if (is_subscript(c, &kids)) {
+        const char *selector = subscript_selector(value_type(u, kids.k[1]), 0);
+        if (selector) t = sent_type(u, value_type(u, kids.k[0]), selector, t);
+    }
+    return t;
+}
+static Receiver value_receiver(Unit *u, CXCursor c) {
+    CXType t = value_type(u, c);
+    return t.kind == CXType_Invalid ? blocked("a property or subscript of no certain type") : receiver(t);
+}
+
+/* ---- literals, runtime calls and subscripts ---- */
+
 /* An UnexposedExpr is an implicit cast, a literal, a subscript or an expression that sends nothing itself. */
-static void unexposed(Unit *u, CXCursor c, int is_subscript) {
+static void unexposed(Unit *u, CXCursor c) {
     Place start = span(c).start;
     CXCursor first = clang_getNullCursor();
     if (!clang_Cursor_isNull(implicit_operand(c))) return;
-    if (is_pseudo_object(c)) { emit_send(u, c, start, "unmodelled", NULL, blocked(is_subscript ? "subscript" : "an unread expression")); return; }
+    if (is_pseudo_object(c)) { emit_send(u, c, start, "unmodelled", NULL, blocked("an unread expression")); return; }
     clang_visitChildren(c, first_child, &first);
     /* `@1 ?: x` begins with `@` as well, and so does its first child. */
     if (start.offset < u->size && u->buf[start.offset] == '@' && (clang_Cursor_isNull(first) || span(first).start.offset != start.offset))
@@ -377,7 +525,7 @@ static int runtime_call(Unit *u, CXCursor c) {
 /* ---- the walk ---- */
 
 typedef enum { READ, SET, READ_SET, UNCLEAR } Use;   /* what an expression's parent does with it */
-typedef struct { Unit *u; Use first, rest; } Children;
+typedef struct { Unit *u; Use first, rest; int loose; } Children;   /* LOOSE: in the body of a for-in without braces */
 
 static void property_row(Unit *u, CXCursor c, const char *form, char *selector, Use use) {
     emit_send(u, c, place(clang_getCursorLocation(c)), form, selector,
@@ -410,6 +558,86 @@ static void property_sends(Unit *u, CXCursor c, Use use) {
     if (use != SET) property_row(u, c, "property-get", getter, use); else free(getter);
     if (use != READ) property_row(u, c, "property-set", setter, use); else free(setter);
 }
+typedef struct { unsigned offset; int found; } CallAt;
+static enum CXChildVisitResult find_call(CXCursor c, CXCursor parent, CXClientData data) {
+    CallAt *call = data;
+    (void)parent;
+    if (clang_getCursorKind(c) != CXCursor_CallExpr || span(c).start.offset != call->offset) return CXChildVisit_Recurse;
+    call->found = 1;
+    return CXChildVisit_Break;
+}
+static void subscript(Unit *u, CXCursor c, const Kids *kids, Use use) {
+    CXType index = value_type(u, kids->k[1]);
+    CallAt call = {span(c).start.offset, 0};
+    int set;
+    clang_visitChildren(c, find_call, &call);   /* that call can itself send, from the subscript's own position */
+    for (set = 0; set < 2; set++) {
+        const char *selector = subscript_selector(index, set);
+        if (use == (set ? READ : SET)) continue;
+        emit_send(u, c, span(c).start, set ? "subscript-set" : "subscript-get", selector ? copy(selector) : NULL,
+                  use == UNCLEAR ? blocked("read or written")
+                  : call.found   ? blocked("a call starts here too")
+                                 : value_receiver(u, kids->k[0]));
+    }
+}
+static int by_place(const Place *a, const Place *b) {
+    if (a->line != b->line) return a->line < b->line ? -1 : 1;
+    return a->col < b->col ? -1 : a->col > b->col;
+}
+static int places_order(const void *x, const void *y) { return by_place(x, y); }
+static Place last_token(const Unit *u, CXCursor c) {
+    CXToken *toks = NULL;
+    unsigned nt = 0;
+    Place p = span(c).start;
+    clang_tokenize(u->tu, clang_getCursorExtent(c), &toks, &nt);
+    if (nt) p = place(clang_getTokenLocation(u->tu, toks[nt - 1]));
+    if (toks) clang_disposeTokens(u->tu, toks, nt);
+    return p;
+}
+static enum CXChildVisitResult visit(CXCursor c, CXCursor parent, CXClientData data);
+static void loop_row(Unit *u, CXCursor c, Place at, Receiver r) {
+    emit_send(u, c, at, "for-in", copy("countByEnumeratingWithState:objects:count:"), r);
+}
+/* The loop's first call is at its `for`. Its later ones are at a braced body's `}`, or at `for` if the body is `;`. After
+ * any other body they are wherever the compiler was last, which can be another send's position. */
+static void for_in(Unit *u, CXCursor c, int loose) {
+    Kids kids;
+    Children in;
+    Place at, *ends;
+    size_t from, i, n;
+    enum CXCursorKind body;
+    memset(&kids, 0, sizeof kids);
+    clang_visitChildren(c, collect_kids, &kids);
+    at = span(c).start;
+    if (kids.n != 3) refuse("%s:%u: a for-in this can't read", u->label, at.line);
+    body = clang_getCursorKind(kids.k[2]);
+    loop_row(u, c, at, loose ? blocked("in a loop without braces") : value_receiver(u, kids.k[1]));
+    if (body == CXCursor_CompoundStmt) {
+        unsigned width;
+        at = span(kids.k[2]).end;
+        width = u->buf[at.offset - 1] == '}' ? 1 : 2;   /* or %> */
+        at.offset -= width;
+        at.col -= width;
+        loop_row(u, c, at, loose ? blocked("in a loop without braces") : value_receiver(u, kids.k[1]));
+    }
+    in.u = u;
+    in.first = in.rest = READ;
+    in.loose = loose;
+    visit(kids.k[0], c, &in);
+    visit(kids.k[1], c, &in);
+    from = u->nsends;
+    if (body == CXCursor_CompoundStmt || body == CXCursor_NullStmt) { visit(kids.k[2], c, &in); return; }
+    in.loose = 1;
+    visit(kids.k[2], c, &in);
+    n = u->nsends - from;
+    ends = allocate((n + 2) * sizeof *ends);
+    for (i = 0; i < n; i++) ends[i] = u->sends[from + i].at;
+    ends[n++] = span(kids.k[2]).start;
+    ends[n++] = last_token(u, kids.k[2]);
+    qsort(ends, n, sizeof *ends, places_order);
+    for (i = 0; i < n; i++) if (!i || by_place(&ends[i], &ends[i - 1])) loop_row(u, c, ends[i], blocked("a loop without braces can go on from here"));
+    free(ends);
+}
 static enum CXChildVisitResult visit(CXCursor c, CXCursor parent, CXClientData data) {
     Children *of = data, sub;
     Unit *u = of->u;
@@ -419,6 +647,7 @@ static enum CXChildVisitResult visit(CXCursor c, CXCursor parent, CXClientData d
     of->first = of->rest;
     sub.u = u;
     sub.first = sub.rest = READ;
+    sub.loose = of->loose;
     if (k == CXCursor_ObjCMessageExpr) {
         int super = is_super(u, c);
         emit_send(u, c, span(c).start, super ? "super" : "message", taken(clang_getCursorSpelling(c)),
@@ -429,15 +658,14 @@ static enum CXChildVisitResult visit(CXCursor c, CXCursor parent, CXClientData d
             u->calls[u->ncalls++] = span(c).start;
         }
     } else if (is_property(c)) property_sends(u, c, use);
-    else if (k == CXCursor_ObjCForCollectionStmt) emit_send(u, c, span(c).start, "unmodelled", NULL, blocked("for-in"));
+    else if (k == CXCursor_ObjCForCollectionStmt) { for_in(u, c, of->loose); return CXChildVisit_Continue; }
     else if (k == CXCursor_UnexposedExpr) {
-        int is_subscript;
         Kids kids;
-        memset(&kids, 0, sizeof kids);
-        clang_visitChildren(c, collect_kids, &kids);
-        is_subscript = kids.n == 2 && is_pseudo_object(c);
-        unexposed(u, c, is_subscript);
-        if (use != READ && !is_subscript) sub.first = sub.rest = UNCLEAR;
+        if (is_subscript(c, &kids)) subscript(u, c, &kids, use);
+        else {
+            unexposed(u, c);
+            if (use != READ) sub.first = sub.rest = UNCLEAR;
+        }
     } else if (k == CXCursor_GenericSelectionExpr) { if (use != READ) sub.first = sub.rest = UNCLEAR; }
     else if (k == CXCursor_ParenExpr) sub.first = use;
     else if (k == CXCursor_CompoundAssignOperator) sub.first = READ_SET;
@@ -454,11 +682,6 @@ static enum CXChildVisitResult visit(CXCursor c, CXCursor parent, CXClientData d
 
 /* ---- one unit's rows ---- */
 
-static int by_place(const Place *a, const Place *b) {
-    if (a->line != b->line) return a->line < b->line ? -1 : 1;
-    return a->col < b->col ? -1 : a->col > b->col;
-}
-static int calls_order(const void *x, const void *y) { return by_place(x, y); }
 static int sends_order(const void *x, const void *y) {
     const Send *a = x, *b = y;
     int r = by_place(&a->at, &b->at);
@@ -469,7 +692,7 @@ static int sends_order(const void *x, const void *y) {
 /* `[x f](y)` puts the call of f's result at the message's own position, and that call can be a send too. */
 static void block_shared_starts(Unit *u) {
     size_t i, j = 0, k, n = u->nsends;
-    if (u->ncalls > 1) qsort(u->calls, u->ncalls, sizeof *u->calls, calls_order);
+    if (u->ncalls > 1) qsort(u->calls, u->ncalls, sizeof *u->calls, places_order);
     for (i = 0; i < u->ncalls; i++) {
         int unmodelled = 0;
         if (i && !by_place(&u->calls[i], &u->calls[i - 1])) continue;
@@ -487,6 +710,41 @@ static void finish_sends(Unit *u) {
     for (i = 0; i < u->nsends; i++) if (!i || sends_order(&u->sends[i], &u->sends[i - 1])) add_row(u->sends[i].text);
 }
 
+typedef struct { Unit *u; const char *name; } Protocol;
+static enum CXChildVisitResult protocol_member(CXCursor c, CXCursor parent, CXClientData data) {
+    Protocol *p = data;
+    enum CXCursorKind k = clang_getCursorKind(c);
+    char *name = taken(clang_getCursorSpelling(c));
+    (void)parent;
+    if (k == CXCursor_ObjCProtocolRef) {
+        add_row(format("protocol\t%s\t%s\t-\t%s\tinherits", p->u->label, p->name, name));
+        name_protocol(p->u, name, strlen(name));
+    } else if (k == CXCursor_ObjCInstanceMethodDecl || k == CXCursor_ObjCClassMethodDecl)   /* a property's own methods included */
+        add_row(format("protocol\t%s\t%s\t%s\t%s\t%s", p->u->label, p->name, k == CXCursor_ObjCClassMethodDecl ? "+" : "-", name,
+                       clang_Cursor_isObjCOptional(c) ? "optional" : "required"));
+    free(name);
+    return CXChildVisit_Continue;
+}
+static enum CXChildVisitResult protocol_declaration(CXCursor c, CXCursor parent, CXClientData data) {
+    Protocol *p = data;
+    (void)parent;
+    if (clang_getCursorKind(c) == CXCursor_ObjCProtocolDecl) {
+        char *name = taken(clang_getCursorSpelling(c));
+        if (!strcmp(name, p->name)) clang_visitChildren(c, protocol_member, p);
+        free(name);
+    }
+    return CXChildVisit_Continue;
+}
+static void protocol_rows(Unit *u) {
+    size_t i;
+    for (i = 0; i < u->nprotocols; i++) {
+        Protocol p;
+        p.u = u;
+        p.name = u->protocols[i];
+        clang_visitChildren(clang_getTranslationUnitCursor(u->tu), protocol_declaration, &p);
+    }
+}
+
 static void read_unit(CXIndex index, const char *path, const char *label, int arc, const char *sdk, const char *resource) {
     const char *args[] = {"-x", "objective-c", "-target", "x86_64-apple-macos10.9", "-isysroot", sdk, "-resource-dir", resource,
                           "-nostdinc", arc ? "-fobjc-arc" : "-fno-objc-arc", "-fblocks", "-Os", "-w"};
@@ -495,6 +753,7 @@ static void read_unit(CXIndex index, const char *path, const char *label, int ar
     Unit u;
     Children top;
     enum CXErrorCode e;
+    size_t i;
     memset(&u, 0, sizeof u);
     if (read_bounded(path, OWN_INPUT_MAX, &buf, &u.size)) refuse("%s: not a readable regular file of at most 16 MiB", path);
     check_bytes(label, buf, u.size);
@@ -513,10 +772,16 @@ static void read_unit(CXIndex index, const char *path, const char *label, int ar
     check_diagnostics(&u);
     top.u = &u;
     top.first = top.rest = READ;
+    top.loose = 0;
     clang_visitChildren(clang_getTranslationUnitCursor(u.tu), visit, &top);
     add_row(format("unit\t%s\t%s\t%s\t%s", label, sha, digest, arc ? "arc" : "noarc"));
     finish_sends(&u);
+    protocol_rows(&u);
     clang_disposeTranslationUnit(u.tu);
+    for (i = 0; i < u.nmethods; i++) { free(u.methods[i].selector); free(u.methods[i].cls); }
+    for (i = 0; i < u.nclasses; i++) { free(u.classes[i].name); free(u.classes[i].super); }
+    for (i = 0; i < u.nprotocols; i++) free(u.protocols[i]);
+    free(u.methods); free(u.classes); free(u.protocols);
     free(u.sends); free(u.calls); free(u.supers); free(name); free(buf);
 }
 
@@ -529,7 +794,7 @@ static int own_usage(void) {
 static const char *base_name(const char *path) { const char *s = strrchr(path, '/'); return s ? s + 1 : path; }
 
 static void write_receipt(const char *output, const char *sdk_sha, const char *tool) {
-    static const char *const ORDER[] = {"unit\t", "send\t"};
+    static const char *const ORDER[] = {"unit\t", "protocol\t", "send\t"};
     char *temporary = format("%s.XXXXXX", output), *version = taken(clang_getClangVersion());
     FILE *out;
     size_t o, i;

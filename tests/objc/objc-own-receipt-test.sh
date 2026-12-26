@@ -54,6 +54,7 @@ refuses() {
   else fail "$1: exit $rc, want 4 and '$3'"; fi
 }
 unit() { mkdir -p "$T/in"; printf "$2" >"$T/in/$1"; }
+NEXT=countByEnumeratingWithState:objects:count: LOOSE='a loop without braces can go on from here'
 
 rows rows_message message <<'R'
 2:5|message|-|description|A|typed|A *
@@ -180,12 +181,258 @@ rows rows_call_of_a_sends_result_blocks_that_send call-of-value <<'R'
 2:5|message|+|sender|A|typed|A
 2:5|unmodelled|?|?|-|blocked|a call of this expression's value
 R
-rows rows_duplicates_kept unmodelled <<'R'
-2:5|unmodelled|?|?|-|blocked|subscript
-2:5|unmodelled|?|?|-|blocked|subscript
-3:5|unmodelled|?|?|-|blocked|for-in
+rows rows_duplicates_kept unmodelled <<R
+2:5|subscript-get|-|objectForKeyedSubscript:|NSDictionary|typed|NSDictionary *
+2:5|subscript-get|?|objectForKeyedSubscript:|-|blocked|id
+3:5|for-in|-|$NEXT|NSArray|typed|NSArray *
 3:21|message|?|description|-|blocked|id
+3:21|for-in|?|$NEXT|-|blocked|$LOOSE
+3:35|for-in|?|$NEXT|-|blocked|$LOOSE
 R
+rows rows_subscript_get_set_nested subscript <<R
+2:5|subscript-get|-|objectForKeyedSubscript:|NSMutableDictionary|typed|NSMutableDictionary *
+3:5|subscript-set|-|setObject:forKeyedSubscript:|NSMutableDictionary|typed|NSMutableDictionary *
+4:5|subscript-get|-|objectForKeyedSubscript:|NSMutableDictionary|typed|NSMutableDictionary *
+5:6|subscript-set|-|setObject:forKeyedSubscript:|NSMutableDictionary|typed|NSMutableDictionary *
+6:5|subscript-get|-|objectForKeyedSubscript:|NSMutableDictionary|typed|NSMutableDictionary *
+6:5|subscript-get|?|objectForKeyedSubscript:|-|blocked|id
+7:5|subscript-set|-|setObject:atIndexedSubscript:|NSMutableArray|typed|NSMutableArray *
+7:12|subscript-get|-|objectAtIndexedSubscript:|NSMutableArray|typed|NSMutableArray *
+8:5|subscript-get|-|objectAtIndexedSubscript:|Grid|typed|Grid *
+8:5|subscript-get|-|objectAtIndexedSubscript:|Grid|typed|Grid *
+9:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|id
+10:5|message|-|me|Grid|typed|Grid *
+10:12|property-get|-|any|A|typed|A *
+10:5|subscript-get|?|objectForKeyedSubscript:|-|blocked|id
+11:5|subscript-get|-|objectForKeyedSubscript:|NSMutableDictionary|typed|NSMutableDictionary *
+12:5|unmodelled|?|?|-|blocked|an unread expression
+12:30|subscript-get|?|objectForKeyedSubscript:|-|blocked|read or written
+12:30|subscript-set|?|setObject:forKeyedSubscript:|-|blocked|read or written
+R
+rows rows_subscript_index_types subscript-index <<R
+2:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+3:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+4:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+5:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+6:5|subscript-get|-|objectForKeyedSubscript:|NSDictionary|typed|NSDictionary *
+7:5|subscript-get|-|objectForKeyedSubscript:|NSDictionary|typed|NSDictionary *
+8:5|subscript-get|-|objectForKeyedSubscript:|NSDictionary|typed|NSDictionary *
+9:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+9:9|property-get|-|k|Counted|typed|Counted *
+10:5|subscript-get|?|?|-|blocked|no readable selector
+10:9|property-get|-|k|Recounted|typed|Recounted *
+11:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+11:9|property-get|-|level|Counted|typed|Counted *
+12:5|subscript-get|-|objectForKeyedSubscript:|NSDictionary|typed|NSDictionary *
+12:9|property-get|-|key|Counted|typed|Counted *
+13:5|subscript-get|-|objectForKeyedSubscript:|NSDictionary|typed|NSDictionary *
+13:7|subscript-get|-|objectForKeyedSubscript:|NSDictionary|typed|NSDictionary *
+14:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+14:7|message|-|count|NSArray|typed|NSArray *
+R
+UNCERTAIN='a property or subscript of no certain type'
+rows rows_subscript_of_property subscript-property <<R
+2:5|subscript-get|-|objectAtIndexedSubscript:|NSMutableArray|typed|NSMutableArray *
+2:7|property-get|-|items|H|typed|H *
+3:5|subscript-set|-|setObject:atIndexedSubscript:|NSMutableArray|typed|NSMutableArray *
+3:7|property-get|-|items|H|typed|H *
+4:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|$UNCERTAIN
+4:7|property-get|-|items|H2|typed|H2 *
+5:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|$UNCERTAIN
+5:7|property-get|-|parts|H|typed|H *
+6:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+6:7|property-get|-|list|H|typed|H *
+7:5|subscript-get|-|objectAtIndexedSubscript:|NSMutableArray|typed|NSMutableArray *
+7:7|property-get|-|list|H2|typed|H2 *
+8:5|subscript-get|-|objectAtIndexedSubscript:|NSMutableArray|typed|NSMutableArray *
+8:7|property-get|+|first|H|typed|H
+8:13|property-get|-|items|H|typed|H *
+9:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+9:7|property-get|-|listed|Listed|protocol|id<Listed>
+10:5|subscript-get|-|objectForKeyedSubscript:|NSDictionary|typed|NSDictionary *
+10:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|id
+10:7|property-get|-|map|H|typed|H *
+11:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|id
+11:7|property-get|-|thing|H|typed|H *
+12:5|subscript-get|-|objectAtIndexedSubscript:|NSMutableArray|typed|NSMutableArray *
+12:7|property-get|-|same|H|typed|H *
+12:12|property-get|-|items|H|typed|H *
+13:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+13:19|property-get|-|thing|H|typed|H *
+14:5|subscript-get|-|objectAtIndexedSubscript:|NSMutableArray|typed|NSMutableArray *
+14:8|property-get|-|items|H|typed|H *
+18:29|subscript-get|?|objectAtIndexedSubscript:|-|blocked|$UNCERTAIN
+15:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|$UNCERTAIN
+15:7|property-get|-|tags|H2|typed|H2 *
+18:35|property-get|?|items|-|blocked|super
+19:35|subscript-get|-|objectForKeyedSubscript:|NSDictionary|typed|NSDictionary *
+19:40|property-get|-|map|H2|typed|H2 *
+R
+rows rows_subscript_of_call_is_blocked subscript-call <<R
+-5:9|message|?|objectForKeyedSubscript:|-|blocked|id
+2:5|subscript-get|?|objectForKeyedSubscript:|-|blocked|a call starts here too
+2:5|unmodelled|?|?|-|blocked|a call of this expression's value
+3:5|subscript-get|?|objectForKeyedSubscript:|-|blocked|a call starts here too
+3:5|unmodelled|?|?|-|blocked|a call of this expression's value
+3:15|property-get|-|map|M|typed|M *
+4:5|subscript-get|?|objectForKeyedSubscript:|-|blocked|a call starts here too
+4:5|unmodelled|?|?|-|blocked|a call of this expression's value
+5:5|subscript-get|?|objectForKeyedSubscript:|-|blocked|a call starts here too
+5:5|unmodelled|?|?|-|blocked|a call of this expression's value
+5:50|property-get|-|map|M|typed|M *
+6:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|a call starts here too
+6:5|subscript-get|?|objectForKeyedSubscript:|-|blocked|a call starts here too
+6:5|unmodelled|?|?|-|blocked|a call of this expression's value
+7:5|subscript-get|-|objectForKeyedSubscript:|NSDictionary|typed|NSDictionary *
+7:7|property-get|-|map|M|typed|M *
+R
+rows rows_forin_brace forin-brace <<R
+2:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+2:31|for-in|-|$NEXT|NSArray|typed|NSArray *
+3:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+4:9|message|?|description|-|blocked|id
+5:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+6:5|for-in|?|$NEXT|-|blocked|id
+6:31|for-in|?|$NEXT|-|blocked|id
+7:5|for-in|-|$NEXT|Quiet|protocol|id<Quiet>
+7:31|for-in|-|$NEXT|Quiet|protocol|id<Quiet>
+8:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+8:23|for-in|?|$NEXT|-|blocked|id
+8:49|for-in|?|$NEXT|-|blocked|id
+8:51|for-in|-|$NEXT|NSArray|typed|NSArray *
+9:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+9:32|for-in|-|$NEXT|NSArray|typed|NSArray *
+R
+INSIDE='in a loop without braces'
+rows rows_forin_shared_brace_is_blocked forin-shared <<R
+2:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+2:21|for-in|?|$NEXT|-|blocked|$INSIDE
+2:21|for-in|?|$NEXT|-|blocked|$LOOSE
+2:47|for-in|?|$NEXT|-|blocked|$INSIDE
+2:47|for-in|?|$NEXT|-|blocked|$LOOSE
+R
+rows rows_forin_do_while_body_is_blocked forin-do-while <<R
+2:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+2:21|for-in|?|$NEXT|-|blocked|$LOOSE
+2:26|for-in|?|$NEXT|-|blocked|$INSIDE
+2:26|for-in|?|$NEXT|-|blocked|$LOOSE
+2:52|for-in|?|$NEXT|-|blocked|$INSIDE
+2:52|for-in|?|$NEXT|-|blocked|$LOOSE
+2:65|property-get|-|isOn|A|typed|A *
+2:65|for-in|?|$NEXT|-|blocked|$LOOSE
+2:67|for-in|?|$NEXT|-|blocked|$LOOSE
+R
+{ for line in 3:isOn:40 4:isOn:40 5:n:39 6:isOn:40 7:level:43; do
+    l=${line%%:*} last=${line##*:} getter=${line#*:}; getter=${getter%:*}
+    echo "$l:9|for-in|-|$NEXT|NSArray|typed|NSArray *"
+    echo "$l:31|property-get|-|$getter|A|typed|A *"
+    for col in 25 31 "$last"; do echo "$l:$col|for-in|?|$NEXT|-|blocked|$LOOSE"; done
+  done
+  echo '7:38|message|-|me|A|typed|A *'
+  echo "7:38|for-in|?|$NEXT|-|blocked|$LOOSE"
+} >"$T/condition"
+rows rows_forin_condition_property_is_blocked forin-condition <"$T/condition"
+rows rows_forin_over_property forin-property <<R
+2:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+2:20|property-get|-|items|F|typed|F *
+2:37|for-in|-|$NEXT|NSArray|typed|NSArray *
+3:5|for-in|?|$NEXT|-|blocked|$UNCERTAIN
+3:20|property-get|-|items|F2|typed|F2 *
+3:37|for-in|?|$NEXT|-|blocked|$UNCERTAIN
+4:5|for-in|-|$NEXT|NSDictionary|typed|NSDictionary *
+4:20|property-get|-|list|F2|typed|F2 *
+4:36|for-in|-|$NEXT|NSDictionary|typed|NSDictionary *
+5:5|for-in|?|$NEXT|-|blocked|id
+5:18|subscript-get|-|objectForKeyedSubscript:|NSDictionary|typed|NSDictionary *
+5:34|for-in|?|$NEXT|-|blocked|id
+6:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+6:21|property-get|-|items|F|typed|F *
+6:39|for-in|-|$NEXT|NSArray|typed|NSArray *
+R
+rows rows_forin_no_brace_is_blocked forin-loose <<R
+2:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+2:21|unmodelled|?|?|-|blocked|a call of this expression's value
+2:21|for-in|?|$NEXT|-|blocked|$LOOSE
+2:26|for-in|?|$NEXT|-|blocked|$LOOSE
+3:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+3:21|message|?|description|-|blocked|id
+3:21|for-in|?|$NEXT|-|blocked|$LOOSE
+3:35|for-in|?|$NEXT|-|blocked|$LOOSE
+4:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+4:21|for-in|?|$NEXT|-|blocked|$LOOSE
+4:27|property-get|-|isOn|A|typed|A *
+4:27|for-in|?|$NEXT|-|blocked|$LOOSE
+4:33|message|?|description|-|blocked|id
+4:33|for-in|?|$NEXT|-|blocked|$LOOSE
+4:59|property-set|-|setN:|A|typed|A *
+4:59|for-in|?|$NEXT|-|blocked|$LOOSE
+4:63|for-in|?|$NEXT|-|blocked|$LOOSE
+5:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+5:21|for-in|?|$NEXT|-|blocked|$LOOSE
+5:40|message|-|me|A|typed|A *
+5:40|for-in|?|$NEXT|-|blocked|$LOOSE
+5:48|for-in|?|$NEXT|-|blocked|$LOOSE
+6:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+6:21|for-in|?|$NEXT|-|blocked|$LOOSE
+6:30|property-get|-|isOn|A|typed|A *
+6:30|for-in|?|$NEXT|-|blocked|$LOOSE
+6:34|for-in|?|$NEXT|-|blocked|$INSIDE
+6:34|for-in|?|$NEXT|-|blocked|$LOOSE
+6:50|unmodelled|?|?|-|blocked|a call of this expression's value
+6:50|for-in|?|$NEXT|-|blocked|$LOOSE
+6:50|for-in|?|$NEXT|-|blocked|$LOOSE
+6:55|for-in|?|$NEXT|-|blocked|$LOOSE
+6:55|for-in|?|$NEXT|-|blocked|$LOOSE
+7:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+7:21|unmodelled|?|?|-|blocked|a call of this expression's value
+7:21|for-in|?|$NEXT|-|blocked|$LOOSE
+7:24|for-in|?|$NEXT|-|blocked|$INSIDE
+7:24|for-in|?|$NEXT|-|blocked|$LOOSE
+7:42|message|-|me|A|typed|A *
+7:42|for-in|?|$NEXT|-|blocked|$LOOSE
+7:50|for-in|?|$NEXT|-|blocked|$INSIDE
+7:50|for-in|?|$NEXT|-|blocked|$LOOSE
+7:54|for-in|?|$NEXT|-|blocked|$LOOSE
+R
+rows rows_forin_empty_body forin-empty <<R
+2:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+3:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+3:23|for-in|-|$NEXT|NSArray|typed|NSArray *
+4:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+4:21|for-in|?|$NEXT|-|blocked|$INSIDE
+4:21|for-in|?|$NEXT|-|blocked|$LOOSE
+4:37|for-in|?|$NEXT|-|blocked|$LOOSE
+R
+rows rows_forin_continue forin-continue <<R
+2:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+3:15|property-get|-|isOn|A|typed|A *
+4:15|property-get|-|n|A|typed|A *
+5:9|message|?|description|-|blocked|id
+6:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+7:5|message|-|me|A|typed|A *
+R
+rows rows_protocol_methods protocol-methods <<'R'
+2:5|message|-|maybe|Own|protocol|id<Own>
+3:5|message|-|shout|Cast,Loud|protocol|id<Cast,Loud>
+R
+LC_ALL=C sort >"$T/want" <<'R'
+protocol|protocol-methods.m|Cast|+|total|required
+protocol|protocol-methods.m|Loud|-|cry|required
+protocol|protocol-methods.m|Loud|-|shout|required
+protocol|protocol-methods.m|Own|+|make|required
+protocol|protocol-methods.m|Own|-|Far|inherits
+protocol|protocol-methods.m|Own|-|Root|inherits
+protocol|protocol-methods.m|Own|-|again|required
+protocol|protocol-methods.m|Own|-|count|optional
+protocol|protocol-methods.m|Own|-|isLit|required
+protocol|protocol-methods.m|Own|-|light:|required
+protocol|protocol-methods.m|Own|-|maybe|optional
+protocol|protocol-methods.m|Own|-|take:and:|required
+protocol|protocol-methods.m|Root|-|root|required
+R
+awk '/^protocol/ { gsub("\t", "|"); print } /^send/ { exit }' "$T/receipt" >"$T/got"
+if cmp -s "$T/want" "$T/got"; then pass 'rows_protocol_methods: each named or inherited protocol, before the sends'
+else fail 'rows_protocol_methods: the protocol rows'; diff "$T/want" "$T/got" || :; fi
 rows rows_arc message --arc "$T/message.m" <<'R'
 2:5|message|-|description|A|typed|A *
 3:5|message|-|description|A|typed|A *
@@ -195,6 +442,103 @@ rows rows_arc message --arc "$T/message.m" <<'R'
 6:5|message|-|init|A|typed|A *
 6:6|message|+|alloc|A|typed|A
 R
+
+# every_compiled_send_has_a_row: each fixture compiled and linked, every send that analyze finds in it looked up in the
+# .dSYM's line table, and that position in the receipt; so too each call as the compiler emits it, before optimizing.
+AG=$T/agree
+mkdir -p "$AG/unit" "$AG/ir"
+set --
+for f in "$FX"/*.m; do
+  preprocess "$f" "$AG/unit/${f##*/}" || fail "every_compiled_send_has_a_row: ${f##*/} does not preprocess"
+  set -- "$@" --unit "$AG/unit/${f##*/}"
+done
+own "$AG/noarc" "$@"
+for f in "$AG/unit"/*.m; do set -- "$@" --arc "$f"; done
+own "$AG/arc" "$@"
+# IR on stdin -> `UNIT LINE COLUMN SELECTOR front` for each send, ? for a selector that is not a literal
+cat >"$T/ir.awk" <<'A'
+/^@OBJC_METH_VAR_NAME_/ { s = $0; sub(/^[^"]*"/, "", s); sub(/\\00".*/, "", s); name[$1] = s }
+/^@OBJC_SELECTOR_REFERENCES_/ { for (i = 2; i <= NF; i++) if ($i ~ /^@OBJC_METH_VAR_NAME_/) { v = $i; sub(/,$/, "", v); ref[$1] = v } }
+/^define/ { split("", loaded) }
+/ = load ptr, ptr @OBJC_SELECTOR_REFERENCES_/ { v = $6; sub(/,$/, "", v); loaded[$1] = v }
+/call .*@objc_msgSend[A-Za-z0-9_]*\(/ && match($0, /!dbg ![0-9]+/) {
+  at[++n] = substr($0, RSTART + 5, RLENGTH - 5)
+  sub(/.*@objc_msgSend[A-Za-z0-9_]*\(/, ""); split($0, arg, ", ")
+  sub(/\).*/, "", arg[2]); sub(/.* /, "", arg[2])
+  if (arg[2] in loaded) sent[n] = loaded[arg[2]]
+}
+/^![0-9]+ = !DILocation/ {
+  l = $0; sub(/.*line: /, "", l); line[$1] = l + 0
+  c = 0; if (/column: /) { c = $0; sub(/.*column: /, "", c) } col[$1] = c + 0
+}
+END { for (i = 1; i <= n; i++) print unit, line[at[i]], col[at[i]], ((i in sent) ? name[ref[sent[i]]] : "?"), "front" }
+A
+# The .dSYM's line rows and the report's sends, as `ADDRESS SEQUENCE ...`, a send after the rows of its own address.
+cat >"$T/lines.awk" <<'A'
+/^ *name: "/ { unit = $0; sub(/^ *name: "/, "", unit); sub(/"$/, "", unit); sub(/.*\//, "", unit) }
+/^0x[0-9a-f]+ / { printf "%s %08d R %s %s %s %s\n", substr($1, 3), ++n, unit, $2, $3, /end_sequence/ ? "end" : "-" }
+A
+cat >"$T/sites.awk" <<'A'
+/"site": "0x/ {
+  a = $0; sub(/.*"site": "0x/, "", a); sub(/".*/, "", a); while (length(a) < 16) a = "0" a
+  s = "?"; if ($0 !~ /"selector": null/) { s = $0; sub(/.*"selector": "/, "", s); sub(/".*/, "", s) }
+  print a, "99999999", "S", s
+}
+A
+cat >"$T/place.awk" <<'A'
+$3 == "R" { unit = $7 == "end" ? "" : $4; line = $5; col = $6 }
+$3 == "S" { print (unit == "" ? "none" : unit), line + 0, col + 0, $4, "built" }
+A
+# The receipt, the compiler's own calls, then the built ones -> what disagrees, and `built B emitted E lost L loops P deallocs D`
+cat >"$T/agree.awk" <<'A'
+FNR == NR {
+  if (split($0, f, "\t") < 9 || f[1] != "send") next
+  p = f[2] SUBSEP f[3]; rows[p]++; row[p, f[6]] = 1; only[p] = f[6]
+  if (f[6] == "?") any[p] = 1
+  if (f[9] ~ /^a loop without braces/) loose[f[2]] = 1
+  next
+}
+$2 == 0 || $3 == 0 { next }
+{ p = $1 SUBSEP $2 ":" $3 }
+$5 == "front" && $4 != "?" { real[p, $4] = 1; if (!((p, $4) in seen)) { seen[p, $4] = 1; kinds[p]++ } }
+$4 == "?" {   # with one named row there, that row has to be the only selector the compiler sends from there
+  if ($5 == "built") { lost++; if (rows[p] == 1 && only[p] != "?" && !(kinds[p] == 1 && ((p, only[p]) in real))) print $0, "a row names", only[p] }
+  next
+}
+(p, $4) in row || p in any { compared[$5]++; next }
+# A loop's later call may land where no send is: that credits nothing.
+$4 == "countByEnumeratingWithState:objects:count:" && loose[$1] && !(p in rows) { loops++; next }
+# ARC's own [super dealloc], at the method's }.
+$4 == "dealloc" && arc && !(p in rows) { deallocs++; next }
+{ print $0, "no row" }
+END { print "built", compared["built"] + 0, "emitted", compared["front"] + 0, "lost", lost + 0, "loops", loops + 0, "deallocs", deallocs + 0 }
+A
+for flags in '-Os' '-O2' '-Os -fobjc-arc' '-O2 -fobjc-arc'; do
+  agree_case="every_compiled_send_has_a_row: $flags" mode=noarc arc=0
+  case $flags in *arc) mode=arc arc=1 ;; esac
+  d=$AG/$(echo "$flags" | tr -d ' ')
+  mkdir -p "$d/root" "$d/obj"
+  for f in "$AG/unit"/*.m; do
+    b=${f##*/}
+    env -i PATH=/usr/bin:/bin "$CC" -w -fcommon $flags -gdwarf-5 -c "$f" -o "$d/obj/$b.o" || fail "$agree_case: $b does not compile"
+    case $flags in -Os*)
+      env -i PATH=/usr/bin:/bin "$CC" -w $flags -gdwarf-5 -Xclang -disable-llvm-passes -S -emit-llvm "$f" -o "$d/ir" &&
+        awk -v unit="$b" -f "$T/ir.awk" "$d/ir" >>"$AG/ir/$mode" ;;
+    esac
+  done
+  if env -i PATH=/usr/bin:/bin "$CC" -dynamiclib -undefined dynamic_lookup "$d/obj"/*.o -framework Foundation -lobjc -o "$d/root/lib" &&
+     "$DSYMUTIL" "$d/root/lib" -o "$d/lib.dSYM" 2>"$T/err" && "$DWARFDUMP" --debug-line "$d/lib.dSYM" >"$d/lines" &&
+     "$DRYDOCK_OBJC" analyze --artifact "$d/root/lib" --root "$d/root" --references "$ROOT/reference/objc" --mode inventory \
+       --report "$d/report" 2>"$T/err"; then :
+  else fail "$agree_case: not built or not analyzed"; continue; fi
+  { awk -f "$T/lines.awk" "$d/lines"; awk -f "$T/sites.awk" "$d/report"; } | LC_ALL=C sort | awk -f "$T/place.awk" >"$d/built"
+  cat "$AG/ir/$mode" "$d/built" | awk -v arc="$arc" -f "$T/agree.awk" "$AG/$mode" - >"$d/result"
+  # Floors, so that nothing looked up can't pass; ARC is where the analyzer loses selectors.
+  sed '$d' "$d/result" >"$d/wrong"
+  tail -1 "$d/result" | awk -v arc="$arc" '!($2 >= 240 && $4 >= 240 && (!arc || ($6 >= 5 && $10 >= 1))) { print "too few:", $0 }' >>"$d/wrong"
+  echo "$agree_case: $(tail -1 "$d/result")"
+  [ ! -s "$d/wrong" ] && pass "$agree_case" || { fail "$agree_case"; cat "$d/wrong"; }
+done
 
 # rows_arc, the flag: only without ARC does this parse.
 ROOTCLASS='__attribute__((objc_root_class)) @interface R - (id)retain; + (R *)r; @end\n'
