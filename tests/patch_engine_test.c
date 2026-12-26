@@ -8,6 +8,7 @@
 #include "mach_compat.h"
 
 #include <dirent.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -513,7 +514,7 @@ int main(void) {
         /* no root: the target is used as it stands, every component
          * checked ($TMPDIR is under /var, a symlink, hence realpath) */
         {
-            char real[1500];
+            char real[PATH_MAX];   /* platform: glibc's fortified realpath aborts on a smaller buffer */
             CHECK(realpath(p, real) != NULL);
             manifest(&m[0], p, real, TEXT2, 2, "stale", 0);
         }
