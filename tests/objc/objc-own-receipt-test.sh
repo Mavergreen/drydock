@@ -268,6 +268,38 @@ rows rows_subscript_of_property subscript-property <<R
 19:35|subscript-get|-|objectForKeyedSubscript:|NSDictionary|typed|NSDictionary *
 19:40|property-get|-|map|H2|typed|H2 *
 R
+# The compiler looks for an id's method everywhere, so no protocol's answer is certain.
+rows rows_subscript_of_id_has_no_type subscript-id <<R
+2:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|id
+2:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|$UNCERTAIN
+3:5|subscript-get|?|objectForKeyedSubscript:|-|blocked|id
+3:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|$UNCERTAIN
+4:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|id
+4:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|$UNCERTAIN
+5:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|id
+5:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|$UNCERTAIN
+5:7|property-get|-|any|A|typed|A *
+6:5|for-in|?|$NEXT|-|blocked|$UNCERTAIN
+6:18|subscript-get|?|objectAtIndexedSubscript:|-|blocked|id
+6:34|for-in|?|$NEXT|-|blocked|$UNCERTAIN
+7:5|subscript-get|-|objectAtIndexedSubscript:|SubSections|protocol|id<SubSections>
+7:5|subscript-get|-|objectAtIndexedSubscript:|NSMutableArray|typed|NSMutableArray *
+8:5|for-in|-|$NEXT|NSMutableArray|typed|NSMutableArray *
+8:18|subscript-get|-|objectAtIndexedSubscript:|SubSections|protocol|id<SubSections>
+8:34|for-in|-|$NEXT|NSMutableArray|typed|NSMutableArray *
+9:5|for-in|?|$NEXT|-|blocked|$UNCERTAIN
+9:20|property-get|-|self|Kin2|typed|Kin2 *
+9:36|for-in|?|$NEXT|-|blocked|$UNCERTAIN
+10:5|for-in|-|$NEXT|Kin|typed|Kin *
+10:20|property-get|-|selfish|Kin2|typed|Kin2 *
+10:39|for-in|-|$NEXT|Kin|typed|Kin *
+11:5|for-in|?|$NEXT|-|blocked|$UNCERTAIN
+11:20|property-get|-|item|Box|typed|Box<Kin2 *> *
+11:36|for-in|?|$NEXT|-|blocked|$UNCERTAIN
+12:5|subscript-get|-|objectAtIndexedSubscript:|Box|typed|Box<Kin2 *> *
+12:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|$UNCERTAIN
+12:5|subscript-get|?|objectAtIndexedSubscript:|-|blocked|$UNCERTAIN
+R
 rows rows_subscript_of_call_is_blocked subscript-call <<R
 -5:9|message|?|objectForKeyedSubscript:|-|blocked|id
 2:5|subscript-get|?|objectForKeyedSubscript:|-|blocked|a call starts here too
@@ -540,6 +572,62 @@ for flags in '-Os' '-O2' '-Os -fobjc-arc' '-O2 -fobjc-arc'; do
   [ ! -s "$d/wrong" ] && pass "$agree_case" || { fail "$agree_case"; cat "$d/wrong"; }
 done
 
+# typed_receivers_match_the_compilers: the receiver class that clang's own AST gives each subscript and loop. A type is
+# `'WRITTEN'` or `'WRITTEN':'CANONICAL'`; a location without a line is on the last line printed.
+cat >"$T/ast.awk" <<'A'
+function where(s,  part, i, n) {   # sets FROM and TO, the ends of the range S
+  from = ""; n = split(s, part, /[<>, ]+/)
+  for (i = 1; i <= n; i++) if (part[i] ~ /:[0-9]+$/) {
+    c = part[i]; sub(/.*:/, "", c)
+    if (part[i] ~ /:[0-9]+:[0-9]+$/) { line = part[i]; sub(/:[0-9]+$/, "", line); sub(/.*:/, "", line) }
+    to = line ":" c; if (from == "") from = to
+  }
+}
+function class(s) {
+  if (!match(s, /'[^']*'(:'[^']*')?/)) return "?"
+  s = substr(s, RSTART + 1, RLENGTH - 2); sub(/.*':'/, "", s)
+  gsub(/__kindof |const |__strong|__unsafe_unretained/, "", s); sub(/[ <*].*/, "", s)
+  return s
+}
+{
+  if (!match($0, /[A-Za-z]/)) next
+  depth = RSTART; text = $0
+  if (match($0, /<[^<>]*>( [^ '<>]+:[0-9]+)?/)) {
+    range = substr($0, RSTART, RLENGTH); text = substr($0, RSTART + RLENGTH)
+    name = range; sub(/.*>/, "", name); sub(/>.*/, "", range)
+    where(range); start = from; end = to
+    where(name); from = start; to = end   # a declaration's name can be on a later line than its range
+  }
+  # The receiver is a message's first child, and a loop's second.
+  while (top && deep[top] >= depth) top--
+  if (top && deep[top] == depth - 2 && ++child[top] == wanted[top]) {
+    print unit, first[top], sel[top], class(text)
+    if (wanted[top] == 2) print unit, last[top], sel[top], class(text)
+  }
+  loop = /ObjCForCollectionStmt/
+  if (loop || (/ObjCMessageExpr/ && match($0, /selector=(objectAtIndexed|objectForKeyed|setObject:atIndexed|setObject:forKeyed)Subscript:/))) {
+    sel[++top] = loop ? "countByEnumeratingWithState:objects:count:" : substr($0, RSTART + 9, RLENGTH - 9)
+    deep[top] = depth; child[top] = 0; wanted[top] = 1 + loop; first[top] = from; last[top] = to
+  }
+}
+A
+cat >"$T/classes.awk" <<'A'
+FNR == NR { real[$1, $2, $3] = real[$1, $2, $3] " " $4 " "; next }
+$1 == "send" && $4 ~ /^(subscript|for-in)/ && $8 == "typed" {
+  n++; if (!index(real[$2, $3, $6], " " $7 " ")) print $2, $3, $6, "is typed", $7, "but the compiler has", real[$2, $3, $6]
+}
+END { if (n < 60) print "too few:", n + 0 }
+A
+for mode in noarc arc; do
+  arc_flag=-fobjc-arc; [ "$mode" = arc ] || arc_flag=-fno-objc-arc
+  for f in "$AG/unit"/*.m; do
+    env -i PATH=/usr/bin:/bin "$CC" -w -fblocks "$arc_flag" -Xclang -ast-dump -fsyntax-only "$f" |
+      awk -v unit="${f##*/}" -f "$T/ast.awk"
+  done >"$AG/real"
+  awk -f "$T/classes.awk" "$AG/real" "$AG/$mode" >"$AG/classes"
+  [ ! -s "$AG/classes" ] && pass "typed_receivers_match_the_compilers: $mode" || { fail "typed_receivers_match_the_compilers: $mode"; cat "$AG/classes"; }
+done
+
 # rows_arc, the flag: only without ARC does this parse.
 ROOTCLASS='__attribute__((objc_root_class)) @interface R - (id)retain; + (R *)r; @end\n'
 unit mrc.m "${ROOTCLASS}void f(R *r) { [r retain]; }\n"
@@ -624,6 +712,11 @@ unit import.m 'int x;\n@import Foundation;\n'; refuses refuses_import_module "$T
 unit module.m '#pragma clang module import Foundation\n'; refuses 'refuses_import_module: #pragma clang module' "$T/in/module.m" 'module\.m:1: .*module'
 unit operator.m '\n_Pragma("clang module import Foundation")\n'; refuses 'refuses_import_module: _Pragma' "$T/in/operator.m" 'operator\.m:2: .*_Pragma'
 unit error.m 'int x;\nint f(void) { return y; }\n'; refuses refuses_error_diagnostic "$T/in/error.m" 'error\.m:2:.*error: '
+# With no method of its own these don't compile, so the compiler never looks elsewhere as it does for an id.
+for a in 'id<P>' 'Class<P>' 'F *' '__kindof R *'; do
+  unit lookup.m "$ROOTCLASS"'@class F; @protocol P @end\n@protocol Q - (R *)objectAtIndexedSubscript:(unsigned long)i; @end\n'"void f($a x) { x[0]; }\n"
+  refuses "refuses_subscript_without_a_method: $a" "$T/in/lookup.m" 'lookup\.m:4:.*expected method to read array element not found'
+done
 for a in objc_runtime_name __objc_runtime_name__; do
   unit renamed.m "\n__attribute__(($a(\"Z\"))) __attribute__((objc_root_class)) @interface R @end\n"
   refuses "refuses_runtime_name: $a" "$T/in/renamed.m" "renamed\\.m:2: .*$a"

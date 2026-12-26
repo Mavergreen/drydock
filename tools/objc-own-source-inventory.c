@@ -193,17 +193,22 @@ static Receiver blocked(const char *why) {
     Receiver r = {NULL, copy(why), "?", "blocked"};
     return r;
 }
+/* Whether T is an id<...>, and *OBJECT then what it points to. */
+static int is_protocol_id(CXType t, CXType *object) {
+    CXType c = clang_getCanonicalType(t);
+    return c.kind == CXType_ObjCObjectPointer && (*object = clang_getPointeeType(c)).kind == CXType_ObjCObject &&
+           clang_Type_getObjCObjectBaseType(*object).kind == CXType_ObjCId && clang_Type_getNumObjCProtocolRefs(*object);
+}
 static Receiver receiver(CXType t) {
     Receiver r = blocked("");
-    CXType c = clang_getCanonicalType(t);
+    CXType c;
     int meta;
     free(r.type);
     r.type = taken(clang_getTypeSpelling(t));
     if ((r.cls = receiver_class(t, &meta))) {
         r.kind = meta ? "+" : "-";
         r.state = "typed";
-    } else if (c.kind == CXType_ObjCObjectPointer && (c = clang_getPointeeType(c)).kind == CXType_ObjCObject &&
-               clang_Type_getObjCObjectBaseType(c).kind == CXType_ObjCId && clang_Type_getNumObjCProtocolRefs(c)) {
+    } else if (is_protocol_id(t, &c)) {
         unsigned i, n = clang_Type_getNumObjCProtocolRefs(c);
         char **names = allocate(n * sizeof *names);
         for (i = 0; i < n; i++) names[i] = taken(clang_getCursorSpelling(clang_Type_getObjCProtocolDecl(c, i)));
@@ -419,14 +424,32 @@ static int is_or_inherits(const Unit *u, const char *cls, const char *from) {
     return 1;
 }
 static CXType no_type(void) { return clang_getCursorType(clang_getNullCursor()); }
+/* Whether the selector S is in the method family NAME, as the compiler tells families. */
+static int in_family(const char *s, const char *name) {
+    size_t n = strlen(name);
+    while (*s == '_') s++;
+    return !strncmp(s, name, n) && !(s[n] >= 'a' && s[n] <= 'z');
+}
+/* What METHOD is declared to return, or no type where the compiler gives a send of it another: the argument of a type
+ * parameter, or the receiver's own type for a method of these families. */
+static CXType returned_type(CXCursor method) {
+    CXType t = clang_getCursorResultType(method);
+    char *s = taken(clang_getCursorSpelling(method));
+    int related = clang_getCursorKind(method) == CXCursor_ObjCClassMethodDecl
+                      ? in_family(s, "alloc") || in_family(s, "new")
+                      : in_family(s, "init") || in_family(s, "self") || in_family(s, "retain") || in_family(s, "autorelease");
+    free(s);
+    return related || t.kind == CXType_ObjCTypeParam ? no_type() : t;
+}
 /* What SELECTOR returns when sent to a RECEIVER, DECLARED being a property's own type or no type. The compiler picks one
  * method and libclang doesn't say which, so every one it could pick has to agree: those of the class, of its ancestors,
- * and of any protocol. */
+ * and of any protocol. For an id it could pick any in the unit, so there is no answer. */
 static CXType sent_type(Unit *u, CXType receiver, const char *selector, CXType declared) {
-    CXType t = declared, result;
+    CXType t = declared, result, object;
     int meta;
     char *cls = receiver_class(receiver, &meta);
     size_t i, found = 0;
+    if (!cls && !is_protocol_id(receiver, &object)) return no_type();
     if (!u->declared) {
         u->declared = 1;
         clang_visitChildren(clang_getTranslationUnitCursor(u->tu), read_declaration, u);
@@ -434,10 +457,10 @@ static CXType sent_type(Unit *u, CXType receiver, const char *selector, CXType d
     for (i = 0; i < u->nmethods; i++) {
         const Method *m = &u->methods[i];
         if (strcmp(m->selector, selector) || (m->cls && !(cls && is_or_inherits(u, cls, m->cls)))) continue;
-        result = clang_getCursorResultType(m->decl);
+        result = returned_type(m->decl);
         if (t.kind == CXType_Invalid) t = result;
         found++;
-        if (!clang_equalTypes(clang_getCanonicalType(result), clang_getCanonicalType(t))) { found = 0; break; }
+        if (result.kind == CXType_Invalid || !clang_equalTypes(clang_getCanonicalType(result), clang_getCanonicalType(t))) { found = 0; break; }
     }
     free(cls);
     return found ? t : no_type();
@@ -469,7 +492,7 @@ static CXType value_type(Unit *u, CXCursor c) {
             char *getter = taken(clang_Cursor_getObjCPropertyGetterName(ref));
             t = sent_type(u, clang_Cursor_getReceiverType(c), getter, clang_getCursorType(ref));
             free(getter);
-        } else t = clang_getCursorResultType(ref);
+        } else t = returned_type(ref);
     } else if (is_subscript(c, &kids)) {
         const char *selector = subscript_selector(value_type(u, kids.k[1]), 0);
         if (selector) t = sent_type(u, value_type(u, kids.k[0]), selector, t);
