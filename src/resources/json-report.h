@@ -15,7 +15,5 @@ int rr_check_dest(const char *path);
  * "drydock-resources VERSION"; adapt: the rules on. 0, or 4 with the reason printed. */
 int rr_write(const char *path, const char *tool, const char *verb, const char *target, int strict, const char *const *adapt,
              size_t n_adapt, const RrNib *nibs, size_t n_nibs, const RFindings *f, const RfExceptions *ex);
-/* The lowercase hex SHA-256 of n bytes. */
-void rr_sha256(const void *buf, size_t n, char out[65]);
 
 #endif

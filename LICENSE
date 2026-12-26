@@ -14,6 +14,9 @@ Extracted from Wowfunhappy/Mavericks-Porting-Resources, whose author stated
 the terms above for all original code in that repository
 (https://github.com/Wowfunhappy/Mavericks-Porting-Resources/issues/4).
 
+The patch manifests in tests/patch/manifests are Wowfunhappy's patches,
+given to us under CC0 on 2026-12-25; PROVENANCE.md says what that covers.
+
 Third-party material
 --------------------
 

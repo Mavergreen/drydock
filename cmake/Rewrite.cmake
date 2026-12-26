@@ -9,14 +9,14 @@ set(CMAKE_C_STANDARD_REQUIRED OFF)
 # the `drydock-macho-rewrite` CLI executable's target. It is deliberately NOT linked
 # into every tool: only what actually includes a header from src/ links it, so
 # a tool that gains a dependency does so visibly, in this file.
-add_library(drydockcore STATIC src/uleb.c src/image.c src/ordinals.c src/fat.c src/trie.c src/lc_kinds.c src/atomic_write.c src/linkedit.c src/grow.c src/rewrite.c src/version_min.c src/segname.c src/swift_retag.c src/declassify.c src/script.c src/edit.c src/arch_names.c src/relations.c src/imports.c src/redirect.c src/exports.c src/objc_meth.c src/hdrref.c src/x86len.c src/rebase.c src/objc_abs.c src/linkedit_order.c src/linkedit_pack.c src/respell.c src/symrename.c src/vnodeop.c src/vnodeop_wrap.c src/archive.c src/uuid.c src/binddata.c src/weakdef.c src/loads.c src/weaken.c src/gz.c src/walk.c src/walk_zip.c src/walk_asar.c src/walk_links.c vendor/puff/puff.c vendor/utf8proc/utf8proc.c)
+add_library(drydockcore STATIC src/uleb.c src/image.c src/ordinals.c src/fat.c src/trie.c src/lc_kinds.c src/atomic_write.c src/linkedit.c src/grow.c src/rewrite.c src/version_min.c src/segname.c src/swift_retag.c src/declassify.c src/script.c src/edit.c src/arch_names.c src/relations.c src/imports.c src/redirect.c src/exports.c src/objc_meth.c src/hdrref.c src/x86len.c src/rebase.c src/objc_abs.c src/linkedit_order.c src/linkedit_pack.c src/respell.c src/symrename.c src/vnodeop.c src/vnodeop_wrap.c src/archive.c src/uuid.c src/binddata.c src/weakdef.c src/loads.c src/weaken.c src/gz.c src/walk.c src/walk_zip.c src/walk_asar.c src/walk_links.c src/sha256hex.c src/macho_walk.c src/patch_manifest.c src/patch_engine.c vendor/puff/puff.c vendor/utf8proc/utf8proc.c)
 # The version `uuid set stamped` writes into bytes 2 and 3 of the UUID (src/uuid.h).
 target_compile_definitions(drydockcore PRIVATE
   DRYDOCK_VERSION_MAJOR=${PROJECT_VERSION_MAJOR} DRYDOCK_VERSION_MINOR=${PROJECT_VERSION_MINOR})
 target_include_directories(drydockcore PUBLIC src)
 target_include_directories(drydockcore PUBLIC vendor/puff vendor/utf8proc)
 target_compile_options(drydockcore PRIVATE -O2 -Wall)
-set_source_files_properties(src/walk.c src/walk_zip.c src/walk_asar.c src/walk_links.c PROPERTIES COMPILE_OPTIONS "-Wextra;-Werror")
+set_source_files_properties(src/walk.c src/walk_zip.c src/walk_asar.c src/walk_links.c src/macho_walk.c src/patch_manifest.c src/patch_engine.c PROPERTIES COMPILE_OPTIONS "-Wextra;-Werror")
 
 # ALL SIX historical tools are now /bin/sh WRAPPERS around drydock-macho-rewrite. Each keeps its original installed name, because
 # mavericksforever.com/claude/install.sh fetches patch_macho, change_dylib and
@@ -115,7 +115,7 @@ add_custom_command(TARGET compat_wrappers POST_BUILD
 # documentation, matching the installed share/man/man1 location.
 set(DRYDOCK_MANPAGES drydock-macho-rewrite.1)
 if(DRYDOCK_STANDALONE STREQUAL "")
-  list(APPEND DRYDOCK_MANPAGES drydock-objc.1 drydock-resources.1 drydock-verdict.1 drydock-xcode.1)
+  list(APPEND DRYDOCK_MANPAGES drydock-objc.1 drydock-patch.1 drydock-resources.1 drydock-verdict.1 drydock-xcode.1)
 endif()
 set(DRYDOCK_MANPAGE_DIR "$<TARGET_FILE_DIR:drydock-macho-rewrite>/man1")
 set(DRYDOCK_MANPAGE_SOURCES)

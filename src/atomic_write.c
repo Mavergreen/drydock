@@ -64,13 +64,37 @@ int wa_is_input(const char *in, const char *out) {
     return 0;
 }
 
+/* fsync `fd`, or with `full` (WA_SYNC_DIR's callers) as far as the platform
+ * can. platform: on Darwin fsync(2) hands the data to the drive but does not
+ * flush the drive's cache, so a power loss can still lose or reorder it;
+ * F_FULLFSYNC (10.3 and later) asks the drive to flush. Some file systems and
+ * devices refuse it (ENOTSUP, EINVAL), and then fsync is the best there is. */
+static int wa_sync(int fd, int full) {
+#if defined(__APPLE__) && defined(F_FULLFSYNC)
+    if (full && fcntl(fd, F_FULLFSYNC) == 0) return 0;
+#else
+    (void)full;
+#endif
+    return fsync(fd);
+}
+
 /* A temp file beside `target` holding buf, with `meta`'s mode, owner and
  * extended attributes when `meta` exists (else, with umask_mode, the umask's mode), fsynced and
  * closed: its malloc'd path, or NULL with the reason on stderr and nothing
  * left behind. */
-static char *wa_temp(const char *target, const char *meta, int umask_mode, const uint8_t *buf, size_t size) {
+static char *wa_temp(const char *target, const char *meta, int umask_mode, unsigned flags, const uint8_t *buf, size_t size) {
     struct stat ist;
     int have_meta = (stat(meta, &ist) == 0);
+#ifdef __APPLE__
+    /* platform: these flags make the rename fail, or are ones we could not
+     * put back; refuse before creating anything. */
+    if (have_meta && (flags & WA_KEEP_FLAGS) &&
+        (ist.st_flags & (UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND))) {
+        fprintf(stderr, "%s: immutable or append-only (st_flags 0x%x); refusing to replace it\n",
+                target, (unsigned)ist.st_flags);
+        return NULL;
+    }
+#endif
     size_t tlen = strlen(target) + 8;
     char *tmpl = (char *)malloc(tlen);
     if (!tmpl) { fprintf(stderr, "out of memory\n"); return NULL; }
@@ -80,7 +104,15 @@ static char *wa_temp(const char *target, const char *meta, int umask_mode, const
 
     if (have_meta) {
         fchmod(tfd, ist.st_mode & 07777);
-        if (fchown(tfd, ist.st_uid, ist.st_gid) != 0) { /* best-effort: needs privilege */ }
+        if (fchown(tfd, ist.st_uid, ist.st_gid) != 0) {
+            /* best-effort: needs privilege */
+            if ((flags & WA_STRICT_OWNER) && geteuid() == 0) {
+                fprintf(stderr, "%s: cannot give the replacement its owner %d:%d: %s\n",
+                        target, (int)ist.st_uid, (int)ist.st_gid, strerror(errno));
+                close(tfd); unlink(tmpl); free(tmpl);
+                return NULL;
+            }
+        }
         if (wa_copy_xattrs(meta, tfd) != 0)
             fprintf(stderr, "warning: %s: could not copy all extended attributes "
                             "(e.g. com.apple.quarantine) from %s\n", target, meta);
@@ -97,7 +129,22 @@ static char *wa_temp(const char *target, const char *meta, int umask_mode, const
         if (n < 0) { perror("write"); failed = 1; break; }
         off += (size_t)n;
     }
-    if (!failed && fsync(tfd) != 0) { perror("fsync"); failed = 1; }
+    if (!failed && wa_sync(tfd, (flags & WA_SYNC_DIR) != 0) != 0) { perror("fsync"); failed = 1; }
+#ifdef __APPLE__
+    /* platform: after the write, since UF_NOUNLINK-style flags could block it;
+     * UF_COMPRESSED stays off because the temp holds uncompressed bytes. */
+    if (!failed && have_meta && (flags & WA_KEEP_FLAGS)) {
+        unsigned want = (unsigned)ist.st_flags & ~(unsigned)SF_SETTABLE & ~(unsigned)UF_COMPRESSED;
+#ifdef SF_SYNTHETIC
+        /* platform: SDKs after 10.9 shrink SF_SETTABLE to 0x3fff0000 and name the top two bits SF_SYNTHETIC
+         * (0xc0000000, SF_DATALESS among them): read-only flags the kernel reports but keeps out of
+         * SF_SUPPORTED, so that chflags setting them fails (sys/stat.h says so). 10.9's SDK has no
+         * SF_SYNTHETIC; its SF_SETTABLE, 0xffff0000, already covers those bits. */
+        want &= ~(unsigned)SF_SYNTHETIC;
+#endif
+        if (want && fchflags(tfd, want) != 0) { perror("fchflags"); failed = 1; }
+    }
+#endif
     if (close(tfd) != 0 && !failed) { perror("close"); failed = 1; }
     if (failed) { unlink(tmpl); free(tmpl); return NULL; }
     return tmpl;
@@ -112,7 +159,7 @@ int wa_write_new(const char *in, const char *out, const uint8_t *buf, size_t siz
      * pointing where it did and its target gets the new content. */
     char real[PATH_MAX];
     const char *target = (realpath(out, real) != NULL) ? real : out;
-    char *tmp = wa_temp(target, in, 0, buf, size);
+    char *tmp = wa_temp(target, in, 0, 0, buf, size);
     if (!tmp) return WA_FAILED;
     if (rename(tmp, target) != 0) {
         perror("rename");
@@ -125,12 +172,17 @@ int wa_write_new(const char *in, const char *out, const uint8_t *buf, size_t siz
 }
 
 int wa_stage(const char *path, const uint8_t *buf, size_t size, struct wa_staged *out) {
+    return wa_stage_with(path, buf, size, 0, out);
+}
+
+int wa_stage_with(const char *path, const uint8_t *buf, size_t size, unsigned flags, struct wa_staged *out) {
     char real[PATH_MAX];
     const char *target = (realpath(path, real) != NULL) ? real : path;
     out->tmp = out->target = NULL;
+    out->flags = flags;
     if (!(out->target = (char *)malloc(strlen(target) + 1))) { fprintf(stderr, "out of memory\n"); return WA_FAILED; }
     strcpy(out->target, target);
-    if (!(out->tmp = wa_temp(target, target, 1, buf, size))) {
+    if (!(out->tmp = wa_temp(target, target, 1, flags, buf, size))) {
         free(out->target);
         out->target = NULL;
         return WA_FAILED;
@@ -144,6 +196,19 @@ int wa_commit(struct wa_staged *s) {
         fprintf(stderr, "%s: cannot replace it: %s\n", s->target, strerror(errno));
         unlink(s->tmp);
         rc = WA_FAILED;
+    } else if (s->flags & WA_SYNC_DIR) {
+        /* The rename is done; only its durability is in doubt. */
+        char *dir = strdup(s->target);
+        char *slash = dir ? strrchr(dir, '/') : NULL;
+        if (slash) { if (slash == dir) slash[1] = '\0'; else *slash = '\0'; }
+        int dfd = dir ? open(slash ? dir : ".", O_RDONLY) : -1;
+        if (dfd < 0 || wa_sync(dfd, 1) != 0) {
+            fprintf(stderr, "%s: replaced, but its directory could not be fsynced (%s); "
+                            "the new content is in place\n", s->target, strerror(errno));
+            rc = WA_FAILED;
+        }
+        if (dfd >= 0) close(dfd);
+        free(dir);
     }
     free(s->tmp); free(s->target);
     s->tmp = s->target = NULL;

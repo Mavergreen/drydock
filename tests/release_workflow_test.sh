@@ -80,12 +80,14 @@ has "the guest asserts the installed manifest's version" "$vm" "Print :version"
 has "the guest's suite runs with x86_64 skips fatal, the not-in-guest tests excluded" "$vm" \
   'env DRYDOCK_REQUIRE_EXEC=x86_64 "$@" shipyard-ctest --preset x86_64 -LE not-in-guest --output-on-failure > "$log" 2>&1 || status=$?'
 has "the guest's suite fails the job when ctest fails" "$vm" '[ "$status" -eq 0 ] || {'
-has "the guest runs the suite on its native build" "$vm" "must suite native
+has "the guest runs the suite on its native build, patch_equivalence_test on its own / and required to pass" "$vm" \
+  "must suite native DRYDOCK_PATCH_ORIGINALS=/ DRYDOCK_PATCH_REQUIRE_ORIGINALS=1
 "
 has "the guest configures the native build to hand the suites the installed tools" "$vm" \
   'shipyard-cmake --preset x86_64 -DDRYDOCK_TOOL_DIR="$INSTALLED"'
-has "the guest runs the suite again on the installed tools, telling tool_dir_test" "$vm" \
-  'must suite installed DRYDOCK_TOOL_DIR="$INSTALLED"'
+has "the guest runs the suite again on the installed tools, telling tool_dir_test, patch_equivalence_test required" "$vm" \
+  'must suite installed DRYDOCK_TOOL_DIR="$INSTALLED" DRYDOCK_PATCH_ORIGINALS=/ DRYDOCK_PATCH_REQUIRE_ORIGINALS=1
+'
 has "a test that did not run in the guest fails the job unless allowed" "$vm" "/did not run:/"
 has "the did-not-run parse has a positive control: apple_silicon_signing_test, which no Intel Mac runs" "$vm" \
   'grep -qx apple_silicon_signing_test "$TMPDIR/skipped"'
@@ -114,6 +116,7 @@ done
 for t in x86len_oracle_test rebase_oracle_test apple_silicon_signing_test macfuse_golden_test; do
   has "the guest says why $t may not run" "$vm" "#   $t: "
 done
+lacks "patch_equivalence_test must run in the guest" "$vm" "patch_equivalence_test)"
 lacks "legacysupport_rename_test must run in the guest" "$vm" "legacysupport_rename_test)"
 has "the guest hands legacysupport_rename_test MacPorts' library" "$vm" \
   'export LEGACYSUPPORT_A="$mls/usr/local/mavergreen/legacysupport/lib/libMacportsLegacySupport.a"'
@@ -147,7 +150,18 @@ for js in "linux:Every test that does not need a Mac runs" "on-mavericks:Mavergr
   "modern-smoke:shipyard-ctest --preset arm64 -L macos-only"; do
   has "${js%%:*}'s suite runs with DRYDOCK_REQUIRE_INPUTS=1" "$(step "${js%%:*}" "${js#*:}")" 'export DRYDOCK_REQUIRE_INPUTS=1'
 done
+# The linux job: a test that did not run fails it unless its allow-list names it and its last SKIP line is the reason given.
+lx=$(step linux "Every test that does not need a Mac runs")
+has "a test that did not run on Linux fails the job unless allowed" "$lx" \
+  'want="$(why "$t")" || { echo "::error::$t skipped on Linux without declaring that it needs macOS"; exit 1; }'
+has "Linux's allowed test must have skipped for its stated reason, its last SKIP line in LastTest.log" "$lx" \
+  'f && /^SKIP/ { s = $0 } END { print s }'"' \"\$LINUX_BUILD_DIR/Testing/Temporary/LastTest.log\""
+allowed=$(printf '%s\n' "$lx" | sed -n 's/^ *\([a-z0-9_]*\)) echo "\(SKIP[^"]*\)" ;;$/\1: \2/p')
+[ "$allowed" = "patch_equivalence_test: SKIP: DRYDOCK_PATCH_ORIGINALS is not set" ] \
+  && ok "Linux allows exactly one test not to run: equivalence runs in the 10.9 guest" || bad "Linux's allow-list is '$allowed'"
+has "Linux says why patch_equivalence_test may not run, and where it runs" "$lx" "#   patch_equivalence_test: "
 for t in verdict_javafx verdict_kotlin; do
+  lacks "the linux job's allow-list does not let $t skip" "$lx" "$t"
   lacks "the guest's allow-list does not let $t skip" "$vm" "$t"
   lacks "modern-smoke's allow-list does not let $t skip" "$(step modern-smoke 'shipyard-ctest --preset arm64 -L macos-only')" "$t"
 done

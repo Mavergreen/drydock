@@ -46,8 +46,29 @@ int wa_write_new(const char *in, const char *out, const uint8_t *buf, size_t siz
  * with the reason on stderr and nothing left behind. wa_commit renames the
  * temp onto `path` (0, or WA_FAILED with the temp removed); wa_abort removes
  * it. Either one ends the staging. */
-struct wa_staged { char *tmp, *target; };
+struct wa_staged { char *tmp, *target; unsigned flags; };
 int  wa_stage(const char *path, const uint8_t *buf, size_t size, struct wa_staged *out);
+
+/* wa_stage_with is wa_stage plus opt-in hardening; wa_stage is it with 0.
+ *  WA_KEEP_FLAGS   copy `path`'s st_flags (chflags) onto the temp, after the
+ *                  write and fsync. platform: Darwin only, a no-op elsewhere.
+ *                  UF_COMPRESSED is never copied: the temp holds plain bytes.
+ *                  A target carrying UF_IMMUTABLE, SF_IMMUTABLE, UF_APPEND or
+ *                  SF_APPEND is refused at stage, by name, since the rename
+ *                  would fail or the flag could not be restored by us.
+ *  WA_STRICT_OWNER when geteuid() is 0, a failed fchown fails the stage
+ *                  (nothing left behind); not root, it stays best-effort.
+ *  WA_SYNC_DIR     wa_commit fsyncs `path`'s directory after the rename. If
+ *                  that fsync fails the rename HAS happened: wa_commit says so
+ *                  on stderr and returns WA_FAILED, and the new content is in
+ *                  place and must not be rolled back as if it were not.
+ *                  platform: on Darwin it also makes both syncs, the temp's
+ *                  before the rename and the directory's after, F_FULLFSYNC,
+ *                  falling back to fsync where that is refused. */
+#define WA_KEEP_FLAGS   1u
+#define WA_STRICT_OWNER 2u
+#define WA_SYNC_DIR     4u
+int  wa_stage_with(const char *path, const uint8_t *buf, size_t size, unsigned flags, struct wa_staged *out);
 int  wa_commit(struct wa_staged *s);
 void wa_abort(struct wa_staged *s);
 /* wa_stage then wa_commit: `path` is either what it was or the whole new

@@ -331,10 +331,27 @@ jobs:
             > "$RUNNER_TEMP/ctest.log" 2>&1 || rc=$?
           cat "$RUNNER_TEMP/ctest.log"
           [ "$rc" -eq 0 ] || exit "$rc"
-          if grep -q 'did not run' "$RUNNER_TEMP/ctest.log"; then
-            echo "::error::a test skipped on Linux without declaring that it needs macOS"
+          # Allowed not to run here, each only for the reason its last SKIP line must give:
+          #   patch_equivalence_test: Apple's stock originals are never committed and nothing here has them; it runs in
+          #     the 10.9 guest (on-mavericks), on copies of the guest's own files at each manifest's base, and the
+          #     engine's unit tests run here
+          why() {
+            case "$1" in
+              patch_equivalence_test) echo "SKIP: DRYDOCK_PATCH_ORIGINALS is not set" ;;
+              *) return 1 ;;
+            esac
+          }
+          sed -n '/did not run:/,$s/^[[:space:]]*[0-9]* - \([^ ]*\) (.*/\1/p' "$RUNNER_TEMP/ctest.log" > "$RUNNER_TEMP/skipped"
+          if grep -q 'did not run' "$RUNNER_TEMP/ctest.log" && [ ! -s "$RUNNER_TEMP/skipped" ]; then
+            echo "::error::the did-not-run list names no test: has ctest's output changed?"
             exit 1
           fi
+          while read -r t; do
+            want="$(why "$t")" || { echo "::error::$t skipped on Linux without declaring that it needs macOS"; exit 1; }
+            said="$(awk -v t="$t" '$0 ~ "^[0-9]+/[0-9]+ Test: " t "$" { f = 1; next } f && /^<end of output>$/ { exit } f && /^SKIP/ { s = $0 } END { print s }' "$LINUX_BUILD_DIR/Testing/Temporary/LastTest.log")"
+            [ "$said" = "$want" ] || { echo "::error::$t did not run, saying '${said:-nothing}', not '$want'"; exit 1; }
+            echo "did not run, as allowed: $t ($said)"
+          done < "$RUNNER_TEMP/skipped"
 
       - name: The tests that need a Mac, each skipped with its reason
         run: |
@@ -417,7 +434,8 @@ jobs:
   # and 10.9's git is a Command Line Tools stub (the runner and Linux run those); and mantle_raise_test, whose
   # subject is an app in one maintainer's ~/Downloads, so it runs on that Mac alone; and jfx_natives_test, whose
   # inputs are JavaFX natives a maintainer names in DRYDOCK_JFX_EVIDENCE; and vnodeop_wrap_kxld_test, whose inputs
-  # are RecaulkKPI and macFUSE kexts a maintainer names in DRYDOCK_RECAULK_KPI and DRYDOCK_MACFUSE_KEXT; and objc_attest_codex,
+  # are RecaulkKPI and macFUSE kexts a maintainer names in DRYDOCK_RECAULK_KPI and DRYDOCK_MACFUSE_KEXT; and
+  # objc_attest_codex,
   # whose input is codex's kept repro in that maintainer's ~/Library/Caches; and objc_tail_codex, whose input is the
   # codex #52 artifact a maintainer names in DRYDOCK_CODEX_ARTIFACT; and resources_instantiate, which
   # instantiates converted nibs with AppKit and may need a window server session the guest's ctest lacks (unverified;
@@ -578,11 +596,17 @@ jobs:
                 echo "row did not run, as allowed: $r"
               done < "$TMPDIR/rows"
             }
-            must suite native
+            # patch_equivalence_test reads its originals from the guest's own / (13F1911, stock at every manifest's base):
+            # each target is copied into the test's scratch root and hash-checked against its base before anything is
+            # applied, and drydock-patch writes only under --root on that copy; the live /System is never written.
+            # A file at base is Apple's stock file, wherever it was read from (Apple's pkgs vouch for each base, by hand:
+            # tests/patch/fetch-originals.sh). REQUIRE makes a target that is missing or not at base fail by name.
+            # ctest hands it DRYDOCK_PATCH: this build's, then the installed one through DRYDOCK_TOOL_DIR's tool-dir.
+            must suite native DRYDOCK_PATCH_ORIGINALS=/ DRYDOCK_PATCH_REQUIRE_ORIGINALS=1
             # The installed tools: the suites are handed them, with this build's fixture helpers (tool_dir_test).
             shipyard-cmake --preset x86_64 -DDRYDOCK_TOOL_DIR="$INSTALLED"
             shipyard-cmake --build --preset x86_64
-            must suite installed DRYDOCK_TOOL_DIR="$INSTALLED"
+            must suite installed DRYDOCK_TOOL_DIR="$INSTALLED" DRYDOCK_PATCH_ORIGINALS=/ DRYDOCK_PATCH_REQUIRE_ORIGINALS=1
             must sh tests/characterize.sh "$NATIVE" check
             must sh tests/characterize.sh "$INSTALLED" check
             must sh tests/equivalence.sh produce "$INSTALLED" eq/inputs out/macos-x86_64

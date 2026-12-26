@@ -1,0 +1,18 @@
+# Wowfunhappy's patch, transcribed into drydock-patch's manifest format.
+format drydock-patch 1
+target /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
+source Wowfunhappy CC0:2026-12-25
+base sha256 69b34f4e7d116f7346ca1a099cac8c0d4d31f5d183699da2d01740751912ec2c 13F1911
+result sha256 edc9c67365d5ef3a0d03a696c7ada3c22731019b94fac4dc13076892fad87123
+signature removed
+group CVE-2017-2527 CVE-2018-4085
+hunk x86_64 0x10 20000000e0110000 1f000000d0110000
+hunk x86_64 0x1400 00000000000000000000000000 83ff047705e9309c000031c0c3
+hunk x86_64 0x8cfd8 0f4fd8 0f47d8
+hunk x86_64 0x8d6ad 0f4ff0 0f47f0
+hunk x86_64 0x14c5ab e88aeaebff e8504eebff
+hunk i386 0x10 210000001c100000 200000000c100000
+hunk i386 0x1100 00000000000000000000000000 83f9047705e941a9000031c0c3
+hunk i386 0x97cd8 0f4fd0 0f47d0
+hunk i386 0x983cf 0f4fd0 0f47d0
+hunk i386 0x166334 e81257eaff e8c7ade9ff

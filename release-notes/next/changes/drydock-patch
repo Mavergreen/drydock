@@ -1,0 +1,1 @@
+drydock-patch applies and removes hash-verified, same-size byte patches to Apple system Mach-O files from per-target manifests, checking every file before it replaces any.

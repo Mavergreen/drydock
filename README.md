@@ -41,7 +41,7 @@ Earlier compilers and SDKs, CMake 3.16 and modern macOS are UNVERIFIED.
 
 Leave `DRYDOCK_STANDALONE` unset for the family presets, release compatibility
 checks, Linux build, updater and full suite. Use the family build or a release
-for `drydock-objc`, `drydock-resources`, `drydock-verdict` and `drydock-xcode`. Full offline
+for `drydock-objc`, `drydock-patch`, `drydock-resources`, `drydock-verdict` and `drydock-xcode`. Full offline
 builds still need local validation of pinned Jansson, clang22 and reference
 inputs. For example, running `sh scripts/objc-reference-set.sh verify reference/objc`
 in the checkout without staging Shipyard scripts exited 1 with
@@ -141,6 +141,10 @@ drydock-objc analyze --artifact MyApp.app/Contents/MacOS/MyApp --root MyApp.app 
 ### Ask whether an app is ready to try on 10.9
 
 `drydock-verdict MyApp.app` prints `MyApp.app: ready to try`, or every blocker it finds with a remedy; `--report verdict.json` writes them as canonical JSON.
+
+### Patch a Mavericks system file from a manifest
+
+`drydock-patch --root DIR apply MANIFEST...` applies same-size byte patches to Apple system Mach-O files, checking each file's SHA-256 before and after, and `remove` takes them back out. `status` says whether each target is at its base, patched, or neither; `verify` checks everything and writes nothing. Run it against a staged tree with `--root`, never a live system; each manifest is a test fixture, and only the tool is installed. See `man drydock-patch`.
 
 ### List what an Xcode project builds
 

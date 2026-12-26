@@ -139,3 +139,26 @@ matched the two copies into `share/doc/drydock/`.
 
 These selector checks were run on Mac OS X 10.9.5 with Git 2.56.1. Packaging
 and installation were not run for this source-only split.
+
+## Wowfunhappy's patch manifests
+
+`tests/patch/manifests/` holds 21 `drydock-patch` manifests, one per target. Each is one of Wowfunhappy's
+patches, transcribed into the manifest format: the offsets and patch bytes, resolved against Apple's
+stock 13F1911 file; the SHA-256 of his patched file as `result`; the stock file's SHA-256 as `base`; and
+a `source` line crediting him and the terms he gave it under.
+
+The manifests are Wowfunhappy's patches, given to us under CC0 on 2026-12-25, as he gave
+Mavericks-Porting-Resources
+([issue #4](https://github.com/Wowfunhappy/Mavericks-Porting-Resources/issues/4)). That covers each
+patch's file, offsets and before and after bytes, the checksums and CVE lists, and credit to him. Nothing
+else of his is committed: no prose and no script text.
+
+No Apple files are committed. Each hunk carries the original bytes it replaces (`verify` and `remove`
+need them) and the bytes that replace them, about 17 KB of Apple's bytes across the 21 manifests. The
+originals the checks read are Apple's files, cached outside the repo: from the 10.9.5
+Combo and Security Update 2016-004 packages, and, for StreamingZip and ColorSync, which neither
+carries, from `Packages/BaseSystemBinaries.pkg` inside Apple's 10.9.5 (13F34) InstallESD.dmg, as
+`longboat media fetch 10.9` downloads and checks it. Each package and the image are pinned by SHA-256 in
+`tests/patch/apple-packages.txt`. Each of the two originals from that package has the same SHA-256 as the
+file on a stock 13F1911 system. For ColorSync, that package's own BOM records a CRC that does not match
+the file in its payload; the payload is what is installed, and it is the manifest's `base`.

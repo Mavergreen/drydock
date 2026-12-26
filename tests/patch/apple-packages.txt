@@ -1,0 +1,11 @@
+# NAME URL SHA256 SIGNER-or-pinned-by-hand
+# Apple's flat component .pkgs on swcdn (the 10.9 sucatalog's own URLs). Both are signed "Software Update", which
+# verify-apple-pkg.sh refuses, so each is pinned by SHA-256 alone.
+# A pkg that is only inside a disk image has, for URL, longboat-media:VERSION:DMG-SHA256:PATH-IN-DMG: the image is the
+# one `longboat media fetch VERSION` downloads and checks against DMG-SHA256, and PATH-IN-DMG is the pkg inside it.
+# fetch-originals.sh does not open images: the pkg is taken out by hand (hdiutil, read-only) into its cache.
+# BaseSystemBinaries.pkg, in 10.9.5's (13F34) InstallESD.dmg, carries no signature of its own (pkgutil
+# --check-signature: "no signature"), so it is pinned by SHA-256, vouched for by the image's pin.
+OSXUpdCombo10.9.5 https://swcdn.apple.com/content/downloads/41/12/041-84840-A_9NPY3QLRS5/ra9ws3o97ddxpk5terpvq4j7994ex3582a/OSXUpdCombo10.9.5.pkg 4c098738e57bab188aeedf8c7a6498a2c8ef004ff061e752decfe6c806d75452 pinned-by-hand
+SecUpd2016-004Mavericks https://swcdn.apple.com/content/downloads/63/01/041-88446-A_AI0EXM8N26/wlglj8xbhacww0zt8rtv5n1o9dkpl72ozq/SecUpd2016-004Mavericks.pkg fd71517772928b35e773276b300ef30e0d264ed9d030bf3862625cab5513d1b5 pinned-by-hand
+BaseSystemBinaries longboat-media:10.9:c861fd59e82bf777496809a0d2a9b58f66691ee56738031f55874a3fe1d7c3ff:Packages/BaseSystemBinaries.pkg c62d8d444f8f205b652eeb172b553a7827dc79abfd8965a77885c4efbb6fd521 pinned-by-hand

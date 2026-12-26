@@ -188,6 +188,60 @@ static void test_staging_in_a_read_only_dir_fails_cleanly(void) {
     unlink(f); rmdir(d);
 }
 
+static void test_sync_dir_replaces_and_keeps_the_mode(void) {
+    char f[600];
+    struct wa_staged s;
+    struct stat st;
+    path_in(f, sizeof f, "synced");
+    put(f, "OLD", 0640);
+    int before = entries();
+    CHECK(wa_stage_with(f, (const uint8_t *)"NEWER", 5, WA_SYNC_DIR, &s) == 0 && s.flags == WA_SYNC_DIR, "WA_SYNC_DIR stages and records its flags");
+    CHECK(wa_commit(&s) == 0 && is(f, "NEWER"), "and commits, with the directory fsynced");
+    CHECK(stat(f, &st) == 0 && (st.st_mode & 07777) == 0640, "the file keeps its mode (got %o)", (unsigned)(st.st_mode & 07777));
+    CHECK(entries() == before, "no temp file remains");
+    unlink(f);
+}
+
+static void test_strict_owner_is_for_root_only(void) {
+    char f[600];
+    struct wa_staged s;
+    if (geteuid() == 0) { printf("SKIP: strict owner as non-root: running as root (the root path is tested by hand in the guest)\n"); return; }
+    path_in(f, sizeof f, "strict");
+    put(f, "OLD", 0644);
+    CHECK(wa_stage_with(f, (const uint8_t *)"NEW", 3, WA_STRICT_OWNER, &s) == 0, "WA_STRICT_OWNER still stages when not root");
+    CHECK(wa_commit(&s) == 0 && is(f, "NEW"), "and commits");
+    unlink(f);
+}
+
+#ifdef __APPLE__
+static void test_keep_flags(void) {
+    char f[600];
+    struct wa_staged s;
+    struct stat st;
+    path_in(f, sizeof f, "flagged");
+    put(f, "OLD", 0644);
+    CHECK(chflags(f, UF_NODUMP) == 0, "setup: chflags UF_NODUMP");
+    CHECK(wa_replace(f, (const uint8_t *)"NEW", 3) == 0 && stat(f, &st) == 0 && !(st.st_flags & UF_NODUMP), "without WA_KEEP_FLAGS the flag is lost");
+    CHECK(chflags(f, UF_NODUMP) == 0, "setup: chflags again");
+    CHECK(wa_stage_with(f, (const uint8_t *)"NEW2", 4, WA_KEEP_FLAGS, &s) == 0 && wa_commit(&s) == 0, "WA_KEEP_FLAGS replaces the file");
+    CHECK(is(f, "NEW2") && stat(f, &st) == 0 && (st.st_flags & UF_NODUMP), "and the flag is kept");
+    chflags(f, 0); unlink(f);
+}
+
+static void test_keep_flags_refuses_immutable(void) {
+    char f[600];
+    struct wa_staged s;
+    int before;
+    path_in(f, sizeof f, "immutable");
+    put(f, "OLD", 0644);
+    CHECK(chflags(f, UF_IMMUTABLE) == 0, "setup: chflags UF_IMMUTABLE");
+    before = entries();
+    CHECK(wa_stage_with(f, (const uint8_t *)"NEW", 3, WA_KEEP_FLAGS, &s) == WA_FAILED, "WA_KEEP_FLAGS refuses an immutable target");
+    CHECK(entries() == before && is(f, "OLD"), "and leaves nothing behind");
+    chflags(f, 0); unlink(f);
+}
+#endif
+
 int main(void) {
     const char *tmp = getenv("TMPDIR");
     snprintf(g_dir, sizeof g_dir, "%s/atomic_write_test.%d", tmp ? tmp : "/tmp", (int)getpid());
@@ -199,6 +253,12 @@ int main(void) {
     test_replace_keeps_the_files_mode();
     test_staged_files_change_nothing_until_committed();
     test_staging_in_a_read_only_dir_fails_cleanly();
+    test_sync_dir_replaces_and_keeps_the_mode();
+    test_strict_owner_is_for_root_only();
+#ifdef __APPLE__
+    test_keep_flags();
+    test_keep_flags_refuses_immutable();
+#endif
     rmdir(g_dir);
     printf("atomic_write_test: %d failure(s)\n", fails);
     return fails ? 1 : 0;

@@ -365,6 +365,17 @@ if(APPLE)
   mavericks_assert_binary_compatible(drydock-verdict)
 endif()
 
+# drydock-patch: hash-verified same-size patches to Apple system Mach-O files, from manifests. It links only the core.
+add_executable(drydock-patch cli/drydock-patch.c)
+target_include_directories(drydock-patch PRIVATE src)
+set_target_properties(drydock-patch PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(drydock-patch PRIVATE -O2 -Wall -Wextra -Werror)
+target_compile_definitions(drydock-patch PRIVATE DRYDOCK_PATCH_VERSION="${MAVERICKS_VERSION}")
+target_link_libraries(drydock-patch PRIVATE drydockcore)
+if(APPLE)
+  mavericks_assert_binary_compatible(drydock-patch)
+endif()
+
 # spec: drydock-objc finds its reference set at realpath(binary)/../../share/drydock/objc/reference, and
 #       drydock-resources finds that and its own at realpath(binary)/../../share/drydock/resources/reference; analyze
 #       --overlay NAME is a directory of realpath(binary)/../../share/drydock/objc/overlays.
@@ -372,6 +383,7 @@ install(TARGETS drydock-objc RUNTIME DESTINATION bin)
 install(TARGETS drydock-resources RUNTIME DESTINATION bin)
 install(TARGETS drydock-xcode RUNTIME DESTINATION bin)
 install(TARGETS drydock-verdict RUNTIME DESTINATION bin)
+install(TARGETS drydock-patch RUNTIME DESTINATION bin)
 install(DIRECTORY "reference/objc/" DESTINATION share/drydock/objc/reference)
 install(DIRECTORY "reference/objc-overlays/" DESTINATION share/drydock/objc/overlays)
 install(DIRECTORY "reference/resources/" DESTINATION share/drydock/resources/reference)
@@ -416,6 +428,7 @@ if(DRYDOCK_TOOL_DIR STREQUAL "")
   set(DRYDOCK_RESOURCES_EXE "$<TARGET_FILE:drydock-resources>")
   set(DRYDOCK_XCODE_EXE "$<TARGET_FILE:drydock-xcode>")
   set(DRYDOCK_VERDICT_EXE "$<TARGET_FILE:drydock-verdict>")
+  set(DRYDOCK_PATCH_EXE "$<TARGET_FILE:drydock-patch>")
 else()
   set(DRYDOCK_BIN "${CMAKE_BINARY_DIR}/tool-dir")
   set(DRYDOCK_DMR "${DRYDOCK_BIN}/drydock-macho-rewrite")
@@ -423,6 +436,7 @@ else()
   set(DRYDOCK_RESOURCES_EXE "${DRYDOCK_BIN}/drydock-resources")
   set(DRYDOCK_XCODE_EXE "${DRYDOCK_BIN}/drydock-xcode")
   set(DRYDOCK_VERDICT_EXE "${DRYDOCK_BIN}/drydock-verdict")
+  set(DRYDOCK_PATCH_EXE "${DRYDOCK_BIN}/drydock-patch")
   set(helpers "")
   foreach(h IN LISTS DRYDOCK_TOOL_HELPERS)
     list(APPEND helpers "$<TARGET_FILE:${h}>")
@@ -605,7 +619,7 @@ if(NOT APPLE)
   # platform: non-Apple only -- the built ELF executables against the Linux archive's glibc floor. Not registered
   # on macOS, so the 10.9 guest's did-not-run allowlist never meets it; on an old-glibc host it SKIPs (77).
   drydock_add_test(NAME linux_glibc_floor_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/linux_glibc_floor_test.sh
-    "${DRYDOCK_DMR}" "${DRYDOCK_OBJC_EXE}" "${DRYDOCK_RESOURCES_EXE}" "${DRYDOCK_VERDICT_EXE}" "${DRYDOCK_XCODE_EXE}")
+    "${DRYDOCK_DMR}" "${DRYDOCK_OBJC_EXE}" "${DRYDOCK_RESOURCES_EXE}" "${DRYDOCK_VERDICT_EXE}" "${DRYDOCK_PATCH_EXE}" "${DRYDOCK_XCODE_EXE}")
 endif()
 
 # The hardware gate every test is launched through.
@@ -954,6 +968,51 @@ target_compile_options(fat_test PRIVATE -O2 -Wall -Wextra)
 target_link_libraries(fat_test PRIVATE drydockcore)
 drydock_add_test(NAME fat_test COMMAND fat_test)
 set_tests_properties(fat_test PROPERTIES ENVIRONMENT "MallocScribble=1;DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>")
+
+# dd_sha256_hex against the FIPS 180-2 vectors; it moved here from
+# drydock-resources so drydock-patch hashes with the same code.
+add_executable(sha256hex_test tests/sha256hex_test.c)
+target_compile_options(sha256hex_test PRIVATE -O2 -Wall -Wextra)
+target_link_libraries(sha256hex_test PRIVATE drydockcore)
+drydock_add_test(NAME sha256hex_test COMMAND sha256hex_test)
+
+# src/macho_walk.c over images built in memory (32- and 64-bit); no fixtures.
+add_executable(macho_walk_test tests/macho_walk_test.c)
+target_compile_options(macho_walk_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(macho_walk_test PRIVATE drydockcore)
+drydock_add_test(NAME macho_walk_test COMMAND macho_walk_test)
+
+# src/patch_manifest.c: every refusal, and a good manifest, written to a temp dir.
+add_executable(patch_manifest_test tests/patch_manifest_test.c)
+target_compile_options(patch_manifest_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(patch_manifest_test PRIVATE drydockcore)
+drydock_add_test(NAME patch_manifest_test COMMAND patch_manifest_test)
+
+# src/patch_engine.c: dp_run over fat (via makefat) and thin images under a
+# temp --root, with manifests and hashes made by the test.
+add_executable(patch_engine_test tests/patch_engine_test.c)
+target_compile_options(patch_engine_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(patch_engine_test PRIVATE drydockcore)
+drydock_add_test(NAME patch_engine_test COMMAND patch_engine_test)
+set_tests_properties(patch_engine_test PROPERTIES ENVIRONMENT "DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>")
+
+# drydock-patch end to end: a tiny image writer, then the verbs over thin and fat targets under a temp --root.
+# platform: host-agnostic -- the images are built here and never run.
+add_executable(patch_image tests/patch_image.c)
+target_include_directories(patch_image PRIVATE src)
+target_compile_options(patch_image PRIVATE -O2 -Wall -Wextra -Werror)
+drydock_add_test(NAME patch_cli_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/patch_cli_test.sh)
+set_tests_properties(patch_cli_test PROPERTIES SKIP_RETURN_CODE 77
+  ENVIRONMENT "DRYDOCK_PATCH=${DRYDOCK_PATCH_EXE};DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>;DRYDOCK_PATCH_IMAGE=$<TARGET_FILE:patch_image>")
+# platform: host-agnostic -- tests/patch/originals.txt and apple-packages.txt, offline: well formed, and every row's BASE-SHA256 is its manifest's base.
+drydock_add_test(NAME patch_originals_table_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/patch_originals_table_test.sh)
+# platform: host-agnostic -- drydock-patch on Apple's stock originals (DRYDOCK_PATCH_ORIGINALS, outside the repo), under
+# a temp --root; skips (77) without them, or with any not at its base. The 10.9 guest job passes / and
+# DRYDOCK_PATCH_REQUIRE_ORIGINALS=1: copies of the guest's own files, which must be at base, and run there it must pass.
+# The linux job allows its skip by its exact reason.
+drydock_add_test(NAME patch_equivalence_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/patch_equivalence_test.sh)
+set_tests_properties(patch_equivalence_test PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "DRYDOCK_PATCH=${DRYDOCK_PATCH_EXE}")
+set_property(TEST patch_equivalence_test APPEND PROPERTY LABELS apple-originals)
 
 # Hermetic tests for src/edit.c's execution model -- statements apply in
 # order, a failure part-way writes nothing, a dry run writes nothing but still
