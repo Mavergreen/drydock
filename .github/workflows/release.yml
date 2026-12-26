@@ -778,6 +778,7 @@ jobs:
           #   raise_oracle_counts_test: the same corpus
           #   hdrref_table_rule_test: the same corpus, x86_64 slices; on-mavericks runs all three
           #   raise_runs_test: it raises and runs 10.9's own libraries and programs
+          #   codesig_sweep_test: its oracle is 10.9's codesign, on 10.9's own programs; on-mavericks runs it
           #   weak_def_runs_test: it runs a program under 10.9's dyld2, whose weak-definition coalescing it pins
           #   import_weaken_runs_test: it runs a program under 10.9's dyld, whose lazy binder ignores weak imports
           #   mantle_raise_test: its subject is an app in one maintainer's ~/Downloads
@@ -800,6 +801,7 @@ jobs:
               raise_oracle_counts_test) echo "SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own" ;;
               hdrref_table_rule_test) echo "SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own" ;;
               raise_runs_test) echo "SKIP: these are 10.9's libraries and programs; this is not 10.9" ;;
+              codesig_sweep_test) echo "SKIP: these are 10.9's programs and codesign; this is not 10.9" ;;
               weak_def_runs_test) echo "SKIP: dyld2's weak-definition coalescing is 10.9's; this is not 10.9" ;;
               import_weaken_runs_test) echo "SKIP: a lazy bind's weak-import handling is 10.9's dyld; this is not 10.9" ;;
               mantle_raise_test) echo "SKIP: */Downloads/OpenCode.app/Contents/Frameworks/Mantle.framework/Versions/A/Mantle is absent" ;;

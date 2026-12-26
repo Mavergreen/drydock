@@ -1,0 +1,1 @@
+drydock-codesign verify says, on any host, whether a Mach-O file's code signature matches it, and whether 10.9 enforces that signature.

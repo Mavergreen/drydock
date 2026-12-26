@@ -357,6 +357,7 @@ raise_corpus_test: SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own
 raise_oracle_counts_test: SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own
 hdrref_table_rule_test: SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own
 raise_runs_test: SKIP: these are 10.9's libraries and programs; this is not 10.9
+codesig_sweep_test: SKIP: these are 10.9's programs and codesign; this is not 10.9
 weak_def_runs_test: SKIP: dyld2's weak-definition coalescing is 10.9's; this is not 10.9
 import_weaken_runs_test: SKIP: a lazy bind's weak-import handling is 10.9's dyld; this is not 10.9
 mantle_raise_test: SKIP: */Downloads/OpenCode.app/Contents/Frameworks/Mantle.framework/Versions/A/Mantle is absent
@@ -371,7 +372,7 @@ has "... or of 10.9's corpus" "$two" "is absent; the corpus is 10.9's own images
 has "rebase_oracle_test may not run, for want of dyldinfo" "$two" "SKIP: no dyldinfo here"
 has "... or of 10.9's corpus" "$two" "SKIP: /usr/lib holds no dylibs here; the corpus is 10.9's own"
 for t in resources_instantiate resources_macfuse_pane objc_attest_codex objc_tail_codex objc_reference_set objc_reference_rebuild objc_iterm2_acceptance codesign_order_test \
-         raise_corpus_test raise_oracle_counts_test hdrref_table_rule_test raise_runs_test weak_def_runs_test import_weaken_runs_test mantle_raise_test \
+         raise_corpus_test raise_oracle_counts_test hdrref_table_rule_test raise_runs_test codesig_sweep_test weak_def_runs_test import_weaken_runs_test mantle_raise_test \
          jfx_natives_test vnodeop_wrap_kxld_test legacysupport_rename_test x86len_oracle_test rebase_oracle_test; do
   has "the runner says why $t may not run" "$su" "#   $t: "
 done

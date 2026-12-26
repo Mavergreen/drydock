@@ -13,7 +13,7 @@ pass() { echo "PASS $1"; }
 flunk() { echo "FAIL $1"; fails=$((fails + 1)); }
 
 mkdir -p "$T/in/objc/root/bin" "$T/bin"
-for f in fixture.macho libimpl.dylib impl.o impl-fat.o user.o chained-x86_64.dylib chained-arm64.dylib \
+for f in fixture.macho libimpl.dylib libsigned.dylib impl.o impl-fat.o user.o chained-x86_64.dylib chained-arm64.dylib \
          libimpl-ar.a libimpl-libtool.a collections.nib objc/root/bin/classify; do
   echo "placeholder $f" > "$T/in/$f"
 done
@@ -31,6 +31,11 @@ cat > "$T/bin/drydock-resources" <<'EOF'
 [ "$1" = dump ] && { echo "dump of $2"; exit 0; }
 while [ $# -gt 1 ]; do [ "$1" = --report ] && { echo '{"findings": 1}' > "$2"; }; shift; done
 echo "resources $1"; exit 1
+EOF
+cat > "$T/bin/drydock-codesign" <<'EOF'
+#!/bin/sh
+echo "codesign $*"
+[ "$2" != fixture.macho ]
 EOF
 cat > "$T/bin/drydock-xcode" <<'EOF'
 #!/bin/sh

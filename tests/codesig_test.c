@@ -1,13 +1,19 @@
 /*
  * tests/codesig_test.c -- hermetic tests for src/codesig.c and for the SHA-1
  * that linux/include supplies. Expected bytes are written out here, and page
- * hashes are recomputed here, never taken from what src/codesig.c wrote.
+ * hashes are recomputed here, never taken from what src/codesig.c wrote. Every image mcs_read is given ends at a
+ * PROT_NONE page, and so does its signature: a read past either faults.
  */
+#define _DARWIN_C_SOURCE
+#define _DEFAULT_SOURCE
 #include "codesig.h"
+#include "codesig_image.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 void linux_sha1(const unsigned char *data, size_t len, size_t step, unsigned char *md);
 
@@ -239,6 +245,423 @@ static void build_is_deterministic(void) {
     free(code);
 }
 
+/* ---- mcs_read ---- */
+
+static void put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
+}
+
+static mcs_info read_image(const uint8_t *image, size_t size) {
+    static uint8_t *guard;      /* the PROT_NONE page */
+    static size_t span;
+    mi_image im;
+    mcs_info got;
+    if (!guard) {
+        size_t page = (size_t)sysconf(_SC_PAGESIZE);
+        uint8_t *m;
+        span = 65536 > page ? 65536 : page;
+        m = mmap(NULL, span + page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (m == MAP_FAILED || mprotect(m + span, page, PROT_NONE) != 0) { perror("codesig_test: mmap"); exit(1); }
+        guard = m + span;
+    }
+    memset(&got, 0xff, sizeof got);
+    if (size > span || size % 8) { printf("FAIL: an image of %d bytes\n", (int)size); exit(1); }
+    memcpy(guard - size, image, size);
+    if (mi_wrap(guard - size, size, &im) != 0) { printf("FAIL: the image is no Mach-O\n"); exit(1); }
+    mcs_read(&im, &got);
+    CHECK(memchr(got.why, 0, sizeof got.why) && memchr(got.identifier, 0, sizeof got.identifier), "a string without its NUL");
+    return got;
+}
+
+typedef struct { uint8_t *b, *sig, *one, *req, *two, *cms; size_t size; } image;
+
+static image new_image(int sha1_only) {
+    static uint8_t req[64];
+    mcs_params p = { "a.b" };
+    image m;
+    p.requirements = req;
+    p.requirements_len = mcs_requirement_identifier("a.b", req, sizeof req);
+    p.sha1_only = sha1_only;
+    m.b = ci_image(&p, &m.size);
+    m.sig = m.b + CI_LIMIT;
+    m.one = m.sig + be32(m.sig + 16);
+    m.req = m.sig + be32(m.sig + 24);
+    m.two = sha1_only ? NULL : m.sig + be32(m.sig + 32);
+    m.cms = m.sig + be32(m.sig + (sha1_only ? 32 : 40));
+    return m;
+}
+
+/* Reads m, wants `state` with `why` in its reason, and frees m. */
+#define EXPECT(m, want, reason, label) do { \
+    mcs_info g_ = read_image((m).b, (m).size); \
+    CHECK(g_.state == (want), "%s: state %d (%s), not %d", label, g_.state, g_.why, (int)(want)); \
+    CHECK((want) != g_.state || strstr(g_.why, reason), "%s: the reason is '%s', not '%s'", label, g_.why, reason); \
+    free((m).b); } while (0)
+
+static void read_valid(void) {
+    static const char plist[] = "plist";
+    size_t size, i;
+    uint8_t *b = ci_image(NULL, &size);
+    mcs_info got = read_image(b, size);
+    CHECK(got.state == MCS_NONE && !got.identifier[0] && !got.why[0] && !got.sha1 && !got.sha256 && !got.cms,
+          "an unsigned image: state %d", got.state);
+    free(b);
+    for (i = 0; i < 16; i++) {
+        mcs_params p = { "org.example.t" };
+        uint8_t req[64];
+        if (i & 1) p.sha1_only = 1;
+        if (i & 2) { p.info_plist = (const uint8_t *)plist; p.info_plist_len = 5; }
+        if (i & 4) p.room = 9000;
+        if (i & 8) { p.requirements = req; p.requirements_len = mcs_requirement_identifier("org.example.t", req, sizeof req); }
+        b = ci_image(&p, &size);
+        got = read_image(b, size);
+        CHECK(got.state == MCS_VALID && !got.why[0], "signature %d: state %d (%s)", (int)i, got.state, got.why);
+        CHECK(got.sha1 == 1 && got.sha256 == !(i & 1), "signature %d: sha1 %d, sha256 %d", (int)i, got.sha1, got.sha256);
+        CHECK(got.flags == 2 && !got.cms && !got.entitlements, "signature %d: flags %x, cms %d", (int)i, got.flags, got.cms);
+        CHECK(strcmp(got.identifier, "org.example.t") == 0, "signature %d: identifier %s", (int)i, got.identifier);
+        free(b);
+    }
+}
+
+static void read_longest_identifier(void) {
+    char id[MCS_ID_MAX + 1], longer[MCS_ID_MAX + 2];
+    mcs_params p = { id };
+    size_t size;
+    uint8_t *b;
+    mcs_info got;
+    memset(id, 'i', MCS_ID_MAX);
+    id[MCS_ID_MAX] = 0;
+    b = ci_image(&p, &size);
+    got = read_image(b, size);
+    CHECK(got.state == MCS_VALID && strcmp(got.identifier, id) == 0, "an identifier of 255 bytes: %s", got.why);
+    free(b);
+    p.identifier = longer;
+    memset(longer, 'i', sizeof longer - 1);
+    longer[sizeof longer - 1] = 0;
+    b = ci_image(&p, &size);
+    got = read_image(b, size);
+    CHECK(got.state == MCS_MALFORMED && strstr(got.why, "over 255 bytes"), "an identifier of 256 bytes: state %d (%s)", got.state, got.why);
+    free(b);
+}
+
+/* The SHA-256 directory in slot 0 and no other. */
+static image sha256_alone(void) {
+    image m = new_image(0);
+    memcpy(m.sig + 16, m.sig + 32, 4);
+    put32(m.sig + 28, 0x20000);         /* a slot that means nothing here */
+    return m;
+}
+
+static void read_sha256_alone(void) {
+    image m = sha256_alone();
+    mcs_info got = read_image(m.b, m.size);
+    CHECK(got.state == MCS_VALID && !got.sha1 && got.sha256, "SHA-256 alone: state %d (%s), sha1 %d, sha256 %d",
+          got.state, got.why, got.sha1, got.sha256);
+    free(m.b);
+}
+
+static void read_stale(void) {
+    int alone;
+    for (alone = 0; alone < 2; alone++) {
+        image m = new_image(alone);
+        mcs_info got;
+        m.b[2 * 4096 + 17] ^= 1;
+        got = read_image(m.b, m.size);
+        CHECK(got.state == MCS_STALE && strcmp(got.why, "page 2") == 0, "a byte in page 2: state %d (%s)", got.state, got.why);
+        CHECK(strcmp(got.identifier, "a.b") == 0 && got.flags == 2 && got.sha1 && got.sha256 == !alone,
+              "a stale signature is still described: %s, flags %x", got.identifier, got.flags);
+        free(m.b);
+    }
+    { image m = new_image(0); m.b[CI_LIMIT - 1] ^= 1; EXPECT(m, MCS_STALE, "page 3", "the last byte signed"); }
+    { image m = new_image(0); m.two[be32(m.two + 16) + 32] ^= 1; EXPECT(m, MCS_STALE, "page 1", "a SHA-256 page hash alone"); }
+    { image m = new_image(0); m.req[be32(m.req + 4) - 1] ^= 1; EXPECT(m, MCS_STALE, "requirements", "a changed requirements blob"); }
+    { image m = new_image(0); m.two[be32(m.two + 16) - 64] ^= 1; EXPECT(m, MCS_STALE, "requirements", "a SHA-256 requirements hash alone"); }
+}
+
+static void set_both(image *m, size_t field, uint32_t v) {
+    put32(m->one + field, v);
+    put32(m->two + field, v);
+}
+
+static void read_coverage(void) {
+    { image m = new_image(0); set_both(&m, 32, 4096); set_both(&m, 28, 1);
+      EXPECT(m, MCS_STALE, "covers 4096 of 12544 bytes", "a directory of the first page"); }
+    { image m = new_image(0); set_both(&m, 32, 0); set_both(&m, 28, 0); EXPECT(m, MCS_STALE, "covers 0 of", "a directory of nothing"); }
+    { image m = new_image(0); set_both(&m, 28, 3); EXPECT(m, MCS_MALFORMED, "3 page hashes", "a page hash too few"); }
+    { image m = new_image(0); put32(m.two + 28, 3); EXPECT(m, MCS_MALFORMED, "3 page hashes", "a page hash too few, SHA-256 alone"); }
+}
+
+static void read_page_size(void) {
+    static const uint8_t sizes[] = { 0, 14, 31 };
+    size_t i;
+    for (i = 0; i < 3; i++) {       /* each makes one page of the whole code */
+        image m = new_image(1);
+        m.one[39] = sizes[i];
+        put32(m.one + 28, 1);
+        CC_SHA1(m.b, CI_LIMIT, m.one + be32(m.one + 16));
+        EXPECT(m, MCS_VALID, "", "one page for the whole file");
+    }
+    { image m = new_image(1); m.one[39] = 0; put32(m.one + 28, 1); EXPECT(m, MCS_STALE, "page 0", "one page for the whole file, its hash wrong"); }
+    { image m = new_image(1); m.one[39] = 0; EXPECT(m, MCS_MALFORMED, "4 page hashes", "one page, four hashes"); }
+    { image m = new_image(1); m.one[39] = 32; EXPECT(m, MCS_MALFORMED, "page size", "a page size of 2^32"); }
+    { image m = new_image(1); m.one[39] = 0xff; EXPECT(m, MCS_MALFORMED, "page size", "a page size of 2^255"); }
+}
+
+static void read_identifier(void) {
+    { image m = new_image(0); m.one[49] = '\n'; EXPECT(m, MCS_MALFORMED, "control byte", "a newline in the identifier"); }
+    { image m = new_image(0); m.one[49] = 0x7f; EXPECT(m, MCS_MALFORMED, "control byte", "a DEL in the identifier"); }
+    { image m = new_image(0); m.one[48] = 0; EXPECT(m, MCS_MALFORMED, "empty identifier", "no identifier"); }
+    { image m = new_image(0); m.two[48] = 'z'; EXPECT(m, MCS_MALFORMED, "identifiers differ", "two identifiers"); }
+    { image m = new_image(0); memset(m.one + 48, 'a', be32(m.one + 4) - 48);
+      EXPECT(m, MCS_MALFORMED, "identifier does not end", "an identifier without its NUL"); }
+    {
+        mcs_params p = { "a.b" };
+        image m;
+        uint8_t *d;
+        p.room = 0;
+        m.b = ci_image(&p, &m.size);
+        d = m.b + CI_LIMIT + be32(m.b + CI_LIMIT + 16);
+        put32(d + 20, 47);
+        EXPECT(m, MCS_MALFORMED, "lies in the fixed header or past", "an identifier inside the fixed header");
+    }
+}
+
+static void read_unsupported(void) {
+    { image m = new_image(1); m.one[37] = 3; EXPECT(m, MCS_MALFORMED, "unsupported hash type 3", "SHA-256 cut to 20 bytes"); }
+    { image m = new_image(1); m.one[36] = 32; EXPECT(m, MCS_MALFORMED, "hash size 32", "a SHA-1 of 32 bytes"); }
+    { image m = new_image(1); put32(m.one + 44, 48); EXPECT(m, MCS_MALFORMED, "unsupported scatter vector", "a scatter vector"); }
+    { image m = new_image(1); put32(m.one + 8, 0x20400); EXPECT(m, MCS_MALFORMED, "fixed header", "a longer header claimed"); }
+    { image m = new_image(1); put32(m.one + 8, 0x30000); EXPECT(m, MCS_MALFORMED, "unsupported version", "version 0x30000"); }
+    { image m = new_image(1); put32(m.one + 8, 0); EXPECT(m, MCS_MALFORMED, "unsupported version", "version 0"); }
+}
+
+static void read_index(void) {
+    { image m = new_image(0); put32(m.sig + 8, 0xffffffffu); EXPECT(m, MCS_MALFORMED, "index", "an index of 2^32 - 1"); }
+    { image m = new_image(0); put32(m.sig, 0xfade0cc1u); EXPECT(m, MCS_MALFORMED, "superblob", "a detached signature's magic"); }
+    { image m = new_image(0); put32(m.sig + 12, 0x20000); EXPECT(m, MCS_MALFORMED, "no CodeDirectory in slot 0", "only an alternate"); }
+    { image m = new_image(0); put32(m.sig + 28, 0); EXPECT(m, MCS_MALFORMED, "slot 0x0 twice", "two directories in slot 0"); }
+    { image m = new_image(0); put32(m.sig + 28, 0x10000); memcpy(m.sig + 32, m.sig + 40, 4);
+      EXPECT(m, MCS_MALFORMED, "slot 0x10000 twice", "two CMS wrappers"); }
+    { image m = new_image(0); put32(m.sig + 24, 12); EXPECT(m, MCS_MALFORMED, "slot 0x2 lies outside", "a blob in the index"); }
+    { image m = new_image(0); put32(m.one + 32, 4096); put32(m.one + 28, 1); put32(m.two + 8, 0);
+      EXPECT(m, MCS_MALFORMED, "unsupported version", "a stale directory and a malformed one"); }
+    { image m = new_image(0); put32(m.sig + 20, 0x20000); EXPECT(m, MCS_MALFORMED, "slot 0x2 has a hash and no blob", "requirements left out"); }
+    { image m = new_image(0); put32(m.sig + 36, 5); EXPECT(m, MCS_MALFORMED, "slot 0x5 has a blob and no hash", "entitlements nothing covers"); }
+    { image m = new_image(0); put32(m.one, 0xfade0c03u); EXPECT(m, MCS_MALFORMED, "CodeDirectory", "a directory's magic"); }
+    { image m = new_image(0); put32(m.one + 12, 0); EXPECT(m, MCS_MALFORMED, "neither ad hoc nor", "no ad hoc flag and no certificate"); }
+    { image m = new_image(0); put32(m.cms, 0xfade0b02u); EXPECT(m, MCS_MALFORMED, "CMS", "the wrapper's magic"); }
+}
+
+/* A signature written out here: ad hoc, SHA-1 alone, no requirements, and entitlements when `ents` is given. The
+ * CodeDirectory is the image's last bytes, so a read past it faults. */
+static image hand_image(uint32_t version, size_t head, const char *ents) {
+    size_t specials = ents ? 5 : 0, blob = ents ? 8 + strlen(ents) : 0, length = head + 4 + 20 * (specials + 4);
+    size_t at = 28 + blob, i;
+    uint8_t b[1024], *d, *hashes;
+    image m;
+    while ((at + length) % 8) at++;
+    memset(b, 0, sizeof b);
+    m.b = ci_image(NULL, &m.size);
+    m.size += at + length;
+    m.b = realloc(m.b, m.size);
+    m.sig = m.b + CI_LIMIT;
+    m.one = d = b + at;
+    {
+        struct linkedit_data_command lc = { LC_CODE_SIGNATURE, sizeof lc, CI_LIMIT, 0 };
+        struct mach_header_64 *h = (struct mach_header_64 *)(void *)m.b;
+        lc.datasize = (uint32_t)(at + length);
+        memcpy(m.b + CI_SIGNATURE_LC, &lc, sizeof lc);
+        h->ncmds++;
+        h->sizeofcmds += sizeof lc;
+    }
+    put32(b, 0xfade0cc0u); put32(b + 4, (uint32_t)(at + length)); put32(b + 8, ents ? 2 : 1);
+    put32(b + 16, (uint32_t)at);
+    if (ents) {
+        put32(b + 20, 5); put32(b + 24, 28);
+        put32(b + 28, 0xfade7171u); put32(b + 32, (uint32_t)blob);
+        memcpy(b + 36, ents, strlen(ents));
+    }
+    hashes = d + head + 4 + 20 * specials;
+    put32(d, 0xfade0c02u); put32(d + 4, (uint32_t)length); put32(d + 8, version); put32(d + 12, 2);
+    put32(d + 16, (uint32_t)(hashes - d)); put32(d + 20, (uint32_t)head); put32(d + 24, (uint32_t)specials);
+    put32(d + 28, 4); put32(d + 32, CI_LIMIT);
+    d[36] = 20; d[37] = 1; d[39] = 12;
+    memcpy(d + head, "a.b", 4);
+    if (ents) CC_SHA1(b + 28, (CC_LONG)blob, hashes - 100);
+    for (i = 0; i < 4; i++) CC_SHA1(m.b + 4096 * i, i < 3 ? 4096 : CI_LIMIT - 3 * 4096, hashes + 20 * i);
+    memcpy(m.sig, b, at + length);
+    m.one = m.sig + at;
+    m.req = m.two = m.cms = NULL;
+    return m;
+}
+
+static void read_hand_written(void) {
+    static const uint32_t versions[][2] = { { 0x20001, 44 }, { 0x20100, 48 }, { 0x20200, 52 }, { 0x20300, 64 },
+                                            { 0x20400, 88 }, { 0x20500, 96 }, { 0x20600, 108 } };
+    size_t i;
+    for (i = 0; i < 7; i++) {
+        image m = hand_image(versions[i][0], versions[i][1], NULL);
+        EXPECT(m, MCS_VALID, "", "a header of each version");
+        m = hand_image(versions[i][0], versions[i][1], NULL);
+        put32(m.one + 20, versions[i][1] - 1);
+        EXPECT(m, MCS_MALFORMED, "lies in the fixed header or past", "an identifier in each version's header");
+    }
+#define HAND(field, value, reason, label) do { \
+        image m = hand_image(0x20100, 48, NULL); \
+        put32(m.one + (field), (value)); \
+        EXPECT(m, MCS_MALFORMED, reason, label); } while (0)
+    HAND(20, be32(m.one + 4), "lies in the fixed header or past", "an identifier just past the CodeDirectory");
+    HAND(16, 4, "special slots lie", "page hashes in the fixed header");
+    HAND(24, 1, "special slots lie", "a special slot in the fixed header");
+    HAND(24, 32, "unsupported count of 32", "32 special slots");
+    HAND(16, 56, "page hashes end past", "page hashes that end past the image");
+#undef HAND
+    { image m = hand_image(0x20100, 48, NULL); put32(m.sig + 8, (be32(m.sig + 4) - 4) / 8);
+      EXPECT(m, MCS_MALFORMED, "index ends past", "an index one entry too long"); }
+    { image m = hand_image(0x20300, 64, NULL); put32(m.one + 60, CI_LIMIT); EXPECT(m, MCS_VALID, "", "the same length of code twice"); }
+    { image m = hand_image(0x20300, 64, NULL); put32(m.one + 60, 4096); EXPECT(m, MCS_MALFORMED, "two lengths", "two lengths of code"); }
+    { image m = hand_image(0x20300, 64, NULL); put32(m.one + 56, 1); EXPECT(m, MCS_MALFORMED, "two lengths", "code over 4 GiB"); }
+    {   /* the image ends 8 bytes into the CodeDirectory */
+        image m = hand_image(0x20100, 48, NULL);
+        size_t at = (size_t)(m.one - m.sig);
+        struct linkedit_data_command *lc = (struct linkedit_data_command *)(void *)(m.b + CI_SIGNATURE_LC);
+        while ((at + 8) % 8) at++;
+        memmove(m.sig + at, m.one, 8);
+        put32(m.sig + 16, (uint32_t)at);
+        put32(m.sig + 4, (uint32_t)at + 8);
+        put32(m.sig + at + 4, 8);
+        lc->datasize = (uint32_t)at + 8;
+        m.size = CI_LIMIT + at + 8;
+        EXPECT(m, MCS_MALFORMED, "a slot for a CodeDirectory holds none", "a CodeDirectory of 8 bytes");
+    }
+    {
+        image m = hand_image(0x20100, 48, "<plist/>");
+        mcs_info got = read_image(m.b, m.size);
+        CHECK(got.state == MCS_VALID && got.entitlements, "entitlements: state %d (%s), %d", got.state, got.why, got.entitlements);
+        m.sig[36] ^= 1;
+        got = read_image(m.b, m.size);
+        CHECK(got.state == MCS_STALE && strcmp(got.why, "entitlements") == 0 && got.entitlements,
+              "changed entitlements: state %d (%s), %d", got.state, got.why, got.entitlements);
+        free(m.b);
+    }
+}
+
+static void read_certificate(void) {
+    image m = new_image(1);
+    mcs_info got;
+    put32(m.cms + 4, 9);
+    put32(m.sig + 4, be32(m.sig + 4) + 1);
+    got = read_image(m.b, m.size);
+    CHECK(got.state == MCS_VALID && got.cms, "a CMS wrapper with a body: state %d (%s), cms %d", got.state, got.why, got.cms);
+    m.b[0x1000] ^= 1;
+    got = read_image(m.b, m.size);
+    CHECK(got.state == MCS_STALE && got.cms, "... and a changed page: state %d (%s), cms %d", got.state, got.why, got.cms);
+    free(m.b);
+}
+
+static void read_place(void) {
+    struct linkedit_data_command *lc;
+#define PLACE(off, len, reason, label) do { \
+        image m = new_image(0); \
+        lc = (struct linkedit_data_command *)(void *)(m.b + CI_SIGNATURE_LC); \
+        lc->dataoff = (uint32_t)(off); lc->datasize = (uint32_t)(len); \
+        EXPECT(m, MCS_MALFORMED, reason, label); } while (0)
+    PLACE(m.size + 1, 0, "past the end", "dataoff past the end");
+    PLACE(m.size, 0, "superblob", "an empty signature at the end");
+    PLACE(m.size - 4, 4, "superblob", "a signature of 4 bytes");
+    PLACE(m.size - 8, 0xffffffffu, "past the end", "a datasize that wraps");
+    PLACE(0, 16, "load commands", "a signature at the header");
+#undef PLACE
+    {   /* the file cut, and datasize with it: every blob after the cut is out of bounds */
+        size_t cut;
+        for (cut = 0; cut < 400; cut += 8) {
+            image m = new_image(0);
+            mcs_info got;
+            lc = (struct linkedit_data_command *)(void *)(m.b + CI_SIGNATURE_LC);
+            lc->datasize = (uint32_t)cut;
+            got = read_image(m.b, CI_LIMIT + cut);
+            CHECK(got.state == MCS_MALFORMED, "a signature cut to %d bytes: state %d", (int)cut, got.state);
+            free(m.b);
+        }
+    }
+    {
+        mcs_params p = { "a.b" };
+        image m;
+        p.room = 16;
+        m.b = ci_image(&p, &m.size);
+        lc = (struct linkedit_data_command *)(void *)(m.b + CI_SIGNATURE_LC);
+        lc->datasize -= 8;
+        EXPECT(m, MCS_STALE, "8 bytes follow it", "bytes after the signature");
+    }
+    {   /* a second LC_CODE_SIGNATURE */
+        image m = new_image(0);
+        struct mach_header_64 *h = (struct mach_header_64 *)(void *)m.b;
+        memcpy(m.b + CI_SIGNATURE_LC + 16, m.b + CI_SIGNATURE_LC, 16);
+        h->ncmds++;
+        h->sizeofcmds += 16;
+        EXPECT(m, MCS_MALFORMED, "two LC_CODE_SIGNATURE", "two signatures");
+    }
+}
+
+/* Every length, count and offset, at its extremes: never valid, never a read outside the image. */
+static void read_hostile_fields(void) {
+    static const uint32_t values[] = { 0, 1, 0x7fffffff, 0xffffffffu };
+    static const size_t directory[] = { 4, 16, 20, 24, 28, 32, 44 };
+    size_t at[40], n = 0, i, k;
+    int tried = 0;
+    image m = new_image(0);
+#define FIELD(p) (at[n++] = (size_t)((p) - m.b))
+    FIELD(m.sig + 4); FIELD(m.sig + 8);
+    for (i = 0; i < 4; i++) FIELD(m.sig + 16 + 8 * i);
+    for (i = 0; i < 7; i++) { FIELD(m.one + directory[i]); FIELD(m.two + directory[i]); }
+    FIELD(m.req + 4); FIELD(m.req + 8); FIELD(m.cms + 4);
+    FIELD(m.b + CI_SIGNATURE_LC + 8); FIELD(m.b + CI_SIGNATURE_LC + 12);
+#undef FIELD
+    free(m.b);
+    for (i = 0; i < n; i++) {
+        for (k = 0; k < 4; k++) {
+            uint8_t v[4], *p;
+            mcs_info got;
+            m = new_image(0);
+            p = m.b + at[i];
+            if (p < m.sig) memcpy(v, &values[k], 4); else put32(v, values[k]);
+            if (memcmp(p, v, 4) != 0) {
+                memcpy(p, v, 4);
+                got = read_image(m.b, m.size);
+                CHECK(got.state == MCS_MALFORMED || got.state == MCS_STALE, "offset %d as %08x: state %d", (int)at[i], values[k], got.state);
+                CHECK(got.why[0], "offset %d as %08x: no reason", (int)at[i], values[k]);
+                tried++;
+            }
+            free(m.b);
+        }
+    }
+    CHECK(tried >= 80, "only %d hostile fields tried", tried);
+}
+
+/* Every byte of the signature, flipped: anything but its zero padding is noticed, and nothing is read outside. */
+static void read_flipped_bytes(void) {
+    image m = new_image(0);
+    size_t i, used = be32(m.sig + 4);
+    int missed = 0;
+    for (i = 0; i < m.size - CI_LIMIT; i++) {
+        mcs_info got;
+        m.sig[i] ^= 0xff;
+        got = read_image(m.b, m.size);
+        if (got.state == MCS_VALID) {
+            size_t one = (size_t)(m.one - m.sig), two = (size_t)(m.two - m.sig);
+            size_t in = i >= two ? i - two : i - one;
+            /* Not judged: an alternate or a wrapper made a slot of no meaning, the version's low byte, every flag but
+             * slot 0's ad hoc one, platform, the spare field, and Info.plist's hash. */
+            int known = i >= used || (i >= 28 && i < 32) || (i >= 36 && i < 40) || in == 11 || (in >= 12 && in < 16) || in == 38 || (in >= 40 && in < 44) ||
+                        (i >= two ? in >= 84 && in < 116 : in >= 72 && in < 92);
+            if (!known) { missed++; printf("byte %d of the signature is not judged\n", (int)i); }
+        }
+        m.sig[i] ^= 0xff;
+    }
+    CHECK(!missed, "%d byte(s) of the signature can change unseen", missed);
+    free(m.b);
+}
+
 int main(void) {
     sha1_vectors();
     requirement_identifier();
@@ -246,6 +669,20 @@ int main(void) {
     build_dual();
     build_room();
     build_is_deterministic();
+    read_valid();
+    read_longest_identifier();
+    read_sha256_alone();
+    read_stale();
+    read_coverage();
+    read_page_size();
+    read_identifier();
+    read_unsupported();
+    read_index();
+    read_hand_written();
+    read_certificate();
+    read_place();
+    read_hostile_fields();
+    read_flipped_bytes();
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
     printf("codesig: ok\n");
     return 0;

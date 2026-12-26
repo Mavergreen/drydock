@@ -41,7 +41,7 @@ Earlier compilers and SDKs, CMake 3.16 and modern macOS are UNVERIFIED.
 
 Leave `DRYDOCK_STANDALONE` unset for the family presets, release compatibility
 checks, Linux build, updater and full suite. Use the family build or a release
-for `drydock-objc`, `drydock-patch`, `drydock-resources`, `drydock-verdict` and `drydock-xcode`. Full offline
+for `drydock-codesign`, `drydock-objc`, `drydock-patch`, `drydock-resources`, `drydock-verdict` and `drydock-xcode`. Full offline
 builds still need local validation of pinned Jansson, clang22 and reference
 inputs. For example, running `sh scripts/objc-reference-set.sh verify reference/objc`
 in the checkout without staging Shipyard scripts exited 1 with
@@ -141,6 +141,10 @@ drydock-objc analyze --artifact MyApp.app/Contents/MacOS/MyApp --root MyApp.app 
 ### Ask whether an app is ready to try on 10.9
 
 `drydock-verdict MyApp.app` prints `MyApp.app: ready to try`, or every blocker it finds with a remedy; `--report verdict.json` writes them as canonical JSON.
+
+### Check a file's code signature
+
+`drydock-codesign verify FILE` says on any host, for each 64-bit slice, how it is signed and whether the signature matches the file: `valid`, `stale (page 2)` or `malformed`, with the reason. It also says when 10.9 wouldn't enforce the signature. It doesn't check a certificate, Info.plist or a bundle's other files. See `man drydock-codesign`.
 
 ### Patch a Mavericks system file from a manifest
 

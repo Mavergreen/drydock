@@ -1,0 +1,68 @@
+.TH DRYDOCK-CODESIGN 1 "2026-12-26" "Drydock" "User Commands"
+.SH NAME
+drydock\-codesign \- check the code signatures of Mach-O files
+.SH SYNOPSIS
+.B drydock\-codesign verify
+.I FILE
+.br
+.B drydock\-codesign \-\-version
+.SH DESCRIPTION
+\fBdrydock\-codesign\fR reads the code signature inside a 64-bit Mach-O file, thin or fat, without Apple\(aqs \fBcodesign\fR.
+It runs on macOS and Linux, and gives the same answer on each.
+.SH COMMANDS
+.TP
+\fBverify\fR \fIFILE\fR
+Says how \fIFILE\fR is signed and whether the signature matches it.
+Writes nothing but its answer.
+A \fIFILE\fR that starts with \fB\-\fR goes after \fB\-\-\fR.
+.SH OPTIONS
+.TP
+\fB\-\-version\fR
+Prints the version and exits 0.
+.SH THE ANSWER
+\fBverify\fR prints one line, headed \fBFILE:\fR for a thin file, and one for each slice of a fat file, headed \fBslice NAME:\fR.
+The rest of the line is one of:
+.TP
+\fBnot signed\fR
+There is no signature.
+.TP
+\fBnot checked: 32-bit\fR
+Only 64-bit slices are checked.
+A slice of any other kind says \fBnot checked: not a 64-bit Mach-O\fR.
+.TP
+\fBad hoc|certificate, identifier ID, sha1|sha256|sha1+sha256, valid|stale (WHY)|malformed (WHY)\fR
+Whether the signature is ad hoc or made with a certificate, the identifier in it, which digests it holds, and whether it matches.
+When the identifier cannot be read, the line is only \fBmalformed (WHY)\fR.
+.PP
+\fBvalid\fR means that the signature covers every byte before it, that no byte follows it, and that every hash of a page, of the requirements and of the entitlements is right, in each digest it holds.
+.PP
+\fBstale\fR means that the signature can be read but the file has changed since it was signed.
+\fBpage N\fR is the first page that differs, counted from 0 as \fBcodesign \-dvvvvvv\fR counts them.
+.PP
+\fBmalformed\fR means that the signature breaks the format\(aqs rules, or uses something \fBverify\fR does not support, such as a hash that is neither SHA-1 nor SHA-256.
+.PP
+A signature with SHA-256 alone also says \fB10.9 does not enforce it\fR.
+MEASURED on 10.9.5 (13F1911): programs signed with the \fBkill\fR flag, then changed by one byte, were killed when the signature held SHA-1, and ran when it held only SHA-256.
+.SH WHAT IS NOT CHECKED
+.IP \[bu] 2
+A certificate: \fBcertificate\fR says that one\(aqs signature is there, not that it is genuine, current or trusted.
+.IP \[bu] 2
+Info.plist, whether a file beside the program or a section inside it.
+.IP \[bu] 2
+A bundle\(aqs other files, and the resource rules that seal them.
+.IP \[bu] 2
+Whether the file meets the signature\(aqs requirements.
+.PP
+So \fBcodesign \-v\fR can refuse a file that \fBverify\fR calls \fBvalid\fR.
+.SH EXIT STATUS
+.IP \[bu] 2
+0: every 64-bit slice has a valid signature.
+.IP \[bu] 2
+1: some 64-bit slice is not signed, or its signature is stale or malformed.
+.IP \[bu] 2
+2: a usage error.
+.IP \[bu] 2
+3: \fIFILE\fR cannot be read, or holds no 64-bit Mach-O.
+.SH SEE ALSO
+.BR drydock\-macho\-rewrite (1),
+.BR drydock\-verdict (1)

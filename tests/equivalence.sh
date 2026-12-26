@@ -2,7 +2,7 @@
 # platform: host-agnostic -- builds its Mach-O inputs with clang22 and its llvm-ar and llvm-libtool-darwin; produce runs BINDIR's tools, so only where they execute
 #   usage: equivalence.sh inputs DIR                 build the Mach-O inputs into DIR (needs clang22)
 #          equivalence.sh produce BINDIR INPUTS OUT  run BINDIR's drydock-macho-rewrite, wrappers, drydock-objc,
-#                                                    drydock-resources and drydock-xcode over INPUTS, and its
+#                                                    drydock-resources, drydock-codesign and drydock-xcode over INPUTS, and its
 #                                                    drydock-verdict over the committed walk and verdict fixtures,
 #                                                    into OUT
 #          equivalence.sh compare A B                every output in A is byte-identical to its namesake in B
@@ -67,6 +67,8 @@ build_inputs() {
     "$dir/impl.c" -o "$dir/libimpl.dylib" || fail "cannot link libimpl.dylib"
   "$CC_ARM64" -arch x86_64 -O2 -c "$dir/impl.c" -o "$dir/impl-fat.o" \
     || fail "cannot compile a universal impl.o"
+  "$CC" -arch x86_64 -mmacosx-version-min=10.9 -O2 -dynamiclib -install_name @rpath/libsigned.dylib -Wl,-adhoc_codesign \
+    "$dir/impl.c" -o "$dir/libsigned.dylib" || fail "cannot link libsigned.dylib"
   for a in x86_64 arm64; do
     case $a in x86_64) cc=$CC ;; arm64) cc=$CC_ARM64 ;; esac
     "$cc" -mmacosx-version-min=12.0 -Wl,-fixup_chains -O2 -dynamiclib -install_name @rpath/libchained.dylib \
@@ -147,7 +149,7 @@ produce() {
   [ -x "$bin/drydock-macho-rewrite" ] || fail "no $bin/drydock-macho-rewrite"
   [ -d "$in" ] || fail "no inputs at $in"
   [ ! -e "$out" ] || fail "$out already exists"
-  for input in fixture.macho libimpl.dylib impl.o impl-fat.o user.o chained-x86_64.dylib chained-arm64.dylib libimpl-ar.a libimpl-libtool.a \
+  for input in fixture.macho libimpl.dylib libsigned.dylib impl.o impl-fat.o user.o chained-x86_64.dylib chained-arm64.dylib libimpl-ar.a libimpl-libtool.a \
                collections.nib objc/root/bin/classify; do
     [ -f "$in/$input" ] || fail "no $input in $in"
   done
@@ -199,6 +201,8 @@ produce() {
   tool resources-check-collections 1 drydock-resources check --references "$REF/objc" --resource-references "$REF/resources" \
     --report resources-check-collections.json collections.nib
   cp "$work/resources-check-collections.json" "$out/resources-check-collections.json"
+  tool codesign-verify 0 drydock-codesign verify libsigned.dylib
+  tool codesign-verify-unsigned 1 drydock-codesign verify fixture.macho
   tool xcode-plist-dump 0 drydock-xcode plist-dump "$HERE/xcode/fixtures/shipyard-xcode-inputs/project.xcodeproj/project.pbxproj"
 
   # drydock-xcode over fixtures laid out as their skeletons beside $work; inputs takes an absolute project, so the refusal's

@@ -1,8 +1,9 @@
-/* codesig.h -- the bytes of an ad hoc code signature. */
+/* codesig.h -- the bytes of an ad hoc code signature, and whether a signature matches its file. */
 #ifndef DRYDOCK_CODESIG_H
 #define DRYDOCK_CODESIG_H
 #include <stddef.h>
 #include <stdint.h>
+#include "image.h"
 
 #define MCS_ID_MAX 255
 
@@ -22,4 +23,18 @@ size_t mcs_reserved(uint64_t limit, const mcs_params *p);
 int mcs_build(const uint8_t *code, uint64_t limit, const mcs_params *p, uint8_t *out);
 /* The requirements blob `designated => identifier "ID"`; returns its length, 0 when cap is too small. */
 size_t mcs_requirement_identifier(const char *identifier, uint8_t *out, size_t cap);
+
+enum { MCS_NONE, MCS_VALID, MCS_STALE, MCS_MALFORMED };
+typedef struct {
+    int      state;
+    int      cms;                 /* a certificate's signature is there; it is not checked */
+    int      sha1, sha256;        /* which directories are there */
+    uint32_t flags;
+    int      entitlements;
+    char     identifier[MCS_ID_MAX + 1];
+    char     why[160];            /* for STALE and MALFORMED */
+} mcs_info;
+/* What the image's signature says and whether it matches the image. Every field but `state` and `why` is filled as
+ * far as the signature could be read, whatever the state; an empty identifier means it was not. */
+void mcs_read(const mi_image *im, mcs_info *out);
 #endif
