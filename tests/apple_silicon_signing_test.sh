@@ -7,6 +7,9 @@
 #
 #   sh tests/apple_silicon_signing_test.sh <bindir>   a build dir, or an installed bin/
 #
+# DRYDOCK_KEEP_SIGNED, a path that does not exist yet, keeps the files signed by
+# drydock-codesign (*.ours) and by codesign (*.theirs) there, pass or fail.
+#
 # A dylib, a program linked against it and a program alone are built here for
 # arm64 with a 16 KB header pad, and each case edits a fresh copy with
 # `dylib append /usr/lib/libz.1.dylib`:
@@ -59,8 +62,10 @@ command -v codesign >/dev/null 2>&1 || { echo "SKIP: no codesign here"; exit 77;
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/apple-silicon-signing.XXXXXX") || exit 1
 T=$(cd "$T" && pwd -P)
+# keep: the judged files, copied out before $T goes, however the test ends
+keep() { [ -z "${DRYDOCK_KEEP_SIGNED:-}" ] || [ ! -d "$T/judged" ] || cp -R "$T/judged" "$DRYDOCK_KEEP_SIGNED"; }
 passed=
-trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
+trap 'rc=$?; keep || rc=1; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
 cd "$T" || exit 1
 
 printf 'int main(void) { return 0; }\n' >probe.c
@@ -146,6 +151,12 @@ is() {
     esac
 }
 
+kernel_log() {
+    echo "INFO $1: what the kernel logged of code signing in the last 2 minutes:"
+    log show --last 2m --style compact --predicate \
+        'eventMessage CONTAINS "AMFI" OR eventMessage CONTAINS "CODE SIGNING"' 2>&1 | tail -20
+}
+
 # expect NAME DIR PROG OUTCOME
 expect() {
     case $3 in main) want=foo=42 ;; *) want=ok ;; esac
@@ -154,9 +165,7 @@ expect() {
         ok "$1: $4 (exit $rc)"
     else
         bad "$1" "expected $4, got exit $rc, stdout '$(tr '\n' ' ' <"$2/stdout")', stderr '$(head -c 300 "$2/stderr" | tr '\n' ' ')'"
-        echo "INFO $1: what the kernel logged of code signing in the last 2 minutes:"
-        log show --last 2m --style compact --predicate \
-            'eventMessage CONTAINS "AMFI" OR eventMessage CONTAINS "CODE SIGNING"' 2>&1 | tail -20
+        kernel_log "$1"
     fi
 }
 
@@ -224,6 +233,9 @@ judged() {
     vrc=0; codesign --verify --strict --verbose=4 "$2.ours" >"$2.v" 2>&1 || vrc=$?
     if [ "$vrc" = 0 ]; then ok "$1: codesign --verify --strict accepts it"
     else bad "$1" "codesign --verify --strict, exit $vrc: $(cat "$2.v")"; fi
+    # the same file with Apple's signature: refused too, it is the layout that --strict minds, not the signature
+    vrc=0; codesign --verify --strict --verbose=4 "$2.theirs" >"$2.v" 2>&1 || vrc=$?
+    echo "INFO $1: codesign --verify --strict of codesign -s -'s, exit $vrc: $(tr '\n' ' ' <"$2.v")"
     cp "$2.ours" "$2.flipped" && printf '\377' | dd of="$2.flipped" bs=1 seek="${3:-4196}" conv=notrunc 2>/dev/null
     vrc=0; codesign --verify "$2.flipped" >"$2.v" 2>&1 || vrc=$?
     if cmp -s "$2.ours" "$2.flipped"; then bad "$1, a byte changed" "the byte was 0xff already"
@@ -288,6 +300,7 @@ for f in self libfoo.dylib; do
     judged "arm64 $f, signed by drydock-codesign" "$j/$f"
 done
 linked "arm64 linked, signed by drydock-codesign"  arm64 ours runs
+linked "arm64 linked, signed by drydock-codesign, host -o kill" arm64 ours runs kill
 alone  "arm64 program, signed by drydock-codesign" arm64 ours runs
 echo "INFO arm64 program, signed by drydock-codesign: $(tr '\n' ' ' <"$d/stdout")"
 if "$CC" -O1 "$PAD" -o "$j/x86.in" probe.c && edit "$j/x86.in" "$j/x86" "$APPEND"; then
@@ -297,7 +310,7 @@ if "$CC" -O1 "$PAD" -o "$j/x86.in" probe.c && edit "$j/x86.in" "$j/x86" "$APPEND
         judged "fat program, signed by drydock-codesign" "$j/fat" 20580
         run "$j" fat.ours
         if is runs "$j" ok; then ok "fat program, signed by drydock-codesign: its arm64 slice runs"
-        else bad "fat program, signed by drydock-codesign" "exit $rc, stderr '$(cat "$j/stderr")'"; fi
+        else bad "fat program, signed by drydock-codesign" "exit $rc, stderr '$(cat "$j/stderr")'"; kernel_log "fat program"; fi
     else
         bad "fat program" "lipo cannot make it"
     fi

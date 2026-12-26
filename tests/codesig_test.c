@@ -12,7 +12,6 @@
 #include "rewrite.h"
 #include "uuid.h"
 #include <CommonCrypto/CommonDigest.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1200,8 +1199,9 @@ static void sign_refuses_ranges_that_wrap(void) {
  * room, must grow, and are signed, of either CPU: refused, or signed so that mcs_read accepts it. */
 static void sign_survives_any_field(void) {
     mcs_params p = { "a.b" };
-    int k, tried = 0, taken = 0, quiet = dup(2), null = open("/dev/null", O_WRONLY);
-    dup2(null, 2);      /* what a grow says of itself */
+    int k, tried = 0, taken = 0;
+    FILE *err = stderr;
+    stderr = fopen("/dev/null", "w");   /* what a grow says of itself; a sanitizer writes to descriptor 2, still open */
     for (k = 0; k < 8; k++) {
         static const int arm64[] = { GI_ROOM | GI_PLIST, GI_DYLIB | GI_ROOM | GI_AFTER, GI_ROOM };
         size_t size, end, at, width, v;
@@ -1244,9 +1244,8 @@ static void sign_survives_any_field(void) {
         }
         free(b);
     }
-    dup2(quiet, 2);
-    close(quiet);
-    close(null);
+    fclose(stderr);
+    stderr = err;
     CHECK(tried > 10000 && taken > 1000 && tried - taken > 1000, "%d fields tried, %d signed", tried, taken);
 }
 
