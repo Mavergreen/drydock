@@ -144,7 +144,7 @@ drydock-objc analyze --artifact MyApp.app/Contents/MacOS/MyApp --root MyApp.app 
 
 ### Sign a file, or check its signature
 
-`drydock-codesign sign --identifier org.example.app INPUT OUTPUT` writes a copy whose x86_64 and arm64 slices are signed ad hoc, with the same bytes on every host and, for x86_64, a signature that 10.9 enforces. Do it after every other change.
+`drydock-codesign sign --identifier org.example.app INPUT OUTPUT` writes a copy whose x86_64 and arm64 slices are signed ad hoc, with the same bytes on every host and, for x86_64, a signature that 10.9 enforces. Whether modern macOS accepts them is not tested yet. Do it after every other change.
 
 `drydock-codesign verify FILE` says on any host, for each 64-bit slice, how it is signed and whether the signature matches the file: `valid`, `stale (page 2)` or `malformed`, with the reason. It also says when 10.9 wouldn't enforce the signature. It doesn't check a certificate, Info.plist or a bundle's other files. See `man drydock-codesign`.
 
