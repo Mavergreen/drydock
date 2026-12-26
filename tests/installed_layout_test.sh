@@ -35,6 +35,9 @@ done
 # spec: drydock-objc finds its references at realpath(binary)/../../share/drydock/objc/reference.
 diff -r "$here/../reference/objc" "$t/tree/share/drydock/objc/reference" >/dev/null \
   || { echo "FAIL: the installed reference set is not reference/objc/, byte for byte"; exit 1; }
+# spec: analyze --overlay NAME finds an overlay at realpath(binary)/../../share/drydock/objc/overlays/NAME.
+diff -r "$here/../reference/objc-overlays" "$t/tree/share/drydock/objc/overlays" >/dev/null \
+  || { echo "FAIL: the installed overlays are not reference/objc-overlays/, byte for byte"; exit 1; }
 # spec: drydock-resources finds its own at realpath(binary)/../../share/drydock/resources/reference.
 diff -r "$here/../reference/resources" "$t/tree/share/drydock/resources/reference" >/dev/null \
   || { echo "FAIL: the installed resources reference is not reference/resources/, byte for byte"; exit 1; }
@@ -55,6 +58,20 @@ awk -F'\t' '$3 == "load" && $4 == "/usr/lib/libSystem.B.dylib" && $6 == "floor"'
   || { cat "$t/out" "$t/err"; echo "FAIL: symbols through the farm does not find the installed exports table"; exit 1; }
 awk -F'\t' '$3 == "_printf" && $5 == "present"' "$t/out" | grep -q . \
   || { cat "$t/out"; echo "FAIL: symbols through the farm did not find _printf in the installed exports table"; exit 1; }
+
+# spec: reached through the farm, analyze --overlay with a bare name reads that installed overlay, not a directory here of
+#       the same name.
+for o in "$here/../reference/objc-overlays"/*/; do
+  o=${o%/}; name=${o##*/}
+  mkdir -p "$t/cwd/$name"
+  (cd "$t/cwd" && "$t/farm/drydock-objc" analyze --artifact "$here/objc/parity/root/bin/classify" --root "$here/objc/parity/root" \
+    --overlay "$name" --mode inventory --report "$t/report") >"$t/out" 2>"$t/err" \
+    || { cat "$t/out" "$t/err"; echo "FAIL: analyze --overlay $name through the farm does not read the installed overlay"; exit 1; }
+  sha=$(shasum -a 256 "$o/manifest.json" | cut -c1-64)
+  grep -F "\"manifest_sha256\": \"$sha\"" "$t/report" >/dev/null \
+    || { echo "FAIL: analyze --overlay $name did not read reference/objc-overlays/$name"; exit 1; }
+  echo "PASS: installed overlay $name"
+done
 
 # spec: reached through the farm, drydock-resources finds both reference sets beside its real binary, unasked.
 "$t/farm/drydock-resources" check "$here/resources/fixtures/nib/int64.nib" >"$t/out" 2>"$t/err" \

@@ -2,7 +2,8 @@
 # platform: macOS-only -- real host libclang from the pinned clang22 over the pinned SDKs; skips (77) without them
 # spec: scripts/objc-reference-set.sh header -- reference/objc is exactly what build makes from the committed
 #       recipe and the committed capture, byte for byte, and every parse-failure exclusion reason ends with the
-#       first error its header gives in its unit's translation unit.
+#       first error its header gives in its unit's translation unit. Each committed overlay is what overlay makes from its
+#       recipe, on 10.9 alone: a recipe's floor-added libraries are that system's own.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
@@ -38,6 +39,18 @@ sh "$REFSET" build --recipe "$RECIPE" --clang-prefix "$PREFIX" --runtime "$T/cap
   fail 'building from the committed recipe and capture failed'
 diff -r "$T/rebuilt" "$REF" >"$T/diff" 2>&1 || fail "the rebuild from the committed recipe differs from reference/objc: $(head -20 "$T/diff")"
 echo "objc-reference-rebuild: reference/objc rebuilds byte-identical from $RECIPE"
+if [ "$(uname -r | cut -d. -f1)" = 13 ]; then
+  n=0
+  for o in "$ROOT/reference/objc-overlays"/*/; do
+    o=${o%/}
+    sh "$REFSET" overlay-verify --recipe "$ROOT/reference/objc-recipes/${o##*/}.recipe" --clang-prefix "$PREFIX" --references "$REF" "$o" >"$T/out" 2>"$T/err" ||
+      fail "the overlay ${o##*/} is not what its recipe makes: $(head -20 "$T/out")"
+    n=$((n + 1))
+    echo "objc-reference-rebuild: reference/objc-overlays/${o##*/} is byte-identical from its recipe"
+  done
+  [ "$n" -gt 0 ] || fail 'no overlay to make again'
+else echo 'objc-reference-rebuild: the overlays are not made again: that takes 10.9'
+fi
 . "$HERE/lib/objc_exclusion_check.sh"
 exclusion_check "$(dirname "$REFSET")" "$RECIPE" "$PREFIX" "$T/ec" >"$T/flagged" 2>"$T/err" ||
   fail "exclusion reasons that do not state their header's first error in its unit: $(head -20 "$T/flagged")"

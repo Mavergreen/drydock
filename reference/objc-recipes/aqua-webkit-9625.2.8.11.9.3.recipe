@@ -1,0 +1,66 @@
+# Aqua WebKit 9625.2.8.11.9.3's overlay: what scripts/objc-reference-set.sh overlay reads (its header has the keys).
+# components/aquawebkit/version pins the disk image; the two must name one version.
+name aqua-webkit-9625.2.8.11.9.3
+input Aqua.WebKit-9625.2.8.11.9.3.dmg
+# The installer's other three packages carry a Dashboard widget and two empty payloads, no image WebKit loads.
+package WebKit_Frameworks.pkg
+# WebKit and every payload image it loads, directly or through others.
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libc++.1.dylib
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libc++abi.1.dylib
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libcrypto.dylib
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libffi.8.dylib
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libgio-2.0.0.dylib
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libglib-2.0.0.dylib
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libgmodule-2.0.0.dylib
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libgobject-2.0.0.dylib
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libicucore.78.dylib
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libintl.8.dylib
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libpolyfill_classes.dylib
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libpsl.5.dylib
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Frameworks/libz.1.dylib
+image /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgstapp-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgstaudio-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgstbase-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgstfft-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgstmpegts-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgstnet-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgstpbutils-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgstreamer-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgstrtp-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgstrtsp-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgstrtspserver-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgstsdp-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgsttag-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/libgstvideo-1.0.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/gstreamer/lib/liborc-0.4.0.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libavcodec.63.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libavformat.63.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libavutil.61.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libcurl.4.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libdav1d.7.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libnghttp2.14.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libsqlite3.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libssl.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libwebrtc.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libxml2.2.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libxslt.1.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/Frameworks/libzstd.1.dylib
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebCore.framework/Versions/A/WebCore
+image /System/Library/Frameworks/WebKit.framework/Versions/A/Frameworks/WebKitLegacy.framework/Versions/A/WebKitLegacy
+image /System/Library/Frameworks/WebKit.framework/Versions/A/WebKit
+# Libraries of 10.9.5 (13F1911 with security update 2016-004) that the images load and the floor's capture lacks.
+floor-added /usr/lib/libarchive.2.dylib 71344f3d9a48e850aac47eee20235dbc58327826cbb90f599640220080dfc0d8
+floor-added /System/Library/PrivateFrameworks/WebInspectorUI.framework/Versions/A/WebInspectorUI 61f448849dfc8d9f7e95dd45b8154ad61eb80349c3773dc21d37461a97dba139
+# Frameworks newer than 10.9, loaded weakly.
+weak-absent /System/Library/Frameworks/CryptoTokenKit.framework/Versions/A/CryptoTokenKit
+weak-absent /System/Library/Frameworks/Metal.framework/Versions/A/Metal
+root-exception JSExport
+headers System/Library/Frameworks/WebKit.framework
+headers System/Library/Frameworks/JavaScriptCore.framework
+# The headers name declarations of newer SDKs than 10.9's, so the 11.3 SDK parses them, for 10.9.
+parse-sdk-arch arm64
+parse-target x86_64-apple-macos10.9
+prelude aqua-webkit-9625.2.8.11.9.3.h
+# WKFoundation.h defines this as nothing, so what macOS lacks would read as public.
+unavailable-macro WebKit/WKFoundation.h WK_API_UNAVAILABLE

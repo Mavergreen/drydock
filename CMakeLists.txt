@@ -366,12 +366,14 @@ if(APPLE)
 endif()
 
 # spec: drydock-objc finds its reference set at realpath(binary)/../../share/drydock/objc/reference, and
-#       drydock-resources finds that and its own at realpath(binary)/../../share/drydock/resources/reference.
+#       drydock-resources finds that and its own at realpath(binary)/../../share/drydock/resources/reference; analyze
+#       --overlay NAME is a directory of realpath(binary)/../../share/drydock/objc/overlays.
 install(TARGETS drydock-objc RUNTIME DESTINATION bin)
 install(TARGETS drydock-resources RUNTIME DESTINATION bin)
 install(TARGETS drydock-xcode RUNTIME DESTINATION bin)
 install(TARGETS drydock-verdict RUNTIME DESTINATION bin)
 install(DIRECTORY "reference/objc/" DESTINATION share/drydock/objc/reference)
+install(DIRECTORY "reference/objc-overlays/" DESTINATION share/drydock/objc/overlays)
 install(DIRECTORY "reference/resources/" DESTINATION share/drydock/resources/reference)
 
 option(DRYDOCK_BUILD_UPDATER "Build the Sparkle updater the .pkg ships (fetches Sparkle at configure time)" OFF)
@@ -654,7 +656,7 @@ set_tests_properties(objc_strict_input PROPERTIES ENVIRONMENT "DRYDOCK_OBJC=${DR
 # resolves, which is find_package(MavericksShipyard)'s scripts. They fetch the
 # pinned SDKs and clang22, and the reference-set test regenerates the set, so
 # they take minutes.
-foreach(t arity attest binding classification closure compare dependency-map evidence-schema2 inline inline-map source-hash guard-evidence resolve refresh provider reader regexec report report-parity gh-acceptance line-order sdk-inventory sdk-signatures tail overlay-facts overlay cli)
+foreach(t arity attest binding classification closure compare dependency-map evidence-schema2 inline inline-map source-hash guard-evidence resolve refresh provider reader regexec report report-parity gh-acceptance line-order sdk-inventory sdk-signatures tail overlay-facts overlay overlay-pin cli)
   string(REPLACE "-" "_" n "${t}")
   if(t STREQUAL "cli")
     set(f cli-test.sh)
