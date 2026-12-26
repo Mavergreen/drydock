@@ -20,3 +20,5 @@ NSUInteger id_receiver(id o) { return [o length]; }
 - (NSUInteger)count;
 @end
 NSUInteger protocol_receiver(id<Counted> o) { return [o count]; }
+id objc_msgSend(id, SEL, ...);
+NSString *variable_selector(NSString *s, SEL which) { return ((NSString *(*)(NSString *, SEL))objc_msgSend)(s, which); }

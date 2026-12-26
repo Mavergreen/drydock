@@ -38,8 +38,8 @@ int objc_load_own_receipt(ObjcAnalysis *a, const char *path);
  * bound, or oversized-input when their command lines are too much to judge. Nothing to do without a->own. */
 int objc_bind_own_source(ObjcAnalysis *a);
 /* Closes each open send that the receipt gives one typed row, and compares the row with what the binary measured of a closed
- * one. An open send it leaves has the reason why added to its own. 0, or 4 after own-source-disagreement. Nothing to do
- * without a->own. */
+ * one, a downcast apart: its run-time test may be for any class. An open send it leaves has the reason why added to its
+ * own. 0, or 4 after own-source-disagreement. Nothing to do without a->own. */
 int objc_apply_own_source(ObjcAnalysis *a);
 void objc_own_free(ObjcOwnSource *o);
 

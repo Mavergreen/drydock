@@ -540,15 +540,18 @@ static size_t ancestry(const ObjcAnalysis *a, const char *cls, const char *lib, 
     }
     return 0;
 }
-typedef enum { RELATED, UNRELATED, NOT_KNOWN } Relation;
-/* Whether class X, by the reference to XLIB, and class Y are one, or one is the other's ancestor. */
-static Relation relation(const ObjcAnalysis *a, const char *x, const char *xlib, const char *y) {
+/* Whether R's receiver contradicts what the binary measured of S's: another kind, or a class that is neither one's ancestor.
+ * Not where a chain isn't known, nor for two legal casts: to a class of another root, as of an NSProxy that stands in for
+ * one, and of a class object to its root class, whose instance it is. */
+static int contradicts(const ObjcAnalysis *a, const ObjcSend *s, const ObjcOwnRow *r) {
     const char *p[OBJC_CHAIN_MAX], *q[OBJC_CHAIN_MAX];
-    size_t np = ancestry(a, x, xlib, p), nq = ancestry(a, y, NULL, q), i;
-    if (!np || !nq) return NOT_KNOWN;
-    for (i = 0; i < np; i++) if (!strcmp(p[i], y)) return RELATED;
-    for (i = 0; i < nq; i++) if (!strcmp(q[i], x)) return RELATED;
-    return UNRELATED;
+    size_t np = ancestry(a, s->receiver, s->bound, p), nq = ancestry(a, r->cls, NULL, q), i;
+    if (!np || !nq || strcmp(p[np - 1], q[nq - 1])) return 0;
+    if (s->method_kind[0] == '+' && r->kind == '-' && nq == 1) return 0;
+    if (s->method_kind[0] != r->kind) return 1;
+    for (i = 0; i < np; i++) if (!strcmp(p[i], r->cls)) return 0;
+    for (i = 0; i < nq; i++) if (!strcmp(q[i], s->receiver)) return 0;
+    return 1;
 }
 
 static int in_provider(const ObjcAnalysis *a, uint64_t va) {
@@ -602,12 +605,9 @@ int objc_apply_own_source(ObjcAnalysis *a) {
         r = row_of(a, s, why, sizeof why);
         if (s->origin == OBJC_ORIGIN_OPEN) {
             if (r ? close_send(a, s, r) : leave_open(a, s, why)) return OBJC_CANNOT_MEASURE;
-        } else if (r && (s->origin == OBJC_ORIGIN_MEASURED || s->origin == OBJC_ORIGIN_DOWNCAST)) {
-            Relation is = relation(a, s->receiver, s->bound, r->cls);
-            if (is == UNRELATED || (is == RELATED && s->method_kind[0] != r->kind))
-                status = objc_fail(a, "own-source-disagreement", e->slice, e->address, "%s: the artifact measures the receiver %s%s; the receipt at %s:%u:%u says %c%s",
-                                   s->selector, s->method_kind, s->receiver, a->own->units[r->unit].label, (unsigned)r->line, (unsigned)r->col, r->kind, r->cls);
-        }
+        } else if (r && s->origin == OBJC_ORIGIN_MEASURED && contradicts(a, s, r))
+            status = objc_fail(a, "own-source-disagreement", e->slice, e->address, "%s: the artifact measures the receiver %s%s; the receipt at %s:%u:%u says %c%s",
+                               s->selector, s->method_kind, s->receiver, a->own->units[r->unit].label, (unsigned)r->line, (unsigned)r->col, r->kind, r->cls);
     }
     return status;
 }

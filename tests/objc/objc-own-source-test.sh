@@ -716,6 +716,7 @@ unit map_peer peer -DTYPE=NSDictionary -DCOUNT=map_count -DSHARED=map_shared
 unit set_peer peer -DTYPE=NSSet -DCOUNT=set_count -DSHARED=set_shared
 unit loose peer -DTYPE=NSSet -DCOUNT=loose_count -DSHARED=loose_shared -funsigned-char
 unit first folded -DFIRST; unit second folded -DSECOND=; unit static folded -DSECOND=static; unit web web
+unit tested stands; unit proxy stands -DPROXY; unit classed stands -DCLASS
 set --; for u in "$C5"/*.m; do set -- "$@" --unit "$u"; done
 receipt "$T/close.receipt" "$@" --arc "$C5/arc.m"
 # the link's order isn't the labels'
@@ -761,6 +762,7 @@ MERGED='the compiler gives it no line and column, as it does a call merged from 
 open_at merged_from_two_lines _two_lines length "$MERGED"
 open_at merged_from_one_macro _one_macro length "$MERGED"
 is merged_call_judged_by_path 'open unresolved|open unresolved -|-' "$(sends _by_path count) $(why _by_path count)"
+is selector_the_binary_does_not_give 1 "$(grep '"function": "_variable_selector"' "$T/report" | grep '"selector": null.*"receiver_closure": null' | grep -c '; own source: the binary gives no selector to look for"')"
 open_at send_of_unbound_unit _loose_count count "its compile unit isn't bound to the receipt"
 
 is downcast_wins_over_declared_type '-NSString downcast floor-supported' "$(sends _downcast length)"
@@ -840,8 +842,9 @@ edited inside
 symbol 8 "$("$NM" "$DW" | awk '$3 == "_alone" { print substr($1, 15) }' | { read -r low; printf '%02x' $((0x$low + 4)); })"
 doubted inside
 is symbol_inside_the_function 'open unresolved the .dSYM has no symbol for its function, so another could be folded into it' "$(sends _alone count) $(why _alone count)"
-# info FILE: where its __debug_info is
-info() { "$OTOOL" -l "$1" | awk '$1 == "sectname" { s = $2 } $1 == "offset" && s == "__debug_info" { print $2; exit }'; }
+# section_at NAME FILE: where that section is; info FILE: where its __debug_info is
+section_at() { "$OTOOL" -l "$2" | awk -v n="$1" '$1 == "sectname" { s = $2 } $1 == "offset" && s == n { print $2; exit }'; }
+info() { section_at __debug_info "$1"; }
 edited overlap
 "$DWARFDUMP" --debug-info "$DW" | awk '/DW_TAG_subprogram/ { d = $1 } /DW_AT_name/ && /"first"/ { sub(/:.*/, "", d); print d }' >"$T/die"
 # perl: first's length, after its abbreviation and its address's index, now past the start of alone
@@ -861,6 +864,16 @@ perl -0777 -pi -e 'BEGIN { ($info, $lo1, $lo2, $t0, $t1, $t2) = map { /^0x/ ? he
 analyze peers --dsym "$T/swapped.dSYM" --own-source-receipt "$T/close.receipt"
 is function_and_line_in_two_units "-NSSet own-source floor-supported open unresolved the .dSYM has its function in one unit and its line in another" \
   "$(sends _set_count count) $(sends _map_count count) $(why _map_count count)"
+
+cp -R "$T/peers.dSYM" "$T/doubled.dSYM"; DW=$T/doubled.dSYM/Contents/Resources/DWARF/peers
+# perl: the last table's first DW_LNE_set_address, made the one before it's
+perl -0777 -pi -e 'BEGIN { ($line, $t0, $t1, $t2) = map { /^0x/ ? hex : $_ } splice @ARGV, 0, 4 }
+  $from = index($_, "\0\x09\x02", $line + $t1); $to = index($_, "\0\x09\x02", $line + $t2);
+  die "no address\n" if $from < 0 || $to < 0 || $from >= $line + $t2; substr($_, $to + 3, 8) = substr($_, $from + 3, 8)' \
+  "$(section_at __debug_line "$DW")" $(cat "$T/tables") "$DW" || stop 'two line tables at one address'
+analyze peers --dsym "$T/doubled.dSYM" --own-source-receipt "$T/close.receipt"
+is two_line_tables_at_one_address "0 -NSSet own-source floor-supported open unresolved the .dSYM has two line tables, or two parts of one, at its address" \
+  "$rc $(sends _set_count count) $(sends _array_count count) $(why _array_count count)"
 
 # with_rows CASE-RECEIPT SED [ROW...]: $T/$1, $T/close.receipt edited by SED, with the ROWs added
 with_rows() {
@@ -904,9 +917,15 @@ refused source_contradicts_binary own-source-disagreement "length: the artifact 
 with_rows own "s/^\(send${TAB}agree.m${TAB}$(at agree.m '[v display]')${TAB}.*${TAB}\)NSView${TAB}/\1NSArray${TAB}/"
 analyze closing --dsym "$T/closing.dSYM" --own-source-receipt "$T/own"
 refused source_contradicts_binary_of_an_own_class own-source-disagreement 'measures the receiver -AgreeView; .* says -NSArray'
-with_rows cast "s/^\(send${TAB}order.m${TAB}$(at order.m '[o length];')${TAB}.*${TAB}\)NSObject${TAB}/\1NSArray${TAB}/"
-analyze closing --dsym "$T/closing.dSYM" --own-source-receipt "$T/cast"
-refused source_contradicts_a_downcast own-source-disagreement 'measures the receiver -NSString; .* says -NSArray'
+linked tested '' tested; closing tested
+is test_for_a_class_unrelated_to_the_declared_one '0 -NSString downcast floor-supported' "$rc $(sends _tested_for_another_class hash)"
+linked proxy '' proxy; closing proxy
+is proxy_cast_to_a_class '0 -Stand measured' "$rc $(sends _proxy_as_view display | cut -d' ' -f1-2)"
+linked classed '' classed; closing classed
+is class_object_as_its_root_class '0 +NSString measured floor-supported' "$rc $(sends _class_as_object respondsToSelector:)"
+with_rows classwise "s/^\(send${TAB}classed.m${TAB}$(at classed.m '[(NSObject *)objc_getClass')${TAB}.*${TAB}\)NSObject${TAB}/\1NSArray${TAB}/"
+analyze classed --dsym "$T/classed.dSYM" --own-source-receipt "$T/classwise"
+refused class_object_as_another_class own-source-disagreement 'measures the receiver +NSString; .* says -NSArray'
 says kind + NSString
 refused source_contradicts_binary_in_kind own-source-disagreement 'the receipt at agree\.m:.* says +NSString'
 says ancestor - NSObject; is ancestor_agrees 0 "$rc"
