@@ -111,7 +111,8 @@ jobs:
             "$ARM64/codesign_image" "$k" "$k"
             "$ARM64/drydock-codesign" sign --identifier org.example.t "$k" "$k.signed"
           done
-          shasum -a 256 *.signed | tee SHA256SUMS
+          shasum -a 256 *.signed > SHA256SUMS
+          cat SHA256SUMS
 
       - name: Apple's codesign and kernel on what drydock-codesign signs (a skip fails)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
