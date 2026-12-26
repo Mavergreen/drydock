@@ -29,21 +29,11 @@ overlay_stubs "$S"
 overlay_dylib "$S/Root" /System/Library/PrivateFrameworks/DrydockRootImage "$OVFX/stub-rules.m" -DROOT -lobjc
 overlay_dylib "$S/Mock" /System/Library/PrivateFrameworks/DrydockMock "$OVFX/stub-rules.m" -DMOCK -Wl,-weak_library,"$S/DrydockNope" \
   -framework Foundation -lobjc
-# sends ARGS...: sends.m, whose +alloc is the objc_alloc call that closes a receiver.
-# platform: a 10.9 or later Mac has its own WebKit where the stubs' install names point, and Linux has none.
-sends() {
-  fxcc -fobjc-runtime=macosx-10.10 -Wl,-U,_objc_alloc -Wl,-t -Wl,-syslibroot,"$S/sys" "$OVFX/sends.m" -framework AppKit -framework Foundation -lobjc "$S/WebKit" "$@" \
-    >"$T/linked" 2>&1 || { cat "$T/linked" >&2; fail 'sends.m: build'; }
-  grep -Fx "$S/WebKit" "$T/linked" >/dev/null || fail 'sends.m: the linker does not say what it read'
-  ! grep -E '^/(System|usr/lib)/' "$T/linked" >&2 || fail "sends.m: linked the host's own library"
-}
+# sends ARGS...: sends.m.
+sends() { link_sends sends.m "$S/WebKit" "$@"; }
 A="$T/root/bin/sends" L="$T/root/bin/legacy"
 sends "$S/WebKitLegacy" -Wl,-dead_strip_dylibs -o "$A"
 sends "$S/WebKitLegacy" -DLEGACY -o "$L"
-count() { grep -oF -- "$1" "$T/report" | wc -l | tr -d ' '; }
-has() { grep -F -- "$1" "$T/report" >/dev/null || fail "the report lacks $1"; }
-hasnt() { ! grep -F -- "$1" "$T/report" >/dev/null || fail "the report has $1"; }
-measured() { [ "$rc" = 0 ] || fail "exit $rc, want 0"; }
 
 if [ "${DRYDOCK_OBJC_GMALLOC:-}" != 1 ]; then
 OV="$T/aqua-fixture"
@@ -496,21 +486,7 @@ refloor; judged _cluster_dup "$INIT" spi 'resolves to -NSPlaceholderString in We
 # ---- spi-method records
 E="$T/root/bin/closes"
 sends -DONLY_CLOSES -Wl,-dead_strip_dylibs -o "$E"
-# method CLASS KIND SELECTOR [ARTIFACT]: $T/method.list, one spi-method record M1 for that method under the pin of overlay $PIN.
-method() {
-  cat >"$T/method.json" <<EOF
-{"schema": 1, "kind": "objc-exceptions", "records": [{"record": "spi-method", "id": "M1", "artifact_glob": "${4:-bin/closes}",
-  "class": "$1", "kind": "$2", "selector": "$3", "overlay": {"name": "${PIN##*/}", "manifest_sha256": "$(sha "$PIN/manifest.json")"},
-  "basis": {"kind": "spi", "proof": "p"}, "reviewer": "r", "review_reason": "why", "retire_when": "never"}]}
-EOF
-  printf '%s\tM1\twhy\n' "$T/method.json" >"$T/method.list"
-}
 excused() { analyze "$1" "$2" --overlay "$OV" --exceptions "$T/method.list"; }
-# deviated FUNCTION SELECTOR [ID]: every such send has deviation ID, or none has one.
-deviated() {
-  _got=$(findings "$1" "$2" | sed 's/.*"deviation": "\([^"]*\)".*/\1/; /^ *{/s/.*/none/' | sort -u | tr '\n' ' ')
-  [ "$_got" = "${3:-none} " ] || fail "$1 $2: deviation '$_got', want ${3:-none}"
-}
 unapplied() {
   grep -Fx "objc-compat: deviation: M1 applies to no blocking finding ($1)" "$T/err" >/dev/null || fail "stderr does not say '$1'"
   has '"applied_to": []'; hasnt '"deviation": "'

@@ -102,6 +102,17 @@ fixture_overlay() {
 # fxcc ARGS...: the pinned clang against the pinned SDK, as overlay_dylib's.
 fxcc() { env -i PATH=/usr/bin:/bin "$CC" -arch x86_64 -isysroot "$OVSDK" -mmacosx-version-min=10.9 -O1 -w "$@"; }
 
+# link_sends SOURCE WEBKIT ARGS...: fixture SOURCE linked against stub WEBKIT; its +alloc is the objc_alloc call that closes
+# a receiver.
+# platform: a 10.9 or later Mac has its own WebKit where the stubs' install names point, and Linux has none.
+link_sends() {
+  _src=$1 _webkit=$2; shift 2
+  fxcc -fobjc-runtime=macosx-10.10 -Wl,-U,_objc_alloc -Wl,-t -Wl,-syslibroot,"${_webkit%/*}/sys" "$OVFX/$_src" -framework AppKit -framework Foundation -lobjc "$_webkit" "$@" \
+    >"$T/linked" 2>&1 || { cat "$T/linked" >&2; fail "$_src: build"; }
+  grep -Fx "$_webkit" "$T/linked" >/dev/null || fail "$_src: the linker does not say what it read"
+  ! grep -E '^/(System|usr/lib)/' "$T/linked" >&2 || fail "$_src: linked the host's own library"
+}
+
 # analyze ARTIFACT MODE ARGS...: rc, $T/err and $T/report, of an ARTIFACT under $T/root against $REF; ANALYZER, when set, runs
 # in place of $DRYDOCK_OBJC.
 _n=0
@@ -123,4 +134,24 @@ want() {
 errs() {
   [ "$rc" = 4 ] || fail "$1: exit $rc, want 4"
   grep -F "objc-compat: $1: " "$T/err" | grep -F -- "$2" >/dev/null || fail "no $1 naming '$2'"
+}
+count() { grep -oF -- "$1" "$T/report" | wc -l | tr -d ' '; }
+has() { grep -F -- "$1" "$T/report" >/dev/null || fail "the report lacks $1"; }
+hasnt() { ! grep -F -- "$1" "$T/report" >/dev/null || fail "the report has $1"; }
+measured() { [ "$rc" = 0 ] || fail "exit $rc, want 0"; }
+
+# method CLASS KIND SELECTOR [ARTIFACT [PROOF]]: $T/method.list, one spi-method record M1 for that method under the pin of
+# overlay $PIN.
+method() {
+  cat >"$T/method.json" <<EOF
+{"schema": 1, "kind": "objc-exceptions", "records": [{"record": "spi-method", "id": "M1", "artifact_glob": "${4:-bin/closes}",
+  "class": "$1", "kind": "$2", "selector": "$3", "overlay": {"name": "${PIN##*/}", "manifest_sha256": "$(sha "$PIN/manifest.json")"},
+  "basis": {"kind": "spi", "proof": "${5:-p}"}, "reviewer": "r", "review_reason": "why", "retire_when": "never"}]}
+EOF
+  printf '%s\tM1\twhy\n' "$T/method.json" >"$T/method.list"
+}
+# deviated FUNCTION SELECTOR [ID]: every such send has deviation ID, or none has one.
+deviated() {
+  _got=$(findings "$1" "$2" | sed 's/.*"deviation": "\([^"]*\)".*/\1/; /^ *{/s/.*/none/' | sort -u | tr '\n' ' ')
+  [ "$_got" = "${3:-none} " ] || fail "$1 $2: deviation '$_got', want ${3:-none}"
 }
