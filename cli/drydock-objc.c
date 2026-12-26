@@ -63,6 +63,10 @@
  *                                    --sdk FLOOR_SDK --inputs FILE --root DIR [--root DIR...]
  *                                    --unit LABEL [--unit LABEL...] [--include LABELDIR...]
  *                                    [--unit-flags LABEL] --output NEW_FILE
+ *   drydock-objc own-receipt --clang-prefix PREFIX --sdk FLOOR_SDK --unit FILE [--unit FILE]...
+ *                                    [--arc FILE]... --output NEW_FILE
+ *                                    the sends of an artifact's own preprocessed units (below);
+ *                                    0, 2 usage, 4 a unit refused (nothing written)
  *
  * DELEGATION: analyze, evidence, link-args, resolve, refresh and overlay-facts call objc_compat_main -- src/objc/main.c, the
  * C front end on every host, compiled with -Dmain=objc_compat_main -- with the arguments the shell
@@ -117,6 +121,28 @@
  * a crash inside libclang kills drydock-objc with a signal and no status of
  * its own: a caller that needs a status should map death by signal to 4.
  *
+ * OWN-RECEIPT calls objc_own_source_inventory_main (tools/objc-own-source-inventory.c) with libclang
+ * loaded as for receipt. Each --unit is one file `clang -E -P` wrote and the build then compiled, at
+ * most 16 MiB; --arc names a --unit to parse with -fobjc-arc. A unit's label is its base name, and the
+ * second and later units of one name get #2, #3. The receipt is TAB-separated text:
+ *   # objc-own-source-receipt 1
+ *   libclang clang_getClangVersion()
+ *   sdk      SHA-256 of SDK/SDKSettings.plist
+ *   tool     SHA-256 of tools/objc-own-source-inventory.c followed by tools/objc-source-inventory.c
+ *   unit     LABEL SHA256 MD5 arc|noarc                                (sorted)
+ *   send     LABEL LINE:COL FORM KIND SELECTOR CLASS STATE TYPE        (sorted, repeats kept)
+ *   LINE:COL  where the compiler puts the call: the property's name for a property, else the
+ *             expression's first token
+ *   FORM      message, super, property-get, property-set, literal, runtime (a call of objc_msgSend or
+ *             a variant, by name), or unmodelled (a subscript, a for-in, or a call of another send's value)
+ *   KIND      + for a class receiver, else -; ? in a blocked row
+ *   SELECTOR  ? when it can't be read
+ *   STATE     typed, CLASS being the receiver's static class; protocol, CLASS being the protocols of an
+ *             id<...>, sorted and joined by commas; or blocked, CLASS being - and TYPE the receiver's
+ *             type or the reason. A blocked row says that a send is here whose receiver this can't name
+ * Refused, naming the unit and line: a directive other than #pragma, a module import, _Pragma, a
+ * comment opened in a #pragma that runs past its line, objc_runtime_name, and any error diagnostic.
+ *
  * Nothing is fetched or executed: the analyzer and the receipt tool read their
  * inputs as data.
  */
@@ -136,7 +162,12 @@
 #error "OBJC_SOURCE_INVENTORY_SHA256 is computed by CMakeLists.txt"
 #endif
 
+#ifndef OBJC_OWN_SOURCE_INVENTORY_SHA256
+#error "OBJC_OWN_SOURCE_INVENTORY_SHA256 is computed by CMakeLists.txt"
+#endif
+
 int objc_source_inventory_main(int argc, char **argv);
+int objc_own_source_inventory_main(int argc, char **argv);
 
 static void usage(void) {
     fprintf(stderr,
@@ -153,7 +184,9 @@ static void usage(void) {
             "       drydock-objc overlay-facts [--references DIR] --image FILE [--image FILE]... [--floor-added FILE]... [--weak-absent PATH]..."
             " [--root-exception CLASS]... --output NEW_DIR\n"
             "       drydock-objc receipt --clang-prefix PREFIX --sdk FLOOR_SDK --inputs FILE --root DIR [--root DIR]..."
-            " --unit LABEL [--unit LABEL]... [--include LABELDIR]... [--unit-flags LABEL] --output NEW_FILE\n");
+            " --unit LABEL [--unit LABEL]... [--include LABELDIR]... [--unit-flags LABEL] --output NEW_FILE\n"
+            "       drydock-objc own-receipt --clang-prefix PREFIX --sdk FLOOR_SDK --unit FILE [--unit FILE]... [--arc FILE]..."
+            " --output NEW_FILE\n");
 }
 
 #ifdef __APPLE__
@@ -302,9 +335,20 @@ static int resource_dir(const char *prefix, char *out, size_t outlen, char *why,
     return 0;
 }
 
-/* receipt ARGS: see the header. */
-static int receipt(int argc, char **argv) {
-    static const char *const names[] = {"--clang-prefix", "--sdk", "--inputs", "--root", "--unit", "--unit-flags", "--include", "--output", NULL};
+/* A receipt subcommand: its option names, and the producer they go to. */
+typedef struct {
+    const char *const *names;
+    const char *program, *id;
+    int (*producer)(int, char **);
+} Receipt;
+static const char *const receipt_names[] = {"--clang-prefix", "--sdk", "--inputs", "--root", "--unit", "--unit-flags", "--include", "--output", NULL};
+static const Receipt RECEIPT = {receipt_names, "objc-source-inventory", OBJC_SOURCE_INVENTORY_SHA256, objc_source_inventory_main};
+static const char *const own_receipt_names[] = {"--clang-prefix", "--sdk", "--unit", "--arc", "--output", NULL};
+static const Receipt OWN_RECEIPT = {own_receipt_names, "objc-own-source-inventory", OBJC_OWN_SOURCE_INVENTORY_SHA256, objc_own_source_inventory_main};
+
+/* receipt ARGS and own-receipt ARGS: see the header. */
+static int receipt(const Receipt *which, int argc, char **argv) {
+    const char *const *names = which->names;
     static const char *const scrub[] = {"CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "SDKROOT",
                                         "CCC_OVERRIDE_OPTIONS", NULL};
     const char *prefix = NULL, *sdk = NULL, *output = NULL;
@@ -347,13 +391,13 @@ static int receipt(int argc, char **argv) {
     for (k = 0; scrub[k]; k++) unsetenv(scrub[k]);
     setenv("LC_ALL", "C", 1);
     if (!(v = calloc((size_t)argc + 8, sizeof *v))) return receipt_fail("out of memory");
-    v[n++] = "objc-source-inventory";
+    v[n++] = (char *)which->program;
     v[n++] = "--resource-dir";
     v[n++] = resource;
     v[n++] = "--sdk";
     v[n++] = (char *)sdk;
     v[n++] = "--tool-id";
-    v[n++] = OBJC_SOURCE_INVENTORY_SHA256;
+    v[n++] = (char *)which->id;
     for (i = 0; i < argc; i += 2) {
         if (!strcmp(argv[i], "--clang-prefix") || !strcmp(argv[i], "--sdk")) continue;
         if (!strcmp(argv[i], "--output")) output = argv[i + 1];
@@ -361,7 +405,7 @@ static int receipt(int argc, char **argv) {
         v[n++] = argv[i + 1];
     }
     v[n] = NULL;
-    rc = objc_source_inventory_main(n, v);
+    rc = which->producer(n, v);
     if (rc == 0 && output) {
         mode_t mask = umask(0);
         umask(mask);
@@ -374,7 +418,8 @@ static int receipt(int argc, char **argv) {
 
 int main(int argc, char **argv) {
     if (argc < 2) { usage(); return 2; }
-    if (!strcmp(argv[1], "receipt")) return receipt(argc - 2, argv + 2);
+    if (!strcmp(argv[1], "receipt")) return receipt(&RECEIPT, argc - 2, argv + 2);
+    if (!strcmp(argv[1], "own-receipt")) return receipt(&OWN_RECEIPT, argc - 2, argv + 2);
     /* objc-compat.sh accepted only option names in option positions, so main.c's
      * mode words never reached it there; they do not reach it through analyze. */
     if (!strcmp(argv[1], "analyze")) {

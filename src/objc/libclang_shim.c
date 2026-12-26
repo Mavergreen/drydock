@@ -1,5 +1,5 @@
 /* libclang_shim.c -- see libclang_shim.h. The list below is every clang_* function
- * tools/objc-source-inventory.c calls (grep -o 'clang_[A-Za-z0-9_]*' | sort -u), each with its
+ * tools/objc-source-inventory.c and tools/objc-own-source-inventory.c call (grep -o 'clang_[A-Za-z0-9_]*' | sort -u), each with its
  * clang-c header prototype; including <clang-c/Index.h> here makes the compiler hold every
  * definition to that prototype. */
 /* platform: dlopen and RTLD_LOCAL under -std=c99: _XOPEN_SOURCE on glibc, _DARWIN_C_SOURCE keeps the rest visible on a Mac */
@@ -22,6 +22,8 @@
     X(CXType, clang_Cursor_getReceiverType, (CXCursor c), (c)) \
     X(int, clang_Cursor_isNull, (CXCursor c), (c)) \
     X(CXType, clang_Type_getObjCObjectBaseType, (CXType t), (t)) \
+    X(unsigned, clang_Type_getNumObjCProtocolRefs, (CXType t), (t)) \
+    X(CXCursor, clang_Type_getObjCProtocolDecl, (CXType t, unsigned i), (t, i)) \
     X(int, clang_Location_isInSystemHeader, (CXSourceLocation l), (l)) \
     X(CXIndex, clang_createIndex, (int exclude, int display), (exclude, display)) \
     X(unsigned, clang_defaultDiagnosticDisplayOptions, (void), ()) \
@@ -41,6 +43,7 @@
     X(enum CXCursorKind, clang_getCursorKind, (CXCursor c), (c)) \
     X(CXSourceLocation, clang_getCursorLocation, (CXCursor c), (c)) \
     X(CXCursor, clang_getCursorReferenced, (CXCursor c), (c)) \
+    X(CXType, clang_getCursorResultType, (CXCursor c), (c)) \
     X(CXCursor, clang_getCursorSemanticParent, (CXCursor c), (c)) \
     X(CXString, clang_getCursorSpelling, (CXCursor c), (c)) \
     X(CXType, clang_getCursorType, (CXCursor c), (c)) \
@@ -49,6 +52,7 @@
     X(enum CXDiagnosticSeverity, clang_getDiagnosticSeverity, (CXDiagnostic d), (d)) \
     V(clang_getExpansionLocation, (CXSourceLocation l, CXFile *file, unsigned *line, unsigned *column, unsigned *offset), \
       (l, file, line, column, offset)) \
+    X(CXType, clang_getEnumDeclIntegerType, (CXCursor c), (c)) \
     X(CXString, clang_getFileName, (CXFile f), (f)) \
     V(clang_getInclusions, (CXTranslationUnit tu, CXInclusionVisitor visitor, CXClientData data), (tu, visitor, data)) \
     X(CXCursor, clang_getNullCursor, (void), ()) \
@@ -61,6 +65,7 @@
     X(CXCursor, clang_getTranslationUnitCursor, (CXTranslationUnit tu), (tu)) \
     X(CXCursor, clang_getTypeDeclaration, (CXType t), (t)) \
     X(CXString, clang_getTypeSpelling, (CXType t), (t)) \
+    X(CXType, clang_getTypedefDeclUnderlyingType, (CXCursor c), (c)) \
     X(unsigned, clang_isExpression, (enum CXCursorKind k), (k)) \
     X(unsigned, clang_isInvalid, (enum CXCursorKind k), (k)) \
     X(unsigned, clang_isStatement, (enum CXCursorKind k), (k)) \

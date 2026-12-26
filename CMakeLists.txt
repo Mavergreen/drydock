@@ -127,6 +127,10 @@ target_link_libraries(objc-jansson-driver PRIVATE drydock_jansson)
 # (-std=c99 -O2 -Wall), plus the receipt tool's identity, which
 # source-evidence.c requires a receipt's `tool` line to equal.
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/tools/objc-source-inventory.c" OBJC_SOURCE_INVENTORY_SHA256)
+# own-receipt's identity: its source, then the source that one includes.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tools/objc-own-source-inventory.c" DRYDOCK_OBJC_OWN_TOOL)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tools/objc-source-inventory.c" DRYDOCK_OBJC_INCLUDED_TOOL)
+string(SHA256 OBJC_OWN_SOURCE_INVENTORY_SHA256 "${DRYDOCK_OBJC_OWN_TOOL}${DRYDOCK_OBJC_INCLUDED_TOOL}")
 set(DRYDOCK_OBJC_SOURCES)
 foreach(m x86 tail-taint macho-reader binding demangle-v0 reference report classify method-self source-evidence source-hash refresh overlay provider linkmap attest regexec json dwarf-info dsym)
   list(APPEND DRYDOCK_OBJC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/${m}.c")
@@ -137,7 +141,7 @@ endforeach()
 # objc-compat-build.sh's sources() hashed, in its order, with its first line
 # (the Drydock pin's commit) replaced by drydock-VERSION, since the reader core
 # is now this tree's own: "analyzer", the modules, report.h, demangle-v0.h, linkmap.h, attest.h, x86.h, tail-taint.h, regexec.h, json.h, refresh.h, overlay.h, dwarf-info.h, dwarf-rd.h, main.c, the
-# receipt tool, the thirteen reader-core modules it named, then every src/*.h in
+# two receipt tools, the thirteen reader-core modules it named, then every src/*.h in
 # byte order (file(GLOB) sorts byte-wise in any locale, as LC_ALL=C did for
 # sources()), then the Jansson pin and its jansson_config.h (the parser's depth limit). Each file is a configure dependency, so an edit reconfigures and
 # the identity follows it.
@@ -155,7 +159,8 @@ set(DRYDOCK_OBJC_ID_FILES ${DRYDOCK_OBJC_SOURCES}
   "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/dwarf-info.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/dwarf-rd.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/objc/main.c"
-  "${CMAKE_CURRENT_SOURCE_DIR}/tools/objc-source-inventory.c")
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools/objc-source-inventory.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools/objc-own-source-inventory.c")
 foreach(m image fat x86len ordinals uleb rebase objc_meth arch_names grow exports hdrref linkedit trie)
   list(APPEND DRYDOCK_OBJC_ID_FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/${m}.c")
 endforeach()
@@ -208,7 +213,7 @@ set(DRYDOCK_POINTER_CHECK)
 if(DRYDOCK_HAVE_POINTER_CHECK)
   set(DRYDOCK_POINTER_CHECK -Werror=incompatible-pointer-types)
 endif()
-add_library(drydock_objc_receipt OBJECT src/objc/libclang_shim.c tools/objc-source-inventory.c)
+add_library(drydock_objc_receipt OBJECT src/objc/libclang_shim.c tools/objc-source-inventory.c tools/objc-own-source-inventory.c)
 set_source_files_properties(tools/objc-source-inventory.c PROPERTIES COMPILE_DEFINITIONS main=objc_source_inventory_main)
 target_include_directories(drydock_objc_receipt PRIVATE "${DRYDOCK_OBJC_CLANG_HEADERS}" src/objc)
 set_target_properties(drydock_objc_receipt PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -223,6 +228,8 @@ if(NOT APPLE)
   # imply; the byte-locked source cannot define it, so its compile line does (as shipyard's build did, fac5b3c).
   # The shim and the CLI call only POSIX functions that _XOPEN_SOURCE 700 declares, and need nothing more.
   set_property(SOURCE tools/objc-source-inventory.c APPEND PROPERTY COMPILE_DEFINITIONS _GNU_SOURCE)
+  # platform: the own-receipt tool contains that source's text, so it needs the same two.
+  set_source_files_properties(tools/objc-own-source-inventory.c PROPERTIES COMPILE_OPTIONS -Wno-error COMPILE_DEFINITIONS _GNU_SOURCE)
 endif()
 # The CLI is ours to fix, so it holds the same warnings as the shim, on every host.
 set_source_files_properties(cli/drydock-objc.c PROPERTIES COMPILE_OPTIONS "-Wextra;-Werror")
@@ -230,7 +237,8 @@ set_source_files_properties(cli/drydock-objc.c PROPERTIES COMPILE_OPTIONS "-Wext
 # The analyzer modules, shared by drydock-objc and the test harnesses, on every host.
 add_library(drydock_objc_core OBJECT ${DRYDOCK_OBJC_SOURCES})
 target_include_directories(drydock_objc_core PRIVATE src/objc src)
-target_compile_definitions(drydock_objc_core PRIVATE OBJC_SOURCE_INVENTORY_SHA256="${OBJC_SOURCE_INVENTORY_SHA256}")
+target_compile_definitions(drydock_objc_core PRIVATE OBJC_SOURCE_INVENTORY_SHA256="${OBJC_SOURCE_INVENTORY_SHA256}"
+  OBJC_OWN_SOURCE_INVENTORY_SHA256="${OBJC_OWN_SOURCE_INVENTORY_SHA256}")
 set_target_properties(drydock_objc_core PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock_objc_core PRIVATE -O2 -Wall ${DRYDOCK_POINTER_CHECK})
 target_link_libraries(drydock_objc_core PRIVATE drydock_jansson)
@@ -284,6 +292,7 @@ endif()
 target_include_directories(drydock-objc PRIVATE src/objc)
 target_compile_definitions(drydock-objc PRIVATE
   OBJC_SOURCE_INVENTORY_SHA256="${OBJC_SOURCE_INVENTORY_SHA256}"
+  OBJC_OWN_SOURCE_INVENTORY_SHA256="${OBJC_OWN_SOURCE_INVENTORY_SHA256}"
   DRYDOCK_OBJC_ANALYZER_ID="${DRYDOCK_OBJC_ANALYZER_ID}")
 set_target_properties(drydock-objc PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock-objc PRIVATE -O2 -Wall ${DRYDOCK_POINTER_CHECK})
@@ -684,7 +693,7 @@ set_tests_properties(objc_strict_input PROPERTIES ENVIRONMENT "DRYDOCK_OBJC=${DR
 # resolves, which is find_package(MavericksShipyard)'s scripts. They fetch the
 # pinned SDKs and clang22, and the reference-set test regenerates the set, so
 # they take minutes.
-foreach(t arity attest binding classification closure compare dependency-map evidence-schema2 inline inline-map source-hash guard-evidence resolve refresh provider reader regexec report report-parity gh-acceptance line-order sdk-inventory sdk-signatures tail overlay-facts overlay overlay-pin overlay-cleanup aqua-webkit cli)
+foreach(t arity attest binding classification closure compare dependency-map evidence-schema2 inline inline-map own-receipt source-hash guard-evidence resolve refresh provider reader regexec report report-parity gh-acceptance line-order sdk-inventory sdk-signatures tail overlay-facts overlay overlay-pin overlay-cleanup aqua-webkit cli)
   string(REPLACE "-" "_" n "${t}")
   if(t STREQUAL "cli")
     set(f cli-test.sh)

@@ -1,0 +1,576 @@
+/* objc-own-source-inventory.c -- a receipt of the Objective-C sends in an artifact's own preprocessed units, each at
+ * the position the compiler gives its call. The format and the options are in cli/drydock-objc.c's header
+ * (own-receipt). A receipt is worse for a wrong row than for a missing one, so whatever this can't read is blocked. */
+/* objc-source-inventory.c's bytes are its receipts' identity, so its helpers are shared by including it. */
+#define main objc_source_inventory_unused_main
+#include "objc-source-inventory.c"
+#undef main
+
+#define OWN_INPUT_MAX (16u << 20)
+#define COLUMN_MAX 100000u
+#define UNIT_DIR "/own-source/"   /* no such directory: each unit is parsed from memory, under this name */
+
+static void refuse(const char *format, ...) __attribute__((noreturn, format(printf, 1, 2)));
+static void refuse(const char *format, ...) {
+    va_list ap;
+    fprintf(stderr, "objc-own-source-inventory: ");
+    va_start(ap, format);
+    vfprintf(stderr, format, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+    exit(4);
+}
+
+/* spec: RFC 1321 */
+static void md5_block(uint32_t h[4], const unsigned char *b) {
+    static const uint32_t K[64] = {
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391};
+    static const unsigned char R[4][4] = {{7, 12, 17, 22}, {5, 9, 14, 20}, {4, 11, 16, 23}, {6, 10, 15, 21}};
+    uint32_t w[16], a = h[0], x = h[1], c = h[2], d = h[3], f, t;
+    int i, g;
+    for (i = 0; i < 16; i++) w[i] = b[4 * i] | (uint32_t)b[4 * i + 1] << 8 | (uint32_t)b[4 * i + 2] << 16 | (uint32_t)b[4 * i + 3] << 24;
+    for (i = 0; i < 64; i++) {
+        switch (i / 16) {
+        case 0: f = (x & c) | (~x & d); g = i; break;
+        case 1: f = (d & x) | (~d & c); g = (5 * i + 1) % 16; break;
+        case 2: f = x ^ c ^ d; g = (3 * i + 5) % 16; break;
+        default: f = c ^ (x | ~d); g = 7 * i % 16; break;
+        }
+        t = a + f + K[i] + w[g];
+        a = d; d = c; c = x;
+        x += t << R[i / 16][i % 4] | t >> (32 - R[i / 16][i % 4]);
+    }
+    h[0] += a; h[1] += x; h[2] += c; h[3] += d;
+}
+static void md5(const void *p, size_t n, char out[33]) {
+    uint32_t h[4] = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476};
+    const unsigned char *s = p;
+    unsigned char tail[128] = {0};
+    size_t i, left = n % 64, len = left < 56 ? 64 : 128;
+    for (i = 0; i + 64 <= n; i += 64) md5_block(h, s + i);
+    if (left) memcpy(tail, s + i, left);
+    tail[left] = 0x80;
+    for (i = 0; i < 8; i++) tail[len - 8 + i] = (unsigned char)((uint64_t)n * 8 >> (8 * i));
+    for (i = 0; i < len; i += 64) md5_block(h, tail + i);
+    for (i = 0; i < 16; i++) snprintf(out + 2 * i, 3, "%02x", (unsigned)(h[i / 4] >> (8 * (i % 4)) & 0xff));
+}
+
+typedef struct { unsigned line, col, offset; } Place;
+typedef struct { Place start, end; } Span;
+typedef struct { Place at; Span expr; int unmodelled; char *text; } Send;
+typedef struct {
+    CXTranslationUnit tu;
+    const char *label, *buf;
+    size_t size;
+    Send *sends; size_t nsends, capsends;
+    Place *calls; size_t ncalls, capcalls;   /* where each call that isn't a send by name starts */
+    unsigned *supers; size_t nsupers, capsupers;   /* offsets of each `super`, and of the `[` before one, ascending */
+} Unit;
+
+/* ARRAY with room for one more after its N */
+static void *room(void *array, size_t n, size_t *cap, size_t size) {
+    if (n < *cap) return array;
+    *cap = *cap ? *cap * 2 : 256;
+    if (!(array = realloc(array, *cap * size))) refuse("out of memory");
+    return array;
+}
+static Place place(CXSourceLocation loc) {
+    Place p;
+    clang_getExpansionLocation(loc, NULL, &p.line, &p.col, &p.offset);
+    return p;
+}
+static Span span(CXCursor c) {
+    CXSourceRange r = clang_getCursorExtent(c);
+    Span s;
+    s.start = place(clang_getRangeStart(r));
+    s.end = place(clang_getRangeEnd(r));
+    return s;
+}
+static char *taken(CXString s) {
+    char *r = copy(clang_getCString(s) ? clang_getCString(s) : "");
+    clang_disposeString(s);
+    return r;
+}
+
+/* ---- what is refused before the walk ---- */
+
+/* Every directive but #pragma is refused: a preprocessed unit has none, and one here could move a line or include text. */
+static void scan_tokens(Unit *u) {
+    CXToken *toks = NULL;
+    unsigned nt = 0, i, last_line = 0, directive_line = 0, bracket = 0;
+    enum { NONE, HASH, PRAGMA, CLANG } state = NONE;
+    char before = 0;   /* the last token, when it is `@` or `[` */
+    clang_tokenize(u->tu, clang_getCursorExtent(clang_getTranslationUnitCursor(u->tu)), &toks, &nt);
+    for (i = 0; i < nt; i++) {
+        CXString spelling = clang_getTokenSpelling(u->tu, toks[i]);
+        const char *s = clang_getCString(spelling);
+        Place p = place(clang_getTokenLocation(u->tu, toks[i]));
+        if (!s) refuse("%s:%u: an unreadable token", u->label, p.line);
+        if (!strncmp(s, "//", 2) || !strncmp(s, "/*", 2)) {
+            /* #pragma mark takes its line as text, so what this reads as a comment is code to the compiler. */
+            if (p.line == directive_line && strchr(s, '\n')) refuse("%s:%u: a comment opened in a #pragma runs past its line", u->label, p.line);
+            clang_disposeString(spelling);
+            continue;
+        }
+        if (state == HASH && strcmp(s, "pragma")) refuse("%s:%u: a preprocessor directive other than #pragma", u->label, directive_line);
+        if ((state == CLANG && !strcmp(s, "module")) || (before == '@' && !strcmp(s, "import")))
+            refuse("%s:%u: a module import", u->label, p.line);
+        state = state == HASH ? PRAGMA : state == PRAGMA && !strcmp(s, "clang") ? CLANG : NONE;
+        if ((!strcmp(s, "#") || !strcmp(s, "%:")) && p.line != last_line) { state = HASH; directive_line = p.line; }
+        if (!strcmp(s, "_Pragma")) refuse("%s:%u: _Pragma, which preprocessing replaces", u->label, p.line);
+        if (!strcmp(s, "objc_runtime_name") || !strcmp(s, "__objc_runtime_name__"))
+            refuse("%s:%u: %s gives a class another name in the binary", u->label, p.line, s);
+        if (!strcmp(s, "super")) {
+            u->supers = room(u->supers, u->nsupers + 1, &u->capsupers, sizeof *u->supers);
+            if (before == '[') u->supers[u->nsupers++] = bracket;
+            u->supers[u->nsupers++] = p.offset;
+        }
+        before = !strcmp(s, "@") ? '@' : !strcmp(s, "[") || !strcmp(s, "<:") ? '[' : 0;
+        if (before == '[') bracket = p.offset;
+        last_line = p.line;
+        clang_disposeString(spelling);
+    }
+    if (state == HASH) refuse("%s:%u: a preprocessor directive other than #pragma", u->label, directive_line);
+    if (toks) clang_disposeTokens(u->tu, toks, nt);
+}
+static void inclusion(CXFile f, CXSourceLocation *stack, unsigned depth, CXClientData data) {
+    const Unit *u = data;
+    char *name = taken(clang_getFileName(f));
+    (void)stack;
+    if (depth) refuse("%s includes %s", u->label, name);
+    free(name);
+}
+static void check_diagnostics(const Unit *u) {
+    unsigned d;
+    for (d = 0; d < clang_getNumDiagnostics(u->tu); d++) {
+        CXDiagnostic g = clang_getDiagnostic(u->tu, d);
+        if (clang_getDiagnosticSeverity(g) >= CXDiagnostic_Error) {
+            char *t = taken(clang_formatDiagnostic(g, clang_defaultDiagnosticDisplayOptions()));
+            if (!strncmp(t, UNIT_DIR, strlen(UNIT_DIR))) refuse("%s", t + strlen(UNIT_DIR));
+            refuse("%s: %s", u->label, t);
+        }
+        clang_disposeDiagnostic(g);
+    }
+}
+
+/* ---- rows ---- */
+
+/* What the source says of a send's receiver: CLS is NULL for a blocked row, and TYPE is then why. */
+typedef struct { char *cls, *type; const char *kind, *state; } Receiver;
+
+static Receiver blocked(const char *why) {
+    Receiver r = {NULL, copy(why), "?", "blocked"};
+    return r;
+}
+static Receiver receiver(CXType t) {
+    Receiver r = blocked("");
+    CXType c = clang_getCanonicalType(t);
+    int meta;
+    free(r.type);
+    r.type = taken(clang_getTypeSpelling(t));
+    if ((r.cls = receiver_class(t, &meta))) {
+        r.kind = meta ? "+" : "-";
+        r.state = "typed";
+    } else if (c.kind == CXType_ObjCObjectPointer && (c = clang_getPointeeType(c)).kind == CXType_ObjCObject &&
+               clang_Type_getObjCObjectBaseType(c).kind == CXType_ObjCId && clang_Type_getNumObjCProtocolRefs(c)) {
+        unsigned i, n = clang_Type_getNumObjCProtocolRefs(c);
+        char **names = allocate(n * sizeof *names);
+        for (i = 0; i < n; i++) names[i] = taken(clang_getCursorSpelling(clang_Type_getObjCProtocolDecl(c, i)));
+        qsort(names, n, sizeof *names, compare);
+        r.cls = copy("");
+        for (i = 0; i < n; i++) {
+            char *longer = format("%s%s%s", r.cls, i ? "," : "", names[i]);
+            free(r.cls); free(names[i]);
+            r.cls = longer;
+        }
+        free(names);
+        r.kind = "-";
+        r.state = "protocol";
+    }
+    return r;
+}
+static int name_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$' || (c & 0x80);
+}
+static int selector_ok(const char *s) {
+    if (!*s) return 0;
+    while (name_char(*s) || *s == ':') s++;
+    return !*s;
+}
+/* Adds the row of C's send at AT, and frees R and SELECTOR (NULL for one that can't be read). */
+static void emit_send(Unit *u, CXCursor c, Place at, const char *form, char *selector, Receiver r) {
+    Send *s;
+    char *t;
+    const char *why = NULL;
+    if (selector && !selector_ok(selector)) { free(selector); selector = NULL; }
+    if (at.col > COLUMN_MAX) { at.col = COLUMN_MAX; why = "a column over 100000"; }
+    else if (!selector && r.cls) why = "no readable selector";
+    if (why) { free(r.cls); free(r.type); r = blocked(why); }
+    for (t = r.type; *t; t++) if (*t == '\t' || *t == '\n') *t = ' ';
+    u->sends = room(u->sends, u->nsends, &u->capsends, sizeof *u->sends);
+    s = &u->sends[u->nsends++];
+    s->at = at;
+    s->expr = span(c);
+    s->unmodelled = !strcmp(form, "unmodelled");
+    s->text = format("send\t%s\t%u:%u\t%s\t%s\t%s\t%s\t%s\t%s", u->label, at.line, at.col, form, r.kind, selector ? selector : "?",
+                     r.cls ? r.cls : "-", r.state, *r.type ? r.type : "-");
+    free(selector); free(r.cls); free(r.type);
+}
+
+/* ---- expressions ---- */
+
+/* C's only expression child, or a null cursor. */
+static CXCursor only_child(CXCursor c) {
+    CXCursor e[2];
+    e[0] = e[1] = clang_getNullCursor();
+    clang_visitChildren(c, only_expr, e);
+    return clang_Cursor_isNull(e[1]) ? e[0] : clang_getNullCursor();
+}
+/* What C implicitly casts, or a null cursor. A literal and va_arg are UnexposedExprs too, but wider than their child. */
+static CXCursor implicit_operand(CXCursor c) {
+    CXCursor e;
+    Span a, b;
+    if (clang_getCursorKind(c) != CXCursor_UnexposedExpr || clang_Cursor_isNull(e = only_child(c))) return clang_getNullCursor();
+    a = span(c); b = span(e);
+    return a.start.offset == b.start.offset && a.end.offset == b.end.offset ? e : clang_getNullCursor();
+}
+/* C without its parentheses, implicit casts and (if CASTS) explicit ones. */
+static CXCursor strip(CXCursor c, int casts) {
+    for (;;) {
+        enum CXCursorKind k = clang_getCursorKind(c);
+        CXCursor e = k == CXCursor_ParenExpr || (casts && k == CXCursor_CStyleCastExpr) ? only_child(c) : implicit_operand(c);
+        if (clang_Cursor_isNull(e)) return c;
+        c = e;
+    }
+}
+static int is_pseudo_object(CXCursor c) {
+    char *t = taken(clang_getTypeSpelling(clang_getCursorType(c)));
+    int yes = !strcmp(t, "<pseudo-object type>");
+    free(t);
+    return yes;
+}
+static int is_property(CXCursor c) {
+    enum CXCursorKind k = clang_getCursorKind(clang_getCursorReferenced(c));
+    return clang_getCursorKind(c) == CXCursor_MemberRefExpr &&
+           (k == CXCursor_ObjCPropertyDecl || k == CXCursor_ObjCInstanceMethodDecl || k == CXCursor_ObjCClassMethodDecl);
+}
+static int by_offset(const void *x, const void *y) {
+    unsigned a = *(const unsigned *)x, b = *(const unsigned *)y;
+    return a < b ? -1 : a > b;
+}
+/* Whether C starts with `super` or `[super`. */
+static int is_super(const Unit *u, CXCursor c) {
+    unsigned at = span(c).start.offset;
+    return u->nsupers && bsearch(&at, u->supers, u->nsupers, sizeof at, by_offset) != NULL;
+}
+
+/* The NSNumber method that boxes a value of type T, by the names clang gives BOOL, NSInteger and NSUInteger. */
+static char *number_selector(CXType t) {
+    static const struct { enum CXTypeKind kind; const char *selector; } KINDS[] = {
+        {CXType_Bool, "numberWithBool:"}, {CXType_Char_S, "numberWithChar:"}, {CXType_SChar, "numberWithChar:"},
+        {CXType_Char_U, "numberWithUnsignedChar:"}, {CXType_UChar, "numberWithUnsignedChar:"}, {CXType_Short, "numberWithShort:"},
+        {CXType_UShort, "numberWithUnsignedShort:"}, {CXType_Int, "numberWithInt:"}, {CXType_UInt, "numberWithUnsignedInt:"},
+        {CXType_Long, "numberWithLong:"}, {CXType_ULong, "numberWithUnsignedLong:"}, {CXType_LongLong, "numberWithLongLong:"},
+        {CXType_ULongLong, "numberWithUnsignedLongLong:"}, {CXType_Float, "numberWithFloat:"}, {CXType_Double, "numberWithDouble:"}};
+    static const struct { const char *name, *selector; } NAMES[] = {
+        {"BOOL", "numberWithBool:"}, {"NSInteger", "numberWithInteger:"}, {"NSUInteger", "numberWithUnsignedInteger:"}};
+    size_t i;
+    if (clang_getCanonicalType(t).kind == CXType_Enum) t = clang_getEnumDeclIntegerType(clang_getTypeDeclaration(clang_getCanonicalType(t)));
+    while (t.kind == CXType_Typedef) {
+        CXCursor d = clang_getTypeDeclaration(t);
+        char *name = taken(clang_getCursorSpelling(d));
+        for (i = 0; i < sizeof NAMES / sizeof *NAMES && strcmp(name, NAMES[i].name); i++) ;
+        free(name);
+        if (i < sizeof NAMES / sizeof *NAMES) return copy(NAMES[i].selector);
+        t = clang_getTypedefDeclUnderlyingType(d);
+    }
+    t = clang_getCanonicalType(t);
+    for (i = 0; i < sizeof KINDS / sizeof *KINDS; i++) if (t.kind == KINDS[i].kind) return copy(KINDS[i].selector);
+    return NULL;
+}
+/* @[...], @{...}, @(...) and @1: the class is the literal's own type. */
+static void literal(Unit *u, CXCursor c) {
+    Receiver r = receiver(clang_getCursorType(c));
+    char *selector = NULL;
+    if (r.cls && !strcmp(r.cls, "NSArray")) selector = copy("arrayWithObjects:count:");
+    else if (r.cls && !strcmp(r.cls, "NSDictionary")) selector = copy("dictionaryWithObjects:forKeys:count:");
+    else if (r.cls && !strcmp(r.cls, "NSString")) selector = copy("stringWithUTF8String:");
+    else if (r.cls && !strcmp(r.cls, "NSValue")) selector = copy("valueWithBytes:objCType:");
+    else if (r.cls && !strcmp(r.cls, "NSNumber")) {
+        CXCursor value = only_child(c), ref;
+        if (!clang_Cursor_isNull(value)) {
+            CXType t = clang_getCursorType(value);
+            if (is_property(strip(value, 0))) {
+                ref = clang_getCursorReferenced(strip(value, 0));
+                t = clang_getCursorKind(ref) == CXCursor_ObjCPropertyDecl ? clang_getCursorType(ref) : clang_getCursorResultType(ref);
+            }
+            selector = number_selector(t);
+        }
+    }
+    if (r.cls) r.kind = "+";
+    emit_send(u, c, span(c).start, "literal", selector, r);
+}
+/* An UnexposedExpr is an implicit cast, a literal, a subscript or an expression that sends nothing itself. */
+static void unexposed(Unit *u, CXCursor c, int is_subscript) {
+    Place start = span(c).start;
+    CXCursor first = clang_getNullCursor();
+    if (!clang_Cursor_isNull(implicit_operand(c))) return;
+    if (is_pseudo_object(c)) { emit_send(u, c, start, "unmodelled", NULL, blocked(is_subscript ? "subscript" : "an unread expression")); return; }
+    clang_visitChildren(c, first_child, &first);
+    /* `@1 ?: x` begins with `@` as well, and so does its first child. */
+    if (start.offset < u->size && u->buf[start.offset] == '@' && (clang_Cursor_isNull(first) || span(first).start.offset != start.offset))
+        literal(u, c);
+}
+
+/* A call of one of the runtime's send functions, by its name alone: preprocessing drops what marks a system header. */
+static int runtime_call(Unit *u, CXCursor c) {
+    CXCursor callee = clang_getNullCursor(), arg;
+    char *name, *selector = NULL;
+    int n = clang_Cursor_getNumArguments(c), super;
+    size_t i;
+    clang_visitChildren(c, first_child, &callee);
+    if (clang_Cursor_isNull(callee) || clang_getCursorKind(callee = strip(callee, 1)) != CXCursor_DeclRefExpr) return 0;
+    name = taken(clang_getCursorSpelling(callee));
+    for (i = 0; i < sizeof RUNTIME_SENDS / sizeof *RUNTIME_SENDS && strcmp(name, RUNTIME_SENDS[i]); i++) ;
+    super = strstr(name, "Super") != NULL;
+    free(name);
+    if (i == sizeof RUNTIME_SENDS / sizeof *RUNTIME_SENDS) return 0;
+    if (n >= 2 && clang_getCursorKind(arg = strip(clang_Cursor_getArgument(c, 1), 1)) == CXCursor_ObjCSelectorExpr)
+        selector = selector_literal(u->tu, arg);
+    if (selector && !selector_ok(selector)) { free(selector); selector = NULL; }
+    if (!selector) emit_send(u, c, span(c).start, "runtime", NULL, blocked("no readable selector"));
+    else if (super) emit_send(u, c, span(c).start, "runtime", selector, blocked("super"));
+    else {
+        arg = strip(clang_Cursor_getArgument(c, 0), 0);
+        /* A subclass's own getter can have another type than the property, and libclang doesn't give it here. */
+        emit_send(u, c, span(c).start, "runtime", selector,
+                  is_pseudo_object(arg) ? blocked(is_property(arg) ? "a property" : "a subscript") : receiver(clang_getCursorType(arg)));
+    }
+    return 1;
+}
+
+/* ---- the walk ---- */
+
+typedef enum { READ, SET, READ_SET, UNCLEAR } Use;   /* what an expression's parent does with it */
+typedef struct { Unit *u; Use first, rest; } Children;
+
+static void property_row(Unit *u, CXCursor c, const char *form, char *selector, Use use) {
+    emit_send(u, c, place(clang_getCursorLocation(c)), form, selector,
+              is_super(u, c) ? blocked("super") : use == UNCLEAR ? blocked("read or written") : receiver(clang_Cursor_getReceiverType(c)));
+}
+/* The property's name as the source spells it at C, or NULL. */
+static char *member_name(const Unit *u, CXCursor c) {
+    size_t from = place(clang_getCursorLocation(c)).offset, to = from;
+    char *name;
+    while (to < u->size && name_char(u->buf[to])) to++;
+    if (to == from || (to < u->size && u->buf[to] == '\\')) return NULL;
+    name = allocate(to - from + 1);
+    memcpy(name, u->buf + from, to - from);
+    return name;
+}
+static void property_sends(Unit *u, CXCursor c, Use use) {
+    CXCursor ref = clang_getCursorReferenced(c);
+    char *getter, *setter;
+    if (clang_getCursorKind(ref) == CXCursor_ObjCPropertyDecl) {
+        getter = taken(clang_Cursor_getObjCPropertyGetterName(ref));
+        setter = taken(clang_Cursor_getObjCPropertySetterName(ref));
+    } else {   /* libclang names the setter alone when both are sent */
+        char *name = taken(clang_getCursorSpelling(ref));
+        int sets = *name && name[strlen(name) - 1] == ':';
+        if (use == UNCLEAR) { free(name); property_row(u, c, "property-get", NULL, use); return; }
+        getter = sets ? use == READ ? NULL : member_name(u, c) : copy(name);
+        setter = sets ? copy(name) : NULL;
+        free(name);
+    }
+    if (use != SET) property_row(u, c, "property-get", getter, use); else free(getter);
+    if (use != READ) property_row(u, c, "property-set", setter, use); else free(setter);
+}
+static enum CXChildVisitResult visit(CXCursor c, CXCursor parent, CXClientData data) {
+    Children *of = data, sub;
+    Unit *u = of->u;
+    Use use = of->first;
+    enum CXCursorKind k = clang_getCursorKind(c);
+    (void)parent;
+    of->first = of->rest;
+    sub.u = u;
+    sub.first = sub.rest = READ;
+    if (k == CXCursor_ObjCMessageExpr) {
+        int super = is_super(u, c);
+        emit_send(u, c, span(c).start, super ? "super" : "message", taken(clang_getCursorSpelling(c)),
+                  super ? blocked("super") : receiver(clang_Cursor_getReceiverType(c)));
+    } else if (k == CXCursor_CallExpr) {
+        if (!runtime_call(u, c)) {
+            u->calls = room(u->calls, u->ncalls, &u->capcalls, sizeof *u->calls);
+            u->calls[u->ncalls++] = span(c).start;
+        }
+    } else if (is_property(c)) property_sends(u, c, use);
+    else if (k == CXCursor_ObjCForCollectionStmt) emit_send(u, c, span(c).start, "unmodelled", NULL, blocked("for-in"));
+    else if (k == CXCursor_UnexposedExpr) {
+        int is_subscript;
+        Kids kids;
+        memset(&kids, 0, sizeof kids);
+        clang_visitChildren(c, collect_kids, &kids);
+        is_subscript = kids.n == 2 && is_pseudo_object(c);
+        unexposed(u, c, is_subscript);
+        if (use != READ && !is_subscript) sub.first = sub.rest = UNCLEAR;
+    } else if (k == CXCursor_GenericSelectionExpr) { if (use != READ) sub.first = sub.rest = UNCLEAR; }
+    else if (k == CXCursor_ParenExpr) sub.first = use;
+    else if (k == CXCursor_CompoundAssignOperator) sub.first = READ_SET;
+    else if (k == CXCursor_BinaryOperator) { if (clang_getCursorBinaryOperatorKind(c) == CXBinaryOperator_Assign) sub.first = SET; }
+    else if (k == CXCursor_UnaryOperator) {
+        enum CXUnaryOperatorKind op = clang_getCursorUnaryOperatorKind(c);
+        if (op == CXUnaryOperator_Extension) sub.first = use;
+        else if (op == CXUnaryOperator_PostInc || op == CXUnaryOperator_PostDec || op == CXUnaryOperator_PreInc || op == CXUnaryOperator_PreDec)
+            sub.first = READ_SET;
+    }
+    clang_visitChildren(c, visit, &sub);
+    return CXChildVisit_Continue;
+}
+
+/* ---- one unit's rows ---- */
+
+static int by_place(const Place *a, const Place *b) {
+    if (a->line != b->line) return a->line < b->line ? -1 : 1;
+    return a->col < b->col ? -1 : a->col > b->col;
+}
+static int calls_order(const void *x, const void *y) { return by_place(x, y); }
+static int sends_order(const void *x, const void *y) {
+    const Send *a = x, *b = y;
+    int r = by_place(&a->at, &b->at);
+    if (!r) r = by_place(&a->expr.start, &b->expr.start);
+    if (!r) r = by_place(&a->expr.end, &b->expr.end);
+    return r ? r : strcmp(a->text, b->text);
+}
+/* `[x f](y)` puts the call of f's result at the message's own position, and that call can be a send too. */
+static void block_shared_starts(Unit *u) {
+    size_t i, j = 0, k, n = u->nsends;
+    if (u->ncalls > 1) qsort(u->calls, u->ncalls, sizeof *u->calls, calls_order);
+    for (i = 0; i < u->ncalls; i++) {
+        int unmodelled = 0;
+        if (i && !by_place(&u->calls[i], &u->calls[i - 1])) continue;
+        while (j < n && by_place(&u->sends[j].at, &u->calls[i]) < 0) j++;
+        for (k = j; k < n && !by_place(&u->sends[k].at, &u->calls[i]); k++) unmodelled |= u->sends[k].unmodelled;
+        if (k == j || unmodelled) continue;
+        add_row(format("send\t%s\t%u:%u\tunmodelled\t?\t?\t-\tblocked\ta call of this expression's value", u->label, u->calls[i].line, u->calls[i].col));
+    }
+}
+static void finish_sends(Unit *u) {
+    size_t i;
+    if (u->nsends > 1) qsort(u->sends, u->nsends, sizeof *u->sends, sends_order);
+    block_shared_starts(u);
+    /* libclang visits one expression more than once: the left side of `a ?: b` three times. */
+    for (i = 0; i < u->nsends; i++) if (!i || sends_order(&u->sends[i], &u->sends[i - 1])) add_row(u->sends[i].text);
+}
+
+static void read_unit(CXIndex index, const char *path, const char *label, int arc, const char *sdk, const char *resource) {
+    const char *args[] = {"-x", "objective-c", "-target", "x86_64-apple-macos10.9", "-isysroot", sdk, "-resource-dir", resource,
+                          "-nostdinc", arc ? "-fobjc-arc" : "-fno-objc-arc", "-fblocks", "-Os", "-w"};
+    struct CXUnsavedFile file;
+    char sha[65], digest[33], *name = format(UNIT_DIR "%s", label), *buf;
+    Unit u;
+    Children top;
+    enum CXErrorCode e;
+    memset(&u, 0, sizeof u);
+    if (read_bounded(path, OWN_INPUT_MAX, &buf, &u.size)) refuse("%s: not a readable regular file of at most 16 MiB", path);
+    u.label = label;
+    u.buf = buf;
+    sha256(buf, u.size, sha);
+    md5(buf, u.size, digest);
+    file.Filename = name;
+    file.Contents = buf;
+    file.Length = u.size;
+    /* selector_literal finds a macro in a selector through the detailed record. */
+    e = clang_parseTranslationUnit2(index, name, args, (int)(sizeof args / sizeof *args), &file, 1, CXTranslationUnit_DetailedPreprocessingRecord, &u.tu);
+    if (e != CXError_Success || !u.tu) refuse("%s: libclang could not parse it (%d)", label, e);
+    scan_tokens(&u);
+    clang_getInclusions(u.tu, inclusion, &u);
+    check_diagnostics(&u);
+    top.u = &u;
+    top.first = top.rest = READ;
+    clang_visitChildren(clang_getTranslationUnitCursor(u.tu), visit, &top);
+    add_row(format("unit\t%s\t%s\t%s\t%s", label, sha, digest, arc ? "arc" : "noarc"));
+    finish_sends(&u);
+    clang_disposeTranslationUnit(u.tu);
+    free(u.sends); free(u.calls); free(u.supers); free(name); free(buf);
+}
+
+/* ---- the receipt ---- */
+
+static int own_usage(void) {
+    fprintf(stderr, "usage: drydock-objc own-receipt --clang-prefix PREFIX --sdk FLOOR_SDK --unit FILE [--unit FILE]... [--arc FILE]... --output NEW_FILE\n");
+    return 2;
+}
+static const char *base_name(const char *path) { const char *s = strrchr(path, '/'); return s ? s + 1 : path; }
+
+static void write_receipt(const char *output, const char *sdk_sha, const char *tool) {
+    static const char *const ORDER[] = {"unit\t", "send\t"};
+    char *temporary = format("%s.XXXXXX", output), *version = taken(clang_getClangVersion());
+    FILE *out;
+    size_t o, i;
+    int fd = mkstemp(temporary), failed;
+    if (fd < 0 || !(out = fdopen(fd, "w"))) refuse("cannot create a temporary beside %s", output);
+    if (nrows > 1) qsort(rows, nrows, sizeof *rows, compare);
+    fprintf(out, "# objc-own-source-receipt 1\nlibclang\t%s\nsdk\t%s\ntool\t%s\n", version, sdk_sha, tool);
+    for (o = 0; o < sizeof ORDER / sizeof *ORDER; o++)
+        for (i = 0; i < nrows; i++) if (!strncmp(rows[i], ORDER[o], strlen(ORDER[o]))) fprintf(out, "%s\n", rows[i]);
+    failed = fflush(out) || ferror(out) || fsync(fd);
+    if (fclose(out) || failed) { unlink(temporary); refuse("cannot write the receipt"); }
+    /* link(2), unlike rename(2), never replaces a file that appeared meanwhile. */
+    if (link(temporary, output)) { int e = errno; unlink(temporary); refuse("cannot place the receipt at %s: %s", output, strerror(e)); }
+    unlink(temporary);
+    free(temporary); free(version);
+}
+
+int objc_own_source_inventory_main(int argc, char **argv) {
+    const char *resource = NULL, *sdk = NULL, *tool = NULL, *output = NULL;
+    const char **units = allocate((size_t)argc * sizeof *units), **arcs = allocate((size_t)argc * sizeof *arcs);
+    size_t nunits = 0, narcs = 0, size, i, j;
+    char *settings, *buf, sdk_sha[65];
+    struct stat st;
+    CXIndex index;
+    int a;
+    for (a = 1; a < argc; a += 2) {
+        const char *o = argv[a], *v = a + 1 < argc ? argv[a + 1] : "";
+        if (!*v) return own_usage();
+        if (!strcmp(o, "--resource-dir") && !resource) resource = v;
+        else if (!strcmp(o, "--sdk") && !sdk) sdk = v;
+        else if (!strcmp(o, "--tool-id") && !tool) tool = v;
+        else if (!strcmp(o, "--output") && !output) output = v;
+        else if (!strcmp(o, "--unit")) units[nunits++] = v;
+        else if (!strcmp(o, "--arc")) arcs[narcs++] = v;
+        else return own_usage();
+    }
+    if (!resource || !sdk || !tool || !output || !nunits) return own_usage();
+    for (i = 0; i < narcs; i++) {
+        for (j = 0; j < nunits && strcmp(arcs[i], units[j]); j++) ;
+        if (j == nunits) { fprintf(stderr, "objc-own-source-inventory: --arc %s is not a --unit\n", arcs[i]); return own_usage(); }
+    }
+    if (!lstat(output, &st) || errno != ENOENT) { fprintf(stderr, "objc-own-source-inventory: the output exists or is unusable: %s\n", output); return 2; }
+    for (i = 0; i < nunits; i++) if (!label_ok(base_name(units[i]))) refuse("%s: its name has a character outside [A-Za-z0-9._+-]", units[i]);
+    settings = format("%s/SDKSettings.plist", sdk);
+    if (read_bounded(settings, INPUT_MAX, &buf, &size)) refuse("unreadable %s", settings);
+    sha256(buf, size, sdk_sha);
+    free(buf); free(settings);
+    if (!(index = clang_createIndex(0, 0))) refuse("cannot create a libclang index");
+    for (i = 0; i < nunits; i++) {
+        size_t same = 1, arc = 0;
+        char *label;
+        for (j = 0; j < i; j++) same += !strcmp(base_name(units[j]), base_name(units[i]));
+        for (j = 0; j < narcs; j++) arc |= !strcmp(arcs[j], units[i]);
+        label = same > 1 ? format("%s#%zu", base_name(units[i]), same) : copy(base_name(units[i]));
+        read_unit(index, units[i], label, arc != 0, sdk, resource);
+        free(label);
+    }
+    clang_disposeIndex(index);
+    write_receipt(output, sdk_sha, tool);
+    fprintf(stderr, "objc-own-source-inventory: %zu units, receipt %s\n", nunits, output);
+    free(units); free(arcs);
+    return 0;
+}
