@@ -621,11 +621,11 @@ else fail "binds_universal_app_with_unbound_arm64: exit $rc, $(bound) bound"; fi
   "$T/makefat" "$T/pair.dwarf" "$T/all.dSYM/Contents/Resources/DWARF/all" 0x1000007 3 12 \
     "$T/twin.dSYM/Contents/Resources/DWARF/twin" 0x1000007 8 12 >/dev/null || stop makefat
 awk -F"$TAB" '$1 == "unit" { print $4 }' "$T/all.receipt" >"$T/md5s"
-if sort -c "$T/md5s" 2>/dev/null; then fail 'labels in the order of their MD5s'; fi
+if LC_ALL=C sort -c "$T/md5s" 2>/dev/null; then fail 'labels in the order of their MD5s'; fi
 # labels CASE DWARF WANT: "ARCH NAME LABEL" of each unit, but for x86_64's unbound ones
 labels() {
   driver "$T/out" --bound "$T/all.receipt" "$2"
-  is "$1" "0 $3" "$rc $(awk -F"$TAB" '$1 == "bound" && ($2 != "x86_64" || $4 != "-") { print $2, $3, $4 }' "$T/out" | sort | tr '\n' '|')"
+  is "$1" "0 $3" "$rc $(awk -F"$TAB" '$1 == "bound" && ($2 != "x86_64" || $4 != "-") { print $2, $3, $4 }' "$T/out" | LC_ALL=C sort | tr '\n' '|')"
 }
 ALL='x86_64 arc.m arc.m|x86_64 flagged.m flagged.m|x86_64 plain.m plain.m|x86_64 quiet.m quiet.m|x86_64 renamed.m same.m|'
 labels labels_of_two_x86_64_slices "$T/pair.dwarf" "${ALL}x86_64h twin.m twin.m|"
