@@ -95,4 +95,82 @@ static inline unsigned char *CC_SHA256(const void *data, CC_LONG len, unsigned c
     CC_SHA256_Final(md, &c);
     return md;
 }
+
+#define CC_SHA1_DIGEST_LENGTH 20
+
+static inline uint32_t drydock_sha1_rol(uint32_t x, int n) { return (x << n) | (x >> (32 - n)); }
+
+static inline void drydock_sha1_block(uint32_t h[5], const unsigned char *p) {
+    uint32_t w[80], a, b, c, d, e, f, k, t;
+    int i;
+    for (i = 0; i < 16; i++)
+        w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
+    for (i = 16; i < 80; i++)
+        w[i] = drydock_sha1_rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    a = h[0]; b = h[1]; c = h[2]; d = h[3]; e = h[4];
+    for (i = 0; i < 80; i++) {
+        if (i < 20)      { f = (b & c) | (~b & d);          k = 0x5a827999; }
+        else if (i < 40) { f = b ^ c ^ d;                   k = 0x6ed9eba1; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+        else             { f = b ^ c ^ d;                   k = 0xca62c1d6; }
+        t = drydock_sha1_rol(a, 5) + f + e + k + w[i];
+        e = d; d = c; c = drydock_sha1_rol(b, 30); b = a; a = t;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+}
+
+typedef struct {
+    uint32_t h[5];
+    uint64_t len;
+    unsigned char buf[64];
+    size_t used;
+} CC_SHA1_CTX;
+
+static inline int CC_SHA1_Init(CC_SHA1_CTX *c) {
+    static const uint32_t iv[5] = { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0 };
+    memcpy(c->h, iv, sizeof iv);
+    c->len = 0;
+    c->used = 0;
+    return 1;
+}
+
+static inline int CC_SHA1_Update(CC_SHA1_CTX *c, const void *data, CC_LONG len) {
+    const unsigned char *p = (const unsigned char *)data;
+    size_t n = len;
+    c->len += n;
+    while (n > 0) {
+        size_t take = 64 - c->used < n ? 64 - c->used : n;
+        memcpy(c->buf + c->used, p, take);
+        c->used += take; p += take; n -= take;
+        if (c->used == 64) { drydock_sha1_block(c->h, c->buf); c->used = 0; }
+    }
+    return 1;
+}
+
+static inline int CC_SHA1_Final(unsigned char *md, CC_SHA1_CTX *c) {
+    uint64_t bits = c->len * 8;
+    size_t i;
+    c->buf[c->used++] = 0x80;
+    if (c->used > 56) {
+        memset(c->buf + c->used, 0, 64 - c->used);
+        drydock_sha1_block(c->h, c->buf);
+        c->used = 0;
+    }
+    memset(c->buf + c->used, 0, 56 - c->used);
+    for (i = 0; i < 8; i++) c->buf[63 - i] = (unsigned char)(bits >> (8 * i));
+    drydock_sha1_block(c->h, c->buf);
+    for (i = 0; i < 5; i++) {
+        md[4 * i] = (unsigned char)(c->h[i] >> 24); md[4 * i + 1] = (unsigned char)(c->h[i] >> 16);
+        md[4 * i + 2] = (unsigned char)(c->h[i] >> 8); md[4 * i + 3] = (unsigned char)c->h[i];
+    }
+    return 1;
+}
+
+static inline unsigned char *CC_SHA1(const void *data, CC_LONG len, unsigned char *md) {
+    CC_SHA1_CTX c;
+    CC_SHA1_Init(&c);
+    CC_SHA1_Update(&c, data, len);
+    CC_SHA1_Final(md, &c);
+    return md;
+}
 #endif

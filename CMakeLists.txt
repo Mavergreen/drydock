@@ -914,6 +914,12 @@ target_compile_options(uuid_test PRIVATE -O2 -Wall)
 target_link_libraries(uuid_test PRIVATE drydockcore)
 drydock_add_test(NAME uuid_test COMMAND uuid_test)
 
+# Hermetic tests for src/codesig.c, and linux/include's SHA-1 beside the platform's.
+add_executable(codesig_test tests/codesig_test.c tests/codesig_sha_linux.c)
+target_compile_options(codesig_test PRIVATE -O2 -Wall)
+target_link_libraries(codesig_test PRIVATE drydockcore)
+drydock_add_test(NAME codesig_test COMMAND codesig_test)
+
 add_executable(objc_x86_rel_test tests/objc/x86_rel_test.c $<TARGET_OBJECTS:drydock_objc_core>)
 target_include_directories(objc_x86_rel_test PRIVATE src/objc)
 set_target_properties(objc_x86_rel_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
