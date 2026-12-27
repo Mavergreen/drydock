@@ -15,6 +15,10 @@ typedef struct { const char *name, *sha256; } ec_digest;
 int  ec_open(const char *dir, const ec_digest *digests, size_t ndigests, ec_content **out, char *why, size_t whysz);
 void ec_free(ec_content *c);
 
+typedef struct { int interface, content; const char *sha256; } ec_about;
+/* content.json's I and C, and its SHA-256. */
+ec_about ec_describe(const ec_content *c);
+
 /* ELECTRON_VERSION is one of inventory.json's releases. */
 int  ec_release_known(const ec_content *c, const char *electron_version);
 int  ec_has_id(const ec_content *c, const char *inventory_id);

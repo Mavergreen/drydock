@@ -377,6 +377,16 @@ if(NOT APPLE)
   target_compile_definitions(drydock_electron_core PRIVATE _XOPEN_SOURCE=700)
 endif()
 
+# drydock-electron: what an Electron app is, and what stands in the way of converting it.
+add_library(drydock_electron_app OBJECT src/electron/tree.c)
+target_include_directories(drydock_electron_app PRIVATE src)
+set_target_properties(drydock_electron_app PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(drydock_electron_app PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(drydock_electron_app PRIVATE drydock_jansson)
+if(NOT APPLE)
+  target_compile_definitions(drydock_electron_app PRIVATE _XOPEN_SOURCE=700)
+endif()
+
 # drydock-patch: hash-verified same-size patches to Apple system Mach-O files, from manifests. It links only the core.
 add_executable(drydock-patch cli/drydock-patch.c)
 target_include_directories(drydock-patch PRIVATE src)

@@ -416,6 +416,13 @@ void ec_free(ec_content *c) {
 
 const hn_tables *ec_names(const ec_content *c) { return c->names; }
 
+ec_about ec_describe(const ec_content *c) {
+    size_t m = file_index(c, MANIFEST);
+    const json_t *j = c->json[m];
+    return (ec_about){(int)json_integer_value(json_object_get(j, "interface")),
+                      (int)json_integer_value(json_object_get(j, "content")), c->digests[m].sha256};
+}
+
 int ec_release_known(const ec_content *c, const char *electron_version) {
     json_t *v;
     size_t i;
