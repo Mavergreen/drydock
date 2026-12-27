@@ -1,3 +1,4 @@
+# platform: host-agnostic -- Python 3 standard library on macOS and Linux.
 """Inspect staged universal dylibs against the five D2 targets' D1 format."""
 
 import hashlib

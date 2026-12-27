@@ -1,6 +1,8 @@
+# platform: host-agnostic -- Python 3 standard library on macOS and Linux.
 """End-to-end read-only checks using generated, non-Apple fixtures."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -61,8 +63,16 @@ class ReportTest(unittest.TestCase):
         record = self.root / 'record.json'
         record.write_text(json.dumps(self.record))
         def snapshot():
-            return {p: (p.stat().st_mode, p.stat().st_mtime_ns, sha(p.read_bytes()))
-                    for p in self.root.rglob('*') if p.is_file()}
+            evidence = {}
+            for p in self.root.rglob('*'):
+                st = p.lstat()
+                attrs = {}
+                if hasattr(os, 'listxattr') and not p.is_symlink():
+                    attrs = {k: os.getxattr(p, k) for k in os.listxattr(p)}
+                evidence[p] = (st.st_mode, st.st_uid, st.st_gid, st.st_mtime_ns,
+                               st.st_ctime_ns, getattr(st, 'st_flags', None), attrs,
+                               sha(p.read_bytes()) if p.is_file() else None)
+            return evidence
         before = snapshot()
         cmd = [sys.executable, '-B', str(TOOL), '--root', str(kw.get('root', self.root)),
                '--record', str(record), '--record-sha256', kw.get('pin', sha(record.read_bytes())),

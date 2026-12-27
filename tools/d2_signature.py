@@ -1,3 +1,4 @@
+# platform: host-agnostic -- Python 3 standard library on macOS and Linux.
 """Read-only page integrity checks for legacy dyld cache CodeDirectories.
 
 Signer identity, CMS validation and trust policy are external to this check.
