@@ -678,6 +678,30 @@ analyze one --own-source-receipt "$T/one.receipt"
 analyze one --dsym "$T/one.dSYM" --own-source-receipt "$T/one.receipt" --own-source-receipt "$T/one.receipt"
 is option_given_twice 2 "$rc"
 
+# ---- the build that drydock-objc(1) shows ----------------------------------------------------------------------------
+
+# spec: man/drydock-objc.1 -- the commands of "Types from the artifact's own source", run as printed, close every send of a
+#       program that keeps to that section's advice, one unit of it ARC
+DOC=$T/documented
+mkdir -p "$DOC/bin"
+cp "$HERE/fixtures/own-source/documented/"*.m "$DOC/"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$CC" >"$DOC/bin/clang"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$DSYMUTIL" >"$DOC/bin/dsymutil"
+# a build tree has no installed reference set
+cat >"$DOC/bin/drydock-objc" <<EOF
+#!/bin/sh
+[ "\$1" != analyze ] || set -- "\$@" --references "$ROOT/reference/objc"
+exec "$DRYDOCK_OBJC" "\$@"
+EOF
+chmod +x "$DOC/bin/"*
+awk '/^\.SS / { here = /own source$/ } here && /^\.nf$/ { on = 1; next } /^\.fi$/ { on = 0 } here && on' "$ROOT/man/drydock-objc.1" |
+  sed -e 's/\\-/-/g' -e 's/\\(aq/'"'"'/g' >"$DOC/commands"
+is the_page_shows_a_build '2 1 1 1 1' "$(for c in '^clang.* -c ' '^clang.*-framework' '^dsymutil' '^drydock-objc own-receipt' '^drydock-objc analyze'; do grep -c -e "$c" "$DOC/commands" || :; done | tr '\n' ' ' | sed 's/ $//')"
+rc=0
+( cd "$DOC" && PATH=$DOC/bin:/usr/bin:/bin CLANG=$RECEIPT_CLANG SDK=$SDK sh -eu commands ) >"$T/out" 2>"$T/err" || rc=$?
+cp "$DOC/a.json" "$T/report" 2>/dev/null || :
+is the_documented_build_passes_strict '0 2 11' "$rc $(bound) $(grep -c '"receiver_closure": "own-source".*"verdict": "floor-supported"' "$T/report" || :)"
+
 # ---- sends that the source closes ------------------------------------------------------------------------------------
 
 FX5="$HERE/fixtures/own-source/close"
@@ -806,7 +830,7 @@ is own_subclass_against_floor_superclass_agrees '-AgreeView measured floor-suppo
 # spec: the count, the two limits and the closure's name are there with the option, and only then
 N=$(grep -c '"receiver_closure": "own-source"' "$T/report") || :
 is closed_is_counted "$N $N" "$(sed -n 's/.*"own_source_receipt": {.*, "closed": \([0-9]*\)}.*/\1/p' "$T/report") $(sed -n 's/.*"R3": [0-9]*, "own-source": \([0-9]*\)}.*/\1/p' "$T/report")"
-limits() { grep -c 'a wrong type or cast there is believed", "both sends of d\[x\]\[y\] stay open' "$T/report" || :; }
+limits() { grep -c 'a wrong type or cast there is believed, as is an object passed as id<P> that lacks a method P requires", "both sends of d\[x\]\[y\] stay open' "$T/report" || :; }
 W=$(limits)
 cp "$T/report" "$T/closing.report"
 analyze closing --dsym "$T/closing.dSYM"

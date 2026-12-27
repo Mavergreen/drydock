@@ -1,0 +1,1 @@
+drydock-objc analyze --own-source-receipt closes an artifact's own Objective-C sends by the receiver types in its preprocessed source, once the .dSYM proves that source was compiled.

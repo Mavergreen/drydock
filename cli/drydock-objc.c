@@ -186,7 +186,7 @@ int objc_own_source_inventory_main(int argc, char **argv);
 static void usage(void) {
     fprintf(stderr,
             "usage: drydock-objc analyze --artifact FILE --root DIR --report NEW_FILE [--references DIR] [--root-kind tree|volume]"
-            " [--overlay DIR|NAME]... [option VALUE]...\n"
+            " [--dsym DSYM [--own-source-receipt FILE]] [--overlay DIR|NAME]... [option VALUE]...\n"
             "       drydock-objc evidence --artifact FILE --prestrip FILE --source-root DIR [--link-map FILE [--provider-prefix DIR]]"
             " [--references DIR] [--overlay DIR|NAME]... --output NEW_FILE\n"
             "       drydock-objc evidence --tree-digest-only --source-root DIR\n"

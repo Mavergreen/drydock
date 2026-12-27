@@ -1,9 +1,9 @@
-.TH DRYDOCK-OBJC 1 "2026-11-29" "Drydock" "User Commands"
+.TH DRYDOCK-OBJC 1 "2026-12-27" "Drydock" "User Commands"
 .SH NAME
 drydock\-objc \- report which Objective\-C message sends the Mavericks runtime and SDK can answer
 .SH SYNOPSIS
 .B drydock\-objc analyze
-.RI "\-\-artifact FILE \-\-root DIR \-\-report NEW_FILE [\-\-references DIR] [\-\-root\-kind tree|volume] [\-\-dsym DSYM] [\-\-dependency\-map FILE] [\-\-overlay DIR|NAME]... [option VALUE]..."
+.RI "\-\-artifact FILE \-\-root DIR \-\-report NEW_FILE [\-\-references DIR] [\-\-root\-kind tree|volume] [\-\-dsym DSYM [\-\-own\-source\-receipt FILE]] [\-\-dependency\-map FILE] [\-\-overlay DIR|NAME]... [option VALUE]..."
 .br
 .B drydock\-objc evidence
 .RI "\-\-artifact FILE \-\-prestrip FILE \-\-source\-root DIR [\-\-link\-map FILE [\-\-provider\-prefix DIR]] [\-\-references DIR] [\-\-overlay DIR|NAME]... \-\-output NEW_FILE"
@@ -28,9 +28,12 @@ drydock\-objc \- report which Objective\-C message sends the Mavericks runtime a
 .br
 .B drydock\-objc receipt
 .RI "\-\-clang\-prefix PREFIX \-\-sdk FLOOR_SDK \-\-inputs FILE \-\-root DIR [\-\-root DIR]... \-\-unit LABEL [\-\-unit LABEL]... [\-\-include LABELDIR]... [\-\-unit\-flags LABEL] \-\-output NEW_FILE"
+.br
+.B drydock\-objc own\-receipt
+.RI "\-\-clang\-prefix PREFIX \-\-sdk FLOOR_SDK \-\-unit FILE [\-\-unit FILE]... [\-\-arc FILE]... \-\-output NEW_FILE"
 .SH DESCRIPTION
 Given an Objective-C binary built for Mavericks, report which of its message sends the Mavericks runtime and SDK can answer.
-It has seven subcommands:
+It has eight subcommands:
 .IP \[bu] 2
 \fBdrydock\-objc analyze\fR: analyze an artifact against the reference set and write a report.
 Non-system images the artifact loads are found inside \fB\-\-root\fR.
@@ -49,6 +52,8 @@ A reviewed path names one function or the copies of one generic instance; anythi
 \fBdrydock\-objc refresh\fR: carry reviewed schema-2 build evidence across a version-only crate bump, or name what needs review; see "Refreshing reviewed evidence".
 .IP \[bu] 2
 \fBdrydock\-objc overlay\-facts\fR: read the runtime facts of images that replace the floor\(aqs own from their metadata; see "Overlay facts".
+.IP \[bu] 2
+\fBdrydock\-objc own\-receipt\fR: write down the receiver types in an artifact\(aqs own preprocessed source; see "Types from the artifact\(aqs own source".
 .PP
 \fBreceipt\fR compiles every unit alike unless \fB\-\-unit\-flags LABEL\fR names a file the build writes, an input to the receipt.
 It has one line per \fB\-\-unit\fR: the unit, then its flags, tab-separated (or the unit alone for none), each line ending in a newline, at most 1 MiB.
@@ -63,9 +68,9 @@ The rule needs exactly one member\(aqs copy placed; the app\(aqs copy, or two me
 Run \fBdrydock\-objc\fR with no arguments for the usage.
 It reads its reference set from \fBshare/drydock/objc/reference\fR, found from where the real \fBdrydock\-objc\fR binary is, so a symlink to it works; \fB\-\-references DIR\fR names another.
 .PP
-All seven subcommands run on macOS and on Linux, with the same arguments and exit statuses.
-\fBreceipt\fR takes \fB\-\-clang\-prefix\fR and \fB\-\-sdk\fR, and fetches nothing: you name the clang and the SDK, and it loads that clang\(aqs libclang at run time.
-On Linux, using \fBreceipt\fR needs a host with glibc 2.35 or newer (Ubuntu 22.04+), because the pinned libclang.so needs it; \fBdrydock\-objc\fR itself stays within the archive\(aqs floor.
+All eight subcommands run on macOS and on Linux, with the same arguments and exit statuses.
+\fBreceipt\fR and \fBown\-receipt\fR take \fB\-\-clang\-prefix\fR and \fB\-\-sdk\fR, and fetch nothing: you name the clang and the SDK, and they load that clang\(aqs libclang at run time.
+On Linux, using either needs a host with glibc 2.35 or newer (Ubuntu 22.04+), because the pinned libclang.so needs it; \fBdrydock\-objc\fR itself stays within the archive\(aqs floor.
 .SS Modes and exceptions
 \fBanalyze\fR takes \fB\-\-mode inventory|strict\fR; inventory is the default.
 In strict mode \fBanalyze\fR exits 1 when any send is unsupported, unresolved or spi that no \fB\-\-exceptions\fR record accepts, and names each one on standard error.
@@ -319,6 +324,89 @@ Two refusals, each exit 4:
 \fBinline\-match\-disagrees\fR: an inlined copy does not match the function it was reviewed as, or the \fB\&.dSYM\fR\(aqs ranges at an address do not nest.
 .PP
 An \fBinlined_path\fR the \fB\&.dSYM\fR does not confirm, or any \fBinlined_path\fR without \fB\-\-dsym\fR, is \fBmalformed\-build\-evidence\fR.
+.SS Types from the artifact\(aqs own source
+A compiled send often doesn\(aqt say which class it goes to, and stays \fBunresolved\fR.
+The source does say.
+\fBown\-receipt\fR writes down the static type of every receiver in the artifact\(aqs preprocessed source.
+\fBanalyze \-\-own\-source\-receipt FILE\fR, which needs \fB\-\-dsym\fR, closes a send from that type when the \fB\&.dSYM\fR proves that this text was compiled into the artifact.
+.PP
+Preprocess each source file, compile the output, and give \fBown\-receipt\fR the same output.
+For \fBa.m\fR, and \fBb.m\fR which uses ARC, with \fB$CLANG\fR the directory that holds clang 22\(aqs \fBbin\fR and \fBlib\fR, and \fB$SDK\fR the 10.9 SDK:
+.PP
+.nf
+FLAGS="\-Os \-w \-gdwarf\-5 \-grecord\-command\-line"
+FLAGS="$FLAGS \-mllvm \-enable\-tail\-merge=0 \-mllvm \-sink\-common\-insts=0"
+mkdir build app
+clang \-E \-P a.m \-o build/a.m
+clang \-E \-P \-fobjc\-arc b.m \-o build/b.m
+clang $FLAGS \-c build/a.m \-o build/a.o
+clang $FLAGS \-fobjc\-arc \-c build/b.m \-o build/b.o
+clang build/a.o build/b.o \-framework Foundation \-o app/a
+dsymutil app/a \-o a.dSYM
+drydock\-objc own\-receipt \-\-clang\-prefix "$CLANG" \-\-sdk "$SDK" \-\-unit build/a.m \-\-unit build/b.m \-\-arc build/b.m \-\-output a.receipt
+drydock\-objc analyze \-\-artifact app/a \-\-root app \-\-dsym a.dSYM \-\-own\-source\-receipt a.receipt \-\-mode strict \-\-report a.json
+.fi
+.PP
+The rules for the build:
+.IP \[bu] 2
+Give \fB\-D\fR, \fB\-U\fR, \fB\-include\fR and the like when preprocessing, never when compiling.
+.IP \[bu] 2
+Name the output \fB\&.m\fR and compile it without \fB\-x objective\-c\-cpp\-output\fR.
+Objective\-C++ is not read, so a \fB\&.mm\fR file is never bound.
+.IP \[bu] 2
+Give an ARC unit \fB\-fobjc\-arc\fR in both steps, and name it with \fB\-\-arc\fR too.
+A unit whose \fB\-\-arc\fR does not match its build is not bound.
+An ARC unit that imports AppKit from the 10.9 SDK does not compile from its preprocessed output, since clang no longer excuses errors in the SDK\(aqs headers.
+Compile such a unit from its original file; its sends stay as they were.
+.IP \[bu] 2
+Compile at \fB\-Os\fR or \fB\-O2\fR.
+Clang warns about the SDK\(aqs headers in such a text; \fB\-w\fR silences it.
+.IP \[bu] 2
+Use the two \fB\-mllvm\fR options.
+Without them clang merges more calls into one, and most of those stay unresolved; with them the code is slightly larger.
+.IP \[bu] 2
+Use \fB\-gdwarf\-5\fR, alone or with \fB\-g\fR, not \fB\-g2\fR or \fB\-g3\fR.
+Use \fB\-std=gnu99\fR, \fBgnu11\fR or \fBgnu17\fR, not \fBc99\fR, \fBc11\fR or \fBc17\fR.
+Any flag that \fBanalyze\fR does not know to be harmless leaves the unit unbound, and the report names the flag.
+.IP \[bu] 2
+Do not remove local symbols before the \fB\&.dSYM\fR is made: not with \fB\-Wl,\-x\fR, not with \fBstrip\fR, not with \fBld \-r \-x\fR.
+Without them, \fBanalyze\fR cannot see that the linker folded two functions into one.
+With no local symbol left it closes nothing, but it does not notice when only some are gone.
+\fBstrip \-x\fR and \fBstrip \-S\fR after the \fB\&.dSYM\fR is made do no harm.
+.IP \[bu] 2
+Linking with \fB\-\-icf=all\fR or \fB\-\-icf=safe\fR can make \fB\-\-dsym\fR exit 4 as \fBdsym\-mismatch\fR, when folded functions have different names in the \fB\&.dSYM\fR and the artifact.
+.PP
+\fBown\-receipt\fR refuses, with exit 4, a unit that holds a NUL byte, a carriage return, a backslash that ends a line, the trigraph \fB?\&?/\fR, any directive but \fB#pragma\fR, or a module import.
+Those bytes are refused inside strings too, since they can hide a directive.
+It reads every unit in clang\(aqs default language mode, with ARC for those that \fB\-\-arc\fR names; it does not see the build\(aqs flags.
+Make a receipt again when drydock\-objc changes: \fBanalyze\fR takes one only from the same receipt tool, and says \fBown\-source\-tool\-mismatch\fR otherwise.
+.PP
+The source can supply a selector too, when the binary gives none and exactly one send stands at that place in the source.
+A send to an \fBid<P>\fR closes when P requires the method both in the 10.9 SDK and in the source, and the source\(aqs P, with the protocols it inherits, declares nothing that 10.9\(aqs lacks.
+It stays unresolved for an optional method and for a protocol of your own.
+It also does when a 10.9 class that the artifact links adopts the protocol only in the newer SDK and lacks the method, since the object may be one.
+.PP
+Some sends stay unresolved, and strict mode still blocks on each one that is not fixed or named by an \fB\-\-exceptions\fR record.
+To leave fewer:
+.IP \[bu] 2
+Cast an \fBid\fR, or put it in a variable of its class: \fB[(NSNumber *)d[@\(dqn\(dq] intValue]\fR.
+.IP \[bu] 2
+Put braces around the body of every \fBfor (x in y)\fR loop.
+.IP \[bu] 2
+Split \fBd[x][y]\fR, with a variable of its class for \fBd[x]\fR: both sends share one place.
+.IP \[bu] 2
+Avoid selectors computed at run time.
+\fBNSSelectorFromString\fR of anything but a literal makes the whole artifact cannot\-measure.
+.PP
+In the report, \fBown_source_receipt\fR under \fBinputs\fR holds the receipt\(aqs SHA\-256, how many units are \fBbound\fR, each \fBunbound\fR unit with the reason, and under \fBclosed\fR how many sends took their receiver from the source.
+Those have the \fBreceiver_closure\fR \fBown\-source\fR, and a \fBreceiver_basis\fR that names the line and column in the preprocessed file.
+A send\(aqs proof can end \fB; own source: WHY\fR, which says why the source did not close it.
+An assembly file is always unbound, and holds no Objective\-C sends.
+When no unit is bound, the exit is 4 (\fBown\-source\-unbound\fR).
+\fBown\-source\-disagreement\fR, also exit 4, means that the source and the binary give one send receivers that cannot be the same, such as two unrelated classes; the receipt is not to be trusted for this artifact.
+.PP
+The report\(aqs \fBlimits\fR say what is believed: a wrong type or cast in the source, and any object passed as an \fBid<P>\fR.
+That includes a class of the artifact that adopts P but does not implement a method P requires, or that leaves it to a superclass which has it only in a newer SDK.
 .SS Absent-only groups entered twice
 \fBanalyze\fR proves an absent-only group\(aqs root from its constructor, with the image\(aqs data at its initial values.
 Other code may still call or jump to the entry of a function that run explored, such as a second initializer calling the root, when neither that function\(aqs own run nor the constructor\(aqs stores into image data, and its own run verifies as the root alone and reaches, reads and adds nothing the constructor\(aqs does not.

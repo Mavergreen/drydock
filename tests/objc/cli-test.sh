@@ -99,6 +99,11 @@ echo 'PASS: header_documents_own_absent'
 grep -F -- '[--unit-flags LABEL]' "$ROOT/cli/drydock-objc.c" >/dev/null && grep -F 'objc-source-receipt 2' "$T/manpage" >/dev/null ||
   fail 'header_documents_unit_flags: the usage lacks [--unit-flags LABEL] or drydock-objc(1) lacks objc-source-receipt 2'
 echo 'PASS: header_documents_unit_flags'
-echo 'objc-cli: usage, references_from_symlink, no_shipped_references, analyzer_id_override, default_id, header_documents_own_absent, header_documents_unit_flags and macos_only_honest pass'
+"$DRYDOCK_OBJC" 2>"$T/err" || :
+grep -F -- '--dsym DSYM [--own-source-receipt FILE]' "$T/err" >/dev/null && grep -F -- '--dsym DSYM [--own-source-receipt FILE]' "$T/manpage" >/dev/null &&
+  grep -F 'drydock-objc own-receipt --clang-prefix' "$T/err" >/dev/null && grep -F 'drydock-objc own-receipt' "$T/manpage" >/dev/null ||
+  fail 'usage_and_page_name_the_own_source_receipt: the usage or drydock-objc(1) lacks own-receipt or [--dsym DSYM [--own-source-receipt FILE]]'
+echo 'PASS: usage_and_page_name_the_own_source_receipt'
+echo 'objc-cli: usage, references_from_symlink, no_shipped_references, analyzer_id_override, default_id, header_documents_own_absent, header_documents_unit_flags, usage_and_page_name_the_own_source_receipt and macos_only_honest pass'
 passed=1
 echo 'PASS: cli-test.sh'
