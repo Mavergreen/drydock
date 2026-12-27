@@ -1,0 +1,54 @@
+# NAME	STORED	KEY, each UTF-8 in hex: what Recaulk's electron/content/hfsnames.py answers at the commit of
+# components/electron-content/version.
+# ASCII case
+524541444d45	524541444d45	726561646d65
+# the same name
+726561646d65	726561646d65	726561646d65
+# e with acute, composed
+c3a9	65cc81	65cc81
+# the same, decomposed
+65cc81	65cc81	65cc81
+# sharp s
+c39f	c39f	c39f
+# not the same as sharp s
+7373	7373	7373
+# the Kelvin sign
+e284aa	e284aa	e284aa
+# not the Kelvin sign
+4b	4b	6b
+# K's own fold
+6b	6b	6b
+# two marks, composed
+e1bb87	65cca3cc82	65cca3cc82
+# the same, marks out of order
+65cc82cca3	65cca3cc82	65cca3cc82
+# the same, in order
+65cca3cc82	65cca3cc82	65cca3cc82
+# decomposes to three
+e1beb7	ceb1cd82cd85	ceb1cd82cd85
+# Hangul with and without a final
+ed959ceab880	e18492e185a1e186abe18480e185b3e186af	e18492e185a1e186abe18480e185b3e186af
+# Hangul without a final
+eab080	e18480e185a1	e18480e185a1
+# a joiner, which isn't compared
+61e2808d62	61e2808d62	6162
+# a letter with no decomposition
+c3866f6e	c3866f6e	c3a66f6e
+# sigmas: the final one is its own
+cea3cf83cf82	cea3cf83cf82	cf83cf83cf82
+# dotted capital I
+c4b0	49cc87	69cc87
+# outside the BMP
+f09f9880	f09f9880	f09f9880
+# marks after a character outside the BMP
+71cc81f09f9880cc81cca3	71cc81f09f9880cca3cc81	71cc81f09f9880cca3cc81
+# marks before one, which stay unsorted
+71cc81cca3f09f9880	71cc81cca3f09f9880	71cc81cca3f09f9880
+# U+FFFE is escaped
+61efbfbe62	6125454625424625424562	6125656625626625626562
+# and marks before an escape are sorted
+71cc81cca3efbfbf	71cca3cc81254546254246254246	71cca3cc81256566256266256266
+# Deseret, which doesn't fold
+f0909080	f0909080	f0909080
+# one mark that is two
+cd84	cc88cc81	cc88cc81

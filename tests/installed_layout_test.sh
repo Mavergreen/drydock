@@ -45,6 +45,8 @@ diff -r "$here/../reference/objc-overlays" "$t/tree/share/drydock/objc/overlays"
 # spec: drydock-resources finds its own at realpath(binary)/../../share/drydock/resources/reference.
 diff -r "$here/../reference/resources" "$t/tree/share/drydock/resources/reference" >/dev/null \
   || { echo "FAIL: the installed resources reference is not reference/resources/, byte for byte"; exit 1; }
+diff -r "$here/../reference/electron" "$t/tree/share/drydock/electron/reference" >/dev/null \
+  || { echo "FAIL: the installed Electron content is not reference/electron/, byte for byte"; exit 1; }
 # spec: drydock-macho-rewrite loads finds its floor table at realpath(binary)/../../share/drydock/loads/reference/floor.tsv.
 diff -r "$here/../reference/loads" "$t/tree/share/drydock/loads/reference" >/dev/null \
   || { echo "FAIL: the installed floor table is not reference/loads/, byte for byte"; exit 1; }

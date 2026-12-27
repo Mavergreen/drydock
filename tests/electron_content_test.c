@@ -1,0 +1,358 @@
+/*
+ * tests/electron_content_test.c -- src/electron/content.c and hfsname.c over the pinned content, and over changed
+ * copies of it made in a scratch directory. argv[1] is reference/electron; argv[2] tests/data/electron-hfs-names.tsv.
+ */
+#include "electron/content.h"
+#include "electron/content_digests.h"
+#include "electron/hfsname.h"
+#include "sha256hex.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int fails;
+#define CHECK(cond, ...) do { if (!(cond)) { \
+    printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); putchar('\n'); fails++; } } while (0)
+
+enum { NPINNED = sizeof ec_digests / sizeof *ec_digests, NMAX = NPINNED + 2 };
+#define EXPORTS "node-exports/24.24.0-mavericks.15.txt"
+
+static void *need(void *p) { if (!p) { perror("electron_content_test"); exit(1); } return p; }
+
+/* --- a copy of the content, whose files a test changes before it opens it --- */
+
+typedef struct { char name[64]; char *text; size_t n; char sha[65]; } file;
+typedef struct { file f[NMAX]; int n; } copy;
+
+static const char *pinned_dir;
+
+static char *slurp(const char *path, size_t *n) {
+    FILE *f = need(fopen(path, "rb"));
+    char *s = need(malloc(4u << 20));
+    *n = fread(s, 1, (4u << 20) - 1, f);
+    s[*n] = 0;
+    fclose(f);
+    return s;
+}
+
+static copy *fresh(void) {
+    copy *c = need(calloc(1, sizeof *c));
+    for (; c->n < NPINNED; c->n++) {
+        char path[4096];
+        snprintf(path, sizeof path, "%s/%s", pinned_dir, ec_digests[c->n].name);
+        snprintf(c->f[c->n].name, sizeof c->f[c->n].name, "%s", ec_digests[c->n].name);
+        c->f[c->n].text = slurp(path, &c->f[c->n].n);
+    }
+    return c;
+}
+
+static file *get(copy *c, const char *name) {
+    for (int i = 0; i < c->n; i++) if (!strcmp(c->f[i].name, name)) return &c->f[i];
+    printf("FAIL: no %s in the copy\n", name);
+    exit(1);
+}
+
+static void set(file *f, const char *text) {
+    free(f->text);
+    f->text = need(strdup(text));
+    f->n = strlen(text);
+}
+
+static void add(copy *c, const char *name, const char *text) {
+    snprintf(c->f[c->n].name, sizeof c->f[c->n].name, "%s", name);
+    set(&c->f[c->n++], text);
+}
+
+static void drop(copy *c, const char *name) {
+    file *f = get(c, name);
+    free(f->text);
+    *f = c->f[--c->n];
+}
+
+/* The first OLD in F becomes NEW. */
+static void edit(file *f, const char *old, const char *new) {
+    char *at = strstr(f->text, old), *s;
+    if (!at) { printf("FAIL: %s has no %s\n", f->name, old); exit(1); }
+    s = need(malloc(f->n + strlen(new) + 1));
+    f->n = (size_t)sprintf(s, "%.*s%s%s", (int)(at - f->text), f->text, new, at + strlen(old));
+    free(f->text);
+    f->text = s;
+}
+
+static void digest(file *f) { dd_sha256_hex(f->text, f->n, f->sha); }
+
+/* content.json's digest of NAME, wherever it is, made NAME's own. */
+static void agree(copy *c, const char *name) {
+    char path[80];
+    snprintf(path, sizeof path, "content/%s", name);
+    file *f = get(c, path), *m = get(c, "content/content.json");
+    for (int i = 0; i < NPINNED; i++)
+        if (!strcmp(ec_digests[i].name, path)) {
+            digest(f);
+            while (strcmp(ec_digests[i].sha256, f->sha) && strstr(m->text, ec_digests[i].sha256))
+                edit(m, ec_digests[i].sha256, f->sha);
+        }
+}
+
+/* Writes C out and opens it: with the pinned table, or with one of C's own digests. Frees C. */
+static int open_copy(copy *c, int pinned, ec_content **out, char *why, size_t whysz) {
+    char dir[] = "/tmp/drydock-electron-content.XXXXXX", path[256];
+    ec_digest own[NMAX];
+    int rc;
+    need(mkdtemp(dir));
+    snprintf(path, sizeof path, "%s/content", dir); mkdir(path, 0755);
+    snprintf(path, sizeof path, "%s/node-exports", dir); mkdir(path, 0755);
+    for (int i = 0; i < c->n; i++) {
+        FILE *f;
+        snprintf(path, sizeof path, "%s/%s", dir, c->f[i].name);
+        f = need(fopen(path, "wb"));
+        fwrite(c->f[i].text, 1, c->f[i].n, f);
+        fclose(f);
+        digest(&c->f[i]);
+        own[i].name = c->f[i].name;
+        own[i].sha256 = c->f[i].sha;
+    }
+    rc = pinned ? ec_open(dir, ec_digests, NPINNED, out, why, whysz) : ec_open(dir, own, (size_t)c->n, out, why, whysz);
+    for (int i = 0; i < c->n; i++) {
+        snprintf(path, sizeof path, "%s/%s", dir, c->f[i].name);
+        unlink(path);
+    }
+    snprintf(path, sizeof path, "%s/content", dir); rmdir(path);
+    snprintf(path, sizeof path, "%s/node-exports", dir); rmdir(path);
+    if (rmdir(dir)) perror(dir);
+    return rc;
+}
+
+static void free_copy(copy *c) {
+    for (int i = 0; i < c->n; i++) free(c->f[i].text);
+    free(c);
+}
+
+enum { OWN, PINNED };
+
+static void refused(int line, copy *c, int pinned, const char *a, const char *b) {
+    ec_content *e = NULL;
+    char why[512];
+    int rc = open_copy(c, pinned, &e, why, sizeof why);
+    if (rc != 1 || e || !strstr(why, a) || !strstr(why, b)) {
+        printf("FAIL line %d: %d and \"%s\", not 1 with \"%s\" and \"%s\"\n", line, rc, why, a, b);
+        fails++;
+    }
+    ec_free(e);
+    free_copy(c);
+}
+#define REFUSED(c, pinned, a, b) refused(__LINE__, c, pinned, a, b)
+
+/* --- the tests --- */
+
+static void test_answers(const ec_content *c) {
+    static const struct { const char *v; size_t n; } fuses[] = {{"4.0.0", 0}, {"9.4.4", 0}, {"12.0.0-beta.1", 0},
+        {"14.2.9", 2}, {"15.0.0-beta.1", 2}, {"15.0.0", 6}, {"28.3.3", 7}, {"44.12.2", 9}, {"45.8.2", 9},
+        {"45.8", 0}, {"", 0}, {"v45.8.2", 0}};
+    size_t n;
+    CHECK(ec_release_known(c, "44.12.2") && ec_release_known(c, "4.0.0"), "a pinned release isn't known");
+    CHECK(!ec_release_known(c, "45.8.3") && !ec_release_known(c, "46.0.0-beta.1"), "a release that isn't pinned is known");
+    CHECK(ec_has_id(c, "cap:node-major") && ec_has_id(c, "api:AppShimHost") && !ec_has_id(c, "cap:nonsense"), "ids");
+    for (size_t i = 0; i < sizeof fuses / sizeof *fuses; i++) {
+        const char *const *f = ec_fuses(c, fuses[i].v, &n);
+        CHECK(n == fuses[i].n && !f == !n, "%s has %zu fuses, not %zu", fuses[i].v, n, fuses[i].n);
+        CHECK(!f || !strcmp(f[0], "run_as_node"), "%s's first fuse is %s", fuses[i].v, f[0]);
+    }
+    const char *const *f = ec_fuses(c, "45.8.2", &n);
+    CHECK(f && n == 9 && !strcmp(f[8], "wasm_trap_handlers"), "the last fuse");
+    for (int major = 18; major <= 24; major += 6) {
+        const ec_node *node = ec_node_for(c, major);
+        CHECK(node->major == 24 && node->minor == 24 && node->modules == 137 && node->napi == 10
+              && !strcmp(node->floor, "24.24.0-mavericks.15") && !strcmp(node->cxx_product, "libcxx22"),
+              "the node item for %d is %s", major, node->floor);
+        CHECK(ec_node_exports(c, node, "_napi_create_function") && ec_node_exports(c, node, "_uv_async_init"),
+              "an export isn't found");
+        CHECK(!ec_node_exports(c, node, "_SSL_new") && !ec_node_exports(c, node, "_napi_nonsense")
+              && !ec_node_exports(c, node, "napi_create_function"), "a name that isn't exported is found");
+    }
+}
+
+static void test_versions(void) {
+    /* each before the next; SemVer 2.0.0's own example among them */
+    static const char *const order[] = {"4.0.0", "9.4.4", "10.0.0", "15.0.0-alpha", "15.0.0-alpha.1", "15.0.0-alpha.beta",
+        "15.0.0-beta", "15.0.0-beta.2", "15.0.0-beta.11", "15.0.0-beta.99999999999999999999", "15.0.0-beta.x", "15.0.0-rc.1",
+        "15.0.0", "15.0.2", "15.0.10", "15.2.0", "15.99999999999999999999.0"};
+    static const char *const bad[] = {"", "15", "15.0", "15.0.0.0", "015.0.0", "15.0.0-", "15.0.0-beta.", "15.0.0-beta.01",
+        "15.0.0+x", "v15.0.0", "15.0.0 ", "-1.0.0", "15..0", "15.0.0-a_b"};
+    enum { N = sizeof order / sizeof *order, B = sizeof bad / sizeof *bad };
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) {
+            int r = ec_version_cmp(order[i], order[j]);
+            CHECK((r > 0) - (r < 0) == (i > j) - (i < j), "%s against %s is %d", order[i], order[j], r);
+        }
+    for (int i = 0; i < B; i++)
+        CHECK(ec_version_cmp(bad[i], "0.0.0-0") < 0 && ec_version_cmp("0.0.0-0", bad[i]) > 0
+              && !ec_version_cmp(bad[i], bad[(i + 1) % B]), "\"%s\" isn't before every version", bad[i]);
+}
+
+static char *unhex(const char *s) {
+    size_t n = strlen(s) / 2;
+    char *out = need(calloc(1, n + 1));
+    for (size_t i = 0; i < n; i++) { unsigned v; sscanf(s + 2 * i, "%2x", &v); out[i] = (char)v; }
+    return out;
+}
+
+static void name_is(int line, char *got, const char *want) {
+    if (!got || strcmp(got, want)) { printf("FAIL line %d: \"%s\", not \"%s\"\n", line, got ? got : "(null)", want); fails++; }
+    free(got);
+}
+#define NAME_IS(got, want) name_is(__LINE__, got, want)
+
+static int one_name(const ec_content *c, const char *a, const char *b) {
+    char *x = need(hn_fold(c, a)), *y = need(hn_fold(c, b));
+    int same = !strcmp(x, y);
+    free(x);
+    free(y);
+    return same;
+}
+
+static void test_names(const ec_content *c, const char *table) {
+    char line[1024], name[256], stored[512], key[512];
+    FILE *f = need(fopen(table, "r"));
+    int rows = 0;
+    while (fgets(line, sizeof line, f)) {
+        char *n, *s, *k;
+        if (*line == '#') continue;
+        if (sscanf(line, "%255s %511s %511s", name, stored, key) != 3) { CHECK(0, "a row of %s", table); continue; }
+        n = unhex(name); s = unhex(stored); k = unhex(key);
+        NAME_IS(hn_stored(c, n), s);
+        NAME_IS(hn_fold(c, n), k);
+        free(n); free(s); free(k);
+        rows++;
+    }
+    fclose(f);
+    CHECK(rows > 20, "%d rows in %s", rows, table);
+    CHECK(one_name(c, "README", "readme"), "README and readme are two names");
+    CHECK(one_name(c, "\xC3\xA9", "e\xCC\x81"), "the two forms of e with acute are two names");
+    CHECK(!one_name(c, "\xC3\x9F", "ss"), "sharp s and ss are one name");
+    CHECK(!one_name(c, "\xE2\x84\xAA", "k"), "the Kelvin sign and k are one name");
+    CHECK(!one_name(c, "a\xFF", "a\xFE"), "two names that aren't UTF-8 are one");
+}
+
+/* What HFS+ on 10.9.5 lists after a file of that name is made. */
+static void test_names_that_are_not_utf8(const ec_content *c) {
+    static const char *const t[][2] = {{"a\xFF" "b", "a%FFb"}, {"a\x80" "b", "a%80b"}, {"a\xC0\xAF" "b", "a%C0%AFb"},
+        {"a\xC3", "a%C3"}, {"a\xE2\x84" "b", "a%E2%84b"}, {"a\xE0\x80\xAF" "b", "a%E0%80%AFb"},
+        {"a\xED\xA0\x80" "b", "a%ED%A0%80b"}, {"a\xF0\x9F\x98" "b", "a%F0%9F%98b"},
+        {"a\xF4\x90\x80\x80" "b", "a%F4%90%80%80b"}, {"a\xF8\x88\x80\x80\x80" "b", "a%F8%88%80%80%80b"},
+        {"q\xCC\x81\xCC\xA3\xFFz", "q\xCC\xA3\xCC\x81%FFz"}};
+    for (size_t i = 0; i < sizeof t / sizeof *t; i++) NAME_IS(hn_stored(c, t[i][0]), t[i][1]);
+}
+
+static void test_refusals(void) {
+    copy *c = fresh();
+    ec_content *e = NULL;
+    char why[512];
+
+    CHECK(!open_copy(c, PINNED, &e, why, sizeof why), "an unchanged copy is refused: %s", why);
+    ec_free(e);
+    free_copy(c);
+
+    c = fresh(); edit(get(c, "content/classes.json"), "\"kind\":\"any\"", "\"kind\":\"anz\"");
+    REFUSED(c, PINNED, "content/classes.json", "this program's");
+    c = fresh(); edit(get(c, "content/classes.json"), "\"kind\":\"any\"", "\"kind\":\"anz\""); agree(c, "classes.json");
+    REFUSED(c, PINNED, "content/classes.json", "this program's");
+    c = fresh(); edit(get(c, "content/classes.json"), "\"kind\":\"any\"", "\"kind\":\"anz\"");
+    REFUSED(c, OWN, "content/classes.json", "isn't content.json's");
+    c = fresh(); edit(get(c, "content/classes.json"), "\"kind\":\"any\"", "\"kind\":\"anz\""); agree(c, "classes.json");
+    CHECK(!open_copy(c, OWN, &e, why, sizeof why), "a copy that agrees with itself is refused: %s", why);
+    ec_free(e);
+    free_copy(c);
+    c = fresh(); edit(get(c, "fuses.tsv"), "12.0.0", "12.0.1");
+    REFUSED(c, PINNED, "fuses.tsv", "this program's");
+
+    c = fresh(); edit(get(c, "content/content.json"), "\"interface\":1", "\"interface\":2");
+    REFUSED(c, OWN, "content/content.json", "interface");
+    c = fresh(); edit(get(c, "content/runtime.json"), "\"interface\":1", "\"interface\":2"); agree(c, "runtime.json");
+    REFUSED(c, OWN, "content/runtime.json", "interface");
+    c = fresh(); edit(get(c, "content/runtime.json"), "\"content\":0", "\"content\":1"); agree(c, "runtime.json");
+    REFUSED(c, OWN, "content/runtime.json", "interface and content");
+
+    c = fresh(); add(c, "content/extra.json", "{\"content\":0,\"interface\":1}");
+    REFUSED(c, OWN, "content/extra.json", "doesn't name it");
+    c = fresh(); add(c, "content/extra.json", "{\"content\":0,\"interface\":1}");
+    REFUSED(c, PINNED, "content/extra.json", "not a file of");
+    c = fresh(); add(c, "stray.txt", "x\n");
+    REFUSED(c, PINNED, "stray.txt", "not a file of");
+    for (int i = 0; i < NPINNED; i++) {
+        c = fresh(); drop(c, ec_digests[i].name);
+        REFUSED(c, PINNED, ec_digests[i].name, "No such file");
+        c = fresh(); drop(c, ec_digests[i].name);
+        REFUSED(c, OWN, ec_digests[i].name, "missing");
+    }
+
+    c = fresh(); edit(get(c, "content/vocabulary.json"), "\"content\":0", "\"content\":0,\"content\":0"); agree(c, "vocabulary.json");
+    REFUSED(c, OWN, "content/vocabulary.json", "duplicate");
+    c = fresh(); edit(get(c, "hfs-names.json"), "\"0041\": \"0061\"", "\"0041\": \"0061\", \"0041\": \"0061\"");
+    REFUSED(c, OWN, "hfs-names.json", "duplicate");
+    c = fresh(); edit(get(c, "hfs-names.json"), "\"0041\": \"0061\"", "\"0041\": \"61\"");
+    REFUSED(c, OWN, "hfs-names.json", "tables");
+    c = fresh(); edit(get(c, "fuses.tsv"), "12.0.0", "16.0.0");
+    REFUSED(c, OWN, "fuses.tsv", "older");
+    c = fresh(); edit(get(c, "fuses.tsv"), "\t12.0.0", " 12.0.0");
+    REFUSED(c, OWN, "fuses.tsv", "line 1");
+}
+
+#define N24 "{\"cxx_runtime\":{\"min_version\":\"22.1.8-mavericks.50\",\"product\":\"libcxx22\"},\"floor\":\"24.24.0-mavericks.15\",\"modules\":137,\"napi\":10}"
+#define N26 "{\"cxx_runtime\":{\"min_version\":\"23.1.0-mavericks.1\",\"product\":\"libcxx23\"},\"floor\":\"26.3.1-mavericks.2\",\"modules\":147,\"napi\":11}"
+
+static copy *with_nodes(const char *nodes) {
+    copy *c = fresh();
+    edit(get(c, "content/requirements.json"), N24, nodes);
+    agree(c, "requirements.json");
+    return c;
+}
+
+static void test_two_nodes(void) {
+    static const char *const orders[] = {N24 "," N26, N26 "," N24};
+    for (int i = 0; i < 2; i++) {
+        copy *c = with_nodes(orders[i]);
+        ec_content *e = NULL;
+        char why[512];
+        add(c, "node-exports/26.3.1-mavericks.2.txt", "_napi_create_function\n_only_in_26\n");
+        CHECK(!open_copy(c, OWN, &e, why, sizeof why), "two nodes are refused: %s", why);
+        if (e) {
+            const ec_node *a = ec_node_for(e, 24), *b = ec_node_for(e, 26);
+            CHECK(a->major == 24 && a->modules == 137 && b->major == 26 && b->minor == 3 && b->modules == 147
+                  && !strcmp(b->cxx_product, "libcxx23"), "order %d: a major doesn't get its own item", i);
+            CHECK(ec_node_for(e, 18) == b && ec_node_for(e, 25) == b && ec_node_for(e, 28) == b,
+                  "order %d: a major without an item doesn't get the highest", i);
+            CHECK(ec_node_exports(e, b, "_only_in_26") && !ec_node_exports(e, a, "_only_in_26")
+                  && ec_node_exports(e, a, "_uv_async_init") && !ec_node_exports(e, b, "_uv_async_init"),
+                  "order %d: an item has the other's exports", i);
+        }
+        ec_free(e);
+        free_copy(c);
+    }
+    REFUSED(with_nodes(N24 "," N26), OWN, "node-exports/26.3.1-mavericks.2.txt", "missing");
+    REFUSED(with_nodes(N24 "," N24), OWN, "content/requirements.json", "two node items");
+    REFUSED(with_nodes(""), OWN, "content/requirements.json", "no node");
+}
+
+int main(int argc, char **argv) {
+    ec_content *c = NULL;
+    char why[512];
+    if (argc != 3) { fprintf(stderr, "usage: electron_content_test REFERENCE NAMES\n"); return 2; }
+    pinned_dir = argv[1];
+    test_versions();
+    if (ec_open(argv[1], ec_digests, NPINNED, &c, why, sizeof why)) {
+        printf("FAIL: the pinned content is refused: %s\n", why);
+        return 1;
+    }
+    test_answers(c);
+    test_names(c, argv[2]);
+    test_names_that_are_not_utf8(c);
+    ec_free(c);
+    test_refusals();
+    test_two_nodes();
+    if (!fails) puts("PASS: electron_content_test");
+    return fails != 0;
+}

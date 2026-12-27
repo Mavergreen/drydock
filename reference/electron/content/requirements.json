@@ -1,0 +1,1 @@
+{"capabilities":[],"content":0,"interface":1,"node":[{"cxx_runtime":{"min_version":"22.1.8-mavericks.50","product":"libcxx22"},"floor":"24.24.0-mavericks.15","modules":137,"napi":10}],"presentations":[],"webkit":{"floor":"9625.2.8.11.9.3"}}

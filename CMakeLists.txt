@@ -365,6 +365,16 @@ if(APPLE)
   mavericks_assert_binary_compatible(drydock-verdict)
 endif()
 
+# Recaulk's pinned interface content, reference/electron/, and the names it says are one on a Mac's disk.
+add_library(drydock_electron_core OBJECT src/electron/content.c src/electron/hfsname.c)
+target_include_directories(drydock_electron_core PRIVATE src)
+set_target_properties(drydock_electron_core PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(drydock_electron_core PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(drydock_electron_core PRIVATE drydock_jansson)
+if(NOT APPLE)
+  target_compile_definitions(drydock_electron_core PRIVATE _XOPEN_SOURCE=700)
+endif()
+
 # drydock-patch: hash-verified same-size patches to Apple system Mach-O files, from manifests. It links only the core.
 add_executable(drydock-patch cli/drydock-patch.c)
 target_include_directories(drydock-patch PRIVATE src)
@@ -399,6 +409,7 @@ install(TARGETS drydock-codesign RUNTIME DESTINATION bin)
 install(DIRECTORY "reference/objc/" DESTINATION share/drydock/objc/reference)
 install(DIRECTORY "reference/objc-overlays/" DESTINATION share/drydock/objc/overlays)
 install(DIRECTORY "reference/resources/" DESTINATION share/drydock/resources/reference)
+install(DIRECTORY "reference/electron/" DESTINATION share/drydock/electron/reference)
 
 option(DRYDOCK_BUILD_UPDATER "Build the Sparkle updater the .pkg ships (fetches Sparkle at configure time)" OFF)
 if(DRYDOCK_BUILD_UPDATER)
@@ -835,6 +846,23 @@ endif()
 # byte for byte against tests/fixtures/walk/*.expected; its exits and --limits.
 drydock_add_test(NAME verdict_walk COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_walk_test.sh)
 set_tests_properties(verdict_walk PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
+add_executable(electron_content_test tests/electron_content_test.c)
+target_include_directories(electron_content_test PRIVATE src)
+set_target_properties(electron_content_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(electron_content_test PRIVATE -O2 -Wall -Wextra -Werror)
+if(NOT APPLE)
+  target_compile_definitions(electron_content_test PRIVATE _XOPEN_SOURCE=700)
+endif()
+target_link_libraries(electron_content_test PRIVATE drydock_electron_core drydock_jansson drydockcore)
+drydock_add_test(NAME electron_content_test COMMAND electron_content_test "${CMAKE_CURRENT_SOURCE_DIR}/reference/electron"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/electron-hfs-names.tsv")
+# platform: host-agnostic -- the committed content against its pins; then the script that writes it, which needs git.
+drydock_add_test(NAME electron_content_pin_test
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_content_pin_test.sh" committed)
+drydock_add_test(NAME electron_content_update_test
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_content_pin_test.sh" update)
+set_property(TEST electron_content_update_test APPEND PROPERTY LABELS not-in-guest)
+set_tests_properties(electron_content_update_test PROPERTIES SKIP_RETURN_CODE 77)
 # RFC 8785 canonical JSON, as the verdict's report is written.
 add_executable(verdict_jcs_test tests/verdict_jcs_test.c)
 set_target_properties(verdict_jcs_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
