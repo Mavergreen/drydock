@@ -196,6 +196,8 @@ typedef struct {
     int allocated;      /* the receiver is the direct result of +alloc of `receiver` */
     int exact;          /* receiver is exactly that class (a class operand), not a subclass */
     char *provenance;   /* source citation of a receipt/R2/R3 row, or NULL */
+    char *protocol;     /* where receiver is an id<P> and no class: the 10.9 protocol, P or one it inherits, that requires the
+                         * method (own-source.c); else NULL */
     char *bound;        /* the library the receiver's class reference binds (ObjcEvidence.bound), when its class is the
                          * class object a bound reference names; NULL when it came by name or is not known */
     ObjcRecvFrom recv_from;   /* an open receiver's modelled origin */
@@ -402,6 +404,8 @@ typedef struct {
     struct ObjcObjectSlot *objects;
     ObjcMap *nw_encoding;         /* newer SDK: "class\tkind\tselector" -> type encoding */
     ObjcMap *nw_proto_encoding;   /* newer SDK: "protocol\tkind\tselector" -> type encoding, required methods only */
+    ObjcMap *fl_proto_required;   /* floor SDK: the same, */
+    ObjcMap *fl_proto_optional;   /* and its optional methods */
     char **nw_conforms; size_t n_nw_conforms;   /* newer SDK: "class\tprotocol", each adoption */
     char **nw_inherits; size_t n_nw_inherits;   /* newer SDK: "protocol\tprotocol it inherits" */
     char **fl_conforms; size_t n_fl_conforms;   /* floor SDK: the same rows (objc_floor_sdk_conforms) */
@@ -534,6 +538,13 @@ int objc_image_covered(const ObjcAnalysis *a, const char *path);
  * the floor SDK declares, to PROTOCOL or to one inheriting it there. Declarations only, never runtime credit: neither
  * the floor capture nor the artifact's floor closure is consulted. */
 int objc_floor_sdk_conforms(const ObjcAnalysis *a, const char *cls, const char *protocol);
+/* Whether the floor SDK's PROTOCOL or one it inherits there, then named in BY, requires KIND SEL, and none of them has it
+ * optional. */
+int objc_floor_protocol_requires(const ObjcAnalysis *a, const char *protocol, const char *kind, const char *sel, char *by, size_t bysz);
+/* Whether the floor SDK's PROTOCOL itself declares KIND SEL, required or optional. */
+int objc_floor_protocol_declares(const ObjcAnalysis *a, const char *protocol, const char *kind, const char *sel);
+/* Whether the newer SDK's PROTOCOL is FROM or inherits it there. */
+int objc_newer_protocol_inherits(const ObjcAnalysis *a, const char *protocol, const char *from);
 /* The artifact's floor closure: the captured images its own and its shipped images' load commands name,
  * then, in a schema-2 capture, every image-dep they reach that dyld loaded. A schema-1 capture has no
  * image-dep rows, so its closure is unknown: the images named directly and the capture's required images, the only

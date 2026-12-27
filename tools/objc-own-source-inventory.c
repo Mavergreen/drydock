@@ -725,20 +725,22 @@ static int has_cleanup(const Unit *u, unsigned from, unsigned to) {
 }
 /* The loop's first call is at its `for`. Its later ones are at a braced body's `}`, or at `for` if the body is `;`. After
  * any other body they are wherever the compiler was last, which can be another send's position. A cleanup function of the
- * loop's own variable is called where the later calls are, and one of a braced body's variables at the body's `}`. */
+ * loop's own variable is called where the later calls are, one of a braced body's variables at the body's `}`, and one of
+ * another body's at the start or the end of that. */
 static void for_in(Unit *u, CXCursor c, int loose) {
     Kids kids;
     Children in;
-    Place at, *ends;
+    Place at, first, last, *ends;
     size_t from, i, n;
     enum CXCursorKind body;
-    int cleaned;   /* the loop's own variable */
+    int cleaned, inside;   /* whether a cleanup function is the loop's own variable's; is any variable's in the loop */
     memset(&kids, 0, sizeof kids);
     clang_visitChildren(c, collect_kids, &kids);
     at = span(c).start;
     if (kids.n != 3) refuse("%s:%u: a for-in this can't read", u->label, at.line);
     body = clang_getCursorKind(kids.k[2]);
     cleaned = has_cleanup(u, at.offset, span(kids.k[2]).start.offset);
+    inside = has_cleanup(u, at.offset, span(kids.k[2]).end.offset);
     loop_row(u, c, at, loose ? blocked("in a loop without braces") : value_receiver(u, kids.k[1]));
     if (body == CXCursor_NullStmt && cleaned) cleanup_row(u, c, at);
     if (body == CXCursor_CompoundStmt) {
@@ -747,7 +749,7 @@ static void for_in(Unit *u, CXCursor c, int loose) {
         width = u->buf[at.offset - 1] == '}' ? 1 : 2;   /* or %> */
         at.offset -= width;
         at.col -= width;
-        if (has_cleanup(u, span(c).start.offset, at.offset)) cleanup_row(u, c, at);
+        if (inside) cleanup_row(u, c, at);
         else loop_row(u, c, at, loose ? blocked("in a loop without braces") : value_receiver(u, kids.k[1]));
     }
     in.u = u;
@@ -762,12 +764,12 @@ static void for_in(Unit *u, CXCursor c, int loose) {
     n = u->nsends - from;
     ends = allocate((n + 2) * sizeof *ends);
     for (i = 0; i < n; i++) ends[i] = u->sends[from + i].at;
-    ends[n++] = span(kids.k[2]).start;
-    ends[n++] = last_token(u, kids.k[2]);
+    ends[n++] = first = span(kids.k[2]).start;
+    ends[n++] = last = last_token(u, kids.k[2]);
     qsort(ends, n, sizeof *ends, places_order);
     for (i = 0; i < n; i++) {
         if (i && !by_place(&ends[i], &ends[i - 1])) continue;
-        if (cleaned) cleanup_row(u, c, ends[i]);
+        if (cleaned || (inside && (!by_place(&ends[i], &first) || !by_place(&ends[i], &last)))) cleanup_row(u, c, ends[i]);
         else loop_row(u, c, ends[i], blocked("a loop without braces can go on from here"));
     }
     free(ends);

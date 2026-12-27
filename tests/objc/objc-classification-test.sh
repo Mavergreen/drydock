@@ -1077,15 +1077,15 @@ tables=$(fns 'rt_classes|->rt_class([^a-z_]|$)|->rt_method([^a-z_]|$)|rt_method_
 #       for absence asks this too.
 [ "$(fns 'objc_rt_collision[(]')" = 'classify.c:floor_resolves classify.c:floor_subclass_with provider.c:floor_answers reference.c:objc_rt_collision report.h:- ' ] ||
   fail "floor lookup sweep: the collisions are asked in $(fns 'objc_rt_collision[(]')"
-# spec: src/objc/report.h objc_image_covered, objc_floor_sdk_conforms -- the coverage map, its floor units and the floor SDK's conformance
-#       and protocol-inherits rows are read only through these two accessors, loaded by load_sdk, load_coverage, note_unit_image (each unit's own image) and
-#       objc_load_declarations, freed in report.c; the
-#       gate asks objc_image_covered alone, from measure_uncovered.
+# spec: src/objc/report.h objc_image_covered, objc_floor_sdk_conforms, objc_floor_protocol_requires -- the coverage map, its floor
+#       units and the floor SDK's conformance and protocol-inherits rows are read only through these three accessors, loaded by
+#       load_sdk, load_coverage, note_unit_image (each unit's own image) and objc_load_declarations, freed in report.c; the
+#       gate asks objc_image_covered alone, from measure_uncovered. A send to an id<P> alone rests on the other two.
 side=$(fns 'fl_conforms|fl_inherits|->coverage([^a-z_]|$)|->unit_images|->floor_units')
-[ "$side" = 'reference.c:load_coverage reference.c:load_sdk reference.c:note_unit_image reference.c:objc_floor_sdk_conforms reference.c:objc_image_covered reference.c:objc_load_declarations report.c:destroy_pipeline report.h:- ' ] ||
+[ "$side" = 'reference.c:load_coverage reference.c:load_sdk reference.c:note_unit_image reference.c:objc_floor_protocol_requires reference.c:objc_floor_sdk_conforms reference.c:objc_image_covered reference.c:objc_load_declarations report.c:destroy_pipeline report.h:- ' ] ||
   fail "coverage sweep: the coverage map or floor conformances are touched in $side"
-[ "$(fns 'objc_image_covered[(]|objc_floor_sdk_conforms[(]')" = 'classify.c:measure_uncovered reference.c:objc_floor_sdk_conforms reference.c:objc_image_covered report.h:- ' ] ||
-  fail "coverage sweep: the accessors are called in $(fns 'objc_image_covered[(]|objc_floor_sdk_conforms[(]')"
+[ "$(fns 'objc_image_covered[(]|objc_floor_sdk_conforms[(]|objc_floor_protocol_requires[(]')" = 'classify.c:adopts_only_later classify.c:measure_uncovered own-source.c:protocol_requires reference.c:objc_floor_protocol_requires reference.c:objc_floor_sdk_conforms reference.c:objc_image_covered report.h:- ' ] ||
+  fail "coverage sweep: the accessors are called in $(fns 'objc_image_covered[(]|objc_floor_sdk_conforms[(]|objc_floor_protocol_requires[(]')"
 # spec: src/objc/reference.c objc_floor_class_at -- a walk over the table never selects a class by name. Allowed:
 #       floor_subclass_with, whose strcmp(c->name, cls) only skips cls itself among the subclasses it looks for.
 walks=$(fns 'objc_floor_class_at[(]' | tr ' ' '\n' | grep -v '^reference.c:objc_floor_class_at$' | sort)

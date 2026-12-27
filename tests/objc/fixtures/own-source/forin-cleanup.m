@@ -24,4 +24,12 @@ void forin_cleanup(NSArray *a, NSArray *s) {
     for (id o in a) { [[gnu::cleanup(drain)]] id t = o; }
     for (id o in a) { [[__gnu__::__cleanup__(drain)]] id t = o; }
     for (id o in a) { <:<:gnu::cleanup(drain):>:> id t = o; }
+    for (id o in a) for (CLEAN id t = o; more(); ) use(t);
+    for (id o in a) switch (more()) { case 1: { CLEAN id t = o; [s count]; } }
+    for (id o in a) if (more()) { CLEAN id t = o; } else { CLEAN id u = o; }
+    for (id o in a) do { CLEAN id t = o; } while (more());
+    for (id o in a) if (more()) for (CLEAN id t = o; more(); ) [s count];
+    for (id o in a) while (more()) { CLEAN id t = o; }
+    for (id o in a) if (more()) { if (more()) { CLEAN id t = o; } use(o); }
+    for (id o in a) for (id p in s) { CLEAN id t = p; }
 }

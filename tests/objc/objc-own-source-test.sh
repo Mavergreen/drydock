@@ -5,8 +5,9 @@
 #       governs an address; what can't be read gives a unit no files, and what is in doubt is ambiguous.
 # spec: src/objc/own-source.h, src/objc/main.c --own-source-receipt -- a unit is bound to a receipt when its one source file has a
 #       receipt text's MD5 and its recorded command line compiles that text as own-receipt read it; the report names every
-#       other unit, and with none bound the exit is 4. An open send that has one typed row at its place is closed by it; any
-#       doubt leaves it open and says why, and a row at odds with what the binary measured is exit 4.
+#       other unit, and with none bound the exit is 4. An open send that has one typed row at its place is closed by it, as is
+#       one to an id<...> whose protocol requires the method in 10.9; the only row at a place gives a selector that the binary
+#       doesn't. Any doubt leaves it open and says why, and a row at odds with what the binary measured is exit 4.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
@@ -526,11 +527,12 @@ receipt() {
   receipt_out=$1; shift
   "$DRYDOCK_OBJC" own-receipt --clang-prefix "$RECEIPT_CLANG" --sdk "$SDK" "$@" --output "$receipt_out" 2>"$T/err" || stop "own-receipt $receipt_out"
 }
-# analyze NAME ARG...: exit in $rc, $T/report and $T/err
+# analyze NAME ARG...: exit in $rc, $T/report and $T/err, by the facts in $REFS
+REFS=$ROOT/reference/objc
 analyze() {
   analyze_of=$1; shift
   rm -f "$T/report"
-  rc=0; "$DRYDOCK_OBJC" analyze --artifact "$T/app/$analyze_of" --root "$T/app" --references "$ROOT/reference/objc" --report "$T/report" \
+  rc=0; "$DRYDOCK_OBJC" analyze --artifact "$T/app/$analyze_of" --root "$T/app" --references "$REFS" --report "$T/report" \
     "$@" 2>"$T/err" || rc=$?
 }
 # bound: the count; unbound: NAME: REASON of each
@@ -722,6 +724,7 @@ unit set_peer peer -DTYPE=NSSet -DCOUNT=set_count -DSHARED=set_shared
 unit loose peer -DTYPE=NSSet -DCOUNT=loose_count -DSHARED=loose_shared -funsigned-char
 unit first folded -DFIRST; unit second folded -DSECOND=; unit static folded -DSECOND=static; unit web web
 unit tested stands; unit caller inlined -DCALLER -O2 -flto; unit callee inlined -DCALLEE -DMARK= -g0 -O2 -flto
+unit lost lost -mllvm -enable-tail-merge=0 -mllvm -sink-common-insts=0; unit protocols protocols
 unit nodebug inlined '-DMARK=__attribute__((nodebug,always_inline))' -O2; unit proxy stands -DPROXY; unit classed stands -DCLASS
 set --; for u in "$C5"/*.m; do set -- "$@" --unit "$u"; done
 receipt "$T/close.receipt" "$@" --arc "$C5/arc.m"
@@ -733,6 +736,7 @@ is closing_is_analyzed '0 10' "$rc $(bound)"
 [ "$rc" = 0 ] || exit 1
 
 STR='-NSString own-source floor-supported'
+COUNTS='-NSArray own-source floor-supported'
 is closes_ivar_parameter_property "$STR|$STR|$STR -MyView own-source floor-supported" "$(sends '-[MyView lengths:]' length) $(sends '-[MyView lengths:]' title)"
 is closes_subscript_and_forin "-NSDictionary own-source floor-supported $STR|$STR -NSArray own-source floor-supported|-NSArray own-source floor-supported" \
   "$(sends _subscript_and_forin objectForKeyedSubscript:) $(sends _subscript_and_forin length) $(sends _subscript_and_forin $NEXT)"
@@ -781,12 +785,12 @@ is forin_do_while_body '-NSArray own-source floor-supported|open unresolved|open
 open_at subscript_of_call _subscript_of_call objectAtIndexedSubscript: "$(two opens.m "$(at opens.m 'list()[0]')")"
 open_at subscript_of_property_of_call _subscript_of_property_of_call objectForKeyedSubscript: "$(two opens.m "$(at opens.m 'owner().map')")"
 open_at id_receiver _id_receiver length "at opens.m:$(at opens.m '[o length]; }') the source gives its receiver no class: id"
-open_at protocol_receiver _protocol_receiver count "at opens.m:$(at opens.m '[o count]; }') the source gives its receiver no class: id<Counted>"
+open_at protocol_receiver _protocol_receiver count "at opens.m:$(at opens.m '[o count]; }') the source gives its receiver no class, and no protocol that requires its method in 10.9 as there: id<Counted>"
 MERGED='the compiler gives it no line and column, as it does a call merged from two'
 open_at merged_from_two_lines _two_lines length "$MERGED"
 open_at merged_from_one_macro _one_macro length "$MERGED"
 is merged_call_judged_by_path 'open unresolved|open unresolved -|-' "$(sends _by_path count) $(why _by_path count)"
-is selector_the_binary_does_not_give 1 "$(grep '"function": "_variable_selector"' "$T/report" | grep '"selector": null.*"receiver_closure": null' | grep -c '; own source: the binary gives no selector to look for"')"
+is selector_the_binary_does_not_give 1 "$(grep '"function": "_variable_selector"' "$T/report" | grep '"selector": null.*"receiver_closure": null' | grep -c '; own source: neither the binary nor the receipt, at opens\.m:[0-9:]*, gives its selector"')"
 open_at send_of_unbound_unit _loose_count count "its compile unit isn't bound to the receipt"
 
 is downcast_wins_over_declared_type '-NSString downcast floor-supported' "$(sends _downcast length)"
@@ -830,10 +834,137 @@ P='-NSArray own-source floor-supported|-NSDictionary own-source floor-supported|
 analyze both.app --dsym "$T/both.dwarf" --own-source-receipt "$T/close.receipt"
 is closes_in_a_universal_app "0 $P" "$rc $(sends _array_count count)|$(sends _map_count count)|$(sends _set_count count)|$(sends _array_shared length)"
 
+# ---- a selector that the source alone gives
+
+# with_rows CASE-RECEIPT SED [ROW...]: $T/$1, $T/close.receipt edited by SED, with the ROWs added
+with_rows() {
+  sed -e '$d' -e "$2" "$T/close.receipt" >"$T/r"; rows_to=$1; shift 2
+  for row in "$@"; do printf '%s\n' "$row" | tr ';' '\t' >>"$T/r"; done
+  ended; mv "$T/r" "$T/$rows_to"
+}
+# sorted FUNCTION SELECTOR: what sends prints, in the order of its text
+sorted() { sends "$1" "$2" | tr '|' '\n' | LC_ALL=C sort | tr '\n' '|' | sed 's/|$//'; }
+# lost FUNCTION: how many of its sends have no selector, and what the proof of each says, once
+lost() {
+  perl -ne 'BEGIN { $f = shift } next unless /"function": "\Q$f\E"/ && /"selector": null/; $n++; $w{$1}++ if /; own source: ([^"]*)"/;
+    END { print join "|", $n + 0, sort keys %w }' -- "$1" "$T/report"
+}
+linked lost '' lost
+analyze lost --dsym "$T/lost.dSYM"
+is the_binary_loses_these_selectors '12 10 1 1' "$(lost _taken) $(lost _condition) $(lost _beside) $(lost _beside_a_call_by_name)"
+closing lost
+is selector_from_source "0 $STR|$STR|open unresolved|open unresolved" "$(lost _taken) $(sorted _taken length)"
+proves its_basis_says_so _taken length 'static type NSString *; the selector is the source'"'"'s"'
+proves an_id_receivers_send_says_so _taken length "own source: the selector is the source's, but at lost.m:$(at lost.m '[o length]) u0') the source gives its receiver no class: id"
+is selector_from_source_of_a_loop "$COUNTS|$COUNTS|$COUNTS|$COUNTS" "$(sends _taken $NEXT)"
+is selector_from_source_of_an_id_for_r1 'open floor-supported|open floor-supported' "$(sends _taken hash)"
+is selector_from_source_of_a_protocol "-id<NSCopying> own-source floor-supported|-id<NSCopying> own-source floor-supported" "$(sends _taken copyWithZone:)"
+# The later call of a loop whose body is an `if` without braces is at the condition's property.
+THREAD='-NSThread own-source floor-supported'
+is forin_condition_property_stays_open "$THREAD|$THREAD|$THREAD|$THREAD $COUNTS|$COUNTS|$COUNTS|$COUNTS|$COUNTS|$COUNTS 4" \
+  "$(sends _condition isMainThread) $(sends _condition $NEXT) $(lost _condition | cut -d'|' -f1)"
+is a_place_of_two_rows_gives_no_selector 4 "$(lost _condition | tr '|' '\n' | grep -c '^the binary gives no selector, and the receipt has 2 rows at lost\.m:[0-9]*:35, not one$')"
+for f in beside:'send(o, which, k)[k]' beside_a_call_by_name:'((NSDictionary *('; do
+  is "variable_selector_beside_a_literal_stays_open (${f%%:*})" "1|the binary gives no selector, and the receipt has 2 rows at lost.m:$(at lost.m "${f#*:}"), not one open unresolved" \
+    "$(lost "_${f%%:*}") $(sends "_${f%%:*}" objectForKeyedSubscript:)"
+done
+L=$(at lost.m '[s length]) u0')
+with_rows beside_blocked '' "send;lost.m;$L;message;?;other;-;blocked;id"
+analyze lost --dsym "$T/lost.dSYM" --own-source-receipt "$T/beside_blocked"
+is blocked_row_at_position_stays_open "1|the binary gives no selector, and the receipt has 2 rows at lost.m:$L, not one $STR|open unresolved|open unresolved" "$(lost _taken) $(sorted _taken length)"
+with_rows unrowed "/^send${TAB}lost\.m${TAB}$L${TAB}/d"
+analyze lost --dsym "$T/lost.dSYM" --own-source-receipt "$T/unrowed"
+is no_row_gives_no_selector "1|the binary gives no selector, and the receipt has 0 rows at lost.m:$L, not one" "$(lost _taken)"
+
+# ---- sends to an id<...>
+
+linked protocols '' protocols
+closing protocols
+# by CASE PROTOCOL REQUIRED_BY FUNCTION SELECTOR: closed, and the proof names both protocols
+by() {
+  is "$1" "-id<$2> own-source floor-supported" "$(sends "$4" "$5")"
+  proves "$1: its proof" "$4" "$5" "required by protocol $3 in the 10.9 SDK: -$5, sent to an id<$2>"
+}
+by required_protocol_method_closes NSCopying NSCopying _required_method copyWithZone:
+by required_by_the_second_of_two NSCopying NSCopying _second_of_two copyWithZone:
+by inherited_protocol_method_closes NSSecureCoding NSCoding _inherited_method encodeWithCoder:
+by adopted_sdk_protocol_closes NSCopying NSCopying '-[Adopter item]' copyWithZone:
+by adopted_sdk_protocol_closes_a_property NSCopying NSCopying '-[Adopter another]' copyWithZone:
+by protocol_that_inherits_an_optional_method_closes ICDeviceDelegate ICDeviceDelegate _removed didRemoveDevice:
+by another_method_of_a_doubtful_one_closes NSDecimalNumberBehaviors NSDecimalNumberBehaviors _rounding roundingMode
+FAST='-id<NSFastEnumeration> own-source floor-supported'
+is forin_over_a_protocol_closes "$FAST|$FAST" "$(sends _loop $NEXT)"
+is protocol_row_is_not_compared_with_a_measured_class '0 -NSString measured' "$rc $(sends _measured wantsToTrackMouse | cut -d' ' -f1-2)"
+# stays CASE FUNCTION SELECTOR TYPE
+stays() {
+  is "$1" 'open unresolved' "$(sends "$2" "$3")"
+  proves "$1: its proof" "$2" "$3" "no protocol that requires its method in 10.9 as there: $4"
+}
+stays optional_protocol_method_stays_open _optional_method debugDescription 'id<NSObject>'
+stays own_protocol_with_newer_method_stays_open _own_with_newer_method containsString: 'id<Already>'
+stays own_protocol_used_only_in_a_cast_stays_open _own_only_cast brandNew 'id<OnlyCast>'
+stays own_protocol_that_inherits_an_sdk_one_stays_open _own_that_inherits copyWithZone: 'id<Copied>'
+stays own_protocol_reusing_sdk_name_stays_open _own_of_sdk_name mutableCopyWithZone: 'id<NSMutableCopying>'
+stays own_protocol_reusing_sdk_name_stays_open _own_method_of_sdk_name brandNew 'id<NSMutableCopying>'
+stays sdk_name_inheriting_an_own_protocol_stays_open _sdk_name_inherits_own writableTypesForPasteboard: 'id<NSPasteboardWriting>'
+stays inheritance_that_10_9_lacks_stays_open _inherits_in_source_alone copyWithZone: 'id<NSUserInterfaceValidations>'
+stays own_protocol_making_optional_required_stays_open _required_in_source_alone numberOfRowsInTableView: 'id<NSTableViewDataSource>'
+stays own_protocol_making_required_optional_stays_open _optional_in_source_alone tag 'id<NSValidatedUserInterfaceItem>'
+stays method_both_required_and_optional_stays_open _required_and_optional scale 'id<NSDecimalNumberBehaviors>'
+stays sdk_protocol_method_newer_than_floor_stays_open _newer_method cameraDevice:didReceiveThumbnail:forItem:error: 'id<ICCameraDeviceDelegate>'
+stays sdk_protocol_method_newer_than_floor_stays_open _beside_a_newer_method didRemoveDevice: 'id<ICCameraDeviceDelegate>'
+open_at protocol_only_forward_declared_stays_open _declared_nowhere beginContentAccess \
+  "at protocols.m:$(at protocols.m '[(id<NSDiscardableContent>)o') the source gives its receiver no class: no readable selector"
+is class_adopting_only_in_a_later_sdk '-id<NSLocking> own-source unresolved' "$(sends _adopted_later lock)"
+proves class_adopting_only_in_a_later_sdk_is_named _adopted_later lock "NSOpenGLContext, which the newer SDK says adopts protocol NSLocking, doesn't on the floor, and lacks -lock"
+linked webkit '-framework WebKit' protocols; closing webkit
+is class_adopting_on_the_floor_without_the_method "-id<NSCopying> own-source floor-supported" "$(sends _required_method copyWithZone:)"
+linked scenekit '-framework SceneKit' protocols; closing scenekit
+is class_adopting_a_protocol_that_inherits_it_in_a_later_sdk "-id<NSSecureCoding> own-source unresolved" "$(sends _inherited_method encodeWithCoder:)"
+S="s/^\(send${TAB}protocols.m${TAB}$(at protocols.m 'required_method(id' | sed 's/:.*//'):[0-9]*${TAB}message${TAB}\)-/\1+/"
+with_rows classwise "$S"
+analyze protocols --dsym "$T/protocols.dSYM" --own-source-receipt "$T/classwise"
+stays method_of_the_other_kind_stays_open _required_method copyWithZone: 'id<NSCopying>'
+with_rows all_classwise "$S;s/^\(protocol${TAB}protocols\.m${TAB}NSCopying${TAB}\)-/\1+/"
+analyze protocols --dsym "$T/protocols.dSYM" --own-source-receipt "$T/all_classwise"
+stays method_10_9_has_of_the_other_kind_stays_open _required_method copyWithZone: 'id<NSCopying>'
+with_rows undeclared "/^protocol${TAB}protocols\.m${TAB}NSCopying${TAB}/d"
+analyze protocols --dsym "$T/protocols.dSYM" --own-source-receipt "$T/undeclared"
+stays method_the_source_does_not_list_stays_open _required_method copyWithZone: 'id<NSCopying>'
+# facts NAME SED: $REFS, 10.9's SDK facts with -[NSCopying copyWithZone:]'s row edited; no real protocol is like these two
+facts() {
+  cp -R "$ROOT/reference/objc" "$T/$1"
+  sed "/^protocol-method${TAB}Foundation${TAB}NSCopying${TAB}-/{$2;}" "$ROOT/reference/objc/floor-sdk.tsv" >"$T/$1/floor-sdk.tsv"
+  h=$(shasum -a 256 "$T/$1/floor-sdk.tsv" | cut -c1-64)
+  sed "s/\(\"name\": \"floor-sdk.tsv\", \"sha256\": \"\)[0-9a-f]*/\1$h/" "$ROOT/reference/objc/manifest.json" >"$T/$1/manifest.json"
+  REFS=$T/$1
+}
+facts both_ways 'p;s/required$/optional/'
+closing protocols; stays method_10_9_has_required_and_optional_stays_open _required_method copyWithZone: 'id<NSCopying>'
+facts both_kinds "p;s/${TAB}-${TAB}copy/${TAB}+${TAB}copy/"
+with_rows required_of_a_class "s/^\(protocol${TAB}protocols\.m${TAB}NSCopying${TAB}\)-/\1+/"
+analyze protocols --dsym "$T/protocols.dSYM" --own-source-receipt "$T/required_of_a_class"
+is facts_with_both_kinds_are_read 0 "$rc"
+stays source_requiring_the_other_kind_stays_open _required_method copyWithZone: 'id<NSCopying>'
+closing protocols; is facts_with_both_kinds_close_the_send '-id<NSCopying> own-source floor-supported' "$(sends _required_method copyWithZone:)"
+REFS=$ROOT/reference/objc
+# more CASE N ROW: $T/CASE, the receipt with N more protocol rows of protocols.m, ROW with each # its number
+more() {
+  sed '$d' "$T/close.receipt" | awk -v n="$2" -v row="protocol;protocols.m;$3" '
+    /^send/ && !done++ { gsub(";", "\t", row); for (i = 1; i <= n; i++) { r = row; gsub("#", i, r); print r } } { print }' >"$T/r"
+  ended; mv "$T/r" "$T/$1"
+  analyze protocols --dsym "$T/protocols.dSYM" --own-source-receipt "$T/$1"
+}
+# spec: what one send reads of the protocol rows is bounded; past that, it stays open
+COPY='-id<NSCopying> own-source floor-supported'
+more rows_to_the_limit 4095 'NSCopying;-;copyWithZone:;required'; is protocol_rows_to_the_limit "$COPY" "$(sends _required_method copyWithZone:)"
+more rows_past_it 4096 'NSCopying;-;copyWithZone:;required'; stays protocol_rows_past_the_limit _required_method copyWithZone: 'id<NSCopying>'
+more names_to_the_limit 63 'NSCopying;-;Empty#;inherits'; is inherited_protocols_to_the_limit "$COPY" "$(sends _required_method copyWithZone:)"
+more names_past_it 64 'NSCopying;-;Empty#;inherits'; stays inherited_protocols_past_the_limit _required_method copyWithZone: 'id<NSCopying>'
+
 # ---- sends in doubt
 
 FOLDED='two functions are folded into this one'
-COUNTS='-NSArray own-source floor-supported'
 linked folded -Wl,--icf=all first second
 closing folded
 is folded_functions "open unresolved $FOLDED $COUNTS" "$(sends _first count) $(why _first count) $(sends _alone count)"
@@ -899,12 +1030,6 @@ analyze peers --dsym "$T/doubled.dSYM" --own-source-receipt "$T/close.receipt"
 is two_line_tables_at_one_address "0 -NSSet own-source floor-supported open unresolved the .dSYM has two line tables, or two parts of one, at its address" \
   "$rc $(sends _set_count count) $(sends _array_count count) $(why _array_count count)"
 
-# with_rows CASE-RECEIPT SED [ROW...]: $T/$1, $T/close.receipt edited by SED, with the ROWs added
-with_rows() {
-  sed -e '$d' -e "$2" "$T/close.receipt" >"$T/r"; rows_to=$1; shift 2
-  for row in "$@"; do printf '%s\n' "$row" | tr ';' '\t' >>"$T/r"; done
-  ended; mv "$T/r" "$T/$rows_to"
-}
 L=$(at array_peer.m '[o count];')
 with_rows double '' "send;array_peer.m;$L;message;-;count;NSArray;typed;NSArray *"
 analyze peers --dsym "$T/peers.dSYM" --own-source-receipt "$T/double"

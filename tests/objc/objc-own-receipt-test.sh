@@ -490,10 +490,10 @@ rows rows_forin_cleanup forin-cleanup <<R
 7:41|for-in|-|$NEXT|NSArray|typed|NSArray *
 7:85|$CLEANED
 8:5|for-in|-|$NEXT|NSArray|typed|NSArray *
-8:21|for-in|?|$NEXT|-|blocked|$LOOSE
+8:21|$CLEANED
 8:77|for-in|?|$NEXT|-|blocked|$LOOSE
 8:77|message|-|count|NSArray|typed|NSArray *
-8:88|for-in|?|$NEXT|-|blocked|$LOOSE
+8:88|$CLEANED
 9:49|for-in|-|$NEXT|NSArray|typed|NSArray *
 9:67|for-in|-|$NEXT|NSArray|typed|NSArray *
 10:5|for-in|-|$NEXT|NSArray|typed|NSArray *
@@ -513,6 +513,36 @@ rows rows_forin_cleanup forin-cleanup <<R
 16:65|$CLEANED
 17:5|for-in|-|$NEXT|NSArray|typed|NSArray *
 17:61|$CLEANED
+18:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+18:21|$CLEANED
+18:83|$CLEANED
+19:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+19:21|$CLEANED
+19:91|for-in|?|$NEXT|-|blocked|$LOOSE
+19:91|message|-|count|NSArray|typed|NSArray *
+19:104|$CLEANED
+20:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+20:21|$CLEANED
+20:128|$CLEANED
+21:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+21:21|$CLEANED
+21:83|$CLEANED
+22:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+22:21|$CLEANED
+22:90|for-in|?|$NEXT|-|blocked|$LOOSE
+22:90|message|-|count|NSArray|typed|NSArray *
+22:98|$CLEANED
+23:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+23:21|$CLEANED
+23:80|$CLEANED
+24:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+24:21|$CLEANED
+24:101|$CLEANED
+25:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+25:21|$CLEANED
+25:21|for-in|?|$NEXT|-|blocked|in a loop without braces
+25:81|$CLEANED
+25:81|$CLEANED
 R
 rows rows_protocol_methods protocol-methods <<'R'
 2:5|message|-|maybe|Own|protocol|id<Own>
@@ -586,15 +616,16 @@ cat >"$T/calls.awk" <<'A'
 }
 END { for (i = 1; i <= n; i++) print unit, place[at[i]] }
 A
-# The receipt, then those places -> each one where a send could close, and `calls N`
+# The receipt, then those places -> each one where a send could close or take a selector, and `calls N`
 cat >"$T/shared.awk" <<'A'
 FNR == NR {
   if (split($0, f, "\t") < 9 || f[1] != "send") next
   p = f[2] SUBSEP f[3]; if (f[6] == "?") any[p] = 1
-  n[p, f[6]]++; if (f[8] == "typed") typed[p] = typed[p] " " f[6]
+  n[p, f[6]]++; rows[p]++; only[p] = f[6]; if (f[8] != "blocked") closing[p] = closing[p] " " f[6]
   next
 }
-{ p = $1 SUBSEP $2; calls++; k = split(typed[p], s, " "); for (i = 1; i <= k; i++) if (!any[p] && n[p, s[i]] == 1) print $0, "is the place of", s[i] }
+{ p = $1 SUBSEP $2; calls++; k = split(closing[p], s, " "); for (i = 1; i <= k; i++) if (!any[p] && n[p, s[i]] == 1) print $0, "is the place of", s[i] }
+rows[p] == 1 && only[p] != "?" { print $0, "gives a lost selector", only[p] }
 END { print "calls", calls + 0 }
 A
 # The .dSYM's line rows and the report's sends, as `ADDRESS SEQUENCE ...`, a send after the rows of its own address.
@@ -665,7 +696,7 @@ for flags in '-Os' '-O2' '-Os -fobjc-arc' '-O2 -fobjc-arc'; do
 done
 
 # spec: a function inlined without debug information gives its own sends the place of its call, so where the compiler puts
-#       a call, the receipt closes no send
+#       a call, the receipt closes no send and gives none a selector
 for mode in noarc arc; do
   awk -f "$T/shared.awk" "$AG/$mode" "$AG/ir/$mode.calls" >"$T/shared"
   if [ "$(sed '$d' "$T/shared" | wc -l | tr -d ' ')" = 0 ] && tail -1 "$T/shared" | awk '{ exit $2 < 180 }'

@@ -14,6 +14,7 @@
  *                    a shipped image of its closure does (main.m "The shipped closure": the
  *                    finding then names that image), or
  *                    a cluster witness shows the concrete class +alloc returns implements it, or
+ *                    the receiver is an id<P> and P's 10.9 declaration requires it (protocol_verdict), or
  *                    R1 below holds.
  *   guarded          the method is absent from the floor chain, the reader measured a
  *                    respondsToSelector: of exactly this selector, sent to exactly this receiver
@@ -737,6 +738,36 @@ static int cluster_witness(const ObjcAnalysis *a, const ObjcSend *s, Verdict *o)
     return 0;
 }
 
+/* Whether some class of the artifact's floor closure, then named in CLS, adopts PROTOCOL by the newer SDK alone and doesn't
+ * implement KIND SEL on the floor: a program compiled with that SDK can pass one as an id<PROTOCOL>. */
+static int adopts_only_later(const ObjcAnalysis *a, const char *protocol, const char *kind, const char *sel, char *cls, size_t clssz) {
+    size_t i;
+    for (i = 0; i < a->n_nw_conforms; i++) {
+        const char *row = a->nw_conforms[i], *image;
+        char owner[256];
+        ObjcFloorClass q;
+        ObjcFloorStatus st;
+        int artifact;
+        if (snprintf(cls, clssz, "%.*s", (int)strcspn(row, "\t"), row) >= (int)clssz) continue;
+        if ((st = objc_floor_class(a, cls, &q)) == OBJC_FLOOR_NONE || st == OBJC_FLOOR_OUTSIDE) continue;
+        if (floor_resolves(a, cls, kind, sel, owner, sizeof owner, &image, &artifact) <= 0 &&
+            objc_newer_protocol_inherits(a, strchr(row, '\t') + 1, protocol) && !objc_floor_sdk_conforms(a, cls, protocol)) return 1;
+    }
+    return 0;
+}
+
+/* A send to an id<P> of a method that P's own 10.9 declaration requires. */
+static void protocol_verdict(const ObjcAnalysis *a, const ObjcSend *s, Verdict *o) {
+    char cls[256], buf[1024];
+    if (adopts_only_later(a, s->protocol, s->method_kind, s->selector, cls, sizeof cls)) {
+        snprintf(buf, sizeof buf, "%s, which the newer SDK says adopts protocol %s, doesn't on the floor, and lacks %s%s", cls, s->protocol, s->method_kind, s->selector);
+        set(o, OBJC_UNRESOLVED, NULL, "%s: one may be what this %s is", buf, s->receiver, NULL);
+        return;
+    }
+    snprintf(buf, sizeof buf, "%s%s", s->method_kind, s->selector);
+    set(o, OBJC_FLOOR_SUPPORTED, NULL, "required by protocol %s in the 10.9 SDK: %s, sent to an %s", s->protocol, buf, s->receiver);
+}
+
 /* No floor class answers the receiver's name (NONE or OUTSIDE): unresolved or unsupported, by why. */
 static void missing_class(const ObjcAnalysis *a, const ObjcSend *s, const ObjcFloorClass *rq, Verdict *o) {
     const char *nw = objc_map_get(a->nw_class, s->receiver);
@@ -858,6 +889,7 @@ static void measured_verdict(ObjcAnalysis *a, size_t si, Verdict *o) {
         o->open = 1;
         return;
     }
+    if (s->protocol) { protocol_verdict(a, s, o); return; }
     /* The receiver's floor class: two definitions in the closure, or the artifact's and a floor one: which one
      * answers is not measured. */
     if ((rst = objc_floor_class_bound(a, s->receiver, s->bound, &rq)) == OBJC_FLOOR_COLLIDES) {

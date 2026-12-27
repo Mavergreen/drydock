@@ -18,6 +18,7 @@
 #define FLAGS_TOTAL_MAX ((size_t)64 << 20)   /* bytes judged for all units together; units can share a string */
 #define SHOWN_MAX 200u           /* bytes of a name or word from the .dSYM that a message or the report repeats */
 #define DW_LANG_OBJC 0x10u
+#define PROTOCOL_ROWS_MAX 4096   /* read for one send; past them it stays open */
 
 /* ---- the receipt ---- */
 
@@ -270,6 +271,17 @@ size_t objc_own_rows(const ObjcOwnSource *o, size_t unit, uint32_t line, uint32_
     return end - lo;
 }
 
+/* The first of O's protocol rows of NAME in UNIT; the others follow it. */
+static size_t members_of(const ObjcOwnSource *o, size_t unit, const char *name) {
+    size_t lo = 0, hi = o->nmembers;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        const ObjcOwnMember *m = &o->members[mid];
+        if (m->unit < unit || (m->unit == unit && strcmp(m->name, name) < 0)) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
 /* ---- the units ---- */
 
 /* The first SHOWN_MAX bytes of S as a new string that a report can carry, or NULL when out of memory. */
@@ -476,8 +488,52 @@ static size_t symbols_of(const ObjcDsymSlice *d, const ObjcEvidence *e) {
     while (n < lo && d->functions[lo - 1 - n] == at) n++;
     return n;
 }
-/* The one row that the receipt has for S, typed, or NULL with why set. */
-static const ObjcOwnRow *row_of(const ObjcAnalysis *a, const ObjcSend *s, char *why, size_t whysz) {
+/* The protocol of an id<...> that a send can rest on, and it or the one it inherits that requires the method in 10.9. */
+typedef struct { char listed[256], by[256]; } Protocol;
+
+/* Whether the source's protocol NAME, with what it inherits in UNIT, requires KIND SEL and declares nothing that the 10.9
+ * protocol of the same name doesn't. *LEFT rows can still be read. */
+static int source_requires(const ObjcAnalysis *a, size_t unit, const char *name, const char *kind, const char *sel, size_t *left) {
+    const ObjcOwnSource *o = a->own;
+    const char *names[OBJC_CHAIN_MAX];
+    size_t n = 1, i, j, k;
+    int required = 0;
+    names[0] = name;
+    for (i = 0; i < n; i++)
+        for (j = members_of(o, unit, names[i]); j < o->nmembers && o->members[j].unit == unit && !strcmp(o->members[j].name, names[i]); j++) {
+            const ObjcOwnMember *m = &o->members[j];
+            char is[2] = {m->kind, 0};
+            if (!*left) return 0;
+            --*left;
+            if (!m->kind) {
+                for (k = 0; k < n && strcmp(names[k], m->member); k++) ;
+                if (k == OBJC_CHAIN_MAX) return 0;
+                if (k == n) names[n++] = m->member;
+            } else if (!objc_floor_protocol_declares(a, m->name, is, m->member)) return 0;
+            else if (!strcmp(is, kind) && !strcmp(m->member, sel)) {
+                if (!m->required) return 0;
+                required = 1;
+            }
+        }
+    return required;
+}
+/* Whether a protocol of R's id<...> requires R's method, in 10.9 and in the source. */
+static int protocol_requires(const ObjcAnalysis *a, const ObjcOwnRow *r, Protocol *p) {
+    const char *s = r->cls, kind[2] = {r->kind, 0};
+    size_t n, left = PROTOCOL_ROWS_MAX;
+    for (; *s && left; s += n, s += *s == ',', left--) {
+        if ((n = strcspn(s, ",")) >= sizeof p->listed) continue;
+        memcpy(p->listed, s, n); p->listed[n] = 0;
+        if (objc_floor_protocol_requires(a, p->listed, kind, r->selector, p->by, sizeof p->by) &&
+            source_requires(a, r->unit, p->listed, kind, r->selector, &left)) return 1;
+        if (!left) return 0;
+    }
+    return 0;
+}
+
+/* The one row that the receipt has for S and that names its receiver's class, or protocol, then in *P; else NULL with why
+ * set. *SELECTOR is the binary's, or else the one that the source gives, or NULL. */
+static const ObjcOwnRow *row_of(const ObjcAnalysis *a, const ObjcSend *s, const char **selector, Protocol *p, char *why, size_t whysz) {
     const ObjcEvidence *e = &a->evidence[s->evidence];
     const ObjcOwnSource *o = a->own;
     const ObjcDsymSlice *d;
@@ -488,10 +544,10 @@ static const ObjcOwnRow *row_of(const ObjcAnalysis *a, const ObjcSend *s, char *
     uint64_t die;
     int found;
     char type[80];   /* ASCII, as a proof cuts a long reason anywhere */
+    *selector = s->selector;
     for (slice = 0; slice < a->dsym->nslices && strcmp(a->dsym->slices[slice].arch, e->slice); slice++) ;
     if (slice == a->dsym->nslices) { why_not(why, whysz, "the .dSYM lacks its slice"); return NULL; }
     d = &a->dsym->slices[slice];
-    if (!s->selector) { why_not(why, whysz, "the binary gives no selector to look for"); return NULL; }
     if (e->chain_ambiguous) { why_not(why, whysz, "the .dSYM has two functions, or two inlined copies, at its address"); return NULL; }
     if (!e->nchain) { why_not(why, whysz, "the .dSYM has no function at its address"); return NULL; }
     if (!d->has_locals) { why_not(why, whysz, "the .dSYM has no local symbols, so two functions could be folded into this one"); return NULL; }
@@ -508,14 +564,23 @@ static const ObjcOwnRow *row_of(const ObjcAnalysis *a, const ObjcSend *s, char *
     if ((unit = objc_own_unit(a, slice, u)) == SIZE_MAX) { why_not(why, whysz, "its compile unit isn't bound to the receipt"); return NULL; }
     if (!at->line || !at->col) { why_not(why, whysz, "the compiler gives it no line and column, as it does a call merged from two"); return NULL; }
     n = objc_own_rows(o, unit, at->line, at->col, &rows);
-    for (i = 0; i < n; i++) if (!strcmp(rows[i].selector, s->selector) || !strcmp(rows[i].selector, "?")) { hit = &rows[i]; count++; }
-    if (count == 1 && hit->state == OBJC_OWN_TYPED) return hit;
+    if (!*selector) {
+        if (n != 1 || !strcmp(rows->selector, "?")) {
+            if (n == 1) why_not(why, whysz, "neither the binary nor the receipt, at %s:%u:%u, gives its selector", o->units[unit].label, (unsigned)at->line, (unsigned)at->col);
+            else why_not(why, whysz, "the binary gives no selector, and the receipt has %zu rows at %s:%u:%u, not one", n, o->units[unit].label, (unsigned)at->line, (unsigned)at->col);
+            return NULL;
+        }
+        *selector = rows->selector;
+    }
+    for (i = 0; i < n; i++) if (!strcmp(rows[i].selector, *selector) || !strcmp(rows[i].selector, "?")) { hit = &rows[i]; count++; }
+    if (count == 1 && (hit->state == OBJC_OWN_TYPED || (hit->state == OBJC_OWN_PROTOCOL && protocol_requires(a, hit, p)))) return hit;
     if (count != 1)
         why_not(why, whysz, "the receipt has %zu rows for it at %s:%u:%u, not one", count, o->units[unit].label, (unsigned)at->line, (unsigned)at->col);
     else {
         for (i = 0; i + 1 < sizeof type && hit->type[i]; i++) type[i] = hit->type[i] < 0x20 || hit->type[i] > 0x7e ? '?' : hit->type[i];
         type[i] = 0;
-        why_not(why, whysz, "at %s:%u:%u the source gives its receiver no class: %s", o->units[unit].label, (unsigned)at->line, (unsigned)at->col, type);
+        why_not(why, whysz, "at %s:%u:%u the source gives its receiver no class%s: %s", o->units[unit].label, (unsigned)at->line, (unsigned)at->col,
+                hit->state == OBJC_OWN_PROTOCOL ? ", and no protocol that requires its method in 10.9 as there" : "", type);
     }
     return NULL;
 }
@@ -572,23 +637,28 @@ static char *text(const char *fmt, ...) {
     va_start(ap, fmt); vsnprintf(s, (size_t)n + 1, fmt, ap); va_end(ap);
     return s;
 }
-static int close_send(ObjcAnalysis *a, ObjcSend *s, const ObjcOwnRow *r) {
+/* What the basis and the reason of a send say of a selector that the binary doesn't give. */
+#define SOURCES_SELECTOR "the selector is the source's"
+static int close_send(ObjcAnalysis *a, ObjcSend *s, const ObjcOwnRow *r, const Protocol *p) {
     const ObjcOwnUnit *u = &a->own->units[r->unit];
     const char *function = a->evidence[s->evidence].function;
     char kind[2] = {r->kind, 0};
-    char *basis = text("own-source receipt %.16s: %s %s at %s:%u:%u in %s, static type %s", a->own->sha256, r->form, r->selector,
-                       u->label, (unsigned)r->line, (unsigned)r->col, function ? function : "-", r->type);
-    int bad = !basis || objc_set_string(&s->receiver, r->cls) || objc_set_string(&s->method_kind, kind) ||
+    const int by_protocol = r->state == OBJC_OWN_PROTOCOL;
+    char *basis = text("own-source receipt %.16s: %s %s at %s:%u:%u in %s, static type %s%s", a->own->sha256, r->form, r->selector,
+                       u->label, (unsigned)r->line, (unsigned)r->col, function ? function : "-", r->type, s->selector ? "" : "; " SOURCES_SELECTOR);
+    char *receiver = by_protocol ? text("id<%s>", p->listed) : NULL;
+    int bad = !basis || (by_protocol && !receiver) || objc_set_string(&s->receiver, by_protocol ? receiver : r->cls) ||
+              objc_set_string(&s->protocol, by_protocol ? p->by : NULL) || objc_set_string(&s->selector, r->selector) || objc_set_string(&s->method_kind, kind) ||
               objc_set_string(&s->basis, basis) || objc_set_string(&s->reason, NULL);
-    free(basis);
+    free(basis); free(receiver);
     if (bad) return objc_fail(a, "out-of-memory", NULL, 0, "own source");
     s->origin = OBJC_ORIGIN_OWN_SOURCE; s->exact = 0; s->allocated = 0;
     a->own->closed++;
     return OBJC_OK;
 }
-static int leave_open(ObjcAnalysis *a, ObjcSend *s, const char *why) {
-    char *reason = text("%s; own source: %s", s->reason ? s->reason : "-", why);
-    int bad = !reason || objc_set_string(&s->reason, reason);
+static int leave_open(ObjcAnalysis *a, ObjcSend *s, const char *selector, const char *why) {
+    char *reason = text("%s; own source: %s%s", s->reason ? s->reason : "-", selector && !s->selector ? SOURCES_SELECTOR ", but " : "", why);
+    int bad = !reason || objc_set_string(&s->reason, reason) || (!s->selector && objc_set_string(&s->selector, selector));
     free(reason);
     return bad ? objc_fail(a, "out-of-memory", NULL, 0, "own source") : OBJC_OK;
 }
@@ -600,12 +670,14 @@ int objc_apply_own_source(ObjcAnalysis *a) {
         ObjcSend *s = &a->sends[i];
         const ObjcEvidence *e = &a->evidence[s->evidence];
         const ObjcOwnRow *r;
-        char why[300];
+        const char *selector;
+        Protocol p;
+        char why[400];
         if (e->incoming || e->image || in_provider(a, e->address)) continue;
-        r = row_of(a, s, why, sizeof why);
+        r = row_of(a, s, &selector, &p, why, sizeof why);
         if (s->origin == OBJC_ORIGIN_OPEN) {
-            if (r ? close_send(a, s, r) : leave_open(a, s, why)) return OBJC_CANNOT_MEASURE;
-        } else if (r && s->origin == OBJC_ORIGIN_MEASURED && contradicts(a, s, r))
+            if (r ? close_send(a, s, r, &p) : leave_open(a, s, selector, why)) return OBJC_CANNOT_MEASURE;
+        } else if (r && r->state == OBJC_OWN_TYPED && s->origin == OBJC_ORIGIN_MEASURED && contradicts(a, s, r))
             status = objc_fail(a, "own-source-disagreement", e->slice, e->address, "%s: the artifact measures the receiver %s%s; the receipt at %s:%u:%u says %c%s",
                                s->selector, s->method_kind, s->receiver, a->own->units[r->unit].label, (unsigned)r->line, (unsigned)r->col, r->kind, r->cls);
     }

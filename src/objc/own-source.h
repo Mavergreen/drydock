@@ -37,9 +37,10 @@ int objc_load_own_receipt(ObjcAnalysis *a, const char *path);
 /* After objc_dsym_bind: binds the units of the artifact's x86_64 slices. 0, or 4 after own-source-unbound when none is
  * bound, or oversized-input when their command lines are too much to judge. Nothing to do without a->own. */
 int objc_bind_own_source(ObjcAnalysis *a);
-/* Closes each open send that the receipt gives one typed row, and compares the row with what the binary measured of a closed
- * one, a downcast apart: its run-time test may be for any class. An open send it leaves has the reason why added to its
- * own. 0, or 4 after own-source-disagreement. Nothing to do without a->own. */
+/* Closes each open send that the receipt gives one typed row, or an id<...> whose protocol requires the method in 10.9 as in
+ * the source. One whose selector the binary doesn't give takes that of the only row at its place. A typed row is compared
+ * with what the binary measured of a closed send, a downcast apart: its run-time test may be for any class. An open send
+ * that stays so has the reason why added to its own. 0, or 4 after own-source-disagreement. Nothing to do without a->own. */
 int objc_apply_own_source(ObjcAnalysis *a);
 void objc_own_free(ObjcOwnSource *o);
 

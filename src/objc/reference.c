@@ -931,8 +931,11 @@ static int load_sdk(ObjcAnalysis *a, const char *name, ObjcMap *methods, ObjcMap
         } else if (!strcmp(c[0], "class")) {
             snprintf(v, sizeof v, "%s\t%s\t%s", c[4], c[6], c[1]);
             if (objc_map_put(classes, c[2], v) < 0) status = objc_fail(a, "out-of-memory", NULL, 0, "sdk class");
-        } else if (methods == a->nw_method && !strcmp(c[0], "protocol-method")) {
-            if (!strcmp(c[10], "protocol:required")) status = map_put3(a, a->nw_proto_encoding, c[2], c[3], c[4], c[5]);
+        } else if (!strcmp(c[0], "protocol-method")) {
+            int nw = methods == a->nw_method;
+            ObjcMap *m = !strcmp(c[10], "protocol:required") ? (nw ? a->nw_proto_encoding : a->fl_proto_required) :
+                         !nw && !strcmp(c[10], "protocol:optional") ? a->fl_proto_optional : NULL;
+            if (m) status = map_put3(a, m, c[2], c[3], c[4], c[5]);
         } else if (!strcmp(c[0], "conformance") || !strcmp(c[0], "protocol-inherits")) {
             int nw = methods == a->nw_method, conf = c[0][0] == 'c';
             snprintf(v, sizeof v, "%s\t%s", c[2], c[4]);
@@ -1346,6 +1349,35 @@ done:
     return hit;
 }
 
+static int declared(const ObjcMap *m, const char *protocol, const char *kind, const char *sel) {
+    char key[1024];
+    return snprintf(key, sizeof key, "%s\t%s\t%s", protocol, kind, sel) < (int)sizeof key && objc_map_get(m, key) != NULL;
+}
+int objc_floor_protocol_declares(const ObjcAnalysis *a, const char *protocol, const char *kind, const char *sel) {
+    return declared(a->fl_proto_required, protocol, kind, sel) || declared(a->fl_proto_optional, protocol, kind, sel);
+}
+int objc_floor_protocol_requires(const ObjcAnalysis *a, const char *protocol, const char *kind, const char *sel, char *by, size_t bysz) {
+    char **ps = NULL;
+    size_t np = 0, i, hit = SIZE_MAX;
+    int whole = !objc_strv_push(&ps, &np, protocol) && !protocol_closure(a->fl_inherits, a->n_fl_inherits, &ps, &np);
+    for (i = 0; whole && i < np; i++) {
+        if (declared(a->fl_proto_optional, ps[i], kind, sel)) whole = 0;
+        else if (hit == SIZE_MAX && declared(a->fl_proto_required, ps[i], kind, sel)) hit = i;
+    }
+    whole = whole && hit != SIZE_MAX && snprintf(by, bysz, "%s", ps[hit]) < (int)bysz;
+    drop_strv(ps, np);
+    return whole;
+}
+int objc_newer_protocol_inherits(const ObjcAnalysis *a, const char *protocol, const char *from) {
+    char **ps = NULL;
+    size_t np = 0, i;
+    int hit = 0;
+    if (!objc_strv_push(&ps, &np, protocol) && !protocol_closure(a->nw_inherits, a->n_nw_inherits, &ps, &np))
+        for (i = 0; i < np && !hit; i++) hit = !strcmp(ps[i], from);
+    drop_strv(ps, np);
+    return hit;
+}
+
 /* Whether CLS itself, or a protocol it adopts, declares KIND SEL publicly: 1, 0 when neither does, or -1 when CLS or a
  * category of it declares it unavailable or, being unavailable, declares it at all, whatever else does. */
 static int declares_public(const ObjcAnalysis *a, const char *cls, const char *kind, const char *sel) {
@@ -1392,7 +1424,9 @@ int objc_load_declarations(ObjcAnalysis *a) {
     if ((!a->nw_method && !(a->nw_method = objc_map_create())) || (!a->nw_class && !(a->nw_class = objc_map_create())) ||
         (!a->fl_method && !(a->fl_method = objc_map_create())) || (!a->fl_class && !(a->fl_class = objc_map_create())) ||
         (!a->nw_later_sel && !(a->nw_later_sel = objc_map_create())) || (!a->nw_encoding && !(a->nw_encoding = objc_map_create())) ||
-        (!a->nw_proto_encoding && !(a->nw_proto_encoding = objc_map_create())) || (!a->coverage && !(a->coverage = objc_map_create())) ||
+        (!a->nw_proto_encoding && !(a->nw_proto_encoding = objc_map_create())) ||
+        (!a->fl_proto_required && !(a->fl_proto_required = objc_map_create())) ||
+        (!a->fl_proto_optional && !(a->fl_proto_optional = objc_map_create())) || (!a->coverage && !(a->coverage = objc_map_create())) ||
         (!a->unit_images && !(a->unit_images = objc_map_create())) || (!a->floor_units && !(a->floor_units = objc_map_create())))
         return objc_fail(a, "out-of-memory", NULL, 0, "reference maps");
     if (a->n_overlays && (!(a->pub_method = objc_map_create()) || !(a->pub_unavailable = objc_map_create()) || !(a->pub_class = objc_map_create()) ||
