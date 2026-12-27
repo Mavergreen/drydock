@@ -22,3 +22,14 @@ NSUInteger id_receiver(id o) { return [o length]; }
 NSUInteger protocol_receiver(id<Counted> o) { return [o count]; }
 id objc_msgSend(id, SEL, ...);
 NSString *variable_selector(NSString *s, SEL which) { return ((NSString *(*)(NSString *, SEL))objc_msgSend)(s, which); }
+@protocol Styled
+- (void)applyStyle;
+@end
+@interface Panel : NSView <Styled>
+@end
+@implementation Panel
+- (void)applyStyle { use(self); }
+@end
+/* A Panel, whose -applyStyle an NSView lacks. */
+void method_of_its_protocol(NSView<Styled> *v) { [v applyStyle]; }
+void method_of_its_class(NSView<Styled> *v) { [v display]; }

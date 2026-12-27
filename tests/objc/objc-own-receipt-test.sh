@@ -156,6 +156,32 @@ rows rows_protocol protocol <<'R'
 3:5|message|-|hush|Loud,Quiet|protocol|id<Quiet,Loud>
 4:7|property-get|-|cry|Loud|protocol|id<Loud>
 R
+# spec: an object typed C<P> * has P's methods beside its class's own, and C can lack them; one that C or an ancestor declares, or
+#       a protocol that one of them adopts, is C's
+OF='-|blocked|a method of its protocols'
+rows rows_qualified_class qualified <<R
+2:5|message|?|applyStyle|$OF
+2:21|message|?|based|$OF
+2:32|message|?|applyStyle|$OF
+2:48|message|?|applyStyle|$OF
+2:80|message|-|hush|Argued|typed|Argued<Styled> *
+2:64|message|?|applyStyle|$OF
+3:7|property-get|?|list|$OF
+3:13|subscript-get|?|objectForKeyedSubscript:|$OF
+4:5|message|-|own|V|typed|V<Styled> *
+4:14|message|-|taken|V|typed|V<Styled> *
+4:25|message|-|deep|V|typed|V<Styled> *
+4:35|message|-|shout|V|typed|V<Styled> *
+4:46|message|-|own|V|typed|__kindof V<Styled> *
+4:55|message|-|own|V|typed|SV *
+5:5|message|-|fromCategory|V|typed|V<Styled> *
+5:23|message|-|fromExtension|V|typed|V<Styled> *
+5:42|message|-|description|V|typed|V<Styled> *
+6:5|message|?|applyStyle|-|blocked|SV
+6:22|message|+|applyStyle|V|typed|V
+7:5|for-in|-|countByEnumeratingWithState:objects:count:|NSArray|typed|NSArray<Styled> *
+7:23|for-in|-|countByEnumeratingWithState:objects:count:|NSArray|typed|NSArray<Styled> *
+R
 NOT='-|blocked|a direct method, called and not sent'
 rows rows_direct_methods direct <<R
 2:5|message|?|?|$NOT

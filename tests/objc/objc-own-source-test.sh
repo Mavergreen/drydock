@@ -786,6 +786,9 @@ open_at subscript_of_call _subscript_of_call objectAtIndexedSubscript: "$(two op
 open_at subscript_of_property_of_call _subscript_of_property_of_call objectForKeyedSubscript: "$(two opens.m "$(at opens.m 'owner().map')")"
 open_at id_receiver _id_receiver length "at opens.m:$(at opens.m '[o length]; }') the source gives its receiver no class: id"
 open_at protocol_receiver _protocol_receiver count "at opens.m:$(at opens.m '[o count]; }') the source gives its receiver no class, and no protocol that requires its method in 10.9 as there: id<Counted>"
+open_at method_of_a_qualified_classs_protocol _method_of_its_protocol applyStyle \
+  "at opens.m:$(at opens.m '[v applyStyle]') the source gives its receiver no class: a method of its protocols"
+is method_of_a_qualified_class '-NSView own-source floor-supported' "$(sends _method_of_its_class display)"
 MERGED='the compiler gives it no line and column, as it does a call merged from two'
 open_at merged_from_two_lines _two_lines length "$MERGED"
 open_at merged_from_one_macro _one_macro length "$MERGED"

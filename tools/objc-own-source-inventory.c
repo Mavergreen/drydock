@@ -65,8 +65,9 @@ static void md5(const void *p, size_t n, char out[33]) {
 typedef struct { unsigned line, col, offset; } Place;
 typedef struct { Place start, end; } Span;
 typedef struct { Place at; Span expr; int unmodelled; char *text; } Send;
-typedef struct { char *selector, *cls; CXCursor decl; int direct; } Method;   /* CLS is NULL for a protocol's */
+typedef struct { char *selector, *cls, *protocol; CXCursor decl; int direct; } Method;   /* CLS or PROTOCOL is NULL */
 typedef struct { char *name, *super; } Class;
+typedef struct { char *cls, *protocol, *adopts; } Adoption;   /* by a class, or by a protocol that inherits it; the other is NULL */
 typedef struct {
     CXTranslationUnit tu;
     const char *label, *buf;
@@ -76,9 +77,10 @@ typedef struct {
     unsigned *supers; size_t nsupers, capsupers;   /* offsets of each `super`, and of the `[` before one, ascending */
     int directs;   /* whether a token could make a method direct */
     unsigned *cleanups; size_t ncleanups, capcleanups;   /* offsets of each cleanup attribute's name, ascending */
-    int declared;   /* whether these three are read */
+    int declared;   /* whether these four are read */
     Method *methods; size_t nmethods, capmethods;
     Class *classes; size_t nclasses, capclasses;   /* each class that has a superclass */
+    Adoption *adoptions; size_t nadoptions, capadoptions;
     unsigned *direct_properties; size_t ndirect_properties, capdirect_properties;   /* the offset of each @property(direct)'s name */
     char **protocols; size_t nprotocols, capprotocols;   /* those that a send row names, and those they inherit from */
 } Unit;
@@ -201,10 +203,10 @@ static void check_diagnostics(const Unit *u) {
 /* ---- rows ---- */
 
 /* What the source says of a send's receiver: CLS is NULL for a blocked row, and TYPE is then why. */
-typedef struct { char *cls, *type; const char *kind, *state; } Receiver;
+typedef struct { char *cls, *type; const char *kind, *state; int qualified; } Receiver;   /* QUALIFIED: a C<P> *, CLS being C */
 
 static Receiver blocked(const char *why) {
-    Receiver r = {NULL, copy(why), "?", "blocked"};
+    Receiver r = {NULL, copy(why), "?", "blocked", 0};
     return r;
 }
 /* Whether T is an id<...>, and *OBJECT then what it points to. */
@@ -222,6 +224,8 @@ static Receiver receiver(CXType t) {
     if ((r.cls = receiver_class(t, &meta))) {
         r.kind = meta ? "+" : "-";
         r.state = "typed";
+        c = clang_getPointeeType(clang_getCanonicalType(t));
+        r.qualified = c.kind == CXType_ObjCObject && clang_Type_getNumObjCProtocolRefs(c);
     } else if (is_protocol_id(t, &c)) {
         unsigned i, n = clang_Type_getNumObjCProtocolRefs(c);
         char **names = allocate(n * sizeof *names);
@@ -255,6 +259,7 @@ static void name_protocol(Unit *u, const char *name, size_t length) {
     u->protocols = room(u->protocols, u->nprotocols, &u->capprotocols, sizeof *u->protocols);
     u->protocols[u->nprotocols++] = s;
 }
+static int class_declares(Unit *u, const char *cls, const char *selector);
 /* Adds the row of C's send at AT, and frees R and SELECTOR (NULL for one that can't be read). */
 static void emit_send(Unit *u, CXCursor c, Place at, const char *form, char *selector, Receiver r) {
     Send *s;
@@ -263,6 +268,7 @@ static void emit_send(Unit *u, CXCursor c, Place at, const char *form, char *sel
     if (selector && !selector_ok(selector)) { free(selector); selector = NULL; }
     if (at.col > COLUMN_MAX) { at.col = COLUMN_MAX; why = "a column over 100000"; }
     else if (!selector && r.cls) why = "no readable selector";
+    else if (r.qualified && !class_declares(u, r.cls, selector)) why = "a method of its protocols";
     if (why) { free(r.cls); free(r.type); r = blocked(why); }
     for (t = r.type; *t; t++) if (*t == '\t' || *t == '\n') *t = ' ';
     if (!strcmp(r.state, "protocol"))
@@ -428,21 +434,36 @@ static int says_direct(const Unit *u, CXCursor c) {
     if (toks) clang_disposeTokens(u->tu, toks, nt);
     return found;
 }
-typedef struct { Unit *u; const char *cls; int direct; } Container;   /* DIRECT: marked objc_direct_members */
+typedef struct { Unit *u; const char *cls, *protocol; int direct; } Container;   /* DIRECT: marked objc_direct_members */
+/* Whether REF names a protocol that the declaration OF adopts, and not one inside a type argument, as in `: Box<id<P>>`. */
+static int is_adopted(const Unit *u, CXCursor of, CXCursor ref) {
+    size_t at = place(clang_getCursorLocation(of)).offset, end = span(ref).start.offset;
+    int depth = 0;
+    for (; at < end; at++) depth += (u->buf[at] == '<') - (u->buf[at] == '>');
+    return depth == 1;
+}
 static enum CXChildVisitResult read_method(CXCursor c, CXCursor parent, CXClientData data) {
     Container *in = data;
     Unit *u = in->u;
     Method *m;
-    (void)parent;
     if (u->directs && clang_getCursorKind(c) == CXCursor_ObjCPropertyDecl && says_direct(u, c)) {
         u->direct_properties = room(u->direct_properties, u->ndirect_properties, &u->capdirect_properties, sizeof *u->direct_properties);
         u->direct_properties[u->ndirect_properties++] = place(clang_getCursorLocation(c)).offset;
+    }
+    if (clang_getCursorKind(c) == CXCursor_ObjCProtocolRef && is_adopted(u, parent, c)) {
+        Adoption *a;
+        u->adoptions = room(u->adoptions, u->nadoptions, &u->capadoptions, sizeof *u->adoptions);
+        a = &u->adoptions[u->nadoptions++];
+        a->cls = in->cls ? copy(in->cls) : NULL;
+        a->protocol = in->protocol ? copy(in->protocol) : NULL;
+        a->adopts = taken(clang_getCursorSpelling(c));
     }
     if (clang_getCursorKind(c) != CXCursor_ObjCInstanceMethodDecl && clang_getCursorKind(c) != CXCursor_ObjCClassMethodDecl) return CXChildVisit_Continue;
     u->methods = room(u->methods, u->nmethods, &u->capmethods, sizeof *u->methods);
     m = &u->methods[u->nmethods++];
     m->selector = taken(clang_getCursorSpelling(c));
     m->cls = in->cls ? copy(in->cls) : NULL;
+    m->protocol = in->protocol ? copy(in->protocol) : NULL;
     m->decl = c;
     /* An attribute that clang adds by itself, as for objc_direct_members, has no cursor, but is counted. */
     m->direct = u->directs && clang_Cursor_hasAttrs(c) && (in->direct || has_attribute(u, c, "objc_direct"));
@@ -451,7 +472,7 @@ static enum CXChildVisitResult read_method(CXCursor c, CXCursor parent, CXClient
 static enum CXChildVisitResult read_declaration(CXCursor c, CXCursor parent, CXClientData data) {
     Unit *u = data;
     Container in;
-    char *cls = class_of(c), *super;
+    char *cls = class_of(c), *protocol = NULL, *super;
     (void)parent;
     if (!cls && clang_getCursorKind(c) != CXCursor_ObjCProtocolDecl) return CXChildVisit_Continue;
     if (clang_getCursorKind(c) == CXCursor_ObjCInterfaceDecl && (super = child_refers_to(c, CXCursor_ObjCSuperClassRef))) {
@@ -459,21 +480,23 @@ static enum CXChildVisitResult read_declaration(CXCursor c, CXCursor parent, CXC
         u->classes[u->nclasses].name = copy(cls);
         u->classes[u->nclasses++].super = super;
     }
+    if (!cls) protocol = taken(clang_getCursorSpelling(c));
     in.u = u;
     in.cls = cls;
+    in.protocol = protocol;
     in.direct = u->directs && has_attribute(u, c, "objc_direct_members");
     clang_visitChildren(c, read_method, &in);
-    free(cls);
+    free(cls); free(protocol);
     return CXChildVisit_Continue;
 }
-static int is_or_inherits(const Unit *u, const char *cls, const char *from) {
+static const char *superclass(const Unit *u, const char *cls) {
     size_t i;
-    while (strcmp(cls, from)) {
-        for (i = 0; i < u->nclasses && strcmp(u->classes[i].name, cls); i++) ;
-        if (i == u->nclasses) return 0;
-        cls = u->classes[i].super;
-    }
-    return 1;
+    for (i = 0; i < u->nclasses && strcmp(u->classes[i].name, cls); i++) ;
+    return i < u->nclasses ? u->classes[i].super : NULL;
+}
+static int is_or_inherits(const Unit *u, const char *cls, const char *from) {
+    while (cls && strcmp(cls, from)) cls = superclass(u, cls);
+    return cls != NULL;
 }
 static void read_declarations(Unit *u) {
     size_t i, k;
@@ -485,6 +508,36 @@ static void read_declarations(Unit *u) {
         unsigned at = place(clang_getCursorLocation(u->methods[i].decl)).offset;
         for (k = 0; k < u->ndirect_properties; k++) u->methods[i].direct |= at == u->direct_properties[k];
     }
+}
+/* Adds to the N NAMES, each once, the protocols that the class CLS adopts, or that the protocol PROTOCOL inherits. */
+static size_t adopted(const Unit *u, const char *cls, const char *protocol, const char **names, size_t n) {
+    size_t i, k;
+    for (i = 0; i < u->nadoptions; i++) {
+        const Adoption *a = &u->adoptions[i];
+        const char *by = cls ? a->cls : a->protocol;
+        if (!by || strcmp(by, cls ? cls : protocol)) continue;
+        for (k = 0; k < n && strcmp(names[k], a->adopts); k++) ;
+        if (k == n) names[n++] = a->adopts;
+    }
+    return n;
+}
+/* Whether CLS, an ancestor of it, or a protocol that one of them adopts declares -SELECTOR. */
+static int class_declares(Unit *u, const char *cls, const char *selector) {
+    const char **names, *at;
+    size_t n = 0, i, k;
+    int found = 0;
+    read_declarations(u);
+    names = allocate((u->nadoptions + 1) * sizeof *names);
+    for (at = cls; at; at = superclass(u, at)) n = adopted(u, at, NULL, names, n);
+    for (i = 0; i < n; i++) n = adopted(u, NULL, names[i], names, n);
+    for (i = 0; i < u->nmethods && !found; i++) {
+        const Method *m = &u->methods[i];
+        if (strcmp(m->selector, selector) || clang_getCursorKind(m->decl) != CXCursor_ObjCInstanceMethodDecl) continue;
+        if (m->cls) found = is_or_inherits(u, cls, m->cls);
+        for (k = 0; !m->cls && k < n; k++) found |= !strcmp(names[k], m->protocol);
+    }
+    free(names);
+    return found;
 }
 /* Whether SELECTOR is a direct method of CLS, META a class method: the compiler refuses a subclass one of the same name. */
 static int is_direct(Unit *u, const char *cls, int meta, const char *selector) {
@@ -922,10 +975,11 @@ static void read_unit(CXIndex index, const char *path, const char *label, int ar
     finish_sends(&u);
     protocol_rows(&u);
     clang_disposeTranslationUnit(u.tu);
-    for (i = 0; i < u.nmethods; i++) { free(u.methods[i].selector); free(u.methods[i].cls); }
+    for (i = 0; i < u.nmethods; i++) { free(u.methods[i].selector); free(u.methods[i].cls); free(u.methods[i].protocol); }
+    for (i = 0; i < u.nadoptions; i++) { free(u.adoptions[i].cls); free(u.adoptions[i].protocol); free(u.adoptions[i].adopts); }
     for (i = 0; i < u.nclasses; i++) { free(u.classes[i].name); free(u.classes[i].super); }
     for (i = 0; i < u.nprotocols; i++) free(u.protocols[i]);
-    free(u.methods); free(u.classes); free(u.direct_properties); free(u.protocols);
+    free(u.methods); free(u.classes); free(u.adoptions); free(u.direct_properties); free(u.protocols);
     free(u.sends); free(u.calls); free(u.supers); free(u.cleanups); free(name); free(buf);
 }
 
