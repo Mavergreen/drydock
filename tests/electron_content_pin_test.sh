@@ -32,6 +32,45 @@ agrees() {  # TREE: its content, its pin and its header agree
 
 committed() { agrees "$ROOT"; }
 
+# HEAD is another commit than the tree's: the Nth mv fails, or a signal comes after it, or every one from it on fails.
+interrupted() {
+  mkdir "$t/bin"
+  cat > "$t/bin/mv" <<'MV'
+#!/bin/sh
+n=$(($(cat "$MV_COUNT") + 1)); echo "$n" > "$MV_COUNT"
+case $MV_HOW in
+  fail) [ "$n" -ne "$MV_AT" ] || exit 1 ;;
+  gone) [ "$n" -lt "$MV_AT" ] || exit 1 ;;
+esac
+/bin/mv "$@" || exit 1
+[ "$MV_HOW" != signal ] || [ "$n" -ne "$MV_AT" ] || kill -TERM "$PPID"
+MV
+  chmod +x "$t/bin/mv"
+  export MV_COUNT="$t/count" MV_HOW MV_AT
+  for MV_HOW in fail signal; do
+    for MV_AT in 1 2 3 4; do
+      echo 0 > "$MV_COUNT"
+      (PATH="$t/bin:$PATH"; run HEAD) && fail "$MV_HOW at mv $MV_AT, and the script says it succeeded"
+      [ "$(cat "$MV_COUNT")" -ge "$MV_AT" ] || fail "the script has no mv $MV_AT"
+      grep -F "nothing was changed" "$t/out" >/dev/null || { cat "$t/out"; fail "$MV_HOW at mv $MV_AT isn't said to change nothing"; }
+      unchanged "$MV_HOW at mv $MV_AT"
+    done
+  done
+  MV_HOW=gone MV_AT=2; echo 0 > "$MV_COUNT"
+  (PATH="$t/bin:$PATH"; run HEAD) && fail "no mv works, and the script says it succeeded"
+  grep -F "nothing was changed" "$t/out" >/dev/null && fail "the old tree isn't back, and the script says nothing was changed"
+  old="$(sed -n 's/^.*the old files are in \(.*\)$/\1/p' "$t/out")"
+  [ -n "$old" ] && diff -r "$t/before/reference/electron" "$old/electron" || { cat "$t/out"; fail "the old tree isn't where the script says"; }
+  # a first run, with nothing to put back
+  for MV_AT in 1 2 3; do
+    rm -rf "$repo"; mkdir -p "$repo/scripts"; cp "$t/before/scripts/"* "$repo/scripts/"
+    MV_HOW=signal; echo 0 > "$MV_COUNT"
+    (PATH="$t/bin:$PATH"; run HEAD) && fail "a first run stopped at mv $MV_AT says it succeeded"
+    [ -z "$(find "$repo/reference" "$repo/src" "$repo/components" ! -type d)" ] || fail "a first run stopped at mv $MV_AT leaves files"
+  done
+  rm -rf "$repo"; cp -R "$t/before" "$repo"
+}
+
 update() {
   git --version >/dev/null 2>&1 || { echo "SKIP electron_content_pin_test: no git that runs"; exit 77; }
   up="$t/up"; C="$up/electron/content"; repo="$t/repo"
@@ -73,6 +112,10 @@ two_2	13.1.0" ] || { cat "$repo/reference/electron/fuses.tsv"; fail "fuses.tsv i
     diff -r "$t/before" "$repo" || fail "$1, and the script changed something"
     [ -z "$(ls -A "$repo/reference" | grep -v '^electron$')" ] || fail "$1, and the script left something behind"
   }
+  rm "$C/I1-C0/untracked.json"
+  rc=0; run "" || rc=$?
+  [ "$rc" -eq 2 ] || fail "an empty COMMIT exits $rc, not 2"
+  unchanged "COMMIT is empty"
   run 0000000000000000000000000000000000000000 && fail "a commit that isn't there is taken"
   unchanged "no such commit"
   u reset -q --hard "$one"; u rm -q electron/content/node-exports/26.0.0-mavericks.1.txt; u commit -q -m two
@@ -82,15 +125,38 @@ two_2	13.1.0" ] || { cat "$repo/reference/electron/fuses.tsv"; fail "fuses.tsv i
   u reset -q --hard "$one"; sed 's/13\.1\.0/soon/' "$C/grammar.md" > "$t/g"; cat "$t/g" > "$C/grammar.md"; u commit -q -a -m three
   run HEAD && fail "a fuse without a version is taken"
   unchanged "a fuse has no version"
+  for row in '| three | 15.0.0 |' '| `three` | 15.0.0' '`three` | 15.0.0' ' | `three` | 15.0 |' '| `three` | 15.0.0 | x |'; do
+    u reset -q --hard "$one"
+    awk -v row="$row" '{ print } /^\| `one`/ { print row }' "$C/grammar.md" > "$t/g"; cat "$t/g" > "$C/grammar.md"; u commit -q -a -m row
+    run HEAD && fail "the fuse row $row is taken"
+    grep -F -- "$row" "$t/out" >/dev/null || { cat "$t/out"; fail "the fuse row $row isn't named"; }
+    unchanged "a fuse row is $row"
+  done
+  u reset -q --hard "$one"; printf ' ' >> "$C/I1-C0/requirements.json"; u commit -q -a -m digest
+  run HEAD && fail "a file that isn't content.json's is taken"
+  grep -F requirements.json "$t/out" >/dev/null || { cat "$t/out"; fail "the file that isn't content.json's isn't named"; }
+  unchanged "a file isn't content.json's"
+  u reset -q --hard "$one"; printf '{}' > "$C/I1-C0/unnamed.json"; u add electron; u commit -q -m unnamed
+  run HEAD && fail "a file that content.json doesn't name is taken"
+  unchanged "content.json doesn't name a file"
+  u reset -q --hard "$one"; mkdir "$C/I1-C0/dir.json"; : > "$C/I1-C0/dir.json/x"; u add electron; u commit -q -m dir
+  run HEAD && fail "a directory is taken for a file"
+  grep -F "dir.json isn't a regular file" "$t/out" >/dev/null || { cat "$t/out"; fail "the directory isn't named"; }
+  unchanged "a directory is named like a file"
+  u reset -q --hard "$one"; rm "$C/schemas/hfs-names.json"; ln -s other.json "$C/schemas/hfs-names.json"; u add electron; u commit -q -m link
+  run HEAD && fail "a link is taken for a file"
+  grep -F "hfs-names.json isn't a regular file" "$t/out" >/dev/null || { cat "$t/out"; fail "the link isn't named"; }
+  unchanged "a file is a link"
   u reset -q --hard "$one"; sed 's/^### Fuses/### Gone/' "$C/grammar.md" > "$t/g"; cat "$t/g" > "$C/grammar.md"; u commit -q -a -m four
   run HEAD && fail "a grammar without the table is taken"
   unchanged "there is no fuse table"
 
-  rm "$C/I1-C0/untracked.json"
   u reset -q --hard "$one"; printf '{"b":1}' > "$C/schemas/hfs-names.json"; u rm -q --cached electron/content/I1-C0/requirements.json
   printf '%s' '{"node":[{"floor":"24.1.0-mavericks.2"}]}' > "$C/I1-C0/requirements.json"; manifest
   u add electron; u commit -q -m five
+  interrupted
   run HEAD || { cat "$t/out"; fail "the next commit is refused"; }
+  [ "$(ls -A "$repo/reference")" = electron ] || fail "the script left something beside the new tree"
   agrees "$repo"
   [ ! -e "$repo/reference/electron/node-exports/26.0.0-mavericks.1.txt" ] || fail "a file of the last commit is still there"
 }

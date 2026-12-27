@@ -5,24 +5,61 @@
 #          electron/content/I1-C0/, schemas/hfs-names.json, and node-exports/FLOOR.txt for each node item of
 #          requirements.json. fuses.tsv is the table under "### Fuses" of grammar.md, as NAME<TAB>FROM. Everything is
 #          read from the commit, never from the working tree. Writes their digests to src/electron/content_digests.h
-#          and the pin to components/electron-content/version. Exit 0; 1 nothing was changed; 2 usage.
+#          and the pin to components/electron-content/version. Exit 0; 1 refused or failed, saying that nothing was
+#          changed, or where the old files are if they couldn't be put back; 2 usage.
 set -eu
 LC_ALL=C; export LC_ALL
 me=update-electron-content.sh
-[ $# -eq 2 ] || { echo "usage: $me RECAULK_CHECKOUT COMMIT" >&2; exit 2; }
+[ $# -eq 2 ] && [ -n "$2" ] || { echo "usage: $me RECAULK_CHECKOUT COMMIT" >&2; exit 2; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 from=$1
 die() { echo "$me: $1" >&2; exit 1; }
 sha_of() { s="$(shasum -a 256 "$1" 2>/dev/null || sha256sum "$1")" || return 1; echo "${s%% *}"; }
 commit="$(git -C "$from" rev-parse --verify --quiet "$2^{commit}")" || die "$from has no commit $2"
 C=electron/content
-show() { git -C "$from" show "$commit:$C/$1" > "$2" || die "$commit has no $C/$1"; }
+show() {
+  entry="$(git -C "$from" ls-tree "$commit" "$C/$1")"
+  case "$entry" in
+    '') die "$commit has no $C/$1" ;;
+    100[67][45][45]' blob '*) ;;
+    *) die "$C/$1 isn't a regular file" ;;
+  esac
+  git -C "$from" show "$commit:$C/$1" > "$2" || die "cannot read $C/$1 of $commit"
+}
+E="$ROOT/reference/electron"
+H="$ROOT/src/electron/content_digests.h"
+V="$ROOT/components/electron-content/version"
 
 mkdir -p "$ROOT/reference" "$ROOT/components/electron-content" "$ROOT/src/electron"
 T="$(mktemp -d "$ROOT/reference/.update-electron-content.XXXXXX")"
-trap 'rc=$?; rm -rf "$T"; exit $rc' EXIT
+swapping=
+put_back() {
+  bad=
+  if [ -e "$T/old/electron" ]; then
+    { [ ! -e "$E" ] || mv "$E" "$T/refused"; } && mv "$T/old/electron" "$E" || bad=1
+  elif [ -e "$T/old/no-electron" ]; then rm -rf "$E" || bad=1
+  fi
+  for f in "$H" "$V"; do
+    if [ ! -e "$T/old/${f##*/}" ]; then rm -f "$f" || bad=1
+    elif ! cmp -s "$T/old/${f##*/}" "$f"; then cp "$T/old/${f##*/}" "$f" || bad=1
+    fi
+  done
+  [ -z "$bad" ]
+}
+finish() {
+  rc=$1
+  trap '' HUP INT TERM
+  if [ -n "$swapping" ] && ! put_back; then
+    echo "$me: failed, and not everything could be put back: the old files are in $T/old" >&2
+    exit 1
+  fi
+  [ "$rc" -eq 0 ] || echo "$me: nothing was changed" >&2
+  rm -rf "$T"
+  exit "$rc"
+}
+trap 'finish $?' EXIT
 trap 'exit 1' HUP INT TERM
-mkdir -p "$T/new/content" "$T/new/node-exports"
+mkdir -p "$T/new/content" "$T/new/node-exports" "$T/old"
 
 git -C "$from" ls-tree --name-only "$commit" "$C/I1-C0/" | sed 's|.*/||' > "$T/names"
 [ -s "$T/names" ] || die "$commit has no $C/I1-C0"
@@ -32,6 +69,13 @@ while IFS= read -r n; do
 done < "$T/names"
 [ -f "$T/new/content/content.json" ] || die "$commit has no $C/I1-C0/content.json"
 [ -f "$T/new/content/requirements.json" ] || die "$commit has no $C/I1-C0/requirements.json"
+sed -n 's/^.*"files":{\([^}]*\)}.*$/\1/p' "$T/new/content/content.json" | tr ',' '\n' \
+  | sed -n 's/^"\([^"]*\)":"\([0-9a-f]*\)"$/\1 \2/p' | sort > "$T/named"
+while IFS= read -r n; do
+  [ "$n" = content.json ] || echo "$n $(sha_of "$T/new/content/$n")"
+done < "$T/names" | sort > "$T/there"
+differ="$(comm -3 "$T/named" "$T/there" | sed 's/^[[:space:]]*//; s/ [0-9a-f]*$//; q')"
+[ -z "$differ" ] || die "$C/I1-C0/$differ isn't the file that content.json names"
 show schemas/hfs-names.json "$T/new/hfs-names.json"
 
 # spec: grammar.md "Encoding" -- the content is canonical JSON, so a quote inside a string is always escaped
@@ -43,11 +87,10 @@ while IFS= read -r f; do show "node-exports/$f.txt" "$T/new/node-exports/$f.txt"
 show grammar.md "$T/grammar.md"
 awk '
   /^#/ { on = ($0 == "### Fuses"); next }
-  on && /^\| *`/ {
-    n = split($0, f, /[ ]*\|[ ]*/)
-    if (n != 4 || f[2] !~ /^`[a-z0-9_]+`$/ || f[3] !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) { print $0 > "/dev/stderr"; exit 1 }
-    gsub(/`/, "", f[2]); print f[2] "\t" f[3]
-  }' "$T/grammar.md" > "$T/new/fuses.tsv" || die "that row of grammar.md's fuse table can't be read"
+  !on || !/\|/ || /^\| Fuse \| From \|$/ || /^\|---\|---\|$/ { next }
+  /^\| `[a-z0-9_]+` \| [0-9]+\.[0-9]+\.[0-9]+ \|$/ { gsub(/`/, "", $2); print $2 "\t" $4; next }
+  { print > row; exit 1 }' row="$T/row" "$T/grammar.md" > "$T/new/fuses.tsv" \
+  || die "grammar.md's fuse table has a row that can't be read: $(cat "$T/row")"
 [ -s "$T/new/fuses.tsv" ] || die "grammar.md has no fuse table"
 
 (cd "$T/new" && find . -type f | sed 's|^\./||' | sort) > "$T/files"
@@ -64,8 +107,12 @@ awk '
 { echo "COMMIT=$commit"; echo "SHA256=$(sha_of "$T/new/content/content.json")"; } > "$T/version"
 
 chmod -R u+rwX,go+rX "$T/new"
-[ ! -e "$ROOT/reference/electron" ] || mv "$ROOT/reference/electron" "$T/old"
-mv "$T/new" "$ROOT/reference/electron"
-cat "$T/digests.h" > "$ROOT/src/electron/content_digests.h"
-cat "$T/version" > "$ROOT/components/electron-content/version"
+for f in "$H" "$V"; do [ ! -e "$f" ] || cp "$f" "$T/old/"; done
+[ -e "$E" ] || : > "$T/old/no-electron"
+swapping=1
+[ ! -e "$E" ] || mv "$E" "$T/old/electron"
+mv "$T/new" "$E"
+mv -f "$T/digests.h" "$H"
+mv -f "$T/version" "$V"
+swapping=
 echo "$me: reference/electron at $commit" >&2
