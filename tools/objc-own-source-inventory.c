@@ -75,7 +75,7 @@ typedef struct {
     Place *calls; size_t ncalls, capcalls;   /* where each call that isn't a send by name starts */
     unsigned *supers; size_t nsupers, capsupers;   /* offsets of each `super`, and of the `[` before one, ascending */
     int directs;   /* whether a token could make a method direct */
-    unsigned *cleanups; size_t ncleanups, capcleanups;   /* offsets of each `cleanup`, ascending */
+    unsigned *cleanups; size_t ncleanups, capcleanups;   /* offsets of each cleanup attribute's name, ascending */
     int declared;   /* whether these three are read */
     Method *methods; size_t nmethods, capmethods;
     Class *classes; size_t nclasses, capclasses;   /* each class that has a superclass */
@@ -134,6 +134,8 @@ static void scan_tokens(Unit *u) {
     unsigned nt = 0, i, directive_line = 0, bracket = 0;
     enum { NONE, HASH, PRAGMA, CLANG } state = NONE;
     char before = 0;   /* the last token, when it is `@` or `[` */
+    unsigned depth = 0;   /* the parentheses open in an __attribute__ */
+    int opening = 0, scoped = 0;   /* whether the last token was __attribute__; was `::` */
     clang_tokenize(u->tu, clang_getCursorExtent(clang_getTranslationUnitCursor(u->tu)), &toks, &nt);
     for (i = 0; i < nt; i++) {
         CXString spelling = clang_getTokenSpelling(u->tu, toks[i]);
@@ -156,10 +158,14 @@ static void scan_tokens(Unit *u) {
         if (!strcmp(s, "objc_runtime_name") || !strcmp(s, "__objc_runtime_name__"))
             refuse("%s:%u: %s gives a class another name in the binary", u->label, p.line, s);
         u->directs |= !strcmp(s, "direct") || strstr(s, "objc_direct") != NULL;
-        if (!strcmp(s, "cleanup") || !strcmp(s, "__cleanup__")) {
+        if ((depth || scoped) && (!strcmp(s, "cleanup") || !strcmp(s, "__cleanup__"))) {
             u->cleanups = room(u->cleanups, u->ncleanups, &u->capcleanups, sizeof *u->cleanups);
             u->cleanups[u->ncleanups++] = p.offset;
         }
+        scoped = !strcmp(s, "::");
+        if (!strcmp(s, "(")) depth += depth || opening;
+        else if (!strcmp(s, ")")) depth -= depth > 0;
+        opening = !strcmp(s, "__attribute__") || !strcmp(s, "__attribute");
         if (!strcmp(s, "super")) {
             u->supers = room(u->supers, u->nsupers + 1, &u->capsupers, sizeof *u->supers);
             if (before == '[') u->supers[u->nsupers++] = bracket;

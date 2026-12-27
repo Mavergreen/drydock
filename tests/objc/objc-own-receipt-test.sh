@@ -496,6 +496,23 @@ rows rows_forin_cleanup forin-cleanup <<R
 8:88|for-in|?|$NEXT|-|blocked|$LOOSE
 9:49|for-in|-|$NEXT|NSArray|typed|NSArray *
 9:67|for-in|-|$NEXT|NSArray|typed|NSArray *
+10:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+10:23|message|-|cleanup|NSArray|typed|NSArray *
+10:36|for-in|-|$NEXT|NSArray|typed|NSArray *
+11:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+11:35|for-in|-|$NEXT|NSArray|typed|NSArray *
+12:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+12:67|for-in|-|$NEXT|NSArray|typed|NSArray *
+13:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+13:63|$CLEANED
+14:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+14:78|$CLEANED
+15:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+15:57|$CLEANED
+16:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+16:65|$CLEANED
+17:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+17:61|$CLEANED
 R
 rows rows_protocol_methods protocol-methods <<'R'
 2:5|message|-|maybe|Own|protocol|id<Own>
