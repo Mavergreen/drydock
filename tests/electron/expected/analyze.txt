@@ -251,6 +251,15 @@ finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: It 
 == unpacked-link-file: app.asar main.js commonjs
 finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: In the archive it is a link.
 == unpacked-link-parent: app.asar main.js commonjs
+== unpacked-link-parent-dir: app.asar main.js commonjs
+== unpacked-link-parent-file: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: It is a link, and the archive has it as a link to something else.
+== unpacked-link-parent-link: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: It is a link, and the archive has it as a link to something else.
+== unpacked-link-parent-missing: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: It is a link, and the archive has it as a link to something else.
+== unpacked-link-parent-nested: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: It is a link, and the archive has it as a link to something else.
 == unpacked-link-same-end: app.asar main.js commonjs
 finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: It is a link, and the archive has it as a link to something else.
 == unpacked-missing: app.asar main.js commonjs

@@ -152,6 +152,11 @@ FOUR14 = dict(electron='14.2.9', node='14.17.0', fuses='00')
 FIFTEEN = dict(node='16.5.0', fuses='000000')
 ON = '000001000'     # only_load_app_from_asar
 
+def parent_step(target, *more):
+    entries = ((b'lib/sub/x', JS), (b'lib/main.js', b'other')) + more
+    files = tree(U[:-1], ((b'main.js', JS), (b'l', Link(target))) + entries)
+    return app(files, app_asar=pack(*code((b'l', Link(b'main.js')), *entries)))
+
 KINDS = {
     'plain': lambda: app(app_asar=PLAIN),
     # versions and fuses
@@ -281,6 +286,11 @@ KINDS = {
     'unpacked-root-link': lambda: app({U[:-1]: Link(b'files'), RES + b'/files/x': b'x'}, app_asar=PLAIN),
     'unpacked-link-parent': lambda: app({U + b'sub/l': Link(b'../main.js'), U + b'main.js': JS},
                                         app_asar=pack(*code((b'sub/l', Link(b'main.js'))))),
+    'unpacked-link-parent-dir': lambda: parent_step(b'lib/sub/../../main.js'),
+    'unpacked-link-parent-file': lambda: parent_step(b'via/../main.js', (b'via', JS)),
+    'unpacked-link-parent-link': lambda: parent_step(b'via/../main.js', (b'via', Link(b'lib/sub'))),
+    'unpacked-link-parent-missing': lambda: parent_step(b'via/../main.js'),
+    'unpacked-link-parent-nested': lambda: parent_step(b'lib/.././via//../main.js', (b'via', Link(b'lib/sub'))),
     'unpacked-link-same-end': lambda: app({U + b'l': Link(b'main.js'), U + b'mid': Link(b'main.js'), U + b'main.js': JS},
                                           app_asar=pack(*code((b'l', Link(b'mid')), (b'mid', Link(b'main.js'))))),
     'unpacked-link-file': lambda: app({U + b'l': JS}, app_asar=pack(*code((b'l', Link(b'main.js'))))),

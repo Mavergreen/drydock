@@ -312,12 +312,34 @@ static int judge_payload(ea_report *r) {
     }
 }
 
+/* A disk path can cancel a component with .. only after entering an ordinary directory. */
+static int unsafe_parent_step(const et_tree *t, size_t root, size_t at, const char *path) {
+    char *copy, *state, *part;
+    int rc = 0;
+    if (!strstr(path, "..")) return 0;
+    if (!(copy = strdup(path))) return -1;
+    for (part = strtok_r(copy, "/", &state); part; part = strtok_r(NULL, "/", &state)) {
+        if (!strcmp(part, ".")) continue;
+        if (!strcmp(part, "..")) {
+            if (at == ET_NONE || at == root) { rc = 1; break; }
+            at = t->m[at].parent;
+        } else if (at != ET_NONE) {
+            if (et_child(t, at, part, 1, &at)) { rc = -1; break; }
+            if (at != ET_NONE && (t->m[at].kind != MW_DIR || t->m[at].problem)) at = ET_NONE;
+        }
+    }
+    free(copy);
+    return rc;
+}
+
 /* A disk link starts at its parent, an ASAR link at the archive root. Compare one hop on both sides. */
 static int links_differ(const et_tree *t, size_t dir, const et_member *h, const et_member *e) {
     const char *parent = t->m[h->parent].path + strlen(t->m[dir].path);
     char *disk, *archive, *left, *right;
     int outside, rc;
     if (!h->link_text || !e->link_text || h->link_text[0] == '/' || e->link_text[0] == '/') return 1;
+    rc = unsafe_parent_step(t, dir, h->parent, h->link_text);
+    if (rc) return rc;
     disk = et_plain(parent, h->link_text, &outside);
     if (!disk) return outside ? 1 : -1;
     archive = et_plain("", e->link_text, &outside);
