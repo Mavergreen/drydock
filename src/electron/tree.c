@@ -353,19 +353,24 @@ int et_open(const et_tree *t, size_t from, const char *rel, size_t *out) {
         if (child == ET_NONE) { rc = t->m[from].problem ? ET_UNSURE : ET_MISSING; break; }
         m = &t->m[child];
         s = next;
-        if (m->kind != MW_LINK) { from = child; continue; }
-        if (said(m, "link leaves the input")) rc = ET_OUTSIDE;
-        else if (said(m, "link target is missing") || said(m, "link cycle")) rc = ET_MISSING;
-        else if (m->problem || !m->target || ++hops > 2 * MW_MAX_LINKS) rc = ET_UNSURE;
-        else {
+        while (rc == ET_FOUND && m->kind == MW_LINK) {
+            if (said(m, "link leaves the input")) rc = ET_OUTSIDE;
+            else if (said(m, "link target is missing") || said(m, "link cycle")) rc = ET_MISSING;
+            else if (m->problem || !m->target || ++hops > 2 * MW_MAX_LINKS) rc = ET_UNSURE;
+            else if ((child = et_find(t, m->target)) != ET_NONE) m = &t->m[child];
+            else break;
+        }
+        if (rc != ET_FOUND) break;
+        if (m->kind == MW_LINK) {   /* through another link */
             size_t skip;
-            from = m->archive == ET_NONE ? 0 : m->archive;
-            skip = strlen(t->m[from].path);
+            child = m->archive == ET_NONE ? 0 : m->archive;
+            skip = strlen(t->m[child].path);
             next = joined(m->target + skip + (skip && m->target[skip] == '/'), "/", s);
             free(rest);
             s = rest = next;
             if (!rest) rc = -1;
         }
+        from = child;
     }
     free(rest);
     if (rc == ET_FOUND) *out = from;

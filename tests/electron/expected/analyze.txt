@@ -12,6 +12,9 @@ finding no-payload unsupported Contents/Resources: There is no app or app.asar t
 finding payload-order unresolved Contents/Resources: It isn't certain that Electron loads app.asar: it is a folder, not an archive.
 == asar-dir-fuse: null null null
 finding no-payload unsupported Contents/Resources: There is no app or app.asar that Electron can load.
+== asar-dir-fuse-28.2: null null null
+finding node-major unresolved app: The app was made for Node 18.18.2, and it would run on Node 24.
+finding payload-order unresolved Contents/Resources: It isn't certain that Electron loads app.asar: it is a folder, not an archive.
 == bad-asar: null null null
 finding payload-order unresolved Contents/Resources: It isn't certain that Electron loads app.asar: it can't be read as an archive.
 finding not-read unresolved Contents/Resources/app.asar: It wasn't checked: malformed asar header.
@@ -70,6 +73,8 @@ finding not-read unresolved Contents/Resources/app.asar/..: It wasn't checked: n
 finding not-read unresolved Contents/Resources/app.asar/../x: It wasn't checked: no folder on a disk can hold this name.
 == exe-ohm: app.asar main.js commonjs
 finding name-not-openable unsupported Contents/MacOS/Ω: A Mac's disk spells this name in a way that the converted app can't open.
+== exe-outside: app.asar main.js commonjs
+finding not-read unresolved Contents/Info.plist: CFBundleExecutable doesn't name the app's program.
 == fuse-both: app.asar main.js commonjs
 note payload-not-loaded Contents/Resources/app: Electron doesn't load it. The converted app doesn't have it.
 == fuse-dir: null null null
@@ -91,13 +96,21 @@ finding main-missing unsupported Contents/Resources/app.asar: The app starts wit
 == main-empty: app.asar index.js commonjs
 == main-gone: app.asar null null
 finding main-missing unsupported Contents/Resources/app.asar: The app starts with gone.js, which isn't there.
+== main-json: app.asar a.json commonjs
 == main-lib: app.asar lib/index.js commonjs
 == main-lib-before: app.asar lib.js commonjs
 == main-lib-fallback: app.asar lib/index.js commonjs
 == main-lib-out: app.asar null null
 finding main-outside unsupported Contents/Resources/app.asar: The app starts with lib, which is outside the app's own code.
 == main-lib-package: app.asar lib/go.js commonjs
+== main-lib-slash: app.asar lib/index.js commonjs
 == main-link: app.asar lib/a.js commonjs
+== main-link-chain: app.asar lib/x/a.js commonjs
+== main-link-loop: app.asar null null
+finding main-missing unsupported Contents/Resources/app.asar: The app starts with a/m.js, which isn't there.
+finding not-read unresolved Contents/Resources/app.asar/a: It wasn't checked: link cycle.
+finding not-read unresolved Contents/Resources/app.asar/b: It wasn't checked: link cycle.
+== main-link-nfd: app.asar café/a.js commonjs
 == main-link-out: app null null
 finding main-outside unsupported Contents/Resources/app: The app starts with go.js, which is outside the app's own code.
 == main-mjs: app.asar a.mjs module
@@ -108,6 +121,7 @@ finding main-missing unsupported Contents/Resources/app.asar: The app starts wit
 == main-nfd-asar: app.asar null null
 finding main-missing unsupported Contents/Resources/app.asar: The app starts with café.js, which isn't there.
 == main-no-ext: app.asar main.js commonjs
+== main-node: app.asar a.node commonjs
 == main-null: app.asar index.js commonjs
 == main-number: app.asar null null
 finding main-missing unresolved Contents/Resources/app.asar: The main script in package.json isn't text, and this Electron may not start with it.
@@ -120,6 +134,7 @@ finding main-outside unsupported Contents/Resources/app.asar: The app starts wit
 == main-unpacked-missing: app.asar null null
 finding main-missing unsupported Contents/Resources/app.asar: The app starts with main.js, which isn't there.
 finding unpacked-missing unresolved Contents/Resources/app.asar/main.js: The archive lists this file as one beside it, and it isn't there.
+== main-zero: app.asar index.js commonjs
 == min-10.9.5: app.asar main.js commonjs
 == min-10.9.6: app.asar main.js commonjs
 finding minimum-system will-adapt Contents/Info.plist: LSMinimumSystemVersion asks for macOS 10.9.6.
@@ -128,6 +143,8 @@ finding minimum-system will-adapt Contents/Info.plist: LSMinimumSystemVersion as
 == min-arch: app.asar main.js commonjs
 finding minimum-system will-adapt Contents/Info.plist: LSMinimumSystemVersionByArchitecture for Intel asks for macOS 12.0.
 == min-arm: app.asar main.js commonjs
+== min-odd: app.asar main.js commonjs
+finding minimum-system will-adapt Contents/Info.plist: LSMinimumSystemVersion is "eleven", which isn't a version.
 == no-exe-key: app.asar main.js commonjs
 finding not-read unresolved Contents/Info.plist: CFBundleExecutable doesn't name the app's program.
 == no-framework-file: app.asar main.js commonjs
@@ -160,6 +177,8 @@ finding node-minor unresolved app: The app was made for Node 24.25.0, and it may
 finding no-payload unsupported Contents/Resources: There is no app or app.asar that Electron can load.
 == odd-package: null null null
 finding payload-order unresolved Contents/Resources: It isn't certain that Electron loads app.asar: its package.json has text that this program can't read.
+== ohm-twice: app main.js commonjs
+finding name-not-openable unsupported Contents/Ω: A Mac's disk spells this name in a way that the converted app can't open.
 == other-archive: app.asar main.js commonjs
 note payload-not-loaded Contents/Resources/app-legacy.asar: Electron doesn't load it. The converted app doesn't have it.
 == other-ohm: app main.js commonjs
@@ -180,6 +199,9 @@ finding payload-order unresolved Contents/Resources: There are both app-x64.asar
 == universal-dir: app-x64 main.js commonjs
 note payload-not-loaded Contents/Resources/app-arm64: It is for Macs with Apple silicon. The converted app doesn't have it.
 note payload-not-loaded Contents/Resources/app.asar: It only loads the code beside it. The converted app doesn't have it.
+== universal-fallback: app-x64.asar index.js commonjs
+note payload-not-loaded Contents/Resources/app-arm64.asar: It is for Macs with Apple silicon. The converted app doesn't have it.
+note payload-not-loaded Contents/Resources/app.asar: It only loads the code beside it. The converted app doesn't have it.
 == universal-taken: app-x64.asar main.js commonjs
 finding app-name-taken unsupported Contents/Resources/app: The converted app needs this name for a link to app-x64.asar.
 note payload-not-loaded Contents/Resources/app: Electron doesn't load it.
@@ -187,6 +209,9 @@ note payload-not-loaded Contents/Resources/app-arm64.asar: It is for Macs with A
 note payload-not-loaded Contents/Resources/app.asar: It only loads the code beside it. The converted app doesn't have it.
 == unpacked: app.asar main.js commonjs
 == unpacked-asar: app.asar main.js commonjs
+== unpacked-behind-case-link: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/N.node: It is a link, and in the archive it isn't one.
+finding not-read unresolved Contents/Resources/app.asar/n.node: It wasn't checked: unpacked file is behind a link.
 == unpacked-behind-link: app.asar main.js commonjs
 finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/n.node: It is a link, and in the archive it isn't one.
 finding not-read unresolved Contents/Resources/app.asar/n.node: It wasn't checked: unpacked file is behind a link.
@@ -200,6 +225,8 @@ finding unpacked-unlisted unsupported Contents/Resources/app.asar.unpacked/main.
 == unpacked-link: app.asar main.js commonjs
 == unpacked-link-differs: app.asar main.js commonjs
 finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: It is a link, and the archive has it as a link to something else.
+== unpacked-link-file: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: In the archive it is a link.
 == unpacked-missing: app.asar main.js commonjs
 finding unpacked-missing unresolved Contents/Resources/app.asar/lib/n.node: The archive lists this file as one beside it, and it isn't there.
 == unpacked-other: app.asar main.js commonjs
