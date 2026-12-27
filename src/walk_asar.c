@@ -204,7 +204,7 @@ typedef struct {
     char *path;             /* the keys from the root, joined by '/' */
     size_t plen;
     const char *problem;
-    int kind, unpacked;
+    int kind, unpacked, executable;
     uint64_t size, offset;
     char *link, *target;    /* E_LINK: as recorded, and the target's address */
     size_t llen;
@@ -271,6 +271,9 @@ static int ent_each(jr *r, void *arg, char *key, size_t klen) {
         c->has_offset = 1;
     } else if (klen == 8 && memcmp(key, "unpacked", 8) == 0) {
         if (j_peek(r) == 't') { rc = j_word(r, "true"); if (e) e->unpacked = 1; }
+        else rc = j_skip(r);
+    } else if (klen == 10 && memcmp(key, "executable", 10) == 0) {
+        if (j_peek(r) == 't') { rc = j_word(r, "true"); if (e) e->executable = 1; }
         else rc = j_skip(r);
     } else if (klen == 4 && memcmp(key, "link", 4) == 0) {
         if (j_peek(r) == '"') {
@@ -393,7 +396,7 @@ static int lexical(const char *path, size_t len, char *out, size_t *olen) {
     return 0;
 }
 
-static int unpacked_load(walker *w, asar_ent *e, const uint8_t **p, size_t *n, uint8_t **owned, const char **problem) {
+static int unpacked_load(walker *w, asar_ent *e, const uint8_t **p, size_t *n, uint8_t **owned, const char **problem, int *mode) {
     const asar *a = e->a;
     size_t hl = a->host ? strlen(a->host) : 0, rl;
     char *rel = malloc(e->plen + 1);
@@ -433,6 +436,7 @@ static int unpacked_load(walker *w, asar_ent *e, const uint8_t **p, size_t *n, u
         *problem = "unpacked file cannot be read";
         return 0;
     }
+    *mode = MWI_MODE(fst.st_mode);
     uint64_t size = (uint64_t)fst.st_size;
     const mw_limits *lim = w->lim;
     if (size > lim->max_member_bytes) *problem = "larger than the member size limit";
@@ -449,10 +453,10 @@ static int unpacked_load(walker *w, asar_ent *e, const uint8_t **p, size_t *n, u
     return 0;
 }
 
-static int asar_load(walker *w, void *arg, const uint8_t **p, size_t *n, uint8_t **owned, const char **problem) {
+static int asar_load(walker *w, void *arg, const uint8_t **p, size_t *n, uint8_t **owned, const char **problem, int *mode) {
     asar_ent *e = arg;
     const asar *a = e->a;
-    if (e->unpacked) return unpacked_load(w, e, p, n, owned, problem);
+    if (e->unpacked) return unpacked_load(w, e, p, n, owned, problem, mode);
     if (e->offset > a->dlen || e->size > a->dlen - e->offset) { *problem = "member data out of range"; return 0; }
     if (e->size > w->lim->max_member_bytes) { *problem = "larger than the member size limit"; return 0; }
     *p = a->data + e->offset;
@@ -511,6 +515,11 @@ int mwi_open_asar(walker *w, const char *addr, const uint8_t *p, size_t n, unsig
         kids[i].n = (size_t)(e->size > SIZE_MAX ? SIZE_MAX : e->size);
         kids[i].load = asar_load;
         kids[i].arg = e;
+        kids[i].mode = e->kind != E_FILE || e->unpacked ? -1 : e->executable ? 0755 : 0644;
+        kids[i].unpacked = e->unpacked;
+        if (e->kind == E_LINK && !memchr(e->link, '\0', e->llen)) kids[i].link_text = e->link;
+        kids[i].spelled = e->path;
+        kids[i].spelled_len = e->plen;
     }
     char **tg = calloc(a.k ? a.k : 1, sizeof *tg);
     if (!tg) rc = MW_NOMEM;

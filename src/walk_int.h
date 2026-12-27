@@ -18,10 +18,14 @@ typedef struct {
     const char *file_host;  /* the host path of the file being walked at depth 0, when it is in a directory input */
 } walker;
 
+/* A mw_member's mode for a file whose st_mode is m. */
+#define MWI_MODE(m) (((m) & 0111) ? 0755 : 0644)
+
 /* Gives a member's bytes just before it is visited: *p and *n, and *owned
  * when they were allocated (freed straight after the visit), or *problem.
+ * *mode is changed only when the bytes' source says more than the container.
  * Returns 0, or MW_NOMEM. */
-typedef int (*mwi_load)(walker *w, void *arg, const uint8_t **p, size_t *n, uint8_t **owned, const char **problem);
+typedef int (*mwi_load)(walker *w, void *arg, const uint8_t **p, size_t *n, uint8_t **owned, const char **problem, int *mode);
 
 /* One member of a container, before it is visited: its NFC name, its bytes
  * (a view into the container's, or a loader's), and any problem decided by
@@ -37,10 +41,15 @@ typedef struct {
     const char *link_target;    /* is_link: the target's address, or NULL */
     mwi_load load;
     void *arg;
+    int mode, unpacked;         /* as mw_member's */
+    const char *link_text;      /* as mw_member's */
+    const char *spelled;        /* the name as the container spells it, maybe with its path; spelled_len bytes */
+    size_t spelled_len;
 } mw_child;
 
 int mwi_emit(walker *w, mw_member *m);
-int mwi_walk_bytes(walker *w, const char *addr, const uint8_t *p, size_t n, unsigned depth);
+/* m holds the member's address and whatever its container says of it. */
+int mwi_walk_bytes(walker *w, mw_member *m, const uint8_t *p, size_t n, unsigned depth);
 int mwi_walk_children(walker *w, const char *parent, mw_child *kids, size_t k, unsigned depth);
 char *mwi_nfc_name(const char *raw, size_t len, const char **problem);
 char *mwi_addr_join(const char *parent, const char *sep, const char *name);

@@ -77,6 +77,7 @@ typedef struct {
     const uint8_t *name;
     const char *problem;
     char why[32];
+    char *link_text;
 } zip_entry;
 
 /* Reads the central directory entry at *q, before end, and moves *q past it.
@@ -117,7 +118,8 @@ static int read_central(const uint8_t **q, const uint8_t *end, zip_entry *e) {
 }
 
 /* The member's bytes: a view when stored, inflated when deflated. */
-static int zip_load(walker *w, void *arg, const uint8_t **p, size_t *n, uint8_t **owned, const char **problem) {
+static int zip_load(walker *w, void *arg, const uint8_t **p, size_t *n, uint8_t **owned, const char **problem, int *mode) {
+    (void)mode;
     const zip_entry *e = arg;
     const mw_limits *lim = w->lim;
     uint64_t room = e->cd - e->start;
@@ -243,7 +245,15 @@ static int zip_links(walker *w, const char *addr, zip_entry *ents, mw_child *kid
         uint8_t *owned = NULL;
         const char *problem = NULL;
         kids[i].is_link = 1;
-        rc = zip_load(w, &ents[i], &tp, &tn, &owned, &problem);
+        rc = zip_load(w, &ents[i], &tp, &tn, &owned, &problem, &kids[i].mode);
+        if (rc == 0 && !problem && !memchr(tp, '\0', tn)) {
+            if (!(ents[i].link_text = malloc(tn + 1))) rc = MW_NOMEM;
+            else {
+                memcpy(ents[i].link_text, tp, tn);
+                ents[i].link_text[tn] = '\0';
+                kids[i].link_text = ents[i].link_text;
+            }
+        }
         if (rc == 0 && !problem) {
             const char *nul = NULL;
             char *nfc = tn && tn <= 65535 ? mwi_nfc_name((const char *)tp, tn, &nul) : NULL;
@@ -309,6 +319,9 @@ int mwi_open_zip(walker *w, const char *addr, const uint8_t *p, size_t n, unsign
         kids[i].order = i;
         kids[i].load = zip_load;
         kids[i].arg = &ents[i];
+        kids[i].mode = -1;
+        kids[i].spelled = (const char *)ents[i].name;
+        kids[i].spelled_len = ents[i].nlen;
         rc = name_child(&ents[i], &kids[i]);
     }
     char **addrs = NULL;
@@ -318,6 +331,7 @@ int mwi_open_zip(walker *w, const char *addr, const uint8_t *p, size_t n, unsign
     else for (i = 0; i < k; i++) free(kids[i].name);
     if (addrs) for (i = 0; i < k; i++) free(addrs[i]);
     free(addrs);
+    for (i = 0; i < k; i++) free(ents[i].link_text);
     free(kids);
     free(ents);
     return rc;

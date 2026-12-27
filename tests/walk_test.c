@@ -30,6 +30,8 @@ typedef struct {
     unsigned char sha256[32];
     int had_data;
     uint8_t *data;          /* a copy of the bytes, when there are at most 4096 */
+    int mode, unpacked;
+    char *link_text, *raw_name;
 } seen;
 
 typedef struct { int n, stop_after; seen s[64]; } log_t;
@@ -47,6 +49,10 @@ static int record(const mw_member *m, void *ctx) {
         s->size = m->size;
         memcpy(s->sha256, m->sha256, 32);
         s->had_data = m->data != NULL;
+        s->mode = m->mode;
+        s->unpacked = m->unpacked;
+        s->link_text = dup_or_null(m->link_text);
+        s->raw_name = dup_or_null(m->raw_name);
         s->data = NULL;
         if (m->data && m->size <= 4096 && (s->data = malloc(m->size ? m->size : 1)))
             memcpy(s->data, m->data, m->size);
@@ -58,6 +64,7 @@ static int record(const mw_member *m, void *ctx) {
 static void clear(log_t *l) {
     for (int i = 0; i < l->n && i < 64; i++) {
         free(l->s[i].address); free(l->s[i].link_target); free(l->s[i].problem); free(l->s[i].data);
+        free(l->s[i].link_text); free(l->s[i].raw_name);
     }
     memset(l, 0, sizeof *l);
 }
@@ -1348,8 +1355,12 @@ static void walk_link_nomem(void) {
     mwi_alloc = fail_alloc;
     alloc_allowed = 1;
     int rc = walk_logged("lnm", NULL, &l);
-    mwi_alloc = malloc;
     CHECK(rc == MW_NOMEM, "walk_link_nomem: out of memory reading a link mid-chain is MW_NOMEM (got %d)", rc);
+    md("lnt"); put_s("lnt/t", "t"); ln("t", "lnt/a");
+    alloc_allowed = 1;   /* the link is resolved; its text is not read */
+    rc = walk_logged("lnt", NULL, &l);
+    mwi_alloc = malloc;
+    CHECK(rc == MW_NOMEM, "walk_link_nomem: out of memory reading a link's text is MW_NOMEM (got %d)", rc);
     clear(&l);
 }
 
@@ -1371,6 +1382,178 @@ static void walk_kind_names(void) {
     static const char *const want[] = { "dir", "link", "macho", "fat", "slice", "ar", "zip", "asar", "opaque" };
     for (int k = MW_DIR; k <= MW_OPAQUE; k++)
         CHECK(strcmp(mw_kind_name((mw_kind)k), want[k]) == 0, "mw_kind_name(%d) is '%s'", k, mw_kind_name((mw_kind)k));
+}
+
+static void expect_mode(const log_t *l, const char *test, const char *addr, int mode) {
+    const seen *s = find(l, addr);
+    CHECK(s && s->mode == mode, "%s: '%s' has mode %d (got %d)", test, addr, mode, s ? s->mode : -2);
+}
+
+static void expect_text(const char *test, const char *what, const char *addr, const char *got, const char *want) {
+    CHECK(want ? got && !strcmp(got, want) : !got, "%s: '%s' has the %s '%s' (got '%s')", test, addr, what,
+          want ? want : "(null)", got ? got : "(null)");
+}
+
+static void expect_raw_name(const log_t *l, const char *test, const char *addr, const char *raw) {
+    const seen *s = find(l, addr);
+    CHECK(s != NULL, "%s: '%s' is visited", test, addr);
+    if (s) expect_text(test, "raw name", addr, s->raw_name, raw);
+}
+
+static void expect_link_text(const log_t *l, const char *test, const char *addr, const char *text) {
+    const seen *s = find(l, addr);
+    CHECK(s != NULL, "%s: '%s' is visited", test, addr);
+    if (s) expect_text(test, "link text", addr, s->link_text, text);
+}
+
+static void walk_modes(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    const char *t = "walk_modes";
+    static const struct { const char *name; mode_t on_disk; int mode; } files[] = {
+        { "modes/owner", 0700, 0755 }, { "modes/group", 0610, 0755 }, { "modes/other", 0601, 0755 },
+        { "modes/none", 0600, 0644 }, { "modes/wide", 0666, 0644 },
+    };
+    md("modes"); md("modes/d");
+    for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
+        put_s(files[i].name, "x");
+        CHECK(chmod(files[i].name, files[i].on_disk) == 0, "%s: chmod %s", t, files[i].name);
+    }
+    uint8_t f[0x2000];
+    memset(f, 0, sizeof f);
+    be32(f, 0xcafebabfu); be32(f + 4, 1);
+    be32(f + 8, 0x01000007u); be32(f + 12, 3); be64(f + 16, 0x1000); be64(f + 24, 0x800); be32(f + 32, 12);
+    put("modes/fat", f, sizeof f);
+    CHECK(chmod("modes/fat", 0755) == 0, "%s: chmod", t);
+    CHECK(walk_logged("modes", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    for (size_t i = 0; i < sizeof files / sizeof *files; i++) expect_mode(&l, t, files[i].name, files[i].mode);
+    expect_mode(&l, t, "modes", 0755);
+    expect_mode(&l, t, "modes/d", 0755);
+    expect_mode(&l, t, "modes/fat", 0755);
+    expect_mode(&l, t, "modes/fat!x86_64", -1);
+    CHECK(walk_logged("modes/owner", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_mode(&l, t, "modes/owner", 0755);
+
+    CHECK(walk_fixture("members.asar", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_mode(&l, t, "members.asar!top.txt", 0755);
+    expect_mode(&l, t, "members.asar!dir/a.js", 0644);
+    expect_mode(&l, t, "members.asar!dir", -1);
+    expect_mode(&l, t, "members.asar!inner.zip!leaf.txt", -1);
+    CHECK(walk_fixture("links.asar", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_mode(&l, t, "links.asar!alias", -1);
+    CHECK(walk_fixture("stored-and-deflate.zip", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_mode(&l, t, "stored-and-deflate.zip!a.txt", -1);
+    CHECK(walk_fixture("lib.a", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_mode(&l, t, "lib.a!x.o", -1);
+
+    /* the index says native.node is executable and u.txt is not; their files say the opposite */
+    asar_unpacked_tree("modes-u", "node");
+    CHECK(chmod("modes-u/app.asar.unpacked/dir/u.txt", 0700) == 0
+          && chmod("modes-u/app.asar.unpacked/native.node", 0600) == 0, "%s: chmod", t);
+    CHECK(walk_logged("modes-u", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_mode(&l, t, "modes-u/app.asar!dir/u.txt", 0755);
+    expect_mode(&l, t, "modes-u/app.asar!native.node", 0644);
+    CHECK(walk_logged("modes-u/app.asar", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_mode(&l, t, "modes-u/app.asar!native.node", -1);
+    clear(&l);
+}
+
+static void walk_link_text(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    const char *t = "walk_link_text";
+    md("lt"); md("lt/sub"); put_s("lt/b", "b");
+    ln("./sub/../b", "lt/a");
+    ln("/etc/passwd", "lt/abs");
+    ln("nowhere//", "lt/gone");
+    CHECK(walk_logged("lt", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_link_text(&l, t, "lt/a", "./sub/../b");
+    expect_link(&l, t, "lt/a", "lt/b", NULL);
+    expect_link_text(&l, t, "lt/abs", "/etc/passwd");
+    expect_link_text(&l, t, "lt/gone", "nowhere//");
+    expect_link_text(&l, t, "lt/b", NULL);
+
+    CHECK(walk_fixture("links.asar", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_link_text(&l, t, "links.asar!dot", "./dir/../dir/a.js");
+    expect_link_text(&l, t, "links.asar!abs", "/etc/passwd");
+    CHECK(walk_fixture("links.zip", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_link_text(&l, t, "links.zip!F.framework/F", "Versions/Current/F");
+
+    static uint8_t b[512];
+    put("nul.asar", b, asar_bytes(b, "{\"files\":{\"l\":{\"link\":\"a\\u0000b\"}}}", ""));
+    CHECK(walk_logged("nul.asar", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_link_text(&l, t, "nul.asar!l", NULL);
+
+    static const zent e[] = { { "l", "a.b", 1 } };
+    size_t n;
+    uint8_t *z = build_zip(e, 1, &n);
+    z[30 + 1 + 1] = '\0';
+    uint32_t crc = mgz_crc32(0, z + 31, 3);
+    le_put(z + 14, crc, 4);
+    le_put(z + 34 + 16, crc, 4);
+    put("nul.zip", z, n);
+    free(z);
+    CHECK(walk_logged("nul.zip", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_link_text(&l, t, "nul.zip!l", NULL);
+    const seen *s = find(&l, "nul.zip!l");
+    CHECK(s && s->kind == MW_LINK && s->problem && !strcmp(s->problem, "link leaves the input"),
+          "%s: the zip's link with a NUL is still a link that leaves", t);
+    clear(&l);
+}
+
+static void walk_asar_unpacked_flag(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    const char *t = "walk_asar_unpacked_flag";
+    static const struct { const char *addr; int unpacked; } want[] = {
+        { "flag/app.asar", 0 }, { "flag/app.asar!dir", 0 }, { "flag/app.asar!dir/u.txt", 1 },
+        { "flag/app.asar!native.node", 1 }, { "flag/app.asar!p.txt", 0 }, { "flag/app.asar.unpacked/native.node", 0 },
+    };
+    asar_unpacked_tree("flag", "node");
+    CHECK(walk_logged("flag", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
+        const seen *s = find(&l, want[i].addr);
+        CHECK(s && s->unpacked == want[i].unpacked, "%s: '%s' has unpacked %d", t, want[i].addr, want[i].unpacked);
+    }
+    CHECK(walk_logged("flag/app.asar", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    const seen *s = find(&l, "flag/app.asar!native.node");
+    CHECK(s && s->problem && s->unpacked, "%s: an unpacked entry that cannot be reached is still marked", t);
+    clear(&l);
+}
+
+static void walk_raw_names(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    const char *t = "walk_raw_names";
+    static uint8_t b[1024];
+    put("raw.asar", b, asar_bytes(b, "{\"files\":{\"e\\u0301\":{\"files\":{\"\\u212a!\":{\"size\":1,\"offset\":\"0\"}}},"
+                                     "\"n\\u0000ul\":{\"size\":1,\"offset\":\"0\"}}}", "A"));
+    CHECK(walk_logged("raw.asar", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_raw_name(&l, t, "raw.asar", "raw.asar");
+    expect_raw_name(&l, t, "raw.asar!\xc3\xa9", "e\xcc\x81");
+    expect_raw_name(&l, t, "raw.asar!\xc3\xa9/K!!", "\xe2\x84\xaa!");
+    expect_raw_name(&l, t, "raw.asar!n", NULL);
+
+    static const zent e[] = { { "e\xcc\x81/", "", 0 }, { "e\xcc\x81/\xe2\x84\xaa", "x", 0 } };
+    size_t n;
+    uint8_t *z = build_zip(e, 2, &n);
+    put("raw.zip", z, n);
+    free(z);
+    CHECK(walk_logged("raw.zip", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_raw_name(&l, t, "raw.zip!\xc3\xa9", "e\xcc\x81");
+    expect_raw_name(&l, t, "raw.zip!\xc3\xa9/K", "\xe2\x84\xaa");
+    CHECK(walk_fixture("hostile.zip", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_raw_name(&l, t, "hostile.zip!a", NULL);
+
+    md("raw"); put_s("raw/e\xcc\x81", "x"); ln("e\xcc\x81", "raw/\xe2\x84\xaa");
+    CHECK(walk_logged("raw//", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    CHECK(l.n == 3, "%s: the directory, its file and its link (%d)", t, l.n);
+    expect_raw_name(&l, t, "raw", "raw");
+    expect_raw_name(&l, t, "raw/\xc3\xa9", "e\xcc\x81");
+    expect_raw_name(&l, t, "raw/K", "\xe2\x84\xaa");
+
+    CHECK(walk_fixture("lib.a", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_raw_name(&l, t, "lib.a!long-member-name.txt", "long-member-name.txt");
+    fixture_copy("fat.macho", "raw.fat");
+    CHECK(walk_logged("raw.fat", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_raw_name(&l, t, "raw.fat!x86_64", "x86_64");
+    clear(&l);
 }
 
 int main(int argc, char **argv) {
@@ -1428,6 +1611,10 @@ int main(int argc, char **argv) {
     asar_path_amplification();
     asar_electron_tool();
     asar_malformed_sweep();
+    walk_modes();
+    walk_link_text();
+    walk_asar_unpacked_flag();
+    walk_raw_names();
     char cmd[4200];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (chdir("/") != 0 || system(cmd) != 0) printf("walk_test: could not remove %s\n", dir);

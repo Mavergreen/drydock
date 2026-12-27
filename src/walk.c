@@ -100,6 +100,32 @@ static int child_cmp(const void *a, const void *b) {
     return c ? c : (x->order > y->order) - (x->order < y->order);
 }
 
+static mw_member member_at(const char *address) {
+    mw_member m;
+    memset(&m, 0, sizeof m);
+    m.address = address;
+    m.mode = -1;
+    return m;
+}
+
+/* A NUL-terminated copy of p[0..n). */
+static char *dupn(const char *p, size_t n) {
+    char *s = malloc(n + 1);
+    if (s) { memcpy(s, p, n); s[n] = '\0'; }
+    return s;
+}
+
+/* The last component of s[0..n), trailing '/'s dropped, in *out; NULL there
+ * when it holds a NUL. 0 or MW_NOMEM. */
+static int last_component(const char *s, size_t n, char **out) {
+    while (n && s[n - 1] == '/') n--;
+    size_t i = n;
+    while (i && s[i - 1] != '/') i--;
+    *out = NULL;
+    if (memchr(s + i, '\0', n - i)) return 0;
+    return (*out = dupn(s + i, n - i)) ? 0 : MW_NOMEM;
+}
+
 /* Sorts kids by name, gives later same-named and empty-named ones their
  * problem, and visits each; frees every name. */
 int mwi_walk_children(walker *w, const char *parent, mw_child *kids, size_t k, unsigned depth) {
@@ -115,23 +141,29 @@ int mwi_walk_children(walker *w, const char *parent, mw_child *kids, size_t k, u
         const uint8_t *p = kids[i].p;
         size_t n = kids[i].n;
         uint8_t *owned = NULL;
+        char *raw_name = NULL;
         const char *problem = kids[i].problem;
-        if (!problem && !kids[i].is_dir && !kids[i].is_link && kids[i].load) rc = kids[i].load(w, kids[i].arg, &p, &n, &owned, &problem);
+        if (!problem && !kids[i].is_dir && !kids[i].is_link && kids[i].load)
+            rc = kids[i].load(w, kids[i].arg, &p, &n, &owned, &problem, &kids[i].mode);
+        if (rc == 0) rc = last_component(kids[i].spelled ? kids[i].spelled : "", kids[i].spelled_len, &raw_name);
+        mw_member m = member_at(a);
+        m.mode = kids[i].mode;
+        m.unpacked = kids[i].unpacked;
+        m.raw_name = raw_name;
         if (rc == 0 && (kids[i].is_slice || kids[i].is_dir || kids[i].is_link || problem)) {
             int none = kids[i].is_dir || kids[i].is_link;
-            mw_member m;
-            memset(&m, 0, sizeof m);
-            m.address = a;
             m.kind = kids[i].is_slice ? MW_SLICE : kids[i].is_dir ? MW_DIR : kids[i].is_link ? MW_LINK : p ? sniff(p, n) : MW_OPAQUE;
             m.size = none ? 0 : n;
             m.data = none ? NULL : p;
             m.link_target = kids[i].is_link ? kids[i].link_target : NULL;
             m.link_hops = m.link_target ? 1 : 0;   /* a container's link names its own target, one link away */
+            m.link_text = kids[i].is_link ? kids[i].link_text : NULL;
             m.problem = problem;
             rc = mwi_emit(w, &m);
         } else if (rc == 0) {
-            rc = mwi_walk_bytes(w, a, p, n, depth);
+            rc = mwi_walk_bytes(w, &m, p, n, depth);
         }
+        free(raw_name);
         free(owned);
         free(a);
     }
@@ -159,6 +191,9 @@ static int open_fat(walker *w, const char *addr, const uint8_t *p, size_t n, uns
         kids[i].n = (size_t)archs[i].size;
         kids[i].order = i;
         kids[i].is_slice = 1;
+        kids[i].mode = -1;
+        kids[i].spelled = kids[i].name;
+        kids[i].spelled_len = strlen(kids[i].name);
     }
     free(archs);
     int rc = mwi_emit(w, m);
@@ -189,46 +224,40 @@ static int open_ar(walker *w, const char *addr, const uint8_t *p, size_t n, unsi
         kids[k].p = p + a.m[i].data_off;
         kids[k].n = a.m[i].data_size;
         kids[k].order = k;
+        kids[k].mode = -1;
+        kids[k].spelled = a.m[i].name;
+        kids[k].spelled_len = strlen(a.m[i].name);
         k++;
     }
-    mar_free(&a);
     if (rc == 0) rc = mwi_emit(w, m);
     if (rc == 0) rc = mwi_walk_children(w, addr, kids, k, depth + 1);
     else if (kids) for (size_t i = 0; i < k; i++) free(kids[i].name);
     free(kids);
+    mar_free(&a);
     return rc;
 }
 
-/* Visits p[0..n) at addr, nested `depth` containers deep, then its members. */
-int mwi_walk_bytes(walker *w, const char *addr, const uint8_t *p, size_t n, unsigned depth) {
-    mw_member m;
-    memset(&m, 0, sizeof m);
-    m.address = addr;
-    m.kind = sniff(p, n);
-    m.size = n;
-    m.data = p;
-    switch (m.kind) {
+/* Visits p[0..n) at m's address, nested `depth` containers deep, then its members. */
+int mwi_walk_bytes(walker *w, mw_member *m, const uint8_t *p, size_t n, unsigned depth) {
+    const char *addr = m->address;
+    m->kind = sniff(p, n);
+    m->size = n;
+    m->data = p;
+    switch (m->kind) {
     case MW_MACHO:
-        if (n < (p[0] == 0xcf || p[3] == 0xcf ? 32u : 28u)) m.problem = "truncated Mach-O header";
-        return mwi_emit(w, &m);
+        if (n < (p[0] == 0xcf || p[3] == 0xcf ? 32u : 28u)) m->problem = "truncated Mach-O header";
+        return mwi_emit(w, m);
     case MW_FAT:
     case MW_AR:
     case MW_ZIP:
     case MW_ASAR:
-        if (depth > w->lim->max_depth) { m.problem = "nested too deep"; return mwi_emit(w, &m); }
-        if (m.kind == MW_ZIP) return mwi_open_zip(w, addr, p, n, depth, &m);
-        if (m.kind == MW_ASAR) return mwi_open_asar(w, addr, p, n, depth, &m);
-        return m.kind == MW_FAT ? open_fat(w, addr, p, n, depth, &m) : open_ar(w, addr, p, n, depth, &m);
+        if (depth > w->lim->max_depth) { m->problem = "nested too deep"; return mwi_emit(w, m); }
+        if (m->kind == MW_ZIP) return mwi_open_zip(w, addr, p, n, depth, m);
+        if (m->kind == MW_ASAR) return mwi_open_asar(w, addr, p, n, depth, m);
+        return m->kind == MW_FAT ? open_fat(w, addr, p, n, depth, m) : open_ar(w, addr, p, n, depth, m);
     default:
-        return mwi_emit(w, &m);
+        return mwi_emit(w, m);
     }
-}
-
-/* A NUL-terminated copy of p[0..n). */
-static char *dupn(const char *p, size_t n) {
-    char *s = malloc(n + 1);
-    if (s) { memcpy(s, p, n); s[n] = '\0'; }
-    return s;
 }
 
 static char *path_join(const char *a, const char *b) {
@@ -472,33 +501,31 @@ static char *addr_of_rel(walker *w, const char *rel) {
     return a;
 }
 
-static int emit_link(walker *w, const char *addr, const char *rel) {
+static int emit_link(walker *w, mw_member *m, const char *host, const char *rel) {
+    char *text = NULL;
     char *target = NULL, *taddr = NULL;
     unsigned nlinks = 0;
     int r = resolve_link(w, rel, &target, &nlinks);
     if (r == LINK_NOMEM) return MW_NOMEM;
     if (target && !(taddr = addr_of_rel(w, target))) { free(target); return MW_NOMEM; }
     free(target);
-    mw_member m;
-    memset(&m, 0, sizeof m);
-    m.address = addr;
-    m.kind = MW_LINK;
-    m.link_target = taddr;
-    m.link_hops = taddr ? nlinks : 0;
-    m.problem = r == LINK_UNREADABLE ? "link cannot be read" : r == LINK_CYCLE ? "link cycle" : r == LINK_LEAVES ? "link leaves the input" : r == LINK_TOO_MANY ? "too many links" : r == LINK_MISSING ? "link target is missing" : NULL;
-    int rc = mwi_emit(w, &m);
+    if (read_link(host, &text) == RL_NOMEM) { free(taddr); return MW_NOMEM; }
+    m->kind = MW_LINK;
+    m->link_target = taddr;
+    m->link_hops = taddr ? nlinks : 0;
+    m->link_text = text;
+    m->problem = r == LINK_UNREADABLE ? "link cannot be read" : r == LINK_CYCLE ? "link cycle" : r == LINK_LEAVES ? "link leaves the input" : r == LINK_TOO_MANY ? "too many links" : r == LINK_MISSING ? "link target is missing" : NULL;
+    int rc = mwi_emit(w, m);
     free(taddr);
+    free(text);
     return rc;
 }
 
-static int emit_problem(walker *w, const char *addr, mw_kind kind, uint64_t size, const char *problem) {
-    mw_member m;
-    memset(&m, 0, sizeof m);
-    m.address = addr;
-    m.kind = kind;
-    m.size = size;
-    m.problem = problem;
-    return mwi_emit(w, &m);
+static int emit_problem(walker *w, mw_member *m, mw_kind kind, uint64_t size, const char *problem) {
+    m->kind = kind;
+    m->size = size;
+    m->problem = problem;
+    return mwi_emit(w, m);
 }
 
 /* Reads all of fd, expected to be `size` bytes. NULL if it cannot. */
@@ -524,60 +551,60 @@ int mwi_read_all(int fd, uint64_t size, uint8_t **out, size_t *n) {
     return 0;
 }
 
-static int walk_file(walker *w, const char *host, const char *addr, int is_root) {
+static int walk_file(walker *w, const char *host, mw_member *m, int is_root) {
     int fd = open(host, O_RDONLY | O_NONBLOCK | (is_root ? 0 : O_NOFOLLOW));
     struct stat st;
     if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
         if (fd >= 0) close(fd);
-        return is_root ? MW_UNREADABLE : emit_problem(w, addr, MW_OPAQUE, 0, "cannot be read");
+        return is_root ? MW_UNREADABLE : emit_problem(w, m, MW_OPAQUE, 0, "cannot be read");
     }
+    m->mode = MWI_MODE(st.st_mode);
     uint64_t size = (uint64_t)st.st_size;
     const char *problem = NULL;
     if (size > w->lim->max_member_bytes) problem = "larger than the member size limit";
     else if (size > w->lim->max_total_bytes - w->bytes) problem = "past the input's total size limit";
-    if (problem) { close(fd); return emit_problem(w, addr, MW_OPAQUE, size, problem); }
+    if (problem) { close(fd); return emit_problem(w, m, MW_OPAQUE, size, problem); }
     size_t n = 0;
     uint8_t *buf;
     int rr = mwi_read_all(fd, size, &buf, &n);
     close(fd);
     if (rr == MW_NOMEM) return MW_NOMEM;
-    if (rr) return is_root ? MW_UNREADABLE : emit_problem(w, addr, MW_OPAQUE, size, "cannot be read");
+    if (rr) return is_root ? MW_UNREADABLE : emit_problem(w, m, MW_OPAQUE, size, "cannot be read");
     w->bytes += n;
     const char *outer = w->file_host;
     w->file_host = is_root ? NULL : host;
-    int rc = mwi_walk_bytes(w, addr, buf, n, 0);
+    int rc = mwi_walk_bytes(w, m, buf, n, 0);
     w->file_host = outer;
     free(buf);
     return rc;
 }
 
-static int walk_dir(walker *w, const char *host, const char *addr, const char *rel, int is_root);
+static int walk_dir(walker *w, const char *host, mw_member *m, const char *rel, int is_root);
 
-static int walk_entry(walker *w, const char *host, const char *addr, const char *rel, const char *problem) {
+static int walk_entry(walker *w, const char *host, mw_member *m, const char *rel, const char *problem) {
     struct stat st;
-    if (lstat(host, &st) != 0) return emit_problem(w, addr, MW_OPAQUE, 0, "cannot be read");
+    if (lstat(host, &st) != 0) return emit_problem(w, m, MW_OPAQUE, 0, "cannot be read");
+    m->mode = MWI_MODE(st.st_mode);
     if (problem) {
         mw_kind k = S_ISDIR(st.st_mode) ? MW_DIR : S_ISLNK(st.st_mode) ? MW_LINK : MW_OPAQUE;
-        return emit_problem(w, addr, k, S_ISREG(st.st_mode) ? (uint64_t)st.st_size : 0, problem);
+        return emit_problem(w, m, k, S_ISREG(st.st_mode) ? (uint64_t)st.st_size : 0, problem);
     }
-    if (S_ISLNK(st.st_mode)) return emit_link(w, addr, rel);
-    if (S_ISDIR(st.st_mode)) return walk_dir(w, host, addr, rel, 0);
-    if (S_ISREG(st.st_mode)) return walk_file(w, host, addr, 0);
-    return emit_problem(w, addr, MW_OPAQUE, 0, "not a regular file");
+    if (S_ISLNK(st.st_mode)) return emit_link(w, m, host, rel);
+    if (S_ISDIR(st.st_mode)) return walk_dir(w, host, m, rel, 0);
+    if (S_ISREG(st.st_mode)) return walk_file(w, host, m, 0);
+    return emit_problem(w, m, MW_OPAQUE, 0, "not a regular file");
 }
 
-static int walk_dir(walker *w, const char *host, const char *addr, const char *rel, int is_root) {
+static int walk_dir(walker *w, const char *host, mw_member *m, const char *rel, int is_root) {
+    const char *addr = m->address;
     mw_child *kids;
     char **raws;
     size_t k;
     int rc = list_dir(host, &kids, &raws, &k);
-    if (rc == MW_UNREADABLE) return is_root ? MW_UNREADABLE : emit_problem(w, addr, MW_DIR, 0, "cannot be read");
+    if (rc == MW_UNREADABLE) return is_root ? MW_UNREADABLE : emit_problem(w, m, MW_DIR, 0, "cannot be read");
     if (rc == 0) {
-        mw_member m;
-        memset(&m, 0, sizeof m);
-        m.address = addr;
-        m.kind = MW_DIR;
-        rc = mwi_emit(w, &m);
+        m->kind = MW_DIR;
+        rc = mwi_emit(w, m);
     }
     for (size_t i = 0; i < k; i++) {
         if (!kids[i].problem && i > 0 && strcmp(kids[i].name, kids[i - 1].name) == 0) kids[i].problem = "duplicate name";
@@ -585,7 +612,9 @@ static int walk_dir(walker *w, const char *host, const char *addr, const char *r
     for (size_t i = 0; i < k && rc == 0 && !w->done; i++) {
         const char *raw = raws[kids[i].order];
         char *ch = path_join(host, raw), *ca = mwi_addr_join(addr, "/", kids[i].name), *cr = path_join(rel, raw);
-        rc = ch && ca && cr ? walk_entry(w, ch, ca, cr, kids[i].problem) : MW_NOMEM;
+        mw_member child = member_at(ca);
+        child.raw_name = raw;
+        rc = ch && ca && cr ? walk_entry(w, ch, &child, cr, kids[i].problem) : MW_NOMEM;
         free(ch); free(ca); free(cr);
     }
     free_dir_list(kids, raws, k);
@@ -603,16 +632,20 @@ int mw_walk(const char *input, const mw_limits *lim, mw_visit visit, void *ctx) 
     size_t len = strlen(input);
     while (len > 1 && input[len - 1] == '/') len--;
     const char *problem = NULL;
-    char *name = mwi_nfc_name(input, len, &problem), *addr = name ? mwi_addr_join("", "", name) : NULL;
+    char *name = mwi_nfc_name(input, len, &problem), *addr = name ? mwi_addr_join("", "", name) : NULL, *raw = NULL;
     free(name);
-    if (!addr) return MW_NOMEM;
+    if (!addr || last_component(input, len, &raw) != 0) { free(addr); return MW_NOMEM; }
+    mw_member m = member_at(addr);
+    m.mode = MWI_MODE(st.st_mode);
+    m.raw_name = raw;
     int rc;
     w.root = input;
     w.link_scan = mwi_link_budget;
     w.root_addr = addr;
-    if (S_ISDIR(st.st_mode)) rc = walk_dir(&w, input, addr, "", 1);
-    else if (S_ISREG(st.st_mode)) rc = walk_file(&w, input, addr, 1);
+    if (S_ISDIR(st.st_mode)) rc = walk_dir(&w, input, &m, "", 1);
+    else if (S_ISREG(st.st_mode)) rc = walk_file(&w, input, &m, 1);
     else rc = MW_UNREADABLE;
     free(addr);
+    free(raw);
     return rc;
 }

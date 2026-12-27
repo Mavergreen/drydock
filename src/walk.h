@@ -23,6 +23,11 @@ typedef struct {
     const char    *problem;      /* NULL, or why it was not examined (and its children not visited) */
     unsigned       link_hops;    /* MW_LINK with a target: the links the kernel crosses from it to link_target,
                                   * itself included (never printed) */
+    int            mode;         /* 0755 when any executable bit is set, else 0644; -1 where the container has none,
+                                  * and for a slice */
+    const char    *link_text;    /* MW_LINK: the link's own text, NUL-terminated; NULL when it holds a NUL */
+    int            unpacked;     /* an ASAR's entry marked unpacked */
+    const char    *raw_name;     /* the last component as the container spells it; NULL when it holds a NUL */
 } mw_member;
 typedef struct { unsigned max_depth; uint64_t max_members, max_member_bytes, max_total_bytes; unsigned max_ratio; } mw_limits;
 extern const mw_limits MW_DEFAULT_LIMITS;            /* 8; 1000000; 4 GiB; 64 GiB; 1000 */
