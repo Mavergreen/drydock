@@ -378,13 +378,24 @@ if(NOT APPLE)
 endif()
 
 # drydock-electron: what an Electron app is, and what stands in the way of converting it.
-add_library(drydock_electron_app OBJECT src/electron/tree.c src/electron/payload.c)
+add_library(drydock_electron_app OBJECT src/electron/tree.c src/electron/payload.c src/electron/analyze.c
+  src/electron/report.c)
 target_include_directories(drydock_electron_app PRIVATE src)
 set_target_properties(drydock_electron_app PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock_electron_app PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(drydock_electron_app PRIVATE drydock_jansson)
 if(NOT APPLE)
   target_compile_definitions(drydock_electron_app PRIVATE _XOPEN_SOURCE=700)
+endif()
+set(DRYDOCK_ELECTRON_LIBS drydock_electron_app drydock_electron_core ${DRYDOCK_VERDICT_LIBS})
+add_executable(drydock-electron cli/drydock-electron.c)
+target_include_directories(drydock-electron PRIVATE src)
+set_target_properties(drydock-electron PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(drydock-electron PRIVATE -O2 -Wall -Wextra -Werror)
+target_compile_definitions(drydock-electron PRIVATE DRYDOCK_ELECTRON_VERSION="${MAVERICKS_VERSION}")
+target_link_libraries(drydock-electron PRIVATE ${DRYDOCK_ELECTRON_LIBS})
+if(APPLE)
+  mavericks_assert_binary_compatible(drydock-electron)
 endif()
 
 # drydock-patch: hash-verified same-size patches to Apple system Mach-O files, from manifests. It links only the core.
@@ -465,6 +476,7 @@ if(DRYDOCK_TOOL_DIR STREQUAL "")
   set(DRYDOCK_VERDICT_EXE "$<TARGET_FILE:drydock-verdict>")
   set(DRYDOCK_PATCH_EXE "$<TARGET_FILE:drydock-patch>")
   set(DRYDOCK_CODESIGN_EXE "$<TARGET_FILE:drydock-codesign>")
+  set(DRYDOCK_ELECTRON_EXE "$<TARGET_FILE:drydock-electron>")
 else()
   set(DRYDOCK_BIN "${CMAKE_BINARY_DIR}/tool-dir")
   set(DRYDOCK_DMR "${DRYDOCK_BIN}/drydock-macho-rewrite")
@@ -474,6 +486,7 @@ else()
   set(DRYDOCK_VERDICT_EXE "${DRYDOCK_BIN}/drydock-verdict")
   set(DRYDOCK_PATCH_EXE "${DRYDOCK_BIN}/drydock-patch")
   set(DRYDOCK_CODESIGN_EXE "${DRYDOCK_BIN}/drydock-codesign")
+  set(DRYDOCK_ELECTRON_EXE "${DRYDOCK_BIN}/drydock-electron")
   set(helpers "")
   foreach(h IN LISTS DRYDOCK_TOOL_HELPERS)
     list(APPEND helpers "$<TARGET_FILE:${h}>")
@@ -656,7 +669,8 @@ if(NOT APPLE)
   # platform: non-Apple only -- the built ELF executables against the Linux archive's glibc floor. Not registered
   # on macOS, so the 10.9 guest's did-not-run allowlist never meets it; on an old-glibc host it SKIPs (77).
   drydock_add_test(NAME linux_glibc_floor_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/linux_glibc_floor_test.sh
-    "${DRYDOCK_CODESIGN_EXE}" "${DRYDOCK_DMR}" "${DRYDOCK_OBJC_EXE}" "${DRYDOCK_RESOURCES_EXE}" "${DRYDOCK_VERDICT_EXE}" "${DRYDOCK_PATCH_EXE}" "${DRYDOCK_XCODE_EXE}")
+    "${DRYDOCK_CODESIGN_EXE}" "${DRYDOCK_DMR}" "${DRYDOCK_OBJC_EXE}" "${DRYDOCK_RESOURCES_EXE}" "${DRYDOCK_VERDICT_EXE}" "${DRYDOCK_PATCH_EXE}" "${DRYDOCK_XCODE_EXE}"
+    "${DRYDOCK_ELECTRON_EXE}")
 endif()
 
 # The hardware gate every test is launched through.
@@ -885,6 +899,10 @@ set_tests_properties(electron_real_framework_test PROPERTIES ENVIRONMENT
   "DRYDOCK_ELECTRON_FRAMEWORK_TEST=$<TARGET_FILE:electron_framework_test>")
 drydock_add_test(NAME electron_real_framework_skip_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_real_framework_skip_test.sh")
+# platform: host-agnostic -- apps written by Python 2.7 or 3; nothing in them runs.
+drydock_add_test(NAME electron_analyze_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+  sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_analyze_test.sh")
+set_tests_properties(electron_analyze_test PROPERTIES TIMEOUT 600 ENVIRONMENT "DRYDOCK_ELECTRON=${DRYDOCK_ELECTRON_EXE}")
 # platform: host-agnostic -- the committed content against its pins; then the script that writes it, which needs git.
 drydock_add_test(NAME electron_content_pin_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_content_pin_test.sh" committed)
@@ -1290,6 +1308,19 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS AND DRYDOCK_ASAN_UBSAN_RUNS)
   target_link_libraries(drydock-verdict-asan PRIVATE ${twins})
   target_link_options(drydock-verdict-asan PRIVATE -fsanitize=address,undefined)
   set(san "DRYDOCK_VERDICT=$<TARGET_FILE:drydock-verdict-asan>")
+  foreach(l drydock_electron_app drydock_electron_core)
+    get_target_property(src ${l} SOURCES)
+    add_library(${l}_asan OBJECT ${src})
+    drydock_sanitized_copy(${l} ${l}_asan)
+  endforeach()
+  add_executable(drydock-electron-asan cli/drydock-electron.c)
+  drydock_sanitized_copy(drydock-electron drydock-electron-asan)
+  target_link_libraries(drydock-electron-asan PRIVATE ${CMAKE_DL_LIBS})
+  target_link_options(drydock-electron-asan PRIVATE -fsanitize=address,undefined)
+  drydock_add_test(NAME electron_analyze_asan_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+    sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_analyze_test.sh")
+  set_tests_properties(electron_analyze_asan_test PROPERTIES TIMEOUT 1800
+    ENVIRONMENT "DRYDOCK_ELECTRON=$<TARGET_FILE:drydock-electron-asan>")
   # The sweep's positive control, built each way: a child that dies of a UBSan fault only when sanitized.
   add_executable(verdict-sancontrol tests/verdict_sancontrol.c)
   add_executable(verdict-sancontrol-asan tests/verdict_sancontrol.c)

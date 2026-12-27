@@ -1,0 +1,213 @@
+== archives: app.asar main.js commonjs
+note archive-members app: What is in zip, jar and .a files isn't checked: 5 files in 3 archives. 1 of the archives can't be opened.
+== arm-beside: app main.js commonjs
+note payload-not-loaded Contents/Resources/app-arm64.asar: It is for Macs with Apple silicon. The converted app doesn't have it.
+== arm-only: null null null
+finding no-payload unsupported Contents/Resources: The app's code is only for Macs with Apple silicon.
+== array-package: null null null
+finding payload-order unresolved Contents/Resources: It isn't certain that Electron loads app.asar: its package.json isn't a JSON object.
+== array-package-45: null null null
+finding no-payload unsupported Contents/Resources: There is no app or app.asar that Electron can load.
+== asar-dir: null null null
+finding payload-order unresolved Contents/Resources: It isn't certain that Electron loads app.asar: it is a folder, not an archive.
+== asar-dir-fuse: null null null
+finding no-payload unsupported Contents/Resources: There is no app or app.asar that Electron can load.
+== bad-asar: null null null
+finding payload-order unresolved Contents/Resources: It isn't certain that Electron loads app.asar: it can't be read as an archive.
+finding not-read unresolved Contents/Resources/app.asar: It wasn't checked: malformed asar header.
+== bad-plist: app.asar main.js commonjs
+finding bundle-identifier unresolved Contents/Info.plist: It can't be read as a property list, so the app's identifier isn't known.
+finding not-read unresolved Contents/Info.plist: It can't be read as a property list.
+== bang: app main.js commonjs
+== bang-asar: app.asar main.js commonjs
+== bom: app.asar main.js commonjs
+== both-14: app main.js commonjs
+finding node-major unresolved app: The app was made for Node 14.17.0, and it would run on Node 24.
+note payload-not-loaded Contents/Resources/app.asar: Electron doesn't load it. The converted app doesn't have it.
+== both-15: app.asar main.js commonjs
+finding node-major unresolved app: The app was made for Node 16.5.0, and it would run on Node 24.
+note payload-not-loaded Contents/Resources/app: Electron doesn't load it. The converted app doesn't have it.
+== both-15-beta: null null null
+finding node-major unresolved app: The app was made for Node 16.5.0, and it would run on Node 24.
+finding electron-release unsupported Contents/Frameworks/Electron Framework.framework: Drydock's tables don't have Electron 15.0.0-beta.1.
+finding fuses unresolved Contents/Frameworks/Electron Framework.framework: Electron's fuses aren't known: Drydock's table lists 2 fuses for Electron 15.0.0-beta.1, and the framework holds another number; found in x86_64: version 1, count 6, "000000".
+finding payload-order unresolved Contents/Resources: There are both app and app.asar, and it isn't known which one Electron 15.0.0-beta.1 loads.
+== both-no-fuses: null null null
+finding fuses unresolved Contents/Frameworks/Electron Framework.framework: Electron's fuses aren't known: no record of the fuses; found in x86_64: none.
+finding payload-order unresolved Contents/Resources: There are both app and app.asar, and which one loads depends on Electron's fuses, which aren't known.
+== both-unknown: null null null
+finding chrome-version unresolved Contents/Frameworks/Electron Framework.framework: The version of Chrome isn't known: no "Chrome/A.B.C.D Electron/V" string; found in x86_64: none; CFBundleVersion: "44.12.2".
+finding electron-version unresolved Contents/Frameworks/Electron Framework.framework: The version of Electron isn't known: no "Chrome/A.B.C.D Electron/V" string; found in x86_64: none; CFBundleVersion: "44.12.2".
+finding fuses unresolved Contents/Frameworks/Electron Framework.framework: Electron's fuses aren't known: Electron's version isn't known; found in x86_64: version 1, count 9, "000000000".
+finding payload-order unresolved Contents/Resources: There are both app and app.asar, and which one loads depends on Electron's version, which isn't known.
+== collide: app.asar main.js commonjs
+finding names-collide unsupported Contents/Resources/app.asar/lib/a.js: On a Mac's disk, "A.js" and "a.js" are one name.
+== collide-form: app.asar main.js commonjs
+finding names-collide unsupported Contents/Resources/app.asar/café: There are two of this name.
+== collide-kelvin: app main.js commonjs
+finding names-collide unsupported Contents/Resources/app/K: On a Mac's disk, "k" and "K" are one name.
+== collide-removed: app.asar main.js commonjs
+note payload-not-loaded Contents/Resources/app-arm64.asar: It is for Macs with Apple silicon. The converted app doesn't have it.
+== collide-three: app.asar main.js commonjs
+finding names-collide unsupported Contents/Resources/app.asar/x: On a Mac's disk, "X" and "x" are one name.
+finding names-collide unsupported Contents/Resources/app.asar/x: On a Mac's disk, "X" and "x" are one name.
+== control: app.asar main.js commonjs
+finding names-collide unsupported Contents/Resources/app.asar/a	b[1m: On a Mac's disk, "A	b[1m" and "a	b[1m" are one name.
+== cut-macho: app.asar main.js commonjs
+finding not-read unresolved Contents/Resources/cut: It wasn't checked: truncated Mach-O header.
+== cut-macho-removed: app.asar main.js commonjs
+== dangling: app.asar main.js commonjs
+finding not-read unresolved Contents/Resources/lost: It wasn't checked: link target is missing.
+== default-only: null null null
+finding no-payload unsupported Contents/Resources: This is Electron without an app: it only has default_app.asar.
+== dir: app main.js commonjs
+== dir-no-pair: app main.js commonjs
+finding chrome-version unresolved Contents/Frameworks/Electron Framework.framework: The version of Chrome isn't known: no "Chrome/A.B.C.D Electron/V" string; found in x86_64: none; CFBundleVersion: "44.12.2".
+finding electron-version unresolved Contents/Frameworks/Electron Framework.framework: The version of Electron isn't known: no "Chrome/A.B.C.D Electron/V" string; found in x86_64: none; CFBundleVersion: "44.12.2".
+finding fuses unresolved Contents/Frameworks/Electron Framework.framework: Electron's fuses aren't known: Electron's version isn't known; found in x86_64: version 1, count 9, "000000000".
+== dots: app.asar main.js commonjs
+finding not-read unresolved Contents/Resources/app.asar/..: It wasn't checked: no folder on a disk can hold this name.
+finding not-read unresolved Contents/Resources/app.asar/../x: It wasn't checked: no folder on a disk can hold this name.
+== exe-ohm: app.asar main.js commonjs
+finding name-not-openable unsupported Contents/MacOS/Ω: A Mac's disk spells this name in a way that the converted app can't open.
+== fuse-both: app.asar main.js commonjs
+note payload-not-loaded Contents/Resources/app: Electron doesn't load it. The converted app doesn't have it.
+== fuse-dir: null null null
+finding no-payload unsupported Contents/Resources: This app's Electron only loads app.asar, and there is none that it can load.
+== fuses-set: app.asar main.js commonjs
+== id-bad: app.asar main.js commonjs
+finding bundle-identifier unsupported Contents/Info.plist: CFBundleIdentifier is "org.example.my app", which conversion doesn't take.
+== id-dots: app.asar main.js commonjs
+finding bundle-identifier unsupported Contents/Info.plist: CFBundleIdentifier is "org..sample", which conversion doesn't take.
+== id-none: app.asar main.js commonjs
+finding bundle-identifier unsupported Contents/Info.plist: It has no CFBundleIdentifier.
+== linked-dir: app main.js commonjs
+== main-absent: app.asar index.js commonjs
+== main-case-asar: app.asar null null
+finding main-missing unsupported Contents/Resources/app.asar: The app starts with Main.js, which isn't there.
+== main-case-dir: app main.js commonjs
+== main-cjs: app.asar a.cjs commonjs
+== main-dots: app.asar main.js commonjs
+== main-empty: app.asar index.js commonjs
+== main-gone: app.asar null null
+finding main-missing unsupported Contents/Resources/app.asar: The app starts with gone.js, which isn't there.
+== main-lib: app.asar lib/index.js commonjs
+== main-lib-before: app.asar lib.js commonjs
+== main-lib-fallback: app.asar lib/index.js commonjs
+== main-lib-out: app.asar null null
+finding main-outside unsupported Contents/Resources/app.asar: The app starts with lib, which is outside the app's own code.
+== main-lib-package: app.asar lib/go.js commonjs
+== main-link: app.asar lib/a.js commonjs
+== main-link-out: app null null
+finding main-outside unsupported Contents/Resources/app: The app starts with go.js, which is outside the app's own code.
+== main-mjs: app.asar a.mjs module
+== main-module: app.asar main.js module
+== main-module-no-ext: app.asar null null
+finding main-missing unsupported Contents/Resources/app.asar: The app starts with main, which isn't there.
+== main-nfd: app café/café.js commonjs
+== main-nfd-asar: app.asar null null
+finding main-missing unsupported Contents/Resources/app.asar: The app starts with café.js, which isn't there.
+== main-no-ext: app.asar main.js commonjs
+== main-null: app.asar index.js commonjs
+== main-number: app.asar null null
+finding main-missing unresolved Contents/Resources/app.asar: The main script in package.json isn't text, and this Electron may not start with it.
+== main-number-45: app.asar index.js commonjs
+== main-ohm: app Ω/a.js commonjs
+finding name-not-openable unsupported Contents/Resources/app/Ω: A Mac's disk spells this name in a way that the converted app can't open.
+== main-outside: app.asar null null
+finding main-outside unsupported Contents/Resources/app.asar: The app starts with ../x, which is outside the app's own code.
+== main-slash: app.asar main.js commonjs
+== main-unpacked-missing: app.asar null null
+finding main-missing unsupported Contents/Resources/app.asar: The app starts with main.js, which isn't there.
+finding unpacked-missing unresolved Contents/Resources/app.asar/main.js: The archive lists this file as one beside it, and it isn't there.
+== min-10.9.5: app.asar main.js commonjs
+== min-10.9.6: app.asar main.js commonjs
+finding minimum-system will-adapt Contents/Info.plist: LSMinimumSystemVersion asks for macOS 10.9.6.
+== min-11: app.asar main.js commonjs
+finding minimum-system will-adapt Contents/Info.plist: LSMinimumSystemVersion asks for macOS 11.0.
+== min-arch: app.asar main.js commonjs
+finding minimum-system will-adapt Contents/Info.plist: LSMinimumSystemVersionByArchitecture for Intel asks for macOS 12.0.
+== min-arm: app.asar main.js commonjs
+== no-exe-key: app.asar main.js commonjs
+finding not-read unresolved Contents/Info.plist: CFBundleExecutable doesn't name the app's program.
+== no-framework-file: app.asar main.js commonjs
+finding chrome-version unresolved Contents/Frameworks/Electron Framework.framework: The version of Chrome isn't known: the framework's own program can't be read.
+finding electron-version unresolved Contents/Frameworks/Electron Framework.framework: The version of Electron isn't known: the framework's own program can't be read.
+finding fuses unresolved Contents/Frameworks/Electron Framework.framework: Electron's fuses aren't known: the framework's own program can't be read.
+finding node-version unresolved Contents/Frameworks/Electron Framework.framework: The version of Node isn't known: the framework's own program can't be read.
+== no-fuses: app.asar main.js commonjs
+finding fuses unresolved Contents/Frameworks/Electron Framework.framework: Electron's fuses aren't known: no record of the fuses; found in x86_64: none.
+== no-node: app.asar main.js commonjs
+finding node-version unresolved Contents/Frameworks/Electron Framework.framework: The version of Node isn't known: no address of a Node release's headers; found in x86_64: none.
+== no-package: app main.js commonjs
+note payload-not-loaded Contents/Resources/app.asar: Electron doesn't load it. The converted app doesn't have it.
+== no-pair: app.asar main.js commonjs
+finding chrome-version unresolved Contents/Frameworks/Electron Framework.framework: The version of Chrome isn't known: no "Chrome/A.B.C.D Electron/V" string; found in x86_64: none; CFBundleVersion: "44.12.2".
+finding electron-version unresolved Contents/Frameworks/Electron Framework.framework: The version of Electron isn't known: no "Chrome/A.B.C.D Electron/V" string; found in x86_64: none; CFBundleVersion: "44.12.2".
+finding fuses unresolved Contents/Frameworks/Electron Framework.framework: Electron's fuses aren't known: Electron's version isn't known; found in x86_64: version 1, count 9, "000000000".
+== no-plist: app.asar main.js commonjs
+finding bundle-identifier unsupported Contents/Info.plist: The app has no Info.plist, so it has no identifier.
+finding not-read unresolved Contents/Info.plist: It isn't there, so the app's program isn't known.
+== no-resources: null null null
+finding no-payload unsupported Contents/Resources: There is no app or app.asar that Electron can load.
+== no-version-key: app.asar main.js commonjs
+== node-floor: app.asar main.js commonjs
+== node-major: app.asar main.js commonjs
+finding node-major unresolved app: The app was made for Node 22.11.0, and it would run on Node 24.
+== node-minor: app.asar main.js commonjs
+finding node-minor unresolved app: The app was made for Node 24.25.0, and it may run on one as old as 24.24.
+== none: null null null
+finding no-payload unsupported Contents/Resources: There is no app or app.asar that Electron can load.
+== odd-package: null null null
+finding payload-order unresolved Contents/Resources: It isn't certain that Electron loads app.asar: its package.json has text that this program can't read.
+== other-archive: app.asar main.js commonjs
+note payload-not-loaded Contents/Resources/app-legacy.asar: Electron doesn't load it. The converted app doesn't have it.
+== other-ohm: app main.js commonjs
+== passed-over: app main.js commonjs
+note payload-not-loaded Contents/Resources/app.asar: Electron doesn't load it. The converted app doesn't have it.
+== passed-over-14: app.asar main.js commonjs
+finding node-major unresolved app: The app was made for Node 14.17.0, and it would run on Node 24.
+note payload-not-loaded Contents/Resources/app: Electron doesn't load it. The converted app doesn't have it.
+== plain: app.asar main.js commonjs
+== release: app.asar main.js commonjs
+finding electron-release unsupported Contents/Frameworks/Electron Framework.framework: Drydock's tables don't have Electron 44.12.1.
+== scripts: app.asar main.js commonjs
+== universal-asar: app-x64.asar main.js commonjs
+note payload-not-loaded Contents/Resources/app-arm64.asar: It is for Macs with Apple silicon. The converted app doesn't have it.
+note payload-not-loaded Contents/Resources/app.asar: It only loads the code beside it. The converted app doesn't have it.
+== universal-both: null null null
+finding payload-order unresolved Contents/Resources: There are both app-x64.asar and app-x64, and app.asar loads one of them.
+== universal-dir: app-x64 main.js commonjs
+note payload-not-loaded Contents/Resources/app-arm64: It is for Macs with Apple silicon. The converted app doesn't have it.
+note payload-not-loaded Contents/Resources/app.asar: It only loads the code beside it. The converted app doesn't have it.
+== universal-taken: app-x64.asar main.js commonjs
+finding app-name-taken unsupported Contents/Resources/app: The converted app needs this name for a link to app-x64.asar.
+note payload-not-loaded Contents/Resources/app: Electron doesn't load it.
+note payload-not-loaded Contents/Resources/app-arm64.asar: It is for Macs with Apple silicon. The converted app doesn't have it.
+note payload-not-loaded Contents/Resources/app.asar: It only loads the code beside it. The converted app doesn't have it.
+== unpacked: app.asar main.js commonjs
+== unpacked-asar: app.asar main.js commonjs
+== unpacked-behind-link: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/n.node: It is a link, and in the archive it isn't one.
+finding not-read unresolved Contents/Resources/app.asar/n.node: It wasn't checked: unpacked file is behind a link.
+== unpacked-case: app.asar main.js commonjs
+== unpacked-differs: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/main.js: The archive has this file too, with other contents.
+== unpacked-kind: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/lib: It is a folder in one place, and a file in the other.
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/main.js: It is a folder in one place, and a file in the other.
+finding unpacked-unlisted unsupported Contents/Resources/app.asar.unpacked/main.js/x: app.asar doesn't list it.
+== unpacked-link: app.asar main.js commonjs
+== unpacked-link-differs: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: It is a link, and the archive has it as a link to something else.
+== unpacked-missing: app.asar main.js commonjs
+finding unpacked-missing unresolved Contents/Resources/app.asar/lib/n.node: The archive lists this file as one beside it, and it isn't there.
+== unpacked-other: app.asar main.js commonjs
+== unpacked-same: app.asar main.js commonjs
+== unpacked-unlisted: app.asar main.js commonjs
+finding unpacked-unlisted unsupported Contents/Resources/app.asar.unpacked/more/l: app.asar doesn't list it.
+finding unpacked-unlisted unsupported Contents/Resources/app.asar.unpacked/more/x: app.asar doesn't list it.
+== update-yml: app.asar main.js commonjs
+note updater Contents/Resources/app-update.yml: The app may update itself, and an update would replace the converted app.
+== updater: app.asar main.js commonjs
+note updater Contents/Resources/app.asar/node_modules/electron-updater: The app may update itself, and an update would replace the converted app.
