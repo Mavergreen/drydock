@@ -1045,6 +1045,11 @@ drydock_add_test(NAME patch_equivalence_test COMMAND sh ${CMAKE_CURRENT_SOURCE_D
 set_tests_properties(patch_equivalence_test PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "DRYDOCK_PATCH=${DRYDOCK_PATCH_EXE}")
 set_property(TEST patch_equivalence_test APPEND PROPERTY LABELS apple-originals)
 
+# platform: host-agnostic -- the offline cache verifier uses Python 3 and synthetic fixtures.
+drydock_add_test(NAME patch_cache_report_test
+  COMMAND python3 -B -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p "test_d2*.py")
+set_property(TEST patch_cache_report_test APPEND PROPERTY LABELS not-in-guest)
+
 # Hermetic tests for src/edit.c's execution model -- statements apply in
 # order, a failure part-way writes nothing, a dry run writes nothing but still
 # verifies -- against a synthetic image built by hand, same reasoning as
