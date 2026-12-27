@@ -282,6 +282,17 @@ static void test_refusals(void) {
     REFUSED(c, PINNED, "content/extra.json", "not a file of");
     c = fresh(); add(c, "stray.txt", "x\n");
     REFUSED(c, PINNED, "stray.txt", "not a file of");
+    for (int i = 0; i < 6; i++) {
+        static const char *const finder[] = {".DS_Store", "content/.DS_Store", "node-exports/.DS_Store", "._content",
+            "content/._classes.json", "node-exports/._24.24.0-mavericks.15.txt"};
+        c = fresh(); add(c, finder[i], "x");
+        /* and an open that skips it still sees the stranger beside it */
+        CHECK(!open_copy(c, PINNED, &e, why, sizeof why), "%s is refused: %s", finder[i], why);
+        ec_free(e);
+        e = NULL;
+        add(c, i % 2 ? "content/.other" : "stray.txt", "x");
+        REFUSED(c, PINNED, i % 2 ? "content/.other" : "stray.txt", "not a file of");
+    }
     for (int i = 0; i < NPINNED; i++) {
         c = fresh(); drop(c, ec_digests[i].name);
         REFUSED(c, PINNED, ec_digests[i].name, "No such file");

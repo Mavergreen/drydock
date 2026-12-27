@@ -141,6 +141,8 @@ static int no_strangers(const ec_content *c, const char *dir, const char *under,
         char *name, *full;
         struct stat st;
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        /* left by macOS, and never read */
+        if (!strcmp(e->d_name, ".DS_Store") || !strncmp(e->d_name, "._", 2)) continue;
         name = joined(under, e->d_name);
         full = joined(path, e->d_name);
         if (!name || !full) rc = -1;

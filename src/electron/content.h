@@ -9,7 +9,9 @@ typedef struct ec_content ec_content;
 typedef struct { const char *name, *sha256; } ec_digest;
 
 /* Reads DIR, which must hold exactly the files of DIGESTS (a program's is ec_digests, in content_digests.h).
- * 0; 1 refused, WHY set and naming the file; -1 out of memory. */
+ * .DS_Store and ._ files beside them are passed over. 0; 1 refused, WHY set and naming the file; -1 out of memory,
+ * but not when it is Jansson that runs out: that can refuse a sound file, crash, or go unnoticed.
+ * The pointers that the functions below return live until ec_free. */
 int  ec_open(const char *dir, const ec_digest *digests, size_t ndigests, ec_content **out, char *why, size_t whysz);
 void ec_free(ec_content *c);
 
