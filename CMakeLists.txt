@@ -378,7 +378,7 @@ if(NOT APPLE)
 endif()
 
 # drydock-electron: what an Electron app is, and what stands in the way of converting it.
-add_library(drydock_electron_app OBJECT src/electron/tree.c)
+add_library(drydock_electron_app OBJECT src/electron/tree.c src/electron/payload.c)
 target_include_directories(drydock_electron_app PRIVATE src)
 set_target_properties(drydock_electron_app PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock_electron_app PRIVATE -O2 -Wall -Wextra -Werror)
