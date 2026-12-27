@@ -270,6 +270,8 @@ KINDS = {
                                  app_asar=pack(*code((b'l', Link(b'main.js'))))),
     'unpacked-link-differs': lambda: app({U + b'l': Link(b'main.js'), U + b'main.js': JS},
                                          app_asar=pack(*code((b'l', Link(b'package.json'))))),
+    'unpacked-link-dangling': lambda: app({U + b'l': Link(b'GONE')}, app_asar=pack(*code((b'l', Link(b'gone'))))),
+    'unpacked-link-dangling-other': lambda: app({U + b'l': Link(b'other')}, app_asar=pack(*code((b'l', Link(b'gone'))))),
     'unpacked-link-file': lambda: app({U + b'l': JS}, app_asar=pack(*code((b'l', Link(b'main.js'))))),
     'unpacked-behind-link': lambda: app({U + b'n.node': Link(b'real'), U + b'real': NATIVE},
                                         app_asar=pack(*code((b'n.node', Unpacked(len(NATIVE))), (b'real', NATIVE)))),

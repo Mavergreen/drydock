@@ -233,6 +233,11 @@ finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/lib: I
 finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/main.js: It is a folder in one place, and a file in the other.
 finding unpacked-unlisted unsupported Contents/Resources/app.asar.unpacked/main.js/x: app.asar doesn't list it.
 == unpacked-link: app.asar main.js commonjs
+== unpacked-link-dangling: app.asar main.js commonjs
+finding not-read unresolved Contents/Resources/app.asar/l: It wasn't checked: link target is missing.
+== unpacked-link-dangling-other: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: It is a link, and the archive has it as a link to something else.
+finding not-read unresolved Contents/Resources/app.asar/l: It wasn't checked: link target is missing.
 == unpacked-link-differs: app.asar main.js commonjs
 finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: It is a link, and the archive has it as a link to something else.
 == unpacked-link-file: app.asar main.js commonjs
