@@ -396,7 +396,12 @@ int dp_run(dp_verb v, dp_manifest *ms, int n, const dp_opts *o) {
         }
         r = find_slices(t, o->err);
         if (!r) r = simulate(t, o->err);
-        if (!r && v == DP_VERIFY) r = check_signature(t, o->err);
+        if (!r && v != DP_REMOVE) r = check_signature(t, o->err);
+        if (!r && v == DP_APPLY && t->m->sig == DP_SIG_STALE) {
+            say(o->err, t, "applying it would leave %s with a stale code signature, and 10.9 kills some processes "
+                "that load such a file; refusing", t->path);
+            r = 1;
+        }
         if (!r && v == DP_VERIFY) print_verify(t, o->out);
         if (!r && v != DP_VERIFY) { t->write = 1; towrite++; }
         rc = worse(rc, r);

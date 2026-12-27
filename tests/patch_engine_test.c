@@ -239,6 +239,9 @@ static void fresh(const char *casename, const char *name, char *p, size_t psz) {
 }
 
 static const hs TEXT2[] = { { "i386", TEXT_OFF, "9090" }, { "x86_64", TEXT_OFF + 4, "cccc" } };
+/* TEXT2 for a signed image(): it also drops LC_CODE_SIGNATURE, the last command, by ncmds and sizeofcmds alone. */
+static const hs UNSIGN[] = { { "i386", TEXT_OFF, "9090" }, { "x86_64", TEXT_OFF + 4, "cccc" },
+                             { "i386", 16, "02000000b4000000" }, { "x86_64", 16, "02000000e0000000" } };
 
 static int count_calls(int idx, void *ctx) { (void)idx; (*(int *)ctx)++; return 0; }
 static int fail_on_1(int idx, void *ctx) { (void)ctx; return idx == 1; }
@@ -277,7 +280,7 @@ int main(void) {
     fresh("apply", "A", p, sizeof p);
     make_fat(p, 1);
     b0 = get_file(p, &n0);
-    manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", 0);
+    manifest(&m[0], p, "/System/Library/A", UNSIGN, 4, "removed", 0);
     CHECK(run(DP_STATUS, m, 1, root) == 0 && strstr(OUT, " base ") && strstr(OUT, p));
     CHECK(run(DP_APPLY, m, 1, root) == 0);
     hash_of(p, h0);
@@ -306,18 +309,18 @@ int main(void) {
     fresh("wrongbase", "A", p, sizeof p);
     make_fat(p, 1);
     hash_of(p, h0);
-    manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", WRONG_BASE);
+    manifest(&m[0], p, "/System/Library/A", UNSIGN, 4, "removed", WRONG_BASE);
     CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, m[0].path) && strstr(ERR, "/System/Library/A"));
     hash_of(p, h1); CHECK(!strcmp(h0, h1));
     CHECK(run(DP_VERIFY, m, 1, root) == 1);
     dp_free(&m[0]);
     /* expect bytes that don't match: refusal names the manifest line */
-    manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", WRONG_EXPECT);
+    manifest(&m[0], p, "/System/Library/A", UNSIGN, 4, "removed", WRONG_EXPECT);
     CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, ":5:"));   /* line 5: the first hunk */
     hash_of(p, h1); CHECK(!strcmp(h0, h1));
     dp_free(&m[0]);
     /* bytes match but the hash doesn't */
-    manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", WRONG_RESULT);
+    manifest(&m[0], p, "/System/Library/A", UNSIGN, 4, "removed", WRONG_RESULT);
     CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "tool or manifest bug"));
     hash_of(p, h1); CHECK(!strcmp(h0, h1));
     dp_free(&m[0]);
@@ -391,7 +394,7 @@ int main(void) {
     snprintf(q, sizeof q, "%s/System/Library/B", root);
     make_fat(p, 1); make_fat(q, 0);
     hash_of(p, h0); hash_of(q, h1);
-    manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", 0);
+    manifest(&m[0], p, "/System/Library/A", UNSIGN, 4, "removed", 0);
     manifest(&m[1], q, "/System/Library/B", TEXT2, 2, "unchanged", WRONG_BASE);
     CHECK(run(DP_APPLY, m, 2, root) == 1);
     hash_of(p, h2); CHECK(!strcmp(h0, h2));
@@ -464,13 +467,13 @@ int main(void) {
         int calls = 0;
         CHECK(run(DP_REMOVE, m, 2, root) == 0);
         dp_free(&m[1]);
-        manifest(&m[1], p, "/System/Library/A", TEXT2, 2, "stale", 0);
+        manifest(&m[1], p, "/System/Library/A", UNSIGN, 4, "removed", 0);
         stage_hook = count_calls; hook_ctx = &calls;
         CHECK(run(DP_APPLY, m, 2, root) == 1 && calls == 0 && strstr(ERR, "/System/Library/A"));
         hash_of(p, h2); CHECK(!strcmp(h0, h2));
         dp_free(&m[1]);
         /* ... also when the two spellings differ */
-        manifest(&m[1], p, "/System//Library/A", TEXT2, 2, "stale", 0);
+        manifest(&m[1], p, "/System//Library/A", UNSIGN, 4, "removed", 0);
         CHECK(run(DP_APPLY, m, 2, root) == 1);
         hash_of(p, h2); CHECK(!strcmp(h0, h2));
         dp_free(&m[1]);
@@ -491,13 +494,13 @@ int main(void) {
     snprintf(q, sizeof q, "%s/twin", dir);
     make_fat(q, 1);
     hash_of(q, h1);
-    manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "stale", 0);
+    manifest(&m[0], p, "/System/Library/A", UNSIGN, 4, "removed", 0);
     CHECK(run(DP_APPLY, m, 1, root) == 0);
     hash_of(p, h0); CHECK(!strcmp(h0, m[0].result));
     hash_of(q, h2); CHECK(!strcmp(h1, h2));
     dp_free(&m[0]);
     /* a target with .. is refused */
-    manifest(&m[0], q, "/System/../../twin", TEXT2, 2, "stale", WRONG_BASE);   /* q: p is already patched */
+    manifest(&m[0], q, "/System/../../twin", UNSIGN, 4, "removed", WRONG_BASE);   /* q: p is already patched */
     CHECK(run(DP_APPLY, m, 1, root) == 1);
     hash_of(q, h2); CHECK(!strcmp(h1, h2));
     dp_free(&m[0]);
@@ -507,7 +510,7 @@ int main(void) {
         snprintf(link, sizeof link, "%s/conf-link", dir);
         CHECK(symlink(root, link) == 0);
         /* made from the twin, still at base: p is at result, so this remove really writes */
-        manifest(&m[0], q, "/System/Library/A", TEXT2, 2, "stale", 0);
+        manifest(&m[0], q, "/System/Library/A", UNSIGN, 4, "removed", 0);
         CHECK(run(DP_REMOVE, m, 1, link) == 0 && strstr(OUT, ": removed"));
         hash_of(p, h0); CHECK(!strcmp(h0, m[0].base));
         dp_free(&m[0]);
@@ -516,7 +519,7 @@ int main(void) {
         {
             char real[PATH_MAX];   /* platform: glibc's fortified realpath aborts on a smaller buffer */
             CHECK(realpath(p, real) != NULL);
-            manifest(&m[0], p, real, TEXT2, 2, "stale", 0);
+            manifest(&m[0], p, real, UNSIGN, 4, "removed", 0);
         }
         CHECK(run(DP_STATUS, m, 1, NULL) == 0 && strstr(OUT, " base "));
         CHECK(run(DP_STATUS, m, 1, "") == 0 && strstr(OUT, " base "));
@@ -526,7 +529,7 @@ int main(void) {
         {
             char via[1600];
             snprintf(via, sizeof via, "%s/System/Library/A", link);
-            manifest(&m[0], p, via, TEXT2, 2, "stale", 0);
+            manifest(&m[0], p, via, UNSIGN, 4, "removed", 0);
         }
         CHECK(run(DP_STATUS, m, 1, NULL) == 1 && strstr(ERR, "symlink") && strstr(ERR, "conf-link"));
         dp_free(&m[0]);
@@ -541,13 +544,13 @@ int main(void) {
         hash_of(p, h0);
         snprintf(l, sizeof l, "%s/System/Library/Versions/Current", root);
         CHECK(symlink("A", l) == 0);
-        manifest(&m[0], p, "/System/Library/Versions/Current/F", TEXT2, 2, "stale", 0);
+        manifest(&m[0], p, "/System/Library/Versions/Current/F", UNSIGN, 4, "removed", 0);
         CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "Versions/Current"));
         hash_of(p, h1); CHECK(!strcmp(h0, h1));
         dp_free(&m[0]);
         snprintf(l, sizeof l, "%s/System/Library/FL", root);
         CHECK(symlink("Versions/A/F", l) == 0);
-        manifest(&m[0], p, "/System/Library/FL", TEXT2, 2, "stale", 0);
+        manifest(&m[0], p, "/System/Library/FL", UNSIGN, 4, "removed", 0);
         CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "FL"));
         { struct stat st; CHECK(lstat(l, &st) == 0 && S_ISLNK(st.st_mode)); }
         hash_of(p, h1); CHECK(!strcmp(h0, h1));
@@ -555,12 +558,12 @@ int main(void) {
         /* a second hard link is refused too */
         snprintf(l, sizeof l, "%s/System/Library/HL", root);
         CHECK(link(p, l) == 0);
-        manifest(&m[0], p, "/System/Library/HL", TEXT2, 2, "stale", 0);
+        manifest(&m[0], p, "/System/Library/HL", UNSIGN, 4, "removed", 0);
         CHECK(run(DP_APPLY, m, 1, root) == 1);
         hash_of(p, h1); CHECK(!strcmp(h0, h1));
         dp_free(&m[0]);
         /* a parent that is a regular file is refused, by its name */
-        manifest(&m[0], p, "/System/Library/Versions/A/F/G", TEXT2, 2, "stale", 0);
+        manifest(&m[0], p, "/System/Library/Versions/A/F/G", UNSIGN, 4, "removed", 0);
         CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "Versions/A/F is not a directory"));
         hash_of(p, h1); CHECK(!strcmp(h0, h1));
         dp_free(&m[0]);
@@ -603,6 +606,35 @@ int main(void) {
     dp_free(&m[0]);
     manifest(&m[0], p, "/System/Library/S", TEXT2, 2, "stale", 0);
     CHECK(run(DP_VERIFY, m, 1, root) == 0);
+    /* ... but not applied: 10.9 kills a kill-on-invalid process that maps it. Nothing is staged, and a second,
+     * good manifest is not applied either. */
+    hash_of(p, h0);
+    snprintf(q, sizeof q, "%s/System/Library/T", root);
+    make_fat(q, 1); hash_of(q, h1);
+    manifest(&m[1], q, "/System/Library/T", UNSIGN, 4, "removed", 0);
+    {
+        int calls = 0;
+        stage_hook = count_calls; hook_ctx = &calls;
+        CHECK(run(DP_APPLY, m, 2, root) == 1 && calls == 0 && strstr(ERR, "stale") && strstr(ERR, "/System/Library/S"));
+    }
+    hash_of(p, h2); CHECK(!strcmp(h0, h2));
+    hash_of(q, h2); CHECK(!strcmp(h1, h2));
+    dp_free(&m[1]);
+    /* a file some other tool left at the stale result can still be verified and put back */
+    b1 = get_file(p, &n1);
+    b1[slice_at(b1, n1, "i386") + TEXT_OFF] = b1[slice_at(b1, n1, "i386") + TEXT_OFF + 1] = 0x90;
+    b1[slice_at(b1, n1, "x86_64") + TEXT_OFF + 4] = b1[slice_at(b1, n1, "x86_64") + TEXT_OFF + 5] = 0xcc;
+    put_file(p, b1, n1); free(b1);
+    hash_of(p, h2); CHECK(!strcmp(h2, m[0].result));
+    CHECK(run(DP_STATUS, m, 1, root) == 0 && strstr(OUT, " patched "));
+    CHECK(run(DP_VERIFY, m, 1, root) == 0);
+    CHECK(run(DP_REMOVE, m, 1, root) == 0 && strstr(OUT, ": removed"));
+    hash_of(p, h2); CHECK(!strcmp(h0, h2));
+    dp_free(&m[0]);
+    /* apply computes the outcome; it does not take the manifest's word for it */
+    manifest(&m[0], p, "/System/Library/S", TEXT2, 2, "removed", 0);
+    CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "stale"));
+    hash_of(p, h2); CHECK(!strcmp(h0, h2));
     dp_free(&m[0]);
     /* slices that disagree are refused, naming each */
     {

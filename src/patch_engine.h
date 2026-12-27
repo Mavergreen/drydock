@@ -22,7 +22,10 @@ typedef struct { const char *root; FILE *out; FILE *err;
 /* Runs verb `v` over ms[0..n). Each target's path is o->root (NULL or "" for
  * none) followed by the manifest's target. A target that is a symlink, has a
  * symlink among its components below root, has more than one link, or that
- * two manifests name, is refused before anything is read. `before_stage` and
+ * two manifests name, is refused before anything is read. DP_APPLY refuses a
+ * result whose code signature is stale, or whose signature outcome is not the
+ * one declared; DP_REMOVE does not look, so such a file can always be put
+ * back. `before_stage` and
  * `before_commit` (either may be NULL) are test hooks, called with the
  * manifest's index just before that target is staged or renamed; nonzero
  * fails that step. Returns 0 (done, or nothing to do), 1 (refused; for
