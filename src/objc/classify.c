@@ -756,10 +756,22 @@ static int adopts_only_later(const ObjcAnalysis *a, const char *protocol, const 
     return 0;
 }
 
+/* adopts_only_later's class for S, or "": asked once for each method, as it reads every adoption in the newer SDK. */
+static void later_adopter(ObjcAnalysis *a, const ObjcSend *s, char *cls, size_t clssz) {
+    char key[1024];
+    const char *known;
+    int whole = snprintf(key, sizeof key, "%s\t%s\t%s", s->protocol, s->method_kind, s->selector) < (int)sizeof key;
+    if (!a->later_adopters) a->later_adopters = objc_map_create();
+    whole = whole && a->later_adopters;
+    if (whole && (known = objc_map_get(a->later_adopters, key))) { snprintf(cls, clssz, "%s", known); return; }
+    if (!adopts_only_later(a, s->protocol, s->method_kind, s->selector, cls, clssz)) *cls = 0;
+    if (whole) objc_map_put(a->later_adopters, key, cls);   /* out of memory, it's only asked again */
+}
 /* A send to an id<P> of a method that P's own 10.9 declaration requires. */
-static void protocol_verdict(const ObjcAnalysis *a, const ObjcSend *s, Verdict *o) {
+static void protocol_verdict(ObjcAnalysis *a, const ObjcSend *s, Verdict *o) {
     char cls[256], buf[1024];
-    if (adopts_only_later(a, s->protocol, s->method_kind, s->selector, cls, sizeof cls)) {
+    later_adopter(a, s, cls, sizeof cls);
+    if (*cls) {
         snprintf(buf, sizeof buf, "%s, which the newer SDK says adopts protocol %s, doesn't on the floor, and lacks %s%s", cls, s->protocol, s->method_kind, s->selector);
         set(o, OBJC_UNRESOLVED, NULL, "%s: one may be what this %s is", buf, s->receiver, NULL);
         return;

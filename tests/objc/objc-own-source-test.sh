@@ -927,6 +927,14 @@ linked webkit '-framework WebKit' protocols; closing webkit
 is class_adopting_on_the_floor_without_the_method "-id<NSCopying> own-source floor-supported" "$(sends _required_method copyWithZone:)"
 linked scenekit '-framework SceneKit' protocols; closing scenekit
 is class_adopting_a_protocol_that_inherits_it_in_a_later_sdk "-id<NSSecureCoding> own-source unresolved" "$(sends _inherited_method encodeWithCoder:)"
+# spec: 4000 sends of one method take what one does to judge; judged each by itself, they run past the 30 seconds of CPU time
+mkdir -p "$T/repeated"
+perl -e 'print "\@protocol NSCoding\n- (void)encodeWithCoder:(id)c;\n\@end\n"; print "void f$_(id<NSCoding> o) { [o encodeWithCoder:0]; }\n" for 1 .. 4000' >"$T/repeated/repeated.m"
+compiled "$T/repeated" $R5 repeated.m
+app repeated "$T/repeated/repeated.o" -framework WebKit -framework Foundation
+receipt "$T/repeated.receipt" --unit "$T/repeated/repeated.m"
+( ulimit -t 30; analyze repeated --dsym "$T/repeated.dSYM" --own-source-receipt "$T/repeated.receipt"; exit "$rc" ) && rc=0 || rc=$?
+is many_sends_to_a_protocol '0 4000' "$rc $(grep -c '"receiver": "id<NSCoding>".*"verdict": "floor-supported"' "$T/report")"
 S="s/^\(send${TAB}protocols.m${TAB}$(at protocols.m 'required_method(id' | sed 's/:.*//'):[0-9]*${TAB}message${TAB}\)-/\1+/"
 with_rows classwise "$S"
 analyze protocols --dsym "$T/protocols.dSYM" --own-source-receipt "$T/classwise"

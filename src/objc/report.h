@@ -406,6 +406,7 @@ typedef struct {
     ObjcMap *nw_proto_encoding;   /* newer SDK: "protocol\tkind\tselector" -> type encoding, required methods only */
     ObjcMap *fl_proto_required;   /* floor SDK: the same, */
     ObjcMap *fl_proto_optional;   /* and its optional methods */
+    ObjcMap *later_adopters;      /* the same keys -> the class that classify.c's adopts_only_later named, or "" */
     char **nw_conforms; size_t n_nw_conforms;   /* newer SDK: "class\tprotocol", each adoption */
     char **nw_inherits; size_t n_nw_inherits;   /* newer SDK: "protocol\tprotocol it inherits" */
     char **fl_conforms; size_t n_fl_conforms;   /* floor SDK: the same rows (objc_floor_sdk_conforms) */
