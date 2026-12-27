@@ -365,8 +365,9 @@ if(APPLE)
   mavericks_assert_binary_compatible(drydock-verdict)
 endif()
 
-# Recaulk's pinned interface content, reference/electron/, and the names it says are one on a Mac's disk.
-add_library(drydock_electron_core OBJECT src/electron/content.c src/electron/hfsname.c)
+# Recaulk's pinned interface content, reference/electron/, and the names it says are one on a Mac's disk; and what
+# an Electron framework's bytes say of it.
+add_library(drydock_electron_core OBJECT src/electron/content.c src/electron/hfsname.c src/electron/framework.c)
 target_include_directories(drydock_electron_core PRIVATE src)
 set_target_properties(drydock_electron_core PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock_electron_core PRIVATE -O2 -Wall -Wextra -Werror)
@@ -856,6 +857,21 @@ endif()
 target_link_libraries(electron_content_test PRIVATE drydock_electron_core drydock_jansson drydockcore)
 drydock_add_test(NAME electron_content_test COMMAND electron_content_test "${CMAKE_CURRENT_SOURCE_DIR}/reference/electron"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/electron-hfs-names.tsv")
+add_executable(electron_framework_test tests/electron_framework_test.c)
+target_include_directories(electron_framework_test PRIVATE src)
+set_target_properties(electron_framework_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(electron_framework_test PRIVATE -O2 -Wall -Wextra -Werror)
+if(NOT APPLE)
+  target_compile_definitions(electron_framework_test PRIVATE _DEFAULT_SOURCE)
+endif()
+target_link_libraries(electron_framework_test PRIVATE drydock_electron_core drydock_jansson drydockcore)
+drydock_add_test(NAME electron_framework_test COMMAND electron_framework_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/reference/electron")
+# platform: host-agnostic -- the same reader on two real apps' frameworks, fetched by digest.
+drydock_add_test(NAME electron_real_framework_test
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_real_framework_test.sh")
+set_tests_properties(electron_real_framework_test PROPERTIES ENVIRONMENT
+  "DRYDOCK_ELECTRON_FRAMEWORK_TEST=$<TARGET_FILE:electron_framework_test>")
 # platform: host-agnostic -- the committed content against its pins; then the script that writes it, which needs git.
 drydock_add_test(NAME electron_content_pin_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_content_pin_test.sh" committed)
@@ -1217,6 +1233,19 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS AND DRYDOCK_ASAN_UBSAN_RUNS)
   target_compile_options(codesig_asan_test PRIVATE ${DRYDOCK_SANITIZE})
   target_link_options(codesig_asan_test PRIVATE -fsanitize=address,undefined)
   drydock_add_test(NAME codesig_asan_test COMMAND codesig_asan_test)
+  # The framework is a stranger's file. drydockcore stays as it is, but for the slice table's reader.
+  add_executable(electron_framework_asan_test tests/electron_framework_test.c src/electron/framework.c
+    src/electron/content.c src/electron/hfsname.c src/fat.c src/arch_names.c)
+  target_include_directories(electron_framework_asan_test PRIVATE src)
+  set_target_properties(electron_framework_asan_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+  if(NOT APPLE)
+    target_compile_definitions(electron_framework_asan_test PRIVATE _DEFAULT_SOURCE _XOPEN_SOURCE=700)
+  endif()
+  target_compile_options(electron_framework_asan_test PRIVATE ${DRYDOCK_SANITIZE} -Wall -Wextra)
+  target_link_libraries(electron_framework_asan_test PRIVATE drydock_jansson drydockcore)
+  target_link_options(electron_framework_asan_test PRIVATE -fsanitize=address,undefined)
+  drydock_add_test(NAME electron_framework_asan_test COMMAND electron_framework_asan_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/reference/electron")
   function(drydock_sanitized_copy from to)
     foreach(p INCLUDE_DIRECTORIES INTERFACE_INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS C_STANDARD C_EXTENSIONS)
       get_target_property(v ${from} ${p})
