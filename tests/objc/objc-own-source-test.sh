@@ -716,7 +716,8 @@ unit map_peer peer -DTYPE=NSDictionary -DCOUNT=map_count -DSHARED=map_shared
 unit set_peer peer -DTYPE=NSSet -DCOUNT=set_count -DSHARED=set_shared
 unit loose peer -DTYPE=NSSet -DCOUNT=loose_count -DSHARED=loose_shared -funsigned-char
 unit first folded -DFIRST; unit second folded -DSECOND=; unit static folded -DSECOND=static; unit web web
-unit direct direct; unit tested stands; unit proxy stands -DPROXY; unit classed stands -DCLASS
+unit tested stands; unit caller inlined -DCALLER -O2 -flto; unit callee inlined -DCALLEE -DMARK= -g0 -O2 -flto
+unit nodebug inlined '-DMARK=__attribute__((nodebug,always_inline))' -O2; unit proxy stands -DPROXY; unit classed stands -DCLASS
 set --; for u in "$C5"/*.m; do set -- "$@" --unit "$u"; done
 receipt "$T/close.receipt" "$@" --arc "$C5/arc.m"
 # the link's order isn't the labels'
@@ -745,11 +746,22 @@ proves superclass_receiver_names_a_subclass _superclass_receiver length 'a class
 is redeclared_class_name '-NSColor own-source unsupported' "$(sends _redeclared drydockNewer)"
 proves a_closed_send_names_its_place _later containsString: "\"receiver_basis\": \"own-source receipt $(shasum -a 256 "$T/close.receipt" | cut -c1-16): message containsString: at closes.m:$(at closes.m '[s containsString:s]; }') in _later, static type NSString *\""
 
-# spec: a direct method's call is no send, and inlined without debug information it leaves its body's sends at its own place
-linked bare '' direct
-closing bare
-is direct_method_without_debug_info "open unresolved|open unresolved|open unresolved|open unresolved" "$(sends _bare_message title)|$(sends _bare_property title)|$(sends _bare_shared_start objectAtIndexedSubscript:)"
-is send_beside_a_direct_call_closes 'open unresolved|-NSArray own-source floor-supported' "$(sends _bare_apart objectAtIndexedSubscript:)"
+# spec: a function inlined without debug information gives its own sends the place of its call, so no send closes there.
+#       Under -flto the calling unit's text says nothing of it: the callee's unit was only compiled without -g.
+linked inlined "-O2 -flto -Wl,-object_path_lto,$T/inlined.lto.o" caller callee
+closing inlined
+INNER='open unresolved'
+is direct_call_beside_a_subscript "$INNER|$INNER" "$(sends _shared_start objectAtIndexedSubscript:)"
+is direct_call_apart_from_a_subscript "$INNER|-NSArray own-source floor-supported" "$(sends _apart objectAtIndexedSubscript:)"
+is direct_method_sending_its_own_name "$INNER $INNER" "$(sends _direct_message title) $(sends _direct_property title)"
+is function_call_beside_a_subscript "$INNER|$INNER" "$(sends _shared_with_function objectAtIndexedSubscript:)"
+# cleaned FUNCTION: how many of its own two sends and the cleanup function's close, and as what
+cleaned() { sends "$1" "$NEXT" | tr '|' '\n' | awk '!/^open unresolved$/ { n++; as = as " " $0 } END { print n + 0 as, (NR >= 4 ? "of all" : "of too few") }'; }
+is cleanup_function_that_loops '1 -NSArray own-source floor-supported of all' "$(cleaned _cleaned_body)"
+is cleanup_function_at_an_empty_loop '0 of all' "$(cleaned _cleaned_empty)"
+linked nodebug '' nodebug
+closing nodebug
+is cleanup_function_with_nodebug '1 -NSArray own-source floor-supported of all' "$(cleaned _cleaned_body)"
 closing closing
 
 # open CASE FUNCTION SELECTOR WHY: the only such send, and what is said of it

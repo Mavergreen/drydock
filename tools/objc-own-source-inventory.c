@@ -74,7 +74,8 @@ typedef struct {
     Send *sends; size_t nsends, capsends;
     Place *calls; size_t ncalls, capcalls;   /* where each call that isn't a send by name starts */
     unsigned *supers; size_t nsupers, capsupers;   /* offsets of each `super`, and of the `[` before one, ascending */
-    int directs, nodebug;   /* whether a token could make a method direct, or a function one without line rows */
+    int directs;   /* whether a token could make a method direct */
+    unsigned *cleanups; size_t ncleanups, capcleanups;   /* offsets of each `cleanup`, ascending */
     int declared;   /* whether these three are read */
     Method *methods; size_t nmethods, capmethods;
     Class *classes; size_t nclasses, capclasses;   /* each class that has a superclass */
@@ -155,7 +156,10 @@ static void scan_tokens(Unit *u) {
         if (!strcmp(s, "objc_runtime_name") || !strcmp(s, "__objc_runtime_name__"))
             refuse("%s:%u: %s gives a class another name in the binary", u->label, p.line, s);
         u->directs |= !strcmp(s, "direct") || strstr(s, "objc_direct") != NULL;
-        u->nodebug |= !strcmp(s, "nodebug") || !strcmp(s, "__nodebug__");
+        if (!strcmp(s, "cleanup") || !strcmp(s, "__cleanup__")) {
+            u->cleanups = room(u->cleanups, u->ncleanups, &u->capcleanups, sizeof *u->cleanups);
+            u->cleanups[u->ncleanups++] = p.offset;
+        }
         if (!strcmp(s, "super")) {
             u->supers = room(u->supers, u->nsupers + 1, &u->capsupers, sizeof *u->supers);
             if (before == '[') u->supers[u->nsupers++] = bracket;
@@ -616,18 +620,18 @@ static int runtime_call(Unit *u, CXCursor c) {
 
 /* ---- the walk ---- */
 
-/* The row of a direct method's call, which sends nothing. Inlined without debug information, its body's own sends are at
- * the call's place, whatever their selectors. */
-static void direct_row(Unit *u, CXCursor c, Place at, const char *form, char *selector) {
-    if (u->nodebug) { free(selector); selector = NULL; }
-    emit_send(u, c, at, form, selector, blocked("a direct method, called and not sent"));
+/* The row of a direct method's call, which sends nothing. Inlined from code without debug information, its body's own sends
+ * are at the call's place, whatever their selectors, and nothing in this unit need say so. */
+static void direct_row(Unit *u, CXCursor c, Place at, const char *form) {
+    emit_send(u, c, at, form, NULL, blocked("a direct method, called and not sent"));
 }
 typedef enum { READ, SET, READ_SET, UNCLEAR } Use;   /* what an expression's parent does with it */
 typedef struct { Unit *u; Use first, rest; int loose; } Children;   /* LOOSE: in the body of a for-in without braces */
 
 static void property_row(Unit *u, CXCursor c, const char *form, char *selector, Use use) {
     if (is_direct_on(u, clang_Cursor_getReceiverType(c), selector)) {
-        direct_row(u, c, place(clang_getCursorLocation(c)), form, selector);
+        direct_row(u, c, place(clang_getCursorLocation(c)), form);
+        free(selector);
         return;
     }
     emit_send(u, c, place(clang_getCursorLocation(c)), form, selector,
@@ -678,7 +682,7 @@ static void subscript(Unit *u, CXCursor c, const Kids *kids, Use use) {
         const char *form = set ? "subscript-set" : "subscript-get";
         if (use == (set ? READ : SET)) continue;
         if (is_direct_on(u, value_type(u, kids->k[0]), selector)) {
-            direct_row(u, c, span(c).start, form, copy(selector));
+            direct_row(u, c, span(c).start, form);
             continue;
         }
         emit_send(u, c, span(c).start, form, selector ? copy(selector) : NULL,
@@ -705,27 +709,40 @@ static enum CXChildVisitResult visit(CXCursor c, CXCursor parent, CXClientData d
 static void loop_row(Unit *u, CXCursor c, Place at, Receiver r) {
     emit_send(u, c, at, "for-in", copy("countByEnumeratingWithState:objects:count:"), r);
 }
+static void cleanup_row(Unit *u, CXCursor c, Place at) {
+    emit_send(u, c, at, "for-in", NULL, blocked("a cleanup function's call can be here"));
+}
+static int has_cleanup(const Unit *u, unsigned from, unsigned to) {
+    size_t i;
+    for (i = 0; i < u->ncleanups && u->cleanups[i] < from; i++) ;
+    return i < u->ncleanups && u->cleanups[i] < to;
+}
 /* The loop's first call is at its `for`. Its later ones are at a braced body's `}`, or at `for` if the body is `;`. After
- * any other body they are wherever the compiler was last, which can be another send's position. */
+ * any other body they are wherever the compiler was last, which can be another send's position. A cleanup function of the
+ * loop's own variable is called where the later calls are, and one of a braced body's variables at the body's `}`. */
 static void for_in(Unit *u, CXCursor c, int loose) {
     Kids kids;
     Children in;
     Place at, *ends;
     size_t from, i, n;
     enum CXCursorKind body;
+    int cleaned;   /* the loop's own variable */
     memset(&kids, 0, sizeof kids);
     clang_visitChildren(c, collect_kids, &kids);
     at = span(c).start;
     if (kids.n != 3) refuse("%s:%u: a for-in this can't read", u->label, at.line);
     body = clang_getCursorKind(kids.k[2]);
+    cleaned = has_cleanup(u, at.offset, span(kids.k[2]).start.offset);
     loop_row(u, c, at, loose ? blocked("in a loop without braces") : value_receiver(u, kids.k[1]));
+    if (body == CXCursor_NullStmt && cleaned) cleanup_row(u, c, at);
     if (body == CXCursor_CompoundStmt) {
         unsigned width;
         at = span(kids.k[2]).end;
         width = u->buf[at.offset - 1] == '}' ? 1 : 2;   /* or %> */
         at.offset -= width;
         at.col -= width;
-        loop_row(u, c, at, loose ? blocked("in a loop without braces") : value_receiver(u, kids.k[1]));
+        if (has_cleanup(u, span(c).start.offset, at.offset)) cleanup_row(u, c, at);
+        else loop_row(u, c, at, loose ? blocked("in a loop without braces") : value_receiver(u, kids.k[1]));
     }
     in.u = u;
     in.first = in.rest = READ;
@@ -742,7 +759,11 @@ static void for_in(Unit *u, CXCursor c, int loose) {
     ends[n++] = span(kids.k[2]).start;
     ends[n++] = last_token(u, kids.k[2]);
     qsort(ends, n, sizeof *ends, places_order);
-    for (i = 0; i < n; i++) if (!i || by_place(&ends[i], &ends[i - 1])) loop_row(u, c, ends[i], blocked("a loop without braces can go on from here"));
+    for (i = 0; i < n; i++) {
+        if (i && !by_place(&ends[i], &ends[i - 1])) continue;
+        if (cleaned) cleanup_row(u, c, ends[i]);
+        else loop_row(u, c, ends[i], blocked("a loop without braces can go on from here"));
+    }
     free(ends);
 }
 static enum CXChildVisitResult visit(CXCursor c, CXCursor parent, CXClientData data) {
@@ -760,9 +781,10 @@ static enum CXChildVisitResult visit(CXCursor c, CXCursor parent, CXClientData d
         CXCursor method = clang_getCursorReferenced(c);
         char *selector = taken(clang_getCursorSpelling(c)), *cls = class_of(clang_getCursorSemanticParent(method));
         /* By the method it names: `self` in a class method has no class of its own. */
-        if (is_direct(u, cls, clang_getCursorKind(method) == CXCursor_ObjCClassMethodDecl, selector))
-            direct_row(u, c, span(c).start, "message", selector);
-        else
+        if (is_direct(u, cls, clang_getCursorKind(method) == CXCursor_ObjCClassMethodDecl, selector)) {
+            direct_row(u, c, span(c).start, "message");
+            free(selector);
+        } else
             emit_send(u, c, span(c).start, super ? "super" : "message", selector,
                       super ? blocked("super") : receiver(clang_Cursor_getReceiverType(c)));
         free(cls);
@@ -896,7 +918,7 @@ static void read_unit(CXIndex index, const char *path, const char *label, int ar
     for (i = 0; i < u.nclasses; i++) { free(u.classes[i].name); free(u.classes[i].super); }
     for (i = 0; i < u.nprotocols; i++) free(u.protocols[i]);
     free(u.methods); free(u.classes); free(u.direct_properties); free(u.protocols);
-    free(u.sends); free(u.calls); free(u.supers); free(name); free(buf);
+    free(u.sends); free(u.calls); free(u.supers); free(u.cleanups); free(name); free(buf);
 }
 
 /* ---- the receipt ---- */

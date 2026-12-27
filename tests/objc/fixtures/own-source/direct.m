@@ -12,6 +12,7 @@ void direct_calls(D *d, Sub *s, id k) {
     [s one];
     s.p;
     [d list][0];
+    ([d list])[0];
 }
 __attribute__((objc_direct_members)) @implementation D (Sent)
 + (D *)one { return 0; }

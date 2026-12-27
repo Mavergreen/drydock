@@ -151,8 +151,8 @@
  *   STATE     typed, CLASS being the receiver's static class; protocol, CLASS being the protocols of an
  *             id<...>, sorted and joined by commas; or blocked, CLASS being - and TYPE the receiver's
  *             type or the reason. A blocked row says that a send is here whose receiver this can't name,
- *             or a call of a direct method, which sends nothing: its SELECTOR is ? in a unit that says nodebug,
- *             as the sends of such a method, inlined, have the place of its call
+ *             or that a call of a direct method or a cleanup function can be here. Such a call sends nothing, but
+ *             inlined from code without debug information it gives its body's sends its own place: SELECTOR is ?
  * Refused, naming the unit and line: a directive other than #pragma, a module import, _Pragma, a
  * token opened in a #pragma that runs past its line, objc_runtime_name, and any error diagnostic; and,
  * literals included, a NUL, a carriage return, a backslash that continues a line, and the trigraph for one.

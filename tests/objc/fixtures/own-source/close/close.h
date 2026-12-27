@@ -31,6 +31,7 @@ static inline NSUInteger shared(NSString *s) { return [s length]; }
 @end
 @interface NSSet : NSObject
 - (NSUInteger)count;
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)s objects:(id __unsafe_unretained[])o count:(NSUInteger)n;
 @end
 @interface NSResponder : NSObject
 @end

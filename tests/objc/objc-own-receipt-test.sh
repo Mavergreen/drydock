@@ -158,35 +158,28 @@ rows rows_protocol protocol <<'R'
 R
 NOT='-|blocked|a direct method, called and not sent'
 rows rows_direct_methods direct <<R
-2:5|message|?|one|$NOT
-3:5|message|?|two|$NOT
-4:5|message|?|three|$NOT
-5:7|property-set|?|putP:|$NOT
-5:13|property-get|?|isP|$NOT
-6:7|property-get|?|q|$NOT
-7:7|property-get|?|cp|$NOT
-8:7|property-get|?|one|$NOT
-9:5|subscript-get|?|objectForKeyedSubscript:|$NOT
-10:5|message|?|one|$NOT
-11:7|property-get|?|isP|$NOT
-12:5|message|?|list|$NOT
-12:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
-19:28|message|?|hidden|$NOT
-22:5|message|-|old|D|typed|D *
-23:5|message|+|one|D|typed|D
-24:7|property-get|-|sent|D|typed|D *
-25:7|property-get|+|direct|D|typed|D
-26:5|message|-|me|D|typed|D *
-27:5|message|?|pragged|$NOT
-R
-# With nodebug in the unit, whatever a direct method's body sends could be at its call's place.
-rows rows_direct_methods_beside_nodebug direct-nodebug <<R
 2:5|message|?|?|$NOT
-3:7|property-get|?|?|$NOT
+3:5|message|?|?|$NOT
 4:5|message|?|?|$NOT
-4:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
-5:5|message|-|old|D|typed|D *
-5:6|message|?|?|$NOT
+5:7|property-set|?|?|$NOT
+5:13|property-get|?|?|$NOT
+6:7|property-get|?|?|$NOT
+7:7|property-get|?|?|$NOT
+8:7|property-get|?|?|$NOT
+9:5|subscript-get|?|?|$NOT
+10:5|message|?|?|$NOT
+11:7|property-get|?|?|$NOT
+12:5|message|?|?|$NOT
+12:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+13:5|subscript-get|-|objectAtIndexedSubscript:|NSArray|typed|NSArray *
+13:6|message|?|?|$NOT
+20:28|message|?|?|$NOT
+23:5|message|-|old|D|typed|D *
+24:5|message|+|one|D|typed|D
+25:7|property-get|-|sent|D|typed|D *
+26:7|property-get|+|direct|D|typed|D
+27:5|message|-|me|D|typed|D *
+28:5|message|?|?|$NOT
 R
 rows rows_super_is_blocked super <<'R'
 3:11|property-set|?|setN:|-|blocked|super
@@ -475,6 +468,35 @@ rows rows_forin_continue forin-continue <<R
 6:5|for-in|-|$NEXT|NSArray|typed|NSArray *
 7:5|message|-|me|A|typed|A *
 R
+CLEANED="for-in|?|?|-|blocked|a cleanup function's call can be here"
+rows rows_forin_cleanup forin-cleanup <<R
+2:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+2:65|$CLEANED
+3:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+3:59|message|-|count|NSArray|typed|NSArray *
+3:70|$CLEANED
+4:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+4:5|$CLEANED
+5:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+5:53|message|-|count|NSArray|typed|NSArray *
+5:53|$CLEANED
+5:61|$CLEANED
+6:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+6:23|for-in|-|$NEXT|NSArray|typed|NSArray *
+6:83|$CLEANED
+6:85|$CLEANED
+7:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+7:23|for-in|-|$NEXT|NSArray|typed|NSArray *
+7:41|for-in|-|$NEXT|NSArray|typed|NSArray *
+7:85|$CLEANED
+8:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+8:21|for-in|?|$NEXT|-|blocked|$LOOSE
+8:77|for-in|?|$NEXT|-|blocked|$LOOSE
+8:77|message|-|count|NSArray|typed|NSArray *
+8:88|for-in|?|$NEXT|-|blocked|$LOOSE
+9:49|for-in|-|$NEXT|NSArray|typed|NSArray *
+9:67|for-in|-|$NEXT|NSArray|typed|NSArray *
+R
 rows rows_protocol_methods protocol-methods <<'R'
 2:5|message|-|maybe|Own|protocol|id<Own>
 3:5|message|-|shout|Cast,Loud|protocol|id<Cast,Loud>
@@ -537,6 +559,27 @@ cat >"$T/ir.awk" <<'A'
 }
 END { for (i = 1; i <= n; i++) print unit, line[at[i]], col[at[i]], ((i in sent) ? name[ref[sent[i]]] : "?"), "front" }
 A
+# IR on stdin -> `UNIT LINE:COLUMN` for each call that isn't the runtime's or an intrinsic; an invoke's place is on its next line
+cat >"$T/calls.awk" <<'A'
+/^ .*(call|invoke) / { sub(/ \[ "clang\.arc.*\) \]/, ""); called = $0 !~ /@(objc_|llvm\.|_Block_|__objc_)/ }
+/!dbg ![0-9]+/ && called && !/^define/ && match($0, /!dbg ![0-9]+/) { at[++n] = substr($0, RSTART + 5, RLENGTH - 5) }
+!/(call|invoke) / || /!dbg/ { called = 0 }
+/^![0-9]+ = !DILocation/ {
+  l = $0; sub(/.*line: /, "", l); c = 0; if (/column: /) { c = $0; sub(/.*column: /, "", c) } place[$1] = l + 0 ":" c + 0
+}
+END { for (i = 1; i <= n; i++) print unit, place[at[i]] }
+A
+# The receipt, then those places -> each one where a send could close, and `calls N`
+cat >"$T/shared.awk" <<'A'
+FNR == NR {
+  if (split($0, f, "\t") < 9 || f[1] != "send") next
+  p = f[2] SUBSEP f[3]; if (f[6] == "?") any[p] = 1
+  n[p, f[6]]++; if (f[8] == "typed") typed[p] = typed[p] " " f[6]
+  next
+}
+{ p = $1 SUBSEP $2; calls++; k = split(typed[p], s, " "); for (i = 1; i <= k; i++) if (!any[p] && n[p, s[i]] == 1) print $0, "is the place of", s[i] }
+END { print "calls", calls + 0 }
+A
 # The .dSYM's line rows and the report's sends, as `ADDRESS SEQUENCE ...`, a send after the rows of its own address.
 cat >"$T/lines.awk" <<'A'
 /^ *name: "/ { unit = $0; sub(/^ *name: "/, "", unit); sub(/"$/, "", unit); sub(/.*\//, "", unit) }
@@ -587,7 +630,7 @@ for flags in '-Os' '-O2' '-Os -fobjc-arc' '-O2 -fobjc-arc'; do
     env -i PATH=/usr/bin:/bin "$CC" -w -fcommon $flags -gdwarf-5 -c "$f" -o "$d/obj/$b.o" || fail "$agree_case: $b does not compile"
     case $flags in -Os*)
       env -i PATH=/usr/bin:/bin "$CC" -w $flags -gdwarf-5 -Xclang -disable-llvm-passes -S -emit-llvm "$f" -o "$d/ir" &&
-        awk -v unit="$b" -f "$T/ir.awk" "$d/ir" >>"$AG/ir/$mode" ;;
+        awk -v unit="$b" -f "$T/ir.awk" "$d/ir" >>"$AG/ir/$mode" && awk -v unit="$b" -f "$T/calls.awk" "$d/ir" >>"$AG/ir/$mode.calls" ;;
     esac
   done
   if env -i PATH=/usr/bin:/bin "$CC" -dynamiclib -undefined dynamic_lookup "$d/obj"/*.o -framework Foundation -lobjc -o "$d/root/lib" &&
@@ -602,6 +645,14 @@ for flags in '-Os' '-O2' '-Os -fobjc-arc' '-O2 -fobjc-arc'; do
   tail -1 "$d/result" | awk -v arc="$arc" '!($2 >= 240 && $4 >= 240 && (!arc || ($6 >= 5 && $10 >= 1))) { print "too few:", $0 }' >>"$d/wrong"
   echo "$agree_case: $(tail -1 "$d/result")"
   [ ! -s "$d/wrong" ] && pass "$agree_case" || { fail "$agree_case"; cat "$d/wrong"; }
+done
+
+# spec: a function inlined without debug information gives its own sends the place of its call, so where the compiler puts
+#       a call, the receipt closes no send
+for mode in noarc arc; do
+  awk -f "$T/shared.awk" "$AG/$mode" "$AG/ir/$mode.calls" >"$T/shared"
+  if [ "$(sed '$d' "$T/shared" | wc -l | tr -d ' ')" = 0 ] && tail -1 "$T/shared" | awk '{ exit $2 < 180 }'
+  then pass "no_call_shares_a_closing_place: $mode"; else fail "no_call_shares_a_closing_place: $mode"; sort -u "$T/shared"; fi
 done
 
 # typed_receivers_match_the_compilers: the receiver class that clang's own AST gives each subscript and loop. A type is
