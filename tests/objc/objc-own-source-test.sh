@@ -695,12 +695,18 @@ exec "$DRYDOCK_OBJC" "\$@"
 EOF
 chmod +x "$DOC/bin/"*
 awk '/^\.SS / { here = /own source$/ } here && /^\.nf$/ { on = 1; next } /^\.fi$/ { on = 0 } here && on' "$ROOT/man/drydock-objc.1" |
-  sed -e 's/\\-/-/g' -e 's/\\(aq/'"'"'/g' >"$DOC/commands"
+  sed -e 's/\\-/-/g' -e 's/\\(aq/'"'"'/g' -e 's/\\(ha/^/g' >"$DOC/commands"
 is the_page_shows_a_build '2 1 1 1 1' "$(for c in '^clang.* -c ' '^clang.*-framework' '^dsymutil' '^drydock-objc own-receipt' '^drydock-objc analyze'; do grep -c -e "$c" "$DOC/commands" || :; done | tr '\n' ' ' | sed 's/ $//')"
 rc=0
 ( cd "$DOC" && PATH=$DOC/bin:/usr/bin:/bin CLANG=$RECEIPT_CLANG SDK=$SDK sh -eu commands ) >"$T/out" 2>"$T/err" || rc=$?
 cp "$DOC/a.json" "$T/report" 2>/dev/null || :
-is the_documented_build_passes_strict '0 2 11' "$rc $(bound) $(grep -c '"receiver_closure": "own-source".*"verdict": "floor-supported"' "$T/report" || :)"
+is the_documented_build_passes_strict '0 2 16' "$rc $(bound) $(grep -c '"receiver_closure": "own-source".*"verdict": "floor-supported"' "$T/report" || :)"
+# spec: the page's edit of the ARC unit is of the SDK's text alone, and gives the code that the original gives; without it, the text doesn't compile
+as_object() { ( cd "$DOC" && env -i PATH=/usr/bin:/bin "$CC" -Os -w -fobjc-arc -c "$1" -o "$2" ) 2>"$T/err"; }
+mkdir -p "$DOC/unedited"; cp "$DOC/build/b.i" "$DOC/unedited/b.m"
+is the_edit_is_of_eight_lines 8 "$(diff "$DOC/build/b.i" "$DOC/build/b.m" | grep -c '^> __strong ')"
+if ! as_object unedited/b.m unedited.o && grep 'no explicit ownership' "$T/err" >/dev/null; then pass the_edit_is_needed; else fail the_edit_is_needed; fi
+if as_object b.m original.o && as_object build/b.m edited.o && cmp "$DOC/original.o" "$DOC/edited.o" 2>"$T/err"; then pass the_edit_changes_no_code; else fail the_edit_changes_no_code; fi
 
 # ---- sends that the source closes ------------------------------------------------------------------------------------
 

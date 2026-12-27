@@ -338,10 +338,13 @@ FLAGS="\-Os \-w \-gdwarf\-5 \-grecord\-command\-line"
 FLAGS="$FLAGS \-mllvm \-enable\-tail\-merge=0 \-mllvm \-sink\-common\-insts=0"
 mkdir build app
 clang \-E \-P a.m \-o build/a.m
-clang \-E \-P \-fobjc\-arc b.m \-o build/b.m
+clang \-E \-P \-fobjc\-arc b.m \-o build/b.i
+IVARS="_hiddenList|_columnViews|_kvcPropertyAccessors|_optimizationHints"
+IVARS="$IVARS|_cd_snapshots|_cachedObsInfoByEntity|_debuggingRecords|_oidFactories"
+sed \-E "s/\(ha *(id|NSView) ?[*]+ ?($IVARS);$/__strong &/" build/b.i > build/b.m
 clang $FLAGS \-c build/a.m \-o build/a.o
 clang $FLAGS \-fobjc\-arc \-c build/b.m \-o build/b.o
-clang build/a.o build/b.o \-framework Foundation \-o app/a
+clang build/a.o build/b.o \-framework Cocoa \-o app/a
 dsymutil app/a \-o a.dSYM
 drydock\-objc own\-receipt \-\-clang\-prefix "$CLANG" \-\-sdk "$SDK" \-\-unit build/a.m \-\-unit build/b.m \-\-arc build/b.m \-\-output a.receipt
 drydock\-objc analyze \-\-artifact app/a \-\-root app \-\-dsym a.dSYM \-\-own\-source\-receipt a.receipt \-\-mode strict \-\-report a.json
@@ -356,8 +359,9 @@ Objective\-C++ is not read, so a \fB\&.mm\fR file is never bound.
 .IP \[bu] 2
 Give an ARC unit \fB\-fobjc\-arc\fR in both steps, and name it with \fB\-\-arc\fR too.
 A unit whose \fB\-\-arc\fR does not match its build is not bound.
-An ARC unit that imports AppKit from the 10.9 SDK does not compile from its preprocessed output, since clang no longer excuses errors in the SDK\(aqs headers.
-Compile such a unit from its original file; its sends stay as they were.
+An ARC unit that imports AppKit, CoreData, WebKit or Cocoa also needs the \fBsed\fR edit.
+Eight instance variables in the 10.9 SDK\(aqs headers have a type that clang allows under ARC only in a system header, and \fB\-P\fR drops the mark that says they are in one.
+The edit gives them the type that clang reads there, and changes no code.
 .IP \[bu] 2
 Compile at \fB\-Os\fR or \fB\-O2\fR.
 Clang warns about the SDK\(aqs headers in such a text; \fB\-w\fR silences it.
