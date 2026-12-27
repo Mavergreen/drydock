@@ -1,3 +1,5 @@
+== archive-fat: app.asar main.js commonjs
+note archive-members app: What is in zip, jar and .a files isn't checked: 1 file in 1 archive.
 == archives: app.asar main.js commonjs
 note archive-members app: What is in zip, jar and .a files isn't checked: 5 files in 3 archives. 1 of the archives can't be opened.
 == arm-beside: app main.js commonjs
@@ -21,8 +23,8 @@ finding not-read unresolved Contents/Resources/app.asar: It wasn't checked: malf
 == bad-plist: app.asar main.js commonjs
 finding bundle-identifier unresolved Contents/Info.plist: It can't be read as a property list, so the app's identifier isn't known.
 finding not-read unresolved Contents/Info.plist: It can't be read as a property list.
-== bang: app main.js commonjs
-== bang-asar: app.asar main.js commonjs
+== bang: app a!b/c!!.js commonjs
+== bang-asar: app.asar a!b/c!!.js commonjs
 == bom: app.asar main.js commonjs
 == both-14: app main.js commonjs
 finding node-major unresolved app: The app was made for Node 14.17.0, and it would run on Node 24.
@@ -86,6 +88,8 @@ finding bundle-identifier unsupported Contents/Info.plist: CFBundleIdentifier is
 finding bundle-identifier unsupported Contents/Info.plist: CFBundleIdentifier is "org..sample", which conversion doesn't take.
 == id-none: app.asar main.js commonjs
 finding bundle-identifier unsupported Contents/Info.plist: It has no CFBundleIdentifier.
+== large-package: null null null
+finding payload-order unresolved Contents/Resources: It isn't certain that Electron loads app.asar: its package.json is larger than 4 MiB.
 == linked-dir: app main.js commonjs
 == main-absent: app.asar index.js commonjs
 == main-case-asar: app.asar null null
@@ -96,6 +100,9 @@ finding main-missing unsupported Contents/Resources/app.asar: The app starts wit
 == main-empty: app.asar index.js commonjs
 == main-gone: app.asar null null
 finding main-missing unsupported Contents/Resources/app.asar: The app starts with gone.js, which isn't there.
+== main-in-broken: app null null
+finding main-missing unresolved Contents/Resources/app: The app starts with x.asar/a.js, and a link or a file on the way to it can't be read.
+finding not-read unresolved Contents/Resources/app/x.asar: It wasn't checked: malformed asar header.
 == main-json: app.asar a.json commonjs
 == main-lib: app.asar lib/index.js commonjs
 == main-lib-before: app.asar lib.js commonjs
@@ -105,6 +112,9 @@ finding main-outside unsupported Contents/Resources/app.asar: The app starts wit
 == main-lib-package: app.asar lib/go.js commonjs
 == main-lib-slash: app.asar lib/index.js commonjs
 == main-link: app.asar lib/a.js commonjs
+== main-link-away: app null null
+finding main-outside unsupported Contents/Resources/app: The app starts with go.js, which is outside the app's own code.
+finding not-read unresolved Contents/Resources/app/go.js: It wasn't checked: link leaves the input.
 == main-link-chain: app.asar lib/x/a.js commonjs
 == main-link-loop: app.asar null null
 finding main-missing unsupported Contents/Resources/app.asar: The app starts with a/m.js, which isn't there.
@@ -234,6 +244,7 @@ finding unpacked-missing unresolved Contents/Resources/app.asar/lib/n.node: The 
 == unpacked-unlisted: app.asar main.js commonjs
 finding unpacked-unlisted unsupported Contents/Resources/app.asar.unpacked/more/l: app.asar doesn't list it.
 finding unpacked-unlisted unsupported Contents/Resources/app.asar.unpacked/more/x: app.asar doesn't list it.
+== update-wrong-place: app.asar main.js commonjs
 == update-yml: app.asar main.js commonjs
 note updater Contents/Resources/app-update.yml: The app may update itself, and an update would replace the converted app.
 == updater: app.asar main.js commonjs

@@ -31,11 +31,11 @@ def fat(*images):
         at += len(data)
     return head + b'\0' * (4096 - len(head)) + body
 
-def zipped(*names):
-    b = io.BytesIO()
+def zipped(*names, **kw):
+    b, what = io.BytesIO(), kw.get('what', b'x\n')
     with zipfile.ZipFile(b, 'w') as z:
         for n in names:
-            z.writestr(zipfile.ZipInfo(n, (1980, 1, 1, 0, 0, 0)), b'x\n')
+            z.writestr(zipfile.ZipInfo(n, (1980, 1, 1, 0, 0, 0)), what)
     return b.getvalue()
 
 class Link:
@@ -198,13 +198,14 @@ KINDS = {
     'odd-package': lambda: app(app_asar=pack((b'package.json', b'{"main": "\\ud800.js"}'), (b'index.js', JS))),
     'array-package': lambda: app(app_asar=pack((b'package.json', b'[]'), (b'index.js', JS))),
     'array-package-45': lambda: app(electron='45.0.0', node='24.24.0', app_asar=pack((b'package.json', b'[]'), (b'index.js', JS))),
+    'large-package': lambda: app(app_asar=pack((b'package.json', package() + b' ' * (4 << 20)), (b'main.js', JS))),
     'bom': lambda: app(app_asar=pack((b'package.json', b'\xef\xbb\xbf' + package()), (b'main.js', JS))),
     'bad-asar': lambda: app(app_asar=asar(None, b'', raw_json='{"files": 1}')),
     'asar-dir': lambda: app(tree(RES + b'/app.asar', code())),
     'asar-dir-fuse': lambda: app(tree(RES + b'/app.asar', code()), fuses=ON),
     'asar-dir-fuse-28.2': lambda: app(tree(RES + b'/app.asar', code()), electron='28.2.0', node='18.18.2', fuses='0000010'),
     'no-resources': lambda: dict((k, v) for k, v in app().items() if not k.startswith(RES)),
-    'other-archive': lambda: app(app_asar=PLAIN, app__legacy_asar=pack((b'old.js', JS))),
+    'other-archive': lambda: app({RES + b'/APP-legacy.asar.unpacked/x': b'x'}, app_asar=PLAIN, app__legacy_asar=pack((b'old.js', JS))),
     'linked-dir': lambda: app(plus(tree(RES + b'/code', code()), (RES + b'/app', Link(b'code')))),
     # universal
     'universal-asar': lambda: universal('asar'),
@@ -245,6 +246,8 @@ KINDS = {
     'main-lib-fallback': lambda: app(app_asar=pack(*code((b'lib/package.json', package(main='gone')), (b'lib/index.js', JS), main='lib'))),
     'main-link-out': lambda: app(plus(tree(RES + b'/app', code((b'go.js', Link(b'../out.js')), main='go.js')),
                                       (RES + b'/out.js', JS))),
+    'main-link-away': lambda: main_in_dir(code((b'go.js', Link(b'/away.js')), main='go.js')),
+    'main-in-broken': lambda: main_in_dir(code((b'x.asar', asar(None, b'', raw_json='{"files": 1}')), main='x.asar/a.js')),
     'main-nfd': lambda: main_in_dir(code((NFD + b'/' + NFD + b'.js', JS), main=(NFC + b'/' + NFC + b'.js').decode('utf-8'))),
     'main-nfd-asar': lambda: app(app_asar=pack(*code((NFD + b'.js', JS), main=(NFC + b'.js').decode('utf-8')))),
     'main-ohm': lambda: main_in_dir(code((OHM + b'/a.js', JS), main=(OHM + b'/a.js').decode('utf-8'))),
@@ -279,8 +282,8 @@ KINDS = {
     'collide-form': lambda: app(app_asar=pack(*code((NFC, b'1'), (NFD, b'2')))),
     'collide-three': lambda: app(app_asar=pack(*code((b'x', b'1'), (b'X', DIR), (b'x', b'2')))),
     'collide-removed': lambda: app(app_asar=PLAIN, app__arm64_asar=pack((b'a', b'1'), (b'A', b'2'))),
-    'bang': lambda: main_in_dir(code((b'a!b/c!!.js', JS), (b'!d.js', JS))),
-    'bang-asar': lambda: app(app_asar=pack(*code((b'a!b/c!!.js', JS), (b'!d.js', JS), (b'l', Link(b'!d.js'))))),
+    'bang': lambda: main_in_dir(code((b'a!b/c!!.js', JS), (b'!d.js', JS), main='a!b/c!!.js')),
+    'bang-asar': lambda: app(app_asar=pack(*code((b'a!b/c!!.js', JS), (b'!d.js', JS), (b'l', Link(b'!d.js')), main='a!b/c!!'))),
     'control': lambda: app(app_asar=pack(*code((b'a\tb\x1b[1m', b'1'), (b'A\tb\x1b[1m', b'2')))),
     'collide-kelvin': lambda: main_in_dir(code((b'\xe2\x84\xaa', b'1'), (b'k', b'2'))),
     'arm-beside': lambda: main_in_dir(code(), app__arm64_asar=PLAIN),
@@ -291,9 +294,11 @@ KINDS = {
     'dots': lambda: app(app_asar=pack(*code((b'../x', b'1')))),
     # the rest
     'update-yml': lambda: app({RES + b'/app-update.yml': b'x: y\n'}, app_asar=PLAIN),
+    'update-wrong-place': lambda: app(app_asar=pack(*code((b'app-update.yml', b'x'), (b'electron-updater/main.js', JS)))),
     'updater': lambda: app(app_asar=pack(*code((b'node_modules/electron-updater/out/main.js', JS)))),
     'archives': lambda: app({RES + b'/a.jar': zipped('a', 'b', 'c'), RES + b'/broken.zip': zipped('a', 'b')[:-8]},
                             app_asar=pack(*code((b'z.zip', zipped('a.js', 'b.node'))))),
+    'archive-fat': lambda: app({RES + b'/a.jar': zipped('n', what=fat((X64, macho()), (ARM64, macho(ARM64))))}, app_asar=PLAIN),
     'scripts': lambda: app({RES + b'/cli': b'#!/usr/bin/env node\n', RES + b'/run': b'#!/bin/sh\necho node\n',
                             RES + b'/nodes': b'#!/usr/bin/nodes\n'},
                            app_asar=pack(*code((b'a.mjs', JS), (b'b.cjs', JS), (b'c.json', b'{}'), (b'd.ts', JS)))),
