@@ -38,6 +38,7 @@ For a target at \fBbase\fR, applies the hunks and replaces the file.
 Each target replaced is reported \fBMANIFEST: PATH: applied\fR.
 A target already at \fBresult\fR is reported \fBMANIFEST: PATH: already applied\fR and left alone.
 A target at neither hash is refused.
+So is a manifest whose \fBsignature\fR declaration does not match the result, or is \fBstale\fR: 10.9 kills some system processes, \fBloginwindow\fR among them, that load a library with a stale signature.
 .TP
 \fBremove\fR
 The reverse: for a target at \fBresult\fR, inverts the hunks, checks the \fBbase\fR hash, and replaces the file.
@@ -83,6 +84,7 @@ Hunks that overlap are refused.
 .PP
 \fBsignature\fR declares what the patch does to the slice\(aqs code signature: \fBremoved\fR if the base had an \fBLC_CODE_SIGNATURE\fR and the result has none, \fBstale\fR if it has one that a hunk made wrong, \fBunchanged\fR otherwise.
 \fBverify\fR computes the outcome from the result\(aqs load commands, and refuses a manifest that disagrees, or whose slices disagree with each other.
+\fBapply\fR checks the same, and refuses \fBstale\fR as well; \fBverify\fR and \fBremove\fR accept it.
 \fBdrydock\-patch\fR never signs anything.
 .SH REPLACEMENT, AND WHAT IS PRESERVED
 Each file is replaced atomically: written whole beside the target, then renamed over it.
