@@ -147,6 +147,13 @@ patches, transcribed into the manifest format: the offsets and patch bytes, reso
 stock 13F1911 file; the SHA-256 of his patched file as `result`; the stock file's SHA-256 as `base`; and
 a `source` line crediting him and the terms he gave it under.
 
+Four of them, CarbonCore, ColorSync, CoreGraphics and libJBIG2, do one thing his patches do not. His keep
+Apple's code signature, which no longer matches, and 10.9 kills loginwindow and other system processes for
+it (`docs/codesign-order.md`). The last group in each of the four is ours: it drops the signature's load
+command, in the form his other 17 patches use. So `result` in those four is not the SHA-256 of his file;
+that hash is in the manifest's opening comment. A Mac already carrying one of his four files matches
+neither hash, and `drydock-patch` refuses it until Apple's file is put back.
+
 The manifests are Wowfunhappy's patches, given to us under CC0 on 2026-12-25, as he gave
 Mavericks-Porting-Resources
 ([issue #4](https://github.com/Wowfunhappy/Mavericks-Porting-Resources/issues/4)). That covers each

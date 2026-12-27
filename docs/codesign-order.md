@@ -130,7 +130,11 @@ No. MEASURED with a clang-built dylib and executable:
 | executable, signature removed | runs | — |
 
 A well-formed stale signature is the only one that can hurt, and only under
-the kill flag. `docs/minimum-os-version.md` has the sdk rule that decides
+the kill flag. In a system library that is enough to lose the desktop: with
+CoreGraphics patched and its signature left stale, a 10.9.5 VM restarted but
+loginwindow, apsd, locationd and others were killed for an invalid page
+(MEASURED, 2026-12-26). loginwindow had already loaded an AppKit and a
+Foundation with no signature. `docs/minimum-os-version.md` has the sdk rule that decides
 whether dyld registers a dylib's signature at all. Drydock keeps a stale
 signature, moved to the end where `codesign --force` replaces it.
 `load-command delete codesig` removes it, bytes and all.
