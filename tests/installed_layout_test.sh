@@ -18,12 +18,14 @@ passed=
 trap 'rc=$?; rm -rf "$t"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 
 "$CMAKE" --install "$B" --prefix "$t/tree" >/dev/null
-for page in drydock-codesign drydock-macho-rewrite drydock-objc drydock-patch drydock-resources drydock-verdict drydock-xcode; do
+for page in drydock-codesign drydock-electron drydock-macho-rewrite drydock-objc drydock-patch drydock-resources drydock-verdict drydock-xcode; do
   [ -f "$t/tree/share/man/man1/$page.1" ] \
     || { echo "FAIL: the install has no share/man/man1/$page.1"; exit 1; }
 done
 [ -x "$t/tree/bin/drydock-codesign" ] \
   || { echo "FAIL: the install has no executable bin/drydock-codesign"; exit 1; }
+[ -x "$t/tree/bin/drydock-electron" ] \
+  || { echo "FAIL: the install has no executable bin/drydock-electron"; exit 1; }
 [ -x "$t/tree/bin/drydock-objc" ] \
   || { echo "FAIL: the install has no executable bin/drydock-objc"; exit 1; }
 [ -x "$t/tree/bin/drydock-resources" ] \

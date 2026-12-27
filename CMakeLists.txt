@@ -422,13 +422,15 @@ endif()
 
 # spec: drydock-objc finds its reference set at realpath(binary)/../../share/drydock/objc/reference, and
 #       drydock-resources finds that and its own at realpath(binary)/../../share/drydock/resources/reference; analyze
-#       --overlay NAME is a directory of realpath(binary)/../../share/drydock/objc/overlays.
+#       --overlay NAME is a directory of realpath(binary)/../../share/drydock/objc/overlays; drydock-electron finds its
+#       tables at realpath(binary)/../../share/drydock/electron/reference.
 install(TARGETS drydock-objc RUNTIME DESTINATION bin)
 install(TARGETS drydock-resources RUNTIME DESTINATION bin)
 install(TARGETS drydock-xcode RUNTIME DESTINATION bin)
 install(TARGETS drydock-verdict RUNTIME DESTINATION bin)
 install(TARGETS drydock-patch RUNTIME DESTINATION bin)
 install(TARGETS drydock-codesign RUNTIME DESTINATION bin)
+install(TARGETS drydock-electron RUNTIME DESTINATION bin)
 install(DIRECTORY "reference/objc/" DESTINATION share/drydock/objc/reference)
 install(DIRECTORY "reference/objc-overlays/" DESTINATION share/drydock/objc/overlays)
 install(DIRECTORY "reference/resources/" DESTINATION share/drydock/resources/reference)

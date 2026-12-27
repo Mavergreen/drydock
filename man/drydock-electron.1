@@ -1,0 +1,74 @@
+.TH DRYDOCK-ELECTRON 1 "2026-12-27" "Drydock" "User Commands"
+.SH NAME
+drydock\-electron \- say what stands in the way of converting an Electron app for OS X 10.9
+.SH SYNOPSIS
+.B drydock\-electron analyze
+.RB [ \-\-report
+.IR NEW_FILE ]
+.RB [ \-\- ]
+.I APP
+.SH DESCRIPTION
+\fBdrydock\-electron analyze\fR reads \fIAPP\fR, the folder of an Electron app, and says which Electron it has, which code that Electron loads, and what in the app\(aqs files stands in the way of converting it for OS X 10.9.
+It never runs the app and never changes it.
+It runs on macOS and Linux, and gives the same report on each.
+.PP
+An app in an archive or a disk image has to be unpacked first.
+.PP
+This version doesn\(aqt convert apps.
+It doesn\(aqt read their JavaScript either, and it doesn\(aqt check their native code.
+So an app without problems here may still have some.
+.SH OPTIONS
+.TP
+\fB\-\-report\fR \fINEW_FILE\fR
+Also writes everything as canonical JSON (RFC 8785) to \fINEW_FILE\fR, which must not exist yet.
+.TP
+\fB\-\-\fR
+Ends the options, for an \fIAPP\fR that starts with \fB\-\fR.
+.SH THE SUMMARY
+The first line has two numbers.
+The first counts what stops the app for certain, or what couldn\(aqt be told.
+The second counts what stops it only if the app uses the part that it is in.
+Then come the problems that can be fixed, each kind with what to do about it, the ones without a known fix, what conversion changes by itself, and notes.
+.PP
+Each file is named by its place in a converted app, where an ASAR archive is a folder: \fBContents/Resources/app.asar/main.js\fR.
+.SH THE REPORT
+Each finding has a \fBcode\fR, a \fBplace\fR, which is empty for the whole app, the reason, and an \fBoutcome\fR:
+.TP
+\fBwill\-adapt\fR
+Conversion changes it.
+.TP
+\fBunsupported\fR
+It can\(aqt be converted as it is.
+.TP
+\fBunresolved\fR
+It isn\(aqt known.
+\fBif_used\fR then says what it is if the app uses the part that it is in, when that is known.
+.PP
+\fBnotes\fR stand in the way of nothing.
+\fBremoved\fR lists what a converted app leaves out, and \fBunread\fR how many files of JavaScript weren\(aqt read.
+A value that isn\(aqt known is null.
+The report has no time, and nothing of the computer it was made on.
+.SH EXIT STATUS
+.TP
+.B 0
+The app was inspected, whatever was found.
+.TP
+.B 2
+Wrong usage, \fIAPP\fR isn\(aqt a folder, or \fINEW_FILE\fR exists.
+.TP
+.B 4
+\fIAPP\fR couldn\(aqt be inspected: it can\(aqt be read, it isn\(aqt an Electron app, or it is converted already.
+.TP
+.B 5
+The summary or the report couldn\(aqt be written.
+.SH FILES
+.TP
+.I ../share/drydock/electron/reference
+The tables about Electron and Node, looked for beside the folder that holds \fBdrydock\-electron\fR.
+.SH EXAMPLES
+.nf
+drydock\-electron analyze /Applications/Example.app
+drydock\-electron analyze \-\-report example.json Example.app
+.fi
+.SH SEE ALSO
+.BR drydock\-verdict (1)
