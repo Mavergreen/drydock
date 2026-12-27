@@ -12,7 +12,7 @@ trap 'rc=$?; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 fails=0
 
 check() { # NAME WANT
-  zip=$(sh "$ROOT/tests/lib/pinned-input.sh" fetch "$1") || exit $?
+  zip=$(sh "$ROOT/tests/lib/pinned-input.sh" fetch "$1") || { rc=$?; [ "$fails" -eq 0 ] || rc=1; exit "$rc"; }
   got=$("$DRYDOCK_ELECTRON_FRAMEWORK_TEST" "$ROOT/reference/electron" "$zip" 2>&1)
   if [ "$got" = "$2" ]; then echo "PASS $1"; else printf 'FAIL %s:\n%s\nwanted:\n%s\n' "$1" "$got" "$2"; fails=$((fails + 1)); fi
 }

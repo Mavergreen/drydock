@@ -872,6 +872,8 @@ drydock_add_test(NAME electron_real_framework_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_real_framework_test.sh")
 set_tests_properties(electron_real_framework_test PROPERTIES ENVIRONMENT
   "DRYDOCK_ELECTRON_FRAMEWORK_TEST=$<TARGET_FILE:electron_framework_test>")
+drydock_add_test(NAME electron_real_framework_skip_test
+  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_real_framework_skip_test.sh")
 # platform: host-agnostic -- the committed content against its pins; then the script that writes it, which needs git.
 drydock_add_test(NAME electron_content_pin_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_content_pin_test.sh" committed)

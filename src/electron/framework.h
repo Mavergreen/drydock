@@ -19,7 +19,8 @@ typedef struct {
 
 /* BYTES a thin or fat framework binary; PLIST_VERSION its Info.plist's CFBundleVersion or NULL. 0, or -1 out of memory.
  * Either way ef_free takes OUT. The reasons are printable ASCII, whatever the file holds: other bytes are \xNN, and
- * a value past 80 bytes, or past the eighth in one slice, is left out and said to be. */
+ * a value past 112 bytes is cut, and followed by its length and SHA-256. A slice's values past the eighth are left
+ * out, and "and more" says so. */
 int  ef_read(const ec_content *c, const uint8_t *bytes, size_t n, const char *plist_version, ef_info *out);
 void ef_free(ef_info *i);
 

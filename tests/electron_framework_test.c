@@ -150,7 +150,7 @@ static const row rows[] = {
     {"a version with an empty identifier", "4.0.0-a..b", {X(PAIR("1.2.3.4", "4.0.0-a..b"))}, "?form", "?form", "?", "?isn't known"},
     {"a version with a build", "4.0.0+wvcus", {X(PAIR("1.2.3.4", "4.0.0+wvcus"))}, "?form|4.0.0+wvcus", "?form", "?",
      "?isn't known"},
-    {"a version of 65 bytes", A64 "a", {X(PAIR("1.2.3.4", A64 "a"))}, "?form|aaa...\"", "?form", "?", "?isn't known"},
+    {"a version of 65 bytes", A64 "a", {X(PAIR("1.2.3.4", A64 "a"))}, "?form|aaaa\"", "?form", "?", "?isn't known"},
     {"a Chrome version of 32 bytes", "4.0.0", {X(PAIR("1234567.1234567.1234567.12345678", "4.0.0"))},
      "?form", "?form|12345678", "?", "?isn't known"},
     {"a Chrome version with a zero first", "4.0.0", {X(PAIR("69.0.03497.106", "4.0.0"))}, "?form", "?form|03497", "?",
@@ -168,6 +168,11 @@ static const row rows[] = {
      "4.0.0", "69.0.3497.106", "10.11.0", ""},
     {"an address inside other bytes", "4.0.0", {X(PAIR("1.2.3.4", "4.0.0") "I" URL "10.11.0/node-v10.11.0-headers.tar.gzI")},
      "4.0.0", "1.2.3.4", "10.11.0", ""},
+    {"an address right after another's version", "4.0.0",
+     {X(V4 URL URL "9.0.0/node-v9.0.0-headers.tar.gz")}, "4.0.0", "69.0.3497.106", "?more than one|10.11.0|9.0.0", ""},
+    {"an address right after a whole one", "4.0.0",
+     {X(V4 URL "10.11.0/node-v10.11.0-headers.tar.gz" URL "9/node-v" URL "9.0.0/node-v9.0.0-headers.tar.gz")},
+     "4.0.0", "69.0.3497.106", "?more than one|10.11.0|9.0.0", ""},
     {"an address cut off by the slice's end", "4.0.0",
      {X(PAIR("1.2.3.4", "4.0.0") URL "10.11.0/node-v10.11.0-headers.tar.g"), X("z" V4)}, "?", "?", "?no |none", "?isn't known"},
     {"a Node that isn't a version", "4.0.0", {X(PAIR("1.2.3.4", "4.0.0") NODE("10.11"))}, "4.0.0", "1.2.3.4", "?form|10.11", ""},
@@ -175,7 +180,7 @@ static const row rows[] = {
 
     /* fuses */
     {"a sentinel before 12.0.0", "4.0.0", {X(V4 SENTINEL "\1\1" "1")}, "4.0.0", "69.0.3497.106", "10.11.0",
-     "?4.0.0 has no fuses|version 1, count 1, \"1\""},
+     "?table lists no fuses for Electron 4.0.0|framework holds some|version 1, count 1, \"1\""},
     {"no sentinel from 12.0.0", "14.2.9", {X(V14)}, "14.2.9", "93.0.4577.82", "14.17.0", "?no |none"},
     {"no sentinel in one slice", "14.2.9", {X(V14 F14), A(V14)}, "14.2.9", "93.0.4577.82", "14.17.0", "?no |x86_64|\"10\"|arm64|none"},
     {"two sentinels", "14.2.9", {X(V14 F14 SENTINEL "\1\2" "11")}, "14.2.9", "93.0.4577.82", "14.17.0",
@@ -184,8 +189,12 @@ static const row rows[] = {
     {"slices of other fuses", "14.2.9", {X(V14 F14), A(V14 SENTINEL "\1\2" "11")}, "14.2.9", "93.0.4577.82", "14.17.0",
      "?disagree|x86_64|\"10\"|arm64|\"11\""},
     {"another version byte", "14.2.9", {X(V14 SENTINEL "\2\2" "10")}, "14.2.9", "93.0.4577.82", "14.17.0", "?version 2, count 2"},
-    {"a fuse too many", "14.2.9", {X(V14 SENTINEL "\1\3" "101")}, "14.2.9", "93.0.4577.82", "14.17.0", "?14.2.9 has 2|count 3, \"101\""},
-    {"a fuse too few", "14.2.9", {X(V14 SENTINEL "\1\1" "1")}, "14.2.9", "93.0.4577.82", "14.17.0", "?14.2.9 has 2|count 1, \"1\""},
+    {"a fuse too many", "14.2.9", {X(V14 SENTINEL "\1\3" "101")}, "14.2.9", "93.0.4577.82", "14.17.0", "?table lists 2 fuses for Electron 14.2.9|framework holds another number|count 3, \"101\""},
+    {"a fuse too few", "14.2.9", {X(V14 SENTINEL "\1\1" "1")}, "14.2.9", "93.0.4577.82", "14.17.0", "?table lists 2 fuses for Electron 14.2.9|framework holds another number|count 1, \"1\""},
+    {"a prerelease that has a fuse before the table", "12.0.0-beta.1", {X(PAIR("89.0.4328.0", "12.0.0-beta.1") SENTINEL "\1\1" "1")},
+     "12.0.0-beta.1", "89.0.4328.0", "?", "?table lists no fuses for Electron 12.0.0-beta.1|framework holds some|count 1, \"1\""},
+    {"a release with a fuse that the table lacks", "99.0.0", {X(PAIR("300.0.1.2", "99.0.0") SENTINEL "\1\12" "1011000111")},
+     "99.0.0", "300.0.1.2", "?", "?table lists 9 fuses for Electron 99.0.0|framework holds another number|count 10, \"1011000111\""},
     {"another state", "14.2.9", {X(V14 SENTINEL "\1\2" "1\x90")}, "14.2.9", "93.0.4577.82", "14.17.0", "?state|\"1\\x90\""},
     {"another state in the second slice", "14.2.9", {X(V14 F14), A(V14 SENTINEL "\1\2" "12")}, "14.2.9", "93.0.4577.82",
      "14.17.0", "?state|\"10\"|\"12\""},
@@ -346,6 +355,36 @@ static void test_flood(const ec_content *c, const char *unit, size_t n) {
     free(b.p);
 }
 
+/* How often WHAT is in S. */
+static int times(const char *s, const char *what) {
+    int n = 0;
+    for (; (s = strstr(s, what)); s += strlen(what)) n++;
+    return n;
+}
+
+/* Two values that a reason has to cut, and that differ in one byte past the cut, or only in length. */
+static void test_cut_values(const ec_content *c) {
+#define A200 A20 A20 A20 A20 A20 A20 A20 A20 A20 A20
+    static const char body[] = PAIR("1.2.3.4", A200 "b" A20) PAIR("1.2.3.4", A200 "c" A20) PAIR("1.2.3.4", A200 "b" A20 "a");
+    part s = {X86_64, TEXT(body), NULL};
+    buf b = thin(&s);
+    char *shown[3], *at;
+    ef_info i;
+    CHECK(!ef_read(c, b.p, b.n, "14.2.9", &i) && i.why[0], "three long versions are taken");
+    CHECK(times(i.why[0], "\"Chrome/1.2.3.4 ") == 3, "not three values: %s", i.why[0]);
+    at = i.why[0];
+    for (int k = 0; k < 3; k++) {
+        shown[k] = at = strstr(at, "\"Chrome/1.2.3.4 ");
+        at++;
+    }
+    for (int k = 0; k < 2; k++) shown[k + 1][-2] = 0;
+    *strstr(shown[2], "; CFBundle") = 0;
+    CHECK(strcmp(shown[0], shown[1]) && strcmp(shown[0], shown[2]), "different values look the same: %s", shown[0]);
+    CHECK(strstr(shown[0], "aaa...\"") && strstr(shown[0], "245 bytes"), "the cut isn't said: %s", shown[0]);
+    ef_free(&i);
+    free(b.p);
+}
+
 /* One value of 32 MB is cut short in the reason. */
 static void test_long_value(const ec_content *c) {
     static const char pair[] = "\0Chrome/1.2.3.4 Electron/1.2.3-";
@@ -393,6 +432,7 @@ static void test_time(const ec_content *c) {
     FLOOD("\0Chrome/1.2.3.4 Electron/########\0");
     FLOOD("\0Chrome/1.2.3.4 Electron/1.2.3-########");
     FLOOD("Electron/1.2.3-");
+    FLOOD(URL);
     FLOOD(URL "########");
     FLOOD(URL "1.2.3-########/node-v1.2.3-########-headers.tar.gz");
     FLOOD(SENTINEL "\1\2" "10");
@@ -466,6 +506,7 @@ int main(int argc, char **argv) {
     }
     test_rules(c);
     test_damage(c);
+    test_cut_values(c);
     test_time(c);
     ec_free(c);
     if (!fails) puts("PASS: electron_framework_test");

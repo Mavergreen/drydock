@@ -2,6 +2,7 @@
 #include "arch_names.h"
 #include "fat.h"
 #include "mach_compat.h"
+#include "sha256hex.h"
 
 #include <mach-o/fat.h>
 #include <stdarg.h>
@@ -9,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MAX_SEEN = 8, MAX_SLICES = 8, MAX_SHOWN = 80 };
+enum { MAX_SEEN = 8, MAX_SLICES = 8, MAX_SHOWN = 112 };
 
 typedef struct { const uint8_t *p; size_t n; } span;
 
@@ -41,6 +42,11 @@ static void put_value(text *t, span v) {
     for (size_t i = 0; i < v.n && i < MAX_SHOWN; i++)
         put(t, v.p[i] < ' ' || v.p[i] > '~' || v.p[i] == '"' || v.p[i] == '\\' ? "\\x%02x" : "%c", v.p[i]);
     put(t, v.n > MAX_SHOWN ? "...\"" : "\"");
+    if (v.n > MAX_SHOWN) {
+        char sha[65];
+        dd_sha256_hex(v.p, v.n, sha);
+        put(t, " (%zu bytes, SHA-256 %s)", v.n, sha);
+    }
 }
 
 static void put_fuses(text *t, span v) {
@@ -125,7 +131,6 @@ static void find_nodes(span s, seen *out) {
         while (n < left && in_version(v[n])) n++;
         rest = v + n;
         left -= n;
-        at += n;
         if (n && left >= MIDDLE && left - MIDDLE >= n && left - MIDDLE - n >= TAIL && !memcmp(rest, middle, MIDDLE)
             && !memcmp(rest + MIDDLE, v, n) && !memcmp(rest + MIDDLE + n, tail, TAIL))
             add(out, (span){v, n});
@@ -325,7 +330,7 @@ static int judge_fuses(const ec_content *c, const slice *s, size_t n, ef_info *o
     if (!*v) put(why, "Electron's version isn't known");
     else if (!ec_version_cmp(v, "")) put(why, "Electron %s can't be put in order among the releases", v);
     else if (!want && !any) return 0;
-    else if (!want) put(why, "Electron %s has no fuses, and the framework does", v);
+    else if (!want) put(why, "Drydock's table lists no fuses for Electron %s, and the framework holds some", v);
     else {
         int cut = 0, version = 0, count = 0, state = 0;
         for (size_t i = 0; i < n; i++)
@@ -338,7 +343,7 @@ static int judge_fuses(const ec_content *c, const slice *s, size_t n, ef_info *o
             }
         if (cut) put(why, "the fuses are cut off by the end of their slice");
         else if (version) put(why, "the fuses' version isn't 1");
-        else if (count) put(why, "Electron %s has %zu fuses, and the framework another number", v, want);
+        else if (count) put(why, "Drydock's table lists %zu fuses for Electron %s, and the framework holds another number", want, v);
         else if (state) put(why, "a fuse's state isn't 0, 1 or r");
         else if (agree(s, n, FUSES, "record of the fuses", why)) {
             if (!(out->fuse = calloc(want, sizeof *out->fuse))) return -1;
