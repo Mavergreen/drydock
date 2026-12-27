@@ -179,6 +179,7 @@ static int keep(et_tree *t, walk_state *w, const mw_member *m, const box *in) {
     prefix = in ? t->m[in->member].path : "";
     k->path = in ? under(prefix, m->address + in->len + 1) : at ? under("", m->address + w->app_len + 1) : strdup("");
     if (m->raw_name && !(k->raw = strdup(m->raw_name))) return -1;
+    if (m->link_text && !(k->link_text = strdup(m->link_text))) return -1;
     if (m->link_target) {
         k->target = in ? under(prefix, m->link_target + in->len + 1)
                        : under("", m->link_target + w->app_len + (m->link_target[w->app_len] == '/'));
@@ -329,6 +330,30 @@ int et_child(const et_tree *t, size_t parent, const char *name, int folded, size
 
 static int said(const et_member *m, const char *problem) { return m->problem && !strcmp(m->problem, problem); }
 
+char *et_plain(const char *dir, const char *path, int *out_of) {
+    size_t n = strlen(dir) + strlen(path) + 2, o = 0;
+    char *in = malloc(n), *out = malloc(n);
+    *out_of = 0;
+    if (!in || !out) { free(in); free(out); return NULL; }
+    snprintf(in, n, "%s/%s", dir, path);
+    for (char *s = in; *s && !*out_of;) {
+        size_t k = strcspn(s, "/");
+        if (k == 2 && !memcmp(s, "..", 2)) {
+            if (!o) *out_of = 1;
+            while (o && out[--o] != '/') {}
+        } else if (k && !(k == 1 && *s == '.')) {
+            if (o) out[o++] = '/';
+            memcpy(out + o, s, k);
+            o += k;
+        }
+        s += k + (s[k] != 0);
+    }
+    free(in);
+    if (*out_of) { free(out); return NULL; }
+    out[o] = 0;
+    return out;
+}
+
 int et_open(const et_tree *t, size_t from, const char *rel, size_t *out) {
     char *rest = strdup(rel), *s = rest;
     int hops = 0, rc = ET_FOUND;
@@ -357,15 +382,21 @@ int et_open(const et_tree *t, size_t from, const char *rel, size_t *out) {
             if (said(m, "link leaves the input")) rc = ET_OUTSIDE;
             else if (said(m, "link target is missing") || said(m, "link cycle")) rc = ET_MISSING;
             else if (m->problem || !m->target || ++hops > 2 * MW_MAX_LINKS) rc = ET_UNSURE;
+            else if (m->archive != ET_NONE) break;
             else if ((child = et_find(t, m->target)) != ET_NONE) m = &t->m[child];
             else break;
         }
         if (rc != ET_FOUND) break;
         if (m->kind == MW_LINK) {   /* through another link */
-            size_t skip;
             child = m->archive == ET_NONE ? 0 : m->archive;
-            skip = strlen(t->m[child].path);
-            next = joined(m->target + skip + (skip && m->target[skip] == '/'), "/", s);
+            if (m->archive != ET_NONE) {
+                int outside;
+                if (!m->link_text) { rc = ET_UNSURE; break; }
+                char *path = et_plain("", m->link_text, &outside);
+                if (!path) { rc = outside ? ET_OUTSIDE : -1; break; }
+                next = joined(path, "/", s);
+                free(path);
+            } else next = joined(m->target, "/", s);
             free(rest);
             s = rest = next;
             if (!rest) rc = -1;
@@ -484,6 +515,7 @@ void et_free(et_tree *t) {
         free(t->m[i].path);
         free(t->m[i].raw);
         free(t->m[i].target);
+        free(t->m[i].link_text);
         free_package(t->m[i].package);
     }
     for (size_t i = 0; i < t->nkid; i++) free(t->kid[i].fold);

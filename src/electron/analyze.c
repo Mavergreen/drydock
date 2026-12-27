@@ -312,22 +312,23 @@ static int judge_payload(ea_report *r) {
     }
 }
 
-/* A missing destination still has a name. Compare it relative to its own root. */
-static int links_differ(const et_tree *t, size_t dir, size_t code, const et_member *h, const et_member *e) {
-    size_t to = h->target ? et_find(t, h->target) : ET_NONE, want = e->target ? et_find(t, e->target) : ET_NONE;
-    const char *disk = t->m[dir].path, *archive = t->m[code].path;
-    size_t d = strlen(disk), a = strlen(archive);
-    char *left, *right;
-    int rc;
-    if (to != ET_NONE && want != ET_NONE) return t->m[to].twin != want;
-    if (!h->target || !e->target) return to != want;
-    if (strncmp(h->target, disk, d) || h->target[d] != '/'
-        || strncmp(e->target, archive, a) || e->target[a] != '/') return 1;
-    left = hn_fold(t->content, h->target + d + 1);
-    right = hn_fold(t->content, e->target + a + 1);
+/* A disk link starts at its parent, an ASAR link at the archive root. Compare one hop on both sides. */
+static int links_differ(const et_tree *t, size_t dir, const et_member *h, const et_member *e) {
+    const char *parent = t->m[h->parent].path + strlen(t->m[dir].path);
+    char *disk, *archive, *left, *right;
+    int outside, rc;
+    if (!h->link_text || !e->link_text || h->link_text[0] == '/' || e->link_text[0] == '/') return 1;
+    disk = et_plain(parent, h->link_text, &outside);
+    if (!disk) return outside ? 1 : -1;
+    archive = et_plain("", e->link_text, &outside);
+    if (!archive) { free(disk); return outside ? 1 : -1; }
+    left = hn_fold(t->content, disk);
+    right = hn_fold(t->content, archive);
     rc = left && right ? strcmp(left, right) != 0 : -1;
     free(left);
     free(right);
+    free(disk);
+    free(archive);
     return rc;
 }
 
@@ -358,6 +359,9 @@ static int judge_unpacked(ea_report *r) {
     free(path);
     if (rc) return -1;
     if (dir == ET_NONE) return 0;
+    if (t->m[dir].kind != MW_DIR)
+        return ea_add(r, EA_UNSUPPORTED, "unpacked-differs", t->m[dir].path, NULL,
+                      "It is %s, and the archive needs a folder.", t->m[dir].kind == MW_LINK ? "a link" : "a file");
     if (et_below(t, t->m[dir].path, &lo, &hi)) return -1;
     for (; lo < hi; lo++) {
         const et_member *m = &t->m[t->by_path[lo]];
@@ -370,7 +374,7 @@ static int judge_unpacked(ea_report *r) {
         }
         const et_member *entry = &t->m[m->twin];
         if (m->kind == MW_LINK && entry->kind == MW_LINK) {
-            rc = links_differ(t, dir, code, m, entry);
+            rc = links_differ(t, dir, m, entry);
             if (rc < 0) return -1;
             why = rc ? "It is a link, and the archive has it as a link to something else." : NULL;
         } else why = differs(m, entry);

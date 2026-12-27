@@ -121,8 +121,12 @@ finding main-missing unsupported Contents/Resources/app.asar: The app starts wit
 finding not-read unresolved Contents/Resources/app.asar/a: It wasn't checked: link cycle.
 finding not-read unresolved Contents/Resources/app.asar/b: It wasn't checked: link cycle.
 == main-link-nfd: app.asar café/a.js commonjs
+== main-link-nfd-mismatch: app.asar null null
+finding main-missing unsupported Contents/Resources/app.asar: The app starts with go/a.js, which isn't there.
 == main-link-out: app null null
 finding main-outside unsupported Contents/Resources/app: The app starts with go.js, which is outside the app's own code.
+== main-long: app.asar null null
+finding main-missing unsupported Contents/Resources/app.asar: The app starts with aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..., which isn't there.
 == main-mjs: app.asar a.mjs module
 == main-module: app.asar main.js module
 == main-module-no-ext: app.asar null null
@@ -233,6 +237,10 @@ finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/lib: I
 finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/main.js: It is a folder in one place, and a file in the other.
 finding unpacked-unlisted unsupported Contents/Resources/app.asar.unpacked/main.js/x: app.asar doesn't list it.
 == unpacked-link: app.asar main.js commonjs
+== unpacked-link-away: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: It is a link, and the archive has it as a link to something else.
+finding not-read unresolved Contents/Resources/app.asar/l: It wasn't checked: link target is missing.
+== unpacked-link-chain: app.asar main.js commonjs
 == unpacked-link-dangling: app.asar main.js commonjs
 finding not-read unresolved Contents/Resources/app.asar/l: It wasn't checked: link target is missing.
 == unpacked-link-dangling-other: app.asar main.js commonjs
@@ -242,9 +250,16 @@ finding not-read unresolved Contents/Resources/app.asar/l: It wasn't checked: li
 finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: It is a link, and the archive has it as a link to something else.
 == unpacked-link-file: app.asar main.js commonjs
 finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: In the archive it is a link.
+== unpacked-link-parent: app.asar main.js commonjs
+== unpacked-link-same-end: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked/l: It is a link, and the archive has it as a link to something else.
 == unpacked-missing: app.asar main.js commonjs
 finding unpacked-missing unresolved Contents/Resources/app.asar/lib/n.node: The archive lists this file as one beside it, and it isn't there.
 == unpacked-other: app.asar main.js commonjs
+== unpacked-root-file: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked: It is a file, and the archive needs a folder.
+== unpacked-root-link: app.asar main.js commonjs
+finding unpacked-differs unsupported Contents/Resources/app.asar.unpacked: It is a link, and the archive needs a folder.
 == unpacked-same: app.asar main.js commonjs
 == unpacked-unlisted: app.asar main.js commonjs
 finding unpacked-unlisted unsupported Contents/Resources/app.asar.unpacked/more/l: app.asar doesn't list it.

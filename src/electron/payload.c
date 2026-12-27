@@ -94,32 +94,6 @@ static int beside(const et_tree *t, ep_payload *p) {
 
 /* --- the main script, as Node finds it --- */
 
-/* PATH below DIR with its dots taken out, or NULL with *OUT_OF 1 when it climbs above. */
-static char *plain(const char *dir, const char *path, int *out_of) {
-    size_t n = strlen(dir) + strlen(path) + 2, o = 0;
-    char *in = malloc(n), *out = malloc(n);
-    *out_of = 0;
-    if (in && out) {
-        snprintf(in, n, "%s/%s", dir, path);
-        for (char *s = in; *s && !*out_of;) {
-            size_t k = strcspn(s, "/");
-            if (k == 2 && !memcmp(s, "..", 2)) {
-                if (!o) *out_of = 1;
-                while (o && out[--o] != '/') {}
-            } else if (k && !(k == 1 && *s == '.')) {
-                if (o) out[o++] = '/';
-                memcpy(out + o, s, k);
-                o += k;
-            }
-            s += k + (s[k] != 0);
-        }
-        out[o] = 0;
-    }
-    free(in);
-    if (*out_of || !in) { free(out); return NULL; }
-    return out;
-}
-
 typedef struct { const et_tree *t; ep_payload *p; } finder;
 
 /* PATH and WITH as one file or, with a WITH of "" only, one folder. */
@@ -161,7 +135,7 @@ static int in_folder(finder *f, const char *path) {
     if (k && k->main_kind == ET_MAIN_TEXT) {
         char *main;
         if (k->main[0] == '/') return EP_OUTSIDE;
-        main = plain(path, k->main, &out_of);
+        main = et_plain(path, k->main, &out_of);
         if (!main) return out_of ? EP_OUTSIDE : -1;
         rc = probe(f, main, "", &dir);
         if (rc == EP_MISSING) rc = with_ending(f, main, "");
@@ -204,7 +178,7 @@ static int find_main(const et_tree *t, const char *version, ep_payload *p) {
         return 0;
     }
     p->module = ends(main, ".mjs") || (k && k->module && !ends(main, ".cjs"));
-    if (!(path = plain("", main, &out_of)) && !out_of) return -1;
+    if (!(path = et_plain("", main, &out_of)) && !out_of) return -1;
     if (!path) rc = EP_OUTSIDE;
     else if (p->module) rc = probe(&f, path, "", &dir);
     else if (p->universal) rc = in_folder(&f, "");
@@ -215,9 +189,16 @@ static int find_main(const et_tree *t, const char *version, ep_payload *p) {
     p->main_state = (ep_main)rc;
     if (rc == EP_OK) { p->main_path = t->m[p->main].path + n + 1; return 0; }
     p->main = ET_NONE;
-    snprintf(p->why, sizeof p->why, rc == EP_MISSING ? "The app starts with %.300s, which isn't there."
-             : rc == EP_OUTSIDE ? "The app starts with %.300s, which is outside the app's own code."
-             : "The app starts with %.300s, and a link or a file on the way to it can't be read.", main);
+    size_t shown = strlen(main);
+    const char *cut = "";
+    if (shown > 300) {
+        shown = 300;
+        while (((unsigned char)main[shown] & 0xc0) == 0x80) shown--;
+        cut = "...";
+    }
+    snprintf(p->why, sizeof p->why, "The app starts with %.*s%s, %s", (int)shown, main, cut,
+             rc == EP_MISSING ? "which isn't there." : rc == EP_OUTSIDE ? "which is outside the app's own code."
+             : "and a link or a file on the way to it can't be read.");
     return 0;
 }
 

@@ -28,6 +28,7 @@ typedef struct {
 typedef struct {
     char *path;         /* "" for the app itself */
     char *raw;          /* the name as the disk or the ASAR spells it; NULL when it holds a NUL */
+    char *link_text;    /* One hop, exactly as written. */
     char *target;       /* a link's, as a path, or NULL */
     const char *problem;/* the walker's, or for a zip, a jar or a .a "unreadable" */
     et_package *package;/* a package.json's */
@@ -79,6 +80,8 @@ int  et_below(const et_tree *t, const char *path, size_t *lo, size_t *hi);
 int  et_child(const et_tree *t, size_t parent, const char *name, int folded, size_t *out);
 
 typedef enum { ET_FOUND, ET_MISSING, ET_OUTSIDE, ET_UNSURE } et_where;
+/* PATH below DIR with its dots taken out, or NULL with *OUT_OF 1 when it climbs above. */
+char *et_plain(const char *dir, const char *path, int *out_of);
 /* What opening REL from directory or ASAR FROM reaches, through links. -1 out of memory. */
 int  et_open(const et_tree *t, size_t from, const char *rel, size_t *out);
 
