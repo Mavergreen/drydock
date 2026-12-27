@@ -24,8 +24,11 @@ typedef struct {
     unsigned       link_hops;    /* MW_LINK with a target: the links the kernel crosses from it to link_target,
                                   * itself included (never printed) */
     int            mode;         /* 0755 when any executable bit is set, else 0644; -1 where the container has none,
-                                  * and for a slice */
-    const char    *link_text;    /* MW_LINK: the link's own text, NUL-terminated; NULL when it holds a NUL */
+                                  * for a slice, and for every MW_LINK */
+    const char    *link_text;    /* MW_LINK: the link's own text, NUL-terminated. NULL for any other kind, when the
+                                  * text holds a NUL, when a zip's is longer than 65535 bytes, and when a problem
+                                  * kept it from being read: a directory's link with a bad or duplicate name, or
+                                  * one that cannot be read; a zip's whose bytes fail to load */
     int            unpacked;     /* an ASAR's entry marked unpacked */
     const char    *raw_name;     /* the last component as the container spells it; NULL when it holds a NUL */
 } mw_member;

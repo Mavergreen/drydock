@@ -202,7 +202,7 @@ typedef struct asar asar;
 typedef struct {
     asar *a;
     char *path;             /* the keys from the root, joined by '/' */
-    size_t plen;
+    size_t plen, klen;      /* klen: the last key's own bytes, which end path */
     const char *problem;
     int kind, unpacked, executable;
     uint64_t size, offset;
@@ -316,6 +316,7 @@ static int dir_each(jr *r, void *arg, char *key, size_t klen) {
         asar_ent *e = &a->e[a->k];
         memset(e, 0, sizeof *e);
         e->plen = d->plen ? d->plen + 1 + klen : klen;
+        e->klen = klen;
         if ((a->path_bytes += e->plen + 1) > a->path_cap) { free(key); return J_BAD; }
         if (!(e->path = malloc(e->plen + 1))) { free(key); return MW_NOMEM; }
         if (d->plen) {
@@ -518,8 +519,8 @@ int mwi_open_asar(walker *w, const char *addr, const uint8_t *p, size_t n, unsig
         kids[i].mode = e->kind != E_FILE || e->unpacked ? -1 : e->executable ? 0755 : 0644;
         kids[i].unpacked = e->unpacked;
         if (e->kind == E_LINK && !memchr(e->link, '\0', e->llen)) kids[i].link_text = e->link;
-        kids[i].spelled = e->path;
-        kids[i].spelled_len = e->plen;
+        kids[i].spelled = e->path + e->plen - e->klen;
+        kids[i].spelled_len = e->klen;
     }
     char **tg = calloc(a.k ? a.k : 1, sizeof *tg);
     if (!tg) rc = MW_NOMEM;

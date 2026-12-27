@@ -246,7 +246,7 @@ static int zip_links(walker *w, const char *addr, zip_entry *ents, mw_child *kid
         const char *problem = NULL;
         kids[i].is_link = 1;
         rc = zip_load(w, &ents[i], &tp, &tn, &owned, &problem, &kids[i].mode);
-        if (rc == 0 && !problem && !memchr(tp, '\0', tn)) {
+        if (rc == 0 && !problem && tn <= 65535 && !memchr(tp, '\0', tn)) {
             if (!(ents[i].link_text = malloc(tn + 1))) rc = MW_NOMEM;
             else {
                 memcpy(ents[i].link_text, tp, tn);
@@ -322,6 +322,7 @@ int mwi_open_zip(walker *w, const char *addr, const uint8_t *p, size_t n, unsign
         kids[i].mode = -1;
         kids[i].spelled = (const char *)ents[i].name;
         kids[i].spelled_len = ents[i].nlen;
+        mwi_last_component(&kids[i].spelled, &kids[i].spelled_len);
         rc = name_child(&ents[i], &kids[i]);
     }
     char **addrs = NULL;

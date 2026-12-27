@@ -1440,6 +1440,19 @@ static void walk_modes(void) {
     expect_mode(&l, t, "members.asar!inner.zip!leaf.txt", -1);
     CHECK(walk_fixture("links.asar", NULL, &l) == MW_OK, "%s: the walk completes", t);
     expect_mode(&l, t, "links.asar!alias", -1);
+    CHECK(walk_fixture("links.zip", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_mode(&l, t, "links.zip!F.framework/F", -1);
+    md("modes-l"); put_s("modes-l/f", "f");
+    ln("f", "modes-l/ok"); ln("gone", "modes-l/dangle"); ln("/etc", "modes-l/out"); ln(".", "modes-l/self");
+    int odd = symlink("f", "modes-l/\xff") == 0;   /* a name that is not UTF-8, where the disk holds one */
+    CHECK(walk_logged("modes-l", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    int links = 0;
+    for (int i = 0; i < l.n && i < 64; i++) {
+        if (l.s[i].kind != MW_LINK) continue;
+        links++;
+        CHECK(l.s[i].mode == -1, "%s: the link '%s' has mode -1 (got %d)", t, l.s[i].address, l.s[i].mode);
+    }
+    CHECK(links == 4 + odd, "%s: %d links (got %d)", t, 4 + odd, links);
     CHECK(walk_fixture("stored-and-deflate.zip", NULL, &l) == MW_OK, "%s: the walk completes", t);
     expect_mode(&l, t, "stored-and-deflate.zip!a.txt", -1);
     CHECK(walk_fixture("lib.a", NULL, &l) == MW_OK, "%s: the walk completes", t);
@@ -1499,6 +1512,24 @@ static void walk_link_text(void) {
     clear(&l);
 }
 
+/* A zip's links are kept until the zip is done, so only a text no longer than 65535 bytes is. */
+static void walk_link_text_bound(void) {
+    log_t l; memset(&l, 0, sizeof l);
+    const char *t = "walk_link_text_bound";
+    char *most = repeat("a", 65535), *over = repeat("a", 65536);
+    zent e[] = { { "most", most, 1 }, { "over", over, 1 } };
+    size_t n;
+    uint8_t *z = build_zip(e, 2, &n);
+    put("bound.zip", z, n);
+    free(z);
+    CHECK(walk_logged("bound.zip", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    const seen *m = find(&l, "bound.zip!most"), *o = find(&l, "bound.zip!over");
+    CHECK(m && m->link_text && strcmp(m->link_text, most) == 0, "%s: a link of 65535 bytes has its text", t);
+    CHECK(o && o->kind == MW_LINK && !o->link_text, "%s: a link of 65536 bytes has no text", t);
+    free(most); free(over);
+    clear(&l);
+}
+
 static void walk_asar_unpacked_flag(void) {
     log_t l; memset(&l, 0, sizeof l);
     const char *t = "walk_asar_unpacked_flag";
@@ -1523,12 +1554,23 @@ static void walk_raw_names(void) {
     const char *t = "walk_raw_names";
     static uint8_t b[1024];
     put("raw.asar", b, asar_bytes(b, "{\"files\":{\"e\\u0301\":{\"files\":{\"\\u212a!\":{\"size\":1,\"offset\":\"0\"}}},"
-                                     "\"n\\u0000ul\":{\"size\":1,\"offset\":\"0\"}}}", "A"));
+                                     "\"n\\u0000ul\":{\"size\":1,\"offset\":\"0\"},"
+                                     "\"d\":{\"files\":{\"\":{\"size\":1,\"offset\":\"0\"},\"x/y\":{\"size\":1,\"offset\":\"0\"}}}}}", "A"));
     CHECK(walk_logged("raw.asar", NULL, &l) == MW_OK, "%s: the walk completes", t);
     expect_raw_name(&l, t, "raw.asar", "raw.asar");
     expect_raw_name(&l, t, "raw.asar!\xc3\xa9", "e\xcc\x81");
     expect_raw_name(&l, t, "raw.asar!\xc3\xa9/K!!", "\xe2\x84\xaa!");
     expect_raw_name(&l, t, "raw.asar!n", NULL);
+    expect_raw_name(&l, t, "raw.asar!d/", "");
+    expect_raw_name(&l, t, "raw.asar!d/x/y", "x/y");
+
+    static const char *const ar_names[] = { "e\xcc\x81.o" };
+    static const uint8_t *const ar_bodies[] = { (const uint8_t *)"x" };
+    static const size_t ar_sizes[] = { 1 };
+    uint8_t ar[128];
+    put("raw.a", ar, build_ar(ar, 1, (const char **)ar_names, (const uint8_t **)ar_bodies, ar_sizes));
+    CHECK(walk_logged("raw.a", NULL, &l) == MW_OK, "%s: the walk completes", t);
+    expect_raw_name(&l, t, "raw.a!\xc3\xa9.o", "e\xcc\x81.o");
 
     static const zent e[] = { { "e\xcc\x81/", "", 0 }, { "e\xcc\x81/\xe2\x84\xaa", "x", 0 } };
     size_t n;
@@ -1613,6 +1655,7 @@ int main(int argc, char **argv) {
     asar_malformed_sweep();
     walk_modes();
     walk_link_text();
+    walk_link_text_bound();
     walk_asar_unpacked_flag();
     walk_raw_names();
     char cmd[4200];

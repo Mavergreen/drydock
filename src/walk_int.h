@@ -43,10 +43,12 @@ typedef struct {
     void *arg;
     int mode, unpacked;         /* as mw_member's */
     const char *link_text;      /* as mw_member's */
-    const char *spelled;        /* the name as the container spells it, maybe with its path; spelled_len bytes */
+    const char *spelled;        /* the last component as the container spells it; spelled_len bytes */
     size_t spelled_len;
 } mw_child;
 
+/* Narrows the path s[0..n) to its last component, trailing '/'s dropped. */
+void mwi_last_component(const char **s, size_t *n);
 int mwi_emit(walker *w, mw_member *m);
 /* m holds the member's address and whatever its container says of it. */
 int mwi_walk_bytes(walker *w, mw_member *m, const uint8_t *p, size_t n, unsigned depth);

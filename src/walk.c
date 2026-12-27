@@ -115,15 +115,19 @@ static char *dupn(const char *p, size_t n) {
     return s;
 }
 
-/* The last component of s[0..n), trailing '/'s dropped, in *out; NULL there
- * when it holds a NUL. 0 or MW_NOMEM. */
-static int last_component(const char *s, size_t n, char **out) {
-    while (n && s[n - 1] == '/') n--;
-    size_t i = n;
-    while (i && s[i - 1] != '/') i--;
+void mwi_last_component(const char **s, size_t *n) {
+    while (*n && (*s)[*n - 1] == '/') --*n;
+    size_t i = *n;
+    while (i && (*s)[i - 1] != '/') i--;
+    *s += i;
+    *n -= i;
+}
+
+/* A raw_name of s[0..n) in *out: NULL there when it holds a NUL. 0 or MW_NOMEM. */
+static int raw_name_of(const char *s, size_t n, char **out) {
     *out = NULL;
-    if (memchr(s + i, '\0', n - i)) return 0;
-    return (*out = dupn(s + i, n - i)) ? 0 : MW_NOMEM;
+    if (memchr(s, '\0', n)) return 0;
+    return (*out = dupn(s, n)) ? 0 : MW_NOMEM;
 }
 
 /* Sorts kids by name, gives later same-named and empty-named ones their
@@ -145,7 +149,7 @@ int mwi_walk_children(walker *w, const char *parent, mw_child *kids, size_t k, u
         const char *problem = kids[i].problem;
         if (!problem && !kids[i].is_dir && !kids[i].is_link && kids[i].load)
             rc = kids[i].load(w, kids[i].arg, &p, &n, &owned, &problem, &kids[i].mode);
-        if (rc == 0) rc = last_component(kids[i].spelled ? kids[i].spelled : "", kids[i].spelled_len, &raw_name);
+        if (rc == 0) rc = raw_name_of(kids[i].spelled ? kids[i].spelled : "", kids[i].spelled_len, &raw_name);
         mw_member m = member_at(a);
         m.mode = kids[i].mode;
         m.unpacked = kids[i].unpacked;
@@ -584,7 +588,7 @@ static int walk_dir(walker *w, const char *host, mw_member *m, const char *rel, 
 static int walk_entry(walker *w, const char *host, mw_member *m, const char *rel, const char *problem) {
     struct stat st;
     if (lstat(host, &st) != 0) return emit_problem(w, m, MW_OPAQUE, 0, "cannot be read");
-    m->mode = MWI_MODE(st.st_mode);
+    m->mode = S_ISLNK(st.st_mode) ? -1 : MWI_MODE(st.st_mode);
     if (problem) {
         mw_kind k = S_ISDIR(st.st_mode) ? MW_DIR : S_ISLNK(st.st_mode) ? MW_LINK : MW_OPAQUE;
         return emit_problem(w, m, k, S_ISREG(st.st_mode) ? (uint64_t)st.st_size : 0, problem);
@@ -634,7 +638,10 @@ int mw_walk(const char *input, const mw_limits *lim, mw_visit visit, void *ctx) 
     const char *problem = NULL;
     char *name = mwi_nfc_name(input, len, &problem), *addr = name ? mwi_addr_join("", "", name) : NULL, *raw = NULL;
     free(name);
-    if (!addr || last_component(input, len, &raw) != 0) { free(addr); return MW_NOMEM; }
+    const char *base = input;
+    size_t base_len = len;
+    mwi_last_component(&base, &base_len);
+    if (!addr || raw_name_of(base, base_len, &raw) != 0) { free(addr); return MW_NOMEM; }
     mw_member m = member_at(addr);
     m.mode = MWI_MODE(st.st_mode);
     m.raw_name = raw;
