@@ -150,7 +150,7 @@ drydock-objc analyze --artifact MyApp.app/Contents/MacOS/MyApp --root MyApp.app 
 
 ### Patch a Mavericks system file from a manifest
 
-`drydock-patch --root DIR apply MANIFEST...` applies same-size byte patches to Apple system Mach-O files, checking each file's SHA-256 before and after, and `remove` takes them back out. `status` says whether each target is at its base, patched, or neither; `verify` checks everything and writes nothing. Run it against a staged tree with `--root`, never a live system; each manifest is a test fixture, and only the tool is installed. See `man drydock-patch`.
+`drydock-patch --root DIR apply MANIFEST...` applies same-size byte patches to Apple system Mach-O files, checking each file's SHA-256 before and after, and `remove` takes them back out. `status` says whether each target is at its base, patched, or neither; `verify` checks everything and writes nothing. With `--root` it works on a staged tree. Without it, the targets are the running system's own files, and after a change it tells you to rebuild the shared library cache and restart. The manifests here are test fixtures; only the tool is installed. See `man drydock-patch`.
 
 ### List what an Xcode project builds
 

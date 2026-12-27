@@ -25,7 +25,9 @@ typedef struct { const char *root; FILE *out; FILE *err;
  * two manifests name, is refused before anything is read. DP_APPLY refuses a
  * result whose code signature is stale, or whose signature outcome is not the
  * one declared; DP_REMOVE does not look, so such a file can always be put
- * back. `before_stage` and
+ * back. With no root (or "/"), an apply or remove that changed a file ends by
+ * telling the reader, on `err`, to rebuild the shared cache and restart; it
+ * does neither itself. `before_stage` and
  * `before_commit` (either may be NULL) are test hooks, called with the
  * manifest's index just before that target is staged or renamed; nonzero
  * fails that step. Returns 0 (done, or nothing to do), 1 (refused; for

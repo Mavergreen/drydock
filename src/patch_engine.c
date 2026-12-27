@@ -412,6 +412,10 @@ int dp_run(dp_verb v, dp_manifest *ms, int n, const dp_opts *o) {
         for (i = 0; i < n; i++)
             if (ts[i].write) fprintf(o->out, "%s: %s: %s\n", ts[i].m->path, ts[i].path,
                                      v == DP_APPLY ? "applied" : "removed");
+    /* Without a root these are the running system's own files. */
+    if (!rc && !rootlen)
+        fprintf(o->err, "drydock-patch: now rebuild the shared library cache, then restart: "
+                        "sudo update_dyld_shared_cache -force\n");
 
 out:
     for (i = 0; i < n; i++) { free(ts[i].path); free(ts[i].orig); free(ts[i].sim); free(ts[i].sl); }
