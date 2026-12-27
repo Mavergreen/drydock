@@ -15,8 +15,11 @@ vt_app_links "$trees/sys" "$trees/app"
 vt_jni "$trees/sys" "$trees/jni"
 vt_misaligned_chain "$trees/sys" "$trees/mis"
 mkdir -p "$here/../verdict"
-python3 -I - "$here" "$here/../../fixture.macho" "$trees" "$here/../verdict" <<'PY'
-import io, json, os, struct, sys, zipfile, zlib
+python3 -I - "$here" "$here/../../fixture.macho" "$trees" "$here/../verdict" "$ROOT/tests/lib" <<'PY'
+import io, os, struct, sys, zipfile, zlib
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[5])
+from asar import asar, Blob
 
 out, macho = sys.argv[1], open(sys.argv[2], 'rb').read()
 trees, vout = sys.argv[3], sys.argv[4]
@@ -145,26 +148,6 @@ put('member-problems.zip', raw([
     {'name': b'extra.txt', 'data': b'its extra field overruns\n', 'cextra': struct.pack('<HH', 1, 0xffff)},
     {'name': b'ok.txt', 'data': b'fine\n', 'method': 8},
 ]))
-def asar(files, data, raw_json=None, pad=True):
-    """An ASAR: the size pickle, the header pickle holding the JSON index, then
-    data. files is the index's "files" object, unless raw_json gives the whole
-    index (for duplicate keys and escapes json.dumps will not write)."""
-    j = (raw_json or json.dumps({'files': files}, separators=(',', ':'))).encode()
-    payload = struct.pack('<I', len(j)) + j
-    if pad:
-        payload += b'\0' * (-len(payload) % 4)
-    header = struct.pack('<I', len(payload)) + payload
-    return struct.pack('<II', 4, len(header)) + header + data
-
-class Blob:
-    def __init__(self):
-        self.b = b''
-    def add(self, data, **extra):
-        e = {'size': len(data), 'offset': str(len(self.b))}
-        self.b += data
-        e.update(extra)
-        return e
-
 tiny_macho = struct.pack('<I', 0xfeedfacf) + bytes(28)
 bl = Blob()
 a_js = bl.add(b'console.log("a")\n', integrity={'algorithm': 'SHA256', 'hash': '00', 'blockSize': 4194304, 'blocks': ['00']})
