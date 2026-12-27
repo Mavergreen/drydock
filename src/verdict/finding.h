@@ -12,6 +12,7 @@ vd_findings *vd_findings_new(void);
 vd_finding *vd_add(vd_findings *fs, const char *address, const char *check, const char *subject, vd_severity s);
 int vd_ev_str(vd_finding *f, const char *key, const char *value);               /* evidence: what was read, where */
 int vd_ev_list(vd_finding *f, const char *key, const char *const *values, size_t n);
+int vd_ev_unreported(vd_finding *f, const char *key, const char *value);        /* for a caller; no report shows it */
 int vd_remedy(vd_finding *f, vd_remedy_kind k, const char *text, int speculative); /* the primary remedy */
 int vd_remedy_alt(vd_finding *f, vd_remedy_kind k, const char *text, int speculative); /* next in the spec's order */
 int vd_remedy_line(vd_finding *f, const char *fmt, ...);   /* a statement line of the last remedy set */
@@ -43,6 +44,7 @@ typedef struct {
     char **values;
     size_t n;
     int list;          /* 1: a list of n values; 0: one string */
+    int unreported;
 } vd_evidence;
 struct vd_finding {
     char *address, *check, *subject;

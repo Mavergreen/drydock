@@ -368,6 +368,15 @@ has m2 "loads_fail_elsewhere: examined at the executable, naming the member it f
   "$(finding M2/x examined "loads: M2/bad.dylib: $LCNAME" blocker "\"check\":\"loads\",\"why\":\"M2/bad.dylib: $LCNAME\"" "$NONE_KNOWN")"
 has m2 "loads_fail_elsewhere: and at the member itself" \
   "$(finding M2/bad.dylib examined "loads: $LCNAME" blocker "\"check\":\"loads\",\"why\":\"$LCNAME\"" "$NONE_KNOWN")"
+# A caller gets the address inside such a sentence apart, and only there; the report's bytes above don't have it.
+why_at() {  # LABEL INPUT WANT: the driver's rows for INPUT
+  got=$(cd "$T/run" && "$DRV" --why-at "$ROOT/reference/loads/floor.tsv" "$ROOT/reference/loads/exports.tsv.gz" "$2" 2>"$T/wa.err")
+  [ "$got" = "$3" ] && ok "$1" || bad "$1" "got [$got], wanted [$3]; stderr $(cat "$T/wa.err")"
+}
+why_at "loads_fail_elsewhere: the other member's address is evidence of its own" M2 \
+"M2/x	cxx-runtimes	not counted: M2/bad.dylib: $LCNAME	M2/bad.dylib
+M2/x	examined	loads: M2/bad.dylib: $LCNAME	M2/bad.dylib
+M2/x	weak-defs	not compared: M2/bad.dylib: $LCNAME	M2/bad.dylib"
 
 # ---- executable_malformed: a malformed image in --executable's tree is context, outside the input ----
 cp -R "$T/jni/J" "$T/jbad"
@@ -425,6 +434,8 @@ exits p32 "link_budget_path: l and a 32-link chain, 33 links, exit 1" 1
 has p32 "link_budget_path: a blocker at the chain, more than 32 links" \
   "$(finding P32/d/chain.dylib examined "needed by P32/x" blocker '"load":"@loader_path/l/chain.dylib","problem":"more than 32 links"' \
      "$(remedy none-known "the member could not be examined" false)")"
+why_at "link_budget_path: the loader's address is evidence of its own" P32 \
+  "P32/d/chain.dylib	examined	needed by P32/x	P32/x"
 
 # ---- executable_chain: past the link budget in --executable's tree is context, said as a cycle, not outside ----
 cp -R "$T/jni/J" "$T/jch"

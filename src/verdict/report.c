@@ -45,7 +45,8 @@ static jcs *finding(const vd_finding *f, int *bad) {
     jcs *o = jcs_obj(), *ev = jcs_obj(), *alts = jcs_arr();
     if (!o || !ev || !alts) { jcs_free(o); jcs_free(ev); jcs_free(alts); *bad = 1; return NULL; }
     for (size_t i = 0; i < f->nev; i++)
-        set(ev, f->ev[i].key, f->ev[i].list ? strings(f->ev[i].values, f->ev[i].n, bad) : str(f->ev[i].values[0]), bad);
+        if (!f->ev[i].unreported)
+            set(ev, f->ev[i].key, f->ev[i].list ? strings(f->ev[i].values, f->ev[i].n, bad) : str(f->ev[i].values[0]), bad);
     for (size_t i = 1; i < f->nrem; i++)
         if (jcs_push(alts, remedy(&f->rem[i], bad))) *bad = 1;
     set(o, "address", str(f->address), bad);

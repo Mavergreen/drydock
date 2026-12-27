@@ -104,6 +104,9 @@ int vd_codesig_shape(const uint8_t *blob, size_t n, vd_cd_shape *s);
 
 /* The image at ADDRESS was not examined by CHECK, for WHY: a blocker, remedy none-known. 0, or 4 out of memory. */
 int vd_not_examined(vd_ctx *c, const char *address, const char *check, const char *why);
+/* The same, where WHY is "AT: ..." for another member's address AT, or AT is NULL. AT is then the evidence why_at,
+ * unreported, as it is wherever a check's subject holds another member's address inside a sentence. */
+int vd_not_examined_at(vd_ctx *c, const char *address, const char *check, const char *why, const char *at);
 
 /* A Mach-O member 10.9's dyld could load: a thin image or a fat file, not in an archive, a .dSYM or a .kext, and
  * not an object, dSYM or kext by its filetype. */

@@ -123,9 +123,12 @@ static int not_examined(st *s, size_t mi, int h, const char *check, const mld_fa
     if (f->name && f->name[0] == '/' && vd_lookup_seen(s->l, f->name, &lm, &folded) && lm != VD_NONE && lm != mi &&
         vd_image_address(s->c->inv, lm, 0, at, sizeof at))
         snprintf(why, sizeof why, "%s: %s", at, text);
-    else
+    else {
+        at[0] = '\0';
         snprintf(why, sizeof why, "%s", text);
-    return vd_image_address(s->c->inv, mi, h, addr, sizeof addr) ? vd_not_examined(s->c, addr, check, why) : 4;
+    }
+    if (!vd_image_address(s->c->inv, mi, h, addr, sizeof addr)) return 4;
+    return vd_not_examined_at(s->c, addr, check, why, at[0] ? at : NULL);
 }
 
 static int loads_ev(vd_finding *f, const lrow *r) {
@@ -209,6 +212,7 @@ static int judge(st *s, const char *addr, int mode, const lrows *rows, size_t fr
             f = dup ? NULL : vd_add(c->fs, r->path + 1, "examined", subject, VD_BLOCKER);
             free(subject);
             if (!dup && (!f || vd_ev_str(f, "problem", problem) || vd_ev_str(f, "load", r->install) ||
+                         vd_ev_unreported(f, "why_at", addr) ||
                          vd_remedy(f, VD_R_NONE_KNOWN, NONE_KNOWN, 0)))
                 return_(4);
             continue;

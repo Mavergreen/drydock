@@ -123,6 +123,15 @@ int vd_ev_list(vd_finding *f, const char *key, const char *const *values, size_t
     return 0;
 }
 
+int vd_ev_unreported(vd_finding *f, const char *key, const char *value) {
+    if (!f || !key || !value) return -1;
+    vd_evidence *e = new_ev(f, key);
+    if (!e || !(e->values = malloc(sizeof *e->values)) || !(e->values[0] = strdup(value))) return -1;
+    e->n = 1;
+    e->unreported = 1;
+    return 0;
+}
+
 static int add_remedy(vd_finding *f, vd_remedy_kind k, const char *text, int speculative) {
     vd_remedy_t *nr = realloc(f->rem, (f->nrem + 1) * sizeof *nr);
     if (!nr) return -1;

@@ -79,15 +79,16 @@ static const char *input_relative(const vd_inventory *inv, size_t mi) {
 }
 
 /* Why mld failed for image MI, said as the loads check says it: its fixed phrase (FALLBACK when it said none), after
- * the address of the member it failed at when that is another one. */
-static void why_of(const rt *s, size_t mi, const mld_failure *f, const char *fallback, char *why, size_t n) {
-    char at[4096];
+ * the address of the member it failed at when that is another one, which is then in AT too; else AT is "". */
+static void why_of(const rt *s, size_t mi, const mld_failure *f, const char *fallback, char *why, size_t n, char at[4096]) {
     size_t lm = f->name ? member_of(s, f->name) : VD_NONE;
     const char *text = f->why || !fallback ? mld_why_text(f->why ? f->why : MLD_WHY_OTHER) : fallback;
-    if (lm != VD_NONE && lm != mi && vd_image_address(s->c->inv, lm, 0, at, sizeof at))
+    if (lm != VD_NONE && lm != mi && vd_image_address(s->c->inv, lm, 0, at, 4096))
         snprintf(why, n, "%s: %s", at, text);
-    else
+    else {
+        at[0] = '\0';
         snprintf(why, n, "%s", text);
+    }
 }
 
 /* Whether the loads check already blocks at ADDRESS: with an examined finding of its own (SUBJECT NULL), or with its
@@ -106,9 +107,9 @@ static int loads_blocks(const vd_ctx *c, const char *address, const char *subjec
 /* What CHECK could not judge at ADDRESS for a cause the loads blocker at each of AT already names: speculative, so one
  * cause is one blocker. 0, or 4. */
 static int cite_loads(vd_ctx *c, const char *address, const char *check, const char *subject, const strs *at,
-                      const char *text) {
+                      const char *why_at, const char *text) {
     vd_finding *f = vd_add(c->fs, address, check, subject, VD_SPECULATIVE);
-    return !f || vd_ev_list(f, "loads_finding_at", (const char *const *)at->v, at->n) || vd_remedy(f, VD_R_TOOL, text, 0) ||
+    return !f || (why_at[0] && vd_ev_unreported(f, "why_at", why_at)) || vd_ev_list(f, "loads_finding_at", (const char *const *)at->v, at->n) || vd_remedy(f, VD_R_TOOL, text, 0) ||
            vd_remedy_tool(f, "drydock-verdict") ? 4 : 0;
 }
 
@@ -117,13 +118,14 @@ static const char FAILED_REMEDY[] = "the loads finding says why its loads cannot
 
 /* The graph of the image at ADDR could not be read, for WHY: speculative, LEAD and WHY, citing the loads check's own
  * examined blocker there; examined when there is none. 0, or 4. */
-static int graph_failed(rt *s, const char *addr, const char *check, const char *lead, const char *why) {
+static int graph_failed(rt *s, const char *addr, const char *check, const char *lead, const char *why,
+                        const char *why_at) {
     char subject[4500];
-    if (!loads_blocks(s->c, addr, NULL)) return vd_not_examined(s->c, addr, check, why);
+    if (!loads_blocks(s->c, addr, NULL)) return vd_not_examined_at(s->c, addr, check, why, why_at[0] ? why_at : NULL);
     strs at = { NULL, 0, 0, 0 };
     strs_add(&at, addr);
     snprintf(subject, sizeof subject, "%s: %s", lead, why);
-    int rc = at.oom ? 4 : cite_loads(s->c, addr, check, subject, &at, FAILED_REMEDY);
+    int rc = at.oom ? 4 : cite_loads(s->c, addr, check, subject, &at, why_at, FAILED_REMEDY);
     strs_free(&at);
     return rc;
 }
@@ -167,10 +169,10 @@ static int cxx_root(rt *s, size_t mi, int h) {
     int out = 0;
     if (x.names.oom || x.where.oom) out = 4;
     else if (rc == MLD_MALFORMED || rc == MLD_UNREADABLE) {
-        char text[4400];
-        why_of(s, mi, &why, NULL, text, sizeof text);
-        out = vd_image_address(s->c->inv, mi, h, addr, sizeof addr) ? graph_failed(s, addr, "cxx-runtimes", "not counted", text)
-                                                                    : 4;
+        char text[4400], at[4096];
+        why_of(s, mi, &why, NULL, text, sizeof text, at);
+        out = vd_image_address(s->c->inv, mi, h, addr, sizeof addr)
+                  ? graph_failed(s, addr, "cxx-runtimes", "not counted", text, at) : 4;
     }
     else if (x.where.n > 1) {   /* MLD_UNRESOLVED too: what it did reach; the loads check owns what it did not */
         strs_sort(&x.names);
@@ -264,7 +266,7 @@ static int unread_needed(rt *s, size_t mi, const char *addr, const mwd_scan_info
     if (where.oom) rc = 4;
     else if (cited && where.n) {
         strs_sort(&where);
-        rc = cite_loads(s->c, addr, "weak-defs", subject, &where, UNREAD_REMEDY);
+        rc = cite_loads(s->c, addr, "weak-defs", subject, &where, "", UNREAD_REMEDY);
     } else rc = vd_not_examined(s->c, addr, "weak-defs", subject);
     strs_free(&where);
     return rc;
@@ -297,9 +299,9 @@ static int weak_defs(rt *s, size_t mi, int h) {
     if (x.floor.oom || x.loaders.oom || x.installs.oom || rc == MR_FAIL) {
         out = 4;   /* out of memory: the run's failure, which the driver says, never the image's */
     } else if (rc && info.graph_failed) {
-        char text[4400];
-        why_of(s, mi, &why, NULL, text, sizeof text);
-        out = graph_failed(s, addr, "weak-defs", "not compared", text);
+        char text[4400], at[4096];
+        why_of(s, mi, &why, NULL, text, sizeof text, at);
+        out = graph_failed(s, addr, "weak-defs", "not compared", text, at);
     } else if (rc && info.unread_needed) {
         out = unread_needed(s, mi, addr, &info, &x);
     } else if (rc) {

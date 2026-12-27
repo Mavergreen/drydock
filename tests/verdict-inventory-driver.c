@@ -4,7 +4,10 @@
  *   verdict-inventory-driver INPUT...
  * With --loads, the load graph of the image at ADDRESS read by name through the verdict's lookup (MLD_EXEC_SELF),
  * a row "INSTALL_NAME STATUS" per load, STATUS "found-folded" for one found only case-insensitively:
- *   verdict-inventory-driver --loads ADDRESS FLOOR INPUT... */
+ *   verdict-inventory-driver --loads ADDRESS FLOOR INPUT...
+ * With --why-at, "ADDRESS CHECK SUBJECT WHY_AT" for each finding of the loads and runtimes checks that has the
+ * unreported evidence why_at:
+ *   verdict-inventory-driver --why-at FLOOR EXPORTS INPUT... */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +15,7 @@
 #include <unistd.h>
 
 #include "loads.h"
+#include "verdict/checks.h"
 #include "verdict/inventory.h"
 #include "verdict/lookup.h"
 
@@ -49,6 +53,32 @@ static int loads(const char *address, const char *floor_path, const char *const 
     return rc;
 }
 
+static int why_at(const char *floor_path, const char *exports_path, const char *const *inputs, int n) {
+    vd_inventory inv;
+    vd_ctx c;
+    mld_floor *floor;
+    mld_exports *ex;
+    memset(&c, 0, sizeof c);
+    if (mld_floor_open(floor_path, &floor) != MLD_OK || mld_exports_open(exports_path, floor, &ex) != MLD_OK) return 1;
+    if (vd_inventory_build(inputs, n, &MW_DEFAULT_LIMITS, &inv) != MW_OK || !(c.fs = vd_findings_new())) return 1;
+    c.inv = &inv;
+    c.floor = floor;
+    c.ex = ex;
+    int rc = vd_check_loads(&c) || vd_check_runtimes(&c) || vd_findings_sort(c.fs);
+    for (size_t i = 0; !rc && i < vd_findings_n(c.fs); i++) {
+        const vd_finding *f = vd_finding_at(c.fs, i);
+        for (size_t k = 0; k < f->nev; k++)
+            if (!strcmp(f->ev[k].key, "why_at")) printf("%s\t%s\t%s\t%s\n", f->address, f->check, f->subject, f->ev[k].values[0]);
+    }
+    vd_deps_free(&c.deps);
+    free(c.judged);
+    vd_findings_free(c.fs);
+    vd_inventory_free(&inv);
+    mld_exports_free(ex);
+    mld_floor_free(floor);
+    return rc;
+}
+
 static void sub(const char *path) {
     unsigned char h[12];
     FILE *f = path ? fopen(path, "rb") : NULL;
@@ -65,6 +95,7 @@ static void put_rel(const vd_inventory *inv, const char *path) {
 
 int main(int argc, char **argv) {
     if (argc >= 5 && !strcmp(argv[1], "--loads")) return loads(argv[2], argv[3], (const char *const *)argv + 4, argc - 4);
+    if (argc >= 5 && !strcmp(argv[1], "--why-at")) return why_at(argv[2], argv[3], (const char *const *)argv + 4, argc - 4);
     vd_inventory inv;
     int rc = vd_inventory_build((const char *const *)argv + 1, argc - 1, &MW_DEFAULT_LIMITS, &inv);
     if (rc != MW_OK) { fprintf(stderr, "vd_inventory_build: %d\n", rc); vd_inventory_free(&inv); return 1; }

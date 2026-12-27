@@ -8,13 +8,18 @@
 static const char NONE_KNOWN[] = "the member could not be examined";
 
 int vd_not_examined(vd_ctx *c, const char *address, const char *check, const char *why) {
+    return vd_not_examined_at(c, address, check, why, NULL);
+}
+
+int vd_not_examined_at(vd_ctx *c, const char *address, const char *check, const char *why, const char *at) {
     size_t n = strlen(check) + strlen(why) + 3;
     char *subject = malloc(n);
     if (!subject) return 4;
     snprintf(subject, n, "%s: %s", check, why);
     vd_finding *f = vd_add(c->fs, address, "examined", subject, VD_BLOCKER);
     free(subject);
-    if (!f || vd_ev_str(f, "check", check) || vd_ev_str(f, "why", why) || vd_remedy(f, VD_R_NONE_KNOWN, NONE_KNOWN, 0))
+    if (!f || vd_ev_str(f, "check", check) || vd_ev_str(f, "why", why) || (at && vd_ev_unreported(f, "why_at", at)) ||
+        vd_remedy(f, VD_R_NONE_KNOWN, NONE_KNOWN, 0))
         return 4;
     return 0;
 }
