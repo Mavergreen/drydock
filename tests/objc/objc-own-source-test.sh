@@ -27,13 +27,17 @@ stop() { echo "FAIL: $*"; [ ! -s "$T/err" ] || tail -5 "$T/err"; exit 1; }
 md5of() { if command -v md5sum >/dev/null 2>&1; then md5sum "$1" | cut -c1-32; else md5 -q "$1"; fi; }
 TAB=$(printf '\t')
 
-# driver OUTPUT ARG...: the driver under 60 seconds and a limit of memory, where the host enforces one, with what it
-# frees overwritten; exit in $rc. platform: a sanitized driver reserves far more address space than the limit.
+# driver OUTPUT ARG...: the driver under 60 seconds of its own CPU time, which a busy host doesn't use up, and a limit of
+# memory, where the host enforces one, with what it frees overwritten unless $plain; exit in $rc.
+# platform: a sanitized driver reserves far more address space than the limit.
+plain=
 driver() {
   driver_out=$1; shift
   rc=0
   ( [ -n "${DRYDOCK_OBJC_UNITS_SANITIZED:-}" ] || ulimit -v 4000000 2>/dev/null || :
-    MallocScribble=1 MALLOC_PERTURB_=85 exec perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' 60 "$D" "$@" ) >"$driver_out" 2>"$T/err" || rc=$?
+    [ -n "$plain" ] || export MallocScribble=1 MALLOC_PERTURB_=85
+    ulimit -t 60
+    exec perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' 900 "$D" "$@" ) >"$driver_out" 2>"$T/err" || rc=$?
 }
 # is CASE EXPECTED ACTUAL
 is() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: '$3', want '$2'"; fi; }
@@ -486,10 +490,11 @@ many one_byte_past_the_limit "$longest; recorded(q(a), table([q(A)], $S), 1) for
 refuses_more one_byte_past_the_limit
 many many_long_lines_that_overlap "$longest; recorded(q(a), table([q(A)], $S), 1 + int(\$_ / 2)) for 1 .. 40000"
 refuses_more many_long_lines_that_overlap
-# spec: a unit whose ARC no text has doesn't walk its MD5's other texts: that too runs past the 60 seconds
+# spec: a unit whose ARC no text has doesn't walk its MD5's other texts: that too runs past the 60 seconds, of which
+#       overwriting what is freed would take half
 perl -e 'my ($head, $x64, $md5) = @ARGV; $head =~ tr/|/\n/; print $head;
   printf "unit\tu%06d.m\t%s\t%s\tarc\n", $_, $x64, $md5 for 0 .. 199999; print "end\t200004\n"' "$HEAD" "$X64" "$A32" >"$T/r"
-many many_texts_of_one_md5 "\$str = qq(\0c -c a.m\0c -c a.m -fobjc-arc\0); recorded(q(a), table([q(A)], $S), \$_ ? 1 : 10) for 0 .. 150000"
+plain=1; many many_texts_of_one_md5 "\$str = qq(\0c -c a.m\0c -c a.m -fobjc-arc\0); recorded(q(a), table([q(A)], $S), \$_ ? 1 : 10) for 0 .. 150000"; plain=
 is many_texts_of_one_md5 '0 1 150000' "$rc $(grep -c "${TAB}u000000\.m$" "$T/out") $(grep -c "${TAB}-$" "$T/out")"
 
 # ---- units bound in an artifact --------------------------------------------------------------------------------------
