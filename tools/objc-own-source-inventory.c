@@ -77,6 +77,7 @@ typedef struct {
     unsigned *supers; size_t nsupers, capsupers;   /* offsets of each `super`, and of the `[` before one, ascending */
     int directs;   /* whether a token could make a method direct */
     unsigned *cleanups; size_t ncleanups, capcleanups;   /* offsets of each cleanup attribute's name, ascending */
+    int cleanup_pragma;   /* whether one is in a #pragma, which gives it to variables anywhere */
     int declared;   /* whether these four are read */
     Method *methods; size_t nmethods, capmethods;
     Class *classes; size_t nclasses, capclasses;   /* each class that has a superclass */
@@ -163,6 +164,7 @@ static void scan_tokens(Unit *u) {
         if ((depth || scoped) && (!strcmp(s, "cleanup") || !strcmp(s, "__cleanup__"))) {
             u->cleanups = room(u->cleanups, u->ncleanups, &u->capcleanups, sizeof *u->cleanups);
             u->cleanups[u->ncleanups++] = p.offset;
+            u->cleanup_pragma |= p.line == directive_line;
         }
         scoped = !strcmp(s, "::");
         if (!strcmp(s, "(")) depth += depth || opening;
@@ -774,7 +776,7 @@ static void cleanup_row(Unit *u, CXCursor c, Place at) {
 static int has_cleanup(const Unit *u, unsigned from, unsigned to) {
     size_t i;
     for (i = 0; i < u->ncleanups && u->cleanups[i] < from; i++) ;
-    return i < u->ncleanups && u->cleanups[i] < to;
+    return u->cleanup_pragma || (i < u->ncleanups && u->cleanups[i] < to);
 }
 /* The loop's first call is at its `for`. Its later ones are at a braced body's `}`, or at `for` if the body is `;`. After
  * any other body they are wherever the compiler was last, which can be another send's position. A cleanup function of the

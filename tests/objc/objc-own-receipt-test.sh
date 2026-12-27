@@ -570,6 +570,19 @@ rows rows_forin_cleanup forin-cleanup <<R
 25:81|$CLEANED
 25:81|$CLEANED
 R
+# spec: a pragma puts the attribute where no loop holds it, so a unit with one blocks all its loops
+rows rows_forin_cleanup_by_pragma forin-cleanup-pragma <<R
+2:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+2:41|$CLEANED
+3:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+3:5|$CLEANED
+4:5|for-in|-|$NEXT|NSArray|typed|NSArray *
+4:21|$CLEANED
+4:29|$CLEANED
+4:21|message|-|count|NSArray|typed|NSArray *
+7:26|for-in|-|$NEXT|NSArray|typed|NSArray *
+7:44|$CLEANED
+R
 rows rows_protocol_methods protocol-methods <<'R'
 2:5|message|-|maybe|Own|protocol|id<Own>
 3:5|message|-|shout|Cast,Loud|protocol|id<Cast,Loud>

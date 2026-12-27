@@ -725,7 +725,7 @@ unit loose peer -DTYPE=NSSet -DCOUNT=loose_count -DSHARED=loose_shared -funsigne
 unit first folded -DFIRST; unit second folded -DSECOND=; unit static folded -DSECOND=static; unit web web
 unit tested stands; unit caller inlined -DCALLER -O2 -flto; unit callee inlined -DCALLEE -DMARK= -g0 -O2 -flto
 unit lost lost -mllvm -enable-tail-merge=0 -mllvm -sink-common-insts=0; unit protocols protocols
-unit nodebug inlined '-DMARK=__attribute__((nodebug,always_inline))' -O2; unit proxy stands -DPROXY; unit classed stands -DCLASS
+unit nodebug inlined '-DMARK=__attribute__((nodebug,always_inline))' -O2; unit pragma pragma -O2; unit proxy stands -DPROXY; unit classed stands -DCLASS
 set --; for u in "$C5"/*.m; do set -- "$@" --unit "$u"; done
 receipt "$T/close.receipt" "$@" --arc "$C5/arc.m"
 # the link's order isn't the labels'
@@ -771,6 +771,9 @@ is cleanup_function_at_an_empty_loop '0 of all' "$(cleaned _cleaned_empty)"
 linked nodebug '' nodebug
 closing nodebug
 is cleanup_function_with_nodebug '1 -NSArray own-source floor-supported of all' "$(cleaned _cleaned_body)"
+linked pragma '' pragma
+closing pragma
+is cleanup_function_given_by_a_pragma '1 -NSArray own-source floor-supported of all' "$(cleaned _pragmatic)"
 closing closing
 
 # open CASE FUNCTION SELECTOR WHY: the only such send, and what is said of it
