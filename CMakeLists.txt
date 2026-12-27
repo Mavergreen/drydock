@@ -659,9 +659,10 @@ drydock_add_test(NAME rosetta_free_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/t
 set_property(TEST rosetta_free_test APPEND PROPERTY LABELS not-in-guest)
 drydock_macos_test(exec_gate_rows_test "gated rows skip on an arm64-only host and fail in strict mode"
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/exec_gate_rows_test.sh" "${DRYDOCK_BIN}")
+# Defer an empty sysroot until after drydock_macos_test expands ARGN.
 drydock_macos_test(check_runs_gate_test "a configure-time run happens only where can_exec allows"
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_runs_gate_test.sh" "${CMAKE_COMMAND}" "${CMAKE_C_COMPILER}"
-          "${CMAKE_OSX_SYSROOT}" "${DRYDOCK_TEST_ARCH}")
+          "$<1:${CMAKE_OSX_SYSROOT}>" "${DRYDOCK_TEST_ARCH}")
 
 # No test builds or inspects a fixture with the host's compiler or binutils.
 # platform: host-agnostic -- scans the tests' own sources.
