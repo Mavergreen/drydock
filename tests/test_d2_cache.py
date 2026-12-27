@@ -1,3 +1,4 @@
+# platform: host-agnostic -- Python 3 standard library on macOS and Linux.
 """Synthetic v1 cache layouts for offline tests."""
 
 from pathlib import Path

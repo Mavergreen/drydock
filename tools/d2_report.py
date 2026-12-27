@@ -1,3 +1,4 @@
+# platform: host-agnostic -- Python 3 standard library on macOS and Linux.
 """Check staged Mavericks files and paired caches against independent evidence."""
 import argparse
 import hashlib

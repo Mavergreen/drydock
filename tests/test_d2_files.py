@@ -1,3 +1,4 @@
+# platform: host-agnostic -- Python 3 standard library on macOS and Linux.
 """Read-only D2 file evidence on synthetic universal dylibs."""
 
 import hashlib

@@ -1,3 +1,4 @@
+# platform: host-agnostic -- Python 3 standard library on macOS and Linux.
 """Synthetic v1 cache fixtures. No private binaries or signing keys."""
 import hashlib
 from pathlib import Path

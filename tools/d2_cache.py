@@ -1,3 +1,4 @@
+# platform: host-agnostic -- Python 3 standard library on macOS and Linux.
 """Read-only image lookup for staged Intel dyld v1 shared caches."""
 
 from bisect import bisect_left
