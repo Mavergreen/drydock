@@ -244,6 +244,7 @@ static const hs UNSIGN[] = { { "i386", TEXT_OFF, "9090" }, { "x86_64", TEXT_OFF 
                              { "i386", 16, "02000000b4000000" }, { "x86_64", 16, "02000000e0000000" } };
 
 static int count_calls(int idx, void *ctx) { (void)idx; (*(int *)ctx)++; return 0; }
+static int fail_on_0(int idx, void *ctx) { (void)ctx; return idx == 0; }
 static int fail_on_1(int idx, void *ctx) { (void)ctx; return idx == 1; }
 static int lock_on_1(int idx, void *ctx) { if (idx == 1) chmod((const char *)ctx, 0555); return idx == 1; }
 static int truncate_on_1(int idx, void *ctx) {
@@ -282,7 +283,7 @@ int main(void) {
     b0 = get_file(p, &n0);
     manifest(&m[0], p, "/System/Library/A", UNSIGN, 4, "removed", 0);
     CHECK(run(DP_STATUS, m, 1, root) == 0 && strstr(OUT, " base ") && strstr(OUT, p));
-    CHECK(run(DP_APPLY, m, 1, root) == 0);
+    CHECK(run(DP_APPLY, m, 1, root) == 0 && !*ERR);   /* under a root, no word about the shared cache */
     hash_of(p, h0);
     CHECK(!strcmp(h0, m[0].result));
     CHECK(run(DP_STATUS, m, 1, root) == 0 && strstr(OUT, " patched ") && strstr(OUT, m[0].result));
@@ -523,6 +524,19 @@ int main(void) {
         }
         CHECK(run(DP_STATUS, m, 1, NULL) == 0 && strstr(OUT, " base "));
         CHECK(run(DP_STATUS, m, 1, "") == 0 && strstr(OUT, " base "));
+        /* without a root, a change ends with one line on stderr: rebuild the shared cache, then restart */
+        {
+            const char *note = "sudo update_dyld_shared_cache -force";
+            CHECK(run(DP_VERIFY, m, 1, NULL) == 0 && !*ERR);
+            commit_hook = fail_on_0;
+            CHECK(run(DP_APPLY, m, 1, NULL) == 1 && !strstr(ERR, note));
+            CHECK(run(DP_APPLY, m, 1, NULL) == 0 && strstr(ERR, note) && strstr(ERR, "restart"));
+            CHECK(strchr(ERR, '\n') == ERR + strlen(ERR) - 1);
+            CHECK(!strstr(OUT, note));
+            CHECK(run(DP_APPLY, m, 1, NULL) == 0 && !*ERR);   /* already applied: nothing changed */
+            CHECK(run(DP_REMOVE, m, 1, "/") == 0 && strstr(ERR, note));   /* "/" is no root either */
+            CHECK(run(DP_REMOVE, m, 1, NULL) == 0 && !*ERR);
+        }
         dp_free(&m[0]);
         /* ...so a target through a symlinked component is refused: conf-link, since
          * $TMPDIR need not hold one (platform: Linux's /__w/_temp holds none) */
