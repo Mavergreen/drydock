@@ -2,7 +2,8 @@
 # platform: host-agnostic -- no network, no Apple bytes
 #   usage: patch_originals_table_test.sh
 #          tests/patch/apple-packages.txt and originals.txt are well formed, every manifest has exactly one
-#          originals.txt row for its target, and that row's BASE-SHA256 is the manifest's `base`
+#          originals.txt row for its target, and that row's BASE-SHA256 is the manifest's `base`;
+#          and no manifest leaves a stale signature
 set -eu
 passed=
 trap 'rc=$?; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
@@ -48,6 +49,10 @@ for m in "$P"/manifests/*.dpatch; do
   rows="$(grep -v '^#' "$P/originals.txt" | awk -v t="$t" '$1 == t' | wc -l)"
   [ "$rows" -eq 1 ] || fail "$m: $rows originals.txt rows for $t"
   [ "$(grep -v '^#' "$P/originals.txt" | awk -v t="$t" '$1 == t { print $4 }')" = "$b" ] || fail "$m: originals.txt BASE differs from the manifest's base"
+  # A system library whose signature is stale is killed on 10.9 in every process that asks for valid pages
+  # (loginwindow, for one), and a Mac with one has no desktop: docs/codesign-order.md.
+  sig="$(awk '$1 == "signature" { print $2 }' "$m")"
+  case "$sig" in removed|unchanged) ;; *) fail "$m: signature '$sig': a shipped patch must not leave a stale signature" ;; esac
   n=$((n + 1))
 done
 [ "$(grep -vc '^#' "$P/originals.txt")" -eq "$n" ] || fail "originals.txt has rows no manifest names"

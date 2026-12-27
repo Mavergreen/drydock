@@ -1,11 +1,17 @@
 # Wowfunhappy's patch, transcribed into drydock-patch's manifest format.
+# The last group is ours, not Wowfunhappy's: it drops the code signature, which the other hunks make stale.
+# Without that group the result is Wowfunhappy's own patched file, sha256 58478768a927c1a6349b9d60f844c52a9adafdf3dbe88479c4d2b051fc8dc3a4.
 format drydock-patch 1
 target /System/Library/Frameworks/CoreGraphics.framework/Versions/A/Resources/libJBIG2.A.dylib
 source Wowfunhappy CC0:2026-12-25
 base sha256 8d5b5f22c10f0453f2f753bc2615b34a0a8f2ad8b8a2ff0cf9114ce353142af1 13F1911
-result sha256 58478768a927c1a6349b9d60f844c52a9adafdf3dbe88479c4d2b051fc8dc3a4
-signature stale
+result sha256 2ea6cc76452d51844f066218b32918a0cf811addcdf0bc79e31954b8951b69f3
+signature removed
 group CVE-2021-30860 CVE-2021-30919
 hunk i386 0x480c 8578fdffff034608898578fdffff 4608018578fdffff0f82ce010000
 hunk x86_64 0xc86f 909090909090909090909090909090 4403730c0f82348affffe90a89ffff
 hunk x86_64 0x5169 4403730ceb19 e90177000090
+# Ours: one load command fewer, LC_CODE_SIGNATURE, the last (docs/codesign-order.md says why).
+group
+hunk i386 0x10 13000000a0060000 1200000090060000
+hunk x86_64 0x10 1300000068070000 1200000058070000
