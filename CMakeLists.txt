@@ -343,7 +343,8 @@ target_compile_options(drydock_verdict_objc PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(drydock_verdict_objc PRIVATE drydock_jansson)
 # Info.plist, nibs, Assets.car and Electron; nibs through drydock-resources' own main, compiled a second time as
 # resources_main for a forked child.
-add_library(drydock_verdict_members OBJECT src/verdict/xmlplist.c src/verdict/check_members.c src/verdict/check_electron.c)
+add_library(drydock_verdict_members OBJECT src/verdict/plist.c src/verdict/xmlplist.c src/verdict/check_members.c
+  src/verdict/check_electron.c)
 target_include_directories(drydock_verdict_members PRIVATE src src/resources)
 set_target_properties(drydock_verdict_members PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock_verdict_members PRIVATE -O2 -Wall -Wextra -Werror)

@@ -5,8 +5,7 @@
 #define _DARWIN_C_SOURCE
 #include "checks.h"
 #include "child.h"
-#include "xmlplist.h"
-#include "resources/asciiplist.h"
+#include "plist.h"
 #include "resources/bplist.h"
 #include "resources/findings.h"
 #include "script.h"
@@ -85,44 +84,16 @@ static int said_stage(void) {
     return VD_SAID;
 }
 
-/* A property list in any of its three forms: binary, XML or the old ASCII one. */
-static int read_plist(const uint8_t *b, size_t n, BpNode **root, char *why, size_t whysz) {
-    if (n >= 6 && !memcmp(b, "bplist", 6)) return bp_read(b, n, root, why, whysz);
-    size_t k = n >= 3 && !memcmp(b, "\xef\xbb\xbf", 3) ? 3 : 0;
-    while (k < n && (b[k] == ' ' || b[k] == '\t' || b[k] == '\n' || b[k] == '\r')) k++;
-    if (k < n && b[k] == '<') return vd_xmlplist_read(b, n, root, why, whysz);
-    return ap_read(b, n, root, why, whysz);
-}
-
-/* The value of KEY in DICT, its last entry as CoreFoundation keeps it, or NULL. */
-static BpNode *last_get(const BpNode *dict, const char *key) {
-    BpNode *v = NULL;
-    size_t kl = strlen(key);
-    for (size_t i = 0; i < bp_count(dict); i++) {
-        size_t l;
-        const uint8_t *k = bp_bytes(bp_key_at(dict, i), &l);
-        if (l == kl && !memcmp(k, key, l)) v = bp_value_at(dict, i);
-    }
-    return v;
-}
-
-/* A string node's text, NULL when it is not a string or holds NUL. */
-static const char *string_of(const BpNode *v) {
-    size_t l;
-    const char *s = v && bp_type(v) == BP_STRING ? (const char *)bp_bytes(v, &l) : NULL;
-    return s && strlen(s) == l ? s : NULL;
-}
-
 static vd_finding *add(vd_ctx *c, const char *address, const char *check, const char *subject, vd_severity sev) {
     return vd_add(c->fs, address, check, subject, sev);
 }
 
 static int by_arch(vd_ctx *c, const char *address, const BpNode *a) {
     int strings = bp_type(a) == BP_DICT;
-    for (size_t i = 0; strings && i < bp_count(a); i++) strings = string_of(bp_value_at(a, i)) != NULL;
+    for (size_t i = 0; strings && i < bp_count(a); i++) strings = vd_plist_string(bp_value_at(a, i)) != NULL;
     if (!strings)
         return add(c, address, "info-plist", "LSMinimumSystemVersionByArchitecture is not a dictionary of strings", VD_NOTE) ? 0 : 4;
-    const char *v = string_of(last_get(a, "x86_64"));
+    const char *v = vd_plist_string(vd_plist_last(a, "x86_64"));
     uint32_t ver;
     if (!v) return 0;
     if (ms_parse_version(v, &ver, NULL) != 0)
@@ -143,7 +114,7 @@ static int addr_cmp(const void *a, const void *b) {
  * problem: that link's note becomes this blocker. */
 static int bundle_executable(vd_ctx *c, const vd_member **sorted, const char *address, const BpNode *root) {
     static const char contents[] = "/Contents/";
-    const char *e = string_of(last_get(root, "CFBundleExecutable"));
+    const char *e = vd_plist_string(vd_plist_last(root, "CFBundleExecutable"));
     size_t dl = (size_t)(base_name(address) - address), cl = sizeof contents - 1;   /* through Contents/ */
     if (!e || !*e || strchr(e, '/') || dl <= cl || strncmp(address + dl - cl, contents, cl)) return 0;
     size_t n = dl + 6 + strlen(e) + 1;
@@ -199,13 +170,13 @@ static int info_plist_read(vd_ctx *c, const vd_member **sorted, size_t mi, size_
     if (r > 0) return vd_not_examined(c, m->address, "info-plist", "larger than 64 MiB");
     BpNode *root;
     char why[256];
-    r = read_plist(b, n, &root, why, sizeof why);
+    r = vd_plist_read(b, n, &root, why, sizeof why);
     free(b);
     if (r) return !strcmp(why, "out of memory") ? 4 : vd_not_examined(c, m->address, "info-plist", why);
     if (bp_type(root) != BP_DICT) { bp_free(root); return vd_not_examined(c, m->address, "info-plist", "the property list is not a dictionary"); }
     int rc = bundle_executable(c, sorted, m->address, root);
-    BpNode *v = last_get(root, "LSMinimumSystemVersion"), *a = last_get(root, "LSMinimumSystemVersionByArchitecture");
-    const char *s = string_of(v);
+    BpNode *v = vd_plist_last(root, "LSMinimumSystemVersion"), *a = vd_plist_last(root, "LSMinimumSystemVersionByArchitecture");
+    const char *s = vd_plist_string(v);
     uint32_t ver = 0;
     if (rc) ;
     else if (v && bp_type(v) != BP_STRING) rc = vd_not_examined(c, m->address, "info-plist", "LSMinimumSystemVersion is not a string");
@@ -261,10 +232,10 @@ size_t vd_bundle_main(const vd_ctx *c, vd_lookup *l, const char *b, size_t bl, s
             BpNode *root;
             char why[256];
             if (read_staged(inv->m[from].staged, &buf, &n) != 0) { unreadable = 1; continue; }
-            int bad = read_plist(buf, n, &root, why, sizeof why);
+            int bad = vd_plist_read(buf, n, &root, why, sizeof why);
             free(buf);
             if (bad) { unreadable = 1; continue; }
-            const char *e = bp_type(root) == BP_DICT ? string_of(last_get(root, "CFBundleExecutable")) : NULL;
+            const char *e = bp_type(root) == BP_DICT ? vd_plist_string(vd_plist_last(root, "CFBundleExecutable")) : NULL;
             if (!e || !*e || strchr(e, '/')) e = "";
             if (!ncand++) {
                 if (!(first = strdup(e))) unreadable = 1;
@@ -296,10 +267,10 @@ int vd_plist_dyld_env(const vd_member *m) {
     BpNode *root;
     char why[256];
     if (!m->staged || read_staged(m->staged, &buf, &n) != 0) return -1;
-    int bad = read_plist(buf, n, &root, why, sizeof why), r = 0;
+    int bad = vd_plist_read(buf, n, &root, why, sizeof why), r = 0;
     free(buf);
     if (bad) return -1;
-    const BpNode *env = bp_type(root) == BP_DICT ? last_get(root, "LSEnvironment") : NULL;
+    const BpNode *env = bp_type(root) == BP_DICT ? vd_plist_last(root, "LSEnvironment") : NULL;
     for (size_t i = 0; env && bp_type(env) == BP_DICT && i < bp_count(env) && !r; i++) {
         size_t l;
         const uint8_t *k = bp_bytes(bp_key_at(env, i), &l);
