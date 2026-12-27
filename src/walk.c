@@ -216,7 +216,9 @@ static int open_ar(walker *w, const char *addr, const uint8_t *p, size_t n, unsi
     if (r != 0) {
         snprintf(why, sizeof why, "malformed archive: %s", reason);
         m->problem = why;
-        return mwi_emit(w, m);
+        int rc = mwi_emit(w, m);
+        m->problem = NULL;
+        return rc;
     }
     mw_child *kids = calloc(a.n ? a.n : 1, sizeof *kids);
     size_t k = 0;
