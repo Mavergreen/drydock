@@ -1897,6 +1897,7 @@ static void write_report(Out *o, ObjcAnalysis *a, const char *mode, const char *
     }
     if (a->own) {
         raw(o, ", "); jstr(o, "a send closed by the artifact's own source has the static type that source gives its receiver: a wrong type or cast there is believed, as is an object passed as id<P> that lacks a method P requires");
+        raw(o, ", "); jstr(o, "the own source is taken from the object files that the .dSYM was made from: where one was rebuilt after the link, its types are another build's, and nothing here shows it");
         raw(o, ", "); jstr(o, "both sends of d[x][y] stay open: they share one place, and the own source can't tell them apart");
     }
     if (a->map) {

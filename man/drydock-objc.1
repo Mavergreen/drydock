@@ -328,12 +328,13 @@ An \fBinlined_path\fR the \fB\&.dSYM\fR does not confirm, or any \fBinlined_path
 A compiled send often doesn\(aqt say which class it goes to, and stays \fBunresolved\fR.
 The source does say.
 \fBown\-receipt\fR writes down the static type of every receiver in the artifact\(aqs preprocessed source.
-\fBanalyze \-\-own\-source\-receipt FILE\fR, which needs \fB\-\-dsym\fR, closes a send from that type when the \fB\&.dSYM\fR proves that this text was compiled into the artifact.
+\fBanalyze \-\-own\-source\-receipt FILE\fR, which needs \fB\-\-dsym\fR, closes a send from that type when the \fB\&.dSYM\fR shows that the object files it was made from were compiled from this text.
 .PP
 Preprocess each source file, compile the output, and give \fBown\-receipt\fR the same output.
 For \fBa.m\fR, and \fBb.m\fR which uses ARC, with \fB$CLANG\fR the directory that holds clang 22\(aqs \fBbin\fR and \fBlib\fR, and \fB$SDK\fR the 10.9 SDK:
 .PP
 .nf
+PATH="$CLANG/bin:$PATH"
 FLAGS="\-Os \-w \-gdwarf\-5 \-grecord\-command\-line"
 FLAGS="$FLAGS \-mllvm \-enable\-tail\-merge=0 \-mllvm \-sink\-common\-insts=0"
 mkdir build app
@@ -351,6 +352,12 @@ drydock\-objc analyze \-\-artifact app/a \-\-root app \-\-dsym a.dSYM \-\-own\-s
 .fi
 .PP
 The rules for the build:
+.IP \[bu] 2
+Use the \fBclang\fR and \fBdsymutil\fR of the clang 22 that \fB\-\-clang\-prefix\fR names, as the first command arranges.
+Where a compiler puts a send in the \fB\&.dSYM\fR was measured for that one alone, and \fBanalyze\fR does not notice another.
+.IP \[bu] 2
+Make the \fB\&.dSYM\fR right after the link, from the same object files, best in the same build rule as the link.
+\fBdsymutil\fR does not notice an object rebuilt since; the types would then be another build\(aqs, and \fBanalyze\fR cannot tell.
 .IP \[bu] 2
 Give \fB\-D\fR, \fB\-U\fR, \fB\-include\fR and the like when preprocessing, never when compiling.
 .IP \[bu] 2
@@ -376,7 +383,9 @@ Any flag that \fBanalyze\fR does not know to be harmless leaves the unit unbound
 Do not remove local symbols before the \fB\&.dSYM\fR is made: not with \fB\-Wl,\-x\fR, not with \fBstrip\fR, not with \fBld \-r \-x\fR.
 Without them, \fBanalyze\fR cannot see that the linker folded two functions into one.
 With no local symbol left it closes nothing, but it does not notice when only some are gone.
-\fBstrip \-x\fR and \fBstrip \-S\fR after the \fB\&.dSYM\fR is made do no harm.
+.IP \[bu] 2
+Analyze before \fBstrip \-x\fR or a full \fBstrip\fR, which take away the symbols of methods and static functions; the receipt closes no send in those.
+\fBstrip \-S\fR after the \fB\&.dSYM\fR is made does no harm.
 .IP \[bu] 2
 Linking with \fB\-\-icf=all\fR or \fB\-\-icf=safe\fR can make \fB\-\-dsym\fR exit 4 as \fBdsym\-mismatch\fR, when folded functions have different names in the \fB\&.dSYM\fR and the artifact.
 .PP

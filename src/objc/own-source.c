@@ -307,10 +307,10 @@ static int why_not(char *why, size_t whysz, const char *fmt, ...) {
     return -1;
 }
 
-/* What own-receipt's own parse makes no difference of: the text includes nothing and has no directive but #pragma. */
 /* The word itself; anything that starts with it; it and a version, digits and dots; it and a next word; no such start. */
 enum { ALONE, JOINED, VERSIONED, VALUE, REFUSED };
 typedef struct { const char *word; int how; const char *value[2]; } OwnFlag;
+/* What own-receipt's own parse makes no difference of: the text includes nothing and has no directive but #pragma. */
 static const OwnFlag OWN_FLAGS[] = {
     {"-Wp,", REFUSED, {0}}, {"-Wa,", REFUSED, {0}}, {"-ObjC", REFUSED, {0}}, {"-Wwrite-strings", REFUSED, {0}},
     {"-W", JOINED, {0}}, {"-O", JOINED, {0}},
@@ -549,6 +549,7 @@ static const ObjcOwnRow *row_of(const ObjcAnalysis *a, const ObjcSend *s, const 
     if (slice == a->dsym->nslices) { why_not(why, whysz, "the .dSYM lacks its slice"); return NULL; }
     d = &a->dsym->slices[slice];
     if (e->chain_ambiguous) { why_not(why, whysz, "the .dSYM has two functions, or two inlined copies, at its address"); return NULL; }
+    if (!e->function) { why_not(why, whysz, "the artifact has no symbol at its function's start, as after strip -x: analyze it before it is stripped"); return NULL; }
     if (!e->nchain) { why_not(why, whysz, "the .dSYM has no function at its address"); return NULL; }
     if (!d->has_locals) { why_not(why, whysz, "the .dSYM has no local symbols, so two functions could be folded into this one"); return NULL; }
     if ((symbols = symbols_of(d, e)) != 1) {

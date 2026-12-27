@@ -606,10 +606,10 @@ left assembly_unit assembled 'it has no line table that names a file' s
 is no_other_unit_is_unbound 16 "$(wc -l <"$T/unbound" | tr -d ' ')"
 is receipt_is_named_by_its_sha256 1 "$(grep -c "\"own_source_receipt\": {\"sha256\": \"$(if command -v sha256sum >/dev/null 2>&1; then sha256sum "$T/all.receipt"; else shasum -a 256 "$T/all.receipt"; fi | cut -c1-64)\"" "$T/report")"
 
-# spec: where no row closes a send, the option adds its input, two limits, its count and a clause to an open send's reason, and nothing else
+# spec: where no row closes a send, the option adds its input, three limits, its count and a clause to an open send's reason, and nothing else
 sed -e '/^send/d' -e '$d' "$T/all.receipt" >"$T/r"; ended
 analyze all --dsym "$T/all.dSYM" --own-source-receipt "$T/r"
-sed -e 's/, "own_source_receipt": {.*, "closed": 0}//' -e 's/, "a send closed by the artifact.s own source [^"]*", "both sends of d\[x\]\[y\] [^"]*"//' -e 's/, "own-source": 0//' \
+sed -e 's/, "own_source_receipt": {.*, "closed": 0}//' -e 's/, "a send closed by the artifact.s own source [^"]*", "the own source is [^"]*", "both sends of d\[x\]\[y\] [^"]*"//' -e 's/, "own-source": 0//' \
   -e 's/; own source: [^";)]*//' "$T/report" >"$T/stripped"
 if [ "$rc" = 0 ] && cmp -s "$T/without" "$T/stripped" && [ "$(grep -c '; own source: ' "$T/report")" = 21 ] && ! grep -E 'own.source' "$T/without" >/dev/null
 then pass option_adds_its_own_alone; else fail option_adds_its_own_alone; fi
@@ -683,22 +683,25 @@ is option_given_twice 2 "$rc"
 # spec: man/drydock-objc.1 -- the commands of "Types from the artifact's own source", run as printed, close every send of a
 #       program that keeps to that section's advice, one unit of it ARC
 DOC=$T/documented
-mkdir -p "$DOC/bin"
+mkdir -p "$DOC/bin" "$DOC/clang22/bin"
+ln -s "$RECEIPT_CLANG/lib" "$DOC/clang22/lib"
 cp "$HERE/fixtures/own-source/documented/"*.m "$DOC/"
-printf '#!/bin/sh\nexec "%s" "$@"\n' "$CC" >"$DOC/bin/clang"
-printf '#!/bin/sh\nexec "%s" "$@"\n' "$DSYMUTIL" >"$DOC/bin/dsymutil"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$CC" >"$DOC/clang22/bin/clang"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$DSYMUTIL" >"$DOC/clang22/bin/dsymutil"
+# another clang is the first that PATH has, until the page's commands say otherwise
+for x in clang dsymutil; do printf '#!/bin/sh\necho "another %s" >&2\nexit 1\n' "$x" >"$DOC/bin/$x"; done
 # a build tree has no installed reference set
 cat >"$DOC/bin/drydock-objc" <<EOF
 #!/bin/sh
 [ "\$1" != analyze ] || set -- "\$@" --references "$ROOT/reference/objc"
 exec "$DRYDOCK_OBJC" "\$@"
 EOF
-chmod +x "$DOC/bin/"*
+chmod +x "$DOC/bin/"* "$DOC/clang22/bin/"*
 awk '/^\.SS / { here = /own source$/ } here && /^\.nf$/ { on = 1; next } /^\.fi$/ { on = 0 } here && on' "$ROOT/man/drydock-objc.1" |
   sed -e 's/\\-/-/g' -e 's/\\(aq/'"'"'/g' -e 's/\\(ha/^/g' >"$DOC/commands"
 is the_page_shows_a_build '2 1 1 1 1' "$(for c in '^clang.* -c ' '^clang.*-framework' '^dsymutil' '^drydock-objc own-receipt' '^drydock-objc analyze'; do grep -c -e "$c" "$DOC/commands" || :; done | tr '\n' ' ' | sed 's/ $//')"
 rc=0
-( cd "$DOC" && PATH=$DOC/bin:/usr/bin:/bin CLANG=$RECEIPT_CLANG SDK=$SDK sh -eu commands ) >"$T/out" 2>"$T/err" || rc=$?
+( cd "$DOC" && PATH=$DOC/bin:/usr/bin:/bin CLANG=$DOC/clang22 SDK=$SDK sh -eu commands ) >"$T/out" 2>"$T/err" || rc=$?
 cp "$DOC/a.json" "$T/report" 2>/dev/null || :
 is the_documented_build_passes_strict '0 2 16' "$rc $(bound) $(grep -c '"receiver_closure": "own-source".*"verdict": "floor-supported"' "$T/report" || :)"
 # spec: the page's edit of the ARC unit is of the SDK's text alone, and gives the code that the original gives; without it, the text doesn't compile
@@ -833,10 +836,10 @@ is downcast_wins_over_declared_type '-NSString downcast floor-supported' "$(send
 is class_receiver_of_root_instance_method_agrees '+NSString measured floor-supported' "$(sends _class_receiver respondsToSelector:)"
 is own_subclass_against_floor_superclass_agrees '-AgreeView measured floor-supported' "$(sends _subclass_as_ancestor display)"
 
-# spec: the count, the two limits and the closure's name are there with the option, and only then
+# spec: the count, the three limits and the closure's name are there with the option, and only then
 N=$(grep -c '"receiver_closure": "own-source"' "$T/report") || :
 is closed_is_counted "$N $N" "$(sed -n 's/.*"own_source_receipt": {.*, "closed": \([0-9]*\)}.*/\1/p' "$T/report") $(sed -n 's/.*"R3": [0-9]*, "own-source": \([0-9]*\)}.*/\1/p' "$T/report")"
-limits() { grep -c 'a wrong type or cast there is believed, as is an object passed as id<P> that lacks a method P requires", "both sends of d\[x\]\[y\] stay open' "$T/report" || :; }
+limits() { grep -c 'a wrong type or cast there is believed, as is an object passed as id<P> that lacks a method P requires", "the own source is taken from the object files that the .dSYM was made from: where one was rebuilt after the link, its types are another build.s, and nothing here shows it", "both sends of d\[x\]\[y\] stay open' "$T/report" || :; }
 W=$(limits)
 cp "$T/report" "$T/closing.report"
 analyze closing --dsym "$T/closing.dSYM"
@@ -1005,6 +1008,26 @@ more rows_to_the_limit 4095 'NSCopying;-;copyWithZone:;required'; is protocol_ro
 more rows_past_it 4096 'NSCopying;-;copyWithZone:;required'; stays protocol_rows_past_the_limit _required_method copyWithZone: 'id<NSCopying>'
 more names_to_the_limit 63 'NSCopying;-;Empty#;inherits'; is inherited_protocols_to_the_limit "$COPY" "$(sends _required_method copyWithZone:)"
 more names_past_it 64 'NSCopying;-;Empty#;inherits'; stays inherited_protocols_past_the_limit _required_method copyWithZone: 'id<NSCopying>'
+
+# ---- an artifact that was stripped after its .dSYM was made
+
+unit hidden folded -DFIRST -fvisibility=hidden
+linked shipped '' closes hidden
+# sites FUNCTION SELECTOR: the address of its first such send; at_site ADDRESS: that send's function, closure and why
+sites() { grep -F "\"function\": \"$1\"" "$T/report" | grep -F "\"selector\": \"$2\"" | sed 's/.*"site": "\([^"]*\)".*/\1/' | head -1; }
+at_site() { grep -F "\"site\": \"$1\"" "$T/report" | perl -ne '/"function": (null|"[^"]*").*"receiver_closure": (null|"[^"]*")/; $c = "$1 $2"; $w = /; own source: ([^"]*)"/ ? $1 : "-"; print "$c $w"'; }
+receipt "$T/shipped.receipt" --unit "$C5/closes.m" --unit "$C5/hidden.m"
+shipped() { analyze shipped --dsym "$T/shipped.dSYM" --own-source-receipt "$T/shipped.receipt"; }
+shipped; is shipped_closes "0 2" "$rc $(bound)"
+METHOD=$(sites '-[MyView lengths:]' length); HIDDEN=$(sites _first count); GLOBAL=$(sites _later containsString:)
+cp "$T/app/shipped" "$T/unstripped"
+"$STRIP" -S "$T/app/shipped"; shipped
+is strip_of_debug_symbols_does_no_harm '"-[MyView lengths:]" "own-source" -|"_first" "own-source" -' "$(at_site "$METHOD")|$(at_site "$HIDDEN")"
+cp "$T/unstripped" "$T/app/shipped"; "$STRIP" -x "$T/app/shipped"; shipped
+NOSYMBOL="the artifact has no symbol at its function's start, as after strip -x: analyze it before it is stripped"
+is stripped_method_says_so "null null $NOSYMBOL" "$(at_site "$METHOD")"
+is stripped_function_says_so "null null $NOSYMBOL" "$(at_site "$HIDDEN")"
+is a_global_function_survives_strip_x '"_later" "own-source" -' "$(at_site "$GLOBAL")"
 
 # ---- sends in doubt
 
