@@ -82,6 +82,9 @@ def verify_cache(data):
     if len(data) < 56:
         raise ValueError("truncated cache header")
     limit, length = struct.unpack_from("<QQ", data, 40)
+    # dyld-239.4, launch-cache/dyld_cache_format.h: zero means through EOF.
+    if length == 0 and limit < len(data):
+        length = len(data) - limit
     if not limit or limit % PAGE or limit + length != len(data):
         raise ValueError("invalid cache signature extent")
     blobs = _directory(data, limit)

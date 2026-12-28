@@ -49,11 +49,26 @@ echo "five files $expected"
 for manifest do
   path=$(sed -n 's/^target //p' "$manifest")
   stat -f '%u %g %Sp %z %N' "$path" >>"$phase.meta"
-  ls -ldeO@ "$path" >>"$phase.extended"
+  # Compare actual attributes separately from timestamps and file flags.
+  stat -f '%f' "$path" >"$phase.$(basename "$path").flags"
+  stat -f '%m' "$path" >"$phase.$(basename "$path").mtime"
+  ls -lde "$path" >listing
+  sed '1d' listing >"$phase.$(basename "$path").acl"
+  xattr -lx "$path" >"$phase.$(basename "$path").xattrs"
+  if test "$phase" = restored; then
+    for field in flags mtime acl xattrs; do
+      name=$(basename "$path")
+      if cmp -s "base.$name.$field" "restored.$name.$field"; then
+        echo "metadata $name $field same"
+      else
+        echo "metadata $name $field changed"
+      fi
+    done
+  fi
 done
 if test "$phase" = restored; then
   cmp -s base.meta restored.meta && echo 'owner group mode size restored' || exit 1
-  cmp -s base.extended restored.extended && echo 'extended listing identical' || echo 'extended listing changed'
+  echo 'metadata comparison complete'
 fi
 /usr/bin/python -B tests/cache-layout.py "$state" >"$phase.report"
 cat "$phase.report"
