@@ -66,7 +66,9 @@ with 4 KiB pages and contiguous or mapping-aligned scatter coverage.
 Mavericks can record a [signature extending to EOF](https://github.com/apple-oss-distributions/dyld/blob/dyld-239.4/launch-cache/dyld_cache_format.h#L41)
 with size zero. For a [header-bearing `__TEXT` at file offset zero](https://github.com/apple-oss-distributions/dyld/blob/dyld-239.4/launch-cache/update_dyld_shared_cache.cpp#L1781-L1785),
 the verifier uses the cache mapping to locate the segment.
-Other formats may be refused. The verifier does not authenticate CMS or
+Mavericks can also retain the [original size of a shared `__LINKEDIT`](https://github.com/apple-oss-distributions/dyld/blob/dyld-239.4/launch-cache/update_dyld_shared_cache.cpp#L1987-L2008)
+after packing it. The verifier checks its starting location and excludes
+that segment from observations. Other formats may be refused. The verifier does not authenticate CMS or
 establish signer trust. External verdicts are reported separately.
 
 A snapshot cannot show which library a process loaded. Review timestamped

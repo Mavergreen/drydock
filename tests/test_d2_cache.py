@@ -115,6 +115,32 @@ class CacheTest(unittest.TestCase):
         self.assertEqual(cache.locate(PATH, UUID, 12288 + 127, 1), 8192 + 127)
         self.invalid(data, offset=12288 + 128)
 
+    def test_optimized_linkedit_is_not_an_observation_range(self):
+        data = make_cache("x86_64", [PATH])
+        data.extend(bytes(4096))
+        pack_into("<I", data, 20, 2)
+        pack_into("<3Q2I", data, 160, VM + 16384, 4096, 8192, 1, 1)
+        count, length = unpack_from("<II", data, 4096 + 16)
+        pack_into("<II", data, 4096 + 16, count + 1, length + 72)
+        cmd = 4096 + 32 + length
+        pack_into("<II16s4Q4I", data, cmd, 0x19, 72, b"__LINKEDIT",
+                  VM + 16384, 8192, 8192, 8192, 1, 1, 0, 0)
+        cache = Cache(bytes(data), "x86_64")
+        self.assertEqual(cache.locate(PATH, UUID, 512, 2), 4608)
+        self.invalid(data, offset=12288)
+        self.invalid(data, offset=12288 + 4096)
+        pack_into("<I", data, cmd + 60, 3)
+        self.invalid(data)
+        pack_into("<I", data, cmd + 60, 1)
+        pack_into("<Q", data, cmd + 32, 12288)
+        self.invalid(data)
+        pack_into("<Q", data, cmd + 32, 8192)
+        pack_into("<Q", data, cmd + 40, 8000)
+        self.invalid(data)
+        pack_into("<Q", data, cmd + 40, 8192)
+        pack_into("<16s", data, cmd + 8, b"__DATA")
+        self.invalid(data)
+
     def test_overlapping_mapping(self):
         for address, file_offset in ((VM, 8192), (VM + 8192, 4096)):
             data = make_cache("x86_64", [PATH])
