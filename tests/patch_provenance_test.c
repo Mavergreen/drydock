@@ -8,8 +8,10 @@
 int main(void) {
     char *labels[] = {"A", "", "A", "\t\n%\303\251"};
     dp_group groups[] = {{"private", labels, 4}, {NULL, NULL, 0}, {NULL, NULL, 0}};
-    dp_hunk hunks[4] = {{0}};
-    dp_manifest m = {0};
+    dp_hunk hunks[4];
+    dp_manifest m;
+    memset(hunks, 0, sizeof hunks);
+    memset(&m, 0, sizeof m);
     FILE *out = tmpfile();
     char buf[1024];
     const char expected[] =
