@@ -10,11 +10,10 @@ set(CMAKE_C_STANDARD_REQUIRED OFF)
 # into every tool: only what actually includes a header from src/ links it, so
 # a tool that gains a dependency does so visibly, in this file.
 add_library(drydockcore STATIC src/uleb.c src/image.c src/ordinals.c src/fat.c src/trie.c src/lc_kinds.c src/atomic_write.c src/linkedit.c src/grow.c src/rewrite.c src/version_min.c src/segname.c src/swift_retag.c src/declassify.c src/script.c src/edit.c src/arch_names.c src/relations.c src/imports.c src/redirect.c src/exports.c src/objc_meth.c src/hdrref.c src/x86len.c src/rebase.c src/objc_abs.c src/linkedit_order.c src/linkedit_pack.c src/respell.c src/symrename.c src/vnodeop.c src/vnodeop_wrap.c src/archive.c src/uuid.c src/binddata.c src/weakdef.c src/loads.c src/weaken.c src/gz.c src/codesig.c src/walk.c src/walk_zip.c src/walk_asar.c src/walk_links.c src/sha256hex.c src/macho_walk.c src/patch_manifest.c src/patch_engine.c vendor/puff/puff.c vendor/utf8proc/utf8proc.c)
-# The standalone rewriter also needs to read entitlement plists. Keep the
-# existing readers in separate archive members so callers with their own
-# copies (including the sanitized verdict build) don't pull them in twice.
-target_sources(drydockcore PRIVATE src/entitlement_report.c src/verdict/xmlplist.c
-  src/resources/asciiplist.c src/resources/bplist.c)
+# Put the plist readers in separate archive members. Tools that already
+# link those readers as objects do not extract them a second time.
+set(DRYDOCK_ENTITLEMENT_READERS src/verdict/xmlplist.c src/resources/asciiplist.c src/resources/bplist.c)
+target_sources(drydockcore PRIVATE src/entitlement_report.c ${DRYDOCK_ENTITLEMENT_READERS})
 set_source_files_properties(src/entitlement_report.c PROPERTIES COMPILE_OPTIONS "-Wextra;-Werror")
 # The version `uuid set stamped` writes into bytes 2 and 3 of the UUID (src/uuid.h).
 target_compile_definitions(drydockcore PRIVATE

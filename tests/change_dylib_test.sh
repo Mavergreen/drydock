@@ -92,10 +92,18 @@ trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc'
 # fix_macho joined it: compat/fix_macho.c is gone, and there is nothing left
 # in compat/ to compile at all. drydock-macho-rewrite is the only binary this branch
 # builds now.
+# The entitlement reader uses nested sources outside the top-level glob.
+# Keep these in sync with DRYDOCK_ENTITLEMENT_READERS in cmake/Rewrite.cmake.
+compile_with_core() {
+    "$HOST_CC" -O2 "$@" "$SRC_DIR"/*.c \
+        "$SRC_DIR/verdict/xmlplist.c" "$SRC_DIR/resources/asciiplist.c" "$SRC_DIR/resources/bplist.c" \
+        "$ROOT_DIR/vendor/puff/puff.c" "$ROOT_DIR/vendor/utf8proc/utf8proc.c"
+}
+
 if [ $# -eq 0 ]; then
     echo "change_dylib_test: no bindir given -- compiling standalone from source"
     mkdir -p "$T/bin"
-    "$HOST_CC" -O2 $CORE_DEFS -I "$SRC_DIR" -I "$ROOT_DIR/vendor/puff" -I "$ROOT_DIR/vendor/utf8proc" -o "$T/bin/drydock-macho-rewrite" "$ROOT_DIR/cli/drydock-macho-rewrite.c" "$SRC_DIR"/*.c "$ROOT_DIR/vendor/puff/puff.c" "$ROOT_DIR/vendor/utf8proc/utf8proc.c"
+    compile_with_core $CORE_DEFS -I "$SRC_DIR" -I "$ROOT_DIR/vendor/puff" -I "$ROOT_DIR/vendor/utf8proc" -o "$T/bin/drydock-macho-rewrite" "$ROOT_DIR/cli/drydock-macho-rewrite.c"
     "$HOST_CC" -O2 -o "$T/bin/makefat" "$SCRIPT_DIR/makefat.c"
     "$HOST_CC" -O2 -o "$T/bin/fatcheck" "$SCRIPT_DIR/fatcheck.c"
     cp "$COMPAT_DIR/change_dylib.sh" "$T/bin/change_dylib"
@@ -1734,7 +1742,7 @@ int main(int argc, char **argv) {
                          ms_disturbs(MS_RPATH, MS_APPEND));
 }
 EOF
-"$HOST_CC" -O2 -Wall $CORE_DEFS -I "$SRC_DIR" -I "$ROOT_DIR/vendor/puff" -I "$ROOT_DIR/vendor/utf8proc" -o "$T/one_pass" "$T/one_pass.c" "$SRC_DIR"/*.c "$ROOT_DIR/vendor/puff/puff.c" "$ROOT_DIR/vendor/utf8proc/utf8proc.c" \
+compile_with_core -Wall $CORE_DEFS -I "$SRC_DIR" -I "$ROOT_DIR/vendor/puff" -I "$ROOT_DIR/vendor/utf8proc" -o "$T/one_pass" "$T/one_pass.c" \
     2>"$T/one_pass_build.err" \
     || bad "mixed-family double grow" "one_pass helper failed to build: $(cat "$T/one_pass_build.err")"
 
@@ -1865,7 +1873,7 @@ int main(int argc, char **argv) {
     return mr_apply_file(argv[1], argv[2], &ops, ms_disturbs(MS_DYLIB, MS_APPEND));
 }
 EOF
-"$HOST_CC" -O2 -Wall $CORE_DEFS -I "$SRC_DIR" -I "$ROOT_DIR/vendor/puff" -I "$ROOT_DIR/vendor/utf8proc" -o "$T/fat_loops" "$T/fat_loops.c" "$SRC_DIR"/*.c "$ROOT_DIR/vendor/puff/puff.c" "$ROOT_DIR/vendor/utf8proc/utf8proc.c" \
+compile_with_core -Wall $CORE_DEFS -I "$SRC_DIR" -I "$ROOT_DIR/vendor/puff" -I "$ROOT_DIR/vendor/utf8proc" -o "$T/fat_loops" "$T/fat_loops.c" \
     2>"$T/fat_loops_build.err" \
     || bad "two fat loops" "fat_loops driver failed to build: $(cat "$T/fat_loops_build.err")"
 
