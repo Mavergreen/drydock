@@ -1035,6 +1035,10 @@ target_compile_options(patch_image PRIVATE -O2 -Wall -Wextra -Werror)
 drydock_add_test(NAME patch_cli_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/patch_cli_test.sh)
 set_tests_properties(patch_cli_test PROPERTIES SKIP_RETURN_CODE 77
   ENVIRONMENT "DRYDOCK_PATCH=${DRYDOCK_PATCH_EXE};DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>;DRYDOCK_PATCH_IMAGE=$<TARGET_FILE:patch_image>")
+# platform: host-agnostic -- staged regeneration with a clean consumer environment.
+drydock_add_test(NAME patch_standalone_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/patch_standalone_test.sh)
+set_tests_properties(patch_standalone_test PROPERTIES
+  ENVIRONMENT "DRYDOCK_PATCH=${DRYDOCK_PATCH_EXE};DRYDOCK_PATCH_IMAGE=$<TARGET_FILE:patch_image>")
 # platform: host-agnostic -- tests/patch/originals.txt and apple-packages.txt, offline: well formed, and every row's BASE-SHA256 is its manifest's base.
 drydock_add_test(NAME patch_originals_table_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/patch_originals_table_test.sh)
 # platform: host-agnostic -- drydock-patch on Apple's stock originals (DRYDOCK_PATCH_ORIGINALS, outside the repo), under
