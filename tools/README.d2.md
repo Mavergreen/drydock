@@ -4,6 +4,9 @@ This development tool checks a staged 13F1911 snapshot with Python 3.9 or later.
 Use a quiescent, read-only copy. It reads the five D1 files listed below and
 both dyld v1 caches under `private/var/db/dyld` (or a materialized
 `var/db/dyld` in an export). Use regular files and real directories.
+On systems without Python's `dir_fd` support, run the single-threaded CLI.
+It temporarily changes its working directory to open each component without
+following symlinks, then restores it before reading the file.
 It never starts programs from the snapshot, edits files or rebuilds caches.
 
 ```sh
