@@ -23,8 +23,8 @@
 typedef enum { DP_SIG_REMOVED, DP_SIG_STALE, DP_SIG_UNCHANGED } dp_sig;
 typedef struct { char *from; char **labels; int nlabels; } dp_group;
 typedef struct { int arch;  /* ma_lookup row */ uint64_t off; uint8_t *expect, *replace; size_t len; int group; int line; } dp_hunk;
-typedef struct { char *path /* manifest file */, *target, *source, *build;
-                 char base[65], result[65]; dp_sig sig;
+typedef struct { char *path /* manifest file */, *target, *source, *terms, *build;
+                 char manifest_sha256[65], base[65], result[65]; dp_sig sig;
                  dp_group *groups; int ngroups; dp_hunk *hunks; int nhunks; } dp_manifest;
 
 /* Loads and checks `path`. Returns 0; 1 when the manifest is refused (err is

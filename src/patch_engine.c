@@ -7,6 +7,7 @@
  * in-memory originals.
  */
 #include "patch_engine.h"
+#include "patch_provenance.h"
 #include "arch_names.h"
 #include "atomic_write.h"
 #include "fat.h"
@@ -46,6 +47,7 @@ typedef struct {
 
 static void say(FILE *f, const tgt *t, const char *fmt, ...) {
     va_list ap;
+    if (!f) return; /* Provenance emits only input ordinals and fixed diagnostics. */
     fprintf(f, "%s: %s: ", t->m->path, t->m->target);
     va_start(ap, fmt); vfprintf(f, fmt, ap); va_end(ap);
     fputc('\n', f);
@@ -97,20 +99,29 @@ static int check_path(const tgt *t, size_t rootlen, FILE *err) {
     return 0;
 }
 
-static int read_target(tgt *t, FILE *err) {
+static int read_target(tgt *t, FILE *err, const dp_opts *o, int idx) {
     int fd = open(t->path, O_RDONLY | O_NOFOLLOW);
     size_t off = 0;
+    uint8_t *buf;
     if (fd < 0) { say(err, t, "%s: %s", t->path, strerror(errno)); return 2; }
     if (fstat(fd, &t->st) != 0) { say(err, t, "%s: %s", t->path, strerror(errno)); close(fd); return 2; }
     t->n = (size_t)t->st.st_size;
-    if (!(t->orig = malloc(t->n ? t->n : 1))) { say(err, t, "out of memory"); close(fd); return 2; }
+    if (!(buf = malloc(t->n ? t->n : 1))) { say(err, t, "out of memory"); close(fd); return 2; }
+    if (o->before_read && o->before_read(idx, o->hook_ctx)) goto short_read;
     while (off < t->n) {
-        ssize_t k = read(fd, t->orig + off, t->n - off);
-        if (k <= 0) { say(err, t, "%s: short read", t->path); close(fd); return 2; }
+        ssize_t k = read(fd, buf + off, t->n - off);
+        if (k <= 0) goto short_read;
         off += (size_t)k;
     }
     close(fd);
+    t->orig = buf; /* Only complete reads participate in status or duplicate checks. */
     return 0;
+
+short_read:
+    say(err, t, "%s: short read", t->path);
+    free(buf);
+    close(fd);
+    return 2;
 }
 
 static const char *arch_name(int row) {
@@ -348,7 +359,8 @@ static int write_all(tgt *ts, int n, const dp_opts *o) {
 int dp_run(dp_verb v, dp_manifest *ms, int n, const dp_opts *o) {
     tgt *ts = calloc(n > 0 ? (size_t)n : 1, sizeof *ts);
     size_t rootlen = 0;
-    int i, j, rc = 0, towrite = 0;
+    int status = v == DP_STATUS || v == DP_PROVENANCE;
+    int i, j, rc = 0, towrite = 0, duplicate = 0;
     if (!ts) { fprintf(o->err, "out of memory\n"); return 2; }
     if (o->root) { rootlen = strlen(o->root); while (rootlen > 0 && o->root[rootlen - 1] == '/') rootlen--; }
 
@@ -358,19 +370,26 @@ int dp_run(dp_verb v, dp_manifest *ms, int n, const dp_opts *o) {
         if (!(ts[i].path = join(o->root, ms[i].target))) { fprintf(o->err, "out of memory\n"); rc = 2; goto out; }
     }
     for (i = 0; i < n; i++) {
-        int r = check_path(&ts[i], rootlen, o->err);
-        if (!r) r = read_target(&ts[i], o->err);
+        FILE *detail = v == DP_PROVENANCE ? NULL : o->err;
+        int r = check_path(&ts[i], rootlen, detail);
+        if (!r) r = read_target(&ts[i], detail, o, i);
+        if (r && v == DP_PROVENANCE)
+            fprintf(o->err, "input %d: %s\n", i + 1, r == 1 ? "target refused" : "cannot read target");
         rc = worse(rc, r);
         if (r) continue;
         for (j = 0; j < i; j++)
             if (ts[j].orig && ((ts[j].st.st_dev == ts[i].st.st_dev && ts[j].st.st_ino == ts[i].st.st_ino) ||
                                !strcmp(ts[j].path, ts[i].path))) {
-                say(o->err, &ts[i], "%s is also the target of %s; refusing both", ts[i].path, ts[j].m->path);
+                if (v == DP_PROVENANCE)
+                    fprintf(o->err, "input %d: same target as input %d\n", i + 1, j + 1);
+                else
+                    say(o->err, &ts[i], "%s is also the target of %s; refusing both", ts[i].path, ts[j].m->path);
                 rc = worse(rc, 1);
+                duplicate = 1;
             }
     }
-    /* status still reports every target it could read */
-    if (rc && v != DP_STATUS) goto out;
+    /* Keep partial status on read errors, but never attribute a duplicate target. */
+    if ((rc && !status) || (duplicate && v == DP_PROVENANCE)) goto out;
 
     for (i = 0; i < n; i++) {
         tgt *t = &ts[i];
@@ -379,9 +398,17 @@ int dp_run(dp_verb v, dp_manifest *ms, int n, const dp_opts *o) {
         dd_sha256_hex(t->orig, t->n, t->hash);
         t->state = !strcmp(t->hash, t->m->base) ? DP_AT_BASE
                  : !strcmp(t->hash, t->m->result) ? DP_AT_RESULT : DP_AT_OTHER;
-        if (v == DP_STATUS) {
-            fprintf(o->out, "%s %s %s\n", t->path, t->state == DP_AT_BASE ? "base"
-                    : t->state == DP_AT_RESULT ? "patched" : "other", t->hash);
+        if (status) {
+            if (v == DP_PROVENANCE) {
+                if (dp_describe(o->out, t->m, t->hash, t->state)) {
+                    fprintf(o->err, "input %d: cannot write provenance report\n", i + 1);
+                    rc = 2;
+                    goto out;
+                }
+            } else {
+                fprintf(o->out, "%s %s %s\n", t->path, t->state == DP_AT_BASE ? "base"
+                        : t->state == DP_AT_RESULT ? "patched" : "other", t->hash);
+            }
             if (t->state == DP_AT_OTHER) rc = worse(rc, 1);
             continue;
         }
@@ -406,7 +433,7 @@ int dp_run(dp_verb v, dp_manifest *ms, int n, const dp_opts *o) {
         if (!r && v != DP_VERIFY) { t->write = 1; towrite++; }
         rc = worse(rc, r);
     }
-    if (rc || v == DP_STATUS || v == DP_VERIFY || !towrite) goto out;
+    if (rc || status || v == DP_VERIFY || !towrite) goto out;
     rc = write_all(ts, n, o);
     if (!rc)
         for (i = 0; i < n; i++)

@@ -66,7 +66,8 @@ int main(void) {
     if (rc == 0) {
         CHECK(!strcmp(m.path, path));
         CHECK(!strcmp(m.target, "/System/Library/Foo"));
-        CHECK(!strcmp(m.source, "owner/repo@abc123 a/b.txt:1-4,9"));
+        CHECK(!strcmp(m.source, "owner/repo@abc123"));
+        CHECK(!strcmp(m.terms, "a/b.txt:1-4,9"));
         CHECK(!strcmp(m.build, "13A1"));
         CHECK(!strcmp(m.base, H64A) && !strcmp(m.result, H64B));
         CHECK(m.sig == DP_SIG_REMOVED);
