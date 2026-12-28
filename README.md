@@ -150,7 +150,39 @@ drydock-objc analyze --artifact MyApp.app/Contents/MacOS/MyApp --root MyApp.app 
 
 ### Patch a Mavericks system file from a manifest
 
-`drydock-patch --root DIR apply MANIFEST...` applies same-size byte patches to Apple system Mach-O files, checking each file's SHA-256 before and after, and `remove` takes them back out. `status` says whether each target is at its base, patched, or neither; `verify` checks everything and writes nothing. With `--root` it works on a staged tree. Without it, the targets are the running system's own files, and after a change it tells you to rebuild the shared library cache and restart. The manifests here are test fixtures; only the tool is installed. See `man drydock-patch`.
+Drydock installs `drydock-patch` without patch manifests or Apple originals.
+Obtain a trusted manifest separately. Its hashes identify the expected bytes,
+but they can't tell you who supplied the manifest. The manifests in this
+repository are test fixtures.
+
+Here's a local round trip with synthetic files. Suppose `fixture.dpatch`
+names `/subject` and `subject` is the matching original Mach-O file.
+Use a new directory for the copy. Adjust `tool` for an extracted archive.
+The three status checks should report `base`, `patched`, then `base`.
+
+```sh
+tool=/usr/local/mavergreen/drydock/bin/drydock-patch
+root="$HOME/Patch trial"
+m="$HOME/Inputs/fixture.dpatch"
+mkdir "$root" &&
+cp "$HOME/Inputs/subject" "$root/subject" &&
+"$tool" --root "$root" status "$m" &&
+"$tool" --root "$root" verify "$m" &&
+"$tool" --root "$root" apply "$m" &&
+"$tool" --root "$root" status "$m" &&
+"$tool" --root "$root" remove "$m" &&
+"$tool" --root "$root" status "$m"
+```
+
+`verify` simulates the same-size changes without writing. If the original
+is missing or `status` reports `other`, stop and check the manifest and
+the original for that build. Start again with a fresh, verified copy.
+After an interruption, check every target with `status`. If each is
+`base` or `patched`, `remove` can restore the original bytes across the set.
+
+Keep `--root` for staged work. Omitting it selects the running system.
+After a live change, the tool reminds you to rebuild the shared library
+cache and restart. See `man drydock-patch` for details.
 
 ### List what an Xcode project builds
 
