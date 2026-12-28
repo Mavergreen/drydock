@@ -502,9 +502,16 @@ jobs:
           run: |
             sw_vers
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
-            sh deps/install.sh || exit 1
             must() { status=0; "$@" || status=$?; [ "$status" -eq 0 ] || { echo "$* exited $status (77, a skip, is a failure here)"; exit 1; }; }
             I=/usr/local/mavergreen
+            V='${{ needs.build.outputs.version }}'
+            sudo installer -pkg "dist/drydock-$V.pkg" -target / || exit 1
+            got="$(/usr/libexec/PlistBuddy -c 'Print :version' "$I/drydock/mavergreen.plist")"
+            [ "$got" = "$V" ] || { echo "the installed manifest says version $got, not $V"; exit 1; }
+            INSTALLED=$I/drydock/bin
+            must sh tests/lib/patch-before-toolchain.sh "$V" "$INSTALLED/drydock-patch"
+
+            sh deps/install.sh || exit 1
             export PATH="$I/bin:$PATH" SHIPYARD_SCRIPTS="$PWD/.shipyard-scripts" MAVERICKS_SDK_CACHE="$PWD/deps/mavericks-sdk"
             export CLANG22=$I/clang22
             export NM=$CLANG22/bin/llvm-nm OTOOL=$CLANG22/bin/llvm-otool LIPO=$CLANG22/bin/llvm-lipo STRINGS=$CLANG22/bin/llvm-strings
@@ -512,11 +519,6 @@ jobs:
             export DRYDOCK_REQUIRE_INPUTS=1
             TMPDIR="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR)}"; export TMPDIR
 
-            V='${{ needs.build.outputs.version }}'
-            sudo installer -pkg "dist/drydock-$V.pkg" -target /
-            got="$(/usr/libexec/PlistBuddy -c 'Print :version' "$I/drydock/mavergreen.plist")"
-            [ "$got" = "$V" ] || { echo "the installed manifest says version $got, not $V"; exit 1; }
-            INSTALLED=$I/drydock/bin
             # No tool takes --version. Run bare, each must start and answer with its usage.
             for f in "$INSTALLED"/*; do
               rc=0; "$f" < /dev/null > "$TMPDIR/bare.out" 2>&1 || rc=$?
