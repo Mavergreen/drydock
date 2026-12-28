@@ -61,7 +61,7 @@ done
 
 above() { awk -v job="$1" '/^  #/ { c = c $0 "\n"; next } $1 == job ":" && /^  [^ ]/ { printf "%s", c; exit } { c = "" }' "$W"; }
 gc=$(above on-mavericks)
-NOT_IN_GUEST="exec_arch_sweep_test family_conventions jansson_pin_test jfx_natives_test linux_pin_test mantle_raise_test no_superpowers_citations_test objc_attest_codex objc_iterm2_acceptance objc_reference_rebuild objc_reference_set objc_tail_codex resources_instantiate resources_macfuse_pane rosetta_free_test vnodeop_wrap_kxld_test xcode_goldens_capture_test"
+NOT_IN_GUEST="exec_arch_sweep_test family_conventions jansson_pin_test jfx_natives_test linux_pin_test mantle_raise_test no_superpowers_citations_test objc_attest_codex objc_iterm2_acceptance objc_reference_rebuild objc_reference_set objc_tail_codex patch_cache_report_test resources_instantiate resources_macfuse_pane rosetta_free_test vnodeop_wrap_kxld_test xcode_goldens_capture_test"
 for t in $NOT_IN_GUEST; do
   has "on-mavericks's comment says why $t is not-in-guest" "$gc" "$t"
 done
