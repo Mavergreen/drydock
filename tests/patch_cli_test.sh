@@ -78,6 +78,46 @@ expect 1 "a refused manifest beside a good one" "$P" --root "$R" apply "$T/thin.
 grep -q "bad.dpatch:2:" "$T/err" && ok "the refusal names FILE:LINE" || bad "the refusal does not name bad.dpatch:2: $(cat "$T/err")"
 [ "$(sha "$TH")" = "$(sha "$T/img/thin")" ] && ok "a refused manifest left the good one's target alone" || bad "a target changed"
 
+# Provenance is opt-in before status. A later --provenance is still a filename.
+cp "$T/thin.dpatch" "$T/--provenance"
+(cd "$T" && "$P" --root "$R" status --provenance) >"$T/out" &&
+  printf '%s base %s\n' "$TH" "$(sha "$TH")" | cmp -s - "$T/out" || bad "literal manifest name"
+report() { "$P" --root "$R" --provenance status "$@"; }
+expect 2 "report needs a manifest" report
+for verb in verify apply remove; do
+  expect 2 "report rejects $verb" "$P" --root "$R" --provenance "$verb" "$T/thin.dpatch"
+done
+expect 1 "invalid report input" report "$T/thin.dpatch" "$T/bad.dpatch"
+[ "$(cat "$T/err")" = "drydock-patch: input 2: invalid manifest" ] || bad "unsafe parse diagnostic"
+expect 2 "missing report input" report "$T/missing"
+[ "$(cat "$T/err")" = "drydock-patch: input 1: cannot load manifest" ] || bad "unsafe load diagnostic"
+expect 0 "base report" report "$T/thin.dpatch"
+cp "$T/out" "$T/base"
+tab=$(printf '\t')
+has "$T/base" "manifest_sha256$tab$(sha "$T/thin.dpatch")" "exact manifest bytes"
+has "$T/base" "state${tab}base" "observed base"
+cp -R "$R" "$T/second"
+touch -t 200101010101 "$T/second/System/Library/Thin/thin"
+touch -t 200101010102 "$T/stamp"
+chmod -R a-w "$T/second"
+find "$T/second" -print | sort >"$T/tree"
+LC_ALL=C "$P" --root "$T/second" --provenance status "$T/--provenance" | cmp -s - "$T/base" || bad "read-only copy differs"
+find "$T/second" -print | sort | cmp -s - "$T/tree" || bad "report changed tree"
+[ -z "$(find "$T/second/System/Library/Thin/thin" -newer "$T/stamp")" ] || bad "report wrote target"
+printf '# comment' >>"$T/--provenance"
+expect 0 "changed comment without final newline" report "$T/--provenance"
+has "$T/out" "manifest_sha256$tab$(sha "$T/--provenance")" "changed manifest identity"
+expect 1 "two descriptions of one target" report "$T/thin.dpatch" "$T/--provenance"
+[ ! -s "$T/out" ] || bad "ambiguous report"
+[ "$(cat "$T/err")" = "input 2: same target as input 1" ] || bad "unsafe duplicate diagnostic"
+rm "$FA"
+expect 2 "read error takes precedence over duplicate" report "$T/thin.dpatch" "$T/--provenance" "$T/fat.dpatch"
+cp "$T/img/fat" "$FA"
+sed 's/^source .*/source "a b" "c d"/' "$T/thin.dpatch" >"$T/quoted"
+expect 0 "quoted fields" report "$T/quoted"
+has "$T/out" "source${tab}a%20b" "source preserves spaces"
+has "$T/out" "terms${tab}c%20d" "terms preserve spaces"
+
 # The thin target's life: base, patched, base.
 expect 0 "status at base" "$P" --root "$R" status "$T/thin.dpatch"
 has "$T/out" "$TH base $(sha "$T/img/thin")" "status says base, with the hash"
@@ -89,6 +129,10 @@ expect 0 "apply" "$P" --root "$R" apply "$T/thin.dpatch"
 [ "$(sha "$TH")" = "$(sha "$T/thin.new")" ] && ok "apply produced the result bytes" || bad "apply did not produce the result"
 expect 0 "status after apply" "$P" --root "$R" status "$T/thin.dpatch"
 has "$T/out" "$TH patched $(sha "$T/thin.new")" "status says patched"
+expect 0 "mixed report" report "$T/thin.dpatch" "$T/fat.dpatch"
+[ "$(grep "^state$tab" "$T/out")" = "$(printf 'state\tpatched\nstate\tbase')" ] || bad "mixed states or order"
+[ "$(grep "^hunks$tab" "$T/out")" = "$(printf 'hunks\t1\tx86_64\t1\nhunks\t1\tx86_64\t1\nhunks\t1\ti386\t1\nhunks\t2\tx86_64\t1')" ] || bad "thin and fat counts"
+has "$T/out" "observed_sha256$tab$(sha "$TH")" "measured patched bytes"
 expect 0 "apply again" "$P" --root "$R" apply "$T/thin.dpatch"
 grep -q 'already applied' "$T/out" && ok "a second apply says already applied" || bad "no 'already applied': $(cat "$T/out")"
 expect 0 "verify at result" "$P" --root "$R" verify "$T/thin.dpatch"
@@ -96,6 +140,8 @@ expect 0 "remove" "$P" --root "$R" remove "$T/thin.dpatch"
 [ "$(sha "$TH")" = "$(sha "$T/img/thin")" ] && ok "remove restored the base bytes" || bad "remove did not restore the base"
 expect 0 "status after remove" "$P" --root "$R" status "$T/thin.dpatch"
 has "$T/out" "$TH base $(sha "$T/img/thin")" "status says base again"
+expect 0 "report after remove" report "$T/thin.dpatch"
+cmp -s "$T/base" "$T/out" || bad "restored bytes differ from base report"
 expect 0 "remove again" "$P" --root "$R" remove "$T/thin.dpatch"
 grep -q 'already removed' "$T/out" && ok "a second remove says already removed" || bad "no 'already removed'"
 [ "$(ls "$R/System/Library/Thin")" = thin ] && ok "no staging file left beside the target" || bad "left: $(ls "$R/System/Library/Thin")"
@@ -118,6 +164,16 @@ expect 1 "status of a target at neither hash" "$P" --root "$R" status "$T/fat.dp
 grep -q "^$FA other " "$T/out" && ok "status says other" || bad "status: $(cat "$T/out")"
 expect 1 "apply to a target at neither hash" "$P" --root "$R" apply "$T/thin.dpatch" "$T/fat.dpatch"
 [ "$(sha "$FA")" = "$before" ] && [ "$(sha "$TH")" = "$(sha "$T/img/thin")" ] && ok "the refusal wrote nothing, not even the good target" || bad "something was written"
+
+expect 1 "foreign bytes" report "$T/fat.dpatch"
+has "$T/out" "state${tab}other" "other state"
+has "$T/out" "observed_sha256$tab$before" "foreign digest"
+report "$T/fat.dpatch" >&- 2>"$T/err"
+[ "$?" = 2 ] || bad "output failure must override other"
+rm "$FA"
+expect 2 "partial report" report "$T/thin.dpatch" "$T/fat.dpatch"
+[ "$(cat "$T/err")" = "input 2: cannot read target" ] || bad "unsafe target diagnostic"
+cmp -s "$T/base" "$T/out" || bad "missing target lost readable report"
 
 # Review Focus 3: a target in a directory its owner cannot write to is refused at the stage with a reason, nothing written.
 fresh

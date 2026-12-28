@@ -212,6 +212,7 @@ static void manifest(dp_manifest *m, const char *file, const char *target,
 
 /* ---- running ---- */
 
+static int (*read_hook)(int, void *);
 static int (*stage_hook)(int, void *);
 static int (*commit_hook)(int, void *);
 static void *hook_ctx;
@@ -223,11 +224,12 @@ static int run(dp_verb v, dp_manifest *ms, int n, const char *rt) {
     int rc;
     memset(&opts, 0, sizeof opts);
     opts.root = rt; opts.out = o; opts.err = e;
+    opts.before_read = read_hook;
     opts.before_stage = stage_hook; opts.before_commit = commit_hook; opts.hook_ctx = hook_ctx;
     rc = dp_run(v, ms, n, &opts);
     rewind(o); k = fread(OUT, 1, sizeof OUT - 1, o); OUT[k] = '\0'; fclose(o);
     rewind(e); k = fread(ERR, 1, sizeof ERR - 1, e); ERR[k] = '\0'; fclose(e);
-    stage_hook = NULL; commit_hook = NULL; hook_ctx = NULL;
+    read_hook = NULL; stage_hook = NULL; commit_hook = NULL; hook_ctx = NULL;
     return rc;
 }
 
@@ -276,6 +278,18 @@ int main(void) {
 
     snprintf(dir, sizeof dir, "%s/patch_engine_test.XXXXXX", tmp && *tmp ? tmp : "/tmp");
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 2; }
+
+    /* Truncate after fstat. Neither status mode can hash the incomplete read. */
+    fresh("short", "A", p, sizeof p);
+    make_fat(p, 0);
+    manifest(&m[0], p, "/System/Library/A", TEXT2, 2, "unchanged", 0);
+    read_hook = truncate_hook; hook_ctx = p;
+    CHECK(run(DP_PROVENANCE, m, 1, root) == 2 && !*OUT);
+    CHECK(!strcmp(ERR, "input 1: cannot read target\n"));
+    make_fat(p, 0);
+    read_hook = truncate_hook; hook_ctx = p;
+    CHECK(run(DP_STATUS, m, 1, root) == 2 && !*OUT && strstr(ERR, "short read"));
+    dp_free(&m[0]);
 
     /* apply from base gives the result; again is a no-op; remove gives the original. */
     fresh("apply", "A", p, sizeof p);

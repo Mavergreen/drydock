@@ -1,0 +1,1 @@
+drydock-patch --provenance status reports the supplied manifest, its group labels and the measured file state without writing files.

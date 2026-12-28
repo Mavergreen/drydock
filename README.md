@@ -184,6 +184,21 @@ Keep `--root` for staged work. Omitting it selects the running system.
 After a live change, the tool reminds you to rebuild the shared library
 cache and restart. See `man drydock-patch` for details.
 
+For a read-only report, put `--provenance` before `status`. This staged example uses the synthetic thin fixture from the CLI test and shows only the last two lines of the report.
+
+```
+$ drydock-patch --root root apply thin.dpatch
+thin.dpatch: root/System/Library/Thin/thin: applied
+$ drydock-patch --root root --provenance status thin.dpatch
+...
+state	patched
+end
+$ drydock-patch --root root remove thin.dpatch
+thin.dpatch: root/System/Library/Thin/thin: removed
+```
+
+The report identifies the supplied manifest and compares its hashes with the bytes on disk. It records no installation history. Keep the manifest for removal and check the exit status before using any report.
+
 ### List what an Xcode project builds
 
 Name the targets, and Drydock reads each one's Sources, Headers and Resources build phases from the project file:

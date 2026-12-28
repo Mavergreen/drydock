@@ -1,6 +1,7 @@
 #include "patch_manifest.h"
 #include "arch_names.h"
 #include "script.h"
+#include "sha256hex.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -12,7 +13,7 @@
 void dp_free(dp_manifest *m) {
     int i, j;
     if (!m) return;
-    free(m->path); free(m->target); free(m->source); free(m->build);
+    free(m->path); free(m->target); free(m->source); free(m->terms); free(m->build);
     for (i = 0; i < m->ngroups; i++) {
         free(m->groups[i].from);
         for (j = 0; j < m->groups[i].nlabels; j++) free(m->groups[i].labels[j]);
@@ -131,6 +132,7 @@ int dp_load(const char *path, dp_manifest *m, char *err, size_t errsz) {
         snprintf(err, errsz, "%s: cannot read: %s", path, errno ? strerror(errno) : "out of memory");
         return 2;
     }
+    dd_sha256_hex(buf, len, m->manifest_sha256);
     m->path = dup(path);
     if (!m->path) { free(buf); snprintf(err, errsz, "%s: out of memory", path); return 2; }
 
@@ -180,13 +182,9 @@ int dp_load(const char *path, dp_manifest *m, char *err, size_t errsz) {
             NEED(3, "source AUTHOR TERMS");
             ONCE(SEEN_SOURCE, "source");
             if (!argv[1][0] || !argv[2][0]) { refuse(err, errsz, path, lineno, "empty source field"); goto fail; }
-            {
-                size_t a = strlen(argv[1]), b = strlen(argv[2]);
-                m->source = malloc(a + b + 2);
-                if (!m->source) { rc = 2; goto oom; }
-                memcpy(m->source, argv[1], a); m->source[a] = ' ';
-                memcpy(m->source + a + 1, argv[2], b + 1);
-            }
+            m->source = dup(argv[1]);
+            m->terms = dup(argv[2]);
+            if (!m->source || !m->terms) { rc = 2; goto oom; }
         } else if (!strcmp(d, "base")) {
             NEED(4, "base sha256 HEX64 BUILD");
             ONCE(SEEN_BASE, "base");

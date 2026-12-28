@@ -5,6 +5,9 @@ drydock\-patch \- apply and remove hash-verified, same-size byte patches to Appl
 .B drydock\-patch
 .RI "[\-\-root DIR] status|verify|apply|remove MANIFEST..."
 .br
+.B drydock\-patch
+.RI "[\-\-root DIR] \-\-provenance status MANIFEST..."
+.br
 .B drydock\-patch \-\-version
 .SH DESCRIPTION
 \fBdrydock\-patch\fR changes the bytes of Apple\(aqs own Mach-O files, such as the security fixes OS X 10.9 never received, from one \fBMANIFEST\fR per target file.
@@ -50,6 +53,10 @@ Both ends are pinned by hash, so no copy of the original is stored.
 Prefixes every target path with \fIDIR\fR.
 This is how the tests run, on a staged tree.
 Without it, the targets are the running system\(aqs own files: see \fBAFTER A CHANGE\fR.
+.TP
+\fB\-\-provenance\fR
+Use before \fBstatus\fR for a read-only report.
+After the verb the same word names a manifest.
 .TP
 \fB\-\-version\fR
 Prints the version and exits 0.
@@ -102,7 +109,7 @@ with the same set to restore the original bytes.
 Staged changes need no cache rebuild or restart.
 .SH MANIFEST FORMAT
 One directive per line; \fB#\fR starts a comment; words are split as the shell does.
-Hex is lowercase only, with no \fBz\fR runs, and an uppercase digit, a carriage return or a relative \fBtarget\fR is refused, naming \fBFILE:LINE\fR.
+Hex is lowercase only, with no \fBz\fR runs, and an uppercase digit, a carriage return or a relative \fBtarget\fR is refused, naming \fBFILE:LINE\fR unless \fB\-\-provenance\fR is in use.
 .IP
 .nf
 format drydock\-patch 1
@@ -133,6 +140,39 @@ Hunks that overlap are refused.
 \fBverify\fR computes the outcome from the result\(aqs load commands, and refuses a manifest that disagrees, or whose slices disagree with each other.
 \fBapply\fR checks the same, and refuses \fBstale\fR as well; \fBverify\fR and \fBremove\fR accept it.
 \fBdrydock\-patch\fR never signs anything.
+.SH PROVENANCE
+Each readable target has a block on standard output, in argument order.
+Lines contain tab-separated fields.
+In text fields, bytes outside ASCII letters, digits and \fB._/\-\fR are encoded as a percent sign and two uppercase hex digits.
+Split fields before decoding.
+.PP
+The first line contains \fBdrydock\-patch\-provenance\fR and version \fB1\fR.
+Next come \fBtarget\fR, \fBmanifest_sha256\fR (the operation identifier, hashing every manifest byte including comments), \fBsource\fR, \fBterms\fR, \fBbuild\fR, \fBbase_sha256\fR, \fBresult_sha256\fR and \fBsignature\fR.
+Each \fBgroup\fR line gives its one-based number and any labels.
+The following \fBhunks\fR lines give the group number, architecture and positive count.
+These are manifest declarations, including the signature policy.
+.PP
+Only \fBobserved_sha256\fR and \fBstate\fR describe the measured file.
+A match cannot establish who applied a patch, when it was applied or whether it fixes a defect.
+No history is stored.
+Require a final \fBend\fR line for each block and check the exit status.
+An error can leave partial output.
+Selecting the same target twice suppresses the whole report.
+Report diagnostics identify inputs by position.
+Keep the original manifest for removal.
+.PP
+Staged example with a synthetic file, showing only the end of the report:
+.IP
+.nf
+$ drydock\-patch \-\-root root apply thin.dpatch
+thin.dpatch: root/System/Library/Thin/thin: applied
+$ drydock\-patch \-\-root root \-\-provenance status thin.dpatch
+\&...
+state        patched
+end
+$ drydock\-patch \-\-root root remove thin.dpatch
+thin.dpatch: root/System/Library/Thin/thin: removed
+.fi
 .SH REPLACEMENT, AND WHAT IS PRESERVED
 Each file is replaced atomically: written whole beside the target, then renamed over it.
 Every file is checked and staged before any is renamed.
@@ -175,7 +215,7 @@ After all products finish writing, rebuild the cache once, restart and check bot
 1: refused: a manifest, a target or a hash did not check, a stage or rename failed, or, for \fBstatus\fR, a target is \fBother\fR.
 Nothing is left half-written.
 .IP \[bu] 2
-2: a usage error, or a manifest or target that cannot be read, or out of memory.
+2: a usage error, or a manifest or target that cannot be read, a report write failure, or out of memory.
 .PP
 Run with no arguments, it prints its usage on stderr and exits 2.
 .SH SEE ALSO
