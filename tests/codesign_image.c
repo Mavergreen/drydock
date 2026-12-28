@@ -47,6 +47,32 @@ static void entitle(uint8_t *sig, int last) {
     }
 }
 
+/* A linked image the rewriter accepts. Replace the empty CMS wrapper with
+ * an XML slot. Its declaration matters even without a matching seal. */
+static uint8_t *rewrite_image(int arm, int broken, const char *xml, size_t *size) {
+    uint8_t *b = gi_image(GI_ROOM | (arm ? GI_ARM64 : 0), size);
+    mcs_params p = { .identifier = "org.example.private", .room = 256 };
+    uint64_t dropped;
+    char why[256];
+    if (mcs_sign_image(&b, size, &p, &dropped, why, sizeof why)) {
+        fprintf(stderr, "%s\n", why);
+        exit(2);
+    }
+    struct mach_header_64 *h = (void *)b;
+    struct linkedit_data_command *lc = (void *)(b + sizeof *h + h->sizeofcmds - sizeof *lc);
+    if (lc->cmd != LC_CODE_SIGNATURE || lc->dataoff + lc->datasize != *size) abort();
+    uint8_t *sig = b + lc->dataoff;
+    uint8_t *last = sig + 12 + 8 * (be32(sig + 8) - 1);
+    uint32_t off = be32(last + 4), len = 8 + (uint32_t)strlen(xml);
+    if (be32(last) != 0x10000 || off + len > lc->datasize) abort();
+    put32(last, 5);
+    put32(sig + 4, broken ? lc->datasize + 1 : off + len);
+    put32(sig + off, 0xfade7171);
+    put32(sig + off + 4, len);
+    memcpy(sig + off + 8, xml, len - 8);
+    return b;
+}
+
 int main(int argc, char **argv) {
     mcs_params p;
     const char *kind = argc == 3 ? argv[1] : "";
@@ -58,6 +84,14 @@ int main(int argc, char **argv) {
     p.sha1_only = !strcmp(kind, "sha1") || !strcmp(kind, "certificate") ||
                   !strcmp(kind, "entitled") || !strcmp(kind, "sealed") || !strcmp(kind, "slot4");
     if (p.sha1_only) p.room = 200;
+    if (!strcmp(kind, "sandbox") || !strcmp(kind, "no-sandbox") || !strcmp(kind, "other") ||
+        !strcmp(kind, "broken")) {
+        const char *xml = !strcmp(kind, "other") ? "<plist><dict><key>private</key><string>secret</string></dict></plist>" :
+            !strcmp(kind, "no-sandbox") ? "<plist><dict><key>com.apple.security.app-sandbox</key><false/></dict></plist>" :
+            "<plist><dict><key>com.apple.security.app-sandbox</key><true/></dict></plist>";
+        b = rewrite_image(!strcmp(kind, "no-sandbox"), !strcmp(kind, "broken"), xml, &size);
+        goto write_image;
+    }
     if (!strcmp(kind, "signable")) b = gi_image(GI_ROOM, &size);
     else if (!strcmp(kind, "arm64-new")) b = gi_image(GI_ARM64 | GI_ROOM, &size);
     else if (!strcmp(kind, "arm64-full")) b = gi_image(GI_ARM64, &size);
@@ -102,10 +136,11 @@ int main(int argc, char **argv) {
         sig[7]++;
     } else {
         fprintf(stderr, "usage: codesign_image unsigned|signable|leftover|growable|stuck|sha1|dual|stale|sha256|swapped|arm64|"
-                "arm64-new|arm64-full|"
+                "arm64-new|arm64-full|sandbox|no-sandbox|other|broken|"
                 "c1|entitled|sealed|slot4|newline|certificate OUT\n");
         return 2;
     }
+write_image:
     f = fopen(argv[2], "wb");
     if (!f || fwrite(b, 1, size, f) != size || fclose(f) != 0) { perror(argv[2]); return 2; }
     free(b);
