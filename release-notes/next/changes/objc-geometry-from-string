@@ -1,1 +1,0 @@
-drydock-objc treats NSPointFromString, NSRectFromString, NSSizeFromString and NSRangeFromString as plain C functions, no longer refusing them as unclassified runtime imports.

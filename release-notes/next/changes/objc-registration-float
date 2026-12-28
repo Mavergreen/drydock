@@ -1,1 +1,0 @@
-The registration executor follows a floating-point comparison both ways instead of refusing the activation root.
