@@ -2,7 +2,8 @@
 # platform: host-agnostic -- synthetic linked images, never executed
 set -eu
 T=$(mktemp -d "${TMPDIR:-/tmp}/entitlement-warning.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 cd "$T"
 rewrite=$DRYDOCK_MACHO_REWRITE
 for kind in sandbox no-sandbox other broken signable; do
@@ -83,4 +84,5 @@ if [ "$(uname -s)" = Darwin ]; then
     [ "$(grep 'warning: .*entitlement' err)" = "legacy [x86_64] $yes" ] || fail wrapper
     cmp legacy plain.out
 fi
-echo 'PASS entitlement warnings'
+passed=1
+echo 'PASS: entitlement_warning_test.sh'
