@@ -442,6 +442,7 @@ jobs:
   # run on 10.9 by hand); and resources_macfuse_pane, whose input is macFUSE's pane nib, which a maintainer names in
   # DRYDOCK_RESOURCES_MACFUSE_NIB; and xcode_goldens_capture_test, which runs the capture script, and so python3, which
   # 10.9 lacks, against a fake Xcode (every other host runs it).
+  # patch_cache_report_test also runs on the host because the offline verifier requires Python 3.
   on-mavericks:
     needs: [build]
     runs-on: ubuntu-latest
