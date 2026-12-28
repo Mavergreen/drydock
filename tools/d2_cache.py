@@ -107,7 +107,13 @@ class Cache:
                 _require(n == fixed + sections*section and backed <= span,
                          "invalid segment bounds")
                 if backed:
-                    _require(self._translate(vm, backed) == file, "segment mapping mismatch")
+                    mapped = self._translate(vm, backed)
+                    # dyld-239.4 LinkEditOptimizer leaves __TEXT at file offset
+                    # zero. Only the header-bearing segment can use this form.
+                    if (file == 0 and vm == address and
+                            data[pos+8:pos+24] == b"__TEXT" + b"\0" * 10):
+                        file = mapped
+                    _require(mapped == file, "segment mapping mismatch")
                     first = bisect_left(self.headers, vm)
                     last = bisect_left(self.headers, vm + backed)
                     _require(self.headers[first:last] == ([address] if vm == address else []),
