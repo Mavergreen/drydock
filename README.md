@@ -152,6 +152,21 @@ drydock-objc analyze --artifact MyApp.app/Contents/MacOS/MyApp --root MyApp.app 
 
 `drydock-patch --root DIR apply MANIFEST...` applies same-size byte patches to Apple system Mach-O files, checking each file's SHA-256 before and after, and `remove` takes them back out. `status` says whether each target is at its base, patched, or neither; `verify` checks everything and writes nothing. With `--root` it works on a staged tree. Without it, the targets are the running system's own files, and after a change it tells you to rebuild the shared library cache and restart. The manifests here are test fixtures; only the tool is installed. See `man drydock-patch`.
 
+For a read-only report, put `--provenance` before `status`. This staged example uses the synthetic thin fixture from the CLI test and shows only the last two lines of the report.
+
+```
+$ drydock-patch --root root apply thin.dpatch
+thin.dpatch: root/System/Library/Thin/thin: applied
+$ drydock-patch --root root --provenance status thin.dpatch
+...
+state	patched
+end
+$ drydock-patch --root root remove thin.dpatch
+thin.dpatch: root/System/Library/Thin/thin: removed
+```
+
+The report identifies the supplied manifest and compares its hashes with the bytes on disk. It records no installation history. Keep the manifest for removal and check the exit status before using any report.
+
 ### List what an Xcode project builds
 
 Name the targets, and Drydock reads each one's Sources, Headers and Resources build phases from the project file:
