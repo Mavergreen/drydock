@@ -1,39 +1,68 @@
-name: Mavericks baseline observations
+name: Mavericks disposable cache study
 on:
   push:
     branches: [scratch/mavericks-readiness]
 permissions:
   contents: read
+  actions: read
   packages: write
 jobs:
-  baseline:
+  on-mavericks:
     strategy:
       fail-fast: false
       matrix:
         base: ['true', 'false']
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: Mavergreen/shipyard/.github/actions/install@v1
-      - name: Build a bounded wait probe
+      - uses: actions/download-artifact@v8
+        with:
+          name: drydock
+          path: dist
+          run-id: 52321934913
+          github-token: ${{ github.token }}
+      - name: Stage the tested executable from f27e5aa
         run: |
           set -eu
-          CL=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$SHIPYARD_SCRIPTS/../components/clang22")
-          SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
-          "$CL/bin/clang" --no-default-config -target x86_64-apple-macos10.9 -isysroot "$SDK" -fuse-ld=lld -Wall -Wextra -Werror tests/long-wait.c -o long-wait
+          tar -xzOf dist/drydock-0.16.1-macos-universal.tar.gz drydock-0.16.1/bin/drydock-patch > drydock-patch
+          echo 'f1d435296323bafe82412939e051026f934b5f7a53576153565ce54cffc10e93  drydock-patch' | sha256sum -c -
+          chmod +x drydock-patch
       - uses: Mavergreen/mavericks-vm@v1
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
           base-only: ${{ matrix.base }}
+          cpu: '4'
+          mem: '8192'
           copyback: false
           run: |
             set -eu
-            sw_vers
-            test "$(sw_vers -buildVersion)" = 13F1911
-            rc=0
-            /usr/bin/python -B tests/cache-layout.py || rc=1
-            ./long-wait || rc=1
-            exit "$rc"
+            sudo -n true
+            dest=/Users/Shared/cache-study
+            mkdir "$dest"
+            cp -R tests tools drydock-patch "$dest/"
+            touch "$dest/DISPOSABLE"
+            sh "$dest/tests/cache-guest.sh" base
+      - name: Apply five manifests, rebuild and restart
+        id: change
+        run: |
+          set -eu
+          ssh mavericks 'sh /Users/Shared/cache-study/tests/cache-guest.sh apply'
+          sh tests/cache-restart.sh
+      - name: Observe both architectures after restart
+        run: ssh mavericks 'sh /Users/Shared/cache-study/tests/cache-guest.sh rebuilt'
+      - name: Restore the files, rebuild and restart
+        if: ${{ !cancelled() && (steps.change.outcome == 'success' || steps.change.outcome == 'failure') }}
+        id: restore
+        run: |
+          set -eu
+          ssh mavericks 'sh /Users/Shared/cache-study/tests/cache-guest.sh remove'
+          sh tests/cache-restart.sh
+      - name: Check restoration
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+        run: ssh mavericks 'sh /Users/Shared/cache-study/tests/cache-guest.sh restored'
+      - name: Check all three measurements after restoration
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+        run: ssh mavericks 'sh /Users/Shared/cache-study/tests/cache-guest.sh check'

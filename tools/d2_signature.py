@@ -1,4 +1,4 @@
-# platform: host-agnostic -- Python 3 standard library on macOS and Linux.
+# platform: host-agnostic -- Python 2.7 or 3 standard library on macOS and Linux.
 """Read-only page integrity checks for legacy dyld cache CodeDirectories.
 
 Signer identity, CMS validation and trust policy are external to this check.
@@ -11,7 +11,7 @@ PAGE = 4096
 
 
 def _directory(data, limit):
-    signature = data[limit:]
+    signature = bytearray(data[limit:])
     if len(signature) < 12:
         raise ValueError("truncated SuperBlob")
     magic, size, count = struct.unpack_from(">III", signature)
@@ -77,14 +77,13 @@ def _check_scatter(data, limit, cd, offset, end):
     return offset + 24
 
 
-def verify_cache(data: bytes) -> dict:
+def verify_cache(data):
     """Verify the embedded directory and every 4 KiB cache page."""
     if len(data) < 56:
         raise ValueError("truncated cache header")
     limit, length = struct.unpack_from("<QQ", data, 40)
     if not limit or limit % PAGE or limit + length != len(data):
         raise ValueError("invalid cache signature extent")
-    data = memoryview(data)
     blobs = _directory(data, limit)
     cd = blobs[0]
     version, _flags, hashes, ident, special, slots, code_limit = struct.unpack_from(">7I", cd, 8)
@@ -119,7 +118,7 @@ def verify_cache(data: bytes) -> dict:
         digest = hashlib.sha1(data[start:start + PAGE]).digest()
         pos = hashes + slot * width
         if cd[pos:pos + width] != digest:
-            raise ValueError(f"cache page hash mismatch at file offset {start:#x}")
+            raise ValueError("cache page hash mismatch at file offset {:#x}".format(start))
     return {"structure": "verified", "pages": "verified", "page_count": slots,
             "algorithm": "sha1", "scatter": bool(scatter),
             "authenticity": "unverified", "trust": "unverified"}

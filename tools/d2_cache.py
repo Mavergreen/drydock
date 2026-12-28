@@ -1,7 +1,8 @@
-# platform: host-agnostic -- Python 3 standard library on macOS and Linux.
+# platform: host-agnostic -- Python 2.7 or 3 standard library on macOS and Linux.
 """Read-only image lookup for staged Intel dyld v1 shared caches."""
 
 from bisect import bisect_left
+import binascii
 import re
 from struct import unpack_from
 
@@ -19,7 +20,7 @@ def _require(condition, reason):
 
 def _name(data, start, end):
     stop = data.find(b"\0", start, end)
-    _require(stop > start and data[start] == 47, "invalid install name")
+    _require(stop > start and data[start:start+1] == b"/", "invalid install name")
     return data[start:stop].decode("utf-8")
 
 
@@ -31,7 +32,7 @@ def _disjoint(ranges):
 
 
 class Cache:
-    def __init__(self, data: bytes, arch: str):
+    def __init__(self, data, arch):
         _require(arch in _ARCH, "unsupported cache architecture")
         magic, self.magic, self.cpu, self.header, self.segment, self.word = _ARCH[arch]
         _require(len(data) >= 48 and data[:16] == magic, "wrong cache magic")
@@ -66,10 +67,10 @@ class Cache:
                 return file + address - vm
         raise ValueError("unmapped cache range")
 
-    def locate(self, path: str, uuid: str, offset: int, size: int) -> int:
+    def locate(self, path, uuid, offset, size):
         """Translate an image-relative virtual range to its cache file offset."""
         _require(isinstance(path, str) and path.startswith("/") and "\0" not in path
-                 and isinstance(uuid, str) and re.fullmatch("[0-9a-f]{32}", uuid)
+                 and isinstance(uuid, str) and re.match(r"[0-9a-f]{32}\Z", uuid)
                  and type(offset) is int and offset >= 0 and type(size) is int
                  and size > 0, "invalid image lookup")
         address = self.images[path]
@@ -90,7 +91,7 @@ class Cache:
             cmd, n = unpack_from("<II", data, pos)
             _require(n >= 8 and n % 4 == 0 and pos + n <= end, "invalid load command")
             if cmd == 0x1b:  # LC_UUID
-                _require(n == 24 and not found_uuid and data[pos+8:pos+24].hex() == uuid,
+                _require(n == 24 and not found_uuid and binascii.hexlify(data[pos+8:pos+24]).decode("ascii") == uuid,
                          "invalid image UUID")
                 found_uuid = True
             elif cmd == 0xd:  # LC_ID_DYLIB
