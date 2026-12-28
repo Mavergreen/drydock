@@ -133,6 +133,12 @@ if __name__ == '__main__':
             try:
                 print('layout', arch, *summary(data, arch))
                 print('cache', arch, len(data), hashlib.sha256(data).hexdigest())
+                disk = hashlib.sha256()
+                for block in iter(lambda: f.read(1048576), b''):
+                    disk.update(block)
+                print('read-digest', arch, disk.hexdigest())
+                if disk.hexdigest() != hashlib.sha256(data).hexdigest():
+                    print('read-incomplete', arch, 'stream and mapping differ')
                 try:
                     cache_identities(data, arch, state)
                 except (ValueError, KeyError) as error:

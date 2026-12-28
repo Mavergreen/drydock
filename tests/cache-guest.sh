@@ -14,8 +14,11 @@ stamp
 echo "phase $phase"
 case "$phase" in
   check)
-    for step in base rebuilt restored; do
-      test -f "$step.ok"
+    for step in base apply rebuilt remove restored; do
+      case "$step" in
+        apply|remove) test ! -f "$step.incomplete" ;;
+        *) test -f "$step.ok" ;;
+      esac
       test "$(grep -c '^integrity ' "$step.report")" -eq 2
       test "$(grep -c '^coverage ' "$step.report")" -ge 8
       test "$(grep -c '^file ' "$step.report")" -eq 5
@@ -37,6 +40,13 @@ case "$phase" in
     stamp
     sudo -n update_dyld_shared_cache -force >rebuild.log 2>&1
     echo 'rebuild completed'
+    case "$phase" in apply) state=result ;; remove) state=base ;; esac
+    if /usr/bin/python -B tests/cache-layout.py "$state" >"$phase.report"; then
+      cat "$phase.report"
+    else
+      echo 'pre-restart report incomplete'
+      touch "$phase.incomplete"
+    fi
     stamp
     exit 0 ;;
   base|restored) expected=base; memory=stock; state=base ;;
@@ -62,6 +72,9 @@ for manifest do
         echo "metadata $name $field same"
       else
         echo "metadata $name $field changed"
+        if test "$field" = flags; then
+          echo "flags $name $(cat "base.$name.flags") $(cat "restored.$name.flags")"
+        fi
       fi
     done
   fi

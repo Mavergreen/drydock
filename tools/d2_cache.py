@@ -108,7 +108,17 @@ class Cache:
                 _require(n == fixed + sections*section and backed <= span,
                          "invalid segment bounds")
                 if backed:
-                    mapped = self._translate(vm, backed)
+                    # Mavericks can leave the unoptimized __LINKEDIT size
+                    # in the command after packing the final mapping. Validate
+                    # its start but never use this shared segment for evidence.
+                    linkedit = data[pos+8:pos+24] == b"__LINKEDIT" + b"\0" * 6
+                    if linkedit:
+                        initial, = unpack_from("<I", data, pos + fixed - 12)
+                        _require(not sections and initial == 1 and backed == span and
+                                 vm != address and
+                                 vm + backed <= 1 << (64 if self.word == "Q" else 32),
+                                 "invalid shared linkedit")
+                    mapped = self._translate(vm, 1 if linkedit else backed)
                     # dyld-239.4 LinkEditOptimizer leaves __TEXT at file offset
                     # zero. Only the header-bearing segment can use this form.
                     if (file == 0 and vm == address and
@@ -122,7 +132,7 @@ class Cache:
                     segments.append((vm, backed))
                     if address == vm and self.header + length <= backed:
                         header_backed = True
-                    if vm <= target and target + size <= vm + backed:
+                    if not linkedit and vm <= target and target + size <= vm + backed:
                         result = file + target - vm
             pos += n
         _disjoint(segments)
