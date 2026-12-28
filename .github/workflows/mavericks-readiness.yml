@@ -45,6 +45,8 @@ jobs:
             cp -R tests tools drydock-patch "$dest/"
             touch "$dest/DISPOSABLE"
             sh "$dest/tests/cache-guest.sh" base
+      - name: Capture a freshly rebuilt stock pair inside the guest
+        run: ssh mavericks 'sh /Users/Shared/cache-study/tests/cache-guest.sh original'
       - name: Apply five manifests, rebuild and restart
         id: change
         run: |
@@ -63,6 +65,9 @@ jobs:
       - name: Check restoration
         if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
         run: ssh mavericks 'sh /Users/Shared/cache-study/tests/cache-guest.sh restored'
-      - name: Check all three measurements after restoration
+      - name: Verify the three saved pairs independently of the active cache
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+        run: ssh mavericks 'sh /Users/Shared/cache-study/tests/cache-guest.sh snapshots'
+      - name: Check all active cache measurements after restoration
         if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
         run: ssh mavericks 'sh /Users/Shared/cache-study/tests/cache-guest.sh check'

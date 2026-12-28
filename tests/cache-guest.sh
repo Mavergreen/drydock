@@ -10,9 +10,58 @@ phase=$1
 dir=tests/patch/manifests
 set -- "$dir/CoreFoundation.dpatch" "$dir/libarchive.2.dylib.dpatch" "$dir/libicucore.A.dylib.dpatch" "$dir/libxml2.2.dylib.dpatch" "$dir/libxslt.1.dylib.dpatch"
 stamp() { date -u '+%FT%TZ'; sysctl -n kern.boottime; }
+# Keep snapshot files inside the disposable guest and outside the synced tree.
+snapshot() {
+  dest="snapshot-$phase"
+  umask 077
+  mkdir "$dest" || return 1
+  mkdir -p "$dest/var/db/dyld" || return 1
+  for arch in i386 x86_64; do
+    cp "/var/db/dyld/dyld_shared_cache_$arch" "$dest/var/db/dyld/" || return 1
+  done
+  for manifest do
+    path=$(sed -n 's/^target //p' "$manifest") || return 1
+    mkdir -p "$dest$(dirname "$path")" || return 1
+    cp "$path" "$dest$path" || return 1
+  done
+  chmod -R a-w "$dest" || return 1
+  /usr/bin/python -B tests/cache-layout.py "$state" "$dest" >"$phase.saved" || return 1
+  awk '/^(file|cache) / {print}' "$phase.report" >live-digests || return 1
+  awk '/^(file|cache) / {print}' "$phase.saved" >saved-digests || return 1
+  cmp -s live-digests saved-digests || return 1
+  echo "snapshot $phase matched live rebuild"
+}
 stamp
 echo "phase $phase"
 case "$phase" in
+  snapshots)
+    for step in original apply remove; do
+      case "$step" in apply) state=result ;; *) state=base ;; esac
+      /usr/bin/python -B tests/cache-layout.py "$state" "snapshot-$step" >"$step.rechecked"
+      test ! -f "$step.incomplete"
+      awk '/^(file|cache) / {print}' "$step.saved" >saved-digests
+      awk '/^(file|cache) / {print}' "$step.rechecked" >rechecked-digests
+      cmp -s saved-digests rechecked-digests
+      if test "$step" != original; then
+        case "$step" in apply) running=rebuilt ;; remove) running=restored ;; esac
+        for arch in x86_64 i386; do
+          saved=$(grep "^cache $arch " "$step.rechecked")
+          active=$(grep "^cache $arch " "$running.report")
+          if test "$saved" = "$active"; then
+            echo "activation $step $arch same"
+          else
+            echo "activation $step $arch changed"
+          fi
+        done
+      fi
+      sed "s/^/saved $step /" "$step.rechecked"
+      test "$(grep -c '^integrity ' "$step.rechecked")" -eq 2
+      test "$(grep -c '^coverage ' "$step.rechecked")" -eq 8
+      test "$(grep -c '^file ' "$step.rechecked")" -eq 5
+      if grep -E 'incomplete| different$' "$step.rechecked"; then exit 1; fi
+      echo "snapshot $step unchanged after restart"
+    done
+    exit 0 ;;
   check)
     for step in base apply rebuilt remove restored; do
       case "$step" in
@@ -25,6 +74,13 @@ case "$phase" in
       if grep -E 'incomplete| different$' "$step.report"; then exit 1; fi
     done
     echo 'Measured cached images agree. Missing images, signer trust and independent review remain separate.'
+    exit 0 ;;
+  original)
+    test -f base.ok
+    state=base
+    sudo -n update_dyld_shared_cache -force >original-rebuild.log 2>&1
+    /usr/bin/python -B tests/cache-layout.py "$state" >original.report
+    snapshot "$@"
     exit 0 ;;
   apply|remove)
     ./drydock-patch verify "$@" >verify.log 2>&1
@@ -43,6 +99,7 @@ case "$phase" in
     case "$phase" in apply) state=result ;; remove) state=base ;; esac
     if /usr/bin/python -B tests/cache-layout.py "$state" >"$phase.report"; then
       cat "$phase.report"
+      snapshot "$@" || touch "$phase.incomplete"
     else
       echo 'pre-restart report incomplete'
       touch "$phase.incomplete"

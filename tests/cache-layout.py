@@ -111,13 +111,13 @@ def cache_identities(data, arch, state):
 
 
 
-def file_identities(state):
+def file_identities(state, root):
     for path in targets:
         name = path.split(b'/')[-1].decode('ascii')
         with open('tests/patch/manifests/' + name + '.dpatch', 'rb') as manifest:
             expected, = [line.split()[2] for line in manifest if line.startswith(state.encode('ascii') + b' sha256 ')]
         digest = hashlib.sha256()
-        with open(path, 'rb') as f:
+        with open(root.encode('ascii') + path, 'rb') as f:
             for block in iter(lambda: f.read(1048576), b''):
                 digest.update(block)
         print('file', name, digest.hexdigest(), state if
@@ -126,9 +126,10 @@ def file_identities(state):
 
 if __name__ == '__main__':
     state = sys.argv[1]
-    file_identities(state)
+    root = sys.argv[2] if len(sys.argv) == 3 else ""
+    file_identities(state, root)
     for arch in ('x86_64', 'i386'):
-        with open('/var/db/dyld/dyld_shared_cache_' + arch, 'rb') as f:
+        with open(root + '/var/db/dyld/dyld_shared_cache_' + arch, 'rb') as f:
             data = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
             try:
                 print('layout', arch, *summary(data, arch))
