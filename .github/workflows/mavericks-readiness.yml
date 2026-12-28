@@ -1,0 +1,39 @@
+name: Mavericks baseline observations
+on:
+  push:
+    branches: [scratch/mavericks-readiness]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  baseline:
+    strategy:
+      fail-fast: false
+      matrix:
+        base: ['true', 'false']
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Build a bounded wait probe
+        run: |
+          set -eu
+          CL=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$SHIPYARD_SCRIPTS/../components/clang22")
+          SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
+          "$CL/bin/clang" --no-default-config -target x86_64-apple-macos10.9 -isysroot "$SDK" -fuse-ld=lld -Wall -Wextra -Werror tests/long-wait.c -o long-wait
+      - uses: Mavergreen/mavericks-vm@v1
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          base-only: ${{ matrix.base }}
+          copyback: false
+          run: |
+            set -eu
+            sw_vers
+            test "$(sw_vers -buildVersion)" = 13F1911
+            rc=0
+            /usr/bin/python -B tests/cache-layout.py || rc=1
+            ./long-wait || rc=1
+            exit "$rc"
