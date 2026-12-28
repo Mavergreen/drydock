@@ -69,6 +69,17 @@ EOF
 drydock-macho-rewrite MyApp MyApp-mavericks < fixes
 ```
 
+   Deleting the signature also discards its entitlements. For example,
+   if MyApp declares App Sandbox in XML alone, stderr may include this warning.
+
+```text
+MyApp [x86_64] warning: removing this signature would discard entitlements including com.apple.security.app-sandbox (true)
+```
+
+   Review the entitlements before running the copy. The warning reports a
+   declaration. It cannot tell you whether the app runs in a sandbox on 10.9.
+   Signing the copy with `drydock-codesign` won't restore those entitlements.
+
 3. Run `./MyApp-mavericks` on 10.9.
 
 `drydock-macho-rewrite` incorporates functionality (and sometimes code) from a variety of tools. To aid migration, compatibility wrappers are available:
