@@ -1,1 +1,0 @@
-drydock-verdict also blocks images whose minimum system is above 10.9, that use chained fixups, or that use formats 10.9's dyld cannot read, and flags unfamiliar code signatures.

@@ -1,1 +1,0 @@
-drydock-verdict also blocks an Info.plist minimum above 10.9, nib findings from drydock-resources check, and Electron apps, and notes each Assets.car as not checked.
