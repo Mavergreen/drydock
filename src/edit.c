@@ -25,6 +25,7 @@
 #include <mach-o/fat.h>
 
 #include "edit.h"
+#include "entitlement_report.h"
 #include "image.h"
 #include "grow.h"
 #include "relations.h"
@@ -1119,6 +1120,38 @@ static int me_say_stopped(FILE *log, int rc, int i, const ms_script *s, const ms
     return rc;
 }
 
+/* The edit can still fail before publication. Report only what removing
+ * the original signature would discard, never its identifier or other values. */
+static void me_warn_entitlements(FILE *log, const char *path, const char *slice,
+                                 const uint8_t *orig, size_t osize) {
+    struct dd_entitlement_report r = dd_entitlement_report(orig, osize);
+    if (r.presence == DD_ENTITLEMENTS_ABSENT) return;
+    char name[32];
+    if (!slice) {
+        const struct mach_header_64 *h = (const void *)orig;  /* validated thin input */
+        ma_describe((uint32_t)h->cputype, (uint32_t)h->cpusubtype, name);
+        slice = name;
+    }
+    /* Keep even a path containing control bytes on one diagnostic line. */
+    for (const char *p = path; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 0x20 || c >= 0x7f) {
+            me_say(log, "%.*s\\x%02x", (int)(p - path), path, c);
+            path = p + 1;
+        }
+    }
+    me_say(log, "%s [%s] warning: ", path, slice);
+    if (r.presence == DD_ENTITLEMENTS_INDETERMINATE) {
+        me_say(log, "cannot assess entitlement loss from removing this signature\n");
+        return;
+    }
+    me_say(log, "removing this signature would discard entitlements");
+    if (r.sandbox == DD_SANDBOX_TRUE || r.sandbox == DD_SANDBOX_FALSE)
+        me_say(log, " including com.apple.security.app-sandbox (%s)",
+               r.sandbox == DD_SANDBOX_TRUE ? "true" : "false");
+    me_say(log, "\n");
+}
+
 /* Every statement, in order, against one image -- a thin file's, or one fat
  * slice's. `slice` is NULL for a thin file, else the slice's arch name, for
  * the refusal line. hits/renamed hold one entry per statement, shared by
@@ -1134,7 +1167,8 @@ static int me_say_stopped(FILE *log, int rc, int i, const ms_script *s, const ms
  * `dylib append X` followed by `dylib replace X Y` means something only in
  * sequence. The cost is rebuilding the load-command table once per
  * statement: a few KB, against I/O that happens once either way. */
-static int me_statements(uint8_t **pbuf, size_t *psize, const char *path, const char *out,
+static int me_statements(uint8_t **pbuf, size_t *psize, const uint8_t *orig, size_t osize,
+                         const char *path, const char *out,
                          const ms_script *s, FILE *log,
                          mr_hits *hits, int *renamed, int decide, const char *slice,
                          unsigned *disturbed) {
@@ -1149,6 +1183,7 @@ static int me_statements(uint8_t **pbuf, size_t *psize, const char *path, const 
         }
         me_verdict v = { &hits[i], &renamed[i], decide, 0 };
         uint32_t first_before = mg_first_sect_off(*pbuf, *psize);
+        int stripped = hits[i].strip;
         /* `target` is not an operation, so it is not lowered to one: it
          * expands here, in place, into the statements this image needs, and
          * they run before the next statement in the script does. Its own
@@ -1158,6 +1193,10 @@ static int me_statements(uint8_t **pbuf, size_t *psize, const char *path, const 
             : me_apply(pbuf, psize, path, s, stmt, log, &v);
         if (rc != 0)
             return me_say_stopped(log, rc, i, s, stmt, slice, v.missed, path, out);
+        /* Counts accumulate across slices. Only a new hit here removed the
+         * command, and a second delete on this slice cannot hit it again. */
+        if (hits[i].strip > stripped && stmt->kind == MS_LOAD_COMMAND && !strcmp(stmt->a, "codesig"))
+            me_warn_entitlements(log, path, slice, orig, osize);
         if (stmt->kind != MS_MINOS || v.changed)
             me_note_disturbed(disturbed, stmt, first_before,
                               mg_first_sect_off(*pbuf, *psize));
@@ -1390,7 +1429,7 @@ static int me_fat_slice(uint8_t **pbuf, size_t *psize, const mfat_arch *a,
     }
     memcpy(orig, *pbuf, osize);
     int is_object = me_is_object(*pbuf, *psize);
-    int rc = me_statements(pbuf, psize, c->path, c->out, c->s, c->log,
+    int rc = me_statements(pbuf, psize, orig, osize, c->path, c->out, c->s, c->log,
                            c->hits, c->renamed, index == c->last, name, &disturbed);
     int packed = 0;
     if (rc == 0 && !is_object && !me_has_vnodeop(c->s)) {
@@ -1981,7 +2020,7 @@ int me_run(const char *path, const char *out, const ms_script *s, const me_opts 
     }
     memcpy(orig, buf, osize);
     int packed = 0;
-    int rc = me_statements(&buf, &size, path, out, s, log, hits, renamed, 1, NULL,
+    int rc = me_statements(&buf, &size, orig, osize, path, out, s, log, hits, renamed, 1, NULL,
                            &disturbed);
     free(hits); free(renamed);
     if (rc == 0 && !is_object && !me_has_vnodeop(s))

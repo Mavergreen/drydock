@@ -947,6 +947,10 @@ target_link_libraries(codesign_image PRIVATE drydockcore)
 drydock_add_test(NAME codesign_cli_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/codesign_cli_test.sh)
 set_tests_properties(codesign_cli_test PROPERTIES ENVIRONMENT
   "DRYDOCK_CODESIGN=${DRYDOCK_CODESIGN_EXE};DRYDOCK_CODESIGN_IMAGE=$<TARGET_FILE:codesign_image>;DRYDOCK_PATCH_IMAGE=$<TARGET_FILE:patch_image>;DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>")
+# platform: host-agnostic -- edit synthetic slices, without executing them.
+drydock_add_test(NAME entitlement_warning_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/entitlement_warning_test.sh")
+set_tests_properties(entitlement_warning_test PROPERTIES ENVIRONMENT
+  "DRYDOCK_MACHO_REWRITE=${DRYDOCK_DMR};DRYDOCK_CODESIGN=${DRYDOCK_CODESIGN_EXE};DRYDOCK_CODESIGN_IMAGE=$<TARGET_FILE:codesign_image>;DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>")
 drydock_macos_test(codesig_sweep_test "10.9's codesign as the oracle, on 10.9's own programs"
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/codesig_sweep_test.sh" "${DRYDOCK_BIN}")
 drydock_macos_test(codesig_host_test "codesign, dyld and the kernel judge a signed program and dylib"
