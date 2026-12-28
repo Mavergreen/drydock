@@ -13,7 +13,7 @@ typedef struct {
     size_t n, i;
     char *why;
     size_t whysz;
-    int failed;
+    int failed, entitlement;
 } px;
 
 /* Text being decoded: a string's, a key's or a number's content. */
@@ -65,15 +65,57 @@ static int skip_past(px *p, const char *end, const char *what) {
     return bad(p, what);
 }
 
+static int consume(px *p, const char *literal) {
+    if (!at(p, literal)) return 0;
+    p->i += strlen(literal);
+    return 1;
+}
+
+static int skip_comment(px *p) {
+    if (!p->entitlement) return skip_past(p, "-->", "a comment never closed");
+    p->i += 4; /* The opener's hyphens cannot be part of the closing delimiter. */
+    if (skip_past(p, "--", "a comment never closed")) return -1;
+    return consume(p, ">") ? 0 : bad(p, "a double hyphen inside a comment");
+}
+
+/* For entitlements, accept familiar XML 1.0 declarations only, immediately
+ * after the optional BOM. Never reinterpret a different declared encoding. */
+static int entitlement_prolog(px *p) {
+    /* After UTF-8 validation, XML 1.0 also excludes most C0 controls and
+     * U+FFFE/U+FFFF, even in ignored text such as comments. */
+    for (size_t i = p->i; i < p->n; i++) {
+        if (p->b[i] < 0x20 && !is_space(p->b[i])) return -1;
+        if (p->n - i >= 3 && p->b[i] == 0xef && p->b[i + 1] == 0xbf && p->b[i + 2] >= 0xbe) return -1;
+    }
+    if (!consume(p, "<?xml")) return 0;
+    if (!consume(p, " version=\"1.0\"") && !consume(p, " version='1.0'")) return -1;
+    if (consume(p, " encoding=") &&
+        !consume(p, "\"UTF-8\"") && !consume(p, "'UTF-8'") &&
+        !consume(p, "\"utf-8\"") && !consume(p, "'utf-8'")) return -1;
+    skip_space(p);
+    return consume(p, "?>") ? 0 : -1;
+}
+
 /* Whitespace, comments and, before the value, processing instructions and one DOCTYPE without an internal subset. */
 static int skip_misc(px *p, int prolog) {
+    int doctype = 0;
     for (;;) {
         skip_space(p);
         if (at(p, "<!--")) {
-            if (skip_past(p, "-->", "a comment never closed")) return -1;
+            if (skip_comment(p)) return -1;
         } else if (prolog && at(p, "<?")) {
+            if (p->entitlement) return bad(p, "an unexpected processing instruction");
             if (skip_past(p, "?>", "a processing instruction never closed")) return -1;
         } else if (prolog && at(p, "<!DOCTYPE")) {
+            if (p->entitlement) {
+                if (doctype) return bad(p, "a second DOCTYPE");
+                doctype = 1;
+                if (!consume(p, "<!DOCTYPE plist>") &&
+                    !consume(p, "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+                                "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">"))
+                    return bad(p, "an unsupported entitlement DOCTYPE");
+                continue;
+            }
             size_t k = p->i;
             char q = 0;
             for (; k < p->n; k++) {
@@ -104,6 +146,7 @@ static int start_tag(px *p, char name[16], int *empty) {
         name[k++] = (char)p->b[p->i++];
     }
     name[k] = '\0';
+    int version = 0;
     if (!k) return bad(p, "an element expected");
     for (;;) {
         skip_space(p);
@@ -111,18 +154,27 @@ static int start_tag(px *p, char name[16], int *empty) {
         if (at(p, "/>")) { p->i += 2; *empty = 1; return 0; }
         if (at(p, ">")) { p->i++; *empty = 0; return 0; }
         if (!name_char(p->b[p->i])) return bad(p, "a malformed attribute");
+        size_t attr = p->i;
         while (p->i < p->n && name_char(p->b[p->i])) p->i++;
+        if (p->entitlement) {
+            if (strcmp(name, "plist") || version || p->i - attr != 7 || memcmp(p->b + attr, "version", 7))
+                return bad(p, "an unexpected entitlement plist attribute");
+            version = 1;
+        }
         skip_space(p);
         if (!at(p, "=")) return bad(p, "a malformed attribute");
         p->i++;
         skip_space(p);
         if (p->i >= p->n || (p->b[p->i] != '"' && p->b[p->i] != '\'')) return bad(p, "a malformed attribute");
         uint8_t q = p->b[p->i++];
+        size_t value = p->i;
         while (p->i < p->n && p->b[p->i] != q) {
             if (p->b[p->i] == '<') return bad(p, "'<' in an attribute");
             p->i++;
         }
         if (p->i >= p->n) return bad(p, "an attribute never closed");
+        if (p->entitlement && (p->i - value != 3 || memcmp(p->b + value, "1.0", 3)))
+            return bad(p, "an unsupported entitlement plist version");
         p->i++;
     }
 }
@@ -178,6 +230,8 @@ static int entity(px *p, tbuf *t) {
     }
     if (k >= p->n || !digits) return bad(p, "a malformed character reference");
     if (cp == 0 || (cp >= 0xd800 && cp <= 0xdfff)) return bad(p, "a character reference to NUL or a surrogate");
+    if (p->entitlement && ((cp < 0x20 && !is_space((uint8_t)cp)) || cp == 0xfffe || cp == 0xffff))
+        return bad(p, "an invalid XML character reference");
     p->i = k + 1;
     return put_utf8(p, t, cp);
 }
@@ -187,7 +241,10 @@ static int text(px *p, const char *name, tbuf *t) {
     if (put(p, t, "", 0)) return -1;
     for (;;) {
         size_t s = p->i;
-        while (p->i < p->n && p->b[p->i] != '<' && p->b[p->i] != '&') p->i++;
+        while (p->i < p->n && p->b[p->i] != '<' && p->b[p->i] != '&') {
+            if (p->entitlement && p->b[p->i] == ']' && at(p, "]]>")) return bad(p, "]]> outside CDATA");
+            p->i++;
+        }
         if (put(p, t, p->b + s, p->i - s)) return -1;
         if (p->i >= p->n) return bad(p, "an element never closed");
         if (p->b[p->i] == '&') {
@@ -198,7 +255,7 @@ static int text(px *p, const char *name, tbuf *t) {
             if (skip_past(p, "]]>", "a CDATA section never closed")) return -1;
             if (put(p, t, p->b + s, p->i - 3 - s)) return -1;
         } else if (at(p, "<!--")) {
-            if (skip_past(p, "-->", "a comment never closed")) return -1;
+            if (skip_comment(p)) return -1;
         } else if (at(p, "</")) {
             return end_tag(p, name);
         } else
@@ -367,12 +424,13 @@ static BpNode *value(px *p, int depth) {
     return x;
 }
 
-int vd_xmlplist_read(const uint8_t *buf, size_t n, BpNode **root, char *why, size_t whysz) {
-    px p = { buf, n, 0, why, whysz, 0 };
+static int read_plist(const uint8_t *buf, size_t n, BpNode **root, char *why, size_t whysz, int entitlement) {
+    px p = { buf, n, 0, why, whysz, 0, entitlement };
     *root = NULL;
     size_t badat = ap_utf8_bad(buf, n);
     if (badat < n) { p.i = badat; return bad(&p, "bytes that are not UTF-8"), 4; }
     if (at(&p, "\xef\xbb\xbf")) p.i = 3;
+    if (entitlement && entitlement_prolog(&p)) return 4;
     if (skip_misc(&p, 1)) return 4;
     char tag[16];
     int empty, wrapped = 0;
@@ -394,4 +452,12 @@ int vd_xmlplist_read(const uint8_t *buf, size_t n, BpNode **root, char *why, siz
     }
     *root = v;
     return 0;
+}
+
+int vd_xmlplist_read(const uint8_t *buf, size_t n, BpNode **root, char *why, size_t whysz) {
+    return read_plist(buf, n, root, why, whysz, 0);
+}
+
+int vd_xmlplist_read_entitlements(const uint8_t *buf, size_t n, BpNode **root) {
+    return read_plist(buf, n, root, NULL, 0, 1);
 }
