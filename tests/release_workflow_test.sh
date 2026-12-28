@@ -75,7 +75,19 @@ fi
 
 vm=$(step on-mavericks "Mavergreen/mavericks-vm@v1")
 has "the guest makes a skip (77) fail" "$vm" 'must() { status=0; "$@" || status=$?;'
-has "the guest installs this run's pkg" "$vm" 'sudo installer -pkg "dist/drydock-$V.pkg" -target /'
+has "the guest receives the build's dist artifact" "$(step on-mavericks actions/download-artifact@)" 'name: drydock
+          path: dist'
+# Compare complete commands in order, including any earlier bootstrap or reassignment.
+preflight=$(printf '%s\n' "$vm" | sed 's/^ *//' |
+  grep -E '^(I=|V=|INSTALLED=|sudo installer |must sh tests/lib/patch-before-toolchain\.sh |[^#]*deps/install\.sh)')
+want_preflight='I=/usr/local/mavergreen
+V='"'"'${{ needs.build.outputs.version }}'"'"'
+sudo installer -pkg "dist/drydock-$V.pkg" -target / || exit 1
+INSTALLED=$I/drydock/bin
+must sh tests/lib/patch-before-toolchain.sh "$V" "$INSTALLED/drydock-patch"
+sh deps/install.sh || exit 1'
+[ "$preflight" = "$want_preflight" ] && ok "the guest installs and tests this run's drydock-patch before installing dependencies" \
+  || bad "expected the guest to install and test this run's drydock-patch before installing dependencies, got '$preflight'"
 has "the guest asserts the installed manifest's version" "$vm" "Print :version"
 has "the guest's suite runs with x86_64 skips fatal, the not-in-guest tests excluded" "$vm" \
   'env DRYDOCK_REQUIRE_EXEC=x86_64 "$@" shipyard-ctest --preset x86_64 -LE not-in-guest --output-on-failure > "$log" 2>&1 || status=$?'
