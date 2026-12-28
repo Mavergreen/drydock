@@ -5,6 +5,7 @@
 set -eu
 V=${1:?version}
 installed=${2:?installed drydock-patch}
+intel=${3:?Intel tool digest}
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -32,7 +33,13 @@ echo '13F1911 before bootstrap: no Xcode or command line tools found'
 shasum -a 256 "$T/receipts" "$installed" "dist/drydock-$V.pkg" "dist/drydock-$V-macos-universal.tar.gz"
 tar -xzf "dist/drydock-$V-macos-universal.tar.gz" -C "$T"
 archive="$T/drydock-$V/bin/drydock-patch"
-cmp "$archive" "$installed" || fail 'archive and installed executables differ'
+# Shipyard's slim-host rule permits either the universal binary or its
+# original x86_64 slice. No lipo or developer stub is needed in the guest.
+if ! cmp -s "$archive" "$installed"; then
+  got=$(shasum -a 256 "$installed")
+  [ "${got%% *}" = "$intel" ] || fail 'installed tool matches neither the archive nor the Intel build'
+  echo 'Installed executable matches the Intel build'
+fi
 
 # Keep the manifest list free of whitespace even if the checkout path has
 # spaces. Equivalence checks the base digests before staging any originals.

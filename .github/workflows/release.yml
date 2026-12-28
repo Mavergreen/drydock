@@ -92,6 +92,7 @@ jobs:
       version: ${{ steps.ver.outputs.full }}
       tag: ${{ steps.ver.outputs.tag }}
       publish: ${{ steps.ver.outputs.release }}
+      patch_intel: ${{ steps.patch_digest.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -179,6 +180,13 @@ jobs:
         run: |
           sh tests/pkg_payload_test.sh "$X86_64_BUILD_DIR/dist/drydock-${{ steps.ver.outputs.full }}.pkg" \
             "$(command -v shipyard-cmake)" "$X86_64_BUILD_DIR" "$ARM64_BUILD_DIR"
+
+      # The installer can keep only the host slice. Identify it before lipo.
+      - name: Identify the Intel patch tool
+        id: patch_digest
+        run: |
+          digest=$(sha256sum "$X86_64_BUILD_DIR/drydock-patch")
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Package the standalone archive
         run: |
@@ -509,7 +517,7 @@ jobs:
             got="$(/usr/libexec/PlistBuddy -c 'Print :version' "$I/drydock/mavergreen.plist")"
             [ "$got" = "$V" ] || { echo "the installed manifest says version $got, not $V"; exit 1; }
             INSTALLED=$I/drydock/bin
-            must sh tests/lib/patch-before-toolchain.sh "$V" "$INSTALLED/drydock-patch"
+            must sh tests/lib/patch-before-toolchain.sh "$V" "$INSTALLED/drydock-patch" '${{ needs.build.outputs.patch_intel }}'
 
             sh deps/install.sh || exit 1
             export PATH="$I/bin:$PATH" SHIPYARD_SCRIPTS="$PWD/.shipyard-scripts" MAVERICKS_SDK_CACHE="$PWD/deps/mavericks-sdk"

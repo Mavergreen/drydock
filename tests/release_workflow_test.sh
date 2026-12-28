@@ -84,10 +84,12 @@ want_preflight='I=/usr/local/mavergreen
 V='"'"'${{ needs.build.outputs.version }}'"'"'
 sudo installer -pkg "dist/drydock-$V.pkg" -target / || exit 1
 INSTALLED=$I/drydock/bin
-must sh tests/lib/patch-before-toolchain.sh "$V" "$INSTALLED/drydock-patch"
+must sh tests/lib/patch-before-toolchain.sh "$V" "$INSTALLED/drydock-patch" '"'"'${{ needs.build.outputs.patch_intel }}'"'"'
 sh deps/install.sh || exit 1'
 [ "$preflight" = "$want_preflight" ] && ok "the guest installs and tests this run's drydock-patch before installing dependencies" \
   || bad "expected the guest to install and test this run's drydock-patch before installing dependencies, got '$preflight'"
+has "the build identifies the Intel patch tool" "$(job build)" 'sha256sum "$X86_64_BUILD_DIR/drydock-patch"'
+has "the build passes the Intel digest to the guest" "$(job build)" 'patch_intel: ${{ steps.patch_digest.outputs.sha256 }}'
 has "the guest asserts the installed manifest's version" "$vm" "Print :version"
 has "the guest's suite runs with x86_64 skips fatal, the not-in-guest tests excluded" "$vm" \
   'env DRYDOCK_REQUIRE_EXEC=x86_64 "$@" shipyard-ctest --preset x86_64 -LE not-in-guest --output-on-failure > "$log" 2>&1 || status=$?'
