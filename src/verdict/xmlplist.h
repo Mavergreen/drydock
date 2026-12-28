@@ -18,4 +18,9 @@
 #define VD_XMLPLIST_MAX_DEPTH 512
 int vd_xmlplist_read(const uint8_t *buf, size_t n, BpNode **root, char *why, size_t whysz);
 
+/* As above, without diagnostics. For inferring entitlement declarations, allow
+ * only familiar UTF-8 XML 1.0 declarations, XML 1.0 characters, a single
+ * optional plist DOCTYPE and the optional version="1.0" attribute on plist. */
+int vd_xmlplist_read_entitlements(const uint8_t *buf, size_t n, BpNode **root);
+
 #endif

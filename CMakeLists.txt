@@ -928,6 +928,13 @@ target_compile_options(uuid_test PRIVATE -O2 -Wall)
 target_link_libraries(uuid_test PRIVATE drydockcore)
 drydock_add_test(NAME uuid_test COMMAND uuid_test)
 
+# Inspect declarations independently of signature validity and signer trust.
+add_executable(entitlement_report_test tests/entitlement_report_test.c)
+set_target_properties(entitlement_report_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(entitlement_report_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(entitlement_report_test PRIVATE drydockcore)
+drydock_add_test(NAME entitlement_report_test COMMAND entitlement_report_test)
+
 # Hermetic tests for src/codesig.c, and linux/include's SHA-1 beside the platform's.
 add_executable(codesig_test tests/codesig_test.c tests/codesig_sha_linux.c)
 target_compile_options(codesig_test PRIVATE -O2 -Wall)
