@@ -1,4 +1,4 @@
-.TH DRYDOCK-PATCH 1 "2026-12-25" "Drydock" "User Commands"
+.TH DRYDOCK-PATCH 1 "2026-12-27" "Drydock" "User Commands"
 .SH NAME
 drydock\-patch \- apply and remove hash-verified, same-size byte patches to Apple system Mach-O files
 .SH SYNOPSIS
@@ -53,6 +53,53 @@ Without it, the targets are the running system\(aqs own files: see \fBAFTER A CH
 .TP
 \fB\-\-version\fR
 Prints the version and exits 0.
+.SH STAGED EXAMPLE
+Drydock supplies neither patch manifests nor Apple originals.
+Obtain a trusted manifest separately.
+The hashes check the local files against the manifest.
+They cannot establish the manifest\(aqs authenticity.
+.PP
+In this synthetic example,
+.B fixture.dpatch
+names
+.B /subject
+and the matching original is in the same input directory.
+Use a new staging directory and adjust the tool path for an extracted archive.
+The three status checks should report
+.BR base ,
+.BR patched ,
+then
+.BR base .
+.IP
+.nf
+tool=/usr/local/mavergreen/drydock/bin/drydock\-patch
+root="$HOME/Patch trial"
+m="$HOME/Inputs/fixture.dpatch"
+mkdir "$root" &&
+cp "$HOME/Inputs/subject" "$root/subject" &&
+"$tool" \-\-root "$root" status "$m" &&
+"$tool" \-\-root "$root" verify "$m" &&
+"$tool" \-\-root "$root" apply "$m" &&
+"$tool" \-\-root "$root" status "$m" &&
+"$tool" \-\-root "$root" remove "$m" &&
+"$tool" \-\-root "$root" status "$m"
+.fi
+.PP
+If a target is missing or reports
+.BR other ,
+stop and check the manifest and the original for that build.
+Start again with a fresh, verified copy.
+After an interruption, run
+.B status
+with the complete set of manifests.
+If all targets are
+.B base
+or
+.BR patched ,
+run
+.B remove
+with the same set to restore the original bytes.
+Staged changes need no cache rebuild or restart.
 .SH MANIFEST FORMAT
 One directive per line; \fB#\fR starts a comment; words are split as the shell does.
 Hex is lowercase only, with no \fBz\fR runs, and an uppercase digit, a carriage return or a relative \fBtarget\fR is refused, naming \fBFILE:LINE\fR.
@@ -118,7 +165,9 @@ sudo update_dyld_shared_cache \-force
 .fi
 .PP
 \fBdrydock\-patch\fR does neither itself.
-A script or installer that runs it must do both, since nobody may read the line there.
+An unattended system installer must verify the complete target set and original hashes,
+resolve any conflicting paths across products and provide a way to recover through Recovery before replacing files with elevated privileges.
+After all products finish writing, rebuild the cache once, restart and check both i386 and x86_64.
 .SH EXIT STATUS
 .IP \[bu] 2
 0: done, or nothing to do.
