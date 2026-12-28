@@ -60,6 +60,18 @@ class CacheTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Cache(bytes(data), arch).locate(PATH, uuid, offset, size)
 
+    def test_mavericks_text_file_offset(self):
+        for arch, header, field in (("x86_64", 32, 40), ("i386", 28, 32)):
+            data = make_cache(arch, [PATH], 12288)
+            segment = 12288 + header
+            pack_into("<I", data, segment + field, 0)
+            cache = Cache(bytes(data), arch)
+            self.assertEqual(cache.locate(PATH, UUID, 512, 2), 12288 + 512)
+            self.invalid(data, arch, offset=4095, size=2)
+            for name in (b"__DATA", b"__TEXT_extra"):
+                pack_into("<16s", data, segment + 8, name)
+                self.invalid(data, arch)
+
     def test_identity(self):
         data = make_cache("x86_64", [PATH])
         self.invalid(data, "i386")
@@ -78,7 +90,7 @@ class CacheTest(unittest.TestCase):
 
     def test_corrupt_layout(self):
         for field, value in ((16, 16), (28, 0xffffffff), (280, 0xffffffff),
-                             (4100, 7), (4096+36, 0), (4096+32+40, 0),
+                             (4100, 7), (4096+36, 0), (4096+32+40, 1),
                              (4096+32+48, 512), (4096+104, 0)):
             with self.subTest(field=field):
                 data = make_cache("x86_64", [PATH])

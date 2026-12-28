@@ -17,7 +17,7 @@ VECTOR = CD + 48
 VM = 0x7fff00000000
 
 
-def signed_cache(data, scatter=b""):
+def signed_cache(data, scatter=b"", to_eof=False):
     """Build a synthetic SHA-1 CodeDirectory over a page-aligned fixture."""
     assert len(data) % PAGE == 0
     payload = bytearray(data)
@@ -25,7 +25,7 @@ def signed_cache(data, scatter=b""):
     ident = b"fixture\0"
     hashes = 48 + len(scatter) + len(ident)
     size = hashes + 20 * slots
-    struct.pack_into("<QQ", payload, 40, len(payload), 20 + size)
+    struct.pack_into("<QQ", payload, 40, len(payload), 0 if to_eof else 20 + size)
     envelope = struct.pack(">5I", 0xfade0cc0, 20 + size, 1, 0, 20)
     directory = struct.pack(">9I4BII", 0xfade0c02, size, 0x20100, 2, hashes,
                             hashes - len(ident), 0, slots, len(payload),
@@ -63,6 +63,17 @@ class SignatureTests(unittest.TestCase):
         struct.pack_into(">Q", vector, 32, VM)
         with self.assertRaises(ValueError):
             verify_cache(signed_cache(cache[:LIMIT], vector))
+
+    def test_mavericks_signature_to_eof(self):
+        cache = signed_cache(fixture()[:LIMIT], to_eof=True)
+        self.assertEqual(verify_cache(cache)["page_count"], 3)
+        for broken in (cache[:LIMIT], cache[:-1], cache + b"x"):
+            with self.assertRaises(ValueError):
+                verify_cache(broken)
+        damaged = bytearray(cache)
+        damaged[PAGE] ^= 1
+        with self.assertRaises(ValueError):
+            verify_cache(damaged)
 
     def test_damage(self):
         for offset in [64, PAGE, LIMIT - 1, LIMIT, CD, CD + 37, -1]:
