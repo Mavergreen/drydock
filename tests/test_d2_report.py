@@ -8,10 +8,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from test_d2_cache import make_cache
 from test_d2_files import fixture
 from test_d2_signature import signed_cache
+import d2_report
 
 TOOL = Path(__file__).resolve().parents[1] / 'tools' / 'd2_report.py'
 PATHS = ['/usr/lib/libxml2.2.dylib', '/usr/lib/libicucore.A.dylib',
@@ -85,6 +87,36 @@ class ReportTest(unittest.TestCase):
         result = json.loads(proc.stdout)
         self.assertEqual(result['passed'], code == 0, proc.stdout[:2000])
         return result
+
+    def test_without_dir_fd(self):
+        real_open = os.open
+
+        def legacy_open(*args, **kwargs):
+            if 'dir_fd' in kwargs:
+                raise NotImplementedError('dir_fd unavailable on this platform')
+            return real_open(*args, **kwargs)
+
+        cwd = Path.cwd()
+        path = self.root / PATHS[0][1:]
+        with patch.object(os, 'open', legacy_open):
+            self.assertEqual(d2_report.read(self.root, PATHS[0]), path.read_bytes())
+            self.assertEqual(Path.cwd(), cwd)
+            with self.assertRaises(FileNotFoundError):
+                d2_report.read(self.root, 'usr/lib/missing')
+            self.assertEqual(Path.cwd(), cwd)
+            original = path.rename(self.root / 'other')
+            path.symlink_to(original)
+            with self.assertRaises(OSError):
+                d2_report.read(self.root, PATHS[0])
+            self.assertEqual(Path.cwd(), cwd)
+            path.unlink()
+            original.rename(path)
+            directory = path.parent
+            moved = directory.rename(self.root / 'elsewhere')
+            directory.symlink_to(moved)
+            with self.assertRaises(OSError):
+                d2_report.read(self.root, PATHS[0])
+            self.assertEqual(Path.cwd(), cwd)
 
     def test_layouts(self):
         for state, start in [('original', 4096), ('patched', 8192)]:

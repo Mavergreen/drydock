@@ -8,6 +8,7 @@ import plistlib
 from pathlib import Path
 import stat
 import sys
+import threading
 from xml.parsers.expat import ExpatError
 
 sys.dont_write_bytecode = True
@@ -38,6 +39,36 @@ def unique(pairs):
     return obj
 
 
+def open_child(parent, name, flags):
+    """Open one fixed path component relative to an already-open directory."""
+    try:
+        return os.open(name, flags, dir_fd=parent)
+    except NotImplementedError:
+        # Mavericks lacks openat. Keep O_NOFOLLOW on every component.
+        pass
+
+    require(threading.active_count() == 1 and
+            threading.current_thread() is threading.main_thread(),
+            'opening without dir_fd requires the single-threaded CLI')
+    saved = os.open('.', os.O_RDONLY | os.O_DIRECTORY)
+    child = None
+    try:
+        os.fchdir(parent)
+        try:
+            child = os.open(name, flags)
+        finally:
+            try:
+                os.fchdir(saved)
+            except OSError as e:
+                if child is not None:
+                    os.close(child)
+                # Abort the report before resolving any more relative paths.
+                raise RuntimeError('cannot restore working directory') from e
+        return child
+    finally:
+        os.close(saved)
+
+
 def read(root, path):
     """Open fixed names without following intermediate symlinks."""
     flags = os.O_RDONLY | os.O_NOFOLLOW
@@ -45,10 +76,10 @@ def read(root, path):
     try:
         *parents, name = path.lstrip('/').split('/')
         for part in parents:
-            child = os.open(part, flags | os.O_DIRECTORY, dir_fd=fd)
+            child = open_child(fd, part, flags | os.O_DIRECTORY)
             os.close(fd)
             fd = child
-        with os.fdopen(os.open(name, flags | os.O_NONBLOCK, dir_fd=fd), 'rb') as f:
+        with os.fdopen(open_child(fd, name, flags | os.O_NONBLOCK), 'rb') as f:
             require(stat.S_ISREG(os.fstat(f.fileno()).st_mode), 'expected regular file')
             return f.read()
     finally:
