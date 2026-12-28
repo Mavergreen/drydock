@@ -12,7 +12,8 @@ esac
 
 T=$(mktemp -d "/tmp/patch standalone.XXXXXX")
 root=$T/staged
-trap 'chmod u+w "$root" 2>/dev/null || :; rm -rf "$T"' EXIT
+passed=
+trap 'rc=$?; chmod u+w "$root" 2>/dev/null || :; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 trap 'exit 1' HUP INT TERM
 mkdir "$root" "$T/home"
 target=$root/subject
@@ -100,4 +101,5 @@ unchanged 0 base remove "$m"
 grep -Fq 'already removed' out || fail 'repeat remove'
 unchanged 0 base status "$m"
 grep -Fxq "$target base $base" out || fail 'restored status'
+passed=1
 echo 'PASS: patch_standalone_test.sh'
