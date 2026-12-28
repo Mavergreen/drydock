@@ -131,7 +131,7 @@ int dd_signature_removed(const uint8_t *before, const uint8_t *after, size_t siz
 }
 
 struct dd_entitlement_report dd_entitlement_report(const uint8_t *image, size_t size) {
-    struct linkedit_data_command sig = {0};
+    struct linkedit_data_command sig = { .cmd = 0, .cmdsize = 0, .dataoff = 0, .datasize = 0 };
     int found = signature_command(image, size, &sig);
     if (found < 0) return unreadable;
     if (!found) return absent;
