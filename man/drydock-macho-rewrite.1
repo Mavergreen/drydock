@@ -422,6 +422,21 @@ No run writes such a file: one it cannot repair is refused.
 .PP
 \fBload-command delete codesig\fR removes the signature\[aq]s bytes,
 not only its load command.
+Before writing output, the rewriter warns on standard error once per
+selected slice whose signature contains entitlement data.
+The warning names the input and architecture.
+If the signature structure is unreadable, it warns that it cannot
+assess entitlement loss.
+A warning leaves the exit status unchanged and can precede a later failure.
+.PP
+For recognized XML entitlements alone, the warning includes
+\fBcom.apple.security.app-sandbox\fR and its value when the key occurs
+once at the top level with a boolean value.
+With DER entitlements, even alongside XML, the warning omits the value.
+This check reads declarations without verifying the signature or
+determining whether the process runs in a sandbox.
+The rewriter does not re-sign the output.
+.PP
 A universal binary is checked slice by slice, and one slice 10.9 cannot
 re-sign stops the whole file; on 10.9, which runs only the x86_64 slice,
 \fBlipo -thin x86_64\fR first.
@@ -1464,6 +1479,9 @@ did.
 .PP
 \fBdrydock-macho-rewrite-translate.sh TOOL ARG...\fR prints the command a
 wrapper would run for an old command line, and runs nothing.
+For example, \fBchange_dylib FILE -strip-lc codesig\fR can warn about
+entitlement loss when the wrapper runs the edit.
+Translation alone does not inspect the signature.
 It exits 0 with the commands, one per line (none for a no-op), 1 when it
 refuses the invocation, and 2 when it knows no equivalent of TOOL.
 \fBdrydock-macho-rewrite-compat.sh\fR is sourced by the wrappers and is never

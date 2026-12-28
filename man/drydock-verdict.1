@@ -95,6 +95,10 @@ Those shapes, measured on the Apple-signed images of the floor table on 10.9.5, 
 \fBdrydock\-codesign sign\fR writes version 0x20100, SHA-1 and 4096-byte pages, with one SHA-256 CodeDirectory of 4096-byte pages beside it.
 Which shapes 10.9 refuses is not known: an ad-hoc SHA-256 signature, version 0x20400, loaded on 10.9.5.
 The remedy is the recipe line \fBload-command delete codesig\fR.
+Applying it discards any entitlements in the signature.
+\fBdrydock\-macho\-rewrite\fR(1) warns when it finds entitlement data or cannot assess the loss.
+Review the original entitlements before using the result.
+Signing it with \fBdrydock\-codesign\fR(1) will not restore them.
 .IP \[bu] 2
 \fBloads\fR: each image\(aqs loads, resolved as 10.9\(aqs dyld resolves them, by name within the input: \fB@executable_path\fR, \fB@loader_path\fR, \fB@rpath\fR over the \fBLC_RPATH\fRs of the loaders and the executable, and each link the walk read, within the input.
 A system path is the floor table\(aqs; any other absolute path is outside the input, never read from the host.
