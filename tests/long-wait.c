@@ -1,6 +1,6 @@
 /* Measure absolute waits against a bounded, signalled control on Darwin. */
 #include <errno.h>
-#include <limits.h>
+#include <time.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -66,10 +66,11 @@ int main(void)
     printf("time_t=%zu now=%lld\n", sizeof(time_t), (long long)now.tv_sec);
     if (!measure("control", now.tv_sec + 5, 0)) return 1;
     for (int i = 0; i < 3; ++i) {
-        measure("2038", 2147483647, 0);
-        measure("plus-100-years", now.tv_sec + 3155760000LL, 0);
-        measure("year-2500", 16725225600LL, 0);
-        measure("long-max", LONG_MAX, 999999999L);
+        /* Compare the two published durations using a fresh whole-second clock.
+           https://gist.github.com/stepancheg/198db4623a20aad2ad7cddb8fda4a63c */
+        const time_t duration = 1LL << 56;
+        measure("reference-control", time(NULL) + duration - (1LL << 24), 0);
+        measure("reference", time(NULL) + duration, 0);
     }
     return !measure("final-control", now.tv_sec + 30, 0);
 }
