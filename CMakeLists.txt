@@ -1219,6 +1219,11 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS AND DRYDOCK_ASAN_UBSAN_RUNS)
   foreach(l IN LISTS DRYDOCK_VERDICT_LIBS)
     if(TARGET ${l})
       get_target_property(src ${l} SOURCES)
+      # Unlike the static archive, the sanitizer twin links every object.
+      # verdict_members and resources_core already supply these readers.
+      if(l STREQUAL "drydockcore")
+        list(REMOVE_ITEM src ${DRYDOCK_ENTITLEMENT_READERS})
+      endif()
       add_library(${l}_asan OBJECT ${src})
       drydock_sanitized_copy(${l} ${l}_asan)
       list(APPEND twins ${l}_asan)
