@@ -165,7 +165,7 @@ int vd_run(const char *const *inputs, int n, const mw_limits *lim, const vd_run_
     if (mld_floor_open(floor_path, &out->floor) != MLD_OK) { vd_run_free(out); return 4; }
     if (mld_exports_open(exports_path, out->floor, &out->exports) != MLD_OK) { vd_run_free(out); return 4; }
 
-    vd_inventory_opts io = { tool, o->electron_left_out, o->also, o->also_ctx };
+    vd_inventory_opts io = { tool, o->electron_left_out, o->also, o->also_ctx, o->replace, o->nreplace };
     out->fs = vd_findings_new();
     int rc = out->fs ? vd_inventory_build_opts(inputs, n, lim, &io, &out->inv) : MW_NOMEM;
     if (rc == MW_UNREADABLE) {

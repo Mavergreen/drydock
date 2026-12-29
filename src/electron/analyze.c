@@ -23,6 +23,14 @@
 #define LAST_10_9 0x000A0905u
 
 static int said(const et_member *m, const char *problem) { return m->problem && !strcmp(m->problem, problem); }
+static int alias_equal(const char *actual, const char *wanted, void *ctx) {
+    const ec_content *content = ctx;
+    char *a = hn_fold(content, actual), *b = hn_fold(content, wanted);
+    int result = a && b ? !strcmp(a, b) : -1;
+    free(a);
+    free(b);
+    return result;
+}
 static int is_shut(const et_member *m) { return m->kind == MW_ZIP || m->kind == MW_AR; }
 /* Whether the converted bundle has M, apart from the copy in X.asar.unpacked of what X.asar lists. */
 static int stays(const et_member *m) { return !m->removed && m->twin == ET_NONE; }
@@ -755,6 +763,8 @@ int ea_analyze(const ea_opts *o, ea_report *r) {
     int rc, converted, electron;
     memset(r, 0, sizeof *r);
     r->tool = o->tool;
+    r->replaced = o->replace;
+    r->nreplaced = o->nreplace;
     r->payload.root = r->payload.chosen = r->payload.code = r->payload.main = r->payload.resources = ET_NONE;
     if (stat(o->app, &st) || (rc = vd_split_input(o->app, &buf, &dir, &name)) > 0) return refuse(o->app, "it can't be read.");
     if (!rc) {
@@ -767,6 +777,10 @@ int ea_analyze(const ea_opts *o, ea_report *r) {
     if (converted) return refuse(o->app, "it is already converted. Give the original app.");
     if (!electron) return refuse(o->app, "it isn't an Electron app. It has no " FRAMEWORK ".");
     if (et_begin(o->app, o->content, &r->tree)) return refuse(o->app, "out of memory.");
+    for (size_t i = 0; i < o->nreplace; i++) {
+        o->replace[i].alias_equal = alias_equal;
+        o->replace[i].alias_ctx = (void *)o->content;
+    }
     vd_run_opts opts;
     vd_run_result verdict;
     const char *inputs[] = {o->app};
@@ -776,6 +790,8 @@ int ea_analyze(const ea_opts *o, ea_report *r) {
     opts.electron_left_out = 1;
     opts.also = et_visit;
     opts.also_ctx = &r->tree;
+    opts.replace = o->replace;
+    opts.nreplace = o->nreplace;
     rc = vd_run(inputs, 1, NULL, &opts, &verdict);
     int walked = et_finish(&r->tree, rc ? MW_UNREADABLE : MW_OK);
     if (rc || walked) {
@@ -785,6 +801,19 @@ int ea_analyze(const ea_opts *o, ea_report *r) {
     if (r->tree.truncated) {
         vd_run_free(&verdict);
         return refuse(o->app, "it has more than 1000000 files, which is too many.");
+    }
+    for (size_t i = 0; i < o->nreplace; i++) {
+        size_t member = et_find(&r->tree, o->replace[i].address);
+        size_t twins = 0;
+        if (member != ET_NONE && r->tree.m[member].unpacked)
+            for (size_t j = 0; j < r->tree.n; j++) twins += r->tree.m[j].twin == member;
+        if (o->replace[i].used != 1 || member == ET_NONE || r->tree.m[member].twin != ET_NONE ||
+            o->replace[i].alias_used > 1 || (r->tree.m[member].unpacked && o->replace[i].alias_used != twins)) {
+            fprintf(stderr, "drydock-electron: --replace %s: it must name exactly one Mach-O file in the converted app.\n",
+                    o->replace[i].address);
+            vd_run_free(&verdict);
+            return 2;
+        }
     }
     rc = analyze(r, &verdict);
     vd_run_free(&verdict);

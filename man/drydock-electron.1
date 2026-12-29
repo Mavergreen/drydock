@@ -5,6 +5,8 @@ drydock\-electron \- say what stands in the way of converting an Electron app fo
 .B drydock\-electron analyze
 .RB [ \-\-report
 .IR NEW_FILE ]
+.RB [ \-\-replace
+.IR PATH=FILE ]...
 .RB [ \-\- ]
 .I APP
 .SH DESCRIPTION
@@ -15,12 +17,18 @@ It runs on macOS and Linux, and gives the same report on each.
 An app in an archive or a disk image has to be unpacked first.
 .PP
 This version doesn\(aqt convert apps.
-It doesn\(aqt read their JavaScript either, and it doesn\(aqt check their native code.
+It doesn\(aqt read their JavaScript either.
 So an app without problems here may still have some.
 .SH OPTIONS
 .TP
 \fB\-\-report\fR \fINEW_FILE\fR
 Also writes everything as canonical JSON (RFC 8785) to \fINEW_FILE\fR, which must not exist yet.
+.TP
+\fB\-\-replace\fR \fIPATH=FILE\fR
+For this analysis, read \fIFILE\fR in place of the Mach-O at \fIPATH\fR in the converted app.
+The app is not changed. Give one option per path; for an unpacked ASAR entry, use its path through the archive, such as \fBContents/Resources/app.asar/lib/n.node\fR.
+An unpacked entry missing from disk can be supplied when its path ends in \fB.node\fR.
+The report records both digests and the replacement file's name.
 .TP
 \fB\-\-\fR
 Ends the options, for an \fIAPP\fR that starts with \fB\-\fR.
@@ -46,6 +54,7 @@ It isn\(aqt known.
 .PP
 \fBnotes\fR stand in the way of nothing.
 \fBremoved\fR lists what a converted app leaves out, and \fBunread\fR how many files of JavaScript weren\(aqt read.
+\fBreplaced\fR lists the supplied paths, their original and replacement SHA-256 digests, and the replacement filenames.
 A value that isn\(aqt known is null.
 The report has no time, and nothing of the computer it was made on.
 .SH EXIT STATUS
@@ -54,7 +63,7 @@ The report has no time, and nothing of the computer it was made on.
 The app was inspected, whatever was found.
 .TP
 .B 2
-Wrong usage, \fIAPP\fR isn\(aqt a folder, or \fINEW_FILE\fR exists.
+Wrong usage, \fIAPP\fR isn\(aqt a folder, \fINEW_FILE\fR exists, or a replacement cannot be used.
 .TP
 .B 4
 \fIAPP\fR couldn\(aqt be inspected: it can\(aqt be read, it isn\(aqt an Electron app, or it is converted already.

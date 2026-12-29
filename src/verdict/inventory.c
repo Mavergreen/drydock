@@ -772,6 +772,16 @@ int vd_inventory_build_opts(const char *const *inputs, int n, const mw_limits *l
     char **prefix = calloc(n ? (size_t)n : 1, sizeof *prefix);
     if (!(out->inputs = calloc(n ? (size_t)n : 1, sizeof *out->inputs)) || !prefix) { free(prefix); return MW_NOMEM; }
     int rc = input_prefixes(inputs, n, prefix);
+    mw_replacement *replacements = NULL;
+    size_t nr = o ? o->nreplace : 0;
+    if (!rc && nr) {
+        if (!o->replace || !(replacements = calloc(nr, sizeof *replacements))) rc = MW_NOMEM;
+        for (size_t i = 0; i < nr && rc == MW_OK; i++) {
+            replacements[i] = o->replace[i];
+            replacements[i].file = realpath(o->replace[i].file, NULL);
+            if (!replacements[i].file) rc = MW_UNREADABLE;
+        }
+    }
     int cwd = rc ? -1 : open(".", O_RDONLY);
     if (!rc && cwd < 0) rc = MW_UNREADABLE;
     for (int i = 0; i < n && rc == MW_OK; i++) {
@@ -784,7 +794,7 @@ int vd_inventory_build_opts(const char *const *inputs, int n, const mw_limits *l
         int s = vd_split_input(inputs[i], &buf, &dir, &name);
         if (s < 0) { rc = MW_NOMEM; break; }
         if (s > 0 || (dir && chdir(dir) != 0)) { free(buf); rc = MW_UNREADABLE; break; }
-        rc = mw_walk(name, lim, visit, &b);
+        rc = mw_walk_replacing(name, lim, replacements, nr, visit, &b);
         if (b.also_rc) rc = VD_ALSO_STOP;
         free(buf);
         if (fchdir(cwd) != 0 && rc == MW_OK) rc = MW_UNREADABLE;
@@ -796,6 +806,15 @@ int vd_inventory_build_opts(const char *const *inputs, int n, const mw_limits *l
     for (int i = 0; i < n; i++) free(prefix[i]);
     free(prefix);
     free(b.stk);
+    for (size_t i = 0; i < nr && replacements; i++) {
+        o->replace[i].used = replacements[i].used;
+        o->replace[i].alias_used = replacements[i].alias_used;
+        o->replace[i].original_present = replacements[i].original_present;
+        memcpy(o->replace[i].original_sha256, replacements[i].original_sha256, 32);
+        memcpy(o->replace[i].replacement_sha256, replacements[i].replacement_sha256, 32);
+        free((char *)replacements[i].file);
+    }
+    free(replacements);
     if (rc == MW_OK) rc = mark_electron(out);
     if (rc == MW_OK) rc = resolve_deferred(&b);
     for (size_t i = 0; i < b.ndef; i++) { unlink(b.def[i].raw_path); free(b.def[i].raw_path); }

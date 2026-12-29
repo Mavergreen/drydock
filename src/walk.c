@@ -39,6 +39,138 @@ static mw_kind sniff(const uint8_t *p, size_t n) {
     return mwi_is_zip(p, n) ? MW_ZIP : MW_OPAQUE;
 }
 
+static void digest_bytes(const uint8_t *p, size_t n, unsigned char out[32]) {
+    CC_SHA256_CTX c;
+    CC_SHA256_Init(&c);
+    while (n) {
+        CC_LONG k = n > (1u << 30) ? (1u << 30) : (CC_LONG)n;
+        CC_SHA256_Update(&c, p, k);
+        p += k;
+        n -= k;
+    }
+    CC_SHA256_Final(out, &c);
+}
+
+/* Compare the address's path below the input with a converted bundle path.
+ * A single ! crosses an archive; !! spells a literal ! in a name. */
+static int same_bundle_path(const walker *w, const char *address, const char *path) {
+    size_t root = strlen(w->root_addr);
+    if (strncmp(address, w->root_addr, root) || address[root] != '/') return 0;
+    const char *s = address + root + 1;
+    for (; *s && *path; path++) {
+        char c;
+        if (*s == '!') {
+            c = s[1] == '!' ? '!' : '/';
+            s += s[1] == '!' ? 2 : 1;
+        } else c = *s++;
+        if (c != *path) return 0;
+    }
+    return !*s && !*path;
+}
+
+static char *bundle_path_of(const walker *w, const char *address) {
+    size_t root = strlen(w->root_addr);
+    if (strncmp(address, w->root_addr, root) || address[root] != '/') return NULL;
+    const char *s = address + root + 1;
+    char *out = malloc(strlen(s) + 1);
+    if (!out) return NULL;
+    char *d = out;
+    while (*s) {
+        if (*s == '!') {
+            *d++ = s[1] == '!' ? '!' : '/';
+            s += s[1] == '!' ? 2 : 1;
+        } else *d++ = *s++;
+    }
+    *d = 0;
+    return out;
+}
+
+/* The physical twin of a listed unpacked ASAR entry is X.unpacked/PATH.
+ * Construct that path from its archive separator, even when X has no .asar suffix. */
+static char *unpacked_alias(const walker *w, const char *address) {
+    size_t root = strlen(w->root_addr);
+    if (strncmp(address, w->root_addr, root) || address[root] != '/') return NULL;
+    const char *s = address + root + 1;
+    char *path = malloc(strlen(s) + 10);
+    if (!path) return NULL;
+    size_t at = 0, sep = SIZE_MAX;
+    while (*s) {
+        if (*s == '!' && s[1] != '!') { sep = at; path[at++] = '/'; s++; }
+        else if (*s == '!') { path[at++] = '!'; s += 2; }
+        else path[at++] = *s++;
+    }
+    if (sep == SIZE_MAX) { free(path); return NULL; }
+    memmove(path + sep + 9, path + sep, at - sep);
+    memcpy(path + sep, ".unpacked", 9);
+    path[at + 9] = 0;
+    return path;
+}
+
+/* Substitute bytes before kind, digest, and children are decided. The original
+ * input is only read; the caller supplies the replacement's own file. */
+static int mwi_replace(walker *w, mw_member *m, const uint8_t **p, size_t *n,
+                       uint8_t **owned, const char **problem, int *mode, int physical) {
+    for (size_t i = 0; i < w->nreplace; i++) {
+        mw_replacement *r = &w->replace[i];
+        int primary = !strcmp(m->address, r->address) || same_bundle_path(w, m->address, r->address);
+        int alias = physical && !primary && w->replace_alias[i] && same_bundle_path(w, m->address, w->replace_alias[i]);
+        if (physical && !primary && !alias && w->replace_alias[i] && r->alias_equal) {
+            char *actual = bundle_path_of(w, m->address);
+            if (!actual) return MW_NOMEM;
+            alias = r->alias_equal(actual, w->replace_alias[i], r->alias_ctx);
+            free(actual);
+            if (alias < 0) return MW_NOMEM;
+        }
+        if (!primary && !alias) continue;
+        int missing = m->unpacked && *problem && !strcmp(*problem, "unpacked file missing");
+        /* With no original bytes, only Node's native-addon suffix establishes that this entry was intended as code. */
+        size_t alen = strlen(m->address);
+        if (missing && (alen < 5 || strcmp(m->address + alen - 5, ".node"))) return 0;
+        mw_kind old = *p ? sniff(*p, *n) : MW_OPAQUE;
+        if (!missing && (old != MW_MACHO && old != MW_FAT)) return 0;
+        int fd = open(r->file, O_RDONLY | O_NONBLOCK);
+        struct stat st;
+        if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 0) {
+            if (fd >= 0) close(fd);
+            return MW_UNREADABLE;
+        }
+        uint64_t size = (uint64_t)st.st_size;
+        if (size > w->lim->max_member_bytes || w->bytes > w->lim->max_total_bytes ||
+            size > w->lim->max_total_bytes - w->bytes) {
+            close(fd);
+            return MW_UNREADABLE;
+        }
+        uint8_t *buf = NULL;
+        size_t len = 0;
+        int rc = mwi_read_all(fd, size, &buf, &len);
+        close(fd);
+        if (rc) return rc;
+        mw_kind kind = sniff(buf, len);
+        if (kind != MW_MACHO && kind != MW_FAT) { free(buf); return MW_UNREADABLE; }
+        if (primary) {
+            r->original_present = !missing && *p != NULL;
+            if (r->original_present) digest_bytes(*p, *n, r->original_sha256);
+            digest_bytes(buf, len, r->replacement_sha256);
+        }
+        if (primary && m->unpacked && !w->replace_alias[i]) {
+            w->replace_alias[i] = unpacked_alias(w, m->address);
+            if (!w->replace_alias[i]) { free(buf); return MW_NOMEM; }
+        }
+        w->bytes += len;
+        free(*owned);
+        *owned = buf;
+        *p = buf;
+        *n = len;
+        *problem = NULL;
+        *mode = MWI_MODE(st.st_mode);
+        m->mode = *mode;
+        if (primary) r->used++;
+        if (alias) r->alias_used++;
+        return 0;
+    }
+    return 0;
+}
+
 int mwi_emit(walker *w, mw_member *m) {
     if (w->done) return 0;
     if (++w->members > w->lim->max_members) {
@@ -154,6 +286,8 @@ int mwi_walk_children(walker *w, const char *parent, mw_child *kids, size_t k, u
         m.mode = kids[i].mode;
         m.unpacked = kids[i].unpacked;
         m.raw_name = raw_name;
+        if (rc == 0 && !kids[i].is_slice && !kids[i].is_dir && !kids[i].is_link)
+            rc = mwi_replace(w, &m, &p, &n, &owned, &problem, &kids[i].mode, 0);
         if (rc == 0 && (kids[i].is_slice || kids[i].is_dir || kids[i].is_link || problem)) {
             int none = kids[i].is_dir || kids[i].is_link;
             m.kind = kids[i].is_slice ? MW_SLICE : kids[i].is_dir ? MW_DIR : kids[i].is_link ? MW_LINK : p ? sniff(p, n) : MW_OPAQUE;
@@ -579,7 +713,11 @@ static int walk_file(walker *w, const char *host, mw_member *m, int is_root) {
     w->bytes += n;
     const char *outer = w->file_host;
     w->file_host = is_root ? NULL : host;
-    int rc = mwi_walk_bytes(w, m, buf, n, 0);
+    const uint8_t *p = buf;
+    const char *replacement_problem = NULL;
+    int mode = m->mode;
+    int rc = mwi_replace(w, m, &p, &n, &buf, &replacement_problem, &mode, 1);
+    if (!rc) rc = mwi_walk_bytes(w, m, p, n, 0);
     w->file_host = outer;
     free(buf);
     return rc;
@@ -627,14 +765,20 @@ static int walk_dir(walker *w, const char *host, mw_member *m, const char *rel, 
     return rc;
 }
 
-int mw_walk(const char *input, const mw_limits *lim, mw_visit visit, void *ctx) {
+int mw_walk_replacing(const char *input, const mw_limits *lim, mw_replacement *r, size_t nr,
+                      mw_visit visit, void *ctx) {
     walker w;
     struct stat st;
     memset(&w, 0, sizeof w);
     w.lim = lim ? lim : &MW_DEFAULT_LIMITS;
     w.visit = visit;
     w.ctx = ctx;
-    if (!input || !*input || stat(input, &st) != 0) return MW_UNREADABLE;
+    w.replace = r;
+    w.nreplace = nr;
+    if (!input || !*input || !visit || (nr && !r) || stat(input, &st) != 0) return MW_UNREADABLE;
+    for (size_t i = 0; i < nr; i++)
+        if (!r[i].address || !r[i].file || !*r[i].address || !*r[i].file) return MW_UNREADABLE;
+    if (nr && !(w.replace_alias = calloc(nr, sizeof *w.replace_alias))) return MW_NOMEM;
     size_t len = strlen(input);
     while (len > 1 && input[len - 1] == '/') len--;
     const char *problem = NULL;
@@ -643,7 +787,7 @@ int mw_walk(const char *input, const mw_limits *lim, mw_visit visit, void *ctx) 
     const char *base = input;
     size_t base_len = len;
     mwi_last_component(&base, &base_len);
-    if (!addr || raw_name_of(base, base_len, &raw) != 0) { free(addr); return MW_NOMEM; }
+    if (!addr || raw_name_of(base, base_len, &raw) != 0) { free(addr); free(w.replace_alias); return MW_NOMEM; }
     mw_member m = member_at(addr);
     m.mode = MWI_MODE(st.st_mode);
     m.raw_name = raw;
@@ -656,5 +800,11 @@ int mw_walk(const char *input, const mw_limits *lim, mw_visit visit, void *ctx) 
     else rc = MW_UNREADABLE;
     free(addr);
     free(raw);
+    for (size_t i = 0; i < nr; i++) free(w.replace_alias[i]);
+    free(w.replace_alias);
     return rc;
+}
+
+int mw_walk(const char *input, const mw_limits *lim, mw_visit visit, void *ctx) {
+    return mw_walk_replacing(input, lim, NULL, 0, visit, ctx);
 }

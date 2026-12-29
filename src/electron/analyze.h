@@ -4,7 +4,10 @@
 
 #include "electron/report.h"
 
-typedef struct { const char *app; const ec_content *content; const char *tool; } ea_opts;
+typedef struct {
+    const char *app; const ec_content *content; const char *tool;
+    mw_replacement *replace; size_t nreplace;
+} ea_opts;
 
 /* 0, or 4 with the reason on stderr. ea_free takes R either way. */
 int ea_analyze(const ea_opts *o, ea_report *r);

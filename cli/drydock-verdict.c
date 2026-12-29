@@ -192,7 +192,7 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
         }
     }
     vd_run_opts ro = { "drydock-verdict", o->floor, o->exports, o->references, o->resource_references, o->recaulk,
-                       o->executable, !strcmp(o->depth, "full"), 0, NULL, NULL };
+                       o->executable, !strcmp(o->depth, "full"), 0, NULL, NULL, NULL, 0 };
     vd_run_result res;
     if (vd_run(inputs, ninputs, lim, &ro, &res) != 0) return 4;
     int exit_rc = 4;

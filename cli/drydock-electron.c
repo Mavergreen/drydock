@@ -13,6 +13,7 @@
 #include "electron/content_digests.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,8 +29,41 @@
 #endif
 
 static int usage(void) {
-    fputs("usage: drydock-electron analyze [--report NEW_FILE] [--] APP\n", stderr);
+    fputs("usage: drydock-electron analyze [--report NEW_FILE] [--replace PATH=FILE]... [--] APP\n", stderr);
     return 2;
+}
+
+static int bundle_path(const char *p) {
+    if (!p || !*p || *p == '/') return 0;
+    for (const char *s = p; *s;) {
+        const char *e = strchr(s, '/');
+        size_t n = e ? (size_t)(e - s) : strlen(s);
+        if (!n || (n == 1 && s[0] == '.') || (n == 2 && s[0] == '.' && s[1] == '.')) return 0;
+        s = e ? e + 1 : s + n;
+        if (e && !*s) return 0;
+    }
+    return 1;
+}
+
+static int macho_file(const char *p) {
+    unsigned char h[8];
+    struct stat st;
+    int fd = open(p, O_RDONLY | O_NONBLOCK);
+    if (fd < 0) return 0;
+    ssize_t got = !fstat(fd, &st) && S_ISREG(st.st_mode) ? read(fd, h, sizeof h) : -1;
+    close(fd);
+    if (got < 4) return 0;
+    unsigned m = (unsigned)h[0] << 24 | (unsigned)h[1] << 16 | (unsigned)h[2] << 8 | h[3];
+    if (m == 0xfeedface || m == 0xcefaedfe || m == 0xfeedfacf || m == 0xcffaedfe) return 1;
+    if (got < 8) return 0;
+    unsigned next = (unsigned)h[4] << 24 | (unsigned)h[5] << 16 | (unsigned)h[6] << 8 | h[7];
+    unsigned next_le = (unsigned)h[4] | (unsigned)h[5] << 8 | (unsigned)h[6] << 16 | (unsigned)h[7] << 24;
+    return m == 0xcafebabf || m == 0xbfbafeca || (m == 0xcafebabe && next < 45) ||
+           (m == 0xbebafeca && next_le < 45);
+}
+
+static int replacement_order(const void *a, const void *b) {
+    return strcmp(((const mw_replacement *)a)->address, ((const mw_replacement *)b)->address);
 }
 
 /* <realpath(this program)>/../../share/drydock/electron/reference. */
@@ -68,11 +102,11 @@ static int write_report(const char *path, const uint8_t *b, size_t n) {
     return rc;
 }
 
-static int analyze(const char *app, const char *report) {
+static int analyze(const char *app, const char *report, mw_replacement *replace, size_t nreplace) {
     char dir[PATH_MAX], why[512];
     ec_content *content;
     ea_report r;
-    ea_opts o = {app, NULL, "drydock-electron " DRYDOCK_ELECTRON_VERSION};
+    ea_opts o = {app, NULL, "drydock-electron " DRYDOCK_ELECTRON_VERSION, replace, nreplace};
     struct stat st;
     uint8_t *json = NULL;
     size_t n = 0;
@@ -116,12 +150,38 @@ static int analyze(const char *app, const char *report) {
 
 int main(int argc, char **argv) {
     const char *report = NULL;
+    mw_replacement *replace = calloc((size_t)argc, sizeof *replace);
+    size_t nreplace = 0;
     int i = 2;
-    if (argc < 2 || strcmp(argv[1], "analyze")) return usage();
+    if (!replace) return 4;
+    if (argc < 2 || strcmp(argv[1], "analyze")) { free(replace); return usage(); }
     for (; i < argc && argv[i][0] == '-'; i++) {
         if (!strcmp(argv[i], "--")) { i++; break; }
-        if (strcmp(argv[i], "--report") || report || i + 1 == argc) return usage();
-        report = argv[++i];
+        if (!strcmp(argv[i], "--report") && !report && i + 1 < argc) { report = argv[++i]; continue; }
+        if (!strcmp(argv[i], "--replace") && i + 1 < argc) {
+            char *arg = strdup(argv[++i]), *eq = arg ? strchr(arg, '=') : NULL;
+            if (!eq) { free(arg); goto bad; }
+            *eq++ = 0;
+            if (!bundle_path(arg) || !*eq) { free(arg); goto bad; }
+            for (size_t j = 0; j < nreplace; j++)
+                if (!strcmp(arg, replace[j].address)) { free(arg); goto bad; }
+            char *file = strdup(eq);
+            if (!file || !macho_file(file)) { free(file); free(arg); goto bad; }
+            replace[nreplace].address = arg;
+            replace[nreplace++].file = file;
+            continue;
+        }
+        goto bad;
     }
-    return i + 1 == argc && *argv[i] ? analyze(argv[i], report) : usage();
+    if (i + 1 == argc && *argv[i]) {
+        qsort(replace, nreplace, sizeof *replace, replacement_order);
+        int rc = analyze(argv[i], report, replace, nreplace);
+        for (size_t j = 0; j < nreplace; j++) { free((char *)replace[j].address); free((char *)replace[j].file); }
+        free(replace);
+        return rc;
+    }
+bad:
+    for (size_t j = 0; j < nreplace; j++) { free((char *)replace[j].address); free((char *)replace[j].file); }
+    free(replace);
+    return usage();
 }

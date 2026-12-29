@@ -65,6 +65,7 @@ typedef struct {
     const char *tool;                 /* tool name in stderr messages; NULL for "drydock-verdict" */
     int electron_left_out;            /* stage Electron runtime images by their load commands alone */
     mw_visit also; void *also_ctx;    /* sees each member of the walk before the inventory does; NULL for none */
+    mw_replacement *replace; size_t nreplace;
 } vd_inventory_opts;
 int  vd_inventory_build_opts(const char *const *inputs, int n, const mw_limits *lim, const vd_inventory_opts *o,
                              vd_inventory *out); /* MW_OK, MW_UNREADABLE, MW_NOMEM, VD_STAGE_FAIL, or VD_ALSO_STOP */

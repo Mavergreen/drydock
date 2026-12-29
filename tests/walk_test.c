@@ -1598,6 +1598,73 @@ static void walk_raw_names(void) {
     clear(&l);
 }
 
+static void walk_replacements(const char *fixture) {
+    log_t l, expected;
+    memset(&l, 0, sizeof l);
+    memset(&expected, 0, sizeof expected);
+    size_t n, original_n;
+    uint8_t *bytes = slurp(fixture, &n);
+    md("replace");
+    put("replace/app.node", bytes, n);
+    bytes = realloc(bytes, n + 1);
+    if (!bytes) exit(1);
+    bytes[n] = 0;
+    put("replacement.macho", bytes, n + 1);
+    CHECK(chmod("replacement.macho", 0755) == 0, "walk_replacements: set replacement mode");
+    mw_replacement r = {.address = "replace/app.node", .file = "replacement.macho"};
+    int rc = mw_walk_replacing("replace", NULL, &r, 1, record, &l);
+    const seen *actual = find(&l, "replace/app.node");
+    CHECK(rc == MW_OK && r.used == 1, "walk_replacements: replacement used once (rc %d, used %d)", rc, r.used);
+    CHECK(walk_logged("replacement.macho", NULL, &expected) == MW_OK,
+          "walk_replacements: replacement source can be walked");
+    const seen *want = find(&expected, "replacement.macho");
+    CHECK(actual && want && actual->size == n + 1 && actual->mode == 0755 &&
+          memcmp(actual->sha256, want->sha256, 32) == 0,
+          "walk_replacements: visited bytes, mode and digest come from replacement");
+    uint8_t *still = slurp("replace/app.node", &original_n);
+    CHECK(original_n == n && memcmp(still, bytes, n) == 0,
+          "walk_replacements: original input remains unchanged");
+    free(still); free(bytes); clear(&expected); clear(&l);
+}
+
+static void walk_asar_replacements(const char *fixture) {
+    log_t l, want;
+    memset(&l, 0, sizeof l);
+    memset(&want, 0, sizeof want);
+    size_t n;
+    uint8_t *bytes = slurp(fixture, &n);
+    md("ur"); md("ur/app.asar.unpacked");
+    fixture_copy("unpacked.asar", "ur/app.asar");
+    put("ur/app.asar.unpacked/native.node", bytes, n);
+    mw_replacement r = {.address = "app.asar/native.node", .file = "replacement.macho"};
+    int rc = mw_walk_replacing("ur", NULL, &r, 1, record, &l);
+    CHECK(walk_logged("replacement.macho", NULL, &want) == MW_OK,
+          "walk_asar_replacements: replacement source can be walked");
+    const seen *newfile = find(&want, "replacement.macho");
+    const seen *listed = find(&l, "ur/app.asar!native.node");
+    const seen *physical = find(&l, "ur/app.asar.unpacked/native.node");
+    CHECK(rc == MW_OK && r.used == 1 && newfile && listed && physical &&
+          listed->kind == MW_MACHO && physical->kind == MW_MACHO &&
+          memcmp(listed->sha256, newfile->sha256, 32) == 0 &&
+          memcmp(physical->sha256, newfile->sha256, 32) == 0,
+          "walk_asar_replacements: one PATH replaces both addresses (rc %d, used %d)", rc, r.used);
+    size_t old_n;
+    uint8_t *old = slurp("ur/app.asar.unpacked/native.node", &old_n);
+    CHECK(old_n == n && memcmp(old, bytes, n) == 0,
+          "walk_asar_replacements: physical input remains unchanged");
+    free(old); clear(&l);
+
+    md("ur-missing");
+    fixture_copy("unpacked.asar", "ur-missing/app.asar");
+    r.used = 0;
+    rc = mw_walk_replacing("ur-missing", NULL, &r, 1, record, &l);
+    listed = find(&l, "ur-missing/app.asar!native.node");
+    CHECK(rc == MW_OK && r.used == 1 && listed && !listed->problem &&
+          listed->kind == MW_MACHO && newfile && memcmp(listed->sha256, newfile->sha256, 32) == 0,
+          "walk_asar_replacements: a missing unpacked entry is supplied (rc %d, used %d)", rc, r.used);
+    clear(&l); clear(&want); free(bytes);
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) { printf("usage: walk_test fixture.macho fixtures/walk\n"); return 2; }
     char fixture[PATH_MAX];
@@ -1658,6 +1725,8 @@ int main(int argc, char **argv) {
     walk_link_text_bound();
     walk_asar_unpacked_flag();
     walk_raw_names();
+    walk_replacements(fixture);
+    walk_asar_replacements(fixture);
     char cmd[4200];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (chdir("/") != 0 || system(cmd) != 0) printf("walk_test: could not remove %s\n", dir);

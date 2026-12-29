@@ -31,6 +31,8 @@ typedef struct {
     ea_finding *f;
     size_t nf, cap_f;
     size_t javascript;
+    mw_replacement *replaced; /* borrowed from ea_opts through report writing */
+    size_t nreplaced;
 } ea_report;
 
 /* One finding: CODE is a string literal, PLACE the converted bundle's path or "" for the app, ID an inventory id or

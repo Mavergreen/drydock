@@ -19,6 +19,7 @@ typedef struct {
     int electron_left_out;            /* the runtime's images are staged by their load commands alone, and neither they
                                        * nor what only they load get the Objective-C check */
     mw_visit also; void *also_ctx;    /* sees each member of the one walk, before the inventory does; NULL for none */
+    mw_replacement *replace; size_t nreplace;
 } vd_run_opts;
 
 typedef struct {

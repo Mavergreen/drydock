@@ -16,6 +16,9 @@ typedef struct {
     const char *root_addr;
     uint64_t link_scan;     /* directory entries still allowed to be scanned for link cycles */
     const char *file_host;  /* the host path of the file being walked at depth 0, when it is in a directory input */
+    mw_replacement *replace;
+    size_t nreplace;
+    char **replace_alias;  /* physical X.unpacked address for a replaced unpacked ASAR entry */
 } walker;
 
 /* A mw_member's mode for a file whose st_mode is m. */

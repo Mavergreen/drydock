@@ -549,7 +549,7 @@ int main(int argc, char **argv) {
         also_rec rec = { NULL, 0, 0, 0, 1, 0, 0, &res.inv };
         char *tool_copy = strdup("drydock-electron");
         vd_run_opts o = { tool_copy, floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 1, 1,
-                          record_member, &rec };
+                          record_member, &rec, NULL, 0 };
         int rc = vd_run(inputs, 1, NULL, &o, &res);
         free(tool_copy);
         check("electron_left_out: vd_run returns 0", rc == 0, "rc != 0");
@@ -611,7 +611,7 @@ int main(int argc, char **argv) {
 
     /* ---- Control: full=1, electron_left_out=0: runtime IS lowered and ObjcDep DOES get objc finding ---- */
     {
-        vd_run_opts o = { "drydock-verdict", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 1, 0, NULL, NULL };
+        vd_run_opts o = { "drydock-verdict", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 1, 0, NULL, NULL, NULL, 0 };
         vd_run_result res;
         int rc = vd_run(inputs, 1, NULL, &o, &res);
         check("control: vd_run without electron_left_out returns 0", rc == 0, "rc != 0");
@@ -629,7 +629,7 @@ int main(int argc, char **argv) {
     {
         also_rec rec = { NULL, 0, 0, 0, 1, 2, 7, NULL };
         vd_run_opts o = { "drydock-electron", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 0,
-                          record_member, &rec };
+                          record_member, &rec, NULL, 0 };
         vd_run_result res;
         int rc = vd_run(inputs, 1, NULL, &o, &res);
         check("also: nonzero return stops the walk and vd_run returns 4", rc == 4 && rec.n == 2, "did not stop");
@@ -638,7 +638,7 @@ int main(int argc, char **argv) {
     {
         also_rec rec = { NULL, 0, 0, 0, 1, 1, MW_UNREADABLE, NULL };
         vd_run_opts o = { "drydock-electron", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 0,
-                          record_member, &rec };
+                          record_member, &rec, NULL, 0 };
         vd_run_result res;
         char err[512];
         cap_t cap;
@@ -655,7 +655,7 @@ int main(int argc, char **argv) {
         char bzip[768];
         checked_format(bzip, sizeof bzip, "%s/Contents/Resources/broken.zip", app);
         write_bytes(bzip, "PK\003\004bad", 7);
-        vd_run_opts o = { "drydock-electron", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 1, NULL, NULL };
+        vd_run_opts o = { "drydock-electron", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 1, NULL, NULL, NULL, 0 };
         vd_run_result res;
         int rc = vd_run(inputs, 1, NULL, &o, &res);
         check("broken zip: vd_run returns 0", rc == 0, "rc != 0");
@@ -681,7 +681,7 @@ int main(int argc, char **argv) {
         run_cc(cmd);
         corrupt_nsects(badimg);
 
-        vd_run_opts o = { "drydock-electron", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 1, 1, NULL, NULL };
+        vd_run_opts o = { "drydock-electron", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 1, 1, NULL, NULL, NULL, 0 };
         vd_run_result res;
         int rc = vd_run(inputs, 1, NULL, &o, &res);
         check("unreadable load commands: vd_run returns 0", rc == 0, "rc != 0");
@@ -727,7 +727,7 @@ int main(int argc, char **argv) {
         }
         zip_close(&zw);
         const char *zin[1] = { azip };
-        vd_run_opts o = { "drydock-verdict", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 0, NULL, NULL };
+        vd_run_opts o = { "drydock-verdict", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 0, NULL, NULL, NULL, 0 };
         vd_run_result res;
         int rc = vd_run(zin, 1, NULL, &o, &res);
         const char *sb_addr = "App.zip!App.app/Contents/Frameworks/ObjcDep.framework/Versions/A/Resources/Main.storyboardc";
@@ -812,7 +812,7 @@ int main(int argc, char **argv) {
         checked_format(args, sizeof args, "-O1 -o '%s/Contents/MacOS/Inner' '%s/bld/im.c' '%s' -Wl,-rpath,@executable_path/../Frameworks", inner, tmpdir, ief); run_cc(args);
 
         const char *oin[1] = { outer };
-        vd_run_opts o = { "drydock-verdict", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 0, NULL, NULL };
+        vd_run_opts o = { "drydock-verdict", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 0, NULL, NULL, NULL, 0 };
         vd_run_result res;
         int rc = vd_run(oin, 1, NULL, &o, &res);
         const vd_finding *fo = rc == 0 ? find_finding(res.fs, "Outer.app/Contents/Frameworks/OuterDep.framework/Versions/A/OuterDep", "floor") : NULL;
@@ -841,7 +841,7 @@ int main(int argc, char **argv) {
         zip_add_file(&zw, "bad.dylib", badm);
         zip_close(&zw);
 
-        vd_run_opts o = { "drydock-electron", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 1, NULL, NULL };
+        vd_run_opts o = { "drydock-electron", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 1, NULL, NULL, NULL, 0 };
         vd_run_result res;
         int rc = vd_run(inputs, 1, NULL, &o, &res);
         const vd_member *m_clean  = rc == 0 ? find_member(&res.inv, A_CLEAN) : NULL;
@@ -858,7 +858,7 @@ int main(int argc, char **argv) {
     {
         char exe[768];
         checked_format(exe, sizeof exe, "%s/Contents/MacOS/App", app);
-        vd_run_opts o = { "drydock-verdict", floor_path, exports_path, objc_refs, res_refs, NULL, exe, 1, 1, NULL, NULL };
+        vd_run_opts o = { "drydock-verdict", floor_path, exports_path, objc_refs, res_refs, NULL, exe, 1, 1, NULL, NULL, NULL, 0 };
         vd_run_result orig, moved;
         int rc = vd_run(inputs, 1, NULL, &o, &orig);
         check("review #5: vd_run for move test returns 0", rc == 0, "rc != 0");

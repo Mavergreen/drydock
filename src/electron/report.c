@@ -286,7 +286,18 @@ int ea_json(const ea_report *r, uint8_t **out, size_t *n) {
     set(o, "slices", slices(r, &bad), &bad);
     set(o, "archives", archives(r, &bad), &bad);
     set(o, "native", native(r, &bad), &bad);
-    set(o, "replaced", jcs_arr(), &bad);
+    jcs *replaced = jcs_arr();
+    for (size_t i = 0; i < r->nreplaced; i++) {
+        const mw_replacement *v = &r->replaced[i];
+        const char *base = strrchr(v->file, '/');
+        jcs *item = jcs_obj();
+        set(item, "path", text(v->address), &bad);
+        set(item, "file", text(base ? base + 1 : v->file), &bad);
+        set(item, "original_sha256", v->original_present ? hex(v->original_sha256) : jcs_null(), &bad);
+        set(item, "replacement_sha256", hex(v->replacement_sha256), &bad);
+        push(replaced, item, &bad);
+    }
+    set(o, "replaced", replaced, &bad);
     set(o, "removed", removed, &bad);
     set(o, "unread", unread, &bad);
     set(o, "findings", findings, &bad);

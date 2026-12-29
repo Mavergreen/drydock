@@ -10,6 +10,7 @@
  * container deeper than max_depth is visited but not opened. Limits are
  * per input; a member over one is visited with a problem.
  */
+#include <stddef.h>
 #include <stdint.h>
 
 typedef enum { MW_DIR, MW_LINK, MW_MACHO, MW_FAT, MW_SLICE, MW_AR, MW_ZIP, MW_ASAR, MW_OPAQUE } mw_kind;
@@ -35,11 +36,21 @@ typedef struct {
 typedef struct { unsigned max_depth; uint64_t max_members, max_member_bytes, max_total_bytes; unsigned max_ratio; } mw_limits;
 extern const mw_limits MW_DEFAULT_LIMITS;            /* 8; 1000000; 4 GiB; 64 GiB; 1000 */
 typedef int (*mw_visit)(const mw_member *m, void *ctx);   /* nonzero stops the walk and is returned */
+typedef int (*mw_alias_equal)(const char *actual, const char *wanted, void *ctx); /* 1 same, 0 different, -1 OOM */
+typedef struct {
+    const char *address, *file;
+    int used, original_present; /* start at zero; counts accumulate across walks */
+    size_t alias_used;
+    unsigned char original_sha256[32], replacement_sha256[32];
+    mw_alias_equal alias_equal; void *alias_ctx; /* optional physical unpacked name equivalence */
+} mw_replacement;
 #define MW_OK 0
 #define MW_UNREADABLE (-2)                            /* the input itself */
 #define MW_NOMEM (-3)
 #define MW_MAX_LINKS 32                               /* link hops followed before a chain is given up on */
 int mw_walk(const char *input, const mw_limits *lim, mw_visit visit, void *ctx);
+int mw_walk_replacing(const char *input, const mw_limits *lim, mw_replacement *r, size_t n,
+                      mw_visit visit, void *ctx);
 const char *mw_kind_name(mw_kind k);                  /* "dir","link","macho","fat","slice","ar","zip","asar","opaque" */
 
 #endif /* DRYDOCK_WALK_H */
