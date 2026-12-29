@@ -4,8 +4,14 @@
 #   usage: check_runs_gate_test.sh CMAKE C_COMPILER SYSROOT ARCH
 CMAKE=${1:?usage: check_runs_gate_test.sh CMAKE C_COMPILER SYSROOT ARCH}
 CCOMP=${2:?}
-SYSROOT=${3-}
-ARCH=${4:?}
+# CTest's command construction drops an empty CMAKE_OSX_SYSROOT argument.
+if [ "$#" -eq 3 ]; then
+  SYSROOT=
+  ARCH=${3:?}
+else
+  SYSROOT=${3-}
+  ARCH=${4:?}
+fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 [ "$(uname -s)" = Darwin ] || { echo "SKIP: not macOS"; exit 77; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/check-runs-gate.XXXXXX") || exit 1

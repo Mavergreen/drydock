@@ -47,7 +47,7 @@ check "strict launch exits 1" 1 "$?"
 
 EXECUTORS="apple_silicon_signing_test archive_rename_test bake_mavericks_shim_test change_dylib_test cli_test codesig_host_test
 grown_binary_runs_test import_redirect_test legacysupport_rename_test raise_rich_test same_name_segments_test symbol_rename_test"
-NEVER_EXEC="chained-fixups codesign_order_test equivalence fixture_toolchain_test insert_dylib_test leaf-tool-crashes
+NEVER_EXEC="chained-fixups codesign_order_test electron_addon_test electron_native_test equivalence fixture_toolchain_test insert_dylib_test leaf-tool-crashes
 standalone_archive_test uuid_stamp_test weak_def_test wrapper_test loads_test loads_symbols_test import_weaken_test
 loads_opts_test verdict_core_test verdict_image_test verdict_loads_test verdict_objc_test verdict_runtimes_test verdict_members_test
 verdict_electron_test"

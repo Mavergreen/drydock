@@ -1,4 +1,5 @@
 #!/bin/sh
+# platform: host-agnostic -- the replacement and fixture readers do not run the Mach-O files.
 # A replacement is read for one analysis; no app file is changed.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -31,7 +32,7 @@ import hashlib, sys
 open(sys.argv[2], 'w').write(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())
 PY
 "$E" analyze --replace "$PATH_IN=$T/new.node" --report "$T/good.json" "$APP" >"$T/good.sum"
-(cd "$T" && "$E" analyze --replace "$PATH_IN=alias.node" --report "$T/alias.json" "$APP" >"$T/alias.sum")
+(cd "$T" && "$E" analyze --replace "$PATH_IN=alias.node" --report "$T/alias.json" "$APP" >"$T/alias.sum") || exit 1
 "$E" analyze --replace "$PATH_IN=$T/bad.node" --report "$T/bad.json" "$APP" >"$T/bad.sum"
 "$E" analyze --replace "$PATH_IN=$T/new.node" --report "$T/missing.json" "$MISS" >"$T/missing.sum"
 CASE_PATH=Contents/Resources/app.asar/lib/café.node
