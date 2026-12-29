@@ -64,8 +64,30 @@ static int entries(const char *d) {   /* count of names in d, not . or .. */
 
 /* ---- images ---- */
 
+/* Synthetic superblob framing, with a directory and optional XML slot. */
+static void signature(uint8_t *s, const char *xml) {
+    static const uint8_t directory[] = {
+        0xfa,0xde,0x0c,0xc0, 0,0,0,72, 0,0,0,1,
+        0,0,0,0, 0,0,0,28,
+        0,0,0,0, 0,0,0,0,
+        0xfa,0xde,0x0c,0x02, 0,0,0,44
+    };
+    memcpy(s, directory, sizeof directory);
+    if (xml) {
+        size_t len = strlen(xml);
+        if (len > 255 - 80) abort();
+        s[7] = 80 + len;
+        s[11] = 2;
+        s[23] = 5;
+        s[27] = 72;
+        memcpy(s + 72, "\xfa\xde\x71\x71", 4);
+        s[79] = 8 + len;
+        memcpy(s + 80, xml, len);
+    }
+}
+
 /* One __TEXT (with __text), one __LINKEDIT [0x300,0x400), optionally
- * LC_CODE_SIGNATURE last, with its blob at [0x3c0,0x400). *sigcmd is where
+ * LC_CODE_SIGNATURE last, with its blob at [0x300,0x400). *sigcmd is where
  * that load command sits. */
 static uint8_t *image(int is64, int with_sig, size_t *sigcmd) {
     uint8_t *b = calloc(1, N);
@@ -100,9 +122,9 @@ static uint8_t *image(int is64, int with_sig, size_t *sigcmd) {
     ncmds = 2;
     *sigcmd = at;
     if (with_sig) {
-        struct linkedit_data_command l = { LC_CODE_SIGNATURE, sizeof l, 0x3c0, 0x40 };
+        struct linkedit_data_command l = { LC_CODE_SIGNATURE, sizeof l, 0x300, 0x100 };
         memcpy(b + at, &l, sizeof l); at += sizeof l; ncmds++;
-        memset(b + 0x3c0, 0xfa, 0x40);
+        signature(b + 0x300, NULL);
     }
     if (is64) {
         struct mach_header_64 h; memset(&h, 0, sizeof h);
@@ -319,6 +341,77 @@ int main(void) {
     CHECK(run(DP_STATUS, m, 1, root) == 1 && strstr(OUT, " other "));
     dp_free(&m[0]);
     free(b0);
+
+    fresh("warnings", "A", p, sizeof p);
+    make_fat(p, 1);
+    {
+        const char *loss = "warning: removing this signature would discard entitlements including com.apple.security.app-sandbox";
+        char expected[3600];
+        b0 = get_file(p, &n0);
+        signature(b0 + slice_at(b0, n0, "i386") + 0x300, "<dict><key>com.apple.security.app-sandbox</key><true/></dict>");
+        signature(b0 + slice_at(b0, n0, "x86_64") + 0x300, "<dict><key>com.apple.security.app-sandbox</key><false/></dict>");
+        put_file(p, b0, n0);
+        free(b0);
+        snprintf(expected, sizeof expected, "%s [i386] %s (true)\n%s [x86_64] %s (false)\n", p, loss, p, loss);
+        manifest(m, p, "/System/Library/A", UNSIGN, 4, "removed", 0);
+        CHECK(run(DP_STATUS, m, 1, root) == 0 && !*ERR && !strstr(OUT, "entitlement"));
+        CHECK(run(DP_PROVENANCE, m, 1, root) == 0 && !*ERR && !strstr(OUT, "entitlement"));
+        CHECK(run(DP_VERIFY, m, 1, root) == 0 && !strcmp(ERR, expected) && !strstr(OUT, "entitlement"));
+        stage_hook = fail_on_0;
+        CHECK(run(DP_APPLY, m, 1, root) == 1 && !strncmp(ERR, expected, strlen(expected)) && strstr(ERR, "could not be staged"));
+        hash_of(p, h0); CHECK(!strcmp(h0, m->base));
+        CHECK(run(DP_APPLY, m, 1, root) == 0 && !strcmp(ERR, expected) && !strstr(OUT, "entitlement"));
+        hash_of(p, h0); CHECK(!strcmp(h0, m->result));
+        CHECK(run(DP_APPLY, m, 1, root) == 0 && !*ERR);
+        CHECK(run(DP_VERIFY, m, 1, root) == 0 && !*ERR);
+        CHECK(run(DP_REMOVE, m, 1, root) == 0 && !*ERR);
+        hash_of(p, h0); CHECK(!strcmp(h0, m->base));
+        dp_free(m);
+        manifest(m, p, "/System/Library/A", TEXT2, 2, "stale", 0);
+        CHECK(run(DP_VERIFY, m, 1, root) == 0 && !*ERR);
+        CHECK(run(DP_APPLY, m, 1, root) == 1 && strstr(ERR, "stale") && !strstr(ERR, "entitlement"));
+        dp_free(m);
+
+        /* The engine counts commands even with unused command space. */
+        const hs count_only = { "i386", 16, "02000000" };
+        manifest(m, p, "/System/Library/A", &count_only, 1, "removed", 0);
+        snprintf(expected, sizeof expected, "%s [i386] %s (true)\n", p, loss);
+        CHECK(run(DP_VERIFY, m, 1, root) == 0 && !strcmp(ERR, expected));
+        dp_free(m);
+
+        /* Reverse only the x86_64 slice. Its signature blob extends past
+         * the slice, but an advisory diagnostic must not prevent rollback. */
+        b0 = get_file(p, &n0);
+        size_t cmd = slice_at(b0, n0, "x86_64") + sizeof(struct mach_header_64) + 0xe0;
+        memset(b0 + cmd + 12, 0xff, 4);
+        put_file(p, b0, n0);
+        free(b0);
+        snprintf(expected, sizeof expected, "%s [x86_64] warning: cannot assess entitlement loss from removing this signature\n", p);
+        manifest(m, p, "/System/Library/A", &UNSIGN[3], 1, "removed", 0);
+        strcpy(h0, m->base);
+        strcpy(m->base, m->result);
+        strcpy(m->result, h0);
+        for (int i = 0; i < m->nhunks; i++) {
+            uint8_t *swap = m->hunks[i].expect;
+            m->hunks[i].expect = m->hunks[i].replace;
+            m->hunks[i].replace = swap;
+        }
+        CHECK(run(DP_REMOVE, m, 1, root) == 0 && !strcmp(ERR, expected));
+        hash_of(p, h0); CHECK(!strcmp(h0, m->base));
+        dp_free(m);
+
+        /* A malformed signature on just one slice does not block the operation. */
+        make_fat(p, 1);
+        b0 = get_file(p, &n0);
+        b0[slice_at(b0, n0, "x86_64") + 0x300] = 0;
+        put_file(p, b0, n0);
+        free(b0);
+        snprintf(expected, sizeof expected, "%s [x86_64] warning: cannot assess entitlement loss from removing this signature\n", p);
+        manifest(m, p, "/System/Library/A", UNSIGN, 4, "removed", 0);
+        CHECK(run(DP_VERIFY, m, 1, root) == 0 && !strcmp(ERR, expected));
+        CHECK(run(DP_APPLY, m, 1, root) == 0 && !strcmp(ERR, expected));
+        dp_free(m);
+    }
 
     /* wrong base: refused, file unchanged */
     fresh("wrongbase", "A", p, sizeof p);

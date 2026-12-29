@@ -1,4 +1,4 @@
-.TH DRYDOCK-PATCH 1 "2026-12-27" "Drydock" "User Commands"
+.TH DRYDOCK-PATCH 1 "2026-12-28" "Drydock" "User Commands"
 .SH NAME
 drydock\-patch \- apply and remove hash-verified, same-size byte patches to Apple system Mach-O files
 .SH SYNOPSIS
@@ -47,6 +47,20 @@ So is a manifest whose \fBsignature\fR declaration does not match the result, or
 The reverse: for a target at \fBresult\fR, inverts the hunks, checks the \fBbase\fR hash, and replaces the file.
 Each is reported \fBMANIFEST: PATH: removed\fR, or \fBMANIFEST: PATH: already removed\fR for a target already at \fBbase\fR.
 Both ends are pinned by hash, so no copy of the original is stored.
+.SH ENTITLEMENT WARNINGS
+Use \fBverify\fR to review warnings before making changes.
+When the simulated change would remove a signature, \fBverify\fR, \fBapply\fR and \fBremove\fR
+inspect the current slice before any file is staged.
+This includes standalone daemons.
+For each affected slice with entitlements, a warning on standard error names the target and architecture.
+An unreadable signature structure can instead produce a warning that the loss cannot be assessed.
+A warning alone does not change the exit status or guarantee that a write will follow.
+Restoring a signature does not trigger a loss warning.
+.PP
+For XML alone, the warning includes \fBcom.apple.security.app\-sandbox\fR
+when it is a unique top-level boolean in a recognized dictionary.
+With DER entitlements, even alongside XML, the value is omitted.
+The check neither validates the signature nor determines whether the process runs in a sandbox.
 .SH OPTIONS
 .TP
 \fB\-\-root\fR \fIDIR\fR

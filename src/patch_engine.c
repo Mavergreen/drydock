@@ -10,6 +10,7 @@
 #include "patch_provenance.h"
 #include "arch_names.h"
 #include "atomic_write.h"
+#include "entitlement_report.h"
 #include "fat.h"
 #include "macho_walk.h"
 #include "sha256hex.h"
@@ -211,6 +212,22 @@ static int simulate(tgt *t, FILE *err) {
 
 static const char *SIG_NAMES[] = { "removed", "stale", "unchanged" };
 
+static int touched(const dp_manifest *m, const slice *s) {
+    for (int k = 0; k < m->nhunks; k++)
+        if (m->hunks[k].arch == s->arch) return 1;
+    return 0;
+}
+
+/* Follow the simulated direction, even when undoing a patch. Inspection
+ * is advisory and must never make a previously removable patch stick. */
+static void warn_entitlement_loss(const tgt *t, FILE *err) {
+    for (int i = 0; i < t->nsl; i++) {
+        const slice *s = &t->sl[i];
+        if (touched(t->m, s) && dd_signature_removed(t->orig + s->off, t->sim + s->off, s->size))
+            dd_warn_entitlements(err, t->path, arch_name(s->arch), t->orig + s->off, s->size);
+    }
+}
+
 /* decisions: per slice with a hunk, from the base and result slices' load
  * commands. removed: base had LC_CODE_SIGNATURE, result has none. stale:
  * result has one and a hunk of that slice starts below dataoff + datasize
@@ -225,10 +242,8 @@ static int check_signature(tgt *t, FILE *err) {
     for (i = 0; i < t->nsl; i++) {
         const slice *s = &t->sl[i];
         mw_facts fb, fr;
-        int touched = 0, below = 0;
-        for (k = 0; k < m->nhunks; k++)
-            if (m->hunks[k].arch == s->arch) touched = 1;
-        if (!touched) continue;
+        int below = 0;
+        if (!touched(m, s)) continue;
         if (mw_read(base + s->off, s->size, &fb) || mw_read(res + s->off, s->size, &fr)) {
             say(err, t, "the %s slice is not a well-formed Mach-O", arch_name(s->arch)); return 1;
         }
@@ -429,6 +444,7 @@ int dp_run(dp_verb v, dp_manifest *ms, int n, const dp_opts *o) {
                 "that load such a file; refusing", t->path);
             r = 1;
         }
+        if (!r) warn_entitlement_loss(t, o->err);
         if (!r && v == DP_VERIFY) print_verify(t, o->out);
         if (!r && v != DP_VERIFY) { t->write = 1; towrite++; }
         rc = worse(rc, r);

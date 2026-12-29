@@ -1,4 +1,4 @@
-.TH DRYDOCK-MACHO-REWRITE 1 "2026-11-29" "Drydock" "User Commands"
+.TH DRYDOCK-MACHO-REWRITE 1 "2026-12-28" "Drydock" "User Commands"
 .SH NAME
 drydock-macho-rewrite \- rewrite and inspect Mach-O executables, objects and archives
 .SH SYNOPSIS
@@ -425,6 +425,7 @@ not only its load command.
 Before writing output, the rewriter warns on standard error once per
 selected slice whose signature contains entitlement data.
 The warning names the input and architecture.
+The check also covers standalone executables, including daemons outside app bundles.
 If the signature structure is unreadable, it warns that it cannot
 assess entitlement loss.
 A warning leaves the exit status unchanged and can precede a later failure.

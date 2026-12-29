@@ -1,0 +1,1 @@
+drydock-patch warns before a simulated or requested change would discard entitlements, including on standalone daemons. Run verify to review warnings before changing files.
