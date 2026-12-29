@@ -135,33 +135,33 @@ S
 summary min-11 <<'S'
 Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file).
 
-Conversion changes:
-  Contents/Info.plist: LSMinimumSystemVersion asks for macOS 11.0.
-    Conversion sets it for 10.9.
-
 Can be fixed:
   Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
     To fix: Resolve the native finding before using this file.
+
+Conversion changes:
+  Contents/Info.plist: LSMinimumSystemVersion asks for macOS 11.0.
+    Conversion sets it for 10.9.
 S
 summary node-minor <<'S'
 Sample.app: Electron 44.12.2. 1 problem, 1 more if the app uses the parts they are in. JavaScript not read (1 file).
 
-No fix is known:
-  The app was made for Node 24.25.0, and it may run on one as old as 24.24.
-
 Can be fixed:
   Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
     To fix: Resolve the native finding before using this file.
+
+No fix is known:
+  The app was made for Node 24.25.0, and it may run on one as old as 24.24.
 S
 summary update-yml <<'S'
 Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file).
 
-Notes:
-  Contents/Resources/app-update.yml: The app may update itself, and an update would replace the converted app.
-
 Can be fixed:
   Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
     To fix: Resolve the native finding before using this file.
+
+Notes:
+  Contents/Resources/app-update.yml: The app may update itself, and an update would replace the converted app.
 S
 
 # --- exits ---
