@@ -15,7 +15,6 @@
  * visible on a Mac */
 #define _XOPEN_SOURCE 700
 #define _DARWIN_C_SOURCE
-#include <CommonCrypto/CommonDigest.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -25,21 +24,12 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#endif
 
 #include "atomic_write.h"
-#include "loads.h"
-#include "verdict/checks.h"
 #include "verdict/inventory.h"
-#include "verdict/recaulk.h"
 #include "verdict/report.h"
+#include "verdict/run.h"
 #include "walk.h"
-
-#ifndef DRYDOCK_VERDICT_VERSION
-#define DRYDOCK_VERDICT_VERSION "0"
-#endif
 
 static int usage(void) {
     fprintf(stderr, "usage: drydock-verdict [--depth light|full] [--recaulk DIR] [--executable FILE] [--report NEW_FILE]\n"
@@ -166,47 +156,6 @@ static int is_tarball(const char *input) {
     return (n >= 2 && b[0] == 0x1f && b[1] == 0x8b) || (n >= 262 && !memcmp(b + 257, "ustar", 5));
 }
 
-/* The SHA-256 of a regular file's bytes. 0, or -1 when it cannot be read. */
-static int sha256_file(const char *path, unsigned char out[32]) {
-    int fd = open(path, O_RDONLY | O_NONBLOCK);
-    struct stat st;
-    if (fd < 0) return -1;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return -1; }
-    CC_SHA256_CTX c;
-    CC_SHA256_Init(&c);
-    unsigned char b[65536];
-    ssize_t r;
-    while ((r = read(fd, b, sizeof b)) > 0) CC_SHA256_Update(&c, b, (CC_LONG)r);
-    close(fd);
-    if (r < 0) return -1;
-    CC_SHA256_Final(out, &c);
-    return 0;
-}
-
-/* A reference set beside the real binary, <realpath(binary)>/../../share/drydock/SUB/reference as drydock-objc and
- * drydock-resources find theirs, or NULL when that is not a directory. */
-static const char *default_references(const char *sub, char *out, size_t outlen) {
-    char self[PATH_MAX], real[PATH_MAX];
-    struct stat st;
-    int found;
-#ifdef __APPLE__
-    uint32_t len = sizeof self;
-    found = _NSGetExecutablePath(self, &len) == 0;
-#else
-    /* platform: Linux names the running binary in /proc. */
-    ssize_t len = readlink("/proc/self/exe", self, sizeof self - 1);
-    if ((found = len > 0)) self[len] = 0;
-#endif
-    if (!found || !realpath(self, real)) return NULL;
-    for (int up = 0; up < 2; up++) {
-        char *slash = strrchr(real, '/');
-        if (!slash) return NULL;
-        *slash = '\0';
-    }
-    if ((size_t)snprintf(out, outlen, "%s/share/drydock/%s/reference", real, sub) >= outlen) return NULL;
-    return stat(out, &st) == 0 && S_ISDIR(st.st_mode) ? out : NULL;
-}
-
 /* Writes BUF as REPORT, a new file: never over one that exists, and never half-written. 0, or -1 said on stderr. */
 static int write_report(const char *report, const uint8_t *buf, size_t n) {
     struct wa_staged s;
@@ -225,7 +174,6 @@ typedef struct {
 } verdict_opts;
 
 static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o, const mw_limits *lim) {
-    char where[PATH_MAX], beside[PATH_MAX];
     struct stat st;
     for (int i = 0; i < ninputs; i++)
         if (is_tarball(inputs[i])) {
@@ -243,108 +191,23 @@ static int verdict(const char *const *inputs, int ninputs, const verdict_opts *o
             return 2;
         }
     }
-    int full = !strcmp(o->depth, "full");
-    char refs_where[PATH_MAX], manifest[PATH_MAX], res_where[PATH_MAX];
-    unsigned char manifest_sha[32];
-    const char *refs = o->references;
-    if (full) {
-        if (!refs && !(refs = default_references("objc", refs_where, sizeof refs_where))) {
-            fprintf(stderr, "drydock-verdict: no Objective-C reference set beside this binary "
-                            "(share/drydock/objc/reference); name one with --references\n");
-            return 4;
-        }
-        if (stat(refs, &st) != 0 || !S_ISDIR(st.st_mode) ||
-            (size_t)snprintf(manifest, sizeof manifest, "%s/manifest.json", refs) >= sizeof manifest ||
-            sha256_file(manifest, manifest_sha) != 0) {
-            fprintf(stderr, "drydock-verdict: --references %s: not a reference set that can be read (its manifest.json)\n", refs);
-            return 4;
-        }
-    } else if (!refs)
-        refs = default_references("objc", refs_where, sizeof refs_where);   /* for nibs, when there are any */
-    const char *resrefs = o->resource_references ? o->resource_references
-                                                 : default_references("resources", res_where, sizeof res_where);
-    unsigned char exe_sha[32], floor_sha[32], exports_sha[32];
-    const char *exe_name = NULL;
-    if (o->executable) {
-        if (mld_too_many_links(o->executable)) {
-            fprintf(stderr, "drydock-verdict: --executable %s: it resolves through more than 32 links, so it cannot be read\n",
-                    o->executable);
-            return 4;
-        }
-        if (sha256_file(o->executable, exe_sha) != 0) {
-            fprintf(stderr, "drydock-verdict: --executable %s: cannot be read\n", o->executable);
-            return 4;
-        }
-        exe_name = strrchr(o->executable, '/') ? strrchr(o->executable, '/') + 1 : o->executable;
-    }
-    const char *floor_path = o->floor, *exports_path = o->exports;
-    if (!floor_path && !(floor_path = mld_default_floor(where, sizeof where))) {
-        fprintf(stderr, "drydock-verdict: no floor table beside this binary "
-                        "(share/drydock/loads/reference/floor.tsv); name one with --floor\n");
-        return 4;
-    }
-    if (!exports_path) {
-        const char *slash = strrchr(floor_path, '/');
-        int dir = slash ? (int)(slash - floor_path) + 1 : 0;
-        if ((size_t)snprintf(beside, sizeof beside, "%.*sexports.tsv.gz", dir, floor_path) >= sizeof beside) {
-            fprintf(stderr, "drydock-verdict: %s: the path is too long\n", floor_path);
-            return 4;
-        }
-        exports_path = beside;
-    }
-    if (sha256_file(floor_path, floor_sha) != 0) { fprintf(stderr, "drydock-verdict: --floor %s: cannot be read\n", floor_path); return 4; }
-    if (sha256_file(exports_path, exports_sha) != 0) {
-        fprintf(stderr, "drydock-verdict: --exports %s: cannot be read\n", exports_path);
-        return 4;
-    }
-    mld_floor *floor = NULL;
-    mld_exports *ex = NULL;
-    vd_recaulk *rk = NULL;
-    if (o->recaulk && vd_recaulk_open(o->recaulk, &rk) != 0) return 4;
-    if (mld_floor_open(floor_path, &floor) != MLD_OK) { vd_recaulk_free(rk); return 4; }
-    if (mld_exports_open(exports_path, floor, &ex) != MLD_OK) { mld_floor_free(floor); vd_recaulk_free(rk); return 4; }
-
-    vd_inventory inv;
-    vd_findings *fs = vd_findings_new();
-    int rc = fs ? vd_inventory_build(inputs, ninputs, lim, &inv) : MW_NOMEM;
+    vd_run_opts ro = { "drydock-verdict", o->floor, o->exports, o->references, o->resource_references, o->recaulk,
+                       o->executable, !strcmp(o->depth, "full"), 0, NULL, NULL };
+    vd_run_result res;
+    if (vd_run(inputs, ninputs, lim, &ro, &res) != 0) return 4;
     int exit_rc = 4;
-    if (rc == MW_UNREADABLE) fprintf(stderr, "drydock-verdict: %s: cannot be read\n", inputs[inv.bad_input]);
-    else if (rc == MW_NOMEM) fprintf(stderr, "drydock-verdict: out of memory\n");
-    else if (rc == MW_OK) {
-        vd_ctx c = { &inv, fs, floor, ex, full, rk, o->executable, refs, resrefs, NULL, { NULL, 0, 0 }, NULL };
-        int (*const checks[])(vd_ctx *) = { vd_check_arch, vd_check_image, vd_check_loads, vd_check_objc,
-                                            vd_check_runtimes, vd_check_members, vd_check_examined, vd_check_skipped,
-                                            vd_check_electron, vd_mark_lowered };
-        int crc = 0;
-        for (size_t k = 0; k < sizeof checks / sizeof *checks && !crc; k++) crc = checks[k](&c);
-        vd_deps_free(&c.deps);
-        free(c.judged);
-        free(c.promoted);
-        if (!crc && vd_findings_sort(fs)) crc = 4;
-        if (crc == 4) fprintf(stderr, "drydock-verdict: out of memory\n");
-        else if (crc) ;   /* said */
-        else {
-            vd_report_meta meta = { "drydock-verdict " DRYDOCK_VERDICT_VERSION, c.full, exe_name, exe_sha, floor_sha,
-                                    exports_sha, full ? manifest_sha : NULL, rk ? vd_recaulk_exports_sha256(rk) : NULL,
-                                    rk ? vd_recaulk_dylibs(rk) : 0 };
-            uint8_t *json = NULL;
-            size_t n = 0;
-            if (o->report && vd_report_json(&inv, fs, &meta, &json, &n) != 0)
-                fprintf(stderr, "drydock-verdict: out of memory\n");
-            else if (o->report && write_report(o->report, json, n) != 0)
-                ;
-            else if (vd_summary(stdout, &inv, fs) != 0 || fflush(stdout) != 0)
-                fprintf(stderr, "drydock-verdict: cannot write the output\n");
-            else
-                exit_rc = vd_count(fs, VD_BLOCKER) ? 1 : 0;
-            free(json);
-        }
-    }
-    if (fs) vd_inventory_free(&inv);
-    vd_findings_free(fs);
-    mld_exports_free(ex);
-    mld_floor_free(floor);
-    vd_recaulk_free(rk);
+    uint8_t *json = NULL;
+    size_t n = 0;
+    if (o->report && vd_report_json(&res.inv, res.fs, &res.meta, &json, &n) != 0)
+        fprintf(stderr, "drydock-verdict: out of memory\n");
+    else if (o->report && write_report(o->report, json, n) != 0)
+        ;
+    else if (vd_summary(stdout, &res.inv, res.fs) != 0 || fflush(stdout) != 0)
+        fprintf(stderr, "drydock-verdict: cannot write the output\n");
+    else
+        exit_rc = vd_count(res.fs, VD_BLOCKER) ? 1 : 0;
+    free(json);
+    vd_run_free(&res);
     return exit_rc;
 }
 
