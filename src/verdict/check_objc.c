@@ -172,7 +172,7 @@ int vd_objc_ingest(vd_ctx *c, const char *address, int wait_status, const char *
     char buf[64];
     int code = 0, e = errno;
     if (wait_status == -1 || (WIFEXITED(wait_status) && (WEXITSTATUS(wait_status) == CHDIR_FAILED || WEXITSTATUS(wait_status) == SETUP_FAILED))) {
-        fprintf(stderr, "drydock-verdict: cannot run the Objective-C analysis in the stage%s%s\n", wait_status == -1 ? ": " : "",
+        fprintf(stderr, "%s: cannot run the Objective-C analysis in the stage%s%s\n", VD_TOOL(c), wait_status == -1 ? ": " : "",
                 wait_status == -1 ? strerror(e) : "");
         return VD_SAID;
     }
@@ -238,7 +238,7 @@ static int write_map(const vd_ctx *c, const char *path) {
     int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
     FILE *f = fd < 0 ? NULL : fdopen(fd, "w");
     if (!f && fd >= 0) close(fd);
-    if (!f) { fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(errno)); return VD_SAID; }
+    if (!f) { fprintf(stderr, "%s: cannot write the stage: %s\n", VD_TOOL(c), strerror(errno)); return VD_SAID; }
     fputs("drydock-objc dependency map 1\n", f);
     for (size_t i = 0; i < inv->n; i++)   /* each staged image, named by its address */
         for (int h = 0; h < 2; h++) {
@@ -262,7 +262,7 @@ static int write_map(const vd_ctx *c, const char *path) {
         fprintf(f, "load\t%s\t%s\t%s\t%s\n", loader, x->install, x->status, file);
     }
     if (fflush(f) || ferror(f)) {
-        fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(errno));
+        fprintf(stderr, "%s: cannot write the stage: %s\n", VD_TOOL(c), strerror(errno));
         fclose(f);
         return VD_SAID;
     }
@@ -296,7 +296,7 @@ int vd_check_objc(vd_ctx *c) {
     if (!c->full) return 0;
     char refs[PATH_MAX];
     if (!realpath(c->references, refs)) {   /* the child runs in the stage: the reference set by its absolute path */
-        fprintf(stderr, "drydock-verdict: --references %s: cannot be read: %s\n", c->references, strerror(errno));
+        fprintf(stderr, "%s: --references %s: cannot be read: %s\n", VD_TOOL(c), c->references, strerror(errno));
         return VD_SAID;
     }
     size_t ml = strlen(inv->stage) + sizeof MAP_NAME + 1;
@@ -308,6 +308,7 @@ int vd_check_objc(vd_ctx *c) {
     for (size_t i = 0; i < inv->n && !rc; i++) {
         const vd_member *m = &inv->m[i];
         if (m->problem || !vd_is_image(m)) continue;
+        if (c->electron_left_out && m->only_electron == VD_EL_YES) continue;
         for (int h = 0; h < 2 && !rc; h++) {
             if (!staged_name(inv, i, h)) continue;
             size_t al = strlen(m->address) + sizeof "!x86_64h";

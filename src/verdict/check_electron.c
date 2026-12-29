@@ -187,12 +187,6 @@ static size_t framework_dir(const char *address, size_t bl) {
     return best;
 }
 
-/* Whether ADDRESS is member MI's own address, or one of its slices'. */
-static int at_member(const char *address, const char *member) {
-    size_t l = strlen(member);
-    return !strncmp(address, member, l) && (!address[l] || address[l] == '!');
-}
-
 /* Whether member M is an image the load graph can read: staged, or with a graph copy of its load commands. */
 static int graph_image(const vd_member *m) {
     if (m->problem || (m->kind != MW_MACHO && m->kind != MW_FAT) || m->in_ar || vd_bundle_out_of_scope(m->address))
@@ -371,8 +365,62 @@ static int dependents(const vd_ctx *c, const char *b, size_t bl, const edges *x,
     return rc;
 }
 
-/* Each blocker at a dependent, or in its framework and at no kept image, made speculative, citing B. 0, or 4. */
-static int cite(vd_ctx *c, const char *b, size_t bl, const char *dep, const char *kept) {
+/* Marks each member of B with its only_electron status: VD_EL_YES for the runtime, and for each dependent image or
+ * member in a dependent's framework that is not a kept image (VD_EL_UNKNOWN when BD->why is set); else 0. 0, or 4. */
+static int mark_members(vd_inventory *inv, const char *b, size_t bl, const char *dep, const char *kept,
+                        const blind_t *bd) {
+    typedef struct { const char *addr; size_t fl; } fw_pfx;
+    fw_pfx *fw = NULL;
+    size_t nfw = 0, cap = 0;
+    for (size_t d = 0; d < inv->n; d++) {
+        size_t fl = dep[d] ? framework_dir(inv->m[d].address, bl) : 0;
+        if (!fl) continue;
+        size_t k = 0;
+        while (k < nfw && (fw[k].fl != fl || strncmp(fw[k].addr, inv->m[d].address, fl))) k++;
+        if (k < nfw) continue;
+        if (nfw == cap) {
+            size_t nc = cap ? cap * 2 : 16;
+            fw_pfx *nf = realloc(fw, nc * sizeof *nf);
+            if (!nf) { free(fw); return 4; }
+            fw = nf;
+            cap = nc;
+        }
+        fw[nfw++] = (fw_pfx){ inv->m[d].address, fl };
+    }
+    int mark = bd->why ? VD_EL_UNKNOWN : VD_EL_YES;
+    for (size_t i = 0; i < inv->n; i++) {
+        vd_member *m = &inv->m[i];
+        if (strncmp(m->address, b, bl) || m->address[bl] != '/') continue;
+        if (m->electron == bl) { m->only_electron = VD_EL_YES; continue; }
+        int is_kept = 0, is_dep = 0;
+        for (size_t p = i; p != VD_NONE; p = inv->m[p].parent) {
+            if (kept[p]) is_kept = 1;
+            if (dep[p]) is_dep = 1;
+        }
+        if (!is_kept && !is_dep) {
+            for (size_t k = 0; k < nfw; k++)
+                if (!strncmp(m->address, fw[k].addr, fw[k].fl)) { is_dep = 1; break; }
+        }
+        if (is_dep && !is_kept && m->only_electron != VD_EL_YES) m->only_electron = mark;
+    }
+    free(fw);
+    return 0;
+}
+
+typedef struct { char *bundle; size_t bl; blind_t bd; } el_app;
+typedef struct { el_app *a; size_t n; } el_state;
+
+void vd_electron_free(vd_ctx *c) {
+    el_state *st = c ? c->electron_state : NULL;
+    if (!st) return;
+    for (size_t i = 0; i < st->n; i++) free(st->a[i].bundle);
+    free(st->a);
+    free(st);
+    c->electron_state = NULL;
+}
+
+/* Each blocker at a member of B marked only_electron == VD_EL_YES made speculative, citing B. 0, or 4. */
+static int cite(vd_ctx *c, const char *b, size_t bl) {
     const vd_inventory *inv = c->inv;
     char *bundle = strndup(b, bl);
     if (!bundle) return 4;
@@ -381,14 +429,13 @@ static int cite(vd_ctx *c, const char *b, size_t bl, const char *dep, const char
         vd_finding *f = vd_finding_edit(c->fs, i);
         if (f->severity != VD_BLOCKER || !strcmp(f->check, "electron") || strncmp(f->address, b, bl) || f->address[bl] != '/')
             continue;
-        int is_dep = 0, is_kept = 0;
+        int is_only = 0, is_kept = 0;
         for (size_t d = 0; d < inv->n; d++) {
-            if (kept[d] && at_member(f->address, inv->m[d].address)) is_kept = 1;
-            if (!dep[d]) continue;
-            size_t fl = framework_dir(inv->m[d].address, bl);
-            if (at_member(f->address, inv->m[d].address) || (fl && !strncmp(f->address, inv->m[d].address, fl))) is_dep = 1;
+            if (strcmp(f->address, inv->m[d].address)) continue;
+            if (inv->m[d].only_electron == VD_EL_YES && !inv->m[d].electron) is_only = 1;
+            else is_kept = 1;
         }
-        if (!is_dep || is_kept) continue;
+        if (!is_only || is_kept) continue;
         f->severity = VD_SPECULATIVE;
         if (vd_ev_str(f, "electron_finding_at", bundle)) rc = 4;
     }
@@ -406,13 +453,15 @@ static int not_applied(vd_ctx *c, const char *b, size_t bl, const blind_t *bd) {
     return rc;
 }
 
-int vd_check_electron(vd_ctx *c) {
-    const vd_inventory *inv = c->inv;
+int vd_electron_mark(vd_ctx *c) {
+    vd_inventory *inv = c->inv;
     size_t n = inv->n;
-    int rc = 0;
+    vd_electron_free(c);
+    for (size_t i = 0; i < n; i++) inv->m[i].only_electron = VD_EL_NO;
+    el_state *st = calloc(1, sizeof *st);
     char *done = calloc(n ? n : 1, 1), *dep = calloc(n ? n : 1, 1), *kept = calloc(n ? n : 1, 1);
     char *pin = calloc(n ? n : 1, 1);
-    if (!done || !dep || !kept || !pin) rc = 4;
+    int rc = st && done && dep && kept && pin ? 0 : 4;
     for (size_t i = 0; i < n && !rc; i++) {
         size_t bl = inv->m[i].electron;
         if (!bl || done[i]) continue;
@@ -427,10 +476,41 @@ int vd_check_electron(vd_ctx *c) {
         memset(pin, 0, n);
         rc = x.oom ? 4 : resolve_app(c, b, bl, &x, pin, &bd);
         if (!rc) rc = dependents(c, b, bl, &x, pin, dep, kept);
-        if (!rc && !bd.why) rc = cite(c, b, bl, dep, kept);
-        if (!rc && bd.why) rc = not_applied(c, b, bl, &bd);
+        if (!rc) rc = mark_members(inv, b, bl, dep, kept, &bd);
+        if (!rc) {
+            el_app *na = realloc(st->a, (st->n + 1) * sizeof *na);
+            char *bn = na ? strndup(b, bl) : NULL;
+            if (!na || !bn) { if (na) st->a = na; free(bn); rc = 4; }
+            else {
+                st->a = na;
+                st->a[st->n++] = (el_app){ bn, bl, bd };
+            }
+        }
         free(x.e);
     }
     free(done); free(dep); free(kept); free(pin);
+    if (rc) {
+        if (st) {
+            for (size_t i = 0; i < st->n; i++) free(st->a[i].bundle);
+            free(st->a);
+            free(st);
+        }
+        return rc;
+    }
+    c->electron_state = st;
+    return 0;
+}
+
+int vd_check_electron(vd_ctx *c) {
+    if (!c->electron_state) {
+        int rc = vd_electron_mark(c);
+        if (rc) return rc;
+    }
+    const el_state *st = c->electron_state;
+    int rc = 0;
+    for (size_t k = 0; k < st->n && !rc; k++) {
+        const el_app *a = &st->a[k];
+        rc = a->bd.why ? not_applied(c, a->bundle, a->bl, &a->bd) : cite(c, a->bundle, a->bl);
+    }
     return rc;
 }

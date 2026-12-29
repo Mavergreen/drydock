@@ -79,8 +79,8 @@ static int read_staged(const char *path, uint8_t **out, size_t *n) {
     return 0;
 }
 
-static int said_stage(void) {
-    fprintf(stderr, "drydock-verdict: cannot read the stage: %s\n", strerror(errno));
+static int said_stage(const vd_ctx *c) {
+    fprintf(stderr, "%s: cannot read the stage: %s\n", VD_TOOL(c), strerror(errno));
     return VD_SAID;
 }
 
@@ -166,7 +166,7 @@ static int info_plist_read(vd_ctx *c, const vd_member **sorted, size_t mi, size_
     uint8_t *b;
     size_t n = 0;
     int r = read_staged(c->inv->m[from].staged, &b, &n);
-    if (r < 0) return said_stage();
+    if (r < 0) return said_stage(c);
     if (r > 0) return vd_not_examined(c, m->address, "info-plist", "larger than 64 MiB");
     BpNode *root;
     char why[256];
@@ -540,7 +540,7 @@ static const char *refusal(int st, char buf[64]) {
 int vd_resources_ingest(vd_ctx *c, size_t root, int wait_status, const char *report_path) {
     int e = errno;
     if (wait_status == -1 || (WIFEXITED(wait_status) && WEXITSTATUS(wait_status) == SETUP_FAILED)) {
-        fprintf(stderr, "drydock-verdict: cannot run the nib check in the stage%s%s\n", wait_status == -1 ? ": " : "",
+        fprintf(stderr, "%s: cannot run the nib check in the stage%s%s\n", VD_TOOL(c), wait_status == -1 ? ": " : "",
                 wait_status == -1 ? strerror(e) : "");
         return VD_SAID;
     }
@@ -605,7 +605,7 @@ static int check_root(vd_ctx *c, size_t root, const nplan *p) {
         nmade++;
     }
     if (said) {
-        fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(errno));
+        fprintf(stderr, "%s: cannot write the stage: %s\n", VD_TOOL(c), strerror(errno));
         rc = VD_SAID;
     }
     if (!rc) {
@@ -632,8 +632,9 @@ static int nibs(vd_ctx *c) {
         if (plan_root(inv, r, &p)) return 4;
         int rc = 0;
         if (p.nf && (!dir_ok(c->references) || !dir_ok(c->resource_references))) {
-            fprintf(stderr, "drydock-verdict: cannot check the nibs: %s is not a reference set that can be read; name the "
+            fprintf(stderr, "%s: cannot check the nibs: %s is not a reference set that can be read; name the "
                             "Objective-C one with --references and drydock-resources' with --resource-references\n",
+                    VD_TOOL(c),
                     !dir_ok(c->references) ? (c->references ? c->references : "(none found)")
                                            : (c->resource_references ? c->resource_references : "(none found)"));
             rc = VD_SAID;

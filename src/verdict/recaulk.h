@@ -8,6 +8,7 @@
 
 typedef struct vd_recaulk vd_recaulk;
 int  vd_recaulk_open(const char *dir, vd_recaulk **out);  /* 0, or 4: DIR unreadable or holds no dylib under lib/ */
+int  vd_recaulk_open_tool(const char *dir, const char *tool, vd_recaulk **out);
 const char *vd_recaulk_provider(const vd_recaulk *r, const char *symbol); /* "@recaulk@/lib/NAME.dylib" or NULL */
 const char *vd_recaulk_exports_sha256(const vd_recaulk *r);  /* over the sorted (dylib, symbol) rows */
 size_t vd_recaulk_dylibs(const vd_recaulk *r);

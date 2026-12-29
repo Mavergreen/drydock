@@ -934,6 +934,16 @@ target_compile_options(verdict_child_test PRIVATE -O2 -Wall -Wextra -Werror)
 target_include_directories(verdict_child_test PRIVATE src)
 target_link_libraries(verdict_child_test PRIVATE ${DRYDOCK_VERDICT_LIBS})
 drydock_add_test(NAME verdict_child COMMAND verdict_child_test)
+# vd_run: in-process checks, only_electron, electron_left_out, tool name in messages, and the also visitor.
+add_executable(verdict_run_test tests/verdict_run_test.c)
+set_target_properties(verdict_run_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(verdict_run_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_include_directories(verdict_run_test PRIVATE src)
+target_link_libraries(verdict_run_test PRIVATE ${DRYDOCK_VERDICT_LIBS})
+drydock_add_test(NAME verdict_run
+  COMMAND sh -c "ROOT=\"\$0\"; . \"\$ROOT/tests/lib/toolchain.sh\" && exec \"\$1\" \"\$ROOT\""
+          "${CMAKE_CURRENT_SOURCE_DIR}" "$<TARGET_FILE:verdict_run_test>")
+set_tests_properties(verdict_run PROPERTIES ENVIRONMENT "SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS}")
 # platform: host-agnostic -- check 8, drydock-objc's strict analysis at --depth full, on objc fixtures built here.
 drydock_add_test(NAME verdict_objc COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_objc_test.sh)
 set_tests_properties(verdict_objc PROPERTIES ENVIRONMENT
@@ -1310,6 +1320,14 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS AND DRYDOCK_ASAN_UBSAN_RUNS)
   drydock_sanitized_copy(drydock-verdict drydock-verdict-asan)
   target_link_libraries(drydock-verdict-asan PRIVATE ${twins})
   target_link_options(drydock-verdict-asan PRIVATE -fsanitize=address,undefined)
+  add_executable(verdict_run_asan_test tests/verdict_run_test.c)
+  drydock_sanitized_copy(verdict_run_test verdict_run_asan_test)
+  target_link_libraries(verdict_run_asan_test PRIVATE ${twins})
+  target_link_options(verdict_run_asan_test PRIVATE -fsanitize=address,undefined)
+  drydock_add_test(NAME verdict_run_asan
+    COMMAND sh -c "ROOT=\"\$0\"; . \"\$ROOT/tests/lib/toolchain.sh\" && exec \"\$1\" \"\$ROOT\""
+            "${CMAKE_CURRENT_SOURCE_DIR}" "$<TARGET_FILE:verdict_run_asan_test>")
+  set_tests_properties(verdict_run_asan PROPERTIES TIMEOUT 1800 ENVIRONMENT "SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS}")
   set(san "DRYDOCK_VERDICT=$<TARGET_FILE:drydock-verdict-asan>")
   foreach(l drydock_electron_app drydock_electron_core)
     get_target_property(src ${l} SOURCES)

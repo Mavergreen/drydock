@@ -151,12 +151,13 @@ int vd_run(const char *const *inputs, int n, const mw_limits *lim, const vd_run_
         return 4;
     }
     snprintf(out->tool_str, tl, "%s %s", tool, DRYDOCK_VERDICT_VERSION);
-    if (o->recaulk && vd_recaulk_open(o->recaulk, &out->recaulk) != 0) { vd_run_free(out); return 4; }
+    if (o->recaulk && vd_recaulk_open_tool(o->recaulk, tool, &out->recaulk) != 0) { vd_run_free(out); return 4; }
     if (mld_floor_open(floor_path, &out->floor) != MLD_OK) { vd_run_free(out); return 4; }
     if (mld_exports_open(exports_path, out->floor, &out->exports) != MLD_OK) { vd_run_free(out); return 4; }
 
+    vd_inventory_opts io = { tool, o->electron_left_out, o->also, o->also_ctx };
     out->fs = vd_findings_new();
-    int rc = out->fs ? vd_inventory_build(inputs, n, lim, &out->inv) : MW_NOMEM;
+    int rc = out->fs ? vd_inventory_build_opts(inputs, n, lim, &io, &out->inv) : MW_NOMEM;
     if (rc == MW_UNREADABLE) {
         fprintf(stderr, "%s: %s: cannot be read\n", tool, inputs[out->inv.bad_input]);
         vd_run_free(out);
@@ -172,13 +173,25 @@ int vd_run(const char *const *inputs, int n, const mw_limits *lim, const vd_run_
         return 4;
     }
 
-    vd_ctx c = { &out->inv, out->fs, out->floor, out->exports, o->full, out->recaulk, o->executable, refs, resrefs, NULL,
-                 { NULL, 0, 0 }, NULL };
-    int (*const checks[])(vd_ctx *) = { vd_check_arch, vd_check_image, vd_check_loads, vd_check_objc,
+    vd_ctx c;
+    memset(&c, 0, sizeof c);
+    c.inv = &out->inv;
+    c.fs = out->fs;
+    c.floor = out->floor;
+    c.ex = out->exports;
+    c.full = o->full;
+    c.recaulk = out->recaulk;
+    c.executable = o->executable;
+    c.references = refs;
+    c.resource_references = resrefs;
+    c.tool = tool;
+    c.electron_left_out = o->electron_left_out;
+    int (*const checks[])(vd_ctx *) = { vd_check_arch, vd_check_image, vd_check_loads, vd_electron_mark, vd_check_objc,
                                         vd_check_runtimes, vd_check_members, vd_check_examined, vd_check_skipped,
                                         vd_check_electron, vd_mark_lowered };
     int crc = 0;
     for (size_t k = 0; k < sizeof checks / sizeof *checks && !crc; k++) crc = checks[k](&c);
+    vd_electron_free(&c);
     out->deps = c.deps;
     free(c.judged);
     free(c.promoted);

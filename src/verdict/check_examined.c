@@ -209,6 +209,7 @@ int vd_check_skipped(vd_ctx *c) {
     for (size_t i = 0; i < inv->n && !c->full; i++) {
         const vd_member *m = &inv->m[i];
         if (m->problem || !vd_is_image(m)) continue;
+        if (c->electron_left_out && m->only_electron == VD_EL_YES) continue;
         for (int h = 0; h < 2; h++) {
             if (!(h ? m->staged_h : m->staged)) continue;
             size_t need = strlen(m->address) + sizeof "!x86_64h";

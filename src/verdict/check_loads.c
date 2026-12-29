@@ -409,7 +409,7 @@ int vd_resolve_open(const vd_ctx *c, vd_resolve *r) {
     if (!(r->rootdir = malloc(sl))) return 4;
     snprintf(r->rootdir, sl, "%s/root", c->inv->stage);
     if (mkdir(r->rootdir, 0700) != 0) {
-        fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(errno));
+        fprintf(stderr, "%s: cannot write the stage: %s\n", VD_TOOL(c), strerror(errno));
         free(r->rootdir);
         r->rootdir = NULL;
         return 4;
@@ -558,10 +558,10 @@ int vd_check_loads(vd_ctx *c) {
         int x = mld_executable_check(&xo);
         vd_quiet_end(&k);
         if (x == MLD_XC_OUTSIDE)
-            fprintf(stderr, "drydock-verdict: --executable %s: it resolves outside its directory's parent, so it is not read "
-                            "and its LC_RPATHs are not searched\n", c->executable);
+            fprintf(stderr, "%s: --executable %s: it resolves outside its directory's parent, so it is not read "
+                            "and its LC_RPATHs are not searched\n", VD_TOOL(c), c->executable);
         else if (x != MLD_XC_READ)
-            fprintf(stderr, "drydock-verdict: --executable %s: %s; its LC_RPATHs are not searched\n", c->executable,
+            fprintf(stderr, "%s: --executable %s: %s; its LC_RPATHs are not searched\n", VD_TOOL(c), c->executable,
                     x == MLD_XC_NO_SLICE ? "it has no x86_64 slice" : "it cannot be read as a Mach-O");
     }
     vctx loose = { c->executable ? MLD_EXEC_FILE : MLD_EXEC_UNKNOWN, VD_NONE };

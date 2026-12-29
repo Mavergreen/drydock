@@ -38,6 +38,10 @@ typedef struct {
     const char *input_addr;
     const char *rename;     /* "#N:" before each address of this INPUT, or NULL */
     int input_dir;
+    const char *tool;
+    int electron_left_out;
+    mw_visit also;
+    void *also_ctx;
 } bld;
 
 static char *join3(const char *a, const char *b, const char *c) {
@@ -192,7 +196,7 @@ static int stage(bld *b, const char *name, const uint8_t *p, uint64_t n, char **
     }
     if (fd >= 0 && close(fd) != 0 && !e) e = errno;
     if (e) {
-        fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(e));
+        fprintf(stderr, "%s: cannot write the stage: %s\n", b->tool, strerror(e));
         free(path);
         return VD_STAGE_FAIL;
     }
@@ -215,7 +219,7 @@ static int stage_graph_copy(bld *b, size_t mi, int h, const uint8_t *p, uint64_t
     int rc = stage(b, name, p, k, out);
     if (rc) return rc;
     if (truncate(*out, (off_t)n) != 0) {
-        fprintf(stderr, "drydock-verdict: cannot write the stage: %s\n", strerror(errno));
+        fprintf(stderr, "%s: cannot write the stage: %s\n", b->tool, strerror(errno));
         free(*out);
         *out = NULL;
         return VD_STAGE_FAIL;
@@ -312,6 +316,58 @@ static int malformed_lcs(const uint8_t *p, uint64_t n) {
     return r;
 }
 
+/* Whether ADDRESS lies in an Electron app's runtime (Electron Framework.framework, or a "* Helper*.app" beside
+ * one). Called during the walk when electron_left_out is set, before mark_electron has seen every member. */
+static int is_runtime_image(const bld *b, const char *address) {
+    static const char fw[] = "/Contents/Frameworks/";
+    const char *p = address;
+    while ((p = strstr(p, fw)) != NULL) {
+        if (p == address) { p += sizeof fw - 1; continue; }
+        const char *c = p + sizeof fw - 1;
+        size_t l = strcspn(c, "/");
+        if (l == 28 && !memcmp(c, "Electron Framework.framework", 28)) return 1;
+        if (helper_app(c, l)) {
+            size_t bl = (size_t)(p - address);
+            for (size_t i = 0; i < b->inv->n; i++) {
+                const char *a = b->inv->m[i].address;
+                if (!strncmp(a, address, bl) &&
+                    !strncmp(a + bl, VD_ELECTRON_FRAMEWORK, sizeof VD_ELECTRON_FRAMEWORK - 1)) {
+                    char end = a[bl + sizeof VD_ELECTRON_FRAMEWORK - 1];
+                    if (!end || end == '/') return 1;
+                }
+            }
+            size_t off = b->rename ? strlen(b->rename) : 0;
+            int in_arch = 0;
+            for (size_t k = off; k < bl;) {
+                if (address[k] == '!') {
+                    size_t run = 0;
+                    while (k + run < bl && address[k + run] == '!') run++;
+                    if (run % 2 == 1) { in_arch = 1; break; }
+                    k += run;
+                } else k++;
+            }
+            if (!in_arch && bl > off) {
+                size_t fl = sizeof VD_ELECTRON_FRAMEWORK - 1;
+                char *path = malloc((bl - off) + fl + 1);
+                if (path) {
+                    char *q = path;
+                    for (size_t k = off; k < bl; k++) {
+                        *q++ = address[k];
+                        if (address[k] == '!' && k + 1 < bl && address[k + 1] == '!') k++;
+                    }
+                    memcpy(q, VD_ELECTRON_FRAMEWORK, fl + 1);
+                    struct stat st;
+                    int ok = lstat(path, &st) == 0;
+                    free(path);
+                    if (ok) return 1;
+                }
+            }
+        }
+        p = c;
+    }
+    return 0;
+}
+
 /* Stages member MI's x86_64 image (H: its x86_64h one) as mN (mNh): a chained image as its classic lowering, and
  * none whose load commands are malformed or whose lowering is refused, which is recorded as unread instead. */
 static int stage_image(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n) {
@@ -321,6 +377,10 @@ static int stage_image(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n) {
     int bad = n < 32 || n > SIZE_MAX - MDCL_SLACK || rd32(p, 0) != 0xfeedfacfu ? 1 : malformed_lcs(p, n);
     if (bad < 0) return MW_NOMEM;
     if (bad) return unread(im, "format", "malformed load commands");
+    if (b->electron_left_out && is_runtime_image(b, m->address)) {
+        if (h == 0) return stage_graph_copy(b, mi, h, p, n, &im->graph_copy);
+        return 0;
+    }
     int chained = 0, trie = 0, info_exports = 0;
     scan_lcs(p, &chained, &trie, &info_exports);
     im->exports_trie_only = trie && !info_exports;
@@ -352,7 +412,7 @@ static int stage_image(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n) {
     } else if (rc == MDCL_ERROR) {
         rc = MW_NOMEM;
     } else if (rc == VD_STAGE_FAIL) {
-        fprintf(stderr, "drydock-verdict: cannot set up the lowering's output: %s\n", strerror(errno));
+        fprintf(stderr, "%s: cannot set up the lowering's output: %s\n", b->tool, strerror(errno));
     }
     free(buf);
     return rc;
@@ -393,6 +453,10 @@ static char *renamed(const bld *b, const char *s) {
 
 static int visit(const mw_member *mm, void *ctx) {
     bld *b = ctx;
+    if (b->also) {
+        int arc = b->also(mm, b->also_ctx);
+        if (arc) return arc;
+    }
     vd_inventory *inv = b->inv;
     if (inv->n == b->cap_m) {
         size_t cap = b->cap_m ? b->cap_m * 2 : 256;
@@ -485,7 +549,8 @@ static int visit(const mw_member *mm, void *ctx) {
         int is_main = !strcmp(rel, "x86_64"), is_h = !strcmp(rel, "x86_64h");
         if (!fat->filetype || is_main) fat->filetype = ft;
         if ((is_main || is_h) && c->stage && !m->problem && mm->data && image_ft)
-            rc = stage_image(b, c->member, !is_main && (fat->staged || fat->img[0].unread_check), mm->data, mm->size);
+            rc = stage_image(b, c->member, !is_main && (fat->staged || fat->img[0].unread_check || fat->img[0].graph_copy),
+                             mm->data, mm->size);
     } else if (stageable && !(c && (c->kind == MW_FAT || c->kind == MW_AR)) && mm->data) {
         if (m->kind == MW_MACHO && m->cputype == CPU_X86_64 && image_ft && m->filetype)
             rc = stage_image(b, mi, 0, mm->data, mm->size);
@@ -629,16 +694,21 @@ static int input_prefixes(const char *const *inputs, int n, char **prefix) {
     return rc;
 }
 
-int vd_inventory_build(const char *const *inputs, int n, const mw_limits *lim, vd_inventory *out) {
+int vd_inventory_build_opts(const char *const *inputs, int n, const mw_limits *lim, const vd_inventory_opts *o,
+                            vd_inventory *out) {
     memset(out, 0, sizeof *out);
     bld b;
     memset(&b, 0, sizeof b);
     b.inv = out;
+    b.tool = o && o->tool && *o->tool ? o->tool : "drydock-verdict";
+    b.electron_left_out = o ? o->electron_left_out : 0;
+    b.also = o ? o->also : NULL;
+    b.also_ctx = o ? o->also_ctx : NULL;
     const char *tmp = getenv("TMPDIR");
     char *tmpl = join3(tmp && *tmp ? tmp : "/tmp", "/", "drydock-verdict.XXXXXX");
     if (!tmpl) return MW_NOMEM;
     if (!mkdtemp(tmpl)) {
-        fprintf(stderr, "drydock-verdict: cannot make the stage in %s: %s\n", tmp && *tmp ? tmp : "/tmp", strerror(errno));
+        fprintf(stderr, "%s: cannot make the stage in %s: %s\n", b.tool, tmp && *tmp ? tmp : "/tmp", strerror(errno));
         free(tmpl);
         return VD_STAGE_FAIL;
     }
@@ -674,4 +744,8 @@ int vd_inventory_build(const char *const *inputs, int n, const mw_limits *lim, v
     if (rc == MW_OK) rc = build_index(out);
     if (rc == MW_OK) rc = mark_electron(out);
     return rc;
+}
+
+int vd_inventory_build(const char *const *inputs, int n, const mw_limits *lim, vd_inventory *out) {
+    return vd_inventory_build_opts(inputs, n, lim, NULL, out);
 }

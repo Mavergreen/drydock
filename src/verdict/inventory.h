@@ -45,7 +45,11 @@ typedef struct {
     int in_ar;             /* in a static archive, at any depth of fat files */
     int x86_64h;           /* a slice, or a thin image, whose cpusubtype is x86_64h */
     size_t electron;       /* in an Electron app's runtime: the length of the app's address, its prefix; else 0 */
+    int only_electron;     /* VD_EL_YES for the runtime, each image that only it reaches, and every member of such an
+                            * image's framework when no image that stays is in it (as cite() decides); VD_EL_UNKNOWN
+                            * for what the runtime reaches when the graph cannot be trusted; else 0 */
 } vd_member;
+enum { VD_EL_NO = 0, VD_EL_YES = 1, VD_EL_UNKNOWN = 2 };
 #define VD_NONE ((size_t)-1)
 typedef struct {
     char *address_prefix;  /* what a path inside it is addressed after: "in/", "x.zip!", or "" for a single file */
@@ -56,6 +60,13 @@ typedef struct { vd_member *m; size_t n; vd_root *roots; size_t nroots; char *st
                  size_t bad_input;   /* the INPUT vd_inventory_build could not read */
                  void *index; } vd_inventory;
 #define VD_STAGE_FAIL (-5)
+typedef struct {
+    const char *tool;                 /* tool name in stderr messages; NULL for "drydock-verdict" */
+    int electron_left_out;            /* stage Electron runtime images by their load commands alone */
+    mw_visit also; void *also_ctx;    /* sees each member of the walk before the inventory does; NULL for none */
+} vd_inventory_opts;
+int  vd_inventory_build_opts(const char *const *inputs, int n, const mw_limits *lim, const vd_inventory_opts *o,
+                             vd_inventory *out); /* MW_OK, MW_UNREADABLE, MW_NOMEM, VD_STAGE_FAIL, or also's return */
 int  vd_inventory_build(const char *const *inputs, int n, const mw_limits *lim, vd_inventory *out); /* MW_OK, MW_UNREADABLE, MW_NOMEM, VD_STAGE_FAIL */
 /* A staged path's address: its member's, except that a fat file's staged x86_64 slice is ADDRESS!x86_64 when it also
  * has an x86_64h one, and its staged_h ADDRESS!x86_64h. NULL for a path that is not staged. */

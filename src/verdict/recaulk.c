@@ -103,7 +103,7 @@ static void ex_row(const mexp_row *row, void *ctx) {
 static int name_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
 /* Reads each dylib under DIR (its path under lib/ is REL), in bytewise order of names; links are not followed. */
-static int scan(vd_recaulk *r, const char *dir, const char *rel) {
+static int scan(vd_recaulk *r, const char *dir, const char *rel, const char *tool) {
     DIR *d = opendir(dir);
     if (!d) return 4;
     char **names = NULL;
@@ -124,7 +124,7 @@ static int scan(vd_recaulk *r, const char *dir, const char *rel) {
         if (!p || !q) { free(p); free(q); rc = 4; break; }
         snprintf(p, pl, "%s/%s", dir, names[i]);
         snprintf(q, rl, "%s%s%s", rel, *rel ? "/" : "", names[i]);
-        if (lstat(p, &st) == 0 && S_ISDIR(st.st_mode)) rc = scan(r, p, q);
+        if (lstat(p, &st) == 0 && S_ISDIR(st.st_mode)) rc = scan(r, p, q, tool);
         else if (lstat(p, &st) == 0 && S_ISREG(st.st_mode)) {
             uint8_t *buf;
             size_t bn;
@@ -144,7 +144,7 @@ static int scan(vd_recaulk *r, const char *dir, const char *rel) {
                         r->d[r->nd++].install = inst;
                         int x = mexp_report(buf, bn, ex_row, &ec);
                         if (ec.oom) rc = 4;
-                        else if (x != MEXP_OK) fprintf(stderr, "drydock-verdict: --recaulk: lib/%s: its exports cannot be read\n", q);
+                        else if (x != MEXP_OK) fprintf(stderr, "%s: --recaulk: lib/%s: its exports cannot be read\n", tool, q);
                     }
                 }
                 free(buf);
@@ -164,16 +164,17 @@ static int row_cmp(const void *a, const void *b) {
     return c ? c : (x->d > y->d) - (x->d < y->d);
 }
 
-int vd_recaulk_open(const char *dir, vd_recaulk **out) {
+int vd_recaulk_open_tool(const char *dir, const char *tool, vd_recaulk **out) {
+    if (!tool || !*tool) tool = "drydock-verdict";
     vd_recaulk *r = calloc(1, sizeof *r);
     size_t l = strlen(dir) + 5;
     char *lib = malloc(l);
     if (!r || !lib) { free(r); free(lib); return 4; }
     snprintf(lib, l, "%s/lib", dir);
-    int rc = scan(r, lib, "");
+    int rc = scan(r, lib, "", tool);
     free(lib);
     if (rc || !r->nd) {
-        fprintf(stderr, "drydock-verdict: --recaulk %s: %s\n", dir, rc ? "cannot be read" : "holds no dylib under lib/");
+        fprintf(stderr, "%s: --recaulk %s: %s\n", tool, dir, rc ? "cannot be read" : "holds no dylib under lib/");
         vd_recaulk_free(r);
         return 4;
     }
@@ -206,6 +207,10 @@ int vd_recaulk_open(const char *dir, vd_recaulk **out) {
     for (int i = 0; i < 32; i++) snprintf(r->sha + 2 * i, 3, "%02x", h[i]);
     *out = r;
     return 0;
+}
+
+int vd_recaulk_open(const char *dir, vd_recaulk **out) {
+    return vd_recaulk_open_tool(dir, NULL, out);
 }
 
 const char *vd_recaulk_provider(const vd_recaulk *r, const char *symbol) {

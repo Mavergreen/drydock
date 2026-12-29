@@ -215,7 +215,7 @@ static int judge(vd_ctx *c, const char *addr, const char *path, const vd_image *
     mi_image im;
     int rc = mi_open(path, &im);
     if (rc == MI_IO_ERROR) {
-        fprintf(stderr, "drydock-verdict: cannot read the stage\n");
+        fprintf(stderr, "%s: cannot read the stage\n", VD_TOOL(c));
         return 4;
     }
     if (rc != 0) return vd_not_examined(c, addr, "format", "malformed load commands");

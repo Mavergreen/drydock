@@ -21,7 +21,7 @@ void vd_deps_free(vd_deps *d);
  * graph was resolved from it. */
 typedef struct { int mode, root; size_t exec_mi; } vd_judged;
 typedef struct {
-    const vd_inventory *inv; vd_findings *fs;
+    vd_inventory *inv; vd_findings *fs;
     const mld_floor *floor; const mld_exports *ex;
     int full;                        /* --depth full */
     const struct vd_recaulk *recaulk; /* NULL without --recaulk */
@@ -31,7 +31,11 @@ typedef struct {
     unsigned char *promoted;         /* per member, set by vd_check_members: its link's note is a blocker instead */
     vd_deps deps;                    /* filled by vd_check_loads, read by vd_check_objc and vd_check_runtimes */
     vd_judged *judged;               /* filled by vd_check_loads, read by vd_check_runtimes */
+    const char *tool;                /* tool name in stderr messages; NULL for "drydock-verdict" */
+    int electron_left_out;           /* skip Objective-C checks on runtime and only_electron == VD_EL_YES images */
+    void *electron_state;            /* computed by vd_electron_mark, consumed by vd_check_electron */
 } vd_ctx;
+#define VD_TOOL(c) ((c) && (c)->tool && *(c)->tool ? (c)->tool : "drydock-verdict")
 /* Where every check that resolves loads resolves them, so each judges an image as the loads check did: the stage's
  * empty system root, and --executable's confinement, its directory's parent. */
 struct vd_lookup;
@@ -77,6 +81,9 @@ int vd_resources_ingest(vd_ctx *c, size_t root, int wait_status, const char *rep
 /* Marks every finding at a lowered image's address "measured after the classic lowering". Run after every check.
  * 0, or 4 out of memory. */
 int vd_mark_lowered(vd_ctx *c);
+/* Computes each member's only_electron for every Electron app once loads are known, before vd_check_objc. 0, or 4. */
+int vd_electron_mark(vd_ctx *c);
+void vd_electron_free(vd_ctx *c);
 /* One cause, one blocker: in an Electron app, each blocker at an image only its runtime reaches, or in such an
  * image's framework, made speculative, citing the electron blocker (evidence electron_finding_at). Run after every
  * check that adds a finding at an image. 0, or 4 out of memory. */
