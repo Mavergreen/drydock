@@ -13,6 +13,7 @@ pass() { echo "PASS $1"; }
 flunk() { echo "FAIL $1"; fails=$((fails + 1)); }
 
 mkdir -p "$T/in/objc/root/bin" "$T/bin"
+sh "$HERE/electron/make-app.sh" "$T/in/electron" plain unpacked || exit 1
 for f in fixture.macho libimpl.dylib libsigned.dylib impl.o impl-fat.o user.o chained-x86_64.dylib chained-arm64.dylib \
          libimpl-ar.a libimpl-libtool.a collections.nib objc/root/bin/classify; do
   echo "placeholder $f" > "$T/in/$f"
@@ -53,6 +54,18 @@ how=\$(cat "$T/verdict.how")
 [ "\$how" != SEGV ] || kill -SEGV \$\$
 exit "\$how"
 EOF
+cat > "$T/bin/drydock-electron" <<'EOF'
+#!/bin/sh
+out= app=
+while [ $# -gt 0 ]; do
+  [ "$1" = --report ] && { shift; out=$1; }
+  app=$1
+  shift
+done
+case "$app" in *electron/plain/Sample.app) kind=plain ;; *electron/unpacked/Sample.app) kind=unpacked ;; *) exit 2 ;; esac
+printf '{"fixture":"%s"}\n' "$kind" >"$out"
+printf 'Electron %s\n' "$kind"
+EOF
 verdict() { echo "$1" > "$T/verdict.how"; }  # EXIT, or SEGV
 verdict 1
 objc() {  # BODY: the stub drydock-objc
@@ -65,6 +78,8 @@ objc 'case $1 in evidence) echo digest ;; *) while [ $# -gt 1 ]; do [ "$1" = --r
 if produce; then
   [ -s "$T/out/objc-analyze.json" ] && [ -s "$T/out/resources-check-collections.json" ] \
     && [ -s "$T/out/objc-tree-digest.txt" ] && [ -s "$T/out/resources-dump-collections.txt" ] \
+    && grep -qx '{"fixture":"plain"}' "$T/out/electron-plain.json" \
+    && grep -qx '{"fixture":"unpacked"}' "$T/out/electron-unpacked.json" \
     && pass "a findings exit is accepted, and the reports kept as outputs" \
     || flunk "produce passed without the objc and resources outputs: $(ls "$T/out" | tr '\n' ' ')"
 else flunk "produce refused analyze's findings exit: $(tail -3 "$T/log")"; fi

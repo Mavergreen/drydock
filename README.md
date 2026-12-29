@@ -142,6 +142,10 @@ drydock-objc analyze --artifact MyApp.app/Contents/MacOS/MyApp --root MyApp.app 
 
 `drydock-verdict MyApp.app` prints `MyApp.app: ready to try`, or every blocker it finds with a remedy; `--report verdict.json` writes them as canonical JSON.
 
+### Check an Electron app for conversion
+
+`drydock-electron analyze --report electron.json MyElectron.app` identifies its Electron runtime, app payload, native code, and conversion problems without running or changing the app. Unpack an archive first. `--replace PATH=FILE` judges a rebuilt Mach-O at its place in the converted app and records both digests; it does not install the file. JavaScript is counted but not read. See `man drydock-electron`.
+
 ### Sign a file, or check its signature
 
 `drydock-codesign sign --identifier org.example.app INPUT OUTPUT` writes a copy whose x86_64 and arm64 slices are signed ad hoc, with the same bytes on every host and, for x86_64, a signature that 10.9 enforces. macOS 26's `codesign` accepts both, and an Apple Silicon Mac runs the arm64 ones; the x86_64 ones have not been run there. Do it after every other change.

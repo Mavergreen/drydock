@@ -1,0 +1,1 @@
+Drydock analyzes Electron app bundles, reports native code and conversion problems, and can assess rebuilt Mach-O replacements without changing the app.

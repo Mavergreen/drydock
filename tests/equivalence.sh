@@ -2,7 +2,7 @@
 # platform: host-agnostic -- builds its Mach-O inputs with clang22 and its llvm-ar and llvm-libtool-darwin; produce runs BINDIR's tools, so only where they execute
 #   usage: equivalence.sh inputs DIR                 build the Mach-O inputs into DIR (needs clang22)
 #          equivalence.sh produce BINDIR INPUTS OUT  run BINDIR's drydock-macho-rewrite, wrappers, drydock-objc,
-#                                                    drydock-resources, drydock-codesign and drydock-xcode over INPUTS, and its
+#                                                    drydock-resources, drydock-codesign, drydock-xcode and drydock-electron over INPUTS, and its
 #                                                    drydock-verdict over the committed walk and verdict fixtures,
 #                                                    into OUT
 #          equivalence.sh compare A B                every output in A is byte-identical to its namesake in B
@@ -57,6 +57,7 @@ build_inputs() {
   . "$ROOT/tests/lib/toolchain.sh"
   mkdir -p "$dir"
   cp "$HERE/fixture.macho" "$dir/fixture.macho"
+  sh "$HERE/electron/make-app.sh" "$dir/electron" plain unpacked || fail "cannot make Electron inputs"
   impl_source > "$dir/impl.c"
   chained_source > "$dir/chained.c"
   user_source > "$dir/user.c"
@@ -153,6 +154,7 @@ produce() {
                collections.nib objc/root/bin/classify; do
     [ -f "$in/$input" ] || fail "no $input in $in"
   done
+  for k in plain unpacked; do [ -d "$in/electron/$k/Sample.app" ] || fail "no Electron $k input"; done
   bin=$(cd "$bin" && pwd)
   mkdir -p "$out"
   out=$(cd "$out" && pwd)
@@ -161,6 +163,12 @@ produce() {
   cp -R "$in"/* "$work/"
   printf '%s %s\n' "$(sha "$bin/drydock-macho-rewrite")" "$(uname -m)" > "$out/drydock.sha256"
   cases=0
+
+  [ -x "$bin/drydock-electron" ] || fail "no $bin/drydock-electron"
+  for k in plain unpacked; do
+    tool "electron-$k" 0 drydock-electron analyze --report "electron-$k.json" "electron/$k/Sample.app"
+    cp "$work/electron-$k.json" "$out/electron-$k.json"
+  done
 
   pipeline pipeline-installsh -strip-lc uuid -strip-lc codesig \
     -change /usr/lib/libSystem.B.dylib @loader_path/../S.dylib \

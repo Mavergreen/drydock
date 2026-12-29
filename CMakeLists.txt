@@ -910,6 +910,9 @@ set_tests_properties(electron_analyze_test PROPERTIES TIMEOUT 1800 ENVIRONMENT "
 drydock_add_test(NAME electron_replace_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_replace_test.sh")
 set_tests_properties(electron_replace_test PROPERTIES TIMEOUT 300 ENVIRONMENT "DRYDOCK_ELECTRON=${DRYDOCK_ELECTRON_EXE}")
+drydock_add_test(NAME electron_real_app_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+  sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_real_app_test.sh")
+set_tests_properties(electron_real_app_test PROPERTIES TIMEOUT 600 ENVIRONMENT "DRYDOCK_ELECTRON=${DRYDOCK_ELECTRON_EXE}")
 add_executable(electron_addon_driver tests/electron_addon_driver.c)
 set_target_properties(electron_addon_driver PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(electron_addon_driver PRIVATE -O2 -Wall -Wextra -Werror)
@@ -1357,7 +1360,8 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS AND DRYDOCK_ASAN_UBSAN_RUNS)
   target_link_options(drydock-electron-asan PRIVATE -fsanitize=address,undefined)
   drydock_add_test(NAME electron_analyze_asan_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
     sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_analyze_test.sh")
-  set_tests_properties(electron_analyze_asan_test PROPERTIES TIMEOUT 1800
+  # On Linux the 143-app sweep exceeded 1800s under ASan; the ordinary sweep took 822s.
+  set_tests_properties(electron_analyze_asan_test PROPERTIES TIMEOUT 3600
     ENVIRONMENT "DRYDOCK_ELECTRON=$<TARGET_FILE:drydock-electron-asan>")
   # The sweep's positive control, built each way: a child that dies of a UBSan fault only when sanitized.
   add_executable(verdict-sancontrol tests/verdict_sancontrol.c)
