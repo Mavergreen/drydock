@@ -47,6 +47,65 @@ static uint32_t replace(uint8_t *s, unsigned i, uint32_t slot, const char *bytes
     return off;
 }
 
+static void check_warning(const uint8_t *b, size_t n, const char *want) {
+    FILE *log = tmpfile();
+    char line[256] = {0};
+    if (!log) abort();
+    dd_warn_entitlements(NULL, "silent", "i386", b, n);
+    dd_warn_entitlements(log, "a\n\x7f\xff", "i386", b, n);
+    rewind(log);
+    if (fread(line, 1, sizeof line - 1, log) != strlen(want) || strcmp(line, want)) {
+        fprintf(stderr, "unexpected entitlement warning: %s\n", line);
+        failures++;
+    }
+    fclose(log);
+}
+
+/* Model an unaligned i386 slice containing a 12-byte command before the
+ * signature. A 64-bit command table must reject that alignment. */
+static void check_i386(const uint8_t *blob, uint32_t len) {
+    struct mach_header h = { .magic = MH_MAGIC, .cputype = CPU_TYPE_I386 };
+    struct load_command first = { 0, 12 };
+    struct linkedit_data_command sig = { LC_CODE_SIGNATURE, sizeof sig, sizeof h + 12 + sizeof sig, len };
+    size_t n = sig.dataoff + len;
+    uint8_t *storage = calloc(1, n + 1);
+    if (!storage) abort();
+    uint8_t *b = storage + 1;
+    memcpy(b, &h, sizeof h);
+    expect(__LINE__, b, sizeof h, DD_ENTITLEMENTS_ABSENT, DD_SANDBOX_ABSENT, 0);
+    check_warning(b, sizeof h, "");
+    BAD(b, sizeof h - 1);
+
+    h.ncmds = 2;
+    h.sizeofcmds = first.cmdsize + sizeof sig;
+    memcpy(b, &h, sizeof h);
+    memcpy(b + sizeof h, &first, sizeof first);
+    memcpy(b + sizeof h + first.cmdsize, &sig, sizeof sig);
+    memcpy(b + sig.dataoff, blob, len);
+    PRESENT(b, n, DD_SANDBOX_TRUE, DD_ENTITLEMENTS_XML);
+    check_warning(b, n, "a\\x0a\\x7f\\xff [i386] warning: removing this signature would discard entitlements"
+                        " including com.apple.security.app-sandbox (true)\n");
+    BAD(b, n - 1);
+    check_warning(b, n - 1, "a\\x0a\\x7f\\xff [i386] warning: cannot assess entitlement loss from removing this signature\n");
+    BAD(b, sig.dataoff - 1);
+    sig.dataoff--;
+    memcpy(b + sizeof h + first.cmdsize, &sig, sizeof sig);
+    BAD(b, n);
+
+    /* Isolate alignment from any later command or signature bounds. */
+    h.ncmds = 1;
+    h.sizeofcmds = first.cmdsize = 10;
+    memcpy(b, &h, sizeof h);
+    memcpy(b + sizeof h, &first, sizeof first);
+    BAD(b, n);
+    struct mach_header_64 wide = { .magic = MH_MAGIC_64, .ncmds = 1, .sizeofcmds = 12 };
+    first.cmdsize = wide.sizeofcmds;
+    memcpy(b, &wide, sizeof wide);
+    memcpy(b + sizeof wide, &first, sizeof first);
+    BAD(b, n);
+    free(storage);
+}
+
 int main(void) {
     static const struct { const char *xml; enum dd_sandbox want; } cases[] = {
         {"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -128,6 +187,7 @@ int main(void) {
     replace(s, 2, 5, YES, sizeof YES - 1);
     lc->datasize = get(s + 4);
     PRESENT(b, n, DD_SANDBOX_TRUE, DD_ENTITLEMENTS_XML);
+    check_i386(s, lc->datasize);
     BAD(b, CI_LIMIT + lc->datasize - 1);
     BAD(b, sizeof(struct mach_header_64) - 1);
 #define DAMAGE(addr,value) do { uint32_t save = get(addr); put(addr, value); BAD(b, n); put(addr, save); } while (0)

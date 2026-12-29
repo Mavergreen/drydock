@@ -1124,32 +1124,13 @@ static int me_say_stopped(FILE *log, int rc, int i, const ms_script *s, const ms
  * the original signature would discard, never its identifier or other values. */
 static void me_warn_entitlements(FILE *log, const char *path, const char *slice,
                                  const uint8_t *orig, size_t osize) {
-    struct dd_entitlement_report r = dd_entitlement_report(orig, osize);
-    if (r.presence == DD_ENTITLEMENTS_ABSENT) return;
     char name[32];
     if (!slice) {
         const struct mach_header_64 *h = (const void *)orig;  /* validated thin input */
         ma_describe((uint32_t)h->cputype, (uint32_t)h->cpusubtype, name);
         slice = name;
     }
-    /* Keep even a path containing control bytes on one diagnostic line. */
-    for (const char *p = path; *p; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c < 0x20 || c >= 0x7f) {
-            me_say(log, "%.*s\\x%02x", (int)(p - path), path, c);
-            path = p + 1;
-        }
-    }
-    me_say(log, "%s [%s] warning: ", path, slice);
-    if (r.presence == DD_ENTITLEMENTS_INDETERMINATE) {
-        me_say(log, "cannot assess entitlement loss from removing this signature\n");
-        return;
-    }
-    me_say(log, "removing this signature would discard entitlements");
-    if (r.sandbox == DD_SANDBOX_TRUE || r.sandbox == DD_SANDBOX_FALSE)
-        me_say(log, " including com.apple.security.app-sandbox (%s)",
-               r.sandbox == DD_SANDBOX_TRUE ? "true" : "false");
-    me_say(log, "\n");
+    dd_warn_entitlements(log, path, slice, orig, osize);
 }
 
 /* Every statement, in order, against one image -- a thin file's, or one fat

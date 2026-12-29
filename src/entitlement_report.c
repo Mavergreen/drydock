@@ -95,26 +95,68 @@ static struct dd_entitlement_report superblob(const uint8_t *s, size_t size) {
     return result;
 }
 
-struct dd_entitlement_report dd_entitlement_report(const uint8_t *image, size_t size) {
-    struct mach_header_64 h;
-    struct linkedit_data_command sig = {0};
-    if (!image || size < sizeof h) return unreadable;
+/* 1 present, 0 absent, -1 unreadable. With no output, only look for
+ * the command, even if its blob cannot be read during rollback. */
+static int signature_command(const uint8_t *image, size_t size, struct linkedit_data_command *sig) {
+    /* The 64-bit header adds a reserved word after the shared fields. */
+    struct mach_header h;
+    if (!image || size < sizeof h) return -1;
     memcpy(&h, image, sizeof h);
-    if (h.magic != MH_MAGIC_64 || h.sizeofcmds > size - sizeof h) return unreadable;
-    size_t off = sizeof h, end = off + h.sizeofcmds;
+    if (h.magic != MH_MAGIC && h.magic != MH_MAGIC_64) return -1;
+    size_t off = h.magic == MH_MAGIC ? sizeof h : sizeof(struct mach_header_64);
+    unsigned alignment = h.magic == MH_MAGIC ? 4 : 8;
+    if (size < off || h.sizeofcmds > size - off) return -1;
+    size_t end = off + h.sizeofcmds;
     for (uint32_t i = 0; i < h.ncmds; i++) {
         struct load_command lc;
-        if (end - off < sizeof lc) return unreadable;
+        if (end - off < sizeof lc) return -1;
         memcpy(&lc, image + off, sizeof lc);
-        if (lc.cmdsize < sizeof lc || lc.cmdsize % 8 || lc.cmdsize > end - off) return unreadable;
+        if (lc.cmdsize < sizeof lc || lc.cmdsize % alignment || lc.cmdsize > end - off) return -1;
         if (lc.cmd == LC_CODE_SIGNATURE) {
-            if (sig.cmd || lc.cmdsize != sizeof sig) return unreadable;
-            memcpy(&sig, image + off, sizeof sig);
+            if (!sig) return 1;
+            if (sig->cmd || lc.cmdsize != sizeof *sig) return -1;
+            memcpy(sig, image + off, sizeof *sig);
         }
         off += lc.cmdsize;
     }
-    if (off != end) return unreadable;
-    if (!sig.cmd) return absent;
-    if (sig.dataoff < end || sig.dataoff > size || sig.datasize > size - sig.dataoff) return unreadable;
+    /* Match mw_read for presence. A full report requires exact framing. */
+    if (sig && off != end) return -1;
+    if (!sig || !sig->cmd) return 0;
+    if (sig->dataoff < end || sig->dataoff > size || sig->datasize > size - sig->dataoff) return -1;
+    return 1;
+}
+
+int dd_signature_removed(const uint8_t *before, const uint8_t *after, size_t size) {
+    return signature_command(before, size, NULL) == 1 && signature_command(after, size, NULL) == 0;
+}
+
+struct dd_entitlement_report dd_entitlement_report(const uint8_t *image, size_t size) {
+    struct linkedit_data_command sig = {0};
+    int found = signature_command(image, size, &sig);
+    if (found < 0) return unreadable;
+    if (!found) return absent;
     return superblob(image + sig.dataoff, sig.datasize);
+}
+
+void dd_warn_entitlements(FILE *log, const char *path, const char *slice,
+                          const uint8_t *image, size_t size) {
+    if (!log) return;
+    struct dd_entitlement_report r = dd_entitlement_report(image, size);
+    if (r.presence == DD_ENTITLEMENTS_ABSENT) return;
+    fflush(stdout);
+    /* Keep even a path containing control bytes on one diagnostic line. */
+    for (const unsigned char *p = (const unsigned char *)path; *p; p++) {
+        if (*p < 0x20 || *p >= 0x7f) fprintf(log, "\\x%02x", *p);
+        else fputc(*p, log);
+    }
+    fprintf(log, " [%s] warning: ", slice);
+    if (r.presence == DD_ENTITLEMENTS_INDETERMINATE) {
+        fputs("cannot assess entitlement loss from removing this signature\n", log);
+        return;
+    }
+    fputs("removing this signature would discard entitlements", log);
+    if (r.sandbox == DD_SANDBOX_TRUE || r.sandbox == DD_SANDBOX_FALSE)
+        fprintf(log, " including com.apple.security.app-sandbox (%s)",
+                r.sandbox == DD_SANDBOX_TRUE ? "true" : "false");
+    fputc('\n', log);
 }

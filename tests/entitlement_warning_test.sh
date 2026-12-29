@@ -38,6 +38,12 @@ no="$loss including com.apple.security.app-sandbox (false)"
 
 edit 0 sandbox out "$strip"
 warnings "sandbox [x86_64] $yes"
+# Synthetic daemon outside a bundle, never executed.
+mkdir -p usr/libexec
+cp sandbox usr/libexec/exampled
+edit 0 usr/libexec/exampled daemon.out "$strip"
+warnings "usr/libexec/exampled [x86_64] $yes"
+cmp out daemon.out
 edit 0 plain plain.out "$strip"
 warnings
 cmp out plain.out

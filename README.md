@@ -76,6 +76,7 @@ drydock-macho-rewrite MyApp MyApp-mavericks < fixes
 MyApp [x86_64] warning: removing this signature would discard entitlements including com.apple.security.app-sandbox (true)
 ```
 
+   The same check applies to standalone executables such as daemons.
    Review the entitlements before running the copy. The warning reports a
    declaration. It cannot tell you whether the app runs in a sandbox on 10.9.
    Signing the copy with `drydock-codesign` won't restore those entitlements.
@@ -190,6 +191,13 @@ is missing or `status` reports `other`, stop and check the manifest and
 the original for that build. Start again with a fresh, verified copy.
 After an interruption, check every target with `status`. If each is
 `base` or `patched`, `remove` can restore the original bytes across the set.
+
+Read the warnings from `verify` before applying a patch. If the simulated
+change would remove a signature, `drydock-patch` warns for each affected
+slice that declares entitlements or whose entitlement loss it cannot assess.
+This includes daemons outside app bundles. The same check runs before
+`apply` or `remove` stages any files. A warning alone does not stop the
+operation.
 
 Keep `--root` for staged work. Omitting it selects the running system.
 After a live change, the tool reminds you to rebuild the shared library
