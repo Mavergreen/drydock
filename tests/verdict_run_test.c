@@ -100,6 +100,111 @@ static size_t count_findings(const vd_findings *fs, const char *addr, const char
     return n;
 }
 
+static const vd_finding *find_finding(const vd_findings *fs, const char *addr, const char *chk) {
+    for (size_t i = 0; i < vd_findings_n(fs); i++) {
+        const vd_finding *f = vd_finding_at(fs, i);
+        if (!strcmp(f->address, addr) && !strcmp(f->check, chk)) return f;
+    }
+    return NULL;
+}
+
+static const char *ev_val(const vd_finding *f, const char *key) {
+    if (!f) return NULL;
+    for (size_t i = 0; i < f->nev; i++)
+        if (!strcmp(f->ev[i].key, key) && f->ev[i].n > 0) return f->ev[i].values[0];
+    return NULL;
+}
+
+/* Minimal stored (method 0) ZIP writer with real CRC-32; emits only file entries, no directory entries. */
+typedef struct { char *name; uint32_t crc, size, off; } zip_ent;
+typedef struct { FILE *fp; zip_ent *e; size_t n, cap; uint32_t pos; } zip_w;
+
+static uint32_t crc32_buf(const uint8_t *p, size_t n) {
+    uint32_t c = 0xffffffffu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xedb88320u & (uint32_t)-(int32_t)(c & 1u));
+    }
+    return ~c;
+}
+
+static void w16(FILE *f, uint16_t v) { uint8_t b[2] = { (uint8_t)v, (uint8_t)(v >> 8) }; if (fwrite(b, 1, 2, f) != 2) die("zip w16"); }
+static void w32(FILE *f, uint32_t v) {
+    uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
+    if (fwrite(b, 1, 4, f) != 4) die("zip w32");
+}
+
+static void zip_open(zip_w *z, const char *path) {
+    memset(z, 0, sizeof *z);
+    if (!(z->fp = fopen(path, "wb"))) die(path);
+}
+
+static void zip_add_buf(zip_w *z, const char *name, const uint8_t *data, size_t n) {
+    if (z->n == z->cap) {
+        z->cap = z->cap ? z->cap * 2 : 32;
+        if (!(z->e = realloc(z->e, z->cap * sizeof *z->e))) die("zip oom");
+    }
+    uint32_t crc = crc32_buf(data, n);
+    uint16_t nl = (uint16_t)strlen(name);
+    zip_ent *e = &z->e[z->n++];
+    if (!(e->name = strdup(name))) die("zip strdup");
+    e->crc = crc; e->size = (uint32_t)n; e->off = z->pos;
+    w32(z->fp, 0x04034b50u); w16(z->fp, 20); w16(z->fp, 0); w16(z->fp, 0); w16(z->fp, 0); w16(z->fp, 0);
+    w32(z->fp, crc); w32(z->fp, (uint32_t)n); w32(z->fp, (uint32_t)n); w16(z->fp, nl); w16(z->fp, 0);
+    if (fwrite(name, 1, nl, z->fp) != nl || (n && fwrite(data, 1, n, z->fp) != n)) die("zip write");
+    z->pos += 30u + nl + (uint32_t)n;
+}
+
+static void zip_add_file(zip_w *z, const char *zname, const char *src_path) {
+    FILE *f = fopen(src_path, "rb");
+    if (!f) die(src_path);
+    if (fseek(f, 0, SEEK_END) != 0) die("fseek");
+    long sz = ftell(f);
+    if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) die("ftell");
+    uint8_t *buf = malloc(sz ? (size_t)sz : 1);
+    if (!buf) die("zip read oom");
+    if (sz && fread(buf, 1, (size_t)sz, f) != (size_t)sz) die("fread");
+    fclose(f);
+    zip_add_buf(z, zname, buf, (size_t)sz);
+    free(buf);
+}
+
+static void zip_add_dir(zip_w *z, const char *prefix, const char *dir_path) {
+    DIR *d = opendir(dir_path);
+    if (!d) die(dir_path);
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        char fp[1024], zp[1024];
+        snprintf(fp, sizeof fp, "%s/%s", dir_path, de->d_name);
+        snprintf(zp, sizeof zp, "%s/%s", prefix, de->d_name);
+        struct stat st;
+        if (lstat(fp, &st) != 0) die(fp);
+        if (S_ISDIR(st.st_mode)) zip_add_dir(z, zp, fp);
+        else if (S_ISREG(st.st_mode)) zip_add_file(z, zp, fp);
+    }
+    closedir(d);
+}
+
+static void zip_close(zip_w *z) {
+    uint32_t cd_off = z->pos, cd_sz = 0;
+    for (size_t i = 0; i < z->n; i++) {
+        zip_ent *e = &z->e[i];
+        uint16_t nl = (uint16_t)strlen(e->name);
+        w32(z->fp, 0x02014b50u); w16(z->fp, 20); w16(z->fp, 20); w16(z->fp, 0); w16(z->fp, 0); w16(z->fp, 0); w16(z->fp, 0);
+        w32(z->fp, e->crc); w32(z->fp, e->size); w32(z->fp, e->size); w16(z->fp, nl); w16(z->fp, 0); w16(z->fp, 0);
+        w16(z->fp, 0); w16(z->fp, 0); w32(z->fp, 0); w32(z->fp, e->off);
+        if (fwrite(e->name, 1, nl, z->fp) != nl) die("zip cd");
+        cd_sz += 46u + nl;
+        free(e->name);
+    }
+    w32(z->fp, 0x06054b50u); w16(z->fp, 0); w16(z->fp, 0); w16(z->fp, (uint16_t)z->n); w16(z->fp, (uint16_t)z->n);
+    w32(z->fp, cd_sz); w32(z->fp, cd_off); w16(z->fp, 0);
+    if (fclose(z->fp) != 0) die("zip close");
+    free(z->e);
+    memset(z, 0, sizeof *z);
+}
+
 /* Capture stderr during a block. */
 typedef struct { int saved, fd; char path[768]; } cap_t;
 static void cap_begin(cap_t *c, const char *name) {
@@ -220,12 +325,12 @@ static void build_app(char *app_path, size_t apsz) {
     run_cc(args);
 }
 
-typedef struct { char **addrs; size_t n, cap; int dup, before_ok, stop_at; const vd_inventory *inv; } also_rec;
+typedef struct { char **addrs; size_t n, cap; int dup, before_ok, stop_at, stop_rc; const vd_inventory *inv; } also_rec;
 
 static int record_member(const mw_member *m, void *ctx) {
     also_rec *r = ctx;
     if (r->inv && r->inv->n != r->n) r->before_ok = 0;
-    if (r->stop_at > 0 && (int)r->n == r->stop_at) return 7;
+    if (r->stop_at > 0 && (int)r->n == r->stop_at) return r->stop_rc ? r->stop_rc : 7;
     for (size_t i = 0; i < r->n; i++)
         if (!strcmp(r->addrs[i], m->address)) r->dup = 1;
     if (r->n == r->cap) {
@@ -429,7 +534,7 @@ int main(int argc, char **argv) {
     /* ---- Case 1: full=1, electron_left_out=1, also visitor ---- */
     {
         vd_run_result res;
-        also_rec rec = { NULL, 0, 0, 0, 1, 0, &res.inv };
+        also_rec rec = { NULL, 0, 0, 0, 1, 0, 0, &res.inv };
         char *tool_copy = strdup("drydock-electron");
         vd_run_opts o = { tool_copy, floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 1, 1,
                           record_member, &rec };
@@ -450,6 +555,9 @@ int main(int argc, char **argv) {
             const vd_member *m_helper = find_member(&res.inv, A_HELPER);
             const vd_member *m_main   = find_member(&res.inv, A_MAIN);
             const vd_member *m_addon  = find_member(&res.inv, A_ADDON);
+            const vd_member *m_objc_fw = find_member(&res.inv, "App.app/Contents/Frameworks/ObjcDep.framework");
+            const vd_member *m_clean_fw = find_member(&res.inv, "App.app/Contents/Frameworks/CleanDep.framework");
+            const vd_member *m_clean_res = find_member(&res.inv, "App.app/Contents/Frameworks/CleanDep.framework/Versions/A/Resources");
 
             check("only_electron: CleanDep has no findings of its own", count_findings(res.fs, A_CLEAN, NULL) == 0, "has findings");
             check("only_electron: CleanDep is VD_EL_YES even with no finding", m_clean && m_clean->only_electron == VD_EL_YES, "not VD_EL_YES");
@@ -459,6 +567,12 @@ int main(int argc, char **argv) {
                   m_kept && m_kept->only_electron == 0, "not 0");
             check("only_electron: ObjcDep (only runtime loads it) is VD_EL_YES",
                   m_objc && m_objc->only_electron == VD_EL_YES, "not VD_EL_YES");
+            check("only_electron: ObjcDep.framework directory (no kept image inside) is VD_EL_YES",
+                  m_objc_fw && m_objc_fw->only_electron == VD_EL_YES, "not VD_EL_YES");
+            check("only_electron: CleanDep.framework directory (holds Kept.dylib) is 0",
+                  m_clean_fw && m_clean_fw->only_electron == 0, "not 0");
+            check("only_electron: CleanDep.framework/Versions/A/Resources directory (no kept image below) is VD_EL_YES",
+                  m_clean_res && m_clean_res->only_electron == VD_EL_YES, "not VD_EL_YES");
             check("only_electron: Both (App also reaches it) is 0", m_both && m_both->only_electron == 0, "not 0");
             check("only_electron: Electron Framework is VD_EL_YES", m_ef && m_ef->only_electron == VD_EL_YES, "not VD_EL_YES");
             check("only_electron: App Helper is VD_EL_YES", m_helper && m_helper->only_electron == VD_EL_YES, "not VD_EL_YES");
@@ -499,14 +613,28 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* ---- Case 2: also returning nonzero stops the walk ---- */
+    /* ---- Case 2: also returning nonzero (and specifically MW_UNREADABLE) stops the walk cleanly ---- */
     {
-        also_rec rec = { NULL, 0, 0, 0, 1, 2, NULL };
+        also_rec rec = { NULL, 0, 0, 0, 1, 2, 7, NULL };
         vd_run_opts o = { "drydock-electron", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 0,
                           record_member, &rec };
         vd_run_result res;
         int rc = vd_run(inputs, 1, NULL, &o, &res);
         check("also: nonzero return stops the walk and vd_run returns 4", rc == 4 && rec.n == 2, "did not stop");
+        also_free(&rec);
+    }
+    {
+        also_rec rec = { NULL, 0, 0, 0, 1, 1, MW_UNREADABLE, NULL };
+        vd_run_opts o = { "drydock-electron", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 0,
+                          record_member, &rec };
+        vd_run_result res;
+        char err[512];
+        cap_t cap;
+        cap_begin(&cap, "also_unreadable");
+        int rc = vd_run(inputs, 1, NULL, &o, &res);
+        cap_end(&cap, err, sizeof err);
+        check("also: returning MW_UNREADABLE does not print a false unreadable-input error",
+              rc == 4 && rec.n == 1 && err[0] == '\0', err);
         also_free(&rec);
     }
 
@@ -570,6 +698,205 @@ int main(int argc, char **argv) {
 
     /* ---- Case 5: tool name in every stderr message ---- */
     check_tool_stderr(app);
+
+    /* ---- Case 6 (review #1 & #3): App.zip without directory entries: synthesized Main.storyboardc cited AND
+     * Helper sorting before Electron Framework is not lowered under electron_left_out=1 ---- */
+    {
+        char azip[768], sb_src[768], sb_dst[768];
+        snprintf(azip, sizeof azip, "%s/App.zip", tmpdir);
+        zip_w zw;
+        zip_open(&zw, azip);
+        zip_add_dir(&zw, "App.app", app);
+        static const char *const sbf[] = { "Info.plist", "DDFixtureScene.nib", "Svc-aa-001-view-Svw-aa-003.nib" };
+        for (size_t k = 0; k < sizeof sbf / sizeof *sbf; k++) {
+            snprintf(sb_src, sizeof sb_src, "%s/tests/resources/fixtures/nib/Main.storyboardc/%s", root, sbf[k]);
+            snprintf(sb_dst, sizeof sb_dst, "App.app/Contents/Frameworks/ObjcDep.framework/Versions/A/Resources/Main.storyboardc/%s", sbf[k]);
+            zip_add_file(&zw, sb_dst, sb_src);
+        }
+        zip_close(&zw);
+        const char *zin[1] = { azip };
+        vd_run_opts o = { "drydock-verdict", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 0, NULL, NULL };
+        vd_run_result res;
+        int rc = vd_run(zin, 1, NULL, &o, &res);
+        const char *sb_addr = "App.zip!App.app/Contents/Frameworks/ObjcDep.framework/Versions/A/Resources/Main.storyboardc";
+        const vd_finding *f = rc == 0 ? find_finding(res.fs, sb_addr, "nibs") : NULL;
+        const char *cited = ev_val(f, "electron_finding_at");
+        check("review #1: synthesized Main.storyboardc directory in zip becomes speculative citing Electron app",
+              rc == 0 && f && f->severity == VD_SPECULATIVE && cited && !strcmp(cited, "App.zip!App.app"),
+              f ? (cited ? cited : vd_severity_name(f->severity)) : "finding missing");
+        if (rc == 0) vd_run_free(&res);
+
+        o.electron_left_out = 1;
+        rc = vd_run(zin, 1, NULL, &o, &res);
+        const vd_member *z_ef = rc == 0 ? find_member(&res.inv, "App.zip!App.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework") : NULL;
+        const vd_member *z_hp = rc == 0 ? find_member(&res.inv, "App.zip!App.app/Contents/Frameworks/App Helper.app/Contents/MacOS/App Helper") : NULL;
+        check("review #3: electron_left_out=1 in App.zip does not lower Electron Framework",
+              rc == 0 && z_ef && !z_ef->img[0].lowered && !z_ef->staged && z_ef->img[0].graph_copy != NULL, "lowered");
+        check("review #3: electron_left_out=1 in App.zip does not lower Helper sorting before Electron Framework",
+              rc == 0 && z_hp && !z_hp->img[0].lowered && !z_hp->staged && z_hp->img[0].graph_copy != NULL, "lowered");
+        if (rc == 0) vd_run_free(&res);
+        unlink(azip);
+
+        /* Control for #3: a non-Electron app with a Helper app still lowers its Helper under electron_left_out=1. */
+        char plain[768], pp[768], args[2048];
+        snprintf(plain, sizeof plain, "%s/Plain.app", tmpdir); mk_dir(plain);
+        snprintf(pp, sizeof pp, "%s/Contents", plain); mk_dir(pp);
+        snprintf(pp, sizeof pp, "%s/Contents/Frameworks", plain); mk_dir(pp);
+        snprintf(pp, sizeof pp, "%s/Contents/Frameworks/Plain Helper.app", plain); mk_dir(pp);
+        snprintf(pp, sizeof pp, "%s/Contents/Frameworks/Plain Helper.app/Contents", plain); mk_dir(pp);
+        snprintf(pp, sizeof pp, "%s/Contents/Frameworks/Plain Helper.app/Contents/MacOS", plain); mk_dir(pp);
+        snprintf(args, sizeof args, "-O1 -mmacosx-version-min=12.0 -Wl,-fixup_chains -o '%s/Contents/Frameworks/Plain Helper.app/Contents/MacOS/Plain Helper' '%s/bld/shipit.c'", plain, tmpdir);
+        run_cc(args);
+        const char *pin[1] = { plain };
+        rc = vd_run(pin, 1, NULL, &o, &res);
+        const vd_member *ph = rc == 0 ? find_member(&res.inv, "Plain.app/Contents/Frameworks/Plain Helper.app/Contents/MacOS/Plain Helper") : NULL;
+        check("review #3 control: non-Electron Helper app is still lowered under electron_left_out=1",
+              rc == 0 && ph && ph->img[0].lowered && ph->staged != NULL, "not lowered");
+        if (rc == 0) vd_run_free(&res);
+    }
+
+    /* ---- Case 7 (review #2): nested Electron app attributes each citation to its own app ---- */
+    {
+        char outer[768], inner[768], p[768], args[3500];
+        snprintf(outer, sizeof outer, "%s/Outer.app", tmpdir); mk_dir(outer);
+        snprintf(p, sizeof p, "%s/Contents", outer); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/MacOS", outer); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks", outer); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework", outer); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions", outer); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A", outer); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/OuterDep.framework", outer); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/OuterDep.framework/Versions", outer); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/OuterDep.framework/Versions/A", outer); mk_dir(p);
+        snprintf(inner, sizeof inner, "%s/Contents/Frameworks/Inner.app", outer); mk_dir(inner);
+        snprintf(p, sizeof p, "%s/Contents", inner); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/MacOS", inner); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks", inner); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework", inner); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions", inner); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A", inner); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/InnerDep.framework", inner); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/InnerDep.framework/Versions", inner); mk_dir(p);
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/InnerDep.framework/Versions/A", inner); mk_dir(p);
+
+        snprintf(p, sizeof p, "%s/bld/odep.c", tmpdir); write_text(p, "int ODep(void) { return 1; }\n");
+        snprintf(p, sizeof p, "%s/bld/idep.c", tmpdir); write_text(p, "int IDep(void) { return 2; }\n");
+        snprintf(p, sizeof p, "%s/bld/oef.c", tmpdir);  write_text(p, "int ODep(void); int oef(void) { return ODep(); }\n");
+        snprintf(p, sizeof p, "%s/bld/ief.c", tmpdir);  write_text(p, "int IDep(void); int ief(void) { return IDep(); }\n");
+        snprintf(p, sizeof p, "%s/bld/om.c", tmpdir);   write_text(p, "int oef(void); int main(void) { return oef(); }\n");
+        snprintf(p, sizeof p, "%s/bld/im.c", tmpdir);   write_text(p, "int ief(void); int main(void) { return ief(); }\n");
+
+        char odep[768], idep[768], oef[768], ief[768];
+        snprintf(odep, sizeof odep, "%s/Contents/Frameworks/OuterDep.framework/Versions/A/OuterDep", outer);
+        snprintf(idep, sizeof idep, "%s/Contents/Frameworks/InnerDep.framework/Versions/A/InnerDep", inner);
+        snprintf(oef, sizeof oef, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework", outer);
+        snprintf(ief, sizeof ief, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework", inner);
+
+        snprintf(args, sizeof args, "-O1 -mmacosx-version-min=11.0 -dynamiclib -install_name '@rpath/OuterDep.framework/Versions/A/OuterDep' -o '%s' '%s/bld/odep.c'", odep, tmpdir); run_cc(args);
+        snprintf(args, sizeof args, "-O1 -mmacosx-version-min=11.0 -dynamiclib -install_name '@rpath/InnerDep.framework/Versions/A/InnerDep' -o '%s' '%s/bld/idep.c'", idep, tmpdir); run_cc(args);
+        snprintf(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/Electron Framework.framework/Versions/A/Electron Framework' -o '%s' '%s/bld/oef.c' '%s'", oef, tmpdir, odep); run_cc(args);
+        snprintf(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/Electron Framework.framework/Versions/A/Electron Framework' -o '%s' '%s/bld/ief.c' '%s'", ief, tmpdir, idep); run_cc(args);
+        snprintf(args, sizeof args, "-O1 -o '%s/Contents/MacOS/Outer' '%s/bld/om.c' '%s' -Wl,-rpath,@executable_path/../Frameworks", outer, tmpdir, oef); run_cc(args);
+        snprintf(args, sizeof args, "-O1 -o '%s/Contents/MacOS/Inner' '%s/bld/im.c' '%s' -Wl,-rpath,@executable_path/../Frameworks", inner, tmpdir, ief); run_cc(args);
+
+        const char *oin[1] = { outer };
+        vd_run_opts o = { "drydock-verdict", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 0, NULL, NULL };
+        vd_run_result res;
+        int rc = vd_run(oin, 1, NULL, &o, &res);
+        const vd_finding *fo = rc == 0 ? find_finding(res.fs, "Outer.app/Contents/Frameworks/OuterDep.framework/Versions/A/OuterDep", "floor") : NULL;
+        const vd_finding *fi = rc == 0 ? find_finding(res.fs, "Outer.app/Contents/Frameworks/Inner.app/Contents/Frameworks/InnerDep.framework/Versions/A/InnerDep", "floor") : NULL;
+        const char *co = ev_val(fo, "electron_finding_at"), *ci = ev_val(fi, "electron_finding_at");
+        check("review #2: OuterDep cites Outer.app",
+              rc == 0 && fo && fo->severity == VD_SPECULATIVE && co && !strcmp(co, "Outer.app"), co ? co : "missing");
+        check("review #2: InnerDep cites Inner.app, not Outer.app",
+              rc == 0 && fi && fi->severity == VD_SPECULATIVE && ci && !strcmp(ci, "Outer.app/Contents/Frameworks/Inner.app"),
+              ci ? ci : "missing");
+        if (rc == 0) vd_run_free(&res);
+    }
+
+    /* ---- Case 8 (review #4): valid zip inside Electron app containing malformed Mach-O does not blind graph ---- */
+    {
+        char badm[768], src[768], vzip[768], cmd[2048];
+        snprintf(src, sizeof src, "%s/bld/badzip.c", tmpdir);
+        write_text(src, "int badzip(void) { return 0; }\n");
+        snprintf(badm, sizeof badm, "%s/bld/bad.dylib", tmpdir);
+        snprintf(cmd, sizeof cmd, "-O1 -dynamiclib -o '%s' '%s'", badm, src);
+        run_cc(cmd);
+        corrupt_nsects(badm);
+        snprintf(vzip, sizeof vzip, "%s/Contents/Resources/valid.zip", app);
+        zip_w zw;
+        zip_open(&zw, vzip);
+        zip_add_file(&zw, "bad.dylib", badm);
+        zip_close(&zw);
+
+        vd_run_opts o = { "drydock-electron", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 1, NULL, NULL };
+        vd_run_result res;
+        int rc = vd_run(inputs, 1, NULL, &o, &res);
+        const vd_member *m_clean  = rc == 0 ? find_member(&res.inv, A_CLEAN) : NULL;
+        const vd_member *m_shipit = rc == 0 ? find_member(&res.inv, A_SHIPIT) : NULL;
+        check("review #4: malformed Mach-O inside valid zip keeps CleanDep VD_EL_YES",
+              rc == 0 && m_clean && m_clean->only_electron == VD_EL_YES, "became UNKNOWN or 0");
+        check("review #4: malformed Mach-O inside valid zip keeps ShipIt VD_EL_YES",
+              rc == 0 && m_shipit && m_shipit->only_electron == VD_EL_YES, "became UNKNOWN or 0");
+        if (rc == 0) vd_run_free(&res);
+        unlink(vzip);
+    }
+
+    /* ---- Case 9 (review #5): vd_run_result is movable by value without dangling meta pointers ---- */
+    {
+        char exe[768];
+        snprintf(exe, sizeof exe, "%s/Contents/MacOS/App", app);
+        vd_run_opts o = { "drydock-verdict", floor_path, exports_path, objc_refs, res_refs, NULL, exe, 1, 1, NULL, NULL };
+        vd_run_result orig, moved;
+        int rc = vd_run(inputs, 1, NULL, &o, &orig);
+        check("review #5: vd_run for move test returns 0", rc == 0, "rc != 0");
+        if (rc == 0) {
+            unsigned char want_fl[32], want_ex[32], want_ob[32], want_ee[32];
+            memcpy(want_fl, orig.meta.floor_sha256, 32);
+            memcpy(want_ex, orig.meta.exports_sha256, 32);
+            memcpy(want_ob, orig.meta.objc_manifest_sha256, 32);
+            memcpy(want_ee, orig.meta.executable_sha256, 32);
+            moved = orig;
+            memset(&orig, 0x55, sizeof orig);
+            int ok = !memcmp(moved.meta.floor_sha256, want_fl, 32) &&
+                     !memcmp(moved.meta.exports_sha256, want_ex, 32) &&
+                     !memcmp(moved.meta.objc_manifest_sha256, want_ob, 32) &&
+                     !memcmp(moved.meta.executable_sha256, want_ee, 32);
+            uint8_t *json = NULL;
+            size_t jn = 0;
+            if (ok) ok = vd_report_json(&moved.inv, moved.fs, &moved.meta, &json, &jn) == 0 && jn > 0;
+            free(json);
+            check("review #5: moving vd_run_result by value keeps meta digests valid", ok, "dangling meta pointer");
+            vd_run_free(&moved);
+        }
+    }
+
+    /* ---- Case 10 (review #7): direct vd_check_electron() cleans up lazy electron_state ---- */
+    {
+        vd_inventory inv;
+        mld_floor *fl = NULL;
+        mld_exports *ex = NULL;
+        int rc = vd_inventory_build(inputs, 1, &MW_DEFAULT_LIMITS, &inv);
+        if (rc == MW_OK && mld_floor_open(floor_path, &fl) == MLD_OK && mld_exports_open(exports_path, fl, &ex) == MLD_OK) {
+            vd_ctx c;
+            memset(&c, 0, sizeof c);
+            c.inv = &inv;
+            c.fs = vd_findings_new();
+            c.floor = fl;
+            c.ex = ex;
+            int cr = vd_check_loads(&c) || vd_check_electron(&c);
+            check("review #7: direct vd_check_electron() leaves c.electron_state NULL",
+                  cr == 0 && c.electron_state == NULL, "leaked electron_state");
+            vd_deps_free(&c.deps);
+            free(c.judged);
+            vd_findings_free(c.fs);
+        } else {
+            check("review #7: direct setup", 0, "setup failed");
+        }
+        mld_exports_free(ex);
+        mld_floor_free(fl);
+        vd_inventory_free(&inv);
+    }
 
     char rm[768];
     snprintf(rm, sizeof rm, "rm -rf '%s'", tmpdir);

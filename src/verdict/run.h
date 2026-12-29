@@ -21,7 +21,11 @@ typedef struct {
     mw_visit also; void *also_ctx;    /* sees each member of the one walk, before the inventory does; NULL for none */
 } vd_run_opts;
 
-/* Owns all it points to, META's strings and digests too. */
+typedef struct {
+    unsigned char exe[32], floor[32], exports[32], manifest[32];
+} vd_run_digests;
+
+/* Owns all it points to, META's strings and digests too; movable by value. */
 typedef struct {
     vd_inventory inv;
     vd_findings *fs;
@@ -32,7 +36,7 @@ typedef struct {
     struct vd_recaulk *recaulk;
     char *tool_str;
     char *exe_name;
-    unsigned char exe_sha[32], floor_sha[32], exports_sha[32], manifest_sha[32];
+    vd_run_digests *digests;
 } vd_run_result;
 
 int  vd_run(const char *const *inputs, int n, const mw_limits *lim, const vd_run_opts *o, vd_run_result *out); /* 0, or 4 said */

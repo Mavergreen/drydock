@@ -29,6 +29,8 @@ typedef struct { const char *addr; size_t alen; mw_kind kind; size_t member, roo
 typedef struct { const char *path; size_t m; int h; } ix_ent;
 typedef struct { ix_ent *e; size_t n; } ix;
 
+typedef struct { size_t mi; int h; char *raw_path; uint64_t size; } deferred_img;
+
 typedef struct {
     vd_inventory *inv;
     size_t cap_m, cap_r;
@@ -42,6 +44,9 @@ typedef struct {
     int electron_left_out;
     mw_visit also;
     void *also_ctx;
+    int also_rc;
+    deferred_img *def;
+    size_t ndef, cap_def;
 } bld;
 
 static char *join3(const char *a, const char *b, const char *c) {
@@ -316,16 +321,18 @@ static int malformed_lcs(const uint8_t *p, uint64_t n) {
     return r;
 }
 
-/* Whether ADDRESS lies in an Electron app's runtime (Electron Framework.framework, or a "* Helper*.app" beside
- * one). Called during the walk when electron_left_out is set, before mark_electron has seen every member. */
-static int is_runtime_image(const bld *b, const char *address) {
+/* Whether ADDRESS lies in an Electron app's runtime: 2 when Electron Framework.framework is named or already seen
+ * beside it, 1 when it lies in a "* Helper*.app" whose bundle has not yet shown Electron Framework.framework (deferred
+ * until mark_electron sees every walked member, identically across disk, archives, NFD paths and member limits), else 0. */
+static int runtime_hint(const bld *b, const char *address) {
     static const char fw[] = "/Contents/Frameworks/";
     const char *p = address;
+    int deferred = 0;
     while ((p = strstr(p, fw)) != NULL) {
         if (p == address) { p += sizeof fw - 1; continue; }
         const char *c = p + sizeof fw - 1;
         size_t l = strcspn(c, "/");
-        if (l == 28 && !memcmp(c, "Electron Framework.framework", 28)) return 1;
+        if (l == 28 && !memcmp(c, "Electron Framework.framework", 28)) return 2;
         if (helper_app(c, l)) {
             size_t bl = (size_t)(p - address);
             for (size_t i = 0; i < b->inv->n; i++) {
@@ -333,54 +340,43 @@ static int is_runtime_image(const bld *b, const char *address) {
                 if (!strncmp(a, address, bl) &&
                     !strncmp(a + bl, VD_ELECTRON_FRAMEWORK, sizeof VD_ELECTRON_FRAMEWORK - 1)) {
                     char end = a[bl + sizeof VD_ELECTRON_FRAMEWORK - 1];
-                    if (!end || end == '/') return 1;
+                    if (!end || end == '/') return 2;
                 }
             }
-            size_t off = b->rename ? strlen(b->rename) : 0;
-            int in_arch = 0;
-            for (size_t k = off; k < bl;) {
-                if (address[k] == '!') {
-                    size_t run = 0;
-                    while (k + run < bl && address[k + run] == '!') run++;
-                    if (run % 2 == 1) { in_arch = 1; break; }
-                    k += run;
-                } else k++;
-            }
-            if (!in_arch && bl > off) {
-                size_t fl = sizeof VD_ELECTRON_FRAMEWORK - 1;
-                char *path = malloc((bl - off) + fl + 1);
-                if (path) {
-                    char *q = path;
-                    for (size_t k = off; k < bl; k++) {
-                        *q++ = address[k];
-                        if (address[k] == '!' && k + 1 < bl && address[k + 1] == '!') k++;
-                    }
-                    memcpy(q, VD_ELECTRON_FRAMEWORK, fl + 1);
-                    struct stat st;
-                    int ok = lstat(path, &st) == 0;
-                    free(path);
-                    if (ok) return 1;
-                }
-            }
+            deferred = 1;
         }
         p = c;
     }
+    return deferred;
+}
+
+static int has_deferred(const bld *b, size_t mi, int h) {
+    for (size_t i = 0; i < b->ndef; i++)
+        if (b->def[i].mi == mi && b->def[i].h == h) return 1;
     return 0;
 }
 
-/* Stages member MI's x86_64 image (H: its x86_64h one) as mN (mNh): a chained image as its classic lowering, and
- * none whose load commands are malformed or whose lowering is refused, which is recorded as unread instead. */
-static int stage_image(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n) {
+static int defer_image(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n) {
+    char name[40], *raw = NULL;
+    snprintf(name, sizeof name, "m%zu%s.raw", mi, h ? "h" : "");
+    int rc = stage(b, name, p, n, &raw);
+    if (rc) return rc;
+    if (b->ndef == b->cap_def) {
+        size_t cap = b->cap_def ? b->cap_def * 2 : 16;
+        deferred_img *nd = realloc(b->def, cap * sizeof *nd);
+        if (!nd) { unlink(raw); free(raw); return MW_NOMEM; }
+        b->def = nd;
+        b->cap_def = cap;
+    }
+    b->def[b->ndef++] = (deferred_img){ mi, h, raw, n };
+    return 0;
+}
+
+/* Normal staging of a validated 64-bit x86_64 image: classic lowering if chained, else verbatim copy. */
+static int stage_image_normal(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n) {
     vd_member *m = &b->inv->m[mi];
     vd_image *im = &m->img[h];
     char **out = h ? &m->staged_h : &m->staged;
-    int bad = n < 32 || n > SIZE_MAX - MDCL_SLACK || rd32(p, 0) != 0xfeedfacfu ? 1 : malformed_lcs(p, n);
-    if (bad < 0) return MW_NOMEM;
-    if (bad) return unread(im, "format", "malformed load commands");
-    if (b->electron_left_out && is_runtime_image(b, m->address)) {
-        if (h == 0) return stage_graph_copy(b, mi, h, p, n, &im->graph_copy);
-        return 0;
-    }
     int chained = 0, trie = 0, info_exports = 0;
     scan_lcs(p, &chained, &trie, &info_exports);
     im->exports_trie_only = trie && !info_exports;
@@ -415,6 +411,62 @@ static int stage_image(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n) {
         fprintf(stderr, "%s: cannot set up the lowering's output: %s\n", b->tool, strerror(errno));
     }
     free(buf);
+    return rc;
+}
+
+/* Stages member MI's x86_64 image (H: its x86_64h one) as mN (mNh): a chained image as its classic lowering, and
+ * none whose load commands are malformed or whose lowering is refused, which is recorded as unread instead. */
+static int stage_image(bld *b, size_t mi, int h, const uint8_t *p, uint64_t n) {
+    vd_member *m = &b->inv->m[mi];
+    vd_image *im = &m->img[h];
+    int bad = n < 32 || n > SIZE_MAX - MDCL_SLACK || rd32(p, 0) != 0xfeedfacfu ? 1 : malformed_lcs(p, n);
+    if (bad < 0) return MW_NOMEM;
+    if (bad) return unread(im, "format", "malformed load commands");
+    if (b->electron_left_out) {
+        int hint = runtime_hint(b, m->address);
+        if (hint == 2) {
+            if (h == 0) return stage_graph_copy(b, mi, h, p, n, &im->graph_copy);
+            return 0;
+        }
+        if (hint == 1) return defer_image(b, mi, h, p, n);
+    }
+    return stage_image_normal(b, mi, h, p, n);
+}
+
+/* Resolves deferred "* Helper*.app" images once mark_electron knows every Electron bundle in the walk. */
+static int resolve_deferred(bld *b) {
+    int rc = 0;
+    for (size_t i = 0; i < b->ndef && !rc; i++) {
+        const deferred_img *d = &b->def[i];
+        int fd = open(d->raw_path, O_RDONLY);
+        uint8_t *buf = fd >= 0 ? malloc((size_t)(d->size ? d->size : 1)) : NULL;
+        uint64_t got = 0;
+        int err = fd < 0 ? errno : !buf ? ENOMEM : 0;
+        while (!err && got < d->size) {
+            size_t want = (size_t)(d->size - got > (1u << 30) ? (1u << 30) : d->size - got);
+            ssize_t r = read(fd, buf + got, want);
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0) err = r ? errno : EIO;
+            else got += (uint64_t)r;
+        }
+        if (fd >= 0) close(fd);
+        unlink(d->raw_path);
+        if (err) {
+            free(buf);
+            if (err == ENOMEM) rc = MW_NOMEM;
+            else {
+                fprintf(stderr, "%s: cannot read the stage: %s\n", b->tool, strerror(err));
+                rc = VD_STAGE_FAIL;
+            }
+            break;
+        }
+        if (b->inv->m[d->mi].electron) {
+            if (d->h == 0) rc = stage_graph_copy(b, d->mi, 0, buf, d->size, &b->inv->m[d->mi].img[0].graph_copy);
+        } else {
+            rc = stage_image_normal(b, d->mi, d->h, buf, d->size);
+        }
+        free(buf);
+    }
     return rc;
 }
 
@@ -455,7 +507,7 @@ static int visit(const mw_member *mm, void *ctx) {
     bld *b = ctx;
     if (b->also) {
         int arc = b->also(mm, b->also_ctx);
-        if (arc) return arc;
+        if (arc) { b->also_rc = arc; return arc; }
     }
     vd_inventory *inv = b->inv;
     if (inv->n == b->cap_m) {
@@ -549,7 +601,9 @@ static int visit(const mw_member *mm, void *ctx) {
         int is_main = !strcmp(rel, "x86_64"), is_h = !strcmp(rel, "x86_64h");
         if (!fat->filetype || is_main) fat->filetype = ft;
         if ((is_main || is_h) && c->stage && !m->problem && mm->data && image_ft)
-            rc = stage_image(b, c->member, !is_main && (fat->staged || fat->img[0].unread_check || fat->img[0].graph_copy),
+            rc = stage_image(b, c->member,
+                             !is_main && (fat->staged || fat->img[0].unread_check || fat->img[0].graph_copy ||
+                                          has_deferred(b, c->member, 0)),
                              mm->data, mm->size);
     } else if (stageable && !(c && (c->kind == MW_FAT || c->kind == MW_AR)) && mm->data) {
         if (m->kind == MW_MACHO && m->cputype == CPU_X86_64 && image_ft && m->filetype)
@@ -731,6 +785,7 @@ int vd_inventory_build_opts(const char *const *inputs, int n, const mw_limits *l
         if (s < 0) { rc = MW_NOMEM; break; }
         if (s > 0 || (dir && chdir(dir) != 0)) { free(buf); rc = MW_UNREADABLE; break; }
         rc = mw_walk(name, lim, visit, &b);
+        if (b.also_rc) rc = VD_ALSO_STOP;
         free(buf);
         if (fchdir(cwd) != 0 && rc == MW_OK) rc = MW_UNREADABLE;
         b.nstk = 0;
@@ -741,8 +796,11 @@ int vd_inventory_build_opts(const char *const *inputs, int n, const mw_limits *l
     for (int i = 0; i < n; i++) free(prefix[i]);
     free(prefix);
     free(b.stk);
-    if (rc == MW_OK) rc = build_index(out);
     if (rc == MW_OK) rc = mark_electron(out);
+    if (rc == MW_OK) rc = resolve_deferred(&b);
+    for (size_t i = 0; i < b.ndef; i++) { unlink(b.def[i].raw_path); free(b.def[i].raw_path); }
+    free(b.def);
+    if (rc == MW_OK) rc = build_index(out);
     return rc;
 }
 

@@ -81,12 +81,15 @@ int vd_resources_ingest(vd_ctx *c, size_t root, int wait_status, const char *rep
 /* Marks every finding at a lowered image's address "measured after the classic lowering". Run after every check.
  * 0, or 4 out of memory. */
 int vd_mark_lowered(vd_ctx *c);
-/* Computes each member's only_electron for every Electron app once loads are known, before vd_check_objc. 0, or 4. */
+/* Computes each member's only_electron for every Electron app once loads are known, before vd_check_objc, and caches
+ * per-app state in c->electron_state for vd_check_electron. Callers that invoke vd_electron_mark directly own
+ * c->electron_state and must call vd_electron_free(c) when done. 0, or 4 out of memory. */
 int vd_electron_mark(vd_ctx *c);
 void vd_electron_free(vd_ctx *c);
 /* One cause, one blocker: in an Electron app, each blocker at an image only its runtime reaches, or in such an
  * image's framework, made speculative, citing the electron blocker (evidence electron_finding_at). Run after every
- * check that adds a finding at an image. 0, or 4 out of memory. */
+ * check that adds a finding at an image. Uses c->electron_state if vd_electron_mark was called earlier; when called
+ * directly without vd_electron_mark, computes and frees its temporary state before returning. 0, or 4 out of memory. */
 int vd_check_electron(vd_ctx *c);
 /* Where the Info.plist candidate MI (vd_info_plist_entry) is read from: 1 with *FROM the staged property list it is,
  * or a link of it ends at through L; 2 with *WHY when it cannot be resolved or read; 0 when it is no candidate, or one

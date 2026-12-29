@@ -72,6 +72,7 @@ void vd_run_free(vd_run_result *r) {
     vd_recaulk_free(r->recaulk);
     free(r->tool_str);
     free(r->exe_name);
+    free(r->digests);
     memset(r, 0, sizeof *r);
 }
 
@@ -81,6 +82,10 @@ int vd_run(const char *const *inputs, int n, const mw_limits *lim, const vd_run_
     if (!lim) lim = &MW_DEFAULT_LIMITS;
     const char *tool = o->tool && *o->tool ? o->tool : "drydock-verdict";
     memset(out, 0, sizeof *out);
+    if (!(out->digests = calloc(1, sizeof *out->digests))) {
+        fprintf(stderr, "%s: out of memory\n", tool);
+        return 4;
+    }
 
     char where[PATH_MAX], beside[PATH_MAX], refs_where[PATH_MAX], manifest[PATH_MAX], res_where[PATH_MAX];
     struct stat st;
@@ -89,12 +94,14 @@ int vd_run(const char *const *inputs, int n, const mw_limits *lim, const vd_run_
         if (!refs && !(refs = default_references("objc", refs_where, sizeof refs_where))) {
             fprintf(stderr, "%s: no Objective-C reference set beside this binary "
                             "(share/drydock/objc/reference); name one with --references\n", tool);
+            vd_run_free(out);
             return 4;
         }
         if (stat(refs, &st) != 0 || !S_ISDIR(st.st_mode) ||
             (size_t)snprintf(manifest, sizeof manifest, "%s/manifest.json", refs) >= sizeof manifest ||
-            sha256_file(manifest, out->manifest_sha) != 0) {
+            sha256_file(manifest, out->digests->manifest) != 0) {
             fprintf(stderr, "%s: --references %s: not a reference set that can be read (its manifest.json)\n", tool, refs);
+            vd_run_free(out);
             return 4;
         }
     } else if (!refs)
@@ -105,15 +112,18 @@ int vd_run(const char *const *inputs, int n, const mw_limits *lim, const vd_run_
         if (mld_too_many_links(o->executable)) {
             fprintf(stderr, "%s: --executable %s: it resolves through more than 32 links, so it cannot be read\n",
                     tool, o->executable);
+            vd_run_free(out);
             return 4;
         }
-        if (sha256_file(o->executable, out->exe_sha) != 0) {
+        if (sha256_file(o->executable, out->digests->exe) != 0) {
             fprintf(stderr, "%s: --executable %s: cannot be read\n", tool, o->executable);
+            vd_run_free(out);
             return 4;
         }
         const char *base = strrchr(o->executable, '/') ? strrchr(o->executable, '/') + 1 : o->executable;
         if (!(out->exe_name = strdup(base))) {
             fprintf(stderr, "%s: out of memory\n", tool);
+            vd_run_free(out);
             return 4;
         }
     }
@@ -134,12 +144,12 @@ int vd_run(const char *const *inputs, int n, const mw_limits *lim, const vd_run_
         }
         exports_path = beside;
     }
-    if (sha256_file(floor_path, out->floor_sha) != 0) {
+    if (sha256_file(floor_path, out->digests->floor) != 0) {
         fprintf(stderr, "%s: --floor %s: cannot be read\n", tool, floor_path);
         vd_run_free(out);
         return 4;
     }
-    if (sha256_file(exports_path, out->exports_sha) != 0) {
+    if (sha256_file(exports_path, out->digests->exports) != 0) {
         fprintf(stderr, "%s: --exports %s: cannot be read\n", tool, exports_path);
         vd_run_free(out);
         return 4;
@@ -205,10 +215,10 @@ int vd_run(const char *const *inputs, int n, const mw_limits *lim, const vd_run_
     out->meta.tool = out->tool_str;
     out->meta.full = o->full;
     out->meta.executable_name = out->exe_name;
-    out->meta.executable_sha256 = out->exe_name ? out->exe_sha : NULL;
-    out->meta.floor_sha256 = out->floor_sha;
-    out->meta.exports_sha256 = out->exports_sha;
-    out->meta.objc_manifest_sha256 = o->full ? out->manifest_sha : NULL;
+    out->meta.executable_sha256 = out->exe_name ? out->digests->exe : NULL;
+    out->meta.floor_sha256 = out->digests->floor;
+    out->meta.exports_sha256 = out->digests->exports;
+    out->meta.objc_manifest_sha256 = o->full ? out->digests->manifest : NULL;
     out->meta.recaulk_exports_sha256 = out->recaulk ? vd_recaulk_exports_sha256(out->recaulk) : NULL;
     out->meta.recaulk_dylibs = out->recaulk ? vd_recaulk_dylibs(out->recaulk) : 0;
     return 0;

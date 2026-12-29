@@ -153,13 +153,22 @@ static const char *leaf_of(const char *address) {
     return b;
 }
 
+/* Whether M is a zip or static archive below B (length BL), or inside one: dyld never loads from them. */
+static int in_archive_below(const vd_inventory *inv, const vd_member *m, size_t bl) {
+    if (m->kind == MW_ZIP || m->kind == MW_AR || m->in_ar) return 1;
+    for (size_t p = m->parent; p != VD_NONE; p = inv->m[p].parent)
+        if (strlen(inv->m[p].address) > bl && (inv->m[p].kind == MW_ZIP || inv->m[p].kind == MW_AR))
+            return 1;
+    return 0;
+}
+
 /* PIN each member of B a load in LEAF could name: an image of that name, and the image a link of that name ends at;
  * BD when such a link's end cannot be placed. 0, or 4. */
 static int pin_leaves(const vd_ctx *c, const char *b, size_t bl, vd_lookup *l, const names *leaf, char *pin, blind_t *bd) {
     const vd_inventory *inv = c->inv;
     for (size_t i = 0; i < inv->n; i++) {
         const vd_member *m = &inv->m[i];
-        if (strncmp(m->address, b, bl) || m->address[bl] != '/') continue;
+        if (strncmp(m->address, b, bl) || m->address[bl] != '/' || in_archive_below(inv, m, bl)) continue;
         const char *nm = leaf_of(m->address);
         size_t k = 0;
         while (k < leaf->n && strcasecmp(leaf->v[k], nm)) k++;
@@ -187,21 +196,18 @@ static size_t framework_dir(const char *address, size_t bl) {
     return best;
 }
 
+/* Whether ADDRESS is member MI's own address, or one of its slices'. */
+static int at_member(const char *address, const char *member) {
+    size_t l = strlen(member);
+    return !strncmp(address, member, l) && (!address[l] || address[l] == '!');
+}
+
 /* Whether member M is an image the load graph can read: staged, or with a graph copy of its load commands. */
 static int graph_image(const vd_member *m) {
     if (m->problem || (m->kind != MW_MACHO && m->kind != MW_FAT) || m->in_ar || vd_bundle_out_of_scope(m->address))
         return 0;
     if (m->filetype == 0x1 || m->filetype == 0xa || m->filetype == 0xb) return 0;
     return m->staged || m->img[0].graph_copy;
-}
-
-/* Whether M is a zip or static archive below B (length BL), or inside one: dyld never loads from them. */
-static int in_archive_below(const vd_inventory *inv, const vd_member *m, size_t bl) {
-    if (m->kind == MW_ZIP || m->kind == MW_AR || m->in_ar) return 1;
-    for (size_t p = m->parent; p != VD_NONE; p = inv->m[p].parent)
-        if (strlen(inv->m[p].address) > bl && (inv->m[p].kind == MW_ZIP || inv->m[p].kind == MW_AR))
-            return 1;
-    return 0;
 }
 
 /* Whether member M, outside the runtime, is a file dyld could load whose bytes the walk left unread: not a link, not
@@ -234,7 +240,7 @@ static int pin_ids(const vd_ctx *c, const char *b, size_t bl, names *leaf, char 
     int rc = ids ? 0 : 4;
     for (size_t i = 0; i < inv->n && !rc; i++) {
         const vd_member *m = &inv->m[i];
-        int ours = !strncmp(m->address, b, bl) && m->address[bl] == '/' && !m->electron;
+        int ours = !strncmp(m->address, b, bl) && m->address[bl] == '/' && !m->electron && !in_archive_below(inv, m, bl);
         if (!graph_image(m)) continue;
         size_t n0 = leaf->n;
         int env, r = scan_lcs(m, &ids[i], ours ? leaf : NULL, &env);
@@ -251,7 +257,7 @@ static int pin_ids(const vd_ctx *c, const char *b, size_t bl, names *leaf, char 
         if (ids[j] && ids[j][0] == '/' && !mld_is_system(ids[j])) path_id = 1;
     for (size_t i = 0; i < inv->n && !rc; i++) {
         const vd_member *m = &inv->m[i];
-        if (m->electron || strncmp(m->address, b, bl) || m->address[bl] != '/') continue;
+        if (m->electron || strncmp(m->address, b, bl) || m->address[bl] != '/' || in_archive_below(inv, m, bl)) continue;
         if (!ids[i] && path_id && graph_image(m)) pin[i] = 1;
         if (!ids[i]) continue;
         if (ids[i][0] == '/') pin[i] = 1;
@@ -282,7 +288,7 @@ static int resolve_app(vd_ctx *c, const char *b, size_t bl, edges *x, char *pin,
     for (size_t i = 0; i < inv->n && !rc; i++) {
         const vd_member *m = &inv->m[i];
         const char *why;
-        if (strncmp(m->address, b, bl) || m->address[bl] != '/') continue;
+        if (strncmp(m->address, b, bl) || m->address[bl] != '/' || in_archive_below(inv, m, bl)) continue;
         if (unread_file(inv, m, bl)) blind(bd, "a member was not read", i);
         const char *base = leaf_of(m->address);
         size_t from;
@@ -326,7 +332,7 @@ static int dependents(const vd_ctx *c, const char *b, size_t bl, const edges *x,
     int rc = in_app && seed && from_rt && stack ? 0 : 4;
     for (size_t i = 0; i < n && !rc; i++) {
         const vd_member *m = &inv->m[i];
-        in_app[i] = vd_is_image(m) && !strncmp(m->address, b, bl) && m->address[bl] == '/';
+        in_app[i] = vd_is_image(m) && !strncmp(m->address, b, bl) && m->address[bl] == '/' && !in_archive_below(inv, m, bl);
     }
     /* what the runtime reaches, through anything */
     size_t sp = 0;
@@ -365,13 +371,15 @@ static int dependents(const vd_ctx *c, const char *b, size_t bl, const edges *x,
     return rc;
 }
 
-/* Marks each member of B with its only_electron status: VD_EL_YES for the runtime, and for each dependent image or
- * member in a dependent's framework that is not a kept image (VD_EL_UNKNOWN when BD->why is set); else 0. 0, or 4. */
+/* Marks each member of B with its only_electron status: VD_EL_YES for the runtime, each dependent image, and every
+ * member (including the framework's own directory when no kept image lies in it) of a dependent's framework that is
+ * not a kept image or an ancestor directory of one (VD_EL_UNKNOWN when BD->why is set); else 0. 0, or 4. */
 static int mark_members(vd_inventory *inv, const char *b, size_t bl, const char *dep, const char *kept,
                         const blind_t *bd) {
-    typedef struct { const char *addr; size_t fl; } fw_pfx;
+    typedef struct { const char *addr; size_t fl; int has_kept; } fw_pfx;
     fw_pfx *fw = NULL;
-    size_t nfw = 0, cap = 0;
+    const char **kept_in_fw = NULL;
+    size_t nfw = 0, cap = 0, nkf = 0, cap_kf = 0;
     for (size_t d = 0; d < inv->n; d++) {
         size_t fl = dep[d] ? framework_dir(inv->m[d].address, bl) : 0;
         if (!fl) continue;
@@ -385,7 +393,23 @@ static int mark_members(vd_inventory *inv, const char *b, size_t bl, const char 
             fw = nf;
             cap = nc;
         }
-        fw[nfw++] = (fw_pfx){ inv->m[d].address, fl };
+        fw[nfw++] = (fw_pfx){ inv->m[d].address, fl, 0 };
+    }
+    for (size_t d = 0; d < inv->n && nfw; d++) {
+        if (!kept[d]) continue;
+        for (size_t k = 0; k < nfw; k++) {
+            if (strncmp(inv->m[d].address, fw[k].addr, fw[k].fl)) continue;
+            fw[k].has_kept = 1;
+            if (nkf == cap_kf) {
+                size_t nc = cap_kf ? cap_kf * 2 : 16;
+                const char **nk = realloc(kept_in_fw, nc * sizeof *nk);
+                if (!nk) { free(kept_in_fw); free(fw); return 4; }
+                kept_in_fw = nk;
+                cap_kf = nc;
+            }
+            kept_in_fw[nkf++] = inv->m[d].address;
+            break;
+        }
     }
     int mark = bd->why ? VD_EL_UNKNOWN : VD_EL_YES;
     for (size_t i = 0; i < inv->n; i++) {
@@ -398,29 +422,46 @@ static int mark_members(vd_inventory *inv, const char *b, size_t bl, const char 
             if (dep[p]) is_dep = 1;
         }
         if (!is_kept && !is_dep) {
-            for (size_t k = 0; k < nfw; k++)
-                if (!strncmp(m->address, fw[k].addr, fw[k].fl)) { is_dep = 1; break; }
+            size_t ml = strlen(m->address);
+            for (size_t k = 0; k < nfw; k++) {
+                if (!strncmp(m->address, fw[k].addr, fw[k].fl) ||
+                    (m->kind == MW_DIR && !fw[k].has_kept && ml == fw[k].fl - 1 &&
+                     !strncmp(m->address, fw[k].addr, fw[k].fl - 1))) {
+                    is_dep = 1;
+                    break;
+                }
+            }
+        }
+        if (is_dep && !is_kept && m->kind == MW_DIR && nkf) {
+            size_t ml = strlen(m->address);
+            for (size_t k = 0; k < nkf; k++)
+                if (!strncmp(kept_in_fw[k], m->address, ml) && kept_in_fw[k][ml] == '/') { is_kept = 1; break; }
         }
         if (is_dep && !is_kept && m->only_electron != VD_EL_YES) m->only_electron = mark;
     }
+    free(kept_in_fw);
     free(fw);
     return 0;
 }
 
-typedef struct { char *bundle; size_t bl; blind_t bd; } el_app;
+typedef struct { char *bundle; size_t bl; blind_t bd; char *dep, *kept; } el_app;
 typedef struct { el_app *a; size_t n; } el_state;
 
 void vd_electron_free(vd_ctx *c) {
     el_state *st = c ? c->electron_state : NULL;
     if (!st) return;
-    for (size_t i = 0; i < st->n; i++) free(st->a[i].bundle);
+    for (size_t i = 0; i < st->n; i++) {
+        free(st->a[i].bundle);
+        free(st->a[i].dep);
+        free(st->a[i].kept);
+    }
     free(st->a);
     free(st);
     c->electron_state = NULL;
 }
 
-/* Each blocker at a member of B marked only_electron == VD_EL_YES made speculative, citing B. 0, or 4. */
-static int cite(vd_ctx *c, const char *b, size_t bl) {
+/* Each blocker at a dependent of B, or in its framework and at no kept image of B, made speculative, citing B. 0, or 4. */
+static int cite(vd_ctx *c, const char *b, size_t bl, const char *dep, const char *kept) {
     const vd_inventory *inv = c->inv;
     char *bundle = strndup(b, bl);
     if (!bundle) return 4;
@@ -429,13 +470,14 @@ static int cite(vd_ctx *c, const char *b, size_t bl) {
         vd_finding *f = vd_finding_edit(c->fs, i);
         if (f->severity != VD_BLOCKER || !strcmp(f->check, "electron") || strncmp(f->address, b, bl) || f->address[bl] != '/')
             continue;
-        int is_only = 0, is_kept = 0;
+        int is_dep = 0, is_kept = 0;
         for (size_t d = 0; d < inv->n; d++) {
-            if (strcmp(f->address, inv->m[d].address)) continue;
-            if (inv->m[d].only_electron == VD_EL_YES && !inv->m[d].electron) is_only = 1;
-            else is_kept = 1;
+            if (kept[d] && at_member(f->address, inv->m[d].address)) is_kept = 1;
+            if (!dep[d]) continue;
+            size_t fl = framework_dir(inv->m[d].address, bl);
+            if (at_member(f->address, inv->m[d].address) || (fl && !strncmp(f->address, inv->m[d].address, fl))) is_dep = 1;
         }
-        if (!is_only || is_kept) continue;
+        if (!is_dep || is_kept) continue;
         f->severity = VD_SPECULATIVE;
         if (vd_ev_str(f, "electron_finding_at", bundle)) rc = 4;
     }
@@ -459,15 +501,16 @@ int vd_electron_mark(vd_ctx *c) {
     vd_electron_free(c);
     for (size_t i = 0; i < n; i++) inv->m[i].only_electron = VD_EL_NO;
     el_state *st = calloc(1, sizeof *st);
-    char *done = calloc(n ? n : 1, 1), *dep = calloc(n ? n : 1, 1), *kept = calloc(n ? n : 1, 1);
-    char *pin = calloc(n ? n : 1, 1);
-    int rc = st && done && dep && kept && pin ? 0 : 4;
+    char *done = calloc(n ? n : 1, 1), *pin = calloc(n ? n : 1, 1);
+    int rc = st && done && pin ? 0 : 4;
     for (size_t i = 0; i < n && !rc; i++) {
         size_t bl = inv->m[i].electron;
         if (!bl || done[i]) continue;
         const char *b = inv->m[i].address;
         for (size_t j = i; j < n; j++)
             if (inv->m[j].electron == bl && !strncmp(inv->m[j].address, b, bl)) done[j] = 1;
+        char *dep = calloc(n ? n : 1, 1), *kept = calloc(n ? n : 1, 1);
+        if (!dep || !kept) { free(dep); free(kept); rc = 4; break; }
         edges x = { NULL, 0, 0, 0 };
         for (size_t k = 0; k < c->deps.n; k++)
             if (!strcmp(c->deps.d[k].status, "found") && c->deps.d[k].target != VD_NONE)
@@ -480,18 +523,21 @@ int vd_electron_mark(vd_ctx *c) {
         if (!rc) {
             el_app *na = realloc(st->a, (st->n + 1) * sizeof *na);
             char *bn = na ? strndup(b, bl) : NULL;
-            if (!na || !bn) { if (na) st->a = na; free(bn); rc = 4; }
+            if (!na || !bn) { if (na) st->a = na; free(bn); free(dep); free(kept); rc = 4; }
             else {
                 st->a = na;
-                st->a[st->n++] = (el_app){ bn, bl, bd };
+                st->a[st->n++] = (el_app){ bn, bl, bd, dep, kept };
             }
+        } else {
+            free(dep);
+            free(kept);
         }
         free(x.e);
     }
-    free(done); free(dep); free(kept); free(pin);
+    free(done); free(pin);
     if (rc) {
         if (st) {
-            for (size_t i = 0; i < st->n; i++) free(st->a[i].bundle);
+            for (size_t i = 0; i < st->n; i++) { free(st->a[i].bundle); free(st->a[i].dep); free(st->a[i].kept); }
             free(st->a);
             free(st);
         }
@@ -502,7 +548,8 @@ int vd_electron_mark(vd_ctx *c) {
 }
 
 int vd_check_electron(vd_ctx *c) {
-    if (!c->electron_state) {
+    int own = !c->electron_state;
+    if (own) {
         int rc = vd_electron_mark(c);
         if (rc) return rc;
     }
@@ -510,7 +557,9 @@ int vd_check_electron(vd_ctx *c) {
     int rc = 0;
     for (size_t k = 0; k < st->n && !rc; k++) {
         const el_app *a = &st->a[k];
-        rc = a->bd.why ? not_applied(c, a->bundle, a->bl, &a->bd) : cite(c, a->bundle, a->bl);
+        rc = a->bd.why ? not_applied(c, a->bundle, a->bl, &a->bd)
+                       : cite(c, a->bundle, a->bl, a->dep, a->kept);
     }
+    if (own) vd_electron_free(c);
     return rc;
 }

@@ -60,13 +60,14 @@ typedef struct { vd_member *m; size_t n; vd_root *roots; size_t nroots; char *st
                  size_t bad_input;   /* the INPUT vd_inventory_build could not read */
                  void *index; } vd_inventory;
 #define VD_STAGE_FAIL (-5)
+#define VD_ALSO_STOP (-6)
 typedef struct {
     const char *tool;                 /* tool name in stderr messages; NULL for "drydock-verdict" */
     int electron_left_out;            /* stage Electron runtime images by their load commands alone */
     mw_visit also; void *also_ctx;    /* sees each member of the walk before the inventory does; NULL for none */
 } vd_inventory_opts;
 int  vd_inventory_build_opts(const char *const *inputs, int n, const mw_limits *lim, const vd_inventory_opts *o,
-                             vd_inventory *out); /* MW_OK, MW_UNREADABLE, MW_NOMEM, VD_STAGE_FAIL, or also's return */
+                             vd_inventory *out); /* MW_OK, MW_UNREADABLE, MW_NOMEM, VD_STAGE_FAIL, or VD_ALSO_STOP */
 int  vd_inventory_build(const char *const *inputs, int n, const mw_limits *lim, vd_inventory *out); /* MW_OK, MW_UNREADABLE, MW_NOMEM, VD_STAGE_FAIL */
 /* A staged path's address: its member's, except that a fat file's staged x86_64 slice is ADDRESS!x86_64 when it also
  * has an x86_64h one, and its staged_h ADDRESS!x86_64h. NULL for a path that is not staged. */
