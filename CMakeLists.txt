@@ -1360,7 +1360,6 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS AND DRYDOCK_ASAN_UBSAN_RUNS)
   target_link_options(drydock-electron-asan PRIVATE -fsanitize=address,undefined)
   drydock_add_test(NAME electron_analyze_asan_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
     sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_analyze_test.sh")
-  # On Linux the 143-app sweep exceeded 1800s under ASan; the ordinary sweep took 822s.
   set_tests_properties(electron_analyze_asan_test PROPERTIES TIMEOUT 3600
     ENVIRONMENT "DRYDOCK_ELECTRON=$<TARGET_FILE:drydock-electron-asan>")
   # The sweep's positive control, built each way: a child that dies of a UBSan fault only when sanitized.

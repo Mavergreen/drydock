@@ -3,7 +3,7 @@
 set -u
 : "${DRYDOCK_ELECTRON:?CTest names the built tool}"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-PY=$(command -v python3) || { echo 'FAIL: python3 is required' >&2; exit 1; }
+PY=$(command -v python3) || PY=$(command -v python) || { echo 'FAIL: no python3 or python' >&2; exit 1; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/electron-real.XXXXXX") || exit 1
 passed=
 trap 'rc=$?; chmod -R u+rwx "$T"; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
@@ -57,8 +57,10 @@ expected = {
 }
 prefix = 'Contents/Resources/app.asar/'
 got = {}
+assert len(p['native']) == len(expected), len(p['native'])
 for row in p['native']:
     assert row['path'].startswith(prefix), row
+    assert row['path'][len(prefix):] not in got, row
     issues = [f['code'] for f in p['findings'] if f['place'] == row['path']]
     assert row['outcome'] == 'unresolved' and len(issues) == 1, row
     got[row['path'][len(prefix):]] = (row['kind'], issues[0])
