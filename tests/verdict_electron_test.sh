@@ -495,6 +495,17 @@ counts P "exec rpath: only Dup2's libdup, Decoy's Squirrel and Rt cite it" '"ele
 counts P "exec rpath: no note that demotion was not applied" '"subject":"no blocker made speculative"' 0
 rm -rf "$T/run/P.app"
 
+# A broken zip or static archive inside the app cannot be loaded by dyld, so it does not turn demotion off.
+mkexpath BZ BZ 1 0
+printf 'PK\003\004bad' >"$T/run/BZ.app/Contents/Resources/broken.zip"
+printf '!<arch>\nbad' >"$T/run/BZ.app/Contents/Resources/broken.a"
+verdict BZ BZ.app
+exits BZ "broken zip: exit 1" 1
+matches BZ "broken zip: the broken zip itself is an examined blocker" \
+  '^\{"address":"BZ.app/Contents/Resources/broken.zip",.*"check":"examined",.*"severity":"blocker"'
+expath BZ "broken zip"
+rm -rf "$T/run/BZ.app"
+
 # ---- asar_platform: an unpacked entry the input lacks is a note when its prebuild directory names another
 #      platform or arch, and a blocker for darwin-x64, a darwin build holding x64, or a path naming none ----
 mkdir -p "$T/run/as"

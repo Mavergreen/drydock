@@ -201,10 +201,21 @@ static int graph_image(const vd_member *m) {
     return m->staged || m->img[0].graph_copy;
 }
 
-/* Whether member M, outside the runtime, is a file dyld could load whose bytes the walk left unread: not a link, and
- * not an ASAR's unpacked entry the input lacks or holds at its own address. */
-static int unread_file(const vd_member *m) {
+/* Whether M is a zip or static archive below B (length BL), or inside one: dyld never loads from them. */
+static int in_archive_below(const vd_inventory *inv, const vd_member *m, size_t bl) {
+    if (m->kind == MW_ZIP || m->kind == MW_AR || m->in_ar) return 1;
+    for (size_t p = m->parent; p != VD_NONE; p = inv->m[p].parent)
+        if (strlen(inv->m[p].address) > bl && (inv->m[p].kind == MW_ZIP || inv->m[p].kind == MW_AR))
+            return 1;
+    return 0;
+}
+
+/* Whether member M, outside the runtime, is a file dyld could load whose bytes the walk left unread: not a link, not
+ * a zip or static archive inside B (or anything inside one), and not an ASAR's unpacked entry the input lacks or holds
+ * at its own address. */
+static int unread_file(const vd_inventory *inv, const vd_member *m, size_t bl) {
     return m->problem && m->kind != MW_LINK && !m->electron && !vd_bundle_out_of_scope(m->address) &&
+           !in_archive_below(inv, m, bl) &&
            strcmp(m->problem, "unpacked file missing") && strcmp(m->problem, "unpacked file not reachable");
 }
 
@@ -278,7 +289,7 @@ static int resolve_app(vd_ctx *c, const char *b, size_t bl, edges *x, char *pin,
         const vd_member *m = &inv->m[i];
         const char *why;
         if (strncmp(m->address, b, bl) || m->address[bl] != '/') continue;
-        if (unread_file(m)) blind(bd, "a member was not read", i);
+        if (unread_file(inv, m, bl)) blind(bd, "a member was not read", i);
         const char *base = leaf_of(m->address);
         size_t from;
         int p = base - m->address >= 10 && !strncmp(base - 10, "/Contents/", 10) ? vd_bundle_plist(inv, l, i, &from, &why) : 0;
