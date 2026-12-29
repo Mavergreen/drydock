@@ -3,11 +3,16 @@
 #include "script.h"
 #include "verdict/inventory.h"
 #include "verdict/plist.h"
+#include "verdict/run.h"
 
+#include <fcntl.h>
+#include <mach-o/loader.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define FRAMEWORK "Contents/Frameworks/Electron Framework.framework"
 #define PLIST "Contents/Info.plist"
@@ -451,6 +456,234 @@ static int judge_names(ea_report *r) {
 
 /* --- the other files --- */
 
+typedef struct { const uint8_t *p; size_t n; } ea_map;
+
+static int map_stage(const char *path, ea_map *m) {
+    struct stat st;
+    int fd;
+    m->p = NULL;
+    m->n = 0;
+    if (!path || (fd = open(path, O_RDONLY | O_NONBLOCK)) < 0) return 1;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || (uint64_t)st.st_size > SIZE_MAX) {
+        close(fd);
+        return 1;
+    }
+    void *p = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (p == MAP_FAILED) return 1;
+    m->p = p;
+    m->n = (size_t)st.st_size;
+    return 0;
+}
+
+static void unmap_stage(ea_map *m) { if (m->p) munmap((void *)m->p, m->n); }
+
+static int native_facts(ea_report *r, const vd_run_result *vd, size_t vi, en_addon *out) {
+    const vd_member *v = &vd->inv.m[vi];
+    ea_map own;
+    if (map_stage(v->staged, &own)) {
+        memset(out, 0, sizeof *out);
+        out->kind = EN_UNREADABLE;
+        return 0;
+    }
+    en_linked *linked = calloc(vd->deps.n + 1, sizeof *linked);
+    ea_map *mapped = calloc(vd->deps.n + 1, sizeof *mapped);
+    if (!linked || !mapped) { free(linked); free(mapped); unmap_stage(&own); return -1; }
+    size_t nlinked = 0;
+    for (size_t i = 0; i < vd->deps.n; i++) {
+        const vd_dep *d = &vd->deps.d[i];
+        if (d->loader != vi || d->h || !d->install) continue;
+        linked[nlinked].install = d->install;
+        if (d->target < vd->inv.n && !strcmp(d->status, "found") &&
+            !map_stage(vd->inv.m[d->target].staged, &mapped[nlinked])) {
+            linked[nlinked].thin = mapped[nlinked].p;
+            linked[nlinked].n = mapped[nlinked].n;
+        }
+        nlinked++;
+    }
+    long major = strtol(r->framework.v.node, NULL, 10);
+    const ec_node *node = major > 0 && major <= 1000000 ? ec_node_for(r->tree.content, (int)major) : NULL;
+    int rc = en_read(node, r->tree.content, own.p, own.n, linked, nlinked, vd->exports, out);
+    for (size_t i = 0; i < nlinked; i++) unmap_stage(&mapped[i]);
+    free(mapped);
+    free(linked);
+    unmap_stage(&own);
+    return rc;
+}
+
+static int native_finding(ea_report *r, ea_native *n, const char *code, const char *why) {
+    n->outcome = EA_UNRESOLVED;
+    return ea_add(r, EA_UNRESOLVED, code, r->tree.m[n->member].path, NULL, "%s", why);
+}
+
+static int addon_rebuild(ea_report *r, ea_native *n, const ec_node *node) {
+    const en_addon *a = &n->addon;
+    if (a->nrefused) {
+        static const char prefix[] = "The addon imports unavailable or mixed Node names: ";
+        size_t size = sizeof prefix;
+        for (size_t i = 0; i < a->nrefused; i++) {
+            size_t length = strlen(a->refused[i]);
+            if (size > SIZE_MAX - 3 || length > SIZE_MAX - size - 3) return -1;
+            size += length + 2;
+        }
+        char *why = malloc(size);
+        if (!why) return -1;
+        size_t at = sizeof prefix - 1;
+        memcpy(why, prefix, at);
+        for (size_t i = 0; i < a->nrefused; i++) {
+            size_t length = strlen(a->refused[i]);
+            if (i) { why[at++] = ','; why[at++] = ' '; }
+            memcpy(why + at, a->refused[i], length);
+            at += length;
+        }
+        why[at++] = '.';
+        why[at] = 0;
+        int rc = native_finding(r, n, "addon-rebuild", why);
+        free(why);
+        return rc;
+    }
+    if (a->kind == EN_MODULES && node) {
+        char why[160];
+        snprintf(why, sizeof why, "The addon registers module version %d; this Node uses %d.", a->modules, node->modules);
+        return native_finding(r, n, "addon-rebuild", why);
+    }
+    if (a->kind == EN_NAPI && node) {
+        char why[160];
+        snprintf(why, sizeof why, "The addon requests Node-API version %d; this Node supports %d.", a->napi, node->napi);
+        return native_finding(r, n, "addon-rebuild", why);
+    }
+    return native_finding(r, n, "addon-rebuild", a->why ? a->why : "The addon registration cannot be used.");
+}
+
+static int native_cap(ea_report *r, ea_native *n, const char *code, const char *id, const char *why) {
+    n->outcome = EA_UNRESOLVED;
+    return ea_add(r, EA_UNRESOLVED, code, r->tree.m[n->member].path, known_id(r, id), "%s", why);
+}
+
+static int native_address(const char *address, const vd_member *v) {
+    if (!strcmp(address, v->address)) return 1;
+    size_t n = strlen(v->address);
+    return !strncmp(address, v->address, n) &&
+           (!strcmp(address + n, "!x86_64") || !strcmp(address + n, "!x86_64h"));
+}
+
+static size_t verdict_index(const et_tree *t, size_t i) {
+    return t->m[t->m[i].source == ET_NONE ? i : t->m[i].source].walk_index;
+}
+
+static int judge_native(ea_report *r, const vd_run_result *vd) {
+    et_tree *t = &r->tree;
+    long major = strtol(r->framework.v.node, NULL, 10);
+    const ec_node *node = major > 0 && major <= 1000000 ? ec_node_for(t->content, (int)major) : NULL;
+    for (size_t order = 0; order < t->n; order++) {
+        size_t i = t->by_path[order];
+        const et_member *m = &t->m[i];
+        if (!stays(m) || (m->kind != MW_MACHO && m->kind != MW_FAT)) continue;
+        size_t vi = verdict_index(t, i);
+        if (vi >= vd->inv.n) return -1;
+        const vd_member *v = &vd->inv.m[vi];
+        if (v->only_electron == VD_EL_YES) {
+            if (leave_out(r, i, "Only Electron loads it.")) return -1;
+            continue;
+        }
+        if (r->nnative == r->cap_native) {
+            size_t cap = r->cap_native ? r->cap_native * 2 : 16;
+            ea_native *more = realloc(r->native, cap * sizeof *more);
+            if (!more) return -1;
+            r->native = more;
+            r->cap_native = cap;
+        }
+        ea_native *n = &r->native[r->nnative++];
+        memset(n, 0, sizeof *n);
+        n->member = i;
+        n->kind = v->filetype == MH_EXECUTE ? "helper" : "library";
+        if (v->only_electron == VD_EL_UNKNOWN) {
+            if (native_finding(r, n, "native-unplaced", "The native image's load path cannot be established.")) return -1;
+            continue;
+        }
+        int x86 = 0;
+        for (size_t k = 0; k < t->nslice; k++)
+            if (t->slice[k].member == i && !strncmp(t->slice[k].arch, "x86_64", 6)) x86 = 1;
+        if (!x86) {
+            char plat[64];
+            if (vd_other_platform(m->path, plat)) {
+                if (ea_add(r, EA_NOTE, "native-other-platform", m->path, NULL,
+                           "It names %s, which the converted Intel app does not load.", plat)) return -1;
+            } else if (native_finding(r, n, "native-arch", "The native image has no Intel x86_64 code.")) return -1;
+            continue;
+        }
+        if (native_facts(r, vd, vi, &n->addon)) return -1;
+        if (n->addon.registered || (n->addon.kind != EN_NOT_ADDON &&
+            (strlen(m->path) >= 5 && !strcmp(m->path + strlen(m->path) - 5, ".node")))) n->kind = "addon";
+        for (int pass = 0; pass < 2 && n->outcome == EA_SUPPORTED; pass++)
+            for (size_t k = 0; k < vd_findings_n(vd->fs); k++) {
+                const vd_finding *f = vd_finding_at(vd->fs, k);
+                if (!native_address(f->address, v) || f->severity != (pass ? VD_SPECULATIVE : VD_BLOCKER) ||
+                    !strcmp(f->check, "electron") || !strcmp(f->check, "arch")) continue;
+                char code[128];
+                snprintf(code, sizeof code, "native-%.110s", f->check);
+                const char *remedy = f->nrem ? f->rem[0].text : NULL;
+                if (remedy && *remedy) {
+                    n->outcome = EA_UNRESOLVED;
+                    if (ea_add(r, EA_UNRESOLVED, code, m->path, NULL, "%s. %s", f->subject, remedy)) return -1;
+                } else if (native_finding(r, n, code, f->subject)) return -1;
+                break;
+            }
+        if (n->outcome != EA_SUPPORTED) continue;
+        if (n->addon.kind == EN_REFUSED ||
+            (n->addon.kind == EN_MODULES && node && n->addon.modules != node->modules) ||
+            (n->addon.kind == EN_NAPI && node && (n->addon.napi < 1 || n->addon.napi > node->napi))) {
+            if (addon_rebuild(r, n, node)) return -1;
+            continue;
+        } else if (n->addon.kind == EN_UNREADABLE) {
+            if (native_finding(r, n, "addon-version", n->addon.why ? n->addon.why : "The addon cannot be read.")) return -1;
+            continue;
+        }
+        if (n->addon.cxx != EN_CXX_NONE && n->addon.cxx != EN_CXX_LIBCXX22 &&
+            native_finding(r, n, "addon-cxx-runtime", "The native image uses another C++ runtime.")) return -1;
+        if (n->outcome != EA_SUPPORTED) continue;
+        if (n->kind[0] == 'a' && n->addon.imports_dlopen &&
+            native_cap(r, n, "node-addon-lookup", "cap:node-addon-lookup",
+                       "The addon looks up functions by name at runtime.")) return -1;
+        if (n->kind[0] == 'a' && n->addon.imports_keychain &&
+            native_cap(r, n, "node-keychain", "cap:node-keychain",
+                       "The addon uses Keychain functions.")) return -1;
+    }
+    return 0;
+}
+
+static int judge_resources(ea_report *r, const vd_run_result *vd) {
+    const et_tree *t = &r->tree;
+    for (size_t i = 0; i < t->n; i++) {
+        const et_member *m = &t->m[i];
+        size_t vi = verdict_index(t, i);
+        if (!stays(m) || vi >= vd->inv.n) continue;
+        const vd_member *v = &vd->inv.m[vi];
+        int kind = vd_resource_kind(&vd->inv, vi);
+        const char *name = et_name(m);
+        size_t len = strlen(name);
+        int nib_dir = m->kind == MW_DIR &&
+                      ((len >= 4 && !strcmp(name + len - 4, ".nib")) ||
+                       (len >= 12 && !strcmp(name + len - 12, ".storyboardc")));
+        if (kind != VD_RES_NIB && kind != VD_RES_CAR && !nib_dir) continue;
+        for (int pass = 0; pass < 2; pass++) {
+            int found = 0;
+            for (size_t k = 0; k < vd_findings_n(vd->fs); k++) {
+                const vd_finding *f = vd_finding_at(vd->fs, k);
+                if (strcmp(f->address, v->address) || f->severity != (pass ? VD_SPECULATIVE : VD_BLOCKER)) continue;
+                char code[128];
+                snprintf(code, sizeof code, "native-%.110s", f->check);
+                ea_outcome outcome = pass ? EA_UNRESOLVED : EA_UNSUPPORTED;
+                if (ea_add(r, outcome, code, m->path, NULL, "%s", f->subject)) return -1;
+                found = 1;
+                break;
+            }
+            if (found) break;
+        }
+    }
+    return 0;
+}
+
 static int judge_files(ea_report *r) {
     const et_tree *t = &r->tree;
     size_t packed = 0, archives = 0, shut = 0;
@@ -505,11 +738,11 @@ static void sort_removed(ea_report *r) {
         }
 }
 
-static int analyze(ea_report *r) {
+static int analyze(ea_report *r, const vd_run_result *vd) {
     if (read_info(r) || read_framework(r) || judge_versions(r)
         || ep_choose(&r->tree, r->framework.v.electron, only_asar(&r->framework), &r->payload)
         || leave_out_electron(r) || leave_out_code(r) || judge_payload(r) || judge_unpacked(r) || judge_collisions(r)
-        || judge_names(r) || judge_files(r)) return -1;
+        || judge_names(r) || judge_native(r, vd) || judge_resources(r, vd) || judge_files(r)) return -1;
     sort_removed(r);
     ea_sort(r);
     return 0;
@@ -533,8 +766,27 @@ int ea_analyze(const ea_opts *o, ea_report *r) {
     if (rc || !r->name || converted < 0 || electron < 0) return refuse(o->app, "out of memory.");
     if (converted) return refuse(o->app, "it is already converted. Give the original app.");
     if (!electron) return refuse(o->app, "it isn't an Electron app. It has no " FRAMEWORK ".");
-    rc = et_read(o->app, o->content, &r->tree);
-    if (rc > 0) return refuse(o->app, "it can't be read.");
-    if (!rc && r->tree.truncated) return refuse(o->app, "it has more than 1000000 files, which is too many.");
-    return rc || analyze(r) ? refuse(o->app, "out of memory.") : 0;
+    if (et_begin(o->app, o->content, &r->tree)) return refuse(o->app, "out of memory.");
+    vd_run_opts opts;
+    vd_run_result verdict;
+    const char *inputs[] = {o->app};
+    memset(&opts, 0, sizeof opts);
+    opts.tool = "drydock-electron";
+    opts.full = 1;
+    opts.electron_left_out = 1;
+    opts.also = et_visit;
+    opts.also_ctx = &r->tree;
+    rc = vd_run(inputs, 1, NULL, &opts, &verdict);
+    int walked = et_finish(&r->tree, rc ? MW_UNREADABLE : MW_OK);
+    if (rc || walked) {
+        vd_run_free(&verdict);
+        return refuse(o->app, "it can't be read.");
+    }
+    if (r->tree.truncated) {
+        vd_run_free(&verdict);
+        return refuse(o->app, "it has more than 1000000 files, which is too many.");
+    }
+    rc = analyze(r, &verdict);
+    vd_run_free(&verdict);
+    return rc ? refuse(o->app, "out of memory.") : 0;
 }

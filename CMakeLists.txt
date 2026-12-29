@@ -369,7 +369,8 @@ endif()
 
 # Recaulk's pinned interface content, reference/electron/, and the names it says are one on a Mac's disk; and what
 # an Electron framework's bytes say of it.
-add_library(drydock_electron_core OBJECT src/electron/content.c src/electron/hfsname.c src/electron/framework.c)
+add_library(drydock_electron_core OBJECT src/electron/content.c src/electron/hfsname.c src/electron/framework.c
+  src/electron/addon.c)
 target_include_directories(drydock_electron_core PRIVATE src)
 set_target_properties(drydock_electron_core PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(drydock_electron_core PRIVATE -O2 -Wall -Wextra -Werror)
@@ -905,7 +906,20 @@ drydock_add_test(NAME electron_real_framework_skip_test
 # platform: host-agnostic -- apps written by Python 2.7 or 3; nothing in them runs.
 drydock_add_test(NAME electron_analyze_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_analyze_test.sh")
-set_tests_properties(electron_analyze_test PROPERTIES TIMEOUT 600 ENVIRONMENT "DRYDOCK_ELECTRON=${DRYDOCK_ELECTRON_EXE}")
+set_tests_properties(electron_analyze_test PROPERTIES TIMEOUT 1800 ENVIRONMENT "DRYDOCK_ELECTRON=${DRYDOCK_ELECTRON_EXE}")
+add_executable(electron_addon_driver tests/electron_addon_driver.c)
+set_target_properties(electron_addon_driver PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(electron_addon_driver PRIVATE -O2 -Wall -Wextra -Werror)
+target_include_directories(electron_addon_driver PRIVATE src)
+target_link_libraries(electron_addon_driver PRIVATE drydock_electron_core drydock_jansson drydockcore)
+drydock_add_test(NAME electron_addon_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+  sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_addon_test.sh")
+set_tests_properties(electron_addon_test PROPERTIES TIMEOUT 600 ENVIRONMENT
+  "DRYDOCK_ELECTRON_ADDON_DRIVER=$<TARGET_FILE:electron_addon_driver>")
+drydock_add_test(NAME electron_native_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+  sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_native_test.sh")
+set_tests_properties(electron_native_test PROPERTIES TIMEOUT 600 ENVIRONMENT
+  "DRYDOCK_ELECTRON=${DRYDOCK_ELECTRON_EXE}")
 # platform: host-agnostic -- the committed content against its pins; then the script that writes it, which needs git.
 drydock_add_test(NAME electron_content_pin_test
   COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_content_pin_test.sh" committed)

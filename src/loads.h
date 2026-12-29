@@ -147,6 +147,8 @@ void mld_exports_free(mld_exports *ex);
  * through aliases, exports SYMBOL. */
 const char *mld_symbol_status(const mld_floor *floor, const mld_exports *ex,
                               const char *image_path, const char *symbol);
+/* As mld_symbol_status, using the floor with which EX was opened. */
+const char *mld_symbol_status_in(const mld_exports *ex, const char *image_path, const char *symbol);
 
 /* symbols: one row per (install_name, symbol) FILE's x86_64 slice binds by a
  * library ordinal, in first-bind order. weak is 1 when every bind of it is a weak

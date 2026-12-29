@@ -17,7 +17,7 @@
 
 /* An ASAR, a zip, a jar, a .a or a fat file, while the walk is inside it. */
 typedef struct { size_t member, len; char *address; } box;
-typedef struct { box *box; size_t nbox, cap_box, cap_m, cap_slice, app_len, packages; int oom; } walk_state;
+typedef struct { box *box; size_t nbox, cap_box, cap_m, cap_slice, app_len, packages, visits; int oom; } walk_state;
 
 static int is_box(mw_kind k) { return k == MW_ASAR || k == MW_ZIP || k == MW_AR || k == MW_FAT; }
 static int is_shut(mw_kind k) { return k == MW_ZIP || k == MW_AR; }
@@ -174,7 +174,8 @@ static int keep(et_tree *t, walk_state *w, const mw_member *m, const box *in) {
     t->m = k;
     k += t->n++;
     memset(k, 0, sizeof *k);
-    k->parent = k->twin = ET_NONE;
+    k->walk_index = w->visits - 1;
+    k->parent = k->twin = k->source = ET_NONE;
     k->archive = in ? in->member : ET_NONE;
     prefix = in ? t->m[in->member].path : "";
     k->path = in ? under(prefix, m->address + in->len + 1) : at ? under("", m->address + w->app_len + 1) : strdup("");
@@ -206,10 +207,11 @@ static int keep(et_tree *t, walk_state *w, const mw_member *m, const box *in) {
     return is_box(m->kind) ? enter(w, at, m->address) : 0;
 }
 
-static int visit(const mw_member *m, void *ctx) {
+int et_visit(const mw_member *m, void *ctx) {
     et_tree *t = ctx;
     walk_state *w = t->walk;
     const box *in;
+    w->visits++;
     if (m->problem && !strcmp(m->problem, "too many members in the input")) {
         t->truncated = 1;
         return 1;
@@ -454,6 +456,7 @@ static void lend(et_tree *t, size_t from, et_member *e) {
     e->package = h->package;
     h->package = NULL;
     memcpy(e->sha256, h->sha256, 32);
+    e->source = from;
     h->lent = 1;
 }
 
@@ -489,28 +492,44 @@ static int find_twins(et_tree *t) {
     return 0;
 }
 
-int et_read(const char *host, const ec_content *content, et_tree *t) {
-    walk_state w;
-    int rc;
+static void walk_dispose(et_tree *t) {
+    walk_state *w = t->walk;
+    if (!w) return;
+    while (w->nbox) free(w->box[--w->nbox].address);
+    free(w->box);
+    free(w);
+    t->walk = NULL;
+}
+
+int et_begin(const char *host, const ec_content *content, et_tree *t) {
     memset(t, 0, sizeof *t);
-    memset(&w, 0, sizeof w);
-    w.packages = PACKAGES_MAX;
     t->content = content;
     if (!(t->host = strdup(host))) return -1;
-    t->walk = &w;
-    rc = mw_walk(host, NULL, visit, t);
-    t->walk = NULL;
-    while (w.nbox) free(w.box[--w.nbox].address);
-    free(w.box);
-    if (rc == MW_NOMEM || w.oom) return -1;
-    if (rc == MW_UNREADABLE) return 1;
+    t->walk = calloc(1, sizeof(walk_state));
+    if (!t->walk) return -1;
+    ((walk_state *)t->walk)->packages = PACKAGES_MAX;
+    return 0;
+}
+
+int et_finish(et_tree *t, int walk_result) {
+    int oom = t->walk && ((walk_state *)t->walk)->oom;
+    walk_dispose(t);
+    if (walk_result == MW_NOMEM || oom) return -1;
+    if (walk_result == MW_UNREADABLE) return 1;
+    if (walk_result != MW_OK && !t->truncated) return 1;
     if (t->truncated) return 0;
     if (sort_paths(t)) return -1;
     find_parents(t);
     return index_kids(t, 0, &t->kid, &t->nkid) || index_kids(t, 1, &t->named, &t->nnamed) || find_twins(t) ? -1 : 0;
 }
 
+int et_read(const char *host, const ec_content *content, et_tree *t) {
+    if (et_begin(host, content, t)) return -1;
+    return et_finish(t, mw_walk(host, NULL, et_visit, t));
+}
+
 void et_free(et_tree *t) {
+    walk_dispose(t);
     for (size_t i = 0; i < t->n; i++) {
         free(t->m[i].path);
         free(t->m[i].raw);

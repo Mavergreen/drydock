@@ -99,7 +99,7 @@ static int in_list(const char *s, size_t n, const char *const *list) {
 
 /* The path component of ADDRESS naming another platform or arch than darwin x86_64, as node's
    prebuilds/<platform>-<arch>[+<arch>...]/ does, into out; 0 if none does. */
-static int other_platform(const char *address, char out[64]) {
+int vd_other_platform(const char *address, char out[64]) {
     static const char *const os[] = {"darwin", "linux", "win32", "freebsd", "openbsd", "netbsd", "android",
                                      "sunos", "aix", NULL};
     static const char *const arch[] = {"x64", "ia32", "arm", "arm64", "armv7", "ppc64", "ppc64le", "s390x",
@@ -166,7 +166,7 @@ int vd_check_examined(vd_ctx *c) {
                 char plat[64];
                 int other = !sib && p && p->kind == MW_ASAR && (!strcmp(m->problem, "unpacked file not reachable") ||
                                                        !strcmp(m->problem, "unpacked file missing")) &&
-                            other_platform(m->address + strlen(p->address), plat);
+                            vd_other_platform(m->address + strlen(p->address), plat);
                 vd_finding *f = vd_add(c->fs, m->address, "examined", m->problem, sib || other ? VD_NOTE : VD_BLOCKER);
                 if (!f || vd_ev_str(f, "kind", mw_kind_name(m->kind)) || vd_ev_str(f, "problem", m->problem) ||
                     (sib && vd_ev_str(f, "sibling", sib)) || (other && vd_ev_str(f, "platform", plat)) ||

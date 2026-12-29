@@ -14,6 +14,9 @@ static const rule RULES[] = {
     {"electron-release", "Try a newer Drydock, or a version of the app with another Electron.", EA_NOTE},
     {"main-missing", "Use a complete copy of the app.", EA_NOTE},
     {"minimum-system", "Conversion sets it for 10.9.", EA_NOTE},
+    {"addon-rebuild", "Rebuild this addon for the converted app.", EA_UNSUPPORTED},
+    {"addon-cxx-runtime", "Rebuild it against Mavergreen's C++ library.", EA_UNSUPPORTED},
+    {"native-arch", "Supply an Intel or universal build of this file.", EA_UNSUPPORTED},
     {"name-not-openable", "Rename it, and change the app to use the new name.", EA_NOTE},
     {"names-collide", "Remove the one that the app doesn't use.", EA_NOTE},
     {"no-payload", "Use a complete copy of the app, for Intel or universal.", EA_NOTE},
@@ -25,6 +28,9 @@ static const rule RULES[] = {
 
 static const rule *rule_of(const char *code) {
     static const rule none = {"", NULL, EA_NOTE};
+    static const rule native = {"native-check", "Resolve the native finding before using this file.", EA_UNSUPPORTED};
+    if (!strncmp(code, "native-", 7) && strcmp(code, "native-unplaced") && strcmp(code, "native-arch"))
+        return &native;
     for (size_t i = 0; i < sizeof RULES / sizeof *RULES; i++)
         if (!strcmp(RULES[i].code, code)) return &RULES[i];
     return &none;
@@ -46,11 +52,11 @@ int ea_add(ea_report *r, ea_outcome o, const char *code, const char *place, cons
         r->cap_f = cap;
     }
     f = &r->f[r->nf++];
-    *f = (ea_finding){o, code, strdup(place), id ? strdup(id) : NULL, NULL};
+    *f = (ea_finding){o, strdup(code), strdup(place), id ? strdup(id) : NULL, NULL};
     va_start(a, why);
     n = vsnprintf(NULL, 0, why, a);
     va_end(a);
-    if (n < 0 || !f->place || (id && !f->id) || !(f->why = malloc((size_t)n + 1))) return -1;
+    if (n < 0 || !f->code || !f->place || (id && !f->id) || !(f->why = malloc((size_t)n + 1))) return -1;
     va_start(a, why);
     vsnprintf(f->why, (size_t)n + 1, why, a);
     va_end(a);
@@ -71,7 +77,7 @@ static int by_code(const void *a, const void *b) {
     return r ? r : by_place(*x, *y);
 }
 
-static void drop(ea_finding *f) { free(f->place); free(f->id); free(f->why); }
+static void drop(ea_finding *f) { free(f->code); free(f->place); free(f->id); free(f->why); }
 
 /* The launcher and the main script share folders, so one may be named twice. */
 void ea_sort(ea_report *r) {
@@ -90,6 +96,8 @@ void ea_free(ea_report *r) {
     for (size_t i = 0; i < r->nevidence; i++) free(r->evidence[i].text);
     free(r->f);
     free(r->removed);
+    for (size_t i = 0; i < r->nnative; i++) en_free(&r->native[i].addon);
+    free(r->native);
     free(r->name);
     free(r->identifier);
     free(r->version);
@@ -208,6 +216,37 @@ static jcs *archives(const ea_report *r, int *bad) {
     return a;
 }
 
+static const char *cxx_name(en_cxx c) {
+    static const char *const names[] = {"none", "system", "libcxx22", "static", "several"};
+    return c <= EN_CXX_SEVERAL ? names[c] : "unknown";
+}
+
+static jcs *native(const ea_report *r, int *bad) {
+    jcs *a = jcs_arr();
+    for (size_t i = 0; i < r->nnative; i++) {
+        const ea_native *n = &r->native[i];
+        const et_member *m = &r->tree.m[n->member];
+        jcs *o = jcs_obj(), *sl = jcs_arr(), *refused = jcs_arr();
+        set(o, "path", text(m->path), bad);
+        set(o, "kind", text(n->kind), bad);
+        set(o, "sha256", hex(m->sha256), bad);
+        set(o, "outcome", text(outcome_name(n->outcome)), bad);
+        for (size_t k = 0; k < r->tree.nslice; k++)
+            if (r->tree.slice[k].member == n->member) push(sl, text(r->tree.slice[k].arch), bad);
+        set(o, "slices", sl, bad);
+        set(o, "napi", n->addon.kind == EN_NAPI ? jcs_int(n->addon.napi) : jcs_null(), bad);
+        set(o, "modules", n->addon.kind == EN_MODULES ? jcs_int(n->addon.modules) : jcs_null(), bad);
+        set(o, "cxx", text(cxx_name(n->addon.cxx)), bad);
+        set(o, "imports_dlopen", jcs_bool(n->addon.imports_dlopen), bad);
+        set(o, "imports_keychain", jcs_bool(n->addon.imports_keychain), bad);
+        for (size_t k = 0; k < n->addon.nrefused; k++) push(refused, text(n->addon.refused[k]), bad);
+        set(o, "refused", refused, bad);
+        set(o, "why", text(n->addon.why), bad);
+        push(a, o, bad);
+    }
+    return a;
+}
+
 static jcs *finding(const ea_finding *f, int *bad) {
     const rule *k = rule_of(f->code);
     jcs *o = jcs_obj();
@@ -246,7 +285,7 @@ int ea_json(const ea_report *r, uint8_t **out, size_t *n) {
     set(o, "payload", payload(r, &bad), &bad);
     set(o, "slices", slices(r, &bad), &bad);
     set(o, "archives", archives(r, &bad), &bad);
-    set(o, "native", jcs_arr(), &bad);
+    set(o, "native", native(r, &bad), &bad);
     set(o, "replaced", jcs_arr(), &bad);
     set(o, "removed", removed, &bad);
     set(o, "unread", unread, &bad);

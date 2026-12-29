@@ -1764,6 +1764,10 @@ const char *mld_symbol_status(const mld_floor *floor, const mld_exports *ex,
     return status;
 }
 
+const char *mld_symbol_status_in(const mld_exports *ex, const char *image_path, const char *symbol) {
+    return ex ? mld_symbol_status(ex->floor, ex, image_path, symbol) : NULL;
+}
+
 typedef struct { int ordinal, weak; char *symbol; size_t seq; } sy_bind;
 typedef struct { sy_bind *b; size_t n, cap; int oom; } sy_binds;
 

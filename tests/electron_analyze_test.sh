@@ -16,9 +16,13 @@ fails=0
 ok() { echo "PASS $1"; }
 bad() { echo "FAIL $1: $2"; fails=$((fails + 1)); }
 
-mkdir -p "$T/inst/bin" "$T/inst/share/drydock/electron" "$T/apps" "$T/out" || exit 1
+mkdir -p "$T/inst/bin" "$T/inst/share/drydock/electron" "$T/inst/share/drydock/loads" \
+  "$T/inst/share/drydock/objc" "$T/inst/share/drydock/resources" "$T/apps" "$T/out" || exit 1
 cp "$DRYDOCK_ELECTRON" "$T/inst/bin/drydock-electron" || exit 1
 ln -s "$ROOT/reference/electron" "$T/inst/share/drydock/electron/reference" || exit 1
+ln -s "$ROOT/reference/loads" "$T/inst/share/drydock/loads/reference" || exit 1
+ln -s "$ROOT/reference/objc" "$T/inst/share/drydock/objc/reference" || exit 1
+ln -s "$ROOT/reference/resources" "$T/inst/share/drydock/resources/reference" || exit 1
 E=$T/inst/bin/drydock-electron
 A=$T/apps
 OUT=$T/out
@@ -112,38 +116,52 @@ grep "$T" "$OUT"/*.json >/dev/null && bad "host paths" "a report has one" || ok 
 
 # --- the summary ---
 first() { l=$(sed -n 1p "$OUT/$1.sum"); [ "$l" = "$2" ] && ok "$1: $2" || bad "$1" "its first line is '$l'"; }
-first plain 'Sample.app: Electron 44.12.2. 0 problems. JavaScript not read (1 file).'
-first by-link 'link.app: Electron 44.12.2. 0 problems. JavaScript not read (1 file).'
-first by-dot 'Sample.app: Electron 44.12.2. 0 problems. JavaScript not read (1 file).'
-first unpacked-missing 'Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file).'
-first unpacked-unlisted 'Sample.app: Electron 44.12.2. 2 problems. JavaScript not read (1 file).'
-first dir-no-pair "Sample.app: Electron, of a version that isn't known. 3 problems. JavaScript not read (1 file)."
+first plain 'Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file).'
+first by-link 'link.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file).'
+first by-dot 'Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file).'
+first unpacked-missing 'Sample.app: Electron 44.12.2. 0 problems, 2 more if the app uses the parts they are in. JavaScript not read (1 file).'
+first unpacked-unlisted 'Sample.app: Electron 44.12.2. 2 problems, 2 more if the app uses the parts they are in. JavaScript not read (1 file).'
+first dir-no-pair "Sample.app: Electron, of a version that isn't known. 3 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file)."
 summary() { cat >"$T/want"; diff "$T/want" "$OUT/$1.sum" >"$T/diff" && ok "$1: the whole summary" || bad "$1" "$(cat "$T/diff")"; }
 summary control <<'S'
-Sample.app: Electron 44.12.2. 1 problem. JavaScript not read (1 file).
+Sample.app: Electron 44.12.2. 1 problem, 1 more if the app uses the parts they are in. JavaScript not read (1 file).
 
 Can be fixed:
   Contents/Resources/app.asar/a\x09b\x1b[1m: On a Mac's disk, "A\x09b\x1b[1m" and "a\x09b\x1b[1m" are one name.
     To fix: Remove the one that the app doesn't use.
+  Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
+    To fix: Resolve the native finding before using this file.
 S
 summary min-11 <<'S'
-Sample.app: Electron 44.12.2. 0 problems. JavaScript not read (1 file).
+Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file).
 
 Conversion changes:
   Contents/Info.plist: LSMinimumSystemVersion asks for macOS 11.0.
     Conversion sets it for 10.9.
+
+Can be fixed:
+  Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
+    To fix: Resolve the native finding before using this file.
 S
 summary node-minor <<'S'
-Sample.app: Electron 44.12.2. 1 problem. JavaScript not read (1 file).
+Sample.app: Electron 44.12.2. 1 problem, 1 more if the app uses the parts they are in. JavaScript not read (1 file).
 
 No fix is known:
   The app was made for Node 24.25.0, and it may run on one as old as 24.24.
+
+Can be fixed:
+  Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
+    To fix: Resolve the native finding before using this file.
 S
 summary update-yml <<'S'
-Sample.app: Electron 44.12.2. 0 problems. JavaScript not read (1 file).
+Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file).
 
 Notes:
   Contents/Resources/app-update.yml: The app may update itself, and an update would replace the converted app.
+
+Can be fixed:
+  Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
+    To fix: Resolve the native finding before using this file.
 S
 
 # --- exits ---
@@ -187,7 +205,7 @@ refused bare 4 'Install Drydock again'
 sh "$HERE/electron/make-app.sh" "$A" huge || exit 1
 rc=0; (ulimit -t 60 && "$E" analyze "$A/huge/Sample.app" >"$OUT/huge.sum" 2>"$OUT/huge.err") || rc=$?
 [ "$rc" = 0 ] || bad huge "exit $rc, $(cat "$OUT/huge.err")"
-first huge 'Sample.app: Electron 44.12.2. 65535 problems, 34464 more if the app uses the parts they are in. JavaScript not read (1 file).'
+first huge 'Sample.app: Electron 44.12.2. 65535 problems, 34465 more if the app uses the parts they are in. JavaScript not read (1 file).'
 [ "$(wc -l <"$OUT/huge.sum")" -lt 30 ] && ok 'huge: a summary to read' || bad huge "$(wc -l <"$OUT/huge.sum") lines"
 
 echo "electron_analyze_test: $fails failure(s)"

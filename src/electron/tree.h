@@ -36,6 +36,8 @@ typedef struct {
     size_t archive;     /* the ASAR that holds it, or ET_NONE */
     size_t twin;        /* a file of X.asar.unpacked: X.asar's entry for it, or ET_NONE */
     size_t packed;      /* what is in a zip, a jar or a .a, however deep */
+    size_t walk_index;  /* same visit's index in vd_inventory when et_visit is its also visitor */
+    size_t source;      /* physical .asar.unpacked member loaned to this ASAR entry, else ET_NONE */
     uint64_t size;
     unsigned char sha256[32];
     mw_kind kind;
@@ -68,6 +70,11 @@ typedef struct {
 
 /* Walks the directory HOST. 0, 1 when it can't be read, -1 out of memory. et_free takes T either way. */
 int  et_read(const char *host, const ec_content *content, et_tree *t);
+/* Build from a caller's walk. Pass et_visit as the walk's visitor, then call et_finish.
+ * This lets the verdict inventory and Electron tree share the same input walk. */
+int  et_begin(const char *host, const ec_content *content, et_tree *t);
+int  et_visit(const mw_member *m, void *ctx);
+int  et_finish(et_tree *t, int walk_result);
 void et_free(et_tree *t);
 
 const char *et_name(const et_member *m);

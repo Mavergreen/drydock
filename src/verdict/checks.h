@@ -53,6 +53,8 @@ void vd_quiet_end(vd_quiet *k);
 #define VD_SAID 5
 int vd_check_arch(vd_ctx *c);      /* 0, or 4 out of memory */
 int vd_check_examined(vd_ctx *c);  /* unexamined and out-of-scope members */
+/* Names for another platform, as the examined check judges them. */
+int vd_other_platform(const char *address, char out[64]);
 int vd_check_skipped(vd_ctx *c);   /* what this run did not check: objc at light depth, each image, Recaulk remedies */
 int vd_check_image(vd_ctx *c);     /* checks 2-5: floor, chained-fixups, format, code-signature; 0, or 4 */
 int vd_check_loads(vd_ctx *c);     /* checks 6 and 7: loads and symbol; c->deps and c->judged too; 0, or 4 */

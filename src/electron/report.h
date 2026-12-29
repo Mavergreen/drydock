@@ -3,15 +3,17 @@
 #define DRYDOCK_ELECTRON_REPORT_H
 
 #include "electron/framework.h"
+#include "electron/addon.h"
 #include "electron/payload.h"
 #include "electron/tree.h"
 
 #include <stdio.h>
 
 typedef enum { EA_SUPPORTED, EA_WILL_ADAPT, EA_UNSUPPORTED, EA_UNRESOLVED, EA_NOTE } ea_outcome;
-typedef struct { ea_outcome outcome; const char *code; char *place, *id, *why; } ea_finding;
+typedef struct { ea_outcome outcome; char *code, *place, *id, *why; } ea_finding;
 typedef struct { size_t member; const char *reason; } ea_removal;
 typedef struct { size_t member; char *text; } ea_evidence;
+typedef struct { size_t member; const char *kind; en_addon addon; ea_outcome outcome; } ea_native;
 
 typedef struct {
     const char *tool;
@@ -24,6 +26,8 @@ typedef struct {
     size_t nevidence;
     ea_removal *removed;    /* by path */
     size_t nremoved, cap_removed;
+    ea_native *native;
+    size_t nnative, cap_native;
     ea_finding *f;
     size_t nf, cap_f;
     size_t javascript;
