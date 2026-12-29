@@ -14,6 +14,7 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,6 +38,17 @@ static void die(const char *msg) {
     exit(1);
 }
 
+/* Keep fixture paths bounded even when the temporary directory is longer than expected. */
+static __attribute__((noinline, format(printf, 3, 4)))
+int checked_format(char *dst, size_t cap, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(dst, cap, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= cap) die("formatted text too long");
+    return n;
+}
+
 static void mk_dir(const char *path) {
     if (mkdir(path, 0700) != 0) die(path);
 }
@@ -52,7 +64,7 @@ static void write_text(const char *path, const char *s) {
 
 static void run_cc(const char *args) {
     char cmd[4096];
-    int n = snprintf(cmd, sizeof cmd, "'%s' %s", cc, args);
+    int n = checked_format(cmd, sizeof cmd, "'%s' %s", cc, args);
     if (n < 0 || (size_t)n >= sizeof cmd) die("cc cmd too long");
     if (system(cmd) != 0) die(cmd);
 }
@@ -176,8 +188,8 @@ static void zip_add_dir(zip_w *z, const char *prefix, const char *dir_path) {
     while ((de = readdir(d)) != NULL) {
         if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
         char fp[1024], zp[1024];
-        snprintf(fp, sizeof fp, "%s/%s", dir_path, de->d_name);
-        snprintf(zp, sizeof zp, "%s/%s", prefix, de->d_name);
+        checked_format(fp, sizeof fp, "%s/%s", dir_path, de->d_name);
+        checked_format(zp, sizeof zp, "%s/%s", prefix, de->d_name);
         struct stat st;
         if (lstat(fp, &st) != 0) die(fp);
         if (S_ISDIR(st.st_mode)) zip_add_dir(z, zp, fp);
@@ -209,7 +221,7 @@ static void zip_close(zip_w *z) {
 typedef struct { int saved, fd; char path[768]; } cap_t;
 static void cap_begin(cap_t *c, const char *name) {
     fflush(stderr);
-    snprintf(c->path, sizeof c->path, "%s/%s.err", tmpdir, name);
+    checked_format(c->path, sizeof c->path, "%s/%s.err", tmpdir, name);
     c->fd = open(c->path, O_RDWR | O_CREAT | O_TRUNC, 0600);
     if (c->fd < 0) die("cap open");
     c->saved = dup(2);
@@ -239,89 +251,89 @@ static void cap_end(cap_t *c, char *buf, size_t bufsz) {
  */
 static void build_app(char *app_path, size_t apsz) {
     char b[768], p[768], args[3500];
-    snprintf(b, sizeof b, "%s/bld", tmpdir);
+    checked_format(b, sizeof b, "%s/bld", tmpdir);
     mk_dir(b);
-    snprintf(app_path, apsz, "%s/App.app", tmpdir);
+    checked_format(app_path, apsz, "%s/App.app", tmpdir);
     mk_dir(app_path);
-    snprintf(p, sizeof p, "%s/Contents", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/MacOS", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Resources", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/App Helper.app", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/App Helper.app/Contents", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/App Helper.app/Contents/MacOS", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/CleanDep.framework", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/CleanDep.framework/Versions", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/CleanDep.framework/Versions/A", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/CleanDep.framework/Versions/A/Resources", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/CleanDep.framework/Versions/A/Libraries", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/ObjcDep.framework", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/ObjcDep.framework/Versions", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/ObjcDep.framework/Versions/A", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/Both.framework", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/Both.framework/Versions", app_path); mk_dir(p);
-    snprintf(p, sizeof p, "%s/Contents/Frameworks/Both.framework/Versions/A", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/MacOS", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Resources", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/App Helper.app", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/App Helper.app/Contents", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/App Helper.app/Contents/MacOS", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/CleanDep.framework", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/CleanDep.framework/Versions", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/CleanDep.framework/Versions/A", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/CleanDep.framework/Versions/A/Resources", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/CleanDep.framework/Versions/A/Libraries", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/ObjcDep.framework", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/ObjcDep.framework/Versions", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/ObjcDep.framework/Versions/A", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/Both.framework", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/Both.framework/Versions", app_path); mk_dir(p);
+    checked_format(p, sizeof p, "%s/Contents/Frameworks/Both.framework/Versions/A", app_path); mk_dir(p);
 
-    snprintf(p, sizeof p, "%s/Contents/Info.plist", app_path);
+    checked_format(p, sizeof p, "%s/Contents/Info.plist", app_path);
     write_text(p, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                   "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
                   "<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>App</string></dict></plist>\n");
 
-    snprintf(p, sizeof p, "%s/cleandep.c", b); write_text(p, "int CleanDep(void) { return 1; }\n");
-    snprintf(p, sizeof p, "%s/kept.c", b);     write_text(p, "int Kept(void) { return 2; }\n");
-    snprintf(p, sizeof p, "%s/both.c", b);     write_text(p, "int Both(void) { return 3; }\n");
-    snprintf(p, sizeof p, "%s/shipit.c", b);   write_text(p, "int main(void) { return 0; }\n");
-    snprintf(p, sizeof p, "%s/objcdep.c", b);
+    checked_format(p, sizeof p, "%s/cleandep.c", b); write_text(p, "int CleanDep(void) { return 1; }\n");
+    checked_format(p, sizeof p, "%s/kept.c", b);     write_text(p, "int Kept(void) { return 2; }\n");
+    checked_format(p, sizeof p, "%s/both.c", b);     write_text(p, "int Both(void) { return 3; }\n");
+    checked_format(p, sizeof p, "%s/shipit.c", b);   write_text(p, "int main(void) { return 0; }\n");
+    checked_format(p, sizeof p, "%s/objcdep.c", b);
     write_text(p, "#include <objc/runtime.h>\n#include <objc/message.h>\n"
                   "int ObjcDep(void) { return ((void *(*)(void *, SEL))objc_msgSend)((void *)objc_getClass(\"NSVisualEffectView\"), sel_registerName(\"new\")) != 0; }\n");
-    snprintf(p, sizeof p, "%s/addon.c", b);
+    checked_format(p, sizeof p, "%s/addon.c", b);
     write_text(p, "#include <objc/runtime.h>\n#include <objc/message.h>\n"
                   "int addon(void) { return ((void *(*)(void *, SEL))objc_msgSend)((void *)objc_getClass(\"NSVisualEffectView\"), sel_registerName(\"new\")) != 0; }\n");
-    snprintf(p, sizeof p, "%s/ef.c", b);
+    checked_format(p, sizeof p, "%s/ef.c", b);
     write_text(p, "int CleanDep(void); int ObjcDep(void); int Both(void);\n"
                   "int ef(void) { return CleanDep() + ObjcDep() + Both(); }\n");
-    snprintf(p, sizeof p, "%s/helper.c", b);
+    checked_format(p, sizeof p, "%s/helper.c", b);
     write_text(p, "int ef(void); int main(void) { return ef(); }\n");
-    snprintf(p, sizeof p, "%s/main.c", b);
+    checked_format(p, sizeof p, "%s/main.c", b);
     write_text(p, "int ef(void); int Both(void); int Kept(void);\n"
                   "int main(void) { return ef() + Both() + Kept(); }\n");
 
     const char *fw_fmt = "'%s/Contents/Frameworks/%s'";
     char cleandep[768], kept[768], both[768], shipit[768], objcdep[768], ef[768], helper[768], mainbin[768], addon[768];
-    snprintf(cleandep, sizeof cleandep, fw_fmt, app_path, "CleanDep.framework/Versions/A/CleanDep");
-    snprintf(kept, sizeof kept, fw_fmt, app_path, "CleanDep.framework/Versions/A/Libraries/Kept.dylib");
-    snprintf(shipit, sizeof shipit, fw_fmt, app_path, "CleanDep.framework/Versions/A/Resources/ShipIt");
-    snprintf(objcdep, sizeof objcdep, fw_fmt, app_path, "ObjcDep.framework/Versions/A/ObjcDep");
-    snprintf(both, sizeof both, fw_fmt, app_path, "Both.framework/Versions/A/Both");
-    snprintf(ef, sizeof ef, fw_fmt, app_path, "Electron Framework.framework/Versions/A/Electron Framework");
-    snprintf(helper, sizeof helper, fw_fmt, app_path, "App Helper.app/Contents/MacOS/App Helper");
-    snprintf(mainbin, sizeof mainbin, "'%s/Contents/MacOS/App'", app_path);
-    snprintf(addon, sizeof addon, "'%s/Contents/Resources/addon.node'", app_path);
+    checked_format(cleandep, sizeof cleandep, fw_fmt, app_path, "CleanDep.framework/Versions/A/CleanDep");
+    checked_format(kept, sizeof kept, fw_fmt, app_path, "CleanDep.framework/Versions/A/Libraries/Kept.dylib");
+    checked_format(shipit, sizeof shipit, fw_fmt, app_path, "CleanDep.framework/Versions/A/Resources/ShipIt");
+    checked_format(objcdep, sizeof objcdep, fw_fmt, app_path, "ObjcDep.framework/Versions/A/ObjcDep");
+    checked_format(both, sizeof both, fw_fmt, app_path, "Both.framework/Versions/A/Both");
+    checked_format(ef, sizeof ef, fw_fmt, app_path, "Electron Framework.framework/Versions/A/Electron Framework");
+    checked_format(helper, sizeof helper, fw_fmt, app_path, "App Helper.app/Contents/MacOS/App Helper");
+    checked_format(mainbin, sizeof mainbin, "'%s/Contents/MacOS/App'", app_path);
+    checked_format(addon, sizeof addon, "'%s/Contents/Resources/addon.node'", app_path);
 
-    snprintf(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/CleanDep.framework/Versions/A/CleanDep' -o %s '%s/cleandep.c'", cleandep, b);
+    checked_format(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/CleanDep.framework/Versions/A/CleanDep' -o %s '%s/cleandep.c'", cleandep, b);
     run_cc(args);
-    snprintf(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/CleanDep.framework/Versions/A/Libraries/Kept.dylib' -o %s '%s/kept.c'", kept, b);
+    checked_format(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/CleanDep.framework/Versions/A/Libraries/Kept.dylib' -o %s '%s/kept.c'", kept, b);
     run_cc(args);
-    snprintf(args, sizeof args, "-O1 -o %s '%s/shipit.c'", shipit, b);
+    checked_format(args, sizeof args, "-O1 -o %s '%s/shipit.c'", shipit, b);
     run_cc(args);
-    snprintf(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/ObjcDep.framework/Versions/A/ObjcDep' -o %s '%s/objcdep.c' -lobjc", objcdep, b);
+    checked_format(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/ObjcDep.framework/Versions/A/ObjcDep' -o %s '%s/objcdep.c' -lobjc", objcdep, b);
     run_cc(args);
-    snprintf(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/Both.framework/Versions/A/Both' -o %s '%s/both.c'", both, b);
+    checked_format(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/Both.framework/Versions/A/Both' -o %s '%s/both.c'", both, b);
     run_cc(args);
-    snprintf(args, sizeof args, "-O1 -mmacosx-version-min=12.0 -Wl,-fixup_chains -dynamiclib "
+    checked_format(args, sizeof args, "-O1 -mmacosx-version-min=12.0 -Wl,-fixup_chains -dynamiclib "
                                 "-install_name '@rpath/Electron Framework.framework/Versions/A/Electron Framework' "
                                 "-o %s '%s/ef.c' %s %s %s", ef, b, cleandep, objcdep, both);
     run_cc(args);
-    snprintf(args, sizeof args, "-O1 -mmacosx-version-min=12.0 -Wl,-fixup_chains -o %s '%s/helper.c' %s -Wl,-rpath,@executable_path/../../..",
+    checked_format(args, sizeof args, "-O1 -mmacosx-version-min=12.0 -Wl,-fixup_chains -o %s '%s/helper.c' %s -Wl,-rpath,@executable_path/../../..",
              helper, b, ef);
     run_cc(args);
-    snprintf(args, sizeof args, "-O1 -o %s '%s/main.c' %s %s %s -Wl,-rpath,@executable_path/../Frameworks",
+    checked_format(args, sizeof args, "-O1 -o %s '%s/main.c' %s %s %s -Wl,-rpath,@executable_path/../Frameworks",
              mainbin, b, ef, both, kept);
     run_cc(args);
-    snprintf(args, sizeof args, "-O1 -bundle -o %s '%s/addon.c' -lobjc", addon, b);
+    checked_format(args, sizeof args, "-O1 -bundle -o %s '%s/addon.c' -lobjc", addon, b);
     run_cc(args);
 }
 
@@ -354,7 +366,7 @@ static void also_free(also_rec *r) {
 /* Verify no C source in src/verdict hardcodes fprintf(stderr, "drydock-verdict. */
 static void check_source_messages(void) {
     char dirp[768];
-    snprintf(dirp, sizeof dirp, "%s/src/verdict", root);
+    checked_format(dirp, sizeof dirp, "%s/src/verdict", root);
     DIR *d = opendir(dirp);
     if (!d) die(dirp);
     int hits = 0;
@@ -364,7 +376,7 @@ static void check_source_messages(void) {
         size_t l = strlen(e->d_name);
         if (l < 3 || strcmp(e->d_name + l - 2, ".c")) continue;
         char fp[1024];
-        snprintf(fp, sizeof fp, "%s/%s", dirp, e->d_name);
+        checked_format(fp, sizeof fp, "%s/%s", dirp, e->d_name);
         FILE *f = fopen(fp, "r");
         if (!f) die(fp);
         char line[2048];
@@ -374,7 +386,7 @@ static void check_source_messages(void) {
             if (strstr(line, "fprintf(stderr") && strstr(line, "\"drydock-verdict")) {
                 hits++;
                 size_t hl = strlen(hit_list);
-                snprintf(hit_list + hl, sizeof hit_list - hl, "%s:%d ", e->d_name, ln);
+                checked_format(hit_list + hl, sizeof hit_list - hl, "%s:%d ", e->d_name, ln);
             }
         }
         fclose(f);
@@ -414,7 +426,7 @@ static void check_tool_stderr(const char *app_path) {
 
     /* 3. vd_run: bad executable (check_loads.c -- non-Mach-O file) */
     char txt[768];
-    snprintf(txt, sizeof txt, "%s/not-macho.txt", tmpdir);
+    checked_format(txt, sizeof txt, "%s/not-macho.txt", tmpdir);
     write_text(txt, "hello\n");
     memset(&o, 0, sizeof o);
     o.tool = TNAME;
@@ -433,7 +445,7 @@ static void check_tool_stderr(const char *app_path) {
     /* 4. inventory.c: bad TMPDIR stage creation */
     char oldtmp[768] = "";
     const char *prev = getenv("TMPDIR");
-    if (prev) snprintf(oldtmp, sizeof oldtmp, "%s", prev);
+    if (prev) checked_format(oldtmp, sizeof oldtmp, "%s", prev);
     setenv("TMPDIR", "/nonexistent/stage-parent", 1);
     memset(&o, 0, sizeof o);
     o.tool = TNAME;
@@ -450,7 +462,7 @@ static void check_tool_stderr(const char *app_path) {
     vd_inventory inv;
     memset(&inv, 0, sizeof inv);
     char nowhere[768];
-    snprintf(nowhere, sizeof nowhere, "%s/no-stage", tmpdir);
+    checked_format(nowhere, sizeof nowhere, "%s/no-stage", tmpdir);
     inv.stage = nowhere;
     vd_ctx c;
     memset(&c, 0, sizeof c);
@@ -508,13 +520,13 @@ int main(int argc, char **argv) {
     root = argv[1];
     cc = getenv("CC");
     if (!cc || !*cc) die("CC not set (run through tests/lib/toolchain.sh)");
-    snprintf(floor_path, sizeof floor_path, "%s/reference/loads/floor.tsv", root);
-    snprintf(exports_path, sizeof exports_path, "%s/reference/loads/exports.tsv.gz", root);
-    snprintf(objc_refs, sizeof objc_refs, "%s/reference/objc", root);
-    snprintf(res_refs, sizeof res_refs, "%s/reference/resources", root);
+    checked_format(floor_path, sizeof floor_path, "%s/reference/loads/floor.tsv", root);
+    checked_format(exports_path, sizeof exports_path, "%s/reference/loads/exports.tsv.gz", root);
+    checked_format(objc_refs, sizeof objc_refs, "%s/reference/objc", root);
+    checked_format(res_refs, sizeof res_refs, "%s/reference/resources", root);
 
     const char *tmp = getenv("TMPDIR");
-    snprintf(tmpdir, sizeof tmpdir, "%s/verdict-run-test.XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    checked_format(tmpdir, sizeof tmpdir, "%s/verdict-run-test.XXXXXX", tmp && *tmp ? tmp : "/tmp");
     if (!mkdtemp(tmpdir)) die("mkdtemp");
 
     char app[768];
@@ -641,7 +653,7 @@ int main(int argc, char **argv) {
     /* ---- Case 3: broken zip beside the app: only_electron is STILL VD_EL_YES ---- */
     {
         char bzip[768];
-        snprintf(bzip, sizeof bzip, "%s/Contents/Resources/broken.zip", app);
+        checked_format(bzip, sizeof bzip, "%s/Contents/Resources/broken.zip", app);
         write_bytes(bzip, "PK\003\004bad", 7);
         vd_run_opts o = { "drydock-electron", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 1, NULL, NULL };
         vd_run_result res;
@@ -662,10 +674,10 @@ int main(int argc, char **argv) {
     /* ---- Case 4: image whose load commands cannot be read: VD_EL_UNKNOWN ---- */
     {
         char badimg[768], src[768], cmd[2048];
-        snprintf(src, sizeof src, "%s/bld/bad.c", tmpdir);
+        checked_format(src, sizeof src, "%s/bld/bad.c", tmpdir);
         write_text(src, "int bad(void) { return 0; }\n");
-        snprintf(badimg, sizeof badimg, "%s/Contents/Resources/bad.node", app);
-        snprintf(cmd, sizeof cmd, "-O1 -bundle -o '%s' '%s'", badimg, src);
+        checked_format(badimg, sizeof badimg, "%s/Contents/Resources/bad.node", app);
+        checked_format(cmd, sizeof cmd, "-O1 -bundle -o '%s' '%s'", badimg, src);
         run_cc(cmd);
         corrupt_nsects(badimg);
 
@@ -703,14 +715,14 @@ int main(int argc, char **argv) {
      * Helper sorting before Electron Framework is not lowered under electron_left_out=1 ---- */
     {
         char azip[768], sb_src[768], sb_dst[768];
-        snprintf(azip, sizeof azip, "%s/App.zip", tmpdir);
+        checked_format(azip, sizeof azip, "%s/App.zip", tmpdir);
         zip_w zw;
         zip_open(&zw, azip);
         zip_add_dir(&zw, "App.app", app);
         static const char *const sbf[] = { "Info.plist", "DDFixtureScene.nib", "Svc-aa-001-view-Svw-aa-003.nib" };
         for (size_t k = 0; k < sizeof sbf / sizeof *sbf; k++) {
-            snprintf(sb_src, sizeof sb_src, "%s/tests/resources/fixtures/nib/Main.storyboardc/%s", root, sbf[k]);
-            snprintf(sb_dst, sizeof sb_dst, "App.app/Contents/Frameworks/ObjcDep.framework/Versions/A/Resources/Main.storyboardc/%s", sbf[k]);
+            checked_format(sb_src, sizeof sb_src, "%s/tests/resources/fixtures/nib/Main.storyboardc/%s", root, sbf[k]);
+            checked_format(sb_dst, sizeof sb_dst, "App.app/Contents/Frameworks/ObjcDep.framework/Versions/A/Resources/Main.storyboardc/%s", sbf[k]);
             zip_add_file(&zw, sb_dst, sb_src);
         }
         zip_close(&zw);
@@ -739,13 +751,13 @@ int main(int argc, char **argv) {
 
         /* Control for #3: a non-Electron app with a Helper app still lowers its Helper under electron_left_out=1. */
         char plain[768], pp[768], args[2048];
-        snprintf(plain, sizeof plain, "%s/Plain.app", tmpdir); mk_dir(plain);
-        snprintf(pp, sizeof pp, "%s/Contents", plain); mk_dir(pp);
-        snprintf(pp, sizeof pp, "%s/Contents/Frameworks", plain); mk_dir(pp);
-        snprintf(pp, sizeof pp, "%s/Contents/Frameworks/Plain Helper.app", plain); mk_dir(pp);
-        snprintf(pp, sizeof pp, "%s/Contents/Frameworks/Plain Helper.app/Contents", plain); mk_dir(pp);
-        snprintf(pp, sizeof pp, "%s/Contents/Frameworks/Plain Helper.app/Contents/MacOS", plain); mk_dir(pp);
-        snprintf(args, sizeof args, "-O1 -mmacosx-version-min=12.0 -Wl,-fixup_chains -o '%s/Contents/Frameworks/Plain Helper.app/Contents/MacOS/Plain Helper' '%s/bld/shipit.c'", plain, tmpdir);
+        checked_format(plain, sizeof plain, "%s/Plain.app", tmpdir); mk_dir(plain);
+        checked_format(pp, sizeof pp, "%s/Contents", plain); mk_dir(pp);
+        checked_format(pp, sizeof pp, "%s/Contents/Frameworks", plain); mk_dir(pp);
+        checked_format(pp, sizeof pp, "%s/Contents/Frameworks/Plain Helper.app", plain); mk_dir(pp);
+        checked_format(pp, sizeof pp, "%s/Contents/Frameworks/Plain Helper.app/Contents", plain); mk_dir(pp);
+        checked_format(pp, sizeof pp, "%s/Contents/Frameworks/Plain Helper.app/Contents/MacOS", plain); mk_dir(pp);
+        checked_format(args, sizeof args, "-O1 -mmacosx-version-min=12.0 -Wl,-fixup_chains -o '%s/Contents/Frameworks/Plain Helper.app/Contents/MacOS/Plain Helper' '%s/bld/shipit.c'", plain, tmpdir);
         run_cc(args);
         const char *pin[1] = { plain };
         rc = vd_run(pin, 1, NULL, &o, &res);
@@ -758,46 +770,46 @@ int main(int argc, char **argv) {
     /* ---- Case 7 (review #2): nested Electron app attributes each citation to its own app ---- */
     {
         char outer[768], inner[768], p[768], args[3500];
-        snprintf(outer, sizeof outer, "%s/Outer.app", tmpdir); mk_dir(outer);
-        snprintf(p, sizeof p, "%s/Contents", outer); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/MacOS", outer); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks", outer); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework", outer); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions", outer); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A", outer); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks/OuterDep.framework", outer); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks/OuterDep.framework/Versions", outer); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks/OuterDep.framework/Versions/A", outer); mk_dir(p);
-        snprintf(inner, sizeof inner, "%s/Contents/Frameworks/Inner.app", outer); mk_dir(inner);
-        snprintf(p, sizeof p, "%s/Contents", inner); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/MacOS", inner); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks", inner); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework", inner); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions", inner); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A", inner); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks/InnerDep.framework", inner); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks/InnerDep.framework/Versions", inner); mk_dir(p);
-        snprintf(p, sizeof p, "%s/Contents/Frameworks/InnerDep.framework/Versions/A", inner); mk_dir(p);
+        checked_format(outer, sizeof outer, "%s/Outer.app", tmpdir); mk_dir(outer);
+        checked_format(p, sizeof p, "%s/Contents", outer); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/MacOS", outer); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks", outer); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework", outer); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions", outer); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A", outer); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks/OuterDep.framework", outer); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks/OuterDep.framework/Versions", outer); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks/OuterDep.framework/Versions/A", outer); mk_dir(p);
+        checked_format(inner, sizeof inner, "%s/Contents/Frameworks/Inner.app", outer); mk_dir(inner);
+        checked_format(p, sizeof p, "%s/Contents", inner); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/MacOS", inner); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks", inner); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework", inner); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions", inner); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A", inner); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks/InnerDep.framework", inner); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks/InnerDep.framework/Versions", inner); mk_dir(p);
+        checked_format(p, sizeof p, "%s/Contents/Frameworks/InnerDep.framework/Versions/A", inner); mk_dir(p);
 
-        snprintf(p, sizeof p, "%s/bld/odep.c", tmpdir); write_text(p, "int ODep(void) { return 1; }\n");
-        snprintf(p, sizeof p, "%s/bld/idep.c", tmpdir); write_text(p, "int IDep(void) { return 2; }\n");
-        snprintf(p, sizeof p, "%s/bld/oef.c", tmpdir);  write_text(p, "int ODep(void); int oef(void) { return ODep(); }\n");
-        snprintf(p, sizeof p, "%s/bld/ief.c", tmpdir);  write_text(p, "int IDep(void); int ief(void) { return IDep(); }\n");
-        snprintf(p, sizeof p, "%s/bld/om.c", tmpdir);   write_text(p, "int oef(void); int main(void) { return oef(); }\n");
-        snprintf(p, sizeof p, "%s/bld/im.c", tmpdir);   write_text(p, "int ief(void); int main(void) { return ief(); }\n");
+        checked_format(p, sizeof p, "%s/bld/odep.c", tmpdir); write_text(p, "int ODep(void) { return 1; }\n");
+        checked_format(p, sizeof p, "%s/bld/idep.c", tmpdir); write_text(p, "int IDep(void) { return 2; }\n");
+        checked_format(p, sizeof p, "%s/bld/oef.c", tmpdir);  write_text(p, "int ODep(void); int oef(void) { return ODep(); }\n");
+        checked_format(p, sizeof p, "%s/bld/ief.c", tmpdir);  write_text(p, "int IDep(void); int ief(void) { return IDep(); }\n");
+        checked_format(p, sizeof p, "%s/bld/om.c", tmpdir);   write_text(p, "int oef(void); int main(void) { return oef(); }\n");
+        checked_format(p, sizeof p, "%s/bld/im.c", tmpdir);   write_text(p, "int ief(void); int main(void) { return ief(); }\n");
 
         char odep[768], idep[768], oef[768], ief[768];
-        snprintf(odep, sizeof odep, "%s/Contents/Frameworks/OuterDep.framework/Versions/A/OuterDep", outer);
-        snprintf(idep, sizeof idep, "%s/Contents/Frameworks/InnerDep.framework/Versions/A/InnerDep", inner);
-        snprintf(oef, sizeof oef, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework", outer);
-        snprintf(ief, sizeof ief, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework", inner);
+        checked_format(odep, sizeof odep, "%s/Contents/Frameworks/OuterDep.framework/Versions/A/OuterDep", outer);
+        checked_format(idep, sizeof idep, "%s/Contents/Frameworks/InnerDep.framework/Versions/A/InnerDep", inner);
+        checked_format(oef, sizeof oef, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework", outer);
+        checked_format(ief, sizeof ief, "%s/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework", inner);
 
-        snprintf(args, sizeof args, "-O1 -mmacosx-version-min=11.0 -dynamiclib -install_name '@rpath/OuterDep.framework/Versions/A/OuterDep' -o '%s' '%s/bld/odep.c'", odep, tmpdir); run_cc(args);
-        snprintf(args, sizeof args, "-O1 -mmacosx-version-min=11.0 -dynamiclib -install_name '@rpath/InnerDep.framework/Versions/A/InnerDep' -o '%s' '%s/bld/idep.c'", idep, tmpdir); run_cc(args);
-        snprintf(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/Electron Framework.framework/Versions/A/Electron Framework' -o '%s' '%s/bld/oef.c' '%s'", oef, tmpdir, odep); run_cc(args);
-        snprintf(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/Electron Framework.framework/Versions/A/Electron Framework' -o '%s' '%s/bld/ief.c' '%s'", ief, tmpdir, idep); run_cc(args);
-        snprintf(args, sizeof args, "-O1 -o '%s/Contents/MacOS/Outer' '%s/bld/om.c' '%s' -Wl,-rpath,@executable_path/../Frameworks", outer, tmpdir, oef); run_cc(args);
-        snprintf(args, sizeof args, "-O1 -o '%s/Contents/MacOS/Inner' '%s/bld/im.c' '%s' -Wl,-rpath,@executable_path/../Frameworks", inner, tmpdir, ief); run_cc(args);
+        checked_format(args, sizeof args, "-O1 -mmacosx-version-min=11.0 -dynamiclib -install_name '@rpath/OuterDep.framework/Versions/A/OuterDep' -o '%s' '%s/bld/odep.c'", odep, tmpdir); run_cc(args);
+        checked_format(args, sizeof args, "-O1 -mmacosx-version-min=11.0 -dynamiclib -install_name '@rpath/InnerDep.framework/Versions/A/InnerDep' -o '%s' '%s/bld/idep.c'", idep, tmpdir); run_cc(args);
+        checked_format(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/Electron Framework.framework/Versions/A/Electron Framework' -o '%s' '%s/bld/oef.c' '%s'", oef, tmpdir, odep); run_cc(args);
+        checked_format(args, sizeof args, "-O1 -dynamiclib -install_name '@rpath/Electron Framework.framework/Versions/A/Electron Framework' -o '%s' '%s/bld/ief.c' '%s'", ief, tmpdir, idep); run_cc(args);
+        checked_format(args, sizeof args, "-O1 -o '%s/Contents/MacOS/Outer' '%s/bld/om.c' '%s' -Wl,-rpath,@executable_path/../Frameworks", outer, tmpdir, oef); run_cc(args);
+        checked_format(args, sizeof args, "-O1 -o '%s/Contents/MacOS/Inner' '%s/bld/im.c' '%s' -Wl,-rpath,@executable_path/../Frameworks", inner, tmpdir, ief); run_cc(args);
 
         const char *oin[1] = { outer };
         vd_run_opts o = { "drydock-verdict", floor_path, exports_path, objc_refs, res_refs, NULL, NULL, 0, 0, NULL, NULL };
@@ -817,13 +829,13 @@ int main(int argc, char **argv) {
     /* ---- Case 8 (review #4): valid zip inside Electron app containing malformed Mach-O does not blind graph ---- */
     {
         char badm[768], src[768], vzip[768], cmd[2048];
-        snprintf(src, sizeof src, "%s/bld/badzip.c", tmpdir);
+        checked_format(src, sizeof src, "%s/bld/badzip.c", tmpdir);
         write_text(src, "int badzip(void) { return 0; }\n");
-        snprintf(badm, sizeof badm, "%s/bld/bad.dylib", tmpdir);
-        snprintf(cmd, sizeof cmd, "-O1 -dynamiclib -o '%s' '%s'", badm, src);
+        checked_format(badm, sizeof badm, "%s/bld/bad.dylib", tmpdir);
+        checked_format(cmd, sizeof cmd, "-O1 -dynamiclib -o '%s' '%s'", badm, src);
         run_cc(cmd);
         corrupt_nsects(badm);
-        snprintf(vzip, sizeof vzip, "%s/Contents/Resources/valid.zip", app);
+        checked_format(vzip, sizeof vzip, "%s/Contents/Resources/valid.zip", app);
         zip_w zw;
         zip_open(&zw, vzip);
         zip_add_file(&zw, "bad.dylib", badm);
@@ -845,7 +857,7 @@ int main(int argc, char **argv) {
     /* ---- Case 9 (review #5): vd_run_result is movable by value without dangling meta pointers ---- */
     {
         char exe[768];
-        snprintf(exe, sizeof exe, "%s/Contents/MacOS/App", app);
+        checked_format(exe, sizeof exe, "%s/Contents/MacOS/App", app);
         vd_run_opts o = { "drydock-verdict", floor_path, exports_path, objc_refs, res_refs, NULL, exe, 1, 1, NULL, NULL };
         vd_run_result orig, moved;
         int rc = vd_run(inputs, 1, NULL, &o, &orig);
@@ -899,7 +911,7 @@ int main(int argc, char **argv) {
     }
 
     char rm[768];
-    snprintf(rm, sizeof rm, "rm -rf '%s'", tmpdir);
+    checked_format(rm, sizeof rm, "rm -rf '%s'", tmpdir);
     if (system(rm) != 0) fails++;
     printf("verdict_run_test: %d failure(s)\n", fails);
     if (fails) return 1;
