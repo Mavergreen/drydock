@@ -4,7 +4,8 @@ set -eu
 : "${DRYDOCK_ELECTRON_ADDON_DRIVER:?CTest names the built driver}"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/electron-addon.XXXXXX")
-trap 'rm -rf "$T"' EXIT HUP INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 . "$ROOT/tests/lib/toolchain.sh"
 
 cat > "$T/napi3.c" <<'E'
@@ -190,4 +191,5 @@ run exe_ordinal exe_ordinal "@rpath/libtiny.dylib=$T/libtiny.dylib"
 has exe_ordinal kind=refused
 has exe_ordinal refused=_SSL_new
 [ "$fails" -eq 0 ] || exit 1
-echo 'PASS electron_addon_test'
+passed=1
+echo 'PASS: electron_addon_test.sh'

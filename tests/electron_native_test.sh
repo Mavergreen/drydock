@@ -4,7 +4,8 @@ set -eu
 : "${DRYDOCK_ELECTRON:?CTest names the built tool}"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/electron-native.XXXXXX")
-trap 'rm -rf "$T"' EXIT HUP INT TERM
+passed=
+trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT
 . "$ROOT/tests/lib/toolchain.sh"
 mkdir -p "$T/inst/bin" "$T/inst/share/drydock/electron" "$T/inst/share/drydock/loads" \
   "$T/inst/share/drydock/objc" "$T/inst/share/drydock/resources"
@@ -191,3 +192,5 @@ assert len(findings) == 1 and findings[0]['code'] == 'node-addon-lookup' \
        and findings[0]['id'] == 'cap:node-addon-lookup', findings
 print('PASS electron_native_test')
 PY
+passed=1
+echo 'PASS: electron_native_test.sh'
