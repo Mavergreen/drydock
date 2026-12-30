@@ -33,7 +33,7 @@ for e in $CORPUS; do
   [ "$rc" = "$x" ] || fail "$n: analyze exited $rc, want $x: $(tail -3 "$T/err")"
   want=$(row "$n" "$PAR/digests.tsv") got=$(sha "$T/$n.json")
   if [ "$got" != "$want" ]; then
-    echo "FAIL: $n: its report's sha256 is $got here, and digests.tsv says $want. The fixtures are committed under tests/objc/parity/, built on 10.9, so that reports are compared on identical inputs whatever host compiler is installed: a mismatch means the analyzer's report changed, or a committed object did. To regenerate them, rebuild on 10.9 (objc_parity_build.sh builds them), commit the objects, then regenerate digests.tsv in a commit that says what changed" >&2
+    echo "FAIL: $n: its report's sha256 is $got here, and digests.tsv says $want. The fixtures are committed under tests/objc/parity/, built on 10.9, so that reports are compared on identical inputs whatever host compiler is installed: a mismatch means the analyzer, a committed object, or the reference manifest changed. Review the old and new reports; if an object changed, rebuild it on 10.9. Then update digests.tsv in a commit that says what changed" >&2
     bad=1; continue
   fi
   echo "PASS: $n: report $got"
