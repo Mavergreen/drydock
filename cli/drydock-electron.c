@@ -3,7 +3,7 @@
  *
  *   drydock-electron analyze [--report NEW_FILE] [--] APP
  *     prints a summary, and with --report writes everything as RFC 8785 JSON to a new file. Exit 0 the app was
- *     inspected; 2 usage; 4 it couldn't be; 5 the summary or the report couldn't be written.
+ *     inspected; 2 usage; 4 it couldn't be; 5 inspection work failed or output couldn't be written.
  */
 /* platform: realpath and link under -std=c99: _XOPEN_SOURCE on glibc, _DARWIN_C_SOURCE keeps the rest visible on a Mac */
 #define _XOPEN_SOURCE 700

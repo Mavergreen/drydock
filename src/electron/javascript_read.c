@@ -16,6 +16,7 @@
 void *(*ej_read_alloc)(size_t) = malloc;
 #ifdef EJ_READ_TEST_HOOK
 void (*ej_read_before_source)(size_t);
+int ej_read_fail_restore;
 #endif
 
 typedef struct { int fd; size_t member, bad_member; struct stat st; } read_cache;
@@ -35,6 +36,24 @@ static int same_file(const struct stat *a, const struct stat *b) {
 static void cache_close(read_cache *c) {
     if (c->fd >= 0) close(c->fd);
     c->fd = -1;
+}
+
+static int restore_cwd(int *saved) {
+#ifdef EJ_READ_TEST_HOOK
+    if (ej_read_fail_restore) {
+        int backup = dup(*saved);
+        if (backup >= 0) {
+            int closed = *saved;
+            close(closed);
+            *saved = -1;
+            int failed = fchdir(closed);
+            int recovered = fchdir(backup);
+            close(backup);
+            return failed || recovered ? -1 : 0;
+        }
+    }
+#endif
+    return fchdir(*saved);
 }
 
 /* The caller is single threaded while this helper temporarily changes cwd. */
@@ -82,7 +101,7 @@ static int open_member(const et_tree *t, size_t member, int *out, const char **w
     fd = parent; parent = -1;
     result = 0;
  done:
-    if (saved >= 0 && fchdir(saved)) result = -2;
+    if (saved >= 0 && restore_cwd(&saved)) result = -2;
     if (saved >= 0) close(saved);
     if (parent >= 0) close(parent);
     free(chain);
@@ -325,6 +344,9 @@ int ej_read_sources(const et_tree *t, ej_inventory *v, size_t limit) {
     memset(&cache, 0, sizeof cache);
     cache.fd = -1;
     cache.bad_member = ET_NONE;
+#ifdef EJ_READ_TEST_HOOK
+    if (getenv("DRYDOCK_EJ_FAIL_RESTORE")) ej_read_fail_restore = 1;
+#endif
     if (limit > EJ_SOURCE_MAX) limit = EJ_SOURCE_MAX;
     for (size_t i = 0; i < v->n; i++) {
 #ifdef EJ_READ_TEST_HOOK

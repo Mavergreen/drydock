@@ -10,6 +10,7 @@
 
 extern void *(*ej_read_alloc)(size_t);
 extern void (*ej_read_before_source)(size_t);
+extern int ej_read_fail_restore;
 static void *no_memory(size_t n) { (void)n; return NULL; }
 
 static void digest(const void *p, size_t n, unsigned char out[32]) { CC_SHA256(p, (CC_LONG)n, out); }
@@ -95,6 +96,13 @@ int main(void) {
     char after_load[1024];
     assert(getcwd(after_load, sizeof after_load) && !strcmp(after_load, cwd));
     ej_loaded_free(&loaded);
+    ej_read_fail_restore = 1;
+    assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_WORK);
+    ej_loaded_free(&loaded);
+    assert(getcwd(after_load, sizeof after_load) && !strcmp(after_load, cwd));
+    assert(ej_read_sources(&t, &v, 2) == EJ_LOAD_WORK);
+    assert(getcwd(after_load, sizeof after_load) && !strcmp(after_load, cwd));
+    ej_read_fail_restore = 0;
     ej_read_alloc = no_memory;
     assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_NOMEM);
     ej_loaded_free(&loaded);

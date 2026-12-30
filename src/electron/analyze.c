@@ -741,6 +741,11 @@ static int refuse(const char *app, const char *why) {
     return 4;
 }
 
+static int refuse_work(const char *app, const char *why) {
+    fprintf(stderr, "drydock-electron: %s: %s\n", app, why);
+    return 5;
+}
+
 static int by_member(const void *a, const void *b, const et_tree *t) {
     return strcmp(t->m[((const ea_removal *)a)->member].path, t->m[((const ea_removal *)b)->member].path);
 }
@@ -829,6 +834,6 @@ int ea_analyze(const ea_opts *o, ea_report *r) {
     }
     rc = analyze(r, &verdict);
     vd_run_free(&verdict);
-    if (rc == -2) return refuse(o->app, "source reading could not preserve the working directory.");
+    if (rc == -2) return refuse_work(o->app, "source reading could not preserve the working directory.");
     return rc ? refuse(o->app, "out of memory.") : 0;
 }
