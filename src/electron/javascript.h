@@ -1,4 +1,4 @@
-/* javascript.h -- potential JavaScript sources in the chosen Electron payload. */
+/* javascript.h -- potential JavaScript sources retained in an Electron app. */
 #ifndef DRYDOCK_ELECTRON_JAVASCRIPT_H
 #define DRYDOCK_ELECTRON_JAVASCRIPT_H
 
