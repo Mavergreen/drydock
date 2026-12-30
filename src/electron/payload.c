@@ -177,6 +177,10 @@ static int find_main(const et_tree *t, const char *version, ep_payload *p) {
         snprintf(p->why, sizeof p->why, "The main script in package.json isn't text, and this Electron may not start with it.");
         return 0;
     }
+    p->main_request = strdup(main);
+    p->main_attempt = malloc(strlen(root) + strlen(main) + 2);
+    if (!p->main_request || !p->main_attempt) return -1;
+    sprintf(p->main_attempt, "%s/%s", root, main);
     p->module = ends(main, ".mjs") || (k && k->module && !ends(main, ".cjs"));
     if (!(path = et_plain("", main, &out_of)) && !out_of) return -1;
     if (!path) rc = EP_OUTSIDE;
@@ -233,4 +237,10 @@ int ep_choose(const et_tree *t, const char *version, ep_fuse only_asar, ep_paylo
     p->code = c->code;
     if (c == &packed && beside(t, p)) return -1;
     return p->chosen == ET_NONE ? 0 : find_main(t, version, p);
+}
+
+void ep_free(ep_payload *p) {
+    free(p->main_request);
+    free(p->main_attempt);
+    p->main_request = p->main_attempt = NULL;
 }

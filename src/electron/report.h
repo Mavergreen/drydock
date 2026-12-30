@@ -5,6 +5,7 @@
 #include "electron/framework.h"
 #include "electron/addon.h"
 #include "electron/payload.h"
+#include "electron/javascript.h"
 #include "electron/tree.h"
 
 #include <stdio.h>
@@ -21,6 +22,7 @@ typedef struct {
     et_tree tree;
     ef_info framework;
     ep_payload payload;
+    ej_inventory javascript_sources;
     char *identifier, *version, *executable;    /* NULL when not known, or not of the receipt's form */
     ea_evidence evidence[3];
     size_t nevidence;

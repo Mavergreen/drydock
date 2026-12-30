@@ -18,10 +18,13 @@ typedef struct {
     ep_main main_state;     /* and WHY too when it isn't EP_OK */
     size_t main;
     const char *main_path;  /* below CODE */
+    char *main_request;     /* full main specifier before resolution */
+    char *main_attempt;     /* full attempted path, even when MAIN is ET_NONE */
     int module;             /* an ES module */
 } ep_payload;
 
 /* VERSION is "" when Electron's isn't known. ONLY_ASAR is the fuse only_load_app_from_asar. -1 out of memory. */
 int ep_choose(const et_tree *t, const char *version, ep_fuse only_asar, ep_payload *p);
+void ep_free(ep_payload *p);
 
 #endif

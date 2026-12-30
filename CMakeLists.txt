@@ -380,7 +380,7 @@ if(NOT APPLE)
 endif()
 
 # drydock-electron: what an Electron app is, and what stands in the way of converting it.
-add_library(drydock_electron_app OBJECT src/electron/tree.c src/electron/payload.c src/electron/analyze.c
+add_library(drydock_electron_app OBJECT src/electron/tree.c src/electron/payload.c src/electron/javascript.c src/electron/analyze.c
   src/electron/report.c)
 target_include_directories(drydock_electron_app PRIVATE src)
 set_target_properties(drydock_electron_app PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -907,6 +907,15 @@ drydock_add_test(NAME electron_real_framework_skip_test
 drydock_add_test(NAME electron_analyze_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_analyze_test.sh")
 set_tests_properties(electron_analyze_test PROPERTIES TIMEOUT 1800 ENVIRONMENT "DRYDOCK_ELECTRON=${DRYDOCK_ELECTRON_EXE}")
+add_executable(electron_javascript_test tests/electron_javascript_test.c)
+target_include_directories(electron_javascript_test PRIVATE src)
+set_target_properties(electron_javascript_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(electron_javascript_test PRIVATE -O2 -Wall -Wextra -Werror)
+if(NOT APPLE)
+  target_compile_definitions(electron_javascript_test PRIVATE _XOPEN_SOURCE=700)
+endif()
+target_link_libraries(electron_javascript_test PRIVATE ${DRYDOCK_ELECTRON_LIBS})
+drydock_add_test(NAME electron_javascript_test COMMAND electron_javascript_test)
 drydock_add_test(NAME electron_replace_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_replace_test.sh")
 set_tests_properties(electron_replace_test PROPERTIES TIMEOUT 300 ENVIRONMENT "DRYDOCK_ELECTRON=${DRYDOCK_ELECTRON_EXE}")

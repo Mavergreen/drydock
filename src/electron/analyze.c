@@ -752,6 +752,7 @@ static int analyze(ea_report *r, const vd_run_result *vd) {
         || leave_out_electron(r) || leave_out_code(r) || judge_payload(r) || judge_unpacked(r) || judge_collisions(r)
         || judge_names(r) || judge_native(r, vd) || judge_resources(r, vd) || judge_files(r)) return -1;
     sort_removed(r);
+    if (ej_collect(&r->tree, &r->payload, &r->javascript_sources)) return -1;
     ea_sort(r);
     return 0;
 }

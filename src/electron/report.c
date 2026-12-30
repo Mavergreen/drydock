@@ -102,6 +102,8 @@ void ea_free(ea_report *r) {
     free(r->identifier);
     free(r->version);
     free(r->executable);
+    ej_free(&r->javascript_sources);
+    ep_free(&r->payload);
     ef_free(&r->framework);
     et_free(&r->tree);
     memset(r, 0, sizeof *r);

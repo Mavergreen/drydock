@@ -1,0 +1,33 @@
+/* javascript.h -- potential JavaScript sources in the chosen Electron payload. */
+#ifndef DRYDOCK_ELECTRON_JAVASCRIPT_H
+#define DRYDOCK_ELECTRON_JAVASCRIPT_H
+
+#include "electron/payload.h"
+
+typedef enum { EJ_SCRIPT, EJ_MODULE, EJ_UNKNOWN } ej_mode;
+typedef enum { EJ_READY, EJ_TOO_LARGE, EJ_UNREADABLE, EJ_UNKNOWN_MODE } ej_state;
+enum { EJ_ORIGIN_EXTENSION = 1, EJ_ORIGIN_SHEBANG = 2, EJ_ORIGIN_MAIN = 4,
+       EJ_ORIGIN_LOADER = 8, EJ_ORIGIN_PAGE = 16 };
+
+typedef struct {
+    size_t member;          /* ET_NONE for an unresolved main origin */
+    char *path;             /* owned; NULL when the origin has no knowable path */
+    uint64_t size;
+    unsigned char sha256[32];
+    ej_mode mode;
+    unsigned origin;
+    ej_state state;
+    char *why;              /* owned reason until a bounded read succeeds */
+} ej_source;
+
+typedef struct {
+    ej_source *source;
+    size_t n;
+    int graph_incomplete;  /* never infer absence from this seed inventory */
+} ej_inventory;
+
+/* Selects seeds without reading bytes. Returns 0 or -1 for allocation failure. */
+int ej_collect(const et_tree *t, const ep_payload *p, ej_inventory *out);
+void ej_free(ej_inventory *v);
+
+#endif
