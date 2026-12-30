@@ -946,6 +946,14 @@ drydock_add_test(NAME electron_cwd_failure_test COMMAND sh "${CMAKE_CURRENT_SOUR
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_cwd_failure_test.sh")
 set_tests_properties(electron_cwd_failure_test PROPERTIES ENVIRONMENT
   "DRYDOCK_ELECTRON_CWD_TEST=$<TARGET_FILE:electron_cwd_test_cli>")
+add_executable(electron_graph_test tests/electron_graph_test.c src/electron/graph.c)
+target_include_directories(electron_graph_test PRIVATE src)
+set_target_properties(electron_graph_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(electron_graph_test PRIVATE -O2 -Wall -Wextra -Werror)
+if(NOT APPLE)
+  target_compile_definitions(electron_graph_test PRIVATE _XOPEN_SOURCE=700)
+endif()
+drydock_add_test(NAME electron_graph_test COMMAND electron_graph_test)
 drydock_add_test(NAME electron_replace_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_replace_test.sh")
 set_tests_properties(electron_replace_test PROPERTIES TIMEOUT 300 ENVIRONMENT "DRYDOCK_ELECTRON=${DRYDOCK_ELECTRON_EXE}")

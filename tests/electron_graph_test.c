@@ -1,0 +1,209 @@
+#include "electron/graph.h"
+#include <CommonCrypto/CommonDigest.h>
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static ej_loaded loaded(const char *text) {
+    ej_loaded x;
+    memset(&x, 0, sizeof x);
+    x.bytes = (uint8_t *)text;
+    x.n = strlen(text);
+    return x;
+}
+static ej_source file(size_t member, const ej_loaded *x, ej_state state) {
+    ej_source s;
+    memset(&s, 0, sizeof s);
+    s.member = member;
+    s.size = x->n;
+    s.state = state;
+    CC_SHA256(x->bytes, (CC_LONG)x->n, s.sha256);
+    return s;
+}
+static void setup(eg_graph *g, ej_source *sources, size_t n, size_t main,
+                  ep_main state) {
+    ej_inventory v;
+    ep_payload p;
+    memset(&v, 0, sizeof v);
+    memset(&p, 0, sizeof p);
+    v.source = sources; v.n = n;
+    p.main = main; p.main_state = state;
+    assert(eg_init(g, &v, &p) == EG_ACCEPT);
+}
+static void cover(eg_graph *g, size_t member, const ej_loaded *x) {
+    size_t i = eg_find_member(g, member);
+    assert(i != ET_NONE);
+    assert(eg_cover_source(g, i, x, 1) == EG_ACCEPT);
+}
+static void empty_and_roots(void) {
+    eg_graph g;
+    ej_loaded a = loaded("main"), b = loaded("other");
+    ej_source s[2] = {file(11, &a, EJ_READY), file(12, &b, EJ_READY)};
+    setup(&g, NULL, 0, ET_NONE, EP_MISSING);
+    assert(eg_evaluate(&g) == EG_ACCEPT);
+    assert(g.graph_incomplete && g.outside && g.nsource == 0);
+    assert(g.norigin == 1 && g.origin[0].kind == EG_ORIGIN_MAIN &&
+           g.origin[0].source == ET_NONE);
+    eg_free(&g);
+
+    setup(&g, s, 1, 11, EP_OK);
+    cover(&g, 11, &a); eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT && !g.graph_incomplete && !g.outside);
+    eg_free(&g);
+
+    setup(&g, s, 2, 11, EP_OK);
+    assert(g.source[eg_find_member(&g, 11)].root);
+    assert(!g.source[eg_find_member(&g, 12)].root);
+    assert(eg_evaluate(&g) == EG_ACCEPT);
+    assert(g.source[eg_find_member(&g, 12)].may_reach && g.outside);
+    cover(&g, 11, &a);
+    eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT);
+    assert(!g.source[eg_find_member(&g, 12)].may_reach);
+    assert(!g.outside && !g.graph_incomplete && g.norigin == 0);
+    eg_free(&g);
+
+    setup(&g, s, 2, ET_NONE, EP_MISSING);
+    cover(&g, 11, &a); cover(&g, 12, &b);
+    eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT);
+    assert(g.outside && g.graph_incomplete &&
+           g.source[eg_find_member(&g, 12)].may_reach);
+    eg_free(&g);
+
+    s[0].size = ((uint64_t)64 << 20) + 1;
+    s[0].state = EJ_TOO_LARGE;
+    setup(&g, s, 1, 11, EP_OK);
+    eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+    assert(g.norigin == 1 && g.origin[0].kind == EG_ORIGIN_SOURCE);
+    eg_free(&g);
+}
+static void identities_and_evidence(void) {
+    eg_graph g;
+    ej_loaded a = loaded("require('x')"), changed = loaded("require('y')");
+    ej_loaded inline_bytes = loaded("x()"), bad_inline = loaded("y()");
+    ej_source main = file(3, &a, EJ_READY), extensionless = file(50, &a, EJ_READY);
+    size_t i, again, other;
+    eg_candidate candidate = {"./other", 50, EG_BIND_MEMBER};
+    eg_fact fact = {0, 12, EG_REQUIRE, &candidate, 1};
+    setup(&g, &main, 1, 3, EP_OK);
+    assert(eg_add_file(&g, &extensionless, &i) == EG_ACCEPT);
+    assert(eg_find_member(&g, 50) == i);
+    assert(eg_add_file(&g, &extensionless, &again) == EG_ACCEPT && i == again);
+    extensionless.sha256[0] ^= 1;
+    assert(eg_add_file(&g, &extensionless, NULL) == EG_INVALID);
+    assert(eg_add_inline(&g, 91, 100, 103, "file:///page.html", &inline_bytes, &i) == EG_ACCEPT);
+    assert(eg_add_inline(&g, 91, 100, 103, "file:///page.html", &inline_bytes, &again) == EG_ACCEPT);
+    assert(i == again && g.source[i].member == ET_NONE);
+    assert(eg_add_inline(&g, 91, 100, 103, "file:///other.html", &inline_bytes, &other) == EG_ACCEPT);
+    assert(i != other);
+    assert(eg_add_inline(&g, 91, 100, 103, "file:///page.html", &bad_inline, NULL) == EG_INVALID);
+    assert(eg_add_root(&g, i, EG_ROOT_PAGE, 0) == EG_INVALID);
+    assert(eg_add_fact(&g, eg_find_member(&g, 3), &changed, &fact, 1) == EG_INVALID);
+    fact.end = 13;
+    assert(eg_add_fact(&g, eg_find_member(&g, 3), &a, &fact, 1) == EG_INVALID);
+    fact.end = 12;
+    assert(eg_add_fact(&g, eg_find_member(&g, 3), &a, &fact, 0) == EG_INVALID);
+    assert(eg_add_fact(&g, eg_find_member(&g, 3), &a, &fact, 1) == EG_ACCEPT);
+    assert(eg_cover_source(&g, eg_find_member(&g, 3), &changed, 1) == EG_INVALID);
+    assert(eg_cover_source(&g, eg_find_member(&g, 3), &a, 0) == EG_INVALID);
+    {
+        ej_loaded wrong_mode = a;
+        wrong_mode.mode = EJ_MODULE;
+        assert(eg_cover_source(&g, eg_find_member(&g, 3), &wrong_mode, 1) == EG_INVALID);
+    }
+    eg_free(&g);
+}
+static void closure_and_unknown(void) {
+    eg_graph g;
+    ej_loaded a = loaded("A"), b = loaded("B"), c = loaded("C"), d = loaded("D");
+    ej_source s[4] = {file(1, &a, EJ_READY), file(2, &b, EJ_READY),
+                     file(3, &c, EJ_READY), file(4, &d, EJ_READY)};
+    eg_candidate ab = {"./b", 2, EG_BIND_MEMBER}, bc = {"./c", 3, EG_BIND_MEMBER};
+    eg_candidate cb = {"./b", 2, EG_BIND_MEMBER}, unknown = {"dynamic", ET_NONE, EG_BIND_UNKNOWN};
+    eg_fact f = {0, 1, EG_REQUIRE, &ab, 1};
+    setup(&g, s, 4, 1, EP_OK);
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    f.candidate = &bc;
+    assert(eg_add_fact(&g, eg_find_member(&g, 2), &b, &f, 1) == EG_ACCEPT);
+    f.candidate = &cb;
+    assert(eg_add_fact(&g, eg_find_member(&g, 3), &c, &f, 1) == EG_ACCEPT);
+    cover(&g, 1, &a); cover(&g, 2, &b); cover(&g, 3, &c); cover(&g, 4, &d);
+    eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT);
+    assert(!g.graph_incomplete && !g.outside);
+    assert(g.source[eg_find_member(&g, 3)].may_reach);
+    assert(!g.source[eg_find_member(&g, 4)].may_reach);
+    f.candidate = &unknown;
+    assert(eg_add_fact(&g, eg_find_member(&g, 4), &d, &f, 1) == EG_ACCEPT);
+    cover(&g, 4, &d);
+    assert(eg_evaluate(&g) == EG_ACCEPT);
+    assert(!g.outside && !g.source[eg_find_member(&g, 4)].may_reach);
+    assert(eg_add_root(&g, eg_find_member(&g, 4), EG_ROOT_WORKER, 1) == EG_ACCEPT);
+    assert(eg_evaluate(&g) == EG_ACCEPT);
+    assert(g.outside && g.graph_incomplete);
+    assert(g.norigin == 1 && g.origin[0].kind == EG_ORIGIN_EDGE &&
+           g.origin[0].source == eg_find_member(&g, 4) &&
+           g.origin[0].start == 0 && g.origin[0].end == 1);
+    for (size_t i = 0; i < g.nsource; i++) assert(g.source[i].may_reach);
+    eg_free(&g);
+}
+static void missing_bound_target(void) {
+    eg_graph g;
+    ej_loaded a = loaded("A"), b = loaded("B");
+    ej_source s[2] = {file(1, &a, EJ_READY), file(2, &b, EJ_READY)};
+    eg_candidate missing = {"./missing", 999, EG_BIND_MEMBER};
+    eg_fact f = {0, 1, EG_REQUIRE, &missing, 1};
+    setup(&g, s, 2, 1, EP_OK);
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    assert(g.ntarget == 1 && g.target[0].binding == EG_BIND_UNKNOWN);
+    cover(&g, 1, &a); cover(&g, 2, &b); eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT && g.outside);
+    assert(g.source[eg_find_member(&g, 2)].may_reach);
+    eg_free(&g);
+}
+static void split(void) {
+    eg_graph g;
+    ej_loaded a = loaded("A"), b = loaded("B");
+    ej_source s[2] = {file(1, &a, EJ_READY), file(2, &b, EJ_READY)};
+    eg_candidate *c = calloc(4097, sizeof *c);
+    char (*names)[24] = calloc(4097, sizeof *names);
+    eg_fact f;
+    assert(c && names);
+    setup(&g, s, 2, 1, EP_OK);
+    for (size_t i = 0; i < 4097; i++) {
+        snprintf(names[i], sizeof names[i], "./candidate-%04lu", (unsigned long)i);
+        c[i].specifier = names[i]; c[i].member = 2; c[i].binding = EG_BIND_MEMBER;
+    }
+    f.start = 0; f.end = 1; f.call = EG_DYNAMIC_IMPORT; f.candidate = c; f.n = 4097;
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 2 && g.ntarget == 4097);
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 2 && g.ntarget == 4097);
+    assert(g.edge[0].n == 4096 && g.edge[1].n == 1);
+    assert(!strcmp(g.target[0].specifier, "./candidate-0000"));
+    assert(!strcmp(g.target[4096].specifier, "./candidate-4096"));
+    cover(&g, 1, &a); cover(&g, 2, &b); eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT && !g.graph_incomplete);
+    assert(g.source[eg_find_member(&g, 2)].may_reach);
+    f.n = EG_MAX_CANDIDATES + 1;
+    f.candidate = NULL;
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 3 && g.edge[2].unknown);
+    cover(&g, 1, &a);
+    assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+    assert(g.norigin == 1 && g.origin[0].kind == EG_ORIGIN_EDGE &&
+           !strcmp(g.origin[0].reason, "Candidate enumeration exceeded the resource limit."));
+    eg_free(&g);
+    free(c); free(names);
+}
+int main(void) {
+    empty_and_roots();
+    identities_and_evidence();
+    closure_and_unknown();
+    missing_bound_target();
+    split();
+    return 0;
+}
