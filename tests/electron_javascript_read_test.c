@@ -92,6 +92,8 @@ int main(void) {
     ej_loaded loaded;
     assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_OK);
     assert(loaded.n == 2 && !memcmp(loaded.bytes, "OK", 2) && loaded.mode == EJ_SCRIPT);
+    char after_load[1024];
+    assert(getcwd(after_load, sizeof after_load) && !strcmp(after_load, cwd));
     ej_loaded_free(&loaded);
     ej_read_alloc = no_memory;
     assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_NOMEM);
@@ -241,7 +243,14 @@ int main(void) {
     snprintf(path, sizeof path, "%s/outer.asar", root); write_file(path, nested, sizeof nested);
     source(&v, 3);
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_READY);
+    snapshot(&v.source[0], &m[3]);
+    assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_OK);
+    assert(loaded.n == 2 && !memcmp(loaded.bytes, "OK", 2));
+    assert(getcwd(after_load, sizeof after_load) && !strcmp(after_load, cwd));
+    ej_loaded_free(&loaded);
     m[2].sha256[0]++;
+    assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_UNREAD);
+    ej_loaded_free(&loaded);
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_UNREADABLE);
     free_source(&v);
     assert(unlink(path) == 0);
