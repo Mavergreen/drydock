@@ -41,6 +41,7 @@ typedef struct {
     size_t source;      /* physical .asar.unpacked member loaned to this ASAR entry, else ET_NONE */
     uint64_t size;
     uint64_t asar_offset, asar_data_start; /* validated by the walker's ASAR index */
+    uint64_t asar_declared_size; /* index value before unpacked physical bytes replace it */
     unsigned char sha256[32];
     mw_kind kind;
     unsigned unpacked : 1;

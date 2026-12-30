@@ -192,6 +192,7 @@ static int keep(et_tree *t, walk_state *w, const mw_member *m, const box *in) {
     k->size = m->size;
     k->asar_offset = m->asar_offset;
     k->asar_data_start = m->asar_data_start;
+    k->asar_declared_size = m->asar_declared_size;
     memcpy(k->sha256, m->sha256, 32);
     k->unpacked = m->unpacked != 0;
     k->odd = at && (!k->raw || !*k->raw || !strcmp(k->raw, ".") || !strcmp(k->raw, "..") || strchr(k->raw, '/'));

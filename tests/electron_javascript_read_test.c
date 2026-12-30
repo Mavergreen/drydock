@@ -9,12 +9,31 @@
 #include <unistd.h>
 
 extern void *(*ej_read_alloc)(size_t);
+extern void (*ej_read_before_source)(size_t);
 static void *no_memory(size_t n) { (void)n; return NULL; }
 
 static void digest(const void *p, size_t n, unsigned char out[32]) { CC_SHA256(p, (CC_LONG)n, out); }
 static void write_file(const char *path, const void *p, size_t n) {
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     assert(fd >= 0 && write(fd, p, n) == (ssize_t)n && close(fd) == 0);
+}
+static char swap_path[512];
+static const void *swap_bytes;
+static size_t swap_len;
+static void replace_before_second(size_t i) {
+    if (i != 1) return;
+    assert(unlink(swap_path) == 0);
+    write_file(swap_path, swap_bytes, swap_len);
+}
+typedef struct { int found; uint64_t size, declared; } asar_capture;
+static int capture_asar(const mw_member *m, void *ctx) {
+    asar_capture *c = ctx;
+    if (m->unpacked && strstr(m->address, "entry.js")) {
+        c->found++;
+        c->size = m->size;
+        c->declared = m->asar_declared_size;
+    }
+    return 0;
 }
 static void member(et_member *m, const char *path, const char *raw, size_t parent, mw_kind kind) {
     memset(m, 0, sizeof *m);
@@ -84,6 +103,18 @@ int main(void) {
     snprintf(path, sizeof path, "%s/bundle.asar", root); write_file(path, asar, sizeof asar);
     source(&v, 2);
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_READY);
+    v.source = realloc(v.source, 2 * sizeof *v.source); assert(v.source);
+    memset(&v.source[1], 0, sizeof v.source[1]);
+    v.source[1].member = 2; v.source[1].mode = EJ_SCRIPT;
+    v.source[1].why = strdup("not read"); assert(v.source[1].why);
+    v.n = v.cap = 2;
+    snprintf(swap_path, sizeof swap_path, "%s", path);
+    swap_bytes = asar; swap_len = sizeof asar;
+    ej_read_before_source = replace_before_second;
+    assert(ej_read_sources(&t, &v, 2) == 0);
+    assert(v.source[0].state == EJ_READY && v.source[1].state == EJ_UNREADABLE);
+    ej_read_before_source = NULL;
+    free(v.source[1].why); v.n = 1;
     m[2].asar_offset = 100;
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_UNREADABLE);
     m[2].asar_offset = 0;
@@ -110,12 +141,15 @@ int main(void) {
     member(&m[3], "bundle.asar.unpacked", "bundle.asar.unpacked", 0, MW_DIR);
     member(&m[4], "bundle.asar.unpacked/entry.js", "entry.js", 3, MW_OPAQUE);
     t.n = 5;
-    m[2].unpacked = 1; m[2].source = 4;
+    m[2].unpacked = 1; m[2].source = 4; m[2].asar_declared_size = 2;
     m[4].size = 2; digest("OK", 2, m[4].sha256);
     snprintf(path, sizeof path, "%s/bundle.asar.unpacked", root); assert(mkdir(path, 0700) == 0);
     snprintf(path, sizeof path, "%s/bundle.asar.unpacked/entry.js", root); write_file(path, "OK", 2);
     source(&v, 2);
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_READY);
+    m[2].asar_declared_size = 3;
+    assert(ej_read_sources(&t, &v, 3) == 0 && v.source[0].state == EJ_UNREADABLE);
+    m[2].asar_declared_size = 2;
     m[4].size = 3;
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_UNREADABLE);
     m[4].size = 2;
@@ -154,6 +188,26 @@ int main(void) {
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_UNREADABLE);
     free_source(&v);
     assert(unlink(path) == 0);
+    char actual[512], archive_path[512], unpacked_dir[512], unpacked_file[512];
+    snprintf(actual, sizeof actual, "%s/actual", root); assert(mkdir(actual, 0700) == 0);
+    snprintf(archive_path, sizeof archive_path, "%s/actual/bundle.asar", root);
+    snprintf(unpacked_dir, sizeof unpacked_dir, "%s/actual/bundle.asar.unpacked", root);
+    snprintf(unpacked_file, sizeof unpacked_file, "%s/entry.js", unpacked_dir);
+    assert(mkdir(unpacked_dir, 0700) == 0);
+    write_file(unpacked_file, "OK", 2);
+    const char *json = "{\"files\":{\"entry.js\":{\"size\":3,\"unpacked\":true}}}";
+    size_t j = strlen(json), h = j + 8;
+    unsigned char valid[256] = {0};
+    assert(j < 240);
+    valid[0] = 4; valid[4] = (unsigned char)h; valid[8] = (unsigned char)(j + 4);
+    valid[12] = (unsigned char)j;
+    memcpy(valid + 16, json, j);
+    write_file(archive_path, valid, 16 + j);
+    asar_capture observed; memset(&observed, 0, sizeof observed);
+    assert(mw_walk(actual, NULL, capture_asar, &observed) == 0);
+    assert(observed.found == 1 && observed.size == 2 && observed.declared == 3);
+    assert(unlink(unpacked_file) == 0 && rmdir(unpacked_dir) == 0);
+    assert(unlink(archive_path) == 0 && rmdir(actual) == 0);
     assert(rmdir(root) == 0);
     return 0;
 }

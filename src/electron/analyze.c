@@ -820,5 +820,6 @@ int ea_analyze(const ea_opts *o, ea_report *r) {
     }
     rc = analyze(r, &verdict);
     vd_run_free(&verdict);
+    if (rc == -2) return refuse(o->app, "source reading could not preserve the working directory.");
     return rc ? refuse(o->app, "out of memory.") : 0;
 }

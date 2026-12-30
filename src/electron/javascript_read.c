@@ -13,8 +13,11 @@
 
 /* Test injection for the path-component vector. */
 void *(*ej_read_alloc)(size_t) = malloc;
+#ifdef EJ_READ_TEST_HOOK
+void (*ej_read_before_source)(size_t);
+#endif
 
-typedef struct { int fd; size_t member; struct stat st; } read_cache;
+typedef struct { int fd; size_t member, bad_member; struct stat st; } read_cache;
 
 static int same_file(const struct stat *a, const struct stat *b) {
     if (a->st_dev != b->st_dev || a->st_ino != b->st_ino || a->st_size != b->st_size ||
@@ -108,12 +111,24 @@ static int verified_fd(const et_tree *t, size_t physical, read_cache *cache, int
     const et_member *m = &t->m[physical];
     struct stat before, after;
     int rc;
+    if (cache && cache->bad_member == physical) {
+        *why = "The physical source changed during inventory.";
+        return 1;
+    }
     if (cache && cache->fd >= 0 && cache->member == physical) {
-        if (!fstat(cache->fd, &after) && same_file(&cache->st, &after)) {
+        int probe = -1;
+        rc = open_member(t, physical, &probe, why);
+        if (rc) { cache_close(cache); return rc; }
+        rc = fstat(probe, &after) || !same_file(&cache->st, &after);
+        close(probe);
+        if (!rc && !fstat(cache->fd, &after) && same_file(&cache->st, &after)) {
             *fd = cache->fd;
             return 0;
         }
         cache_close(cache);
+        cache->bad_member = physical;
+        *why = "The physical source path or bytes changed during inventory.";
+        return 1;
     }
     if (cache) cache_close(cache);
     rc = open_member(t, physical, fd, why);
@@ -196,6 +211,10 @@ static int read_one(const et_tree *t, size_t member, read_cache *cache, const ch
     uint64_t offset = 0;
     int fd = -1, rc;
     if (m->unpacked && m->archive != ET_NONE) {
+        if (m->asar_declared_size != m->size) {
+            *why = "The unpacked source size differs from the ASAR index.";
+            return 1;
+        }
         if (m->source == ET_NONE || m->source >= t->n) {
             *why = "The unpacked source has no physical member.";
             return 1;
@@ -262,7 +281,11 @@ int ej_read_sources(const et_tree *t, ej_inventory *v, size_t limit) {
     int result = 0;
     memset(&cache, 0, sizeof cache);
     cache.fd = -1;
+    cache.bad_member = ET_NONE;
     for (size_t i = 0; i < v->n; i++) {
+#ifdef EJ_READ_TEST_HOOK
+        if (ej_read_before_source) ej_read_before_source(i);
+#endif
         ej_source *s = &v->source[i];
         const et_member *m;
         const char *why = NULL;
@@ -273,7 +296,7 @@ int ej_read_sources(const et_tree *t, ej_inventory *v, size_t limit) {
             continue;
         }
         m = &t->m[s->member];
-        if (m->size > limit) {
+        if (m->size > limit || (m->unpacked && m->archive != ET_NONE && m->asar_declared_size > limit)) {
             if (reason(s, EJ_TOO_LARGE, "The source exceeds the JavaScript byte limit.")) { result = -1; break; }
             continue;
         }

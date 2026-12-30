@@ -520,6 +520,7 @@ int mwi_open_asar(walker *w, const char *addr, const uint8_t *p, size_t n, unsig
         kids[i].unpacked = e->unpacked;
         kids[i].asar_offset = e->offset;
         kids[i].asar_data_start = 8 + h;
+        kids[i].asar_declared_size = e->size;
         if (e->kind == E_LINK && !memchr(e->link, '\0', e->llen)) kids[i].link_text = e->link;
         kids[i].spelled = e->path + e->plen - e->klen;
         kids[i].spelled_len = e->klen;
