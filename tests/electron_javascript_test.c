@@ -61,7 +61,7 @@ int main(void) {
     member(&m[8], "Contents/Resources/app/sub", 1, MW_DIR);
     member(&m[9], "Contents/Resources/app/sub/unknown.js", 8, MW_OPAQUE);
     member(&m[10], "Contents/Resources/app/sub/Package.json", 8, MW_OPAQUE);
-    member(&m[11], "Contents/Resources/app.asar/other.js", 0, MW_OPAQUE);
+    member(&m[11], "Contents/Resources/other.asar/other.js", 0, MW_OPAQUE); m[11].removed = 1;
     pkg.state = ET_PKG_OBJECT; pkg.module = 1; m[7].package = &pkg;
     bad.state = ET_PKG_UNKNOWN; bad.why = "can't be read"; m[10].package = &bad;
     payload(&p); p.main = 3; p.main_state = EP_OK; p.module = 1;
@@ -82,9 +82,15 @@ int main(void) {
     assert(v.source[5].mode == EJ_UNKNOWN && v.source[5].state == EJ_UNKNOWN_MODE);
     ej_free(&v);
     bad.state = ET_PKG_UNKNOWN;
+    m[11].path = "Contents/Resources/preload.js";
+    m[11].removed = 0;
+    assert(ej_collect(&t, &p, &v) == 0);
+    assert(v.n == 7 && v.source[6].member == 11);
+    assert(!strcmp(v.source[6].path, "Contents/Resources/preload.js"));
+    ej_free(&v);
     m[11].path = "Contents/Frameworks/Electron Framework.framework/runtime.js";
-    check(&t, &p, 6);
     m[11].removed = 1;
+    check(&t, &p, 6);
     p.main = 2; p.module = 0;
     assert(ej_collect(&t, &p, &v) == 0);
     assert(v.n == 5 && v.source[0].origin == (EJ_ORIGIN_EXTENSION | EJ_ORIGIN_MAIN));
@@ -104,5 +110,15 @@ int main(void) {
     check(&t, &p, 0);
     p.code = ET_NONE;
     check(&t, &p, 0);
+    et_member probe[3];
+    member(&probe[0], "", ET_NONE, MW_DIR);
+    member(&probe[1], "Contents/Resources/app.asar", 0, MW_ASAR);
+    member(&probe[2], "Contents/Resources/preload.js", 0, MW_OPAQUE);
+    t.m = probe; t.n = 3;
+    payload(&p); p.main_state = EP_OK;
+    assert(ej_collect(&t, &p, &v) == 0);
+    assert(v.n == 1 && v.source[0].member == 2);
+    assert(!strcmp(v.source[0].path, "Contents/Resources/preload.js"));
+    ej_free(&v);
     return 0;
 }

@@ -8,14 +8,6 @@ static int ends(const char *path, const char *suffix) {
     return n > k && !strcmp(path + n - k, suffix);
 }
 
-static int under_code(const et_tree *t, size_t at, size_t code) {
-    for (size_t steps = 0; at != ET_NONE && steps < t->n; steps++) {
-        if (at == code) return 1;
-        at = t->m[at].parent;
-    }
-    return 0;
-}
-
 /* Cache the reader's package.json lookup so sources in one scope share it. */
 #define EJ_UNCHECKED (ET_NONE - 1)
 #define EJ_UNRESOLVED (ET_NONE - 2)
@@ -74,9 +66,15 @@ void ej_free(ej_inventory *v) {
 
 static int append(ej_inventory *v, size_t member, const char *path, const et_member *m,
                   ej_mode mode, unsigned origin, ej_state state, const char *why) {
-    ej_source *s = realloc(v->source, (v->n + 1) * sizeof *s);
-    if (!s) return -1;
-    v->source = s;
+    ej_source *s;
+    if (v->n == v->cap) {
+        size_t more = v->cap ? v->cap * 2 : 16;
+        if (more < v->cap || more > (size_t)-1 / sizeof *s) return -1;
+        s = realloc(v->source, more * sizeof *s);
+        if (!s) return -1;
+        v->source = s;
+        v->cap = more;
+    }
     s = &v->source[v->n];
     memset(s, 0, sizeof *s);
     s->member = member;
@@ -98,7 +96,7 @@ int ej_collect(const et_tree *t, const ep_payload *p, ej_inventory *out) {
     size_t *packages;
     memset(out, 0, sizeof *out);
     out->graph_incomplete = 1;
-    if (p->code == ET_NONE || p->code >= t->n) return 0;
+    if (!t->n) return 0;
     if (!(packages = malloc(t->n * sizeof *packages))) return -1;
     for (size_t i = 0; i < t->n; i++) packages[i] = EJ_UNCHECKED;
     for (size_t i = 0; i < t->n; i++) {
@@ -107,7 +105,7 @@ int ej_collect(const et_tree *t, const ep_payload *p, ej_inventory *out) {
         ej_mode mode;
         ej_state state;
         const char *why, *mode_why = NULL;
-        if (i == p->code || m->kind == MW_DIR || m->removed || m->twin != ET_NONE || !under_code(t, i, p->code))
+        if (m->kind == MW_DIR || m->removed || m->twin != ET_NONE)
             continue;
         if (ends(m->path, ".js") || ends(m->path, ".mjs") || ends(m->path, ".cjs")) origin |= EJ_ORIGIN_EXTENSION;
         if (m->node_shebang || (m->js && !origin)) origin |= EJ_ORIGIN_SHEBANG;

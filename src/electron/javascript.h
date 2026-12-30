@@ -22,7 +22,7 @@ typedef struct {
 
 typedef struct {
     ej_source *source;
-    size_t n;
+    size_t n, cap;
     int graph_incomplete;  /* never infer absence from this seed inventory */
 } ej_inventory;
 
