@@ -373,7 +373,8 @@ void ea_summary(const ea_report *r, FILE *out) {
     else fputs(": Electron, of a version that isn't known. ", out);
     fprintf(out, "%zu problem%s", certain, certain == 1 ? "" : "s");
     if (used) fprintf(out, ", %zu more if the app uses the parts they are in", used);
-    fprintf(out, ". JavaScript not read (%zu file%s).\n", r->javascript, r->javascript == 1 ? "" : "s");
+    fprintf(out, ". JavaScript graph incomplete (%zu known source%s).\n",
+            r->javascript, r->javascript == 1 ? "" : "s");
     if (!f) return;
     qsort(f, r->nf, sizeof *f, by_code);
     for (int g = 0; g < 4; g++) put_group(f, r->nf, g, titles[g], out);

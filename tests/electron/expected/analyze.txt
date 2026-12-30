@@ -138,6 +138,8 @@ finding payload-order unresolved Contents/Resources: It isn't certain that Elect
 finding native-objc unresolved Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
 == main-absent: app.asar index.js commonjs
 finding native-objc unresolved Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
+== main-bare: app.asar start commonjs
+finding native-objc unresolved Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
 == main-case-asar: app.asar null null
 finding native-objc unresolved Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
 finding main-missing unsupported Contents/Resources/app.asar: The app starts with Main.js, which isn't there.

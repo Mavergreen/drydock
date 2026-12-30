@@ -74,13 +74,19 @@ says plain 'fields archives bundle content electron findings format fuses native
   "removed $FW: It is Electron." "removed Contents/Frameworks/Sample Helper (GPU).app: It is Electron's helper." \
   'removed Contents/MacOS/Sample: The converted app has its own launcher.' 'archive Contents/Resources/app.asar' \
   "slice $FW/Versions/A/Electron Framework x86_64" 'slice Contents/Frameworks/Squirrel.framework/Squirrel x86_64' \
-  'finding javascript-not-read unresolved app: 1 file of JavaScript wasn'"'"'t read.'
+  'finding javascript-not-read unresolved app: 1 known JavaScript source has not been analyzed; the module graph is incomplete.'
 says no-pair 'electron.version=null' 'electron.chrome=null' 'electron.node=24.23.0' 'fuses=null'
 says no-plist 'bundle.identifier=null' 'bundle.executable=null'
 says id-bad 'bundle.identifier=null'
 says no-version-key 'bundle.version=null'
 says fuses-set 'fuse run_as_node=on' 'fuse node_options=removed' 'fuse cookie_encryption=off' 'fuse wasm_trap_handlers=on'
 says none 'payload.root=null' 'payload.chosen=null' 'payload.by=null' 'payload.main=null' 'payload.module=null'
+says none 'unread.javascript=0' \
+  'finding javascript-not-read unresolved app: No JavaScript source is known; the module graph is incomplete.'
+says main-no-ext 'unread.javascript=1'
+says main-bare 'payload.main=start' 'unread.javascript=1'
+says main-module-no-ext 'unread.javascript=2'
+says main-long 'unread.javascript=2'
 says node-major 'more node-major id=cap:node-major if_used=null'
 says node-minor 'more node-minor id=cap:node-minor if_used=null'
 says unpacked-missing 'more unpacked-missing id=null if_used=unsupported'
@@ -116,15 +122,16 @@ grep "$T" "$OUT"/*.json >/dev/null && bad "host paths" "a report has one" || ok 
 
 # --- the summary ---
 first() { l=$(sed -n 1p "$OUT/$1.sum"); [ "$l" = "$2" ] && ok "$1: $2" || bad "$1" "its first line is '$l'"; }
-first plain 'Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file).'
-first by-link 'link.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file).'
-first by-dot 'Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file).'
-first unpacked-missing 'Sample.app: Electron 44.12.2. 0 problems, 2 more if the app uses the parts they are in. JavaScript not read (1 file).'
-first unpacked-unlisted 'Sample.app: Electron 44.12.2. 2 problems, 2 more if the app uses the parts they are in. JavaScript not read (1 file).'
-first dir-no-pair "Sample.app: Electron, of a version that isn't known. 3 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file)."
+first plain 'Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript graph incomplete (1 known source).'
+first none "Sample.app: Electron 44.12.2. 1 problem, 1 more if the app uses the parts they are in. JavaScript graph incomplete (0 known sources)."
+first by-link 'link.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript graph incomplete (1 known source).'
+first by-dot 'Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript graph incomplete (1 known source).'
+first unpacked-missing 'Sample.app: Electron 44.12.2. 0 problems, 2 more if the app uses the parts they are in. JavaScript graph incomplete (1 known source).'
+first unpacked-unlisted 'Sample.app: Electron 44.12.2. 2 problems, 2 more if the app uses the parts they are in. JavaScript graph incomplete (1 known source).'
+first dir-no-pair "Sample.app: Electron, of a version that isn't known. 3 problems, 1 more if the app uses the parts they are in. JavaScript graph incomplete (1 known source)."
 summary() { cat >"$T/want"; diff "$T/want" "$OUT/$1.sum" >"$T/diff" && ok "$1: the whole summary" || bad "$1" "$(cat "$T/diff")"; }
 summary control <<'S'
-Sample.app: Electron 44.12.2. 1 problem, 1 more if the app uses the parts they are in. JavaScript not read (1 file).
+Sample.app: Electron 44.12.2. 1 problem, 1 more if the app uses the parts they are in. JavaScript graph incomplete (1 known source).
 
 Can be fixed:
   Contents/Resources/app.asar/a\x09b\x1b[1m: On a Mac's disk, "A\x09b\x1b[1m" and "a\x09b\x1b[1m" are one name.
@@ -133,7 +140,7 @@ Can be fixed:
     To fix: Resolve the native finding before using this file.
 S
 summary min-11 <<'S'
-Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file).
+Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript graph incomplete (1 known source).
 
 Can be fixed:
   Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
@@ -144,7 +151,7 @@ Conversion changes:
     Conversion sets it for 10.9.
 S
 summary node-minor <<'S'
-Sample.app: Electron 44.12.2. 1 problem, 1 more if the app uses the parts they are in. JavaScript not read (1 file).
+Sample.app: Electron 44.12.2. 1 problem, 1 more if the app uses the parts they are in. JavaScript graph incomplete (1 known source).
 
 Can be fixed:
   Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
@@ -154,7 +161,7 @@ No fix is known:
   The app was made for Node 24.25.0, and it may run on one as old as 24.24.
 S
 summary update-yml <<'S'
-Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript not read (1 file).
+Sample.app: Electron 44.12.2. 0 problems, 1 more if the app uses the parts they are in. JavaScript graph incomplete (1 known source).
 
 Can be fixed:
   Contents/Frameworks/Squirrel.framework/Squirrel: no-symbol-table @0x0. drydock-objc could not measure the image
@@ -205,7 +212,7 @@ refused bare 4 'Install Drydock again'
 sh "$HERE/electron/make-app.sh" "$A" huge || exit 1
 rc=0; (ulimit -t 60 && "$E" analyze "$A/huge/Sample.app" >"$OUT/huge.sum" 2>"$OUT/huge.err") || rc=$?
 [ "$rc" = 0 ] || bad huge "exit $rc, $(cat "$OUT/huge.err")"
-first huge 'Sample.app: Electron 44.12.2. 65535 problems, 34465 more if the app uses the parts they are in. JavaScript not read (1 file).'
+first huge 'Sample.app: Electron 44.12.2. 65535 problems, 34465 more if the app uses the parts they are in. JavaScript graph incomplete (1 known source).'
 [ "$(wc -l <"$OUT/huge.sum")" -lt 30 ] && ok 'huge: a summary to read' || bad huge "$(wc -l <"$OUT/huge.sum") lines"
 
 echo "electron_analyze_test: $fails failure(s)"

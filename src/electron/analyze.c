@@ -709,7 +709,6 @@ static int judge_files(ea_report *r) {
             if (ea_add(r, EA_UNRESOLVED, "not-read", m->path, NULL, "It wasn't checked: %s.",
                        m->problem ? m->problem : "no folder on a disk can hold this name")) return -1;
         }
-        r->javascript += m->js;
         if (((m->parent == r->payload.resources && m->parent != ET_NONE && !strcasecmp(name, "app-update.yml"))
              || (!strcmp(name, "electron-updater") && m->parent != ET_NONE && !strcmp(et_name(&t->m[m->parent]), "node_modules")))
             && ea_add(r, EA_NOTE, "updater", m->path, NULL,
@@ -721,9 +720,18 @@ static int judge_files(ea_report *r) {
         if (ea_add(r, EA_NOTE, "archive-members", "", NULL, "What is in zip, jar and .a files isn't checked: %zu file%s in %zu archive%s.%s",
                    packed, packed == 1 ? "" : "s", archives, archives == 1 ? "" : "s", broken)) return -1;
     }
-    return !r->javascript ? 0
-         : ea_add(r, EA_UNRESOLVED, "javascript-not-read", "", NULL, "%zu file%s of JavaScript %s read.", r->javascript,
-                  r->javascript == 1 ? "" : "s", r->javascript == 1 ? "wasn't" : "weren't");
+    return 0;
+}
+
+static int judge_javascript(ea_report *r) {
+    /* A ready byte stream is still unread JavaScript until parsing and the module graph account for it. */
+    r->javascript = r->javascript_sources.n;
+    if (!r->javascript)
+        return ea_add(r, EA_UNRESOLVED, "javascript-not-read", "", NULL,
+                      "No JavaScript source is known; the module graph is incomplete.");
+    return ea_add(r, EA_UNRESOLVED, "javascript-not-read", "", NULL,
+                  "%zu known JavaScript source%s %s not been analyzed; the module graph is incomplete.",
+                  r->javascript, r->javascript == 1 ? "" : "s", r->javascript == 1 ? "has" : "have");
 }
 
 /* --- */
@@ -755,6 +763,7 @@ static int analyze(ea_report *r, const vd_run_result *vd) {
     if (ej_collect(&r->tree, &r->payload, &r->javascript_sources)) return -1;
     int read_rc = ej_read_sources(&r->tree, &r->javascript_sources, (size_t)64 << 20);
     if (read_rc) return read_rc;
+    if (judge_javascript(r)) return -1;
     ea_sort(r);
     return 0;
 }

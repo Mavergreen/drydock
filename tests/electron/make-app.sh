@@ -225,6 +225,7 @@ KINDS = {
     'main-empty': lambda: app(app_asar=pack(*code((b'index.js', JS), main=''))),
     'main-null': lambda: app(app_asar=pack(*code((b'index.js', JS), main=None))),
     'main-absent': lambda: app(app_asar=pack((b'package.json', b'{}'), (b'index.js', JS))),
+    'main-bare': lambda: app(app_asar=pack((b'package.json', package(main='start')), (b'start', JS))),
     'main-outside': lambda: app(app_asar=pack(*code(main='../x'))),
     'main-dots': lambda: app(app_asar=pack(*code(main='./lib/../main.js'))),
     'main-slash': lambda: app(app_asar=pack(*code(main='/main.js'))),
