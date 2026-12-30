@@ -52,8 +52,17 @@ static void source(ej_inventory *v, size_t at) {
     assert(v->source[0].why);
 }
 static void free_source(ej_inventory *v) {
+    free(v->source[0].path);
     free(v->source[0].why);
     free(v->source);
+}
+static void snapshot(ej_source *s, const et_member *m) {
+    free(s->path);
+    s->path = strdup(m->path);
+    assert(s->path);
+    s->size = m->size;
+    memcpy(s->sha256, m->sha256, 32);
+    s->state = EJ_READY;
 }
 int main(void) {
     char root[] = "/tmp/electron-js-read.XXXXXX", path[512], cwd[1024];
@@ -79,13 +88,47 @@ int main(void) {
     ej_read_alloc = malloc;
     assert(ej_read_sources(&t, &v, 1) == 0 && v.source[0].state == EJ_TOO_LARGE);
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_READY);
+    snapshot(&v.source[0], &m[2]);
+    ej_loaded loaded;
+    assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_OK);
+    assert(loaded.n == 2 && !memcmp(loaded.bytes, "OK", 2) && loaded.mode == EJ_SCRIPT);
+    ej_loaded_free(&loaded);
+    ej_read_alloc = no_memory;
+    assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_NOMEM);
+    ej_loaded_free(&loaded);
+    ej_read_alloc = malloc;
+    assert(ej_load_source(&t, &v.source[0], 1, &loaded) == EJ_LOAD_UNREAD);
+    assert(loaded.bytes == NULL && loaded.why != NULL);
+    ej_loaded_free(&loaded);
+    m[2].size = ((uint64_t)64 << 20) + 1;
+    snapshot(&v.source[0], &m[2]);
+    assert(ej_load_source(&t, &v.source[0], SIZE_MAX, &loaded) == EJ_LOAD_UNREAD);
+    ej_loaded_free(&loaded);
+    m[2].size = 2;
+    snapshot(&v.source[0], &m[2]);
+    v.source[0].mode = EJ_UNKNOWN;
+    assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_UNREAD);
+    ej_loaded_free(&loaded);
+    v.source[0].mode = EJ_SCRIPT;
     t.root_ino++;
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_UNREADABLE);
     t.root_ino--;
     write_file(path, "NO", 2);
+    v.source[0].state = EJ_READY;
+    assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_UNREAD);
+    assert(loaded.bytes == NULL && loaded.why != NULL);
+    ej_loaded_free(&loaded);
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_UNREADABLE);
     char after[1024]; assert(getcwd(after, sizeof after) && !strcmp(after, cwd));
     write_file(path, "OK", 2);
+    write_file(path, "", 0);
+    m[2].size = 0; digest("", 0, m[2].sha256);
+    snapshot(&v.source[0], &m[2]);
+    assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_OK);
+    assert(loaded.bytes != NULL && loaded.n == 0 && loaded.bytes[0] == 0);
+    ej_loaded_free(&loaded);
+    write_file(path, "OK", 2); m[2].size = 2; digest("OK", 2, m[2].sha256);
+    snapshot(&v.source[0], &m[2]);
     snprintf(path, sizeof path, "%s/dir", root);
     char moved[512]; snprintf(moved, sizeof moved, "%s/held", root);
     assert(rename(path, moved) == 0 && symlink(moved, path) == 0);
@@ -103,6 +146,10 @@ int main(void) {
     snprintf(path, sizeof path, "%s/bundle.asar", root); write_file(path, asar, sizeof asar);
     source(&v, 2);
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_READY);
+    snapshot(&v.source[0], &m[2]);
+    assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_OK);
+    assert(loaded.n == 2 && !memcmp(loaded.bytes, "OK", 2));
+    ej_loaded_free(&loaded);
     v.source = realloc(v.source, 2 * sizeof *v.source); assert(v.source);
     memset(&v.source[1], 0, sizeof v.source[1]);
     v.source[1].member = 2; v.source[1].mode = EJ_SCRIPT;
@@ -120,6 +167,9 @@ int main(void) {
     m[2].asar_offset = 0;
     unsigned char changed[sizeof asar]; memcpy(changed, asar, sizeof changed); changed[16] = '[';
     write_file(path, changed, sizeof changed);
+    v.source[0].state = EJ_READY;
+    assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_UNREAD);
+    ej_loaded_free(&loaded);
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_UNREADABLE);
     write_file(path, asar, sizeof asar);
     m[2].problem = "duplicate name";
@@ -147,6 +197,10 @@ int main(void) {
     snprintf(path, sizeof path, "%s/bundle.asar.unpacked/entry.js", root); write_file(path, "OK", 2);
     source(&v, 2);
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_READY);
+    snapshot(&v.source[0], &m[2]);
+    assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_OK);
+    assert(loaded.n == 2 && !memcmp(loaded.bytes, "OK", 2));
+    ej_loaded_free(&loaded);
     m[2].asar_declared_size = 3;
     assert(ej_read_sources(&t, &v, 3) == 0 && v.source[0].state == EJ_UNREADABLE);
     m[2].asar_declared_size = 2;
@@ -157,6 +211,9 @@ int main(void) {
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_UNREADABLE);
     m[2].source = 4;
     write_file(path, "NO", 2);
+    v.source[0].state = EJ_READY;
+    assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_UNREAD);
+    ej_loaded_free(&loaded);
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_UNREADABLE);
     write_file(path, "OK", 2);
     m[2].sha256[0]++;

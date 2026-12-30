@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #define EJ_CHUNK 65536
+#define EJ_SOURCE_MAX ((size_t)64 << 20)
 
 /* Test injection for the path-component vector. */
 void *(*ej_read_alloc)(size_t) = malloc;
@@ -105,6 +106,35 @@ static int hash_range(int fd, uint64_t offset, uint64_t length, const unsigned c
     }
     CC_SHA256_Final(got, &hash);
     return memcmp(got, want, 32) != 0;
+}
+
+static int copy_range(int fd, uint64_t offset, uint64_t length, const unsigned char want[32],
+                      uint8_t **out, size_t *n) {
+    CC_SHA256_CTX hash;
+    unsigned char got[32];
+    uint8_t *bytes;
+    size_t size, used = 0;
+    *out = NULL;
+    *n = 0;
+    if (length > SIZE_MAX - 1 || offset > (uint64_t)LLONG_MAX ||
+        length > (uint64_t)LLONG_MAX - offset) return 1;
+    size = (size_t)length;
+    bytes = ej_read_alloc(size + 1);
+    if (!bytes) return -1;
+    CC_SHA256_Init(&hash);
+    while (used < size) {
+        size_t step = size - used > EJ_CHUNK ? EJ_CHUNK : size - used;
+        ssize_t got_bytes = pread(fd, bytes + used, step, (off_t)(offset + used));
+        if (got_bytes <= 0) { free(bytes); return 1; }
+        CC_SHA256_Update(&hash, bytes + used, (CC_LONG)got_bytes);
+        used += (size_t)got_bytes;
+    }
+    CC_SHA256_Final(got, &hash);
+    if (memcmp(got, want, 32)) { free(bytes); return 1; }
+    bytes[size] = 0;
+    *out = bytes;
+    *n = size;
+    return 0;
 }
 
 static int verified_fd(const et_tree *t, size_t physical, read_cache *cache, int *fd, const char **why) {
@@ -205,7 +235,8 @@ static int verify_enclosing(const et_tree *t, size_t archive, read_cache *cache,
     return rc;
 }
 
-static int read_one(const et_tree *t, size_t member, read_cache *cache, const char **why) {
+static int read_one(const et_tree *t, size_t member, read_cache *cache, const char **why,
+                    uint8_t **bytes, size_t *nbytes) {
     const et_member *m = &t->m[member];
     size_t physical = member;
     uint64_t offset = 0;
@@ -250,6 +281,13 @@ static int read_one(const et_tree *t, size_t member, read_cache *cache, const ch
         *why = "The source digest or range changed.";
         rc = 1; goto done;
     }
+    if (bytes) {
+        rc = copy_range(fd, offset, m->size, m->sha256, bytes, nbytes);
+        if (rc) {
+            if (rc > 0) *why = "The source changed while its bytes were copied.";
+            goto done;
+        }
+    }
     rc = 0;
  done:
     if (cache->fd == fd) {
@@ -264,6 +302,11 @@ static int read_one(const et_tree *t, size_t member, read_cache *cache, const ch
     if (fd >= 0 && cache->fd != fd) close(fd);
     if (rc == 0 && m->unpacked && m->archive != ET_NONE)
         rc = verify_enclosing(t, m->archive, cache, why);
+    if (rc && bytes && *bytes) {
+        free(*bytes);
+        *bytes = NULL;
+        *nbytes = 0;
+    }
     return rc;
 }
 
@@ -282,6 +325,7 @@ int ej_read_sources(const et_tree *t, ej_inventory *v, size_t limit) {
     memset(&cache, 0, sizeof cache);
     cache.fd = -1;
     cache.bad_member = ET_NONE;
+    if (limit > EJ_SOURCE_MAX) limit = EJ_SOURCE_MAX;
     for (size_t i = 0; i < v->n; i++) {
 #ifdef EJ_READ_TEST_HOOK
         if (ej_read_before_source) ej_read_before_source(i);
@@ -304,7 +348,7 @@ int ej_read_sources(const et_tree *t, ej_inventory *v, size_t limit) {
             if (reason(s, EJ_UNREADABLE, m->problem)) { result = -1; break; }
             continue;
         }
-        rc = read_one(t, s->member, &cache, &why);
+        rc = read_one(t, s->member, &cache, &why, NULL, NULL);
         if (rc < 0) { result = rc; break; }
         if (rc) {
             if (reason(s, EJ_UNREADABLE, why ? why : "The source cannot be read.")) { result = -1; break; }
@@ -316,4 +360,45 @@ int ej_read_sources(const et_tree *t, ej_inventory *v, size_t limit) {
     }
     cache_close(&cache);
     return result;
+}
+
+void ej_loaded_free(ej_loaded *out) {
+    free(out->bytes);
+    free(out->why);
+    memset(out, 0, sizeof *out);
+}
+
+static int load_unread(ej_loaded *out, const char *why) {
+    out->why = strdup(why);
+    return out->why ? EJ_LOAD_UNREAD : EJ_LOAD_NOMEM;
+}
+
+int ej_load_source(const et_tree *t, const ej_source *s, size_t limit, ej_loaded *out) {
+    const et_member *m;
+    const char *why = NULL;
+    read_cache cache;
+    int rc;
+    memset(out, 0, sizeof *out);
+    if (limit > EJ_SOURCE_MAX) limit = EJ_SOURCE_MAX;
+    if (!s) return load_unread(out, "The source record is missing.");
+    out->mode = s->mode;
+    if (s->member == ET_NONE || s->member >= t->n)
+        return load_unread(out, s->why ? s->why : "The source member is missing.");
+    if (s->mode == EJ_UNKNOWN)
+        return load_unread(out, s->why ? s->why : "The source's module mode is unknown.");
+    m = &t->m[s->member];
+    if (!s->path || !m->path || strcmp(s->path, m->path) || s->size != m->size ||
+        memcmp(s->sha256, m->sha256, 32))
+        return load_unread(out, "The source record no longer matches its indexed member.");
+    if (m->size > limit || (m->unpacked && m->archive != ET_NONE && m->asar_declared_size > limit))
+        return load_unread(out, "The source exceeds the JavaScript byte limit.");
+    if (m->problem) return load_unread(out, m->problem);
+    memset(&cache, 0, sizeof cache);
+    cache.fd = -1;
+    cache.bad_member = ET_NONE;
+    rc = read_one(t, s->member, &cache, &why, &out->bytes, &out->n);
+    cache_close(&cache);
+    if (rc < 0) return rc;
+    if (rc) return load_unread(out, why ? why : "The source cannot be read.");
+    return EJ_LOAD_OK;
 }

@@ -32,6 +32,18 @@ int ej_collect(const et_tree *t, const ep_payload *p, ej_inventory *out);
  * LIMIT is normally 64 MiB. This measures bytes without retaining them.
  * Call only in a single-threaded process: the 10.9 path walker temporarily changes process cwd. */
 int ej_read_sources(const et_tree *t, ej_inventory *v, size_t limit);
+typedef enum { EJ_LOAD_OK = 0, EJ_LOAD_UNREAD = 1, EJ_LOAD_NOMEM = -1, EJ_LOAD_WORK = -2 } ej_load_result;
+typedef struct {
+    uint8_t *bytes;       /* owned, with one trailing NUL for callers that need it */
+    size_t n;
+    ej_mode mode;         /* inventory hint, not a parser verdict */
+    char *why;            /* owned when the source is unread */
+} ej_loaded;
+/* Reopens and verifies one source; READY from a prior scan does not authorize stale bytes.
+ * LIMIT may be lowered for tests, but never raises the 64 MiB production ceiling.
+ * Call only in a single-threaded process; release OUT with ej_loaded_free after any result. */
+int ej_load_source(const et_tree *t, const ej_source *s, size_t limit, ej_loaded *out);
+void ej_loaded_free(ej_loaded *out);
 void ej_free(ej_inventory *v);
 
 #endif
