@@ -1262,7 +1262,11 @@ if(DRYDOCK_HAVE_ASAN AND DRYDOCK_ASAN_RUNS AND DRYDOCK_ASAN_UBSAN_RUNS)
     endif()
   endforeach()
   foreach(d units own-source)
-    add_executable(objc-${d}-asan-driver tests/objc/fixtures/${d}-driver.c)
+    # drydockcore_asan keeps entitlement_report.c but omits these readers because
+    # verdict's other object libraries provide them. These standalone drivers
+    # need their own sanitized copies to satisfy the core's references.
+    add_executable(objc-${d}-asan-driver tests/objc/fixtures/${d}-driver.c ${DRYDOCK_ENTITLEMENT_READERS})
+    target_include_directories(objc-${d}-asan-driver PRIVATE src)
     drydock_sanitized_copy(objc-${d}-driver objc-${d}-asan-driver)
     target_link_libraries(objc-${d}-asan-driver PRIVATE drydock_objc_core_asan)
     target_link_options(objc-${d}-asan-driver PRIVATE -fsanitize=address,undefined)
