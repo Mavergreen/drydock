@@ -25,10 +25,7 @@ REF="$ROOT/reference/objc"
 RECIPE="$ROOT/reference/objc-recipes/mavericks-10.9.recipe"
 PREFIX=${MAVERGREEN_OBJC_CLANG_PREFIX:-}
 if [ -z "$PREFIX" ]; then
-  case "$(uname -m)" in x86_64) short=clang22; flavor=native ;; arm64) short=clang22-cross; flavor=cross ;; *) skip "no pinned clang22 for $(uname -m)" ;; esac
-  version=$(tr -d '[:space:]' <"$ROOT/components/objc-reference-clang/version")
-  PREFIX=$(sh "$SHIPYARD_SCRIPTS/fetch_product_pkg.sh" --asset "mavericks-clang-22-$flavor-$version.pkg" "$short" "$version" \
-    "${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/objc-reference-$short-$version" 2>"$T/err") || skip "the pinned $short $version cannot be fetched"
+  PREFIX=$(sh "$HERE/lib/fetch-clang-prefix.sh" "$ROOT/components/objc-reference-clang" 2>"$T/err") || skip "the pinned reference clang cannot be fetched"
 fi
 for a in $(awk '$1 == "floor-sdk-arch" || $1 == "newer-sdk-arch" { print $2 }' "$RECIPE"); do
   sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch "$a" >/dev/null 2>"$T/err" || skip "the pinned $a SDK cannot be fetched"

@@ -190,7 +190,9 @@ E
 second=$((second)) size=$(wc -c <"$T/raw/line" | tr -d ' ') at=0 cuts=0 bad=
 [ "$second" -gt 64 ] && [ "$size" -gt $((second + 64)) ] || stop "two line tables, the second at $second of $size"
 while [ "$at" -lt "$size" ]; do
-  head -c "$at" "$T/raw/line" >"$T/cut/line"
+  # Some guest head implementations reject -c 0; the first cut is empty.
+  if [ "$at" -eq 0 ]; then : >"$T/cut/line"
+  else head -c "$at" "$T/raw/line" >"$T/cut/line"; fi
   driver "$T/out" --sections "$T/cut"
   got="$rc $(field 6 0 "$T/out") $(grep -c "^row${TAB}-${TAB}0" "$T/out") $(field 6 1 "$T/out") $(grep -c "^row${TAB}-${TAB}1" "$T/out")" || :
   if [ "$at" -lt "$second" ]; then want='0 0 0 0 0'
@@ -505,7 +507,7 @@ if [ -z "${DRYDOCK_OBJC_UNITS_SANITIZED:-}" ]; then
 : "${DRYDOCK_OBJC:?names the built drydock-objc (CTest sets it)}"
 BX="$HERE/fixtures/own-source/bind"
 if [ "$(uname -s)" = Darwin ]; then gate_test "${DRYDOCK_OBJC_ARCH:-$(uname -m)}"; fi
-RECEIPT_CLANG=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$ROOT/components/objc-receipt-clang") || stop 'cannot fetch the pinned receipt clang'
+RECEIPT_CLANG=$(sh "$HERE/lib/fetch-clang-prefix.sh" "$ROOT/components/objc-receipt-clang") || stop 'cannot fetch the pinned receipt clang'
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64) || stop 'cannot fetch the pinned floor SDK'
 
 # text DIR NAME [SOURCE]: DIR/NAME.m, the preprocessed text of SOURCE.m, or of unit.m, its function called NAME

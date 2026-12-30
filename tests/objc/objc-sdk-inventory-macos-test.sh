@@ -13,9 +13,7 @@ SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64)
 NEW_SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch arm64)
 PREFIX=${MAVERGREEN_OBJC_CLANG_PREFIX:-}
 if [ -z "$PREFIX" ]; then
-  case "$(uname -m)" in x86_64) short=clang22; flavor=native ;; arm64) short=clang22-cross; flavor=cross ;; *) exit 4 ;; esac
-  version=$(tr -d '[:space:]' < "$ROOT/components/objc-reference-clang/version")
-  PREFIX=$(sh "$SHIPYARD_SCRIPTS/fetch_product_pkg.sh" --asset "mavericks-clang-22-$flavor-$version.pkg" "$short" "$version" "${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/objc-reference-$short-$version")
+  PREFIX=$(sh "$HERE/lib/fetch-clang-prefix.sh" "$ROOT/components/objc-reference-clang") || exit 1
 fi
 MAVERICKS_BUILD_ROOT="$T/build"; export MAVERICKS_BUILD_ROOT
 . "$HERE/lib/objc_staged_scripts.sh"

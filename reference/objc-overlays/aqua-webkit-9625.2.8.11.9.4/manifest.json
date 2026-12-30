@@ -2,7 +2,7 @@
   "schema": 1,
   "kind": "objc-overlay",
   "name": "aqua-webkit-9625.2.8.11.9.4",
-  "floor_manifest_sha256": "c6f7416f7dc850f916e748fcc6dd2bf63fe6656ecb0b616eab7424a58d9e9454",
+  "floor_manifest_sha256": "647afdc6ff373f19633e21e468e16fe46ca034250849b32ebb0356a31714fa87",
   "source": {
     "input": "Aqua.WebKit-9625.2.8.11.9.4.dmg",
     "url": "https://github.com/Wowfunhappy/WebKit/releases/download/9625.2.8.11.9.4/Aqua.WebKit.dmg",
@@ -68,7 +68,7 @@
     "parsed_target": "x86_64-apple-macos10.9",
     "producer_sha256": "3ae091961d1258a8a010a8892c6442c89832b543da446c6de136e77e23b756eb",
     "wrapper_sha256": "85a20640bdb6dca4961e08f4f3b287ca176db16359ff46b85960d5aab29bcc2d",
-    "clang_package": "22.1.8-mavericks.51",
+    "clang_package": "22.1.8-mavericks.53",
     "headers": ["System/Library/Frameworks/WebKit.framework/Versions/A/Headers/WebKit.h", "System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Headers/JavaScriptCore.h"],
     "prelude": {"name": "aqua-webkit-9625.2.8.11.9.4.h", "sha256": "d6df0896dc3a82c0b2e03606fbb364e8df295e913736720f0b18b8f856323558"},
     "unavailable_macro": {"header": "WebKit/WKFoundation.h", "macro": "WK_API_UNAVAILABLE"}
