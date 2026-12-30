@@ -43,6 +43,7 @@ typedef struct {
     mw_kind kind;
     unsigned unpacked : 1;
     unsigned js : 1;    /* by its extension, or by a first line that runs Node */
+    unsigned node_shebang : 1; /* the first line runs Node, independent of extension */
     unsigned odd : 1;   /* its name is ".", "..", empty, or has a NUL or a slash */
     unsigned lent : 1;  /* its twin has its bytes, which the walk couldn't find for it */
     unsigned removed : 1;

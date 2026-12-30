@@ -195,7 +195,8 @@ static int keep(et_tree *t, walk_state *w, const mw_member *m, const box *in) {
     k->odd = at && (!k->raw || !*k->raw || !strcmp(k->raw, ".") || !strcmp(k->raw, "..") || strchr(k->raw, '/'));
     if (m->problem || !m->data) return 0;
     name = et_name(k);
-    k->js = ends(name, ".js") || ends(name, ".mjs") || ends(name, ".cjs") || runs_node(m->data, (size_t)m->size);
+    k->node_shebang = runs_node(m->data, (size_t)m->size);
+    k->js = ends(name, ".js") || ends(name, ".mjs") || ends(name, ".cjs") || k->node_shebang;
     if (!strcasecmp(name, "package.json") && !(k->package = read_package(m->data, (size_t)m->size, &w->packages)))
         return -1;
     if (m->kind == MW_MACHO) {
@@ -452,6 +453,7 @@ static void lend(et_tree *t, size_t from, et_member *e) {
     e->kind = h->kind;
     e->size = h->size;
     e->js = h->js;
+    e->node_shebang = h->node_shebang;
     e->packed = h->packed;
     e->package = h->package;
     h->package = NULL;
