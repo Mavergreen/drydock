@@ -235,9 +235,7 @@ if [ -n "${MAVERGREEN_OBJC_CODEX_ARTIFACT:-}" ]; then
   [ "$sum" = 1d056b0d4ada3d74b4c0f4c5450bc06856bfdbc504320fa430a4249f640f6c40 ] || fail "unexpected Codex artifact $sum"
   PREFIX=${MAVERGREEN_OBJC_CLANG_PREFIX:-}
   if [ -z "$PREFIX" ]; then
-    case "$(uname -m)" in x86_64) short=clang22; flavor=native ;; arm64) short=clang22-cross; flavor=cross ;; *) exit 4 ;; esac
-    version=$(tr -d '[:space:]' < "$ROOT/components/objc-reference-clang/version")
-    PREFIX=$(sh "$SHIPYARD_SCRIPTS/fetch_product_pkg.sh" --asset "mavericks-clang-22-$flavor-$version.pkg" "$short" "$version" "${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/objc-reference-$short-$version")
+    PREFIX=$(sh "$HERE/lib/fetch-clang-prefix.sh" "$ROOT/components/objc-reference-clang") || exit 1
   fi
   . "$HERE/lib/objc_staged_scripts.sh"
   sh "$(stage_objc_scripts "$T/staged")/objc-sdk-inventory.sh" --clang-prefix "$PREFIX" --sdk "$SDK" \

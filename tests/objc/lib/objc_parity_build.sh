@@ -37,14 +37,8 @@ fxcc "$T/main.c" "$FX/regexec-launder.S" -o "$B/launder" -lobjc
 #           this host's directories.
 . "$HERE/lib/objc_fixture_provider.sh"
 RECEIPT_CLANG=${MAVERGREEN_OBJC_RECEIPT_CLANG_PREFIX:-}
-if [ -z "$RECEIPT_CLANG" ] && [ "$(uname -s)" != Darwin ]; then
-  RECEIPT_CLANG=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$ROOT/components/objc-receipt-clang") || fail 'cannot fetch the pinned receipt clang'
-elif [ -z "$RECEIPT_CLANG" ]; then
-  case "${DRYDOCK_OBJC_ARCH:-$(uname -m)}" in x86_64) short=clang22; flavor=native ;; arm64) short=clang22-cross; flavor=cross ;;
-    *) fail "no receipt clang for ${DRYDOCK_OBJC_ARCH:-$(uname -m)}" ;; esac
-  version=$(tr -d '[:space:]' <"$ROOT/components/objc-receipt-clang/version")
-  RECEIPT_CLANG=$(sh "$SHIPYARD_SCRIPTS/fetch_product_pkg.sh" --asset "mavericks-clang-22-$flavor-$version.pkg" "$short" "$version" \
-    "${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/objc-receipt-$short-$version") || fail 'cannot fetch the pinned receipt clang'
+if [ -z "$RECEIPT_CLANG" ]; then
+  RECEIPT_CLANG=$(sh "$HERE/lib/fetch-clang-prefix.sh" "$ROOT/components/objc-receipt-clang") || fail 'cannot fetch the pinned receipt clang'
 fi
 (
   cd "$T"

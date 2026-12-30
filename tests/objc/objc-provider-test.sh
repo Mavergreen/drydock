@@ -1349,18 +1349,11 @@ old=$(sed -n 's/.*"inputs": {"artifact": {"path": "[^"]*", "sha256": "\([0-9a-f]
 #       explain, or a malformed receipt is cannot-measure. The consumer's code is never closed by a provider's receipt.
 # spec: components/objc-receipt-clang -- `drydock-objc receipt` takes the receipt's own clang pin (the first clang22 whose
 #       libclang ships everywhere), not the analyzer's: $CC builds the fixtures.
-# platform: drydock-objc dlopens RECEIPT_CLANG's libclang, so it is picked by drydock-objc's architecture (DRYDOCK_OBJC_ARCH,
-#           which CTest sets; a standalone run takes the shell's), not the shell's: x86_64 takes 10.9's native clang22
-#           pkg, arm64 the clang22-cross pkg.
+# platform: fetch_clang22.sh selects the native or cross package for this host
+# and verifies its LLVM and libc++ siblings before drydock-objc loads libclang.
 RECEIPT_CLANG=${MAVERGREEN_OBJC_RECEIPT_CLANG_PREFIX:-${MAVERGREEN_OBJC_CLANG_PREFIX:-}}
-if [ -z "$RECEIPT_CLANG" ] && [ "$(uname -s)" != Darwin ]; then
-  # platform: off Darwin the pinned clang22's libclang is the Linux archive's libclang.so, whatever DRYDOCK_OBJC_ARCH says.
-  RECEIPT_CLANG=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$ROOT/components/objc-receipt-clang") || fail 'cannot fetch the pinned receipt clang'
-fi
 if [ -z "$RECEIPT_CLANG" ]; then
-  case "${DRYDOCK_OBJC_ARCH:-$(uname -m)}" in x86_64) short=clang22; flavor=native ;; arm64) short=clang22-cross; flavor=cross ;; *) exit 4 ;; esac
-  version=$(tr -d '[:space:]' < "$ROOT/components/objc-receipt-clang/version")
-  RECEIPT_CLANG=$(sh "$SHIPYARD_SCRIPTS/fetch_product_pkg.sh" --asset "mavericks-clang-22-$flavor-$version.pkg" "$short" "$version" "${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/objc-receipt-$short-$version")
+  RECEIPT_CLANG=$(sh "$HERE/lib/fetch-clang-prefix.sh" "$ROOT/components/objc-receipt-clang") || fail 'cannot fetch the pinned receipt clang'
 fi
 
 # spec: src/objc/provider.c header, "Groups" (adds-nothing) -- a group of no members: its root's run registers no method
