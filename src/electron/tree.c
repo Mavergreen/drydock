@@ -190,6 +190,8 @@ static int keep(et_tree *t, walk_state *w, const mw_member *m, const box *in) {
     k->problem = m->problem && is_shut(m->kind) ? "unreadable" : m->problem;
     k->kind = m->kind;
     k->size = m->size;
+    k->asar_offset = m->asar_offset;
+    k->asar_data_start = m->asar_data_start;
     memcpy(k->sha256, m->sha256, 32);
     k->unpacked = m->unpacked != 0;
     k->odd = at && (!k->raw || !*k->raw || !strcmp(k->raw, ".") || !strcmp(k->raw, "..") || strchr(k->raw, '/'));
@@ -504,8 +506,12 @@ static void walk_dispose(et_tree *t) {
 }
 
 int et_begin(const char *host, const ec_content *content, et_tree *t) {
+    struct stat st;
     memset(t, 0, sizeof *t);
     t->content = content;
+    if (!stat(host, &st) && S_ISDIR(st.st_mode)) {
+        t->root_dev = st.st_dev; t->root_ino = st.st_ino; t->root_known = 1;
+    }
     if (!(t->host = strdup(host))) return -1;
     t->walk = calloc(1, sizeof(walk_state));
     if (!t->walk) return -1;
@@ -519,6 +525,7 @@ int et_finish(et_tree *t, int walk_result) {
     if (walk_result == MW_NOMEM || oom) return -1;
     if (walk_result == MW_UNREADABLE) return 1;
     if (walk_result != MW_OK && !t->truncated) return 1;
+    if (!t->root_known) return 1;
     if (t->truncated) return 0;
     if (sort_paths(t)) return -1;
     find_parents(t);

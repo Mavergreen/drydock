@@ -380,7 +380,8 @@ if(NOT APPLE)
 endif()
 
 # drydock-electron: what an Electron app is, and what stands in the way of converting it.
-add_library(drydock_electron_app OBJECT src/electron/tree.c src/electron/payload.c src/electron/javascript.c src/electron/analyze.c
+add_library(drydock_electron_app OBJECT src/electron/tree.c src/electron/payload.c src/electron/javascript.c
+  src/electron/javascript_read.c src/electron/analyze.c
   src/electron/report.c)
 target_include_directories(drydock_electron_app PRIVATE src)
 set_target_properties(drydock_electron_app PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -915,6 +916,14 @@ if(NOT APPLE)
   target_compile_definitions(electron_javascript_test PRIVATE _XOPEN_SOURCE=700)
 endif()
 drydock_add_test(NAME electron_javascript_test COMMAND electron_javascript_test)
+add_executable(electron_javascript_read_test tests/electron_javascript_read_test.c src/electron/javascript_read.c)
+target_include_directories(electron_javascript_read_test PRIVATE src)
+set_target_properties(electron_javascript_read_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(electron_javascript_read_test PRIVATE -O2 -Wall -Wextra -Werror)
+if(NOT APPLE)
+  target_compile_definitions(electron_javascript_read_test PRIVATE _XOPEN_SOURCE=700)
+endif()
+drydock_add_test(NAME electron_javascript_read_test COMMAND electron_javascript_read_test)
 drydock_add_test(NAME electron_replace_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_replace_test.sh")
 set_tests_properties(electron_replace_test PROPERTIES TIMEOUT 300 ENVIRONMENT "DRYDOCK_ELECTRON=${DRYDOCK_ELECTRON_EXE}")

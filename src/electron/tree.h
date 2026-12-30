@@ -8,6 +8,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #define ET_NONE ((size_t)-1)
 
@@ -39,6 +40,7 @@ typedef struct {
     size_t walk_index;  /* same visit's index in vd_inventory when et_visit is its also visitor */
     size_t source;      /* physical .asar.unpacked member loaned to this ASAR entry, else ET_NONE */
     uint64_t size;
+    uint64_t asar_offset, asar_data_start; /* validated by the walker's ASAR index */
     unsigned char sha256[32];
     mw_kind kind;
     unsigned unpacked : 1;
@@ -55,6 +57,7 @@ typedef struct { size_t parent; char *fold; size_t member; } et_kid;
 typedef struct {
     const ec_content *content;
     char *host;         /* the app's directory, as opened */
+    dev_t root_dev; ino_t root_ino; int root_known;
     et_member *m;       /* m[0] is the app */
     size_t n;
     et_slice *slice;

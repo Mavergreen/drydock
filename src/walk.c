@@ -285,6 +285,8 @@ int mwi_walk_children(walker *w, const char *parent, mw_child *kids, size_t k, u
         mw_member m = member_at(a);
         m.mode = kids[i].mode;
         m.unpacked = kids[i].unpacked;
+        m.asar_offset = kids[i].asar_offset;
+        m.asar_data_start = kids[i].asar_data_start;
         m.raw_name = raw_name;
         if (rc == 0 && !kids[i].is_slice && !kids[i].is_dir && !kids[i].is_link)
             rc = mwi_replace(w, &m, &p, &n, &owned, &problem, &kids[i].mode, 0);

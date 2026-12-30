@@ -1,0 +1,296 @@
+/* Recheck source bytes through a pinned app root and no-follow path components. */
+#include "electron/javascript.h"
+
+#include <CommonCrypto/CommonDigest.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define EJ_CHUNK 65536
+
+/* Test injection for the path-component vector. */
+void *(*ej_read_alloc)(size_t) = malloc;
+
+typedef struct { int fd; size_t member; struct stat st; } read_cache;
+
+static int same_file(const struct stat *a, const struct stat *b) {
+    if (a->st_dev != b->st_dev || a->st_ino != b->st_ino || a->st_size != b->st_size ||
+        a->st_mtime != b->st_mtime || a->st_ctime != b->st_ctime) return 0;
+#if defined(__APPLE__)
+    return a->st_mtimespec.tv_nsec == b->st_mtimespec.tv_nsec &&
+           a->st_ctimespec.tv_nsec == b->st_ctimespec.tv_nsec;
+#else
+    return a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
+           a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+#endif
+}
+
+static void cache_close(read_cache *c) {
+    if (c->fd >= 0) close(c->fd);
+    c->fd = -1;
+}
+
+/* The caller is single threaded while this helper temporarily changes cwd. */
+static int open_member(const et_tree *t, size_t member, int *out, const char **why) {
+    size_t depth = 0, at = member, *chain = NULL;
+    int saved = -1, parent = -1, fd = -1, result = 1;
+    struct stat st;
+    *out = -1;
+    if (!t->root_known) { *why = "The app root was not pinned during the walk."; return 1; }
+    while (at != 0 && at != ET_NONE && depth < t->n) {
+        depth++;
+        at = t->m[at].parent;
+    }
+    if (at != 0 || !depth) { *why = "The source has no physical path below the app."; return 1; }
+    chain = ej_read_alloc(depth * sizeof *chain);
+    if (!chain) return -1;
+    at = member;
+    for (size_t i = depth; i; i--) { chain[i - 1] = at; at = t->m[at].parent; }
+    saved = open(".", O_RDONLY | O_DIRECTORY);
+    if (saved < 0) { result = -2; goto done; }
+    parent = open(t->host, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK);
+    if (parent < 0 || fstat(parent, &st) || !S_ISDIR(st.st_mode) ||
+        st.st_dev != t->root_dev || st.st_ino != t->root_ino) {
+        *why = "The app root changed or cannot be opened without following a link.";
+        goto done;
+    }
+    for (size_t i = 0; i < depth; i++) {
+        const et_member *m = &t->m[chain[i]];
+        const char *raw = m->raw;
+        int next;
+        if (!raw || !*raw || !strcmp(raw, ".") || !strcmp(raw, "..") || strchr(raw, '/')) {
+            *why = "The source has an unsafe physical name.";
+            goto done;
+        }
+        if (fchdir(parent)) { *why = "A pinned source directory cannot be entered."; goto done; }
+        next = open(raw, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | (i + 1 < depth ? O_DIRECTORY : 0));
+        if (next < 0) { *why = "A source component changed or cannot be opened without following a link."; goto done; }
+        close(parent);
+        parent = next;
+    }
+    if (fstat(parent, &st) || !S_ISREG(st.st_mode)) {
+        *why = "The source is no longer a regular file.";
+        goto done;
+    }
+    fd = parent; parent = -1;
+    result = 0;
+ done:
+    if (saved >= 0 && fchdir(saved)) result = -2;
+    if (saved >= 0) close(saved);
+    if (parent >= 0) close(parent);
+    free(chain);
+    if (result == 0) *out = fd;
+    else if (fd >= 0) close(fd);
+    return result;
+}
+
+static int hash_range(int fd, uint64_t offset, uint64_t length, const unsigned char want[32]) {
+    unsigned char buf[EJ_CHUNK], got[32];
+    CC_SHA256_CTX hash;
+    if (offset > (uint64_t)LLONG_MAX || length > (uint64_t)LLONG_MAX - offset) return 1;
+    CC_SHA256_Init(&hash);
+    while (length) {
+        size_t step = length > sizeof buf ? sizeof buf : (size_t)length;
+        ssize_t n = pread(fd, buf, step, (off_t)offset);
+        if (n <= 0) return 1;
+        CC_SHA256_Update(&hash, buf, (CC_LONG)n);
+        offset += (size_t)n;
+        length -= (size_t)n;
+    }
+    CC_SHA256_Final(got, &hash);
+    return memcmp(got, want, 32) != 0;
+}
+
+static int verified_fd(const et_tree *t, size_t physical, read_cache *cache, int *fd, const char **why) {
+    const et_member *m = &t->m[physical];
+    struct stat before, after;
+    int rc;
+    if (cache && cache->fd >= 0 && cache->member == physical) {
+        if (!fstat(cache->fd, &after) && same_file(&cache->st, &after)) {
+            *fd = cache->fd;
+            return 0;
+        }
+        cache_close(cache);
+    }
+    if (cache) cache_close(cache);
+    rc = open_member(t, physical, fd, why);
+    if (rc) return rc;
+    if (fstat(*fd, &before) || !S_ISREG(before.st_mode) || before.st_size < 0 ||
+        (uint64_t)before.st_size != m->size || hash_range(*fd, 0, m->size, m->sha256) ||
+        fstat(*fd, &after) || !same_file(&before, &after)) {
+        *why = "The physical source size or digest changed.";
+        close(*fd); *fd = -1;
+        return 1;
+    }
+    if (cache) {
+        cache->fd = *fd;
+        cache->member = physical;
+        cache->st = after;
+    }
+    return 0;
+}
+
+/* Map an indexed member to its outer physical archive's byte range. */
+static int packed_range(const et_tree *t, size_t member, size_t *physical, uint64_t *offset) {
+    size_t at = member;
+    uint64_t sum = 0;
+    for (size_t steps = 0; t->m[at].archive != ET_NONE && steps < t->n; steps++) {
+        const et_member *m = &t->m[at];
+        size_t parent = m->archive;
+        uint64_t relative;
+        if (parent >= t->n || t->m[parent].kind != MW_ASAR || m->unpacked ||
+            m->asar_data_start > t->m[parent].size ||
+            m->asar_offset > t->m[parent].size - m->asar_data_start) return 1;
+        relative = m->asar_data_start + m->asar_offset;
+        if (m->size > t->m[parent].size - relative || sum > UINT64_MAX - relative) return 1;
+        sum += relative;
+        at = parent;
+    }
+    if (t->m[at].archive != ET_NONE) return 1;
+    *physical = at;
+    *offset = sum;
+    return 0;
+}
+
+static int verify_enclosing(const et_tree *t, size_t archive, read_cache *cache, const char **why) {
+    size_t physical;
+    uint64_t offset;
+    int fd = -1, rc;
+    if (archive >= t->n || packed_range(t, archive, &physical, &offset) ||
+        t->m[physical].problem || t->m[physical].kind != MW_ASAR) {
+        *why = "The enclosing ASAR cannot be located.";
+        return 1;
+    }
+    rc = verified_fd(t, physical, cache, &fd, why);
+    if (rc) return rc;
+    for (size_t at = archive, steps = 0; at != physical && steps < t->n; at = t->m[at].archive, steps++) {
+        size_t top; uint64_t start;
+        if (at == ET_NONE || at >= t->n || t->m[at].problem ||
+            packed_range(t, at, &top, &start) || top != physical ||
+            hash_range(fd, start, t->m[at].size, t->m[at].sha256)) {
+            *why = "A nested ASAR size or digest changed.";
+            rc = 1; goto done;
+        }
+    }
+    rc = 0;
+ done:
+    if (cache->fd == fd) {
+        struct stat after;
+        if (fstat(fd, &after) || !same_file(&cache->st, &after)) {
+            *why = "The enclosing ASAR changed while being read.";
+            cache_close(cache);
+            fd = -1;
+            rc = 1;
+        }
+    }
+    if (fd >= 0 && cache->fd != fd) close(fd);
+    return rc;
+}
+
+static int read_one(const et_tree *t, size_t member, read_cache *cache, const char **why) {
+    const et_member *m = &t->m[member];
+    size_t physical = member;
+    uint64_t offset = 0;
+    int fd = -1, rc;
+    if (m->unpacked && m->archive != ET_NONE) {
+        if (m->source == ET_NONE || m->source >= t->n) {
+            *why = "The unpacked source has no physical member.";
+            return 1;
+        }
+        physical = m->source;
+        if (t->m[physical].problem || t->m[physical].size != m->size ||
+            memcmp(t->m[physical].sha256, m->sha256, 32)) {
+            *why = "The unpacked source differs from its indexed entry.";
+            return 1;
+        }
+    } else if (m->archive != ET_NONE && packed_range(t, member, &physical, &offset)) {
+        *why = "The ASAR member is outside its indexed archive.";
+        return 1;
+    }
+    if (t->m[physical].archive != ET_NONE || t->m[physical].problem) {
+        *why = "The source has no readable physical file.";
+        return 1;
+    }
+    rc = verified_fd(t, physical, m->archive != ET_NONE && !m->unpacked ? cache : NULL, &fd, why);
+    if (rc) return rc;
+    if (m->archive != ET_NONE && !m->unpacked) {
+        for (size_t at = m->archive, steps = 0; at != physical && steps < t->n; at = t->m[at].archive, steps++) {
+            size_t top; uint64_t start;
+            if (at == ET_NONE || at >= t->n || t->m[at].problem ||
+                packed_range(t, at, &top, &start) || top != physical ||
+                hash_range(fd, start, t->m[at].size, t->m[at].sha256)) {
+                *why = "An enclosing ASAR digest or range changed.";
+                rc = 1; goto done;
+            }
+        }
+    }
+    if (hash_range(fd, offset, m->size, m->sha256)) {
+        *why = "The source digest or range changed.";
+        rc = 1; goto done;
+    }
+    rc = 0;
+ done:
+    if (cache->fd == fd) {
+        struct stat after;
+        if (fstat(fd, &after) || !same_file(&cache->st, &after)) {
+            *why = "The ASAR changed while the source was read.";
+            cache_close(cache);
+            fd = -1;
+            rc = 1;
+        }
+    }
+    if (fd >= 0 && cache->fd != fd) close(fd);
+    if (rc == 0 && m->unpacked && m->archive != ET_NONE)
+        rc = verify_enclosing(t, m->archive, cache, why);
+    return rc;
+}
+
+static int reason(ej_source *s, ej_state state, const char *why) {
+    char *owned = strdup(why);
+    if (!owned) return -1;
+    free(s->why);
+    s->why = owned;
+    s->state = state;
+    return 0;
+}
+
+int ej_read_sources(const et_tree *t, ej_inventory *v, size_t limit) {
+    read_cache cache;
+    int result = 0;
+    memset(&cache, 0, sizeof cache);
+    cache.fd = -1;
+    for (size_t i = 0; i < v->n; i++) {
+        ej_source *s = &v->source[i];
+        const et_member *m;
+        const char *why = NULL;
+        int rc;
+        if (s->member == ET_NONE || s->mode == EJ_UNKNOWN) continue;
+        if (s->member >= t->n) {
+            if (reason(s, EJ_UNREADABLE, "The source member is missing.")) { result = -1; break; }
+            continue;
+        }
+        m = &t->m[s->member];
+        if (m->size > limit) {
+            if (reason(s, EJ_TOO_LARGE, "The source exceeds the JavaScript byte limit.")) { result = -1; break; }
+            continue;
+        }
+        if (m->problem) {
+            if (reason(s, EJ_UNREADABLE, m->problem)) { result = -1; break; }
+            continue;
+        }
+        rc = read_one(t, s->member, &cache, &why);
+        if (rc < 0) { result = rc; break; }
+        if (rc) {
+            if (reason(s, EJ_UNREADABLE, why ? why : "The source cannot be read.")) { result = -1; break; }
+        } else {
+            free(s->why);
+            s->why = NULL;
+            s->state = EJ_READY;
+        }
+    }
+    cache_close(&cache);
+    return result;
+}

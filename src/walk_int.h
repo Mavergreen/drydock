@@ -45,6 +45,7 @@ typedef struct {
     mwi_load load;
     void *arg;
     int mode, unpacked;         /* as mw_member's */
+    uint64_t asar_offset, asar_data_start; /* as mw_member's */
     const char *link_text;      /* as mw_member's */
     const char *spelled;        /* the last component as the container spells it; spelled_len bytes */
     size_t spelled_len;

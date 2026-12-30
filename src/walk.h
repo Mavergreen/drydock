@@ -31,6 +31,8 @@ typedef struct {
                                   * kept it from being read: a directory's link with a bad or duplicate name, or
                                   * one that cannot be read; a zip's whose bytes fail to load */
     int            unpacked;     /* an ASAR's entry marked unpacked */
+    uint64_t       asar_offset;   /* packed entry's offset from its archive's data start */
+    uint64_t       asar_data_start; /* archive data's offset from the archive's first byte */
     const char    *raw_name;     /* the last component as the container spells it; NULL when it holds a NUL */
 } mw_member;
 typedef struct { unsigned max_depth; uint64_t max_members, max_member_bytes, max_total_bytes; unsigned max_ratio; } mw_limits;

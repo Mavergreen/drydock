@@ -753,6 +753,8 @@ static int analyze(ea_report *r, const vd_run_result *vd) {
         || judge_names(r) || judge_native(r, vd) || judge_resources(r, vd) || judge_files(r)) return -1;
     sort_removed(r);
     if (ej_collect(&r->tree, &r->payload, &r->javascript_sources)) return -1;
+    int read_rc = ej_read_sources(&r->tree, &r->javascript_sources, (size_t)64 << 20);
+    if (read_rc) return read_rc;
     ea_sort(r);
     return 0;
 }

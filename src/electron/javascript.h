@@ -28,6 +28,10 @@ typedef struct {
 
 /* Selects seeds without reading bytes. Returns 0 or -1 for allocation failure. */
 int ej_collect(const et_tree *t, const ep_payload *p, ej_inventory *out);
+/* 0 after per-source states are updated; -1 allocation failure, -2 cwd restore/work failure.
+ * LIMIT is normally 64 MiB. This measures bytes without retaining them.
+ * Call only in a single-threaded process: the 10.9 path walker temporarily changes process cwd. */
+int ej_read_sources(const et_tree *t, ej_inventory *v, size_t limit);
 void ej_free(ej_inventory *v);
 
 #endif
