@@ -1,0 +1,106 @@
+name: Electron resolver probe (scratch)
+
+on:
+  push:
+    branches:
+      - scratch/electron-resolver-probe
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "4.0.0"
+            sha256: "963ede7f4f12b223635aa4c6466777dbb3ce460ae10bcb7670496579749302ce"
+          - version: "28.3.3"
+            sha256: "20f6be493cbd6c9924206e744b1c490af1f97f4735451b9dc19f0d305366d546"
+          - version: "44.12.2"
+            sha256: "4cd0f3ae7a1c95dde0320681628023804f56beed5b7d109c586964e267dc9936"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install headless display and Electron runtime deps
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            xvfb unzip libgtk-3-0 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 libx11-xcb1 libdrm2 libatk1.0-0 libatk-bridge2.0-0 libcups2 libpango-1.0-0 || \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            xvfb unzip libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libxtst6 libx11-xcb1 libdrm2 libatk1.0-0 libatk-bridge2.0-0 libcups2 libpango-1.0-0
+      - name: Fetch and verify pinned Electron ${{ matrix.version }} linux-x64
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/electron"
+          zip="$RUNNER_TEMP/electron.zip"
+          curl -fsSL --retry 3 -o "$zip" "https://github.com/electron/electron/releases/download/v${{ matrix.version }}/electron-v${{ matrix.version }}-linux-x64.zip"
+          echo "${{ matrix.sha256 }}  $zip" | sha256sum -c
+          unzip -q "$zip" -d "$RUNNER_TEMP/electron"
+          rm -f "$zip"
+      - name: Verify pinned controls and run resolver observer
+        run: |
+          set -eu
+          python3 -B probe/resolver/controls/verify.py
+          mkdir -p "$RUNNER_TEMP/out"
+          export DRYDOCK_RESOLVER_ROOT="$PWD/probe/resolver/controls"
+          export DRYDOCK_RESOLVER_OUT="$RUNNER_TEMP/out/linux-x64-${{ matrix.version }}.json"
+          export DRYDOCK_ESM_OUT="$RUNNER_TEMP/out/linux-x64-${{ matrix.version }}-esm.json"
+          xvfb-run -a timeout 60 "$RUNNER_TEMP/electron/electron" --no-sandbox --disable-gpu "$PWD/probe/resolver/resolver_observer.cjs"
+          if [ "${{ matrix.version }}" != "4.0.0" ]; then
+            ELECTRON_RUN_AS_NODE=1 timeout 30 "$RUNNER_TEMP/electron/electron" "$PWD/probe/resolver/esm_probe.mjs" || true
+          fi
+          cat "$DRYDOCK_RESOLVER_OUT"
+          test -f "$DRYDOCK_ESM_OUT" && cat "$DRYDOCK_ESM_OUT" || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: resolver-linux-x64-${{ matrix.version }}
+          path: ${{ runner.temp }}/out
+
+  macos-arm64:
+    runs-on: macos-26
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "28.3.3"
+            sha256: "c310ab098d8849c4aa05f05b1c8521031241a046e023a911f964fd1db31c64c9"
+          - version: "44.12.2"
+            sha256: "5a4dc6de954dd767048159b8369aeb564e3fe35ffb688d0320094d791a0d187c"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch and verify pinned Electron ${{ matrix.version }} darwin-arm64
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/electron"
+          zip="$RUNNER_TEMP/electron.zip"
+          curl -fsSL --retry 3 -o "$zip" "https://github.com/electron/electron/releases/download/v${{ matrix.version }}/electron-v${{ matrix.version }}-darwin-arm64.zip"
+          echo "${{ matrix.sha256 }}  $zip" | shasum -a 256 -c
+          unzip -q "$zip" -d "$RUNNER_TEMP/electron"
+          rm -f "$zip"
+          defaults write com.github.Electron ApplePersistenceIgnoreState -bool YES
+      - name: Verify pinned controls and run resolver observer
+        run: |
+          set -eu
+          python3 -B probe/resolver/controls/verify.py
+          mkdir -p "$RUNNER_TEMP/out"
+          export DRYDOCK_RESOLVER_ROOT="$PWD/probe/resolver/controls"
+          export DRYDOCK_RESOLVER_OUT="$RUNNER_TEMP/out/macos-arm64-${{ matrix.version }}.json"
+          export DRYDOCK_ESM_OUT="$RUNNER_TEMP/out/macos-arm64-${{ matrix.version }}-esm.json"
+          timeout 60 "$RUNNER_TEMP/electron/Electron.app/Contents/MacOS/Electron" --use-mock-keychain "$PWD/probe/resolver/resolver_observer.cjs"
+          ELECTRON_RUN_AS_NODE=1 timeout 30 "$RUNNER_TEMP/electron/Electron.app/Contents/MacOS/Electron" "$PWD/probe/resolver/esm_probe.mjs" || true
+          cat "$DRYDOCK_RESOLVER_OUT"
+          test -f "$DRYDOCK_ESM_OUT" && cat "$DRYDOCK_ESM_OUT" || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: resolver-macos-arm64-${{ matrix.version }}
+          path: ${{ runner.temp }}/out

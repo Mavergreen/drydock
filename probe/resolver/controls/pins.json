@@ -1,0 +1,15 @@
+{
+  "files": {
+    "modules/exact.cjs": "a067602e3974e406db9831929bcaa9eafbf63a80d2c295d4ecc7af7026789136",
+    "modules/exact.mjs": "589d04b687e711db0e53ffa7b4cfa31464b5846897daa8d109f9a2868ec770a1",
+    "modules/noext.js": "c49e72b0442fa5934b962ea34e738755e9afe10c6038a3bfced6798ac64f0760",
+    "pages/Case.html": "a5c916cc5ed342ddd93f3f039e28c2ae60cd29784023b087e5be3da41f74db76",
+    "pages/dir/index.html": "5a35dd19490af268ef0e73eb23ba9bc98ad80339a84b0adf2b47aeee3890e338",
+    "pages/dynamic.js": "05bd72d3f006015e8c85051a4002bf66f4fe3d1baf4a4bf4765ef6c2f9508195",
+    "pages/helper.js": "a050bd85a1d93b0025c0d67aaa49b2ff5dfe7c20774b004dc1b28fc3e83d9941",
+    "pages/here.html": "a53bc18044c9739b841e03f6f04c8ab6ef4eed08a032c9382b994f39795006e3",
+    "preloads/ok.js": "00d4d599bdf4353ed47b566bff543c39d7e9c72ebaaa5e596615c86365bdb5fa"
+  },
+  "symlinks": {"pages/alias.html": "here.html"},
+  "absent": ["modules/missing.js", "pages/missing.html", "pages/missing.js", "pages/case.html", "preloads/missing.js"]
+}
