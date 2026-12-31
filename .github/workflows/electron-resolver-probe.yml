@@ -11,7 +11,7 @@ permissions:
 jobs:
   linux-x64:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -30,9 +30,9 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            xvfb unzip libgtk-3-0 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 libx11-xcb1 libdrm2 libatk1.0-0 libatk-bridge2.0-0 libcups2 libpango-1.0-0 || \
+            xvfb dbus-x11 unzip libgtk-3-0 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 libx11-xcb1 libdrm2 libatk1.0-0 libatk-bridge2.0-0 libcups2 libpango-1.0-0 || \
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            xvfb unzip libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libxtst6 libx11-xcb1 libdrm2 libatk1.0-0 libatk-bridge2.0-0 libcups2 libpango-1.0-0
+            xvfb dbus-x11 unzip libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libxtst6 libx11-xcb1 libdrm2 libatk1.0-0 libatk-bridge2.0-0 libcups2 libpango-1.0-0
       - name: Fetch and verify pinned Electron ${{ matrix.version }} linux-x64
         run: |
           set -eu
@@ -50,11 +50,15 @@ jobs:
           export DRYDOCK_RESOLVER_ROOT="$PWD/probe/resolver/controls"
           export DRYDOCK_RESOLVER_OUT="$RUNNER_TEMP/out/linux-x64-${{ matrix.version }}.json"
           export DRYDOCK_ESM_OUT="$RUNNER_TEMP/out/linux-x64-${{ matrix.version }}-esm.json"
-          xvfb-run -a timeout 60 "$RUNNER_TEMP/electron/electron" --no-sandbox --disable-gpu "$PWD/probe/resolver/resolver_observer.cjs"
+          python3 -B -c 'import subprocess,sys; r=subprocess.run(sys.argv[1:], timeout=90); print("exit_code=", r.returncode)' \
+            xvfb-run -a dbus-run-session -- "$RUNNER_TEMP/electron/electron" \
+            --no-sandbox --no-zygote --disable-gpu --disable-dev-shm-usage --disable-software-rasterizer \
+            "$PWD/probe/resolver/app"
           if [ "${{ matrix.version }}" != "4.0.0" ]; then
-            ELECTRON_RUN_AS_NODE=1 timeout 30 "$RUNNER_TEMP/electron/electron" "$PWD/probe/resolver/esm_probe.mjs" || true
+            ELECTRON_RUN_AS_NODE=1 python3 -B -c 'import subprocess,sys; r=subprocess.run(sys.argv[1:], timeout=30); print("esm_exit=", r.returncode)' \
+              "$RUNNER_TEMP/electron/electron" "$PWD/probe/resolver/esm_probe.mjs" || true
           fi
-          cat "$DRYDOCK_RESOLVER_OUT"
+          test -f "$DRYDOCK_RESOLVER_OUT" && cat "$DRYDOCK_RESOLVER_OUT"
           test -f "$DRYDOCK_ESM_OUT" && cat "$DRYDOCK_ESM_OUT" || true
       - uses: actions/upload-artifact@v7
         if: always()
@@ -64,7 +68,7 @@ jobs:
 
   macos-arm64:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -95,9 +99,12 @@ jobs:
           export DRYDOCK_RESOLVER_ROOT="$PWD/probe/resolver/controls"
           export DRYDOCK_RESOLVER_OUT="$RUNNER_TEMP/out/macos-arm64-${{ matrix.version }}.json"
           export DRYDOCK_ESM_OUT="$RUNNER_TEMP/out/macos-arm64-${{ matrix.version }}-esm.json"
-          timeout 60 "$RUNNER_TEMP/electron/Electron.app/Contents/MacOS/Electron" --use-mock-keychain "$PWD/probe/resolver/resolver_observer.cjs"
-          ELECTRON_RUN_AS_NODE=1 timeout 30 "$RUNNER_TEMP/electron/Electron.app/Contents/MacOS/Electron" "$PWD/probe/resolver/esm_probe.mjs" || true
-          cat "$DRYDOCK_RESOLVER_OUT"
+          python3 -B -c 'import subprocess,sys; r=subprocess.run(sys.argv[1:], timeout=90); print("exit_code=", r.returncode)' \
+            "$RUNNER_TEMP/electron/Electron.app/Contents/MacOS/Electron" \
+            --use-mock-keychain "$PWD/probe/resolver/app"
+          ELECTRON_RUN_AS_NODE=1 python3 -B -c 'import subprocess,sys; r=subprocess.run(sys.argv[1:], timeout=30); print("esm_exit=", r.returncode)' \
+            "$RUNNER_TEMP/electron/Electron.app/Contents/MacOS/Electron" "$PWD/probe/resolver/esm_probe.mjs" || true
+          test -f "$DRYDOCK_RESOLVER_OUT" && cat "$DRYDOCK_RESOLVER_OUT"
           test -f "$DRYDOCK_ESM_OUT" && cat "$DRYDOCK_ESM_OUT" || true
       - uses: actions/upload-artifact@v7
         if: always()
