@@ -6,6 +6,11 @@
 
 #include "electron/graph.h"
 
+/* Empirical peak RSS budget for Oxc 0.163.0 + oxc_semantic on native 10.9.5:
+ * ~27x input size (2 MiB -> 55.31 MiB = 86.4% of 64 MiB; 4 MiB -> 108.78 MiB).
+ * JS inputs above this limit fail closed with EJA_STATUS_RESOURCE. */
+enum { EJA_MAX_JS_BYTES = 2u * 1024u * 1024u };
+
 typedef enum {
     EJA_STATUS_COMPLETE = 0,
     EJA_STATUS_INVALID  = 1,
@@ -28,6 +33,7 @@ typedef struct {
     size_t function_ctor_sites;
     size_t with_stmt_sites;
     size_t computed_require_sites;
+    int resource_limited; /* 1 when status == EJA_STATUS_RESOURCE (e.g. > EJA_MAX_JS_BYTES) */
     int coverage_closed; /* always 0 for scratch Oxc output without full site proof */
 } eja_result;
 

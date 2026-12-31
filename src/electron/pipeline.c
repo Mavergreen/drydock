@@ -184,6 +184,17 @@ static int process_javascript(const epl_opts *opts, eg_graph *g, epl_summary *su
             continue;
         }
         sum->js_processed++;
+        if (src->size > EJA_MAX_JS_BYTES) {
+            ej_source unread = *src;
+            unread.state = EJ_UNREADABLE;
+            unread.why = "JS source exceeds 2 MiB Oxc RSS budget.";
+            sum->js_resource_limited++;
+            sum->js_failed++;
+            g->graph_incomplete = 1;
+            rc = eg_add_file(g, &unread, NULL);
+            if (rc == EG_NOMEM) return EG_NOMEM;
+            continue;
+        }
         memset(&js_bytes, 0, sizeof js_bytes);
         rc = ej_load_source(opts->tree, src, opts->read_limit, &js_bytes);
         if (rc == EJ_LOAD_NOMEM) {
@@ -195,6 +206,18 @@ static int process_javascript(const epl_opts *opts, eg_graph *g, epl_summary *su
             unread.state = EJ_UNREADABLE;
             unread.why = js_bytes.why ? js_bytes.why : "Source bytes could not be read.";
             sum->js_failed++;
+            rc = eg_add_file(g, &unread, NULL);
+            ej_loaded_free(&js_bytes);
+            if (rc == EG_NOMEM) return EG_NOMEM;
+            continue;
+        }
+        if (js_bytes.n > EJA_MAX_JS_BYTES) {
+            ej_source unread = *src;
+            unread.state = EJ_UNREADABLE;
+            unread.why = "JS source exceeds 2 MiB Oxc RSS budget.";
+            sum->js_resource_limited++;
+            sum->js_failed++;
+            g->graph_incomplete = 1;
             rc = eg_add_file(g, &unread, NULL);
             ej_loaded_free(&js_bytes);
             if (rc == EG_NOMEM) return EG_NOMEM;
@@ -234,6 +257,7 @@ static int process_javascript(const epl_opts *opts, eg_graph *g, epl_summary *su
         free(json);
         ej_loaded_free(&js_bytes);
         if (rc == EG_NOMEM) return EG_NOMEM;
+        if (jres.resource_limited) sum->js_resource_limited++;
         if (rc != EG_ACCEPT || jres.status != EJA_STATUS_COMPLETE) {
             sum->js_failed++;
         } else {

@@ -48,12 +48,24 @@ static eg_context_kind explicit_cjs_ctx(void *ctx, const ej_source *src) {
     return src->member == 2 ? EG_CTX_COMMONJS : EG_CTX_UNKNOWN;
 }
 
+static int g_js_cb_calls = 0;
 static int stub_js_cb(void *ctx, const ej_source *src, const ej_loaded *bytes,
                       eg_context_kind context, char **out_json, size_t *out_len) {
     const char *j;
     (void)ctx; (void)src; (void)bytes;
+    g_js_cb_calls++;
     assert(context == EG_CTX_COMMONJS);
     j = "{\"status\":\"complete\",\"sites\":[{\"kind\":\"require\",\"binding\":\"shadowed\",\"start\":37,\"end\":50}]}";
+    *out_json = strdup(j);
+    *out_len = strlen(j);
+    return *out_json ? 0 : -1;
+}
+
+static int empty_js_cb(void *ctx, const ej_source *src, const ej_loaded *bytes,
+                       eg_context_kind context, char **out_json, size_t *out_len) {
+    const char *j = "{\"status\":\"complete\",\"sites\":[]}";
+    (void)ctx; (void)src; (void)bytes; (void)context;
+    g_js_cb_calls++;
     *out_json = strdup(j);
     *out_len = strlen(j);
     return *out_json ? 0 : -1;
@@ -154,6 +166,50 @@ int main(void) {
         assert(sum.inline_added == 0 && sum.external_added == 0);
         assert(sum.graph_incomplete && sum.outside && sum.norigin >= 1);
         eg_free(&g);
+    }
+
+    /* 5. Empirical 2 MiB JS RSS budget boundary in pipeline: 2 MiB invokes js_cb;
+     * 2 MiB + 1 refuses fail-closed before invoking js_cb. */
+    {
+        size_t over_n = (size_t)EJA_MAX_JS_BYTES + 1;
+        unsigned char *big = malloc(over_n);
+        assert(big);
+        memset(big, ' ', over_n);
+        big[0] = '1'; big[1] = ';';
+
+        /* Exact 2 MiB: js_cb is called and succeeds (still incomplete). */
+        write_file(main_path, big, (size_t)EJA_MAX_JS_BYTES);
+        m[2].size = (size_t)EJA_MAX_JS_BYTES;
+        sha(big, (size_t)EJA_MAX_JS_BYTES, m[2].sha256);
+        inv_src[0].size = m[2].size;
+        memcpy(inv_src[0].sha256, m[2].sha256, 32);
+        opts.pages = NULL; opts.npages = 0;
+        opts.js_cb = empty_js_cb;
+        g_js_cb_calls = 0;
+        assert(epl_run(&opts, &g, &sum) == EG_ACCEPT);
+        assert(g_js_cb_calls == 1 && sum.js_processed == 1 &&
+               sum.js_complete == 1 && sum.js_failed == 0 &&
+               sum.js_resource_limited == 0 && sum.graph_incomplete == 1);
+        eg_free(&g);
+
+        /* 2 MiB + 1: js_cb is NOT called, fails closed with js_resource_limited == 1. */
+        write_file(main_path, big, over_n);
+        m[2].size = over_n;
+        sha(big, over_n, m[2].sha256);
+        inv_src[0].size = m[2].size;
+        memcpy(inv_src[0].sha256, m[2].sha256, 32);
+        g_js_cb_calls = 0;
+        assert(epl_run(&opts, &g, &sum) == EG_ACCEPT);
+        assert(g_js_cb_calls == 0 && sum.js_processed == 1 &&
+               sum.js_complete == 0 && sum.js_failed == 1 &&
+               sum.js_resource_limited == 1 && sum.graph_incomplete == 1 &&
+               sum.outside == 1);
+        assert(g.source[eg_find_member(&g, 2)].state == EJ_UNREADABLE &&
+               g.source[eg_find_member(&g, 2)].edges_complete == 0 &&
+               g.source[eg_find_member(&g, 2)].why &&
+               strstr(g.source[eg_find_member(&g, 2)].why, "2 MiB") != NULL);
+        eg_free(&g);
+        free(big);
     }
 
     assert(unlink(main_path) == 0 && unlink(page_path) == 0 && rmdir(root) == 0);

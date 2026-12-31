@@ -219,13 +219,14 @@ static void graph_digest(const eg_graph *g, const epl_summary *sum,
     CC_SHA256_Init(&h);
     n = snprintf(hdr, sizeof hdr,
                  "s=%zu e=%zu t=%zu o=%zu uo=%zu rc=%d mm=%d rl=%d ms=%zu inc=%d out=%d "
-                 "fi=%zu js=%zu/%zu/%zu/%zu/%zu sh=%zu pg=%zu/%zu/%zu "
+                 "fi=%zu js=%zu/%zu/%zu/%zu/%zu/%zu sh=%zu pg=%zu/%zu/%zu "
                  "er=%zu/%zu/%zu/%zu/%zu ext=%zu inl=%zu no=%zu q=%u\n",
                  g->nsource, g->nedge, g->ntarget, g->norigin, g->nunknown_root,
                  g->roots_complete, g->missing_main, g->root_loss, g->main_source,
                  g->graph_incomplete, g->outside,
                  sum->files_indexed, sum->js_processed, sum->js_complete,
-                 sum->js_failed, sum->js_unread_seeds, sum->js_unknown_context,
+                 sum->js_failed, sum->js_resource_limited,
+                 sum->js_unread_seeds, sum->js_unknown_context,
                  sum->shadowed_kept_unknown,
                  sum->pages_processed, sum->pages_fail_closed,
                  sum->pages_resolver_refused,
@@ -550,6 +551,249 @@ static void verify_pipeline_hazards(const et_tree *t, const ej_source *src13,
     eg_free(&g);
 }
 
+typedef struct {
+    const char *index_json;
+    size_t index_json_len;
+    const char *main_json;
+    size_t main_json_len;
+    const char *preload_json;
+    size_t preload_json_len;
+    const char *helper_json;
+    size_t helper_json_len;
+    const char *worker_json;
+    size_t worker_json_len;
+    epg_candidate cands[16];
+    int big_js_cb_called;
+} app_ctx;
+
+static int app_page_cb(void *vctx, const ej_loaded *pb,
+                       const char *url, epg_extraction *ex) {
+    app_ctx *actx = (app_ctx *)vctx;
+    e2e_ctx tmp;
+    int rc;
+    memset(&tmp, 0, sizeof tmp);
+    tmp.page_json = actx->index_json;
+    tmp.page_json_len = actx->index_json_len;
+    rc = lexbor_json_page_cb(&tmp, pb, url, ex);
+    memcpy(actx->cands, tmp.cands, sizeof actx->cands);
+    ex->candidates = actx->cands;
+    return rc;
+}
+
+static eg_context_kind app_context_cb(void *ctx, const ej_source *src) {
+    (void)ctx;
+    if (src->member == 2 || src->member == 4 || src->member == 6) return EG_CTX_COMMONJS;
+    if (src->member == 3) return EG_CTX_PRELOAD;
+    if (src->member == 5) return EG_CTX_WORKER;
+    return EG_CTX_UNKNOWN;
+}
+
+static int app_js_cb(void *vctx, const ej_source *src, const ej_loaded *bytes,
+                     eg_context_kind context, char **out_json, size_t *out_len) {
+    app_ctx *actx = (app_ctx *)vctx;
+    const char *raw = NULL;
+    size_t len = 0;
+    (void)bytes; (void)context;
+    if (src->member == 2) { raw = actx->main_json; len = actx->main_json_len; }
+    else if (src->member == 3) { raw = actx->preload_json; len = actx->preload_json_len; }
+    else if (src->member == 4) { raw = actx->helper_json; len = actx->helper_json_len; }
+    else if (src->member == 5) { raw = actx->worker_json; len = actx->worker_json_len; }
+    else if (src->member == 6) {
+        actx->big_js_cb_called = 1;
+        return -1;
+    } else {
+        return -1;
+    }
+    *out_json = malloc(len + 1);
+    assert(*out_json);
+    memcpy(*out_json, raw, len);
+    (*out_json)[len] = '\0';
+    *out_len = len;
+    return 0;
+}
+
+static char *maybe_slurp_dir(const char *dir, const char *name,
+                             const char *fallback, size_t fallback_len,
+                             const char **out_ptr, size_t *out_len) {
+    char path[512];
+    char *heap;
+    if (dir && dir[0]) {
+        int n = snprintf(path, sizeof path, "%s/%s", dir, name);
+        assert(n > 0 && (size_t)n < sizeof path);
+        heap = slurp_file(path, out_len);
+        *out_ptr = heap;
+        return heap;
+    }
+    *out_ptr = fallback;
+    *out_len = fallback_len;
+    return NULL;
+}
+
+/* Realistic multi-file Electron app fixture: main.js, preload.js, index.html,
+ * helper.js, worker.js, eval hazard, require.resolve(...,{paths}), and a >2 MiB JS file. */
+static void verify_multi_file_app(void) {
+    static const char index_html[] =
+        "<!doctype html><meta charset=\"utf-8\">"
+        "<script src=\"helper.js\"></script><script>window.__inline=1;</script>\n";
+    static const char main_js[] =
+        "const h=require('./helper');"
+        "require.resolve('./helper',{paths:['.']});"
+        "eval('1');\n";
+    static const char preload_js[] =
+        "window.__preload=require('./helper');\n";
+    static const char helper_js[] =
+        "module.exports={ok:true};\n";
+    static const char worker_js[] =
+        "importScripts('./helper.js');\n";
+
+    static const char def_index_json[] =
+        "{\"status\":\"incomplete\",\"coverage\":false,\"bytes\":106,\"bom\":0,"
+        "\"prescan\":\"utf-8\",\"candidates\":["
+        "{\"kind\":\"external\",\"tag_start\":37,\"tag_end\":44,\"name_start\":45,"
+        "\"name_end\":48,\"value_start\":50,\"value_end\":59,\"raw_value\":\"helper.js\"},"
+        "{\"kind\":\"inline\",\"tag_start\":70,\"body_start\":78,\"body_end\":96}],"
+        "\"flags\":{\"noscript\":0,\"iframe_srcdoc\":0,\"base\":0,\"meta_refresh\":0,"
+        "\"event_attr\":0,\"js_url\":0,\"object_embed\":0,\"template\":0,\"webview\":0,"
+        "\"malformed_script_end\":0,\"unclosed_script\":0,\"foreign_content\":0,"
+        "\"meta_content_type\":0,\"duplicate_src\":0,\"ok\":1}}\n";
+    static const char def_main_json[] =
+        "{\"status\":\"complete\",\"sites\":["
+        "{\"kind\":\"require\",\"binding\":\"unresolved\",\"start\":16,\"end\":26},"
+        "{\"kind\":\"require_resolve_opts\",\"binding\":\"unresolved\",\"start\":28,\"end\":69},"
+        "{\"kind\":\"eval\",\"binding\":\"unresolved\",\"start\":70,\"end\":79}]}\n";
+    static const char def_preload_json[] =
+        "{\"status\":\"complete\",\"sites\":["
+        "{\"kind\":\"require\",\"binding\":\"bound\",\"start\":25,\"end\":35}]}\n";
+    static const char def_helper_json[] =
+        "{\"status\":\"complete\",\"sites\":[]}\n";
+    static const char def_worker_json[] =
+        "{\"status\":\"complete\",\"sites\":["
+        "{\"kind\":\"import_scripts\",\"binding\":\"unresolved\",\"start\":0,\"end\":28}]}\n";
+
+    size_t over_n = (size_t)EJA_MAX_JS_BYTES + 1;
+    unsigned char *big_js = malloc(over_n);
+    char root[] = "/tmp/dd-e2e-app-XXXXXX";
+    char p_app[256], p_idx[256], p_main[256], p_pre[256], p_hlp[256], p_wrk[256], p_big[256];
+    struct stat st;
+    et_member m[8];
+    et_tree t;
+    ej_source inv_src[5], page_src;
+    ej_inventory inv;
+    ep_payload payload;
+    epl_page_input pin;
+    app_ctx actx;
+    const char *dir = getenv("DRYDOCK_E2E_APP_JSON_DIR");
+    char *h1, *h2, *h3, *h4, *h5;
+    er_profile e4 = { ER_VER_4, ER_CASE_SENSITIVE, 0, 0 };
+    epl_opts opts;
+    eg_graph g1, g2;
+    epl_summary s1, s2;
+    unsigned char d1[32], d2[32];
+
+    assert(big_js);
+    memset(big_js, ' ', over_n);
+    big_js[0] = '1'; big_js[1] = ';';
+
+    assert(mkdtemp(root));
+    assert(stat(root, &st) == 0);
+    snprintf(p_app, sizeof p_app, "%s/app", root);
+    snprintf(p_idx, sizeof p_idx, "%s/app/index.html", root);
+    snprintf(p_main, sizeof p_main, "%s/app/main.js", root);
+    snprintf(p_pre, sizeof p_pre, "%s/app/preload.js", root);
+    snprintf(p_hlp, sizeof p_hlp, "%s/app/helper.js", root);
+    snprintf(p_wrk, sizeof p_wrk, "%s/app/worker.js", root);
+    snprintf(p_big, sizeof p_big, "%s/app/bundle_over_2m.js", root);
+    assert(mkdir(p_app, 0700) == 0);
+
+    init_dir_member(&m[0], "", ET_NONE);
+    init_dir_member(&m[7], "app", 0);
+    m[7].raw = "app";
+    init_file_member(&m[1], "app/index.html", 7, p_idx, index_html, sizeof index_html - 1);
+    m[1].raw = "index.html";
+    init_file_member(&m[2], "app/main.js", 7, p_main, main_js, sizeof main_js - 1);
+    m[2].raw = "main.js";
+    init_file_member(&m[3], "app/preload.js", 7, p_pre, preload_js, sizeof preload_js - 1);
+    m[3].raw = "preload.js";
+    init_file_member(&m[4], "app/helper.js", 7, p_hlp, helper_js, sizeof helper_js - 1);
+    m[4].raw = "helper.js";
+    init_file_member(&m[5], "app/worker.js", 7, p_wrk, worker_js, sizeof worker_js - 1);
+    m[5].raw = "worker.js";
+    init_file_member(&m[6], "app/bundle_over_2m.js", 7, p_big, (const char *)big_js, over_n);
+    m[6].raw = "bundle_over_2m.js";
+    free(big_js);
+
+    memset(&t, 0, sizeof t);
+    t.host = root; t.m = m; t.n = 8;
+    t.root_dev = st.st_dev; t.root_ino = st.st_ino; t.root_known = 1;
+
+    memset(inv_src, 0, sizeof inv_src);
+    for (size_t i = 0; i < 5; i++) {
+        size_t mi = i + 2;
+        inv_src[i].member = mi;
+        inv_src[i].path = m[mi].path;
+        inv_src[i].size = m[mi].size;
+        memcpy(inv_src[i].sha256, m[mi].sha256, 32);
+        inv_src[i].mode = EJ_SCRIPT;
+        inv_src[i].state = EJ_READY;
+    }
+    memset(&inv, 0, sizeof inv);
+    inv.source = inv_src; inv.n = 5; inv.graph_incomplete = 1;
+
+    memset(&payload, 0, sizeof payload);
+    payload.main = 2; payload.main_state = EP_OK;
+
+    memset(&page_src, 0, sizeof page_src);
+    page_src.member = 1; page_src.path = "app/index.html";
+    page_src.size = m[1].size; memcpy(page_src.sha256, m[1].sha256, 32);
+    page_src.mode = EJ_PAGE_BYTES; page_src.origin = EJ_ORIGIN_PAGE; page_src.state = EJ_READY;
+    pin.source = &page_src; pin.url = "file:///app/index.html";
+
+    memset(&actx, 0, sizeof actx);
+    h1 = maybe_slurp_dir(dir, "index.json", def_index_json, sizeof def_index_json - 1, &actx.index_json, &actx.index_json_len);
+    h2 = maybe_slurp_dir(dir, "main.json", def_main_json, sizeof def_main_json - 1, &actx.main_json, &actx.main_json_len);
+    h3 = maybe_slurp_dir(dir, "preload.json", def_preload_json, sizeof def_preload_json - 1, &actx.preload_json, &actx.preload_json_len);
+    h4 = maybe_slurp_dir(dir, "helper.json", def_helper_json, sizeof def_helper_json - 1, &actx.helper_json, &actx.helper_json_len);
+    h5 = maybe_slurp_dir(dir, "worker.json", def_worker_json, sizeof def_worker_json - 1, &actx.worker_json, &actx.worker_json_len);
+
+    memset(&opts, 0, sizeof opts);
+    opts.tree = &t; opts.payload = &payload; opts.inventory = &inv;
+    opts.read_limit = (size_t)64 << 20;
+    opts.pages = &pin; opts.npages = 1;
+    opts.page_cb = app_page_cb; opts.page_ctx = &actx;
+    opts.context_cb = app_context_cb;
+    opts.js_cb = app_js_cb; opts.js_ctx = &actx;
+    opts.resolver_profile = &e4;
+    opts.app_path = "app";
+
+    assert(epl_run(&opts, &g1, &s1) == EG_ACCEPT);
+    assert(actx.big_js_cb_called == 0); /* refused before invoking JS parser */
+    assert(s1.pages_processed == 1 && s1.pages_fail_closed == 1 &&
+           s1.external_added == 1 && s1.inline_added == 1);
+    assert(s1.js_processed == 5 && s1.js_complete == 4 &&
+           s1.js_failed == 1 && s1.js_resource_limited == 1);
+    assert(s1.edges_resolved_by_rule == 1 &&       /* main.js require('./helper') */
+           s1.edges_resolve_load_mismatch == 1 &&  /* main.js require.resolve('./helper',{paths:['.']}) */
+           s1.edges_missing == 0 &&
+           s1.edges_url_only_unproven == 0 &&
+           s1.edges_ambiguous_or_unverified == 3); /* eval + preload require (non-CJS) + worker importScripts */
+    assert(s1.resolver_quirks & ER_QUIRK_RESOLVE_PATHS_OPT_FAILS_REL);
+    assert(s1.graph_incomplete == 1 && s1.outside == 1);
+    for (size_t i = 0; i < g1.nsource; i++) {
+        assert(g1.source[i].edges_complete == 0);
+    }
+
+    assert(epl_run(&opts, &g2, &s2) == EG_ACCEPT);
+    graph_digest(&g1, &s1, d1);
+    graph_digest(&g2, &s2, d2);
+    assert(memcmp(d1, d2, 32) == 0);
+
+    eg_free(&g1); eg_free(&g2);
+    free(h1); free(h2); free(h3); free(h4); free(h5);
+    assert(unlink(p_idx) == 0 && unlink(p_main) == 0 && unlink(p_pre) == 0 &&
+           unlink(p_hlp) == 0 && unlink(p_wrk) == 0 && unlink(p_big) == 0 &&
+           rmdir(p_app) == 0 && rmdir(root) == 0);
+}
+
 int main(void) {
     /* Exact pinned bytes from resolver-controls/ plus minimal CJS/ESM probes. */
     static const char here_html[] =
@@ -789,6 +1033,7 @@ int main(void) {
     haz_src.size = m[13].size; memcpy(haz_src.sha256, m[13].sha256, 32);
     haz_src.mode = EJ_SCRIPT; haz_src.state = EJ_READY;
     verify_pipeline_hazards(&t, &haz_src, &ctx);
+    verify_multi_file_app();
 
     eg_free(&g1);
     eg_free(&g2);

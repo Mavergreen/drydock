@@ -55,6 +55,7 @@ typedef struct {
     size_t js_processed;
     size_t js_complete;
     size_t js_failed;
+    size_t js_resource_limited;
     size_t js_unread_seeds;
     size_t js_unknown_context;
     size_t shadowed_kept_unknown;

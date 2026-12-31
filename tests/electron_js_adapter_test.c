@@ -2,6 +2,7 @@
 #include <CommonCrypto/CommonDigest.h>
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static ej_loaded js_loaded(const char *s, ej_mode mode) {
@@ -380,6 +381,70 @@ int main(void) {
         assert(g.nedge == 1 && !strcmp(g.target[0].specifier, "<binary-specifier>") &&
                g.target[0].binding == EG_BIND_UNKNOWN && !res.coverage_closed);
         eg_free(&g);
+    }
+    /* Empirical 2 MiB JS RSS budget boundary: exact 2 MiB accepted, 2 MiB + 1 refused. */
+    {
+        const char *tail = "require('x');";
+        size_t tlen = strlen(tail);
+        unsigned char *buf = malloc((size_t)EJA_MAX_JS_BYTES + 1);
+        ej_loaded x;
+        ej_source s;
+        ej_inventory v;
+        ep_payload p;
+        eg_graph g;
+        size_t cjs;
+        eja_result res;
+        char json[128];
+
+        assert(buf);
+        memset(buf, ' ', (size_t)EJA_MAX_JS_BYTES + 1);
+        /* 1. Exact 2 MiB accepted. */
+        memcpy(buf + (size_t)EJA_MAX_JS_BYTES - tlen, tail, tlen);
+        memset(&x, 0, sizeof x);
+        x.bytes = buf; x.n = (size_t)EJA_MAX_JS_BYTES; x.mode = EJ_SCRIPT;
+        memset(&s, 0, sizeof s);
+        s.member = 1; s.size = x.n; s.mode = x.mode; s.state = EJ_READY;
+        CC_SHA256(x.bytes, (CC_LONG)x.n, s.sha256);
+        memset(&v, 0, sizeof v); v.source = &s; v.n = 1;
+        memset(&p, 0, sizeof p); p.main = 1; p.main_state = EP_OK;
+        assert(eg_init(&g, &v, &p) == EG_ACCEPT);
+        assert(eg_add_context(&g, 1, EG_CTX_COMMONJS, NULL, &cjs) == EG_ACCEPT);
+        assert(eg_qualify_main(&g, cjs, 1) == EG_ACCEPT);
+        snprintf(json, sizeof json,
+                 "{\"status\":\"complete\",\"sites\":[{\"kind\":\"require\",\"binding\":\"bound\",\"start\":%zu,\"end\":%zu}]}",
+                 (size_t)EJA_MAX_JS_BYTES - 5, (size_t)EJA_MAX_JS_BYTES - 2);
+        assert(eja_ingest_json(&g, cjs, &x, json, strlen(json), &res) == EG_ACCEPT);
+        assert(res.status == EJA_STATUS_COMPLETE && !res.resource_limited &&
+               res.sites_added == 1 && !res.coverage_closed && g.nedge == 1 &&
+               !g.source[cjs].edges_complete && g.graph_incomplete);
+        eg_free(&g);
+
+        /* 2. 2 MiB + 1 refused fail-closed with EJA_STATUS_RESOURCE before parsing JSON. */
+        x.n = (size_t)EJA_MAX_JS_BYTES + 1;
+        s.size = x.n;
+        CC_SHA256(x.bytes, (CC_LONG)x.n, s.sha256);
+        assert(eg_init(&g, &v, &p) == EG_ACCEPT);
+        assert(eg_add_context(&g, 1, EG_CTX_COMMONJS, NULL, &cjs) == EG_ACCEPT);
+        assert(eg_qualify_main(&g, cjs, 1) == EG_ACCEPT);
+        assert(eja_ingest_json(&g, cjs, &x, "{not-even-parsed", 16, &res) == EG_ACCEPT);
+        assert(res.status == EJA_STATUS_RESOURCE && res.resource_limited == 1 &&
+               res.sites_added == 0 && !res.coverage_closed && g.nedge == 0 &&
+               !g.source[cjs].edges_complete && g.graph_incomplete);
+        eg_free(&g);
+
+        /* 3. Parser-reported "status":"resource" also sets resource_limited = 1. */
+        x.bytes = (uint8_t *)"1;"; x.n = 2;
+        s.size = 2;
+        CC_SHA256(x.bytes, (CC_LONG)x.n, s.sha256);
+        assert(eg_init(&g, &v, &p) == EG_ACCEPT);
+        assert(eg_add_context(&g, 1, EG_CTX_COMMONJS, NULL, &cjs) == EG_ACCEPT);
+        assert(eg_qualify_main(&g, cjs, 1) == EG_ACCEPT);
+        assert(eja_ingest_json(&g, cjs, &x, "{\"status\":\"resource\",\"sites\":[]}", 32, &res) == EG_ACCEPT);
+        assert(res.status == EJA_STATUS_RESOURCE && res.resource_limited == 1 &&
+               res.sites_added == 0 && !res.coverage_closed && g.nedge == 0 &&
+               !g.source[cjs].edges_complete && g.graph_incomplete);
+        eg_free(&g);
+        free(buf);
     }
     return 0;
 }

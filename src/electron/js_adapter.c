@@ -11,6 +11,7 @@ enum { EJA_MAX_JSON = 16u * 1024u * 1024u, EJA_MAX_SITES = 65536u, EJA_MAX_SPEC 
 static int mark_incomplete(eg_graph *g, size_t source_view, eja_result *out,
                            eja_status st) {
     out->status = st;
+    out->resource_limited = (st == EJA_STATUS_RESOURCE);
     out->coverage_closed = 0;
     g->source[source_view].edges_complete = 0;
     g->graph_incomplete = 1;
@@ -102,6 +103,10 @@ int eja_ingest_json(eg_graph *g, size_t source_view, const ej_loaded *bytes,
     memset(out, 0, sizeof *out);
     g->source[source_view].edges_complete = 0;
     g->graph_incomplete = 1;
+
+    if (bytes->n > EJA_MAX_JS_BYTES) {
+        return mark_incomplete(g, source_view, out, EJA_STATUS_RESOURCE);
+    }
 
     root = json_loadb(json, json_len, JSON_REJECT_DUPLICATES, &err);
     if (!root || !json_is_object(root)) {
