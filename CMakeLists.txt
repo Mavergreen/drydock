@@ -113,6 +113,8 @@ if(NOT APPLE)
 endif()
 install(FILES "${DRYDOCK_JANSSON_SOURCE_DIR}/LICENSE" DESTINATION share/doc/drydock RENAME LICENSE-jansson)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/utf8proc/LICENSE.md" DESTINATION share/doc/drydock RENAME LICENSE-utf8proc)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/lexbor/LICENSE" DESTINATION share/doc/drydock RENAME LICENSE-lexbor)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/lexbor/NOTICE" DESTINATION share/doc/drydock RENAME NOTICE-lexbor)
 
 add_executable(objc-jansson-driver tests/objc/fixtures/jansson-driver.c)
 set_target_properties(objc-jansson-driver PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -1026,6 +1028,18 @@ if(NOT APPLE)
 endif()
 drydock_add_test(NAME electron_graph_report_ea_test COMMAND electron_graph_report_ea_test
   "${CMAKE_CURRENT_SOURCE_DIR}/reference/electron")
+add_executable(drydock-lexbor-gate tools/lexbor-gate/lexbor_gate.c)
+target_include_directories(drydock-lexbor-gate PRIVATE vendor/lexbor)
+target_compile_definitions(drydock-lexbor-gate PRIVATE LEXBOR_STATIC)
+set_target_properties(drydock-lexbor-gate PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(drydock-lexbor-gate PRIVATE -O2 -w)
+if(NOT APPLE)
+  target_compile_definitions(drydock-lexbor-gate PRIVATE _XOPEN_SOURCE=700)
+endif()
+drydock_add_test(NAME electron_lexbor_gate_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+  sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_lexbor_gate_test.sh")
+set_tests_properties(electron_lexbor_gate_test PROPERTIES ENVIRONMENT
+  "DRYDOCK_LEXBOR_GATE=$<TARGET_FILE:drydock-lexbor-gate>")
 drydock_add_test(NAME electron_replace_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_replace_test.sh")
 set_tests_properties(electron_replace_test PROPERTIES TIMEOUT 300 ENVIRONMENT "DRYDOCK_ELECTRON=${DRYDOCK_ELECTRON_EXE}")

@@ -1,0 +1,8 @@
+REPO=https://github.com/lexbor/lexbor.git
+REF=v3.0.0
+TARBALL_SHA256=eafaa79ef9871f0bbb1978eda8677d184f7ecdcaa203d7cd25b3f86e32c014c2
+AMALG_CMD=perl single.pl --port=posix html encoding
+AMALG_SHA256=06a9200bbfeda957d258cece44c520f0b357eeceffcd9c744936518a9f6ff2b7
+LICENSE=Apache-2.0
+SUBCOMPONENT_LICENSE=BSD-2-Clause (NGINX NJS, retained in vendor/lexbor/LICENSE)
+TREE_SHA256=023d7f371bb6336e414ab75b96ca0b653e2676fb7722df924bda207e5ad49542
