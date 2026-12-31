@@ -1,0 +1,18 @@
+Upstream source: bzip2 1.0.8 (13 July 2019), unmodified.
+Tarball: bzip2-1.0.8.tar.gz
+Tarball SHA-256: ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269
+License: BSD-style (see LICENSE).
+
+Included files (library sources and headers only; no CLI tools, tests, or scripts):
+- LICENSE
+- bzlib.h
+- bzlib_private.h
+- blocksort.c
+- bzlib.c
+- compress.c
+- crctable.c
+- decompress.c
+- huffman.c
+- randtable.c
+
+Compiled with -DBZ_NO_STDIO into static library drydock_bzip2 (libSystem-only at runtime).

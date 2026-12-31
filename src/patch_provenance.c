@@ -15,6 +15,7 @@ static void field(FILE *out, const char *s) {
 
 int dp_describe(FILE *out, const dp_manifest *m, const char *hash, dp_state state) {
     int g, first = 0;
+    if (!m || m->version == 2 || !m->target) return 1;
     fputs("drydock-patch-provenance\t1\ntarget", out);
     field(out, m->target);
     fprintf(out, "\nmanifest_sha256\t%s\nsource", m->manifest_sha256);
