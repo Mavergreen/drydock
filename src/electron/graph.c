@@ -75,6 +75,7 @@ int eg_add_file(eg_graph *g, const ej_source *s, size_t *index) {
             memcmp(old->sha256, s->sha256, 32)) {
             old->state = EJ_UNREADABLE;
             old->edges_complete = 0;
+            g->roots_complete = 0;
             g->graph_incomplete = 1;
             return EG_INVALID;
         }
@@ -86,11 +87,14 @@ int eg_add_file(eg_graph *g, const ej_source *s, size_t *index) {
             free(old->why); old->why = why;
             old->state = s->state;
             old->edges_complete = 0;
+            g->roots_complete = 0;
             g->graph_incomplete = 1;
         }
         if (index) *index = existing;
         return EG_ACCEPT;
     }
+    g->roots_complete = 0;
+    g->graph_incomplete = 1;
     if (s->why) {
         why = strdup(strlen(s->why) <= 4096 ? s->why : "Source read refusal.");
         if (!why) return EG_NOMEM;
@@ -115,6 +119,7 @@ int eg_add_file(eg_graph *g, const ej_source *s, size_t *index) {
     g->by_member[at].source = i;
     g->nmember++;
     if (index) *index = i;
+    g->roots_complete = 0;
     g->graph_incomplete = 1;
     return EG_ACCEPT;
 }
@@ -173,31 +178,43 @@ static int matches(const eg_source *s, const ej_loaded *bytes) {
            hash_loaded(bytes, &n, digest) == EG_ACCEPT && n == s->size && !memcmp(digest, s->sha256, 32);
 }
 
+static int reject_inline(eg_graph *g) {
+    if (g) { g->roots_complete = 0; g->graph_incomplete = 1; }
+    return EG_INVALID;
+}
+
 int eg_add_inline(eg_graph *g, size_t page_member, size_t start, size_t end,
-                  const char *url, const ej_loaded *bytes, size_t *index) {
+                  const char *url, const ej_loaded *page_bytes,
+                  const ej_loaded *script_bytes, size_t *index) {
     unsigned char digest[32];
-    size_t n, i;
+    size_t n, i, page_index;
     char *url_copy;
     int rc;
     if (!g || page_member == ET_NONE || !url || strlen(url) > 4096 ||
-        start >= end || !bytes || bytes->mode == EJ_UNKNOWN ||
-        hash_loaded(bytes, &n, digest) != EG_ACCEPT || n != end - start)
-        return EG_INVALID;
+        start >= end || !page_bytes || !script_bytes ||
+        script_bytes->mode == EJ_UNKNOWN) return reject_inline(g);
+    page_index = eg_find_member(g, page_member);
+    if (page_index == ET_NONE || !matches(&g->source[page_index], page_bytes) ||
+        end > page_bytes->n || !page_bytes->bytes ||
+        hash_loaded(script_bytes, &n, digest) != EG_ACCEPT || n != end - start ||
+        memcmp(page_bytes->bytes + start, script_bytes->bytes, n))
+        return reject_inline(g);
     for (i = 0; i < g->nsource; i++) {
         eg_source *s = &g->source[i];
         if (s->member == ET_NONE && s->page_member == page_member &&
             s->page_start == start && s->page_end == end && !strcmp(s->page_url, url)) {
-            if (s->size != n || s->mode != bytes->mode ||
+            if (s->size != n || s->mode != script_bytes->mode ||
                 memcmp(s->sha256, digest, 32)) {
                 s->state = EJ_UNREADABLE;
                 s->edges_complete = 0;
-                g->graph_incomplete = 1;
-                return EG_INVALID;
+                return reject_inline(g);
             }
             if (index) *index = i;
             return EG_ACCEPT;
         }
     }
+    g->roots_complete = 0;
+    g->graph_incomplete = 1;
     url_copy = strdup(url);
     if (!url_copy) return EG_NOMEM;
     rc = grow((void **)&g->source, &g->csource, g->nsource + 1,
@@ -210,12 +227,13 @@ int eg_add_inline(eg_graph *g, size_t page_member, size_t start, size_t end,
     g->source[i].page_start = start;
     g->source[i].page_end = end;
     g->source[i].page_url = url_copy;
-    g->source[i].mode = bytes->mode;
+    g->source[i].mode = script_bytes->mode;
     g->source[i].size = n;
     memcpy(g->source[i].sha256, digest, 32);
     g->source[i].state = EJ_READY;
     g->source[i].first_edge = ET_NONE;
     if (index) *index = i;
+    g->roots_complete = 0;
     g->graph_incomplete = 1;
     return EG_ACCEPT;
 }
@@ -262,7 +280,7 @@ int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
                 const eg_fact *fact, int qualified) {
     eg_target *tmp = NULL;
     size_t n = 0, records, at;
-    int rc, unknown = 0, was_complete;
+    int rc, unknown = 0, external_unread = 0, was_complete;
     if (!g || source >= g->nsource) return EG_INVALID;
     if (!fact || !qualified || !matches(&g->source[source], bytes) ||
         fact->call > EG_CHILD || fact->start >= fact->end || fact->end > bytes->n) {
@@ -300,6 +318,10 @@ int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
             tmp[n].target = target;
             n++;
             if (c->binding == EG_BIND_UNKNOWN) unknown = 1;
+            if (c->binding == EG_BIND_EXTERNAL_UNREAD) {
+                unknown = 1;
+                external_unread = 1;
+            }
         }
         qsort(tmp, n, sizeof *tmp, target_cmp);
         size_t keep = 0;
@@ -344,6 +366,7 @@ int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
         e->n = count; e->total = j == 0 ? n : ET_NONE; e->unknown = unknown;
         e->resource_limited = fact->n > EG_MAX_CANDIDATES ||
                               fact->n > EG_MAX_TARGETS - g->ntarget;
+        e->external_unread = external_unread;
         e->next = g->source[source].first_edge;
         g->source[source].first_edge = g->nedge - 1;
         at += count;
@@ -456,6 +479,7 @@ int eg_evaluate(eg_graph *g) {
             if (e->unknown) {
                 const char *why = e->resource_limited ?
                     "Candidate enumeration exceeded the resource limit." :
+                    e->external_unread ? "External JavaScript is unreadable." :
                     "Loader target is unresolved.";
                 rc = add_origin(g, EG_ORIGIN_EDGE, i, e->start, e->end, why, NULL);
                 if (rc != EG_ACCEPT) goto fail;

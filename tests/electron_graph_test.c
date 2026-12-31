@@ -50,6 +50,9 @@ static void empty_and_roots(void) {
     setup(&g, s, 1, 11, EP_OK);
     cover(&g, 11, &a); eg_roots_qualified(&g);
     assert(eg_evaluate(&g) == EG_ACCEPT && !g.graph_incomplete && !g.outside);
+    assert(eg_add_file(&g, &s[1], NULL) == EG_ACCEPT);
+    assert(!g.roots_complete);
+    assert(eg_evaluate(&g) == EG_ACCEPT && g.graph_incomplete && !g.outside);
     eg_free(&g);
 
     setup(&g, s, 2, 11, EP_OK);
@@ -83,23 +86,57 @@ static void empty_and_roots(void) {
 static void identities_and_evidence(void) {
     eg_graph g;
     ej_loaded a = loaded("require('x')"), changed = loaded("require('y')");
-    ej_loaded inline_bytes = loaded("x()"), bad_inline = loaded("y()");
-    ej_source main = file(3, &a, EJ_READY), extensionless = file(50, &a, EJ_READY);
+    ej_loaded inline_bytes = loaded("x()"), bad_inline = loaded("y()"), page_bytes;
+    uint8_t page_data[103], stale_data[103];
+    ej_source main = file(3, &a, EJ_READY), extensionless = file(50, &a, EJ_READY), page;
+    memset(page_data, ' ', sizeof page_data);
+    memcpy(page_data + 100, "x()", 3);
+    memset(&page_bytes, 0, sizeof page_bytes);
+    page_bytes.bytes = page_data; page_bytes.n = sizeof page_data;
+    page = file(91, &page_bytes, EJ_READY);
     size_t i, again, other;
     eg_candidate candidate = {"./other", 50, EG_BIND_MEMBER};
     eg_fact fact = {0, 12, EG_REQUIRE, &candidate, 1};
     setup(&g, &main, 1, 3, EP_OK);
+    eg_roots_qualified(&g);
     assert(eg_add_file(&g, &extensionless, &i) == EG_ACCEPT);
+    assert(!g.roots_complete);
     assert(eg_find_member(&g, 50) == i);
     assert(eg_add_file(&g, &extensionless, &again) == EG_ACCEPT && i == again);
     extensionless.sha256[0] ^= 1;
     assert(eg_add_file(&g, &extensionless, NULL) == EG_INVALID);
-    assert(eg_add_inline(&g, 91, 100, 103, "file:///page.html", &inline_bytes, &i) == EG_ACCEPT);
-    assert(eg_add_inline(&g, 91, 100, 103, "file:///page.html", &inline_bytes, &again) == EG_ACCEPT);
+    assert(eg_add_inline(&g, 91, 100, 103, "file:///page.html",
+                         &page_bytes, &inline_bytes, &i) == EG_INVALID);
+    assert(eg_add_file(&g, &page, NULL) == EG_ACCEPT);
+    eg_roots_qualified(&g);
+    assert(eg_add_inline(&g, 91, 100, 103, "file:///page.html",
+                         &page_bytes, &inline_bytes, &i) == EG_ACCEPT);
+    assert(!g.roots_complete);
+    assert(eg_add_inline(&g, 91, 100, 103, "file:///page.html",
+                         &page_bytes, &inline_bytes, &again) == EG_ACCEPT);
     assert(i == again && g.source[i].member == ET_NONE);
-    assert(eg_add_inline(&g, 91, 100, 103, "file:///other.html", &inline_bytes, &other) == EG_ACCEPT);
+    assert(eg_add_inline(&g, 91, 100, 103, "file:///other.html",
+                         &page_bytes, &inline_bytes, &other) == EG_ACCEPT);
     assert(i != other);
-    assert(eg_add_inline(&g, 91, 100, 103, "file:///page.html", &bad_inline, NULL) == EG_INVALID);
+    eg_roots_qualified(&g);
+    assert(eg_add_inline(&g, 91, 100, 103, "file:///page.html",
+                         &page_bytes, &bad_inline, NULL) == EG_INVALID);
+    assert(!g.roots_complete);
+    assert(eg_add_inline(&g, 91, 99, 102, "file:///page.html",
+                         &page_bytes, &inline_bytes, NULL) == EG_INVALID);
+    {
+        ej_loaded four_bytes = loaded("x()x");
+        assert(eg_add_inline(&g, 91, 100, 104, "file:///page.html",
+                             &page_bytes, &four_bytes, NULL) == EG_INVALID);
+    }
+    memcpy(stale_data, page_data, sizeof stale_data);
+    stale_data[0] = '!';
+    {
+        ej_loaded stale_page = page_bytes;
+        stale_page.bytes = stale_data;
+        assert(eg_add_inline(&g, 91, 100, 103, "file:///page.html",
+                             &stale_page, &inline_bytes, NULL) == EG_INVALID);
+    }
     assert(eg_add_root(&g, i, EG_ROOT_PAGE, 0) == EG_INVALID);
     assert(eg_add_fact(&g, eg_find_member(&g, 3), &changed, &fact, 1) == EG_INVALID);
     fact.end = 13;
@@ -164,6 +201,30 @@ static void missing_bound_target(void) {
     assert(g.source[eg_find_member(&g, 2)].may_reach);
     eg_free(&g);
 }
+static void external_binding(void) {
+    eg_graph g;
+    ej_loaded a = loaded("A"), b = loaded("B");
+    ej_source s[2] = {file(1, &a, EJ_READY), file(2, &b, EJ_READY)};
+    eg_candidate builtin = {"node:fs", ET_NONE, EG_BIND_BUILTIN};
+    eg_candidate outside = {"/tmp/unread.js", ET_NONE, EG_BIND_EXTERNAL_UNREAD};
+    eg_fact f = {0, 1, EG_REQUIRE, &builtin, 1};
+    setup(&g, s, 2, 1, EP_OK);
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    cover(&g, 1, &a); eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT && !g.outside && !g.graph_incomplete);
+    assert(!g.source[eg_find_member(&g, 2)].may_reach);
+    eg_free(&g);
+
+    setup(&g, s, 2, 1, EP_OK);
+    f.candidate = &outside;
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    cover(&g, 1, &a); cover(&g, 2, &b); eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+    assert(g.norigin == 1 && g.origin[0].kind == EG_ORIGIN_EDGE);
+    assert(!strcmp(g.origin[0].reason, "External JavaScript is unreadable."));
+    assert(g.source[eg_find_member(&g, 2)].may_reach);
+    eg_free(&g);
+}
 static void split(void) {
     eg_graph g;
     ej_loaded a = loaded("A"), b = loaded("B");
@@ -204,6 +265,7 @@ int main(void) {
     identities_and_evidence();
     closure_and_unknown();
     missing_bound_target();
+    external_binding();
     split();
     return 0;
 }

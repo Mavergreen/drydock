@@ -10,7 +10,10 @@ enum { EG_RECORD_CANDIDATES = 4096, EG_MAX_CANDIDATES = 65536,
 
 typedef enum { EG_REQUIRE, EG_STATIC_IMPORT, EG_DYNAMIC_IMPORT, EG_PRELOAD,
                EG_PAGE, EG_WORKER, EG_CHILD } eg_call;
-typedef enum { EG_BIND_MEMBER, EG_BIND_EXTERNAL, EG_BIND_UNKNOWN } eg_binding;
+/* BUILTIN is for a positively proved builtin only. EXTERNAL_UNREAD is code
+ * outside the retained app and therefore a may-reach/unread origin. */
+typedef enum { EG_BIND_MEMBER, EG_BIND_BUILTIN, EG_BIND_EXTERNAL_UNREAD,
+               EG_BIND_UNKNOWN } eg_binding;
 typedef enum { EG_ROOT_MAIN, EG_ROOT_PRELOAD, EG_ROOT_PAGE,
                EG_ROOT_WORKER, EG_ROOT_CHILD } eg_root;
 typedef enum { EG_ACCEPT = 0, EG_INVALID = 1, EG_NOMEM = -1 } eg_result;
@@ -46,6 +49,7 @@ typedef struct {
     eg_call call;
     unsigned unknown : 1;
     unsigned resource_limited : 1;
+    unsigned external_unread : 1;
 } eg_edge;
 typedef struct {
     char *specifier;
@@ -74,11 +78,15 @@ typedef struct {
 /* An EP_OK main alone is a proved initial root. No inventory row closes root discovery. */
 int eg_init(eg_graph *g, const ej_inventory *v, const ep_payload *p);
 void eg_free(eg_graph *g);
-/* Add a loader-discovered file with its retained member ID, including extensionless files. */
+/* Add a retained file with its member ID, including extensionless discoveries
+ * and page containers before their inline scripts. A new member reopens root closure. */
 int eg_add_file(eg_graph *g, const ej_source *s, size_t *index);
-/* Inline identity is page member, byte span and URL. Bytes are verified by the caller's page extractor. */
+/* Inline identity is page member, byte span and URL. PAGE_BYTES must be the
+ * exact loaded page snapshot; SCRIPT_BYTES must equal its [START,END) slice.
+ * A transforming extractor must leave the graph incomplete instead. */
 int eg_add_inline(eg_graph *g, size_t page_member, size_t start, size_t end,
-                  const char *url, const ej_loaded *bytes, size_t *index);
+                  const char *url, const ej_loaded *page_bytes,
+                  const ej_loaded *script_bytes, size_t *index);
 size_t eg_find_member(const eg_graph *g, size_t member);
 /* Qualifying other root classes is an explicit extraction/evidence gate. */
 int eg_add_root(eg_graph *g, size_t source, eg_root kind, int qualified);
