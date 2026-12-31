@@ -19,6 +19,9 @@
 #include <strings.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#endif
 
 #define GATE_OUT_MAX       ((size_t)16 << 20)
 #define READ_LIMIT         ((size_t)64 << 20)
@@ -1218,6 +1221,14 @@ int main(int argc, char **argv) {
         fprintf(stderr, "drydock-electron-graph: failed to read app tree\n");
         goto cleanup;
     }
+#ifdef __APPLE__
+    /* mw_walk()/mwi_read_all() transiently buffers large files (e.g. libnode.137.dylib)
+     * and frees them before returning, but macOS libmalloc keeps large freed buffers
+     * resident. Reclaim them before spawning drydock-oxc-gate / drydock-lexbor-gate.
+     * Lowers current RSS (~161 -> ~15 MiB on Paseo) while peak RSS remains unchanged
+     * (hit inside et_read() during mwi_read_all()). */
+    malloc_zone_pressure_relief(NULL, 0);
+#endif
     pay_init = 1;
     if (ep_choose(&tree, "", EP_FUSE_UNKNOWN, &payload) != 0) {
         fprintf(stderr, "drydock-electron-graph: ep_choose failed\n");
