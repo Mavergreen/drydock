@@ -292,7 +292,7 @@ int main(void) {
     snprintf(actual, sizeof actual, "%s/actual", root); assert(mkdir(actual, 0700) == 0);
     snprintf(archive_path, sizeof archive_path, "%s/actual/bundle.asar", root);
     snprintf(unpacked_dir, sizeof unpacked_dir, "%s/actual/bundle.asar.unpacked", root);
-    snprintf(unpacked_file, sizeof unpacked_file, "%s/entry.js", unpacked_dir);
+    snprintf(unpacked_file, sizeof unpacked_file, "%s/actual/bundle.asar.unpacked/entry.js", root);
     assert(mkdir(unpacked_dir, 0700) == 0);
     write_file(unpacked_file, "OK", 2);
     const char *json = "{\"files\":{\"entry.js\":{\"size\":3,\"unpacked\":true}}}";
