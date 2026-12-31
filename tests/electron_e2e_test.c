@@ -1,0 +1,536 @@
+/* electron_e2e_test.c -- end-to-end Piece 3 harness:
+ * inventory -> Lexbor page JSON -> Oxc js_adapter -> resolver -> pipeline -> eg_graph.
+ * Accepts optional live parser JSON paths via DRYDOCK_E2E_{PAGE,CJS,ESM}_JSON;
+ * otherwise uses pinned JSON captured from live lexbor_gate_mac / drydock-oxc-gate. */
+#include "electron/pipeline.h"
+#include "electron/resolver.h"
+
+#include <CommonCrypto/CommonDigest.h>
+#include <assert.h>
+#include <jansson.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static void write_file(const char *path, const void *data, size_t n) {
+    FILE *f = fopen(path, "wb");
+    assert(f && (!n || fwrite(data, 1, n, f) == n) && fclose(f) == 0);
+}
+
+static char *slurp_file(const char *path, size_t *out_n) {
+    FILE *f = fopen(path, "rb");
+    long sz;
+    char *buf;
+    assert(f);
+    assert(fseek(f, 0, SEEK_END) == 0);
+    sz = ftell(f);
+    assert(sz >= 0 && fseek(f, 0, SEEK_SET) == 0);
+    buf = malloc((size_t)sz + 1);
+    assert(buf);
+    if (sz) assert(fread(buf, 1, (size_t)sz, f) == (size_t)sz);
+    buf[sz] = '\0';
+    fclose(f);
+    *out_n = (size_t)sz;
+    return buf;
+}
+
+static void sha256_bytes(const void *data, size_t n, unsigned char out[32]) {
+    CC_SHA256(data, (CC_LONG)n, out);
+}
+
+static int json_u64(json_t *obj, const char *key, size_t *out) {
+    json_t *v = json_object_get(obj, key);
+    if (!json_is_integer(v) || json_integer_value(v) < 0) return -1;
+    *out = (size_t)json_integer_value(v);
+    return 0;
+}
+
+static int json_flag_strict(json_t *obj, const char *key) {
+    json_t *v = json_object_get(obj, key);
+    assert(json_is_integer(v));
+    return json_integer_value(v) != 0;
+}
+
+typedef struct {
+    const char *page_json;
+    size_t page_json_len;
+    const char *cjs_json;
+    size_t cjs_json_len;
+    const char *esm_json;
+    size_t esm_json_len;
+    epg_candidate cands[16];
+} e2e_ctx;
+
+/* Parse Lexbor v3.0.0 lexbor_gate_mac JSON output into epg_extraction. */
+static int lexbor_json_page_cb(void *vctx, const ej_loaded *pb,
+                               const char *url, epg_extraction *ex) {
+    e2e_ctx *ctx = (e2e_ctx *)vctx;
+    json_error_t err;
+    json_t *root, *arr, *flags, *prescan;
+    size_t i, n, byte_count = 0, bom_val = 0;
+    (void)url;
+    root = json_loadb(ctx->page_json, ctx->page_json_len, JSON_REJECT_DUPLICATES, &err);
+    assert(root && json_is_object(root));
+    assert(json_u64(root, "bytes", &byte_count) == 0 && pb->n == byte_count);
+    assert(json_u64(root, "bom", &bom_val) == 0);
+    ex->bom = bom_val == 0 ? EPG_BOM_NONE : EPG_BOM_OTHER;
+    prescan = json_object_get(root, "prescan");
+    ex->charset_safe = json_is_string(prescan) &&
+                       (strcmp(json_string_value(prescan), "utf-8") == 0 ||
+                        strcmp(json_string_value(prescan), "none") == 0);
+    flags = json_object_get(root, "flags");
+    assert(json_is_object(flags));
+    ex->ok = json_flag_strict(flags, "ok");
+    ex->flags = 0;
+    if (json_flag_strict(flags, "noscript")) ex->flags |= EPG_FLAG_NOSCRIPT;
+    if (json_flag_strict(flags, "iframe_srcdoc")) ex->flags |= EPG_FLAG_IFRAME_SRCDOC;
+    if (json_flag_strict(flags, "base")) ex->flags |= EPG_FLAG_BASE;
+    if (json_flag_strict(flags, "meta_refresh")) ex->flags |= EPG_FLAG_META_REFRESH;
+    if (json_flag_strict(flags, "event_attr")) ex->flags |= EPG_FLAG_EVENT_ATTR;
+    if (json_flag_strict(flags, "js_url")) ex->flags |= EPG_FLAG_JS_URL;
+    if (json_flag_strict(flags, "object_embed")) ex->flags |= EPG_FLAG_OBJECT_EMBED;
+    if (json_flag_strict(flags, "template")) ex->flags |= EPG_FLAG_TEMPLATE;
+    if (json_flag_strict(flags, "webview")) ex->flags |= EPG_FLAG_WEBVIEW;
+    if (json_flag_strict(flags, "malformed_script_end")) ex->flags |= EPG_FLAG_MALFORMED_SCRIPT_END;
+    if (json_flag_strict(flags, "unclosed_script")) ex->flags |= EPG_FLAG_UNCLOSED_SCRIPT;
+
+    arr = json_object_get(root, "candidates");
+    assert(json_is_array(arr));
+    n = json_array_size(arr);
+    assert(n <= sizeof ctx->cands / sizeof ctx->cands[0]);
+    for (i = 0; i < n; i++) {
+        json_t *c = json_array_get(arr, i);
+        json_t *kv, *tv;
+        const char *kind;
+        assert(json_is_object(c));
+        kv = json_object_get(c, "kind");
+        assert(json_is_string(kv));
+        kind = json_string_value(kv);
+        memset(&ctx->cands[i], 0, sizeof ctx->cands[i]);
+        tv = json_object_get(c, "script_type");
+        if (!tv) {
+            ctx->cands[i].script_type = EPG_SCRIPT_CLASSIC;
+        } else {
+            assert(json_is_string(tv));
+            if (strcmp(json_string_value(tv), "classic") == 0)
+                ctx->cands[i].script_type = EPG_SCRIPT_CLASSIC;
+            else if (strcmp(json_string_value(tv), "module") == 0)
+                ctx->cands[i].script_type = EPG_SCRIPT_MODULE;
+            else
+                ctx->cands[i].script_type = EPG_SCRIPT_UNKNOWN;
+        }
+        if (strcmp(kind, "external") == 0) {
+            ctx->cands[i].kind = EPG_CAND_EXTERNAL;
+            assert(json_u64(c, "tag_start", &ctx->cands[i].tag_start) == 0);
+            assert(json_u64(c, "tag_end", &ctx->cands[i].tag_end) == 0);
+            assert(json_u64(c, "name_start", &ctx->cands[i].name_start) == 0);
+            assert(json_u64(c, "name_end", &ctx->cands[i].name_end) == 0);
+            assert(json_u64(c, "value_start", &ctx->cands[i].value_start) == 0);
+            assert(json_u64(c, "value_end", &ctx->cands[i].value_end) == 0);
+        } else if (strcmp(kind, "inline") == 0) {
+            ctx->cands[i].kind = EPG_CAND_INLINE;
+            assert(json_u64(c, "tag_start", &ctx->cands[i].tag_start) == 0);
+            assert(json_u64(c, "body_start", &ctx->cands[i].body_start) == 0);
+            assert(json_u64(c, "body_end", &ctx->cands[i].body_end) == 0);
+        } else {
+            assert(0 && "unknown Lexbor candidate kind");
+        }
+    }
+    ex->candidates = ctx->cands;
+    ex->n = n;
+    json_decref(root);
+    return 0;
+}
+
+static eg_context_kind e2e_context_cb(void *ctx, const ej_source *src) {
+    (void)ctx;
+    if (src->member == 5) return EG_CTX_COMMONJS;
+    if (src->member == 6) return EG_CTX_MODULE;
+    return EG_CTX_UNKNOWN;
+}
+
+static int e2e_js_cb(void *vctx, const ej_source *src, const ej_loaded *bytes,
+                     eg_context_kind context, char **out_json, size_t *out_len) {
+    e2e_ctx *ctx = (e2e_ctx *)vctx;
+    const char *raw = NULL;
+    size_t len = 0;
+    (void)bytes;
+    if (src->member == 5 && context == EG_CTX_COMMONJS) {
+        raw = ctx->cjs_json;
+        len = ctx->cjs_json_len;
+    } else if (src->member == 6 && context == EG_CTX_MODULE) {
+        raw = ctx->esm_json;
+        len = ctx->esm_json_len;
+    } else {
+        return -1;
+    }
+    *out_json = malloc(len + 1);
+    assert(*out_json);
+    memcpy(*out_json, raw, len);
+    (*out_json)[len] = '\0';
+    *out_len = len;
+    return 0;
+}
+
+static void hash_str(CC_SHA256_CTX *h, const char *s) {
+    size_t len = s ? strlen(s) : 0;
+    int present = s != NULL;
+    CC_SHA256_Update(h, &present, sizeof present);
+    CC_SHA256_Update(h, &len, sizeof len);
+    if (len) CC_SHA256_Update(h, s, (CC_LONG)len);
+}
+
+static void hash_origin(CC_SHA256_CTX *h, const eg_origin *o) {
+    char buf[160];
+    int n = snprintf(buf, sizeof buf, "O:%d:%d:%zu:%zu:%zu\n",
+                     (int)o->kind, (int)o->root_kind, o->source, o->start, o->end);
+    assert(n > 0 && (size_t)n < sizeof buf);
+    CC_SHA256_Update(h, buf, (CC_LONG)n);
+    hash_str(h, o->reason);
+    hash_str(h, o->place);
+}
+
+/* Produce a deterministic canonical snapshot digest for graph + summary. */
+static void graph_digest(const eg_graph *g, const epl_summary *sum,
+                         unsigned char out[32]) {
+    CC_SHA256_CTX h;
+    size_t i;
+    char hdr[1024];
+    int n;
+
+    CC_SHA256_Init(&h);
+    n = snprintf(hdr, sizeof hdr,
+                 "s=%zu e=%zu t=%zu o=%zu uo=%zu rc=%d mm=%d rl=%d ms=%zu inc=%d out=%d "
+                 "fi=%zu js=%zu/%zu/%zu/%zu/%zu sh=%zu pg=%zu/%zu/%zu ext=%zu inl=%zu no=%zu q=%u\n",
+                 g->nsource, g->nedge, g->ntarget, g->norigin, g->nunknown_root,
+                 g->roots_complete, g->missing_main, g->root_loss, g->main_source,
+                 g->graph_incomplete, g->outside,
+                 sum->files_indexed, sum->js_processed, sum->js_complete,
+                 sum->js_failed, sum->js_unread_seeds, sum->js_unknown_context,
+                 sum->shadowed_kept_unknown,
+                 sum->pages_processed, sum->pages_fail_closed,
+                 sum->pages_resolver_refused,
+                 sum->external_added, sum->inline_added, sum->norigin,
+                 sum->resolver_quirks);
+    assert(n > 0 && (size_t)n < sizeof hdr);
+    CC_SHA256_Update(&h, hdr, (CC_LONG)n);
+    hash_str(&h, g->main_place);
+    for (i = 0; i < g->nsource; i++) {
+        const eg_source *s = &g->source[i];
+        int m = snprintf(hdr, sizeof hdr, "S:%zu:%zu:%zu:%zu:%d:%d:%zu:%d:%u:%u:%u:%u\n",
+                         s->member, s->page_member, s->page_start, s->page_end,
+                         (int)s->context, (int)s->mode, s->size, (int)s->state,
+                         s->root, s->has_other_root, s->edges_complete, s->may_reach);
+        assert(m > 0 && (size_t)m < sizeof hdr);
+        CC_SHA256_Update(&h, hdr, (CC_LONG)m);
+        CC_SHA256_Update(&h, s->sha256, 32);
+        hash_str(&h, s->page_url);
+        hash_str(&h, s->context_key);
+        hash_str(&h, s->why);
+    }
+    for (i = 0; i < g->nedge; i++) {
+        const eg_edge *e = &g->edge[i];
+        int m = snprintf(hdr, sizeof hdr, "E:%zu:%zu:%zu:%zu:%zu:%zu:%d:%u:%u:%u\n",
+                         e->source, e->start, e->end, e->first_candidate,
+                         e->n, e->total, (int)e->call,
+                         e->unknown, e->resource_limited, e->external_unread);
+        assert(m > 0 && (size_t)m < sizeof hdr);
+        CC_SHA256_Update(&h, hdr, (CC_LONG)m);
+    }
+    for (i = 0; i < g->ntarget; i++) {
+        const eg_target *t = &g->target[i];
+        int m = snprintf(hdr, sizeof hdr, "T:%d:%zu\n", (int)t->binding, t->target);
+        assert(m > 0 && (size_t)m < sizeof hdr);
+        CC_SHA256_Update(&h, hdr, (CC_LONG)m);
+        hash_str(&h, t->specifier);
+    }
+    for (i = 0; i < g->norigin; i++) hash_origin(&h, &g->origin[i]);
+    for (i = 0; i < g->nunknown_root; i++) hash_origin(&h, &g->unknown_root[i]);
+    CC_SHA256_Final(out, &h);
+}
+
+static void init_dir_member(et_member *m, const char *path, size_t parent) {
+    memset(m, 0, sizeof *m);
+    m->path = (char *)path;
+    m->raw = (char *)path;
+    m->parent = parent;
+    m->archive = ET_NONE;
+    m->twin = ET_NONE;
+    m->source = ET_NONE;
+    m->kind = MW_DIR;
+}
+
+static void init_file_member(et_member *m, const char *path, size_t parent,
+                             const char *disk_path, const char *bytes, size_t n) {
+    write_file(disk_path, bytes, n);
+    memset(m, 0, sizeof *m);
+    m->path = (char *)path;
+    m->raw = (char *)path;
+    m->parent = parent;
+    m->archive = ET_NONE;
+    m->twin = ET_NONE;
+    m->source = ET_NONE;
+    m->kind = MW_OPAQUE;
+    m->size = n;
+    sha256_bytes(bytes, n, m->sha256);
+}
+
+static void verify_fail_closed_verdicts(const et_tree *t, const eg_graph *g,
+                                        size_t js_view, const ej_loaded *js_bytes) {
+    er_profile e4 = { ER_VER_4, ER_CASE_SENSITIVE, 0, 0 };
+    er_profile e44_node = { ER_VER_44, ER_CASE_UNKNOWN, 1, 1 };
+    er_profile e44_elec = { ER_VER_44, ER_CASE_SENSITIVE, 0, 0 };
+    er_request req;
+    er_result r;
+    eg_graph tmp;
+    ej_inventory v;
+    ej_source s;
+    ep_payload p;
+
+    /* 1. ER_AMBIGUOUS + ER_QUIRK_CROSS_HOST_CASE_AMBIGUOUS (Case.html vs case.html). */
+    memset(&req, 0, sizeof req);
+    req.kind = ER_LOAD_FILE;
+    req.spec = "/pages/case.html";
+    assert(er_resolve(t, &e44_node, &req, &r) == EG_ACCEPT);
+    assert(r.status == ER_AMBIGUOUS);
+    assert(r.quirks & ER_QUIRK_CROSS_HOST_CASE_AMBIGUOUS);
+
+    /* 2. ER_RESOLVE_LOAD_MISMATCH + ER_QUIRK_RESOLVE_PATHS_OPT_FAILS_REL (Electron 4). */
+    req.kind = ER_CJS_RESOLVE_PATHS_OPT;
+    req.spec = "./noext";
+    req.base_dir = "modules";
+    assert(er_resolve(t, &e4, &req, &r) == EG_ACCEPT);
+    assert(r.status == ER_RESOLVE_LOAD_MISMATCH);
+    assert(r.quirks & ER_QUIRK_RESOLVE_PATHS_OPT_FAILS_REL);
+
+    /* 3. ER_URL_ONLY_UNPROVEN + ER_QUIRK_IMPORT_META_RESOLVE_NONEXISTENT (Electron 44). */
+    req.kind = ER_ESM_IMPORT_META_RESOLVE;
+    req.spec = "./missing.js";
+    req.base_dir = "modules";
+    assert(er_resolve(t, &e44_node, &req, &r) == EG_ACCEPT);
+    assert(r.status == ER_URL_ONLY_UNPROVEN);
+    assert(r.quirks & ER_QUIRK_IMPORT_META_RESOLVE_NONEXISTENT);
+
+    /* 4. ER_UNVERIFIED (non-run-as-node ESM & ASAR). */
+    req.kind = ER_ESM_DYNAMIC_IMPORT;
+    req.spec = "./exact.mjs";
+    assert(er_resolve(t, &e44_elec, &req, &r) == EG_ACCEPT);
+    assert(r.status == ER_UNVERIFIED);
+    assert(strcmp(r.rule_id, "unverified-non-node-esm") == 0);
+
+    req.kind = ER_LOAD_FILE;
+    req.spec = "/app.asar/index.html";
+    assert(er_resolve(t, &e44_node, &req, &r) == EG_ACCEPT);
+    assert(r.status == ER_UNVERIFIED);
+    assert(strcmp(r.rule_id, "unverified-asar-unpacked") == 0);
+
+    /* 5. Confirm graph stayed incomplete with shadowed site kept EG_BIND_UNKNOWN. */
+    assert(js_view != ET_NONE);
+    assert(g->source[js_view].edges_complete == 0);
+    assert(g->source[js_view].first_edge != ET_NONE);
+    assert(g->edge[g->source[js_view].first_edge].unknown == 1);
+    assert(g->target[g->edge[g->source[js_view].first_edge].first_candidate].binding == EG_BIND_UNKNOWN);
+    assert(g->graph_incomplete == 1 && g->outside == 1);
+
+    /* 6. Confirm er_record_fact keeps ER_URL_ONLY_UNPROVEN unknown even if qualified=1. */
+    memset(&s, 0, sizeof s);
+    s.member = 5; s.path = "main.js"; s.size = js_bytes->n;
+    memcpy(s.sha256, g->source[js_view].sha256, 32);
+    s.mode = EJ_SCRIPT; s.state = EJ_READY;
+    memset(&v, 0, sizeof v); v.source = &s; v.n = 1; v.graph_incomplete = 1;
+    memset(&p, 0, sizeof p); p.main = 5; p.main_state = EP_OK;
+    assert(eg_init(&tmp, &v, &p) == EG_ACCEPT);
+    req.kind = ER_ESM_IMPORT_META_RESOLVE;
+    req.spec = "./missing.js";
+    req.base_dir = "modules";
+    assert(er_resolve(t, &e44_node, &req, &r) == EG_ACCEPT);
+    assert(er_record_fact(&tmp, 0, js_bytes, 0, 10, EG_DYNAMIC_IMPORT,
+                          "./missing.js", &r, 1) == EG_ACCEPT);
+    assert(tmp.nedge == 1 && tmp.edge[0].unknown == 1);
+    assert(tmp.target[0].binding == EG_BIND_UNKNOWN);
+    eg_free(&tmp);
+}
+
+int main(void) {
+    /* Exact pinned bytes from resolver-controls/ plus minimal CJS/ESM probes. */
+    static const char here_html[] =
+        "<!doctype html><meta charset=\"utf-8\"><script src=\"helper.js\"></script>\n";
+    static const char helper_js[] = "window.__piece3Static = 'static';\n";
+    static const char case_html[] = "<!doctype html><meta charset=\"utf-8\"><title>case</title>\n";
+    static const char noext_js[] = "module.exports = 'cjs-noext';\n";
+    static const char main_js[] = "let o=require;{let require=o;require('__missing__');}\n";
+    static const char main_mjs[] = "import('./missing.js');\n";
+
+    /* Pinned outputs captured from live lexbor_gate_mac and drydock-oxc-gate. */
+    static const char default_page_json[] =
+        "{\"status\":\"incomplete\",\"coverage\":false,\"bytes\":71,\"bom\":0,"
+        "\"prescan\":\"utf-8\",\"candidates\":[{\"kind\":\"external\","
+        "\"tag_start\":37,\"tag_end\":44,\"name_start\":45,\"name_end\":48,"
+        "\"value_start\":50,\"value_end\":59,\"raw_value\":\"helper.js\"}],"
+        "\"flags\":{\"noscript\":0,\"iframe_srcdoc\":0,\"base\":0,\"meta_refresh\":0,"
+        "\"event_attr\":0,\"js_url\":0,\"object_embed\":0,\"template\":0,\"webview\":0,"
+        "\"malformed_script_end\":0,\"unclosed_script\":0,\"ok\":1}}\n";
+    static const char default_cjs_json[] =
+        "{\"status\":\"complete\",\"sites\":[{\"kind\":\"require\","
+        "\"binding\":\"shadowed\",\"start\":37,\"end\":50}]}\n";
+    static const char default_esm_json[] =
+        "{\"status\":\"complete\",\"sites\":[]}\n";
+
+    char root[] = "/tmp/dd-e2e-XXXXXX";
+    char p_pages[256], p_mods[256], p_here[256], p_helper[256], p_alias[256];
+    char p_case[256], p_noext[256], p_main[256], p_main_m[256];
+    struct stat root_stat;
+    et_member m[11];
+    et_tree t;
+    ej_source inv_src[2], page_src[3];
+    ej_inventory inv;
+    ep_payload payload;
+    epl_page_input pins[3];
+    e2e_ctx ctx;
+    er_profile xhost = { ER_VER_44, ER_CASE_UNKNOWN, 1, 1 };
+    epl_opts opts;
+    eg_graph g1, g2;
+    epl_summary sum1, sum2;
+    unsigned char d1[32], d2[32];
+    char *heap_page = NULL, *heap_cjs = NULL, *heap_esm = NULL;
+    const char *env_p;
+    ej_loaded main_loaded;
+
+    assert(mkdtemp(root));
+    assert(stat(root, &root_stat) == 0);
+    snprintf(p_pages, sizeof p_pages, "%s/pages", root);
+    snprintf(p_mods, sizeof p_mods, "%s/modules", root);
+    snprintf(p_here, sizeof p_here, "%s/pages/here.html", root);
+    snprintf(p_helper, sizeof p_helper, "%s/pages/helper.js", root);
+    snprintf(p_alias, sizeof p_alias, "%s/pages/alias.html", root);
+    snprintf(p_case, sizeof p_case, "%s/pages/Case.html", root);
+    snprintf(p_noext, sizeof p_noext, "%s/modules/noext.js", root);
+    snprintf(p_main, sizeof p_main, "%s/main.js", root);
+    snprintf(p_main_m, sizeof p_main_m, "%s/main.mjs", root);
+    assert(mkdir(p_pages, 0700) == 0 && mkdir(p_mods, 0700) == 0);
+
+    init_dir_member(&m[0], "", ET_NONE);
+    init_file_member(&m[1], "pages/here.html", 9, p_here, here_html, sizeof here_html - 1);
+    m[1].raw = "here.html";
+    init_file_member(&m[2], "pages/helper.js", 9, p_helper, helper_js, sizeof helper_js - 1);
+    m[2].raw = "helper.js";
+    init_file_member(&m[3], "pages/Case.html", 9, p_case, case_html, sizeof case_html - 1);
+    m[3].raw = "Case.html";
+    init_file_member(&m[4], "modules/noext.js", 10, p_noext, noext_js, sizeof noext_js - 1);
+    m[4].raw = "noext.js";
+    init_file_member(&m[5], "main.js", 0, p_main, main_js, sizeof main_js - 1);
+    init_file_member(&m[6], "main.mjs", 0, p_main_m, main_mjs, sizeof main_mjs - 1);
+    assert(symlink("here.html", p_alias) == 0);
+    memset(&m[7], 0, sizeof m[7]);
+    m[7].path = "pages/alias.html"; m[7].raw = "alias.html";
+    m[7].target = "pages/here.html"; m[7].parent = 9;
+    m[7].archive = ET_NONE; m[7].twin = ET_NONE; m[7].source = ET_NONE;
+    m[7].kind = MW_LINK;
+    memset(&m[8], 0, sizeof m[8]);
+    m[8].path = "modules/exact.mjs"; m[8].raw = "exact.mjs";
+    m[8].parent = 10; m[8].archive = ET_NONE; m[8].twin = ET_NONE; m[8].source = ET_NONE;
+    m[8].kind = MW_OPAQUE;
+    init_dir_member(&m[9], "pages", 0);
+    m[9].raw = "pages";
+    init_dir_member(&m[10], "modules", 0);
+    m[10].raw = "modules";
+
+    memset(&t, 0, sizeof t);
+    t.host = root; t.m = m; t.n = sizeof m / sizeof m[0];
+    t.root_dev = root_stat.st_dev; t.root_ino = root_stat.st_ino; t.root_known = 1;
+
+    memset(&ctx, 0, sizeof ctx);
+    if ((env_p = getenv("DRYDOCK_E2E_PAGE_JSON")) && env_p[0]) {
+        heap_page = slurp_file(env_p, &ctx.page_json_len);
+        ctx.page_json = heap_page;
+    } else {
+        ctx.page_json = default_page_json;
+        ctx.page_json_len = sizeof default_page_json - 1;
+    }
+    if ((env_p = getenv("DRYDOCK_E2E_CJS_JSON")) && env_p[0]) {
+        heap_cjs = slurp_file(env_p, &ctx.cjs_json_len);
+        ctx.cjs_json = heap_cjs;
+    } else {
+        ctx.cjs_json = default_cjs_json;
+        ctx.cjs_json_len = sizeof default_cjs_json - 1;
+    }
+    if ((env_p = getenv("DRYDOCK_E2E_ESM_JSON")) && env_p[0]) {
+        heap_esm = slurp_file(env_p, &ctx.esm_json_len);
+        ctx.esm_json = heap_esm;
+    } else {
+        ctx.esm_json = default_esm_json;
+        ctx.esm_json_len = sizeof default_esm_json - 1;
+    }
+
+    memset(inv_src, 0, sizeof inv_src);
+    inv_src[0].member = 5; inv_src[0].path = "main.js";
+    inv_src[0].size = m[5].size; memcpy(inv_src[0].sha256, m[5].sha256, 32);
+    inv_src[0].mode = EJ_SCRIPT; inv_src[0].state = EJ_READY;
+    inv_src[1].member = 6; inv_src[1].path = "main.mjs";
+    inv_src[1].size = m[6].size; memcpy(inv_src[1].sha256, m[6].sha256, 32);
+    inv_src[1].mode = EJ_MODULE; inv_src[1].state = EJ_READY;
+    memset(&inv, 0, sizeof inv);
+    inv.source = inv_src; inv.n = 2; inv.graph_incomplete = 1;
+
+    memset(&payload, 0, sizeof payload);
+    payload.main = 5; payload.main_state = EP_OK;
+
+    memset(page_src, 0, sizeof page_src);
+    page_src[0].member = 1; page_src[0].path = "pages/here.html";
+    page_src[0].size = m[1].size; memcpy(page_src[0].sha256, m[1].sha256, 32);
+    page_src[0].mode = EJ_PAGE_BYTES; page_src[0].origin = EJ_ORIGIN_PAGE; page_src[0].state = EJ_READY;
+    page_src[1] = page_src[0]; /* alias.html resolves to bytes_member 1 */
+    page_src[2].member = 3; page_src[2].path = "pages/Case.html";
+    page_src[2].size = m[3].size; memcpy(page_src[2].sha256, m[3].sha256, 32);
+    page_src[2].mode = EJ_PAGE_BYTES; page_src[2].origin = EJ_ORIGIN_PAGE; page_src[2].state = EJ_READY;
+
+    pins[0].source = &page_src[0]; pins[0].url = "file:///pages/here.html";
+    pins[1].source = &page_src[1]; pins[1].url = "file:///pages/alias.html";
+    pins[2].source = &page_src[2]; pins[2].url = "file:///pages/case.html";
+
+    memset(&opts, 0, sizeof opts);
+    opts.tree = &t; opts.payload = &payload; opts.inventory = &inv;
+    opts.read_limit = (size_t)64 << 20;
+    opts.pages = pins; opts.npages = 3;
+    opts.page_cb = lexbor_json_page_cb; opts.page_ctx = &ctx;
+    opts.context_cb = e2e_context_cb; opts.context_ctx = NULL;
+    opts.js_cb = e2e_js_cb; opts.js_ctx = &ctx;
+    opts.resolver_profile = &xhost; opts.app_path = "app";
+
+    assert(epl_run(&opts, &g1, &sum1) == EG_ACCEPT);
+    assert(sum1.pages_processed == 3);
+    assert(sum1.pages_resolver_refused == 1); /* case.html ambiguous cross-host */
+    assert(sum1.pages_fail_closed == 3);      /* here.html + alias.html qualified=0, case.html refused */
+    assert(sum1.external_added == 2);         /* helper.js from here.html and alias.html */
+    assert(sum1.js_processed == 2 && sum1.js_complete == 2 && sum1.js_failed == 0);
+    assert(sum1.shadowed_kept_unknown == 1);
+    assert(sum1.resolver_quirks & ER_QUIRK_IMPORT_META_RESOLVE_NONEXISTENT);
+    assert(sum1.resolver_quirks & ER_QUIRK_CROSS_HOST_CASE_AMBIGUOUS);
+    assert(sum1.graph_incomplete == 1 && sum1.outside == 1);
+
+    /* Determinism: second independent run must produce identical SHA-256 digest. */
+    assert(epl_run(&opts, &g2, &sum2) == EG_ACCEPT);
+    graph_digest(&g1, &sum1, d1);
+    graph_digest(&g2, &sum2, d2);
+    assert(memcmp(d1, d2, 32) == 0);
+
+    memset(&main_loaded, 0, sizeof main_loaded);
+    main_loaded.bytes = (uint8_t *)main_js;
+    main_loaded.n = sizeof main_js - 1;
+    main_loaded.mode = EJ_SCRIPT;
+    verify_fail_closed_verdicts(&t, &g1, eg_find_context(&g1, 5, EG_CTX_COMMONJS, NULL),
+                                &main_loaded);
+
+    eg_free(&g1);
+    eg_free(&g2);
+    free(heap_page);
+    free(heap_cjs);
+    free(heap_esm);
+    assert(unlink(p_alias) == 0 && unlink(p_here) == 0 && unlink(p_helper) == 0 &&
+           unlink(p_case) == 0 && unlink(p_noext) == 0 && unlink(p_main) == 0 &&
+           unlink(p_main_m) == 0 && rmdir(p_pages) == 0 && rmdir(p_mods) == 0 &&
+           rmdir(root) == 0);
+    return 0;
+}

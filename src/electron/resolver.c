@@ -1,7 +1,6 @@
 /* resolver.c -- evidence-pinned Electron resolver rules (CI run 52947066824). */
 #include "electron/resolver.h"
 
-#include <stdio.h>
 #include <string.h>
 
 static const er_rule_entry g_rules[] = {
@@ -554,7 +553,19 @@ int er_resolve(const et_tree *t, const er_profile *profile,
             out->quirks |= ER_QUIRK_NO_IMPORT_META_RESOLVE;
             set_res(out, ER_UNVERIFIED, ET_NONE, "e28-no-import-meta-resolve",
                     "import.meta.resolve is unavailable unflagged on Node 18.18.2.");
-        } else if (strncmp(spec, "file:///", 8) != 0 && !is_relative_dot_spec(spec)) {
+        } else if (strncmp(spec, "file:", 5) == 0) {
+            const char *url_rel = NULL;
+            if (parse_file_url_path(spec, &url_rel) != 0 ||
+                normalize_join(NULL, url_rel, out->declared_path) != 0) {
+                set_res(out, ER_UNVERIFIED, ET_NONE, NULL,
+                        "Malformed or non-local file:// URL path.");
+            } else {
+                out->quirks |= ER_QUIRK_IMPORT_META_RESOLVE_NONEXISTENT;
+                set_res(out, ER_URL_ONLY_UNPROVEN, ET_NONE,
+                        "e44-import-meta-resolve-url-only",
+                        "import.meta.resolve returns file:// URLs for missing targets without load proof.");
+            }
+        } else if (!is_relative_dot_spec(spec)) {
             set_res(out, ER_UNVERIFIED, ET_NONE, "unverified-package-exports",
                     "Non-file URL or bare ESM specifier is unverified.");
         } else {
@@ -599,10 +610,15 @@ int er_resolve(const et_tree *t, const er_profile *profile,
                     "Non-file URL or bare ESM specifier is unverified.");
             return EG_ACCEPT;
         }
-        /* Check ASAR/URL/symlink-ancestor guards BEFORE extension miss. */
+        /* Check ASAR and symlink-ancestor guards BEFORE extension miss. */
         if (has_asar_segment(out->declared_path)) {
             set_res(out, ER_UNVERIFIED, ET_NONE, "unverified-asar-unpacked",
                     "ASAR and .asar.unpacked resolution is unverified.");
+            return EG_ACCEPT;
+        }
+        if (has_symlink_ancestor(t, p, out->declared_path)) {
+            set_res(out, ER_UNVERIFIED, ET_NONE, "loadfile-symlink-url",
+                    "Intermediate directory symlink resolution is unverified.");
             return EG_ACCEPT;
         }
         if (has_suffix_ci(out->declared_path, ".cjs") ||

@@ -231,8 +231,37 @@ static void test_e4_and_esm_and_guards(const et_tree *t) {
     /* ESM dynamic import: exact .mjs and file:/// load; malformed URLs, .cjs, ASAR+noext refused. */
     req.kind = ER_ESM_DYNAMIC_IMPORT;
     req.spec = "./exact.mjs";
+    assert(er_resolve(t, &e44_elec, &req, &res) == EG_ACCEPT);
+    assert(res.status == ER_UNVERIFIED);
+    assert(strcmp(res.rule_id, "unverified-non-node-esm") == 0);
+    assert(er_resolve(t, &e4_node, &req, &res) == EG_ACCEPT);
+    assert(res.status == ER_UNVERIFIED);
+    assert(strcmp(res.rule_id, "unverified-other-versions") == 0);
+    assert(er_resolve(t, &e28_node, &req, &res) == EG_ACCEPT);
+    assert(res.status == ER_RESOLVED && res.bytes_member == 7);
     assert(er_resolve(t, &e44_node, &req, &res) == EG_ACCEPT);
     assert(res.status == ER_RESOLVED && res.bytes_member == 7);
+
+    /* Symlink ancestor checked BEFORE extension miss on dynamic import. */
+    req.base_dir = "controls/pages/dirlink";
+    req.spec = "./noext";
+    assert(er_resolve(t, &e44_node, &req, &res) == EG_ACCEPT);
+    assert(res.status == ER_UNVERIFIED);
+    assert(strcmp(res.rule_id, "loadfile-symlink-url") == 0);
+    req.base_dir = "controls/modules";
+
+    /* Malformed file:// URLs rejected on import.meta.resolve as ER_UNVERIFIED. */
+    req.kind = ER_ESM_IMPORT_META_RESOLVE;
+    req.spec = "file:////controls/modules/exact.mjs";
+    assert(er_resolve(t, &e44_node, &req, &res) == EG_ACCEPT);
+    assert(res.status == ER_UNVERIFIED);
+    req.spec = "file:///../x";
+    assert(er_resolve(t, &e44_node, &req, &res) == EG_ACCEPT);
+    assert(res.status == ER_UNVERIFIED);
+    req.spec = "file:///";
+    assert(er_resolve(t, &e44_node, &req, &res) == EG_ACCEPT);
+    assert(res.status == ER_UNVERIFIED);
+    req.kind = ER_ESM_DYNAMIC_IMPORT;
 
     req.spec = "file:///controls/modules/exact.mjs";
     assert(er_resolve(t, &e44_node, &req, &res) == EG_ACCEPT);
