@@ -52,11 +52,24 @@ function toFileUrl(p) {
 
 function probeCjs(label, spec) {
   var modDir = path.join(root, 'modules');
-  var entry = { spec: spec, resolved: null, resolve_error: null, loaded: null, load_error: null };
+  var entry = {
+    spec: spec,
+    resolved: null,
+    resolve_error: null,
+    resolved_via_paths_opt: null,
+    resolve_paths_error: null,
+    loaded: null,
+    load_error: null,
+  };
   try {
-    entry.resolved = require.resolve(spec, { paths: [modDir] });
+    entry.resolved = require.resolve(path.join(modDir, spec));
   } catch (e) {
     entry.resolve_error = (e && (e.code || e.message)) || String(e);
+  }
+  try {
+    entry.resolved_via_paths_opt = require.resolve(spec, { paths: [modDir] });
+  } catch (e) {
+    entry.resolve_paths_error = (e && (e.code || e.message)) || String(e);
   }
   try {
     entry.loaded = String(require(path.join(modDir, spec)));
@@ -120,8 +133,14 @@ function runElectron() {
     ['abs_here_with_dynamic', path.join(root, 'pages', 'here.html'), null, true],
   ];
 
+  // Prevent destroying a per-case BrowserWindow from triggering app.quit().
+  app.on('window-all-closed', function (ev) {
+    if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+  });
+
   function next(idx) {
     if (idx >= cases.length) {
+      report.complete = true;
       process.stderr.write('[probe] complete, writing ' + outFile + '\n');
       flush();
       app.exit(0);
@@ -150,8 +169,16 @@ function runElectron() {
       entry.url = r.url;
       entry.load_error = r.load_error;
       entry.fail_event = r.fail_event;
-      var js = '({preload:(typeof globalThis!=="undefined"&&globalThis.__piece3Preload)||null,static_helper:window.__piece3Static||null,dynamic:window.__piece3Dynamic||null})';
-      if (doDyn && !r.load_error && !r.fail_event) {
+      if (r.load_error || r.fail_event) {
+        entry.dyn_error = 'skipped_load_error';
+        return;
+      }
+      if (win.isDestroyed() || win.webContents.isDestroyed()) {
+        entry.dyn_error = 'window_destroyed';
+        return;
+      }
+      var js = '({global_this_type:typeof globalThis,preload:(typeof globalThis!=="undefined"&&globalThis.__piece3Preload)||null,static_helper:window.__piece3Static||null,dynamic:window.__piece3Dynamic||null})';
+      if (doDyn) {
         var dynUrl = toFileUrl(path.join(root, 'pages', 'dynamic.js'));
         js = 'new Promise(function(res){var s=document.createElement("script");s.src=' +
              JSON.stringify(dynUrl) +
@@ -174,10 +201,12 @@ function runElectron() {
         else entry.dyn_error = 'executeJavaScript_timeout';
       });
     }).then(function () {
-      try { win.destroy(); } catch (e) {}
+      try {
+        if (!win.isDestroyed()) win.destroy();
+      } catch (e) {}
       report.electron[label] = entry;
       flush();
-      next(idx + 1);
+      setTimeout(function () { next(idx + 1); }, 0);
     });
   }
 

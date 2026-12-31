@@ -50,14 +50,15 @@ jobs:
           export DRYDOCK_RESOLVER_ROOT="$PWD/probe/resolver/controls"
           export DRYDOCK_RESOLVER_OUT="$RUNNER_TEMP/out/linux-x64-${{ matrix.version }}.json"
           export DRYDOCK_ESM_OUT="$RUNNER_TEMP/out/linux-x64-${{ matrix.version }}-esm.json"
-          python3 -B -c 'import subprocess,sys; r=subprocess.run(sys.argv[1:], timeout=90); print("exit_code=", r.returncode)' \
+          python3 -B -c 'import subprocess,sys; r=subprocess.run(sys.argv[1:], timeout=90); print("exit_code=", r.returncode); sys.exit(r.returncode)' \
             xvfb-run -a dbus-run-session -- "$RUNNER_TEMP/electron/electron" \
             --no-sandbox --no-zygote --disable-gpu --disable-dev-shm-usage --disable-software-rasterizer \
             "$PWD/probe/resolver/app"
           if [ "${{ matrix.version }}" != "4.0.0" ]; then
-            ELECTRON_RUN_AS_NODE=1 python3 -B -c 'import subprocess,sys; r=subprocess.run(sys.argv[1:], timeout=30); print("esm_exit=", r.returncode)' \
-              "$RUNNER_TEMP/electron/electron" "$PWD/probe/resolver/esm_probe.mjs" || true
+            ELECTRON_RUN_AS_NODE=1 python3 -B -c 'import subprocess,sys; r=subprocess.run(sys.argv[1:], timeout=30); print("esm_exit=", r.returncode); sys.exit(r.returncode)' \
+              "$RUNNER_TEMP/electron/electron" "$PWD/probe/resolver/esm_probe.mjs"
           fi
+          python3 -B -c 'import json,sys; d=json.load(open(sys.argv[1])); exp={"abs_here","rel_here","abs_missing_page","abs_symlink","abs_case_exact","abs_case_lower","abs_dir_index","abs_missing_preload","abs_here_with_dynamic"}; got=set(d.get("electron",{})); assert d.get("complete") is True and got==exp, (d.get("complete"), sorted(exp-got))' "$DRYDOCK_RESOLVER_OUT"
           test -f "$DRYDOCK_RESOLVER_OUT" && cat "$DRYDOCK_RESOLVER_OUT"
           test -f "$DRYDOCK_ESM_OUT" && cat "$DRYDOCK_ESM_OUT" || true
       - uses: actions/upload-artifact@v7
@@ -99,11 +100,12 @@ jobs:
           export DRYDOCK_RESOLVER_ROOT="$PWD/probe/resolver/controls"
           export DRYDOCK_RESOLVER_OUT="$RUNNER_TEMP/out/macos-arm64-${{ matrix.version }}.json"
           export DRYDOCK_ESM_OUT="$RUNNER_TEMP/out/macos-arm64-${{ matrix.version }}-esm.json"
-          python3 -B -c 'import subprocess,sys; r=subprocess.run(sys.argv[1:], timeout=90); print("exit_code=", r.returncode)' \
+          python3 -B -c 'import subprocess,sys; r=subprocess.run(sys.argv[1:], timeout=90); print("exit_code=", r.returncode); sys.exit(r.returncode)' \
             "$RUNNER_TEMP/electron/Electron.app/Contents/MacOS/Electron" \
             --use-mock-keychain "$PWD/probe/resolver/app"
-          ELECTRON_RUN_AS_NODE=1 python3 -B -c 'import subprocess,sys; r=subprocess.run(sys.argv[1:], timeout=30); print("esm_exit=", r.returncode)' \
-            "$RUNNER_TEMP/electron/Electron.app/Contents/MacOS/Electron" "$PWD/probe/resolver/esm_probe.mjs" || true
+          ELECTRON_RUN_AS_NODE=1 python3 -B -c 'import subprocess,sys; r=subprocess.run(sys.argv[1:], timeout=30); print("esm_exit=", r.returncode); sys.exit(r.returncode)' \
+            "$RUNNER_TEMP/electron/Electron.app/Contents/MacOS/Electron" "$PWD/probe/resolver/esm_probe.mjs"
+          python3 -B -c 'import json,sys; d=json.load(open(sys.argv[1])); exp={"abs_here","rel_here","abs_missing_page","abs_symlink","abs_case_exact","abs_case_lower","abs_dir_index","abs_missing_preload","abs_here_with_dynamic"}; got=set(d.get("electron",{})); assert d.get("complete") is True and got==exp, (d.get("complete"), sorted(exp-got))' "$DRYDOCK_RESOLVER_OUT"
           test -f "$DRYDOCK_RESOLVER_OUT" && cat "$DRYDOCK_RESOLVER_OUT"
           test -f "$DRYDOCK_ESM_OUT" && cat "$DRYDOCK_ESM_OUT" || true
       - uses: actions/upload-artifact@v7
