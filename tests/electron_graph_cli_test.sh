@@ -133,6 +133,109 @@ rc=0
   "$APP" --resolver >"$D/missing_res.out" 2>&1 || rc=$?
 [ "$rc" -eq 2 ] || fail "missing resolver value: rc=$rc want=2"
 
+# 6. Explicit --entry override on a converted-style unpacked app.asar/ + app -> app.asar fixture
+CONV="$D/Converted.app"
+CRES="$CONV/Contents/Resources/app.asar"
+mkdir -p "$CRES/dist"
+cp "$APP/Contents/Info.plist" "$CONV/Contents/Info.plist"
+ln -s app.asar "$CONV/Contents/Resources/app"
+printf '{"name":"converted","main":"dist/main.js"}\n' >"$CRES/package.json"
+printf "const h=require('./helper');\n" >"$CRES/dist/main.js"
+printf "module.exports={ok:true};\n" >"$CRES/dist/helper.js"
+printf '<!doctype html><meta charset="utf-8"><script src="dist/helper.js"></script>\n' >"$CRES/index.html"
+
+# Without --entry, ep_choose() stays strict (missing_main:true, js_processed:0)
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app.asar" "$CONV" >"$D/conv_strict.json" 2>"$D/conv_strict.err"
+grep -Fq '"missing_main":true' "$D/conv_strict.json" || fail "converted strict missing_main:true"
+grep -Fq '"js_processed":0' "$D/conv_strict.json" || fail "converted strict js_processed:0"
+grep -Fq '"graph_incomplete":true' "$D/conv_strict.json" || fail "converted strict graph_incomplete:true"
+! grep -Fq '"edges_complete":true' "$D/conv_strict.json" || fail "unexpected edges_complete:true on conv_strict.json"
+
+# With --entry, entry is overridden while keeping ep_choose() strict and graph incomplete
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app.asar" \
+  --entry "Contents/Resources/app.asar/dist/main.js" \
+  "$CONV" >"$D/conv_entry.json" 2>"$D/conv_entry.err"
+grep -Fq 'ep_choose() remained strict' "$D/conv_entry.err" || fail "missing strict override stderr note"
+grep -Fq '"missing_main":false' "$D/conv_entry.json" || fail "converted entry missing_main:false"
+grep -Fq '"js_processed":1' "$D/conv_entry.json" || fail "converted entry js_processed:1"
+grep -Fq '"js_complete":1' "$D/conv_entry.json" || fail "converted entry js_complete:1"
+grep -Fq '"js_unknown_context":1' "$D/conv_entry.json" || fail "converted entry js_unknown_context:1"
+grep -Fq '"main_place":"Contents/Resources/app.asar/dist/main.js"' "$D/conv_entry.json" || fail "converted entry main_place"
+grep -Fq '"graph_incomplete":true' "$D/conv_entry.json" || fail "converted entry graph_incomplete:true"
+! grep -Fq '"edges_complete":true' "$D/conv_entry.json" || fail "unexpected edges_complete:true on conv_entry.json"
+
+# --entry combined with --ea-json remains fail-closed (outcome:unresolved)
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app.asar" \
+  --entry "Contents/Resources/app.asar/dist/main.js" \
+  --ea-json "$CONV" >"$D/conv_entry_ea.json" 2>"$D/conv_entry_ea.err"
+grep -Fq '"outcome":"unresolved"' "$D/conv_entry_ea.json" || fail "missing unresolved outcome on conv_entry_ea.json"
+! grep -Fq '"outcome":"supported"' "$D/conv_entry_ea.json" || fail "unexpected supported outcome on conv_entry_ea.json"
+
+# --entry must be rejected (rc=2) when ep_choose() already selected a payload
+rc=0
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --entry "Contents/Resources/app/helper.js" "$APP" >"$D/chosen_entry.out" 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "entry on chosen payload: rc=$rc want=2"
+
+# Invalid --entry values must all exit rc=2
+for bad in \
+  "" \
+  "/Contents/Resources/app.asar/dist/main.js" \
+  "Contents/Resources/app.asar/../app.asar/dist/main.js" \
+  "Contents/Resources/app.asar/./dist/main.js" \
+  "Contents/Resources/app.asar//dist/main.js" \
+  'Contents/Resources/app.asar\dist\main.js' \
+  "Contents/Resources/app.asar/dist/main.js/" \
+  "Contents/Resources/app.asar/dist/missing.js" \
+  "Contents/Resources/app.asar/index.html" \
+  "Contents/Resources/app.asar/package.json" \
+  "Contents/Resources/app.asar/dist"; do
+  rc=0
+  "$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+    --entry "$bad" "$CONV" >"$D/bad_entry.out" 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "bad entry '$bad': rc=$rc want=2"
+done
+# Control byte in --entry must exit rc=2
+CTRL="$(printf 'Contents/Resources/app.asar/dist/\001main.js')"
+rc=0
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --entry "$CTRL" "$CONV" >"$D/ctrl_entry.out" 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "control-byte entry: rc=$rc want=2"
+# JS file under broken package.json (EJ_UNKNOWN mode) must exit rc=2
+mkdir -p "$CRES/badpkg"
+printf '{not json\n' >"$CRES/badpkg/package.json"
+printf 'module.exports={};\n' >"$CRES/badpkg/x.js"
+rc=0
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --entry "Contents/Resources/app.asar/badpkg/x.js" "$CONV" >"$D/badpkg_entry.out" 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "EJ_UNKNOWN mode entry: rc=$rc want=2"
+# Non-opaque archive disguised as .js (e.g. ZIP header) must exit rc=2
+printf 'PK\003\004xxxxxxxxxxxxxxxxxxxxxxxx' >"$CRES/dist/fake.js"
+rc=0
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --entry "Contents/Resources/app.asar/dist/fake.js" "$CONV" >"$D/fake_entry.out" 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "non-opaque .js entry: rc=$rc want=2"
+# Symlink pointing at JS must also exit rc=2
+ln -s main.js "$CRES/dist/link_main.js"
+rc=0
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --entry "Contents/Resources/app.asar/dist/link_main.js" "$CONV" >"$D/link_entry.out" 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "symlink entry: rc=$rc want=2"
+# Duplicate --entry and missing --entry value exit rc=2
+rc=0
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --entry "Contents/Resources/app.asar/dist/main.js" \
+  --entry "Contents/Resources/app.asar/dist/helper.js" \
+  "$CONV" >"$D/dup_entry.out" 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "duplicate entry: rc=$rc want=2"
+rc=0
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  "$CONV" --entry >"$D/missing_entry_val.out" 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "missing entry value: rc=$rc want=2"
+
 if [ -n "$DUMP" ]; then
   {
     for f in g1.json ea1.json huge.json e4.json xhost.json e28.json e44.json; do

@@ -438,22 +438,87 @@ static int parse_resolver_profile(const char *name, er_profile *out) {
     return -1;
 }
 
+static int validate_entry_rel(const char *rel) {
+    const char *p = rel, *seg;
+    size_t len;
+    if (!rel || !rel[0]) return -1;
+    len = strlen(rel);
+    if (len > 4096) return -1;
+    if (rel[0] == '/' || rel[len - 1] == '/') return -1;
+    for (p = rel; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 0x20 || c == 0x7f || c == '\\') return -1;
+    }
+    p = rel;
+    while (*p) {
+        size_t slen;
+        seg = p;
+        while (*p && *p != '/') p++;
+        slen = (size_t)(p - seg);
+        if (slen == 0) return -1;
+        if (slen == 1 && seg[0] == '.') return -1;
+        if (slen == 2 && seg[0] == '.' && seg[1] == '.') return -1;
+        if (*p == '/') p++;
+    }
+    return 0;
+}
+
+static int resolve_entry_override(const et_tree *tree, const ej_inventory *inv,
+                                  const char *entry_rel, size_t *out_member,
+                                  size_t *out_inv_idx) {
+    size_t i, found_idx = ET_NONE, found_member = ET_NONE;
+    for (i = 0; i < inv->n; i++) {
+        const ej_source *s = &inv->source[i];
+        if (s->member == ET_NONE || !s->path) continue;
+        if (strcmp(s->path, entry_rel) == 0) {
+            if (found_idx != ET_NONE) return -1; /* ambiguous duplicate */
+            found_idx = i;
+            found_member = s->member;
+        }
+    }
+    if (found_idx == ET_NONE || found_member >= tree->n) return -1;
+    {
+        const et_member *m = &tree->m[found_member];
+        if (m->kind != MW_OPAQUE || m->problem || m->odd || m->removed ||
+            m->twin != ET_NONE || !m->js)
+            return -1;
+    }
+    if (inv->source[found_idx].mode != EJ_SCRIPT &&
+        inv->source[found_idx].mode != EJ_MODULE)
+        return -1;
+    *out_member = found_member;
+    *out_inv_idx = found_idx;
+    return 0;
+}
+
+static const char *main_state_name(ep_main st) {
+    switch (st) {
+    case EP_OK: return "ok";
+    case EP_MISSING: return "missing";
+    case EP_OUTSIDE: return "outside";
+    case EP_UNSURE: return "unsure";
+    }
+    return "unknown";
+}
+
 static void usage(void) {
     fprintf(stderr,
             "usage: drydock-electron-graph --content DIR --oxc-gate PATH "
-            "--lexbor-gate PATH [--app-path REL] "
+            "--lexbor-gate PATH [--app-path REL] [--entry REL] "
             "[--resolver xhost|e4|e28|e44] [--ea-json] APP_DIR\n");
 }
 
 int main(int argc, char **argv) {
     const char *content_dir = NULL, *oxc_gate = NULL, *lexbor_gate = NULL;
-    const char *app_path = NULL, *app_dir = NULL, *resolver_name = NULL;
+    const char *app_path = NULL, *entry_rel = NULL, *app_dir = NULL, *resolver_name = NULL;
     er_profile rprof;
     int ea_mode = 0, i, rc = 4;
     char why[512];
     ec_content *content = NULL;
     et_tree tree;
-    ep_payload payload;
+    ep_payload payload, eff_payload;
+    const ep_payload *run_payload = &payload;
+    char *entry_dup = NULL;
     ej_inventory inv;
     ej_source *page_srcs = NULL;
     epl_page_input *pins = NULL;
@@ -468,6 +533,7 @@ int main(int argc, char **argv) {
 
     memset(&tree, 0, sizeof tree);
     memset(&payload, 0, sizeof payload);
+    memset(&eff_payload, 0, sizeof eff_payload);
     memset(&inv, 0, sizeof inv);
     memset(&cctx, 0, sizeof cctx);
     memset(&g, 0, sizeof g);
@@ -478,6 +544,10 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--oxc-gate") == 0 && i + 1 < argc) oxc_gate = argv[++i];
         else if (strcmp(argv[i], "--lexbor-gate") == 0 && i + 1 < argc) lexbor_gate = argv[++i];
         else if (strcmp(argv[i], "--app-path") == 0 && i + 1 < argc) app_path = argv[++i];
+        else if (strcmp(argv[i], "--entry") == 0 && i + 1 < argc) {
+            if (entry_rel) { usage(); return 2; }
+            entry_rel = argv[++i];
+        }
         else if (strcmp(argv[i], "--resolver") == 0 && i + 1 < argc) resolver_name = argv[++i];
         else if (strcmp(argv[i], "--ea-json") == 0) ea_mode = 1;
         else if (argv[i][0] == '-') { usage(); return 2; }
@@ -487,6 +557,10 @@ int main(int argc, char **argv) {
     if (!content_dir || !oxc_gate || !lexbor_gate || !app_dir ||
         (resolver_name && parse_resolver_profile(resolver_name, &rprof) != 0)) {
         usage();
+        return 2;
+    }
+    if (entry_rel && validate_entry_rel(entry_rel) != 0) {
+        fprintf(stderr, "drydock-electron-graph: invalid --entry path (must be normalized relative path)\n");
         return 2;
     }
 
@@ -509,6 +583,48 @@ int main(int argc, char **argv) {
         fprintf(stderr, "drydock-electron-graph: ej_collect failed\n");
         goto cleanup;
     }
+    if (entry_rel) {
+        size_t entry_member = ET_NONE, entry_inv_idx = ET_NONE;
+        if (payload.chosen != ET_NONE) {
+            fprintf(stderr,
+                    "drydock-electron-graph: --entry is only permitted when ep_choose() did not select a payload\n");
+            rc = 2;
+            goto cleanup;
+        }
+        if (resolve_entry_override(&tree, &inv, entry_rel, &entry_member, &entry_inv_idx) != 0) {
+            fprintf(stderr,
+                    "drydock-electron-graph: --entry '%s' does not match a unique opaque JS member with known mode in inventory\n",
+                    entry_rel);
+            rc = 2;
+            goto cleanup;
+        }
+        entry_dup = strdup(entry_rel);
+        if (!entry_dup) {
+            fprintf(stderr, "drydock-electron-graph: out of memory\n");
+            goto cleanup;
+        }
+        /* Keep ep_choose()'s result strict and untouched; override only the
+         * run copy fed to epl_run() and cli_context_cb(). */
+        eff_payload = payload;
+        eff_payload.main = entry_member;
+        eff_payload.main_state = EP_OK;
+        eff_payload.main_path = NULL;
+        eff_payload.main_request = NULL;
+        eff_payload.main_attempt = entry_dup;
+        eff_payload.module = (inv.source[entry_inv_idx].mode == EJ_MODULE);
+        inv.source[entry_inv_idx].origin |= EJ_ORIGIN_MAIN;
+        run_payload = &eff_payload;
+        fprintf(stderr,
+                "drydock-electron-graph: note: ep_choose() remained strict "
+                "(chosen=%s, unsure=%d, main_state=%s); "
+                "overriding entry to '%s' (member=%zu, mode=%s)\n",
+                payload.chosen == ET_NONE ? "none" : "set",
+                payload.unsure,
+                main_state_name(payload.main_state),
+                entry_rel,
+                entry_member,
+                eff_payload.module ? "module" : "script");
+    }
     if (ej_read_sources(&tree, &inv, READ_LIMIT) != 0) {
         fprintf(stderr, "drydock-electron-graph: ej_read_sources failed\n");
         goto cleanup;
@@ -520,13 +636,13 @@ int main(int argc, char **argv) {
 
     cctx.lexbor_gate = lexbor_gate;
     cctx.oxc_gate = oxc_gate;
-    ci.main_member = payload.main;
-    ci.main_state = payload.main_state;
-    ci.main_module = payload.module;
+    ci.main_member = run_payload->main;
+    ci.main_state = run_payload->main_state;
+    ci.main_module = run_payload->module;
 
     memset(&opts, 0, sizeof opts);
     opts.tree = &tree;
-    opts.payload = &payload;
+    opts.payload = run_payload;
     opts.inventory = &inv;
     opts.read_limit = READ_LIMIT;
     opts.pages = pins;
@@ -592,6 +708,7 @@ cleanup:
     free(pins);
     free(page_srcs);
     if (inv_init) ej_free(&inv);
+    free(entry_dup);
     if (pay_init) ep_free(&payload);
     if (tree_init) et_free(&tree);
     if (content) ec_free(content);
