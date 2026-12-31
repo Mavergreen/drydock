@@ -226,3 +226,69 @@ int wa_replace(const char *path, const uint8_t *buf, size_t size) {
     if (wa_stage(path, buf, size, &s)) return WA_FAILED;
     return wa_commit(&s);
 }
+
+int wa_create_exclusive(const char *path, const uint8_t *buf, size_t size, mode_t mode, unsigned flags) {
+    struct stat st;
+    if (!path || !path[0]) { fprintf(stderr, "empty target path\n"); return WA_FAILED; }
+    /* Refuse before creating any temp if an entry (including a dangling symlink) exists. */
+    if (lstat(path, &st) == 0) {
+        fprintf(stderr, "%s: already exists; refusing to overwrite\n", path);
+        return WA_EXISTS;
+    }
+    if (errno != ENOENT) {
+        fprintf(stderr, "%s: %s\n", path, strerror(errno));
+        return WA_FAILED;
+    }
+
+    size_t tlen = strlen(path) + 8;
+    char *tmpl = (char *)malloc(tlen);
+    if (!tmpl) { fprintf(stderr, "out of memory\n"); return WA_FAILED; }
+    snprintf(tmpl, tlen, "%s.XXXXXX", path);
+    int tfd = mkstemp(tmpl);
+    if (tfd < 0) { perror("mkstemp"); free(tmpl); return WA_FAILED; }
+
+    int failed = 0;
+    if (fchmod(tfd, mode & 07777) != 0) { perror("fchmod"); failed = 1; }
+    size_t off = 0;
+    while (!failed && off < size) {
+        ssize_t n = write(tfd, buf + off, size - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            perror("write"); failed = 1; break;
+        }
+        off += (size_t)n;
+    }
+    if (!failed && wa_sync(tfd, (flags & WA_SYNC_DIR) != 0) != 0) { perror("fsync"); failed = 1; }
+    if (close(tfd) != 0 && !failed) { perror("close"); failed = 1; }
+    if (failed) { unlink(tmpl); free(tmpl); return WA_FAILED; }
+
+    int rc = 0;
+    if (link(tmpl, path) != 0) {
+        int e = errno;
+        unlink(tmpl);
+        free(tmpl);
+        if (e == EEXIST) {
+            fprintf(stderr, "%s: already exists; refusing to overwrite\n", path);
+            return WA_EXISTS;
+        }
+        fprintf(stderr, "%s: cannot create exclusively: %s\n", path, strerror(e));
+        return WA_FAILED;
+    }
+    unlink(tmpl);
+    free(tmpl);
+
+    if (flags & WA_SYNC_DIR) {
+        char *dir = strdup(path);
+        char *slash = dir ? strrchr(dir, '/') : NULL;
+        if (slash) { if (slash == dir) slash[1] = '\0'; else *slash = '\0'; }
+        int dfd = dir ? open(slash ? dir : ".", O_RDONLY) : -1;
+        if (dfd < 0 || wa_sync(dfd, 1) != 0) {
+            fprintf(stderr, "%s: created, but its directory could not be fsynced (%s); "
+                            "the new file is in place\n", path, strerror(errno));
+            rc = WA_FAILED;
+        }
+        if (dfd >= 0) close(dfd);
+        free(dir);
+    }
+    return rc;
+}

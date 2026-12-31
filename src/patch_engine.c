@@ -7,6 +7,7 @@
  * in-memory originals.
  */
 #include "patch_engine.h"
+#include "patch_delta.h"
 #include "patch_provenance.h"
 #include "arch_names.h"
 #include "atomic_write.h"
@@ -476,5 +477,747 @@ int dp_run(dp_verb v, dp_manifest *ms, int n, const dp_opts *o) {
 out:
     for (i = 0; i < n; i++) { free(ts[i].path); free(ts[i].orig); free(ts[i].sim); free(ts[i].sl); }
     free(ts);
+    return rc;
+}
+
+/* ---------- Staged-only v2 grouped operation engine (Task 4) ---------- */
+
+typedef struct {
+    const dp_op *op;
+    char *path;
+    struct stat st;
+    int existed;
+    uint8_t *orig;
+    size_t orig_len;
+    uint8_t *payload;
+    size_t payload_len;
+    uint8_t *out;
+    size_t out_len;
+    char hash[65];
+    dp_v2_state state;
+    int owned;
+    int write;
+    struct wa_staged stg;
+    int staged;
+    ino_t tmp_ino;
+    int committed;
+    int created_add;
+    int unlinked_add;
+} tgt2;
+
+static const char *v2_state_name(dp_v2_state st) {
+    switch (st) {
+    case DP_V2_AT_BASE:    return "base";
+    case DP_V2_AT_RESULT:  return "result";
+    case DP_V2_AT_ABSENT:  return "absent";
+    default:               return "foreign";
+    }
+}
+
+static const char *v2_kind_name(dp_op_kind k) {
+    switch (k) {
+    case DP_OP_DELTA:   return "delta";
+    case DP_OP_REPLACE: return "replace";
+    default:            return "add";
+    }
+}
+
+/* Walk target below root with lstat. For DP_OP_ADD, ENOENT on the final
+ * component sets *absent = 1 and returns 0. Returns 0, 1 (refused), 2 (I/O). */
+static int check_path_v2(const tgt2 *t, size_t rootlen, int allow_absent, int *absent, FILE *err) {
+    char *p = t->path;
+    size_t i = rootlen, len = strlen(p);
+    struct stat st;
+    *absent = 0;
+    memset(&st, 0, sizeof st);
+    while (i < len) {
+        size_t j;
+        char c;
+        while (i < len && p[i] == '/') i++;
+        if (i == len) break;
+        for (j = i; j < len && p[j] != '/'; j++) ;
+        if ((j - i == 1 && p[i] == '.') || (j - i == 2 && p[i] == '.' && p[i + 1] == '.')) {
+            fprintf(err, "%s: '.' or '..' in target path; refusing\n", t->op->target);
+            return 1;
+        }
+        c = p[j]; p[j] = '\0';
+        if (lstat(p, &st) != 0) {
+            int e = errno;
+            p[j] = c;
+            if (e == ENOENT && j == len) {
+                if (allow_absent) { *absent = 1; return 0; }
+                fprintf(err, "%s: missing base file for %s op\n", p, v2_kind_name(t->op->kind));
+                return 1;
+            }
+            fprintf(err, "%s: %s\n", p, strerror(e));
+            return 2;
+        }
+        if (S_ISLNK(st.st_mode)) {
+            fprintf(err, "%s: symlink component refused\n", p);
+            p[j] = c;
+            return 1;
+        }
+        if (j < len && !S_ISDIR(st.st_mode)) {
+            fprintf(err, "%s: not a directory\n", p);
+            p[j] = c;
+            return 1;
+        }
+        p[j] = c;
+        i = j;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        fprintf(err, "%s: not a regular file\n", p);
+        return 1;
+    }
+    if (st.st_nlink > 1) {
+        fprintf(err, "%s: has %d hard links; refusing\n", p, (int)st.st_nlink);
+        return 1;
+    }
+    return 0;
+}
+
+static int read_reg_file(const char *path, size_t max_bytes, uint8_t **buf_out, size_t *len_out,
+                         struct stat *st_out, FILE *err) {
+    struct stat st;
+    int fd;
+    size_t off = 0, n;
+    uint8_t *buf;
+
+    if (lstat(path, &st) != 0) {
+        fprintf(err, "%s: %s\n", path, strerror(errno));
+        return 2;
+    }
+    if (S_ISLNK(st.st_mode) || !S_ISREG(st.st_mode)) {
+        fprintf(err, "%s: must be a regular non-symlink file\n", path);
+        return 1;
+    }
+    if (st.st_nlink > 1) {
+        fprintf(err, "%s: has %d hard links; refusing\n", path, (int)st.st_nlink);
+        return 1;
+    }
+    fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) {
+        if (errno == ELOOP) { fprintf(err, "%s: symlink refused\n", path); return 1; }
+        fprintf(err, "%s: %s\n", path, strerror(errno));
+        return 2;
+    }
+    if (fstat(fd, &st) != 0) {
+        fprintf(err, "%s: %s\n", path, strerror(errno));
+        close(fd); return 2;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        fprintf(err, "%s: must be a regular file\n", path);
+        close(fd); return 1;
+    }
+    if (max_bytes && (uint64_t)st.st_size > (uint64_t)max_bytes) {
+        fprintf(err, "%s: exceeds %zu-byte limit\n", path, max_bytes);
+        close(fd); return 1;
+    }
+    n = (size_t)st.st_size;
+    buf = malloc(n ? n : 1);
+    if (!buf) { fprintf(err, "out of memory\n"); close(fd); return 2; }
+    while (off < n) {
+        ssize_t k = read(fd, buf + off, n - off);
+        if (k < 0 && errno == EINTR) continue;
+        if (k <= 0) {
+            fprintf(err, "%s: short read\n", path);
+            free(buf); close(fd); return 2;
+        }
+        off += (size_t)k;
+    }
+    close(fd);
+    *buf_out = buf;
+    *len_out = n;
+    if (st_out) *st_out = st;
+    return 0;
+}
+
+/* Read durable staged transaction/ownership record (drydock-d3-tx\t1).
+ * Absent tx_path is normal (returns 0 with *have_tx = 0). */
+static int read_tx(const char *tx_path, const dp_manifest *m, tgt2 *ts, int nops,
+                   int *have_tx, char *phase_out, size_t phase_sz, FILE *err) {
+    struct stat st;
+    uint8_t *buf = NULL;
+    size_t len = 0, pos = 0;
+    int r, saw_hdr = 0, saw_set = 0, saw_phase = 0;
+    char *text;
+
+    *have_tx = 0;
+    if (phase_sz) snprintf(phase_out, phase_sz, "none");
+    if (lstat(tx_path, &st) != 0) {
+        if (errno == ENOENT) return 0;
+        fprintf(err, "%s: %s\n", tx_path, strerror(errno));
+        return 2;
+    }
+    r = read_reg_file(tx_path, DP_V2_MAX_CTRL_BYTES, &buf, &len, NULL, err);
+    if (r) return r;
+    text = realloc(buf, len + 1);
+    if (!text) { free(buf); fprintf(err, "out of memory\n"); return 2; }
+    text[len] = '\0';
+    if (memchr(text, '\0', len)) {
+        free(text);
+        fprintf(err, "%s: NUL byte in transaction record\n", tx_path);
+        return 1;
+    }
+
+    while (pos < len) {
+        size_t end = pos;
+        char *line;
+        while (end < len && text[end] != '\n') end++;
+        text[end] = '\0';
+        line = text + pos;
+        pos = end + 1;
+        if (!line[0]) continue;
+        if (!saw_hdr) {
+            if (strcmp(line, "drydock-d3-tx\t1") != 0) {
+                free(text);
+                fprintf(err, "%s: invalid transaction header\n", tx_path);
+                return 1;
+            }
+            saw_hdr = 1;
+        } else if (strncmp(line, "set\t", 4) == 0) {
+            if (strcmp(line + 4, m->set_id) != 0) {
+                free(text);
+                fprintf(err, "%s: transaction belongs to different set '%s'\n", tx_path, line + 4);
+                return 1;
+            }
+            saw_set = 1;
+        } else if (strncmp(line, "phase\t", 6) == 0) {
+            const char *ph = line + 6;
+            if (strcmp(ph, "pending") && strcmp(ph, "committed") &&
+                strcmp(ph, "rolled-back") && strcmp(ph, "removed")) {
+                free(text);
+                fprintf(err, "%s: invalid transaction phase '%s'\n", tx_path, ph);
+                return 1;
+            }
+            snprintf(phase_out, phase_sz, "%s", ph);
+            saw_phase = 1;
+        } else if (strncmp(line, "op\t", 3) == 0) {
+            char *fields[7];
+            int nf = 0, i;
+            char *p = line + 3;
+            while (nf < 7) {
+                fields[nf++] = p;
+                p = strchr(p, '\t');
+                if (!p) break;
+                *p++ = '\0';
+            }
+            if (nf != 7 || p != NULL) {
+                free(text);
+                fprintf(err, "%s: malformed transaction op row\n", tx_path);
+                return 1;
+            }
+            for (i = 0; i < nops; i++) {
+                if (strcmp(ts[i].op->id, fields[0]) == 0 &&
+                    strcmp(v2_kind_name(ts[i].op->kind), fields[1]) == 0 &&
+                    strcmp(ts[i].op->target, fields[2]) == 0 &&
+                    ts[i].op->kind == DP_OP_ADD &&
+                    ts[i].op->owner && strcmp(ts[i].op->owner, fields[3]) == 0 &&
+                    strcmp(ts[i].op->result, fields[5]) == 0 &&
+                    (!strcmp(fields[6], "applied") || !strcmp(fields[6], "pending"))) {
+                    ts[i].owned = 1;
+                }
+            }
+        } else {
+            free(text);
+            fprintf(err, "%s: unknown transaction record line\n", tx_path);
+            return 1;
+        }
+    }
+    free(text);
+    if (!saw_hdr || !saw_set || !saw_phase) {
+        fprintf(err, "%s: incomplete transaction record\n", tx_path);
+        return 1;
+    }
+    *have_tx = 1;
+    return 0;
+}
+
+static int write_tx(const char *tx_path, const dp_manifest *m, const tgt2 *ts, int nops,
+                    const char *phase, FILE *err) {
+    size_t cap = 256, n = 0;
+    char *buf = malloc(cap);
+    int i, rc;
+    struct wa_staged s;
+    if (!buf) { fprintf(err, "out of memory\n"); return 2; }
+    n = (size_t)snprintf(buf, cap, "drydock-d3-tx\t1\nset\t%s\nphase\t%s\n", m->set_id, phase);
+    for (i = 0; i < nops; i++) {
+        const dp_op *op = ts[i].op;
+        const char *owner = op->owner ? op->owner : "-";
+        const char *base_tok = op->base_absent ? "absent" : op->base;
+        const char *st_tok = !strcmp(phase, "pending") ? "pending"
+                           : !strcmp(phase, "committed") ? "applied"
+                           : "absent";
+        size_t need = n + strlen(op->id) + strlen(op->target) + strlen(owner) +
+                      strlen(base_tok) + strlen(op->result) + 64;
+        if (need >= cap) {
+            char *nb;
+            while (cap <= need) cap *= 2;
+            nb = realloc(buf, cap);
+            if (!nb) { free(buf); fprintf(err, "out of memory\n"); return 2; }
+            buf = nb;
+        }
+        n += (size_t)snprintf(buf + n, cap - n, "op\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+                              op->id, v2_kind_name(op->kind), op->target, owner,
+                              base_tok, op->result, st_tok);
+    }
+    rc = wa_stage_with(tx_path, (const uint8_t *)buf, n, WA_SYNC_DIR, &s);
+    free(buf);
+    if (rc) { fprintf(err, "%s: cannot stage transaction record\n", tx_path); return 2; }
+    if (wa_commit(&s)) {
+        fprintf(err, "%s: cannot commit transaction record\n", tx_path);
+        return 2;
+    }
+    return 0;
+}
+
+/* Deterministic apply order honoring after=ID, preferring DP_OP_ADD first. */
+static int compute_order(const dp_manifest *m, int *order) {
+    int n = m->nops, done = 0, i;
+    unsigned char *placed = calloc((size_t)n, 1);
+    if (!placed) return 2;
+    while (done < n) {
+        int picked = -1;
+        /* Pass 1: prefer ready DP_OP_ADD ops. */
+        for (i = 0; i < n; i++) {
+            int pred = m->ops[i].after_idx;
+            if (!placed[i] && m->ops[i].kind == DP_OP_ADD && (pred < 0 || placed[pred])) {
+                picked = i; break;
+            }
+        }
+        /* Pass 2: any ready op. */
+        if (picked < 0) {
+            for (i = 0; i < n; i++) {
+                int pred = m->ops[i].after_idx;
+                if (!placed[i] && (pred < 0 || placed[pred])) {
+                    picked = i; break;
+                }
+            }
+        }
+        if (picked < 0) { free(placed); return 1; }
+        placed[picked] = 1;
+        order[done++] = picked;
+    }
+    free(placed);
+    return 0;
+}
+
+static char *join_payload(const char *dir, const char *name) {
+    size_t dl = strlen(dir);
+    char *p;
+    while (dl > 0 && dir[dl - 1] == '/') dl--;
+    p = malloc(dl + 1 + strlen(name) + 1);
+    if (!p) return NULL;
+    memcpy(p, dir, dl);
+    p[dl] = '/';
+    strcpy(p + dl + 1, name);
+    return p;
+}
+
+int dp_run_v2(dp_verb v, const dp_manifest *m, const dp_v2_opts *o) {
+    tgt2 *ts = NULL;
+    int *order = NULL;
+    int *exec_seq = NULL;
+    size_t rootlen = 0;
+    int have_tx = 0, i, k, rc = 0, towrite = 0, failed = -1;
+    char phase[32];
+    struct stat st;
+
+    if (!m || !o || !o->out || !o->err) return 2;
+    if (m->version != 2 || m->nops <= 0) {
+        fprintf(o->err, "dp_run_v2 requires a valid format drydock-patch 2 manifest\n");
+        return 1;
+    }
+    if (v == DP_PROVENANCE) {
+        fprintf(o->err, "dp_run_v2 does not emit D4 provenance reports\n");
+        return 1;
+    }
+    if (!o->root || !o->root[0] || !o->payload_dir || !o->payload_dir[0] ||
+        !o->tx_path || !o->tx_path[0]) {
+        fprintf(o->err, "dp_run_v2 requires non-empty root, payload_dir, and tx_path\n");
+        return 1;
+    }
+    rootlen = strlen(o->root);
+    while (rootlen > 0 && o->root[rootlen - 1] == '/') rootlen--;
+    if (rootlen == 0) {
+        fprintf(o->err, "dp_run_v2 refuses live '/' root\n");
+        return 1;
+    }
+
+    ts = calloc((size_t)m->nops, sizeof *ts);
+    order = malloc((size_t)m->nops * sizeof *order);
+    exec_seq = malloc((size_t)m->nops * sizeof *exec_seq);
+    if (!ts || !order || !exec_seq) {
+        fprintf(o->err, "out of memory\n");
+        rc = 2; goto out;
+    }
+    for (i = 0; i < m->nops; i++) {
+        ts[i].op = &m->ops[i];
+        if (!(ts[i].path = join(o->root, m->ops[i].target))) {
+            fprintf(o->err, "out of memory\n");
+            rc = 2; goto out;
+        }
+    }
+
+    rc = compute_order(m, order);
+    if (rc) {
+        fprintf(o->err, "cannot order v2 operations\n");
+        goto out;
+    }
+    for (k = 0; k < m->nops; k++)
+        exec_seq[k] = (v == DP_REMOVE) ? order[m->nops - 1 - k] : order[k];
+
+    rc = read_tx(o->tx_path, m, ts, m->nops, &have_tx, phase, sizeof phase, o->err);
+    if (rc) goto out;
+
+    /* Check paths, read existing targets, and classify states. */
+    for (i = 0; i < m->nops; i++) {
+        tgt2 *t = &ts[i];
+        int absent = 0;
+        int r = check_path_v2(t, rootlen, t->op->kind == DP_OP_ADD, &absent, o->err);
+        if (r) { rc = worse(rc, r); continue; }
+        if (absent) {
+            t->state = DP_V2_AT_ABSENT;
+            t->existed = 0;
+            continue;
+        }
+        r = read_reg_file(t->path, DP_V2_MAX_TARGET_BYTES, &t->orig, &t->orig_len, &t->st, o->err);
+        if (r) { rc = worse(rc, r); continue; }
+        t->existed = 1;
+        dd_sha256_hex(t->orig, t->orig_len, t->hash);
+        if (t->op->kind == DP_OP_ADD) {
+            t->state = (t->orig_len == (size_t)t->op->result_bytes &&
+                        !strcmp(t->hash, t->op->result)) ? DP_V2_AT_RESULT : DP_V2_AT_FOREIGN;
+        } else {
+            if (t->orig_len == (size_t)t->op->base_bytes && !strcmp(t->hash, t->op->base))
+                t->state = DP_V2_AT_BASE;
+            else if (t->orig_len == (size_t)t->op->result_bytes && !strcmp(t->hash, t->op->result))
+                t->state = DP_V2_AT_RESULT;
+            else
+                t->state = DP_V2_AT_FOREIGN;
+        }
+    }
+
+    if (v == DP_STATUS) {
+        for (i = 0; i < m->nops; i++) {
+            const tgt2 *t = &ts[i];
+            if (t->state == DP_V2_AT_ABSENT) {
+                fprintf(o->out, "%s absent - %s tx=%s\n", t->path,
+                        t->op->kind == DP_OP_ADD ? "unowned" : "-", phase);
+            } else if (t->orig) {
+                fprintf(o->out, "%s %s %s %s tx=%s\n", t->path, v2_state_name(t->state), t->hash,
+                        t->op->kind == DP_OP_ADD ? (t->owned ? "owned" : "unowned") : "-", phase);
+                if (t->state == DP_V2_AT_FOREIGN ||
+                    (t->op->kind == DP_OP_ADD && t->state == DP_V2_AT_RESULT && !t->owned))
+                    rc = worse(rc, 1);
+            }
+        }
+        goto out;
+    }
+
+    if (rc) goto out;
+
+    /* Validate target states, ownership, and signature policy before loading payloads. */
+    for (k = 0; k < m->nops; k++) {
+        tgt2 *t = &ts[exec_seq[k]];
+        const dp_op *op = t->op;
+        if (op->kind == DP_OP_ADD) {
+            if (v == DP_APPLY) {
+                if (t->state == DP_V2_AT_RESULT) {
+                    if (!t->owned) {
+                        fprintf(o->err, "%s: preexisting matching add file lacks durable ownership; refusing\n",
+                                t->path);
+                        rc = 1; goto out;
+                    }
+                    fprintf(o->out, "%s: already applied\n", t->path);
+                    continue;
+                }
+                if (t->state != DP_V2_AT_ABSENT) {
+                    fprintf(o->err, "%s: preexisting foreign file at add target; refusing\n", t->path);
+                    rc = 1; goto out;
+                }
+                t->write = 1; towrite++;
+            } else if (v == DP_REMOVE) {
+                if (t->state == DP_V2_AT_ABSENT) {
+                    fprintf(o->out, "%s: already removed\n", t->path);
+                    continue;
+                }
+                if (t->state != DP_V2_AT_RESULT || !t->owned) {
+                    fprintf(o->err, "%s: add target is foreign or unowned; refusing removal\n", t->path);
+                    rc = 1; goto out;
+                }
+                t->write = 1; towrite++;
+            } else {
+                /* DP_VERIFY */
+                if (t->state == DP_V2_AT_RESULT && !t->owned) {
+                    fprintf(o->err, "%s: preexisting matching add file lacks durable ownership; refusing\n",
+                            t->path);
+                    rc = 1; goto out;
+                }
+                if (t->state == DP_V2_AT_FOREIGN) {
+                    fprintf(o->err, "%s: foreign file at add target\n", t->path);
+                    rc = 1; goto out;
+                }
+            }
+        } else {
+            if (t->state == DP_V2_AT_ABSENT) {
+                fprintf(o->err, "%s: missing base file for %s op\n", t->path, v2_kind_name(op->kind));
+                rc = 1; goto out;
+            }
+            if (t->state == DP_V2_AT_FOREIGN) {
+                fprintf(o->err, "%s: drift detected (foreign hash %s)\n", t->path, t->hash);
+                rc = 1; goto out;
+            }
+            if (v == DP_APPLY) {
+                if (t->state == DP_V2_AT_RESULT) {
+                    fprintf(o->out, "%s: already applied\n", t->path);
+                    continue;
+                }
+                t->write = 1; towrite++;
+            } else if (v == DP_REMOVE) {
+                if (t->state == DP_V2_AT_BASE) {
+                    fprintf(o->out, "%s: already removed\n", t->path);
+                    continue;
+                }
+                t->write = 1; towrite++;
+            }
+        }
+        if (v == DP_APPLY && (op->sig == DP_SIG_STALE || op->sig == DP_SIG_REFRESH)) {
+            fprintf(o->err, "%s: signature '%s' is refused for apply\n",
+                    t->path, op->sig == DP_SIG_STALE ? "stale" : "refresh");
+            rc = 1; goto out;
+        }
+    }
+
+    if (v == DP_VERIFY) {
+        for (k = 0; k < m->nops; k++) {
+            tgt2 *t = &ts[exec_seq[k]];
+            const dp_op *op = t->op;
+            dp_dir dir;
+            const dp_payload *pl;
+            char *pp;
+            char merr[256];
+            if (op->kind == DP_OP_ADD && t->state == DP_V2_AT_RESULT) {
+                fprintf(o->out, "%s: verified at result (owned)\n", t->path);
+                continue;
+            }
+            if (op->kind == DP_OP_ADD) { dir = DP_DIR_FORWARD; pl = &op->fwd; }
+            else if (t->state == DP_V2_AT_BASE) { dir = DP_DIR_FORWARD; pl = &op->fwd; }
+            else { dir = DP_DIR_REVERSE; pl = &op->rev; }
+            pp = join_payload(o->payload_dir, pl->name);
+            if (!pp) { fprintf(o->err, "out of memory\n"); rc = 2; goto out; }
+            rc = read_reg_file(pp, (size_t)pl->bytes, &t->payload, &t->payload_len, NULL, o->err);
+            free(pp);
+            if (rc) goto out;
+            rc = dp_materialize(op, dir,
+                                op->kind == DP_OP_ADD ? NULL : t->orig,
+                                op->kind == DP_OP_ADD ? 0 : t->orig_len,
+                                t->payload, t->payload_len, NULL,
+                                &t->out, &t->out_len, merr, sizeof merr);
+            if (rc) { fprintf(o->err, "%s: %s\n", t->path, merr); goto out; }
+            fprintf(o->out, "%s: verified %s (%zu -> %zu bytes)\n",
+                    t->path, v2_state_name(t->state), t->orig_len, t->out_len);
+        }
+        goto out;
+    }
+
+    /* No-op: leave timestamps, targets, and transaction record completely untouched. */
+    if (!towrite) goto out;
+
+    /* Materialize every target that needs writing BEFORE touching disk. */
+    for (k = 0; k < m->nops; k++) {
+        tgt2 *t = &ts[exec_seq[k]];
+        const dp_op *op = t->op;
+        dp_dir dir;
+        const dp_payload *pl;
+        char *pp;
+        char merr[256];
+        if (!t->write) continue;
+        if (op->kind == DP_OP_ADD && v == DP_REMOVE) continue;
+        dir = (v == DP_APPLY) ? DP_DIR_FORWARD : DP_DIR_REVERSE;
+        pl = (dir == DP_DIR_FORWARD) ? &op->fwd : &op->rev;
+        pp = join_payload(o->payload_dir, pl->name);
+        if (!pp) { fprintf(o->err, "out of memory\n"); rc = 2; goto out; }
+        rc = read_reg_file(pp, (size_t)pl->bytes, &t->payload, &t->payload_len, NULL, o->err);
+        free(pp);
+        if (rc) goto out;
+        rc = dp_materialize(op, dir,
+                            op->kind == DP_OP_ADD ? NULL : t->orig,
+                            op->kind == DP_OP_ADD ? 0 : t->orig_len,
+                            t->payload, t->payload_len, NULL,
+                            &t->out, &t->out_len, merr, sizeof merr);
+        if (rc) { fprintf(o->err, "%s: %s\n", t->path, merr); goto out; }
+    }
+
+    /* Persist durable pending transaction/ownership record before first mutation. */
+    rc = write_tx(o->tx_path, m, ts, m->nops, "pending", o->err);
+    if (rc) goto out;
+
+    /* Stage phase (in exec_seq order). */
+    for (k = 0; k < m->nops && failed < 0; k++) {
+        int idx = exec_seq[k];
+        tgt2 *t = &ts[idx];
+        if (!t->write) continue;
+        if (o->before_stage && o->before_stage(idx, o->hook_ctx)) {
+            fprintf(o->err, "%s: could not be staged\n", t->path);
+            failed = idx; break;
+        }
+        if (t->op->kind == DP_OP_ADD) continue;
+        if (lstat(t->path, &st) != 0 || !same_file(&st, &t->st)) {
+            fprintf(o->err, "%s: changed since read; refusing to stage\n", t->path);
+            failed = idx; break;
+        }
+        if (wa_stage_with(t->path, t->out, t->out_len, FLAGS, &t->stg)) {
+            fprintf(o->err, "%s: could not be staged\n", t->path);
+            failed = idx; break;
+        }
+        t->staged = 1;
+        if (stat(t->stg.tmp, &st) != 0) {
+            fprintf(o->err, "%s: staged file vanished\n", t->path);
+            failed = idx; break;
+        }
+        t->tmp_ino = st.st_ino;
+    }
+    if (failed >= 0) {
+        for (i = 0; i < m->nops; i++) if (ts[i].staged) { wa_abort(&ts[i].stg); ts[i].staged = 0; }
+        (void)write_tx(o->tx_path, m, ts, m->nops,
+                       (v == DP_APPLY) ? "rolled-back" : "committed", o->err);
+        rc = 1; goto out;
+    }
+
+    /* Commit phase (in exec_seq order: add-before-dependent on apply, reverse on remove). */
+    for (k = 0; k < m->nops && failed < 0; k++) {
+        int idx = exec_seq[k];
+        tgt2 *t = &ts[idx];
+        if (!t->write) continue;
+        if (o->before_commit && o->before_commit(idx, o->hook_ctx)) {
+            if (t->staged) { wa_abort(&t->stg); t->staged = 0; }
+            fprintf(o->err, "%s: could not be committed\n", t->path);
+            failed = idx; break;
+        }
+        if (t->op->kind == DP_OP_ADD && v == DP_APPLY) {
+            int cr = wa_create_exclusive(t->path, t->out, t->out_len, 0644, FLAGS);
+            if (cr == 0) {
+                if (lstat(t->path, &st) == 0) t->tmp_ino = st.st_ino;
+                t->created_add = 1; t->committed = 1;
+                continue;
+            }
+            if (cr == WA_FAILED && lstat(t->path, &st) == 0 && S_ISREG(st.st_mode) &&
+                st.st_nlink == 1 && st.st_size == (off_t)t->out_len) {
+                /* Created, but post-link directory fsync failed. */
+                t->tmp_ino = st.st_ino;
+                t->created_add = 1; t->committed = 1;
+            }
+            fprintf(o->err, "%s: could not be created exclusively\n", t->path);
+            failed = idx; break;
+        } else if (t->op->kind == DP_OP_ADD && v == DP_REMOVE) {
+            if (lstat(t->path, &st) != 0 || !same_file(&st, &t->st)) {
+                fprintf(o->err, "%s: changed since read; refusing to unlink\n", t->path);
+                failed = idx; break;
+            }
+            if (unlink(t->path) != 0) {
+                fprintf(o->err, "%s: cannot unlink: %s\n", t->path, strerror(errno));
+                failed = idx; break;
+            }
+            t->unlinked_add = 1; t->committed = 1;
+        } else {
+            t->staged = 0;
+            if (lstat(t->path, &st) != 0 || !same_file(&st, &t->st)) {
+                wa_abort(&t->stg);
+                fprintf(o->err, "%s: changed since read; refusing to commit\n", t->path);
+                failed = idx; break;
+            }
+            if (wa_commit(&t->stg) == 0) {
+                t->committed = 1;
+                continue;
+            }
+            t->committed = (lstat(t->path, &st) == 0 && st.st_ino == t->tmp_ino);
+            fprintf(o->err, "%s: could not be renamed into place\n", t->path);
+            failed = idx; break;
+        }
+    }
+
+    if (failed < 0) {
+        rc = write_tx(o->tx_path, m, ts, m->nops,
+                      (v == DP_APPLY) ? "committed" : "removed", o->err);
+        if (!rc) {
+            for (k = 0; k < m->nops; k++) {
+                tgt2 *t = &ts[exec_seq[k]];
+                if (t->write)
+                    fprintf(o->out, "%s: %s\n", t->path, v == DP_APPLY ? "applied" : "removed");
+            }
+        }
+        goto out;
+    }
+
+    /* Rollback in reverse commit order. Keep tx=pending if any rollback fails. */
+    for (i = 0; i < m->nops; i++) if (ts[i].staged) { wa_abort(&ts[i].stg); ts[i].staged = 0; }
+    {
+        int rb_ok = 1;
+        for (k = m->nops - 1; k >= 0; k--) {
+            int idx = exec_seq[k];
+            tgt2 *t = &ts[idx];
+            if (!t->committed) continue;
+            if (o->before_rollback && o->before_rollback(idx, o->hook_ctx)) {
+                fprintf(o->err, "%s: COULD NOT BE RESTORED (rollback interrupted)\n", t->path);
+                rb_ok = 0; continue;
+            }
+            if (t->created_add) {
+                if (lstat(t->path, &st) != 0 || S_ISLNK(st.st_mode) || st.st_ino != t->tmp_ino) {
+                    fprintf(o->err, "%s: COULD NOT BE RESTORED (replaced externally)\n", t->path);
+                    rb_ok = 0;
+                } else if (unlink(t->path) != 0) {
+                    fprintf(o->err, "%s: COULD NOT BE RESTORED (%s)\n", t->path, strerror(errno));
+                    rb_ok = 0;
+                } else {
+                    fprintf(o->err, "%s: rolled back (removed added file)\n", t->path);
+                }
+            } else if (t->unlinked_add) {
+                if (wa_create_exclusive(t->path, t->orig, t->orig_len, t->st.st_mode & 07777, FLAGS) != 0) {
+                    fprintf(o->err, "%s: COULD NOT BE RESTORED (cannot recreate)\n", t->path);
+                    rb_ok = 0;
+                } else {
+                    fprintf(o->err, "%s: rolled back (recreated added file)\n", t->path);
+                }
+            } else {
+                struct wa_staged rs;
+                if (lstat(t->path, &st) != 0 || S_ISLNK(st.st_mode) || st.st_ino != t->tmp_ino) {
+                    fprintf(o->err, "%s: COULD NOT BE RESTORED (replaced externally)\n", t->path);
+                    rb_ok = 0;
+                } else if (wa_stage_with(t->path, t->orig, t->orig_len, FLAGS, &rs) != 0) {
+                    fprintf(o->err, "%s: COULD NOT BE RESTORED (stage failed)\n", t->path);
+                    rb_ok = 0;
+                } else {
+                    ino_t r_ino = 0;
+                    if (stat(rs.tmp, &st) == 0) r_ino = st.st_ino;
+                    if (wa_commit(&rs) == 0 ||
+                        (lstat(t->path, &st) == 0 && st.st_ino == r_ino)) {
+                        fprintf(o->err, "%s: rolled back to original\n", t->path);
+                    } else {
+                        fprintf(o->err, "%s: COULD NOT BE RESTORED (commit failed)\n", t->path);
+                        rb_ok = 0;
+                    }
+                }
+            }
+        }
+        if (rb_ok)
+            (void)write_tx(o->tx_path, m, ts, m->nops,
+                           (v == DP_APPLY) ? "rolled-back" : "committed", o->err);
+    }
+    rc = 1;
+
+out:
+    if (ts) {
+        for (i = 0; i < m->nops; i++) {
+            if (ts[i].staged) wa_abort(&ts[i].stg);
+            free(ts[i].path);
+            free(ts[i].orig);
+            free(ts[i].payload);
+            free(ts[i].out);
+        }
+        free(ts);
+    }
+    free(order);
+    free(exec_seq);
     return rc;
 }

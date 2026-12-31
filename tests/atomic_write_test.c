@@ -242,6 +242,55 @@ static void test_keep_flags_refuses_immutable(void) {
 }
 #endif
 
+static void test_create_exclusive(void) {
+    char f[600], ex[600], sym[600], dsym[600], ro[600], rof[600];
+    struct stat st;
+    int before = entries();
+    path_in(f, sizeof f, "created");
+    path_in(ex, sizeof ex, "exists");
+    path_in(sym, sizeof sym, "sym-live");
+    path_in(dsym, sizeof dsym, "sym-dangling");
+
+    /* Clean exclusive creation with explicit mode and WA_SYNC_DIR. */
+    CHECK(wa_create_exclusive(f, (const uint8_t *)"EXCLUSIVE", 9, 0640, WA_SYNC_DIR) == 0,
+          "wa_create_exclusive creates a new file");
+    CHECK(is(f, "EXCLUSIVE") && stat(f, &st) == 0 && (st.st_mode & 07777) == 0640,
+          "created file has exact bytes and mode (got %o)", (unsigned)(st.st_mode & 07777));
+    CHECK(entries() == before + 1, "no temp file remains after exclusive create");
+
+    /* Refuses existing regular file. */
+    put(ex, "KEEP", 0600);
+    before = entries();
+    CHECK(wa_create_exclusive(ex, (const uint8_t *)"NOPE", 4, 0644, 0) == WA_EXISTS,
+          "wa_create_exclusive refuses an existing regular file");
+    CHECK(is(ex, "KEEP") && entries() == before, "existing file untouched and no temp left");
+
+    /* Refuses existing live symlink and dangling symlink. */
+    CHECK(symlink(ex, sym) == 0, "setup: live symlink");
+    CHECK(symlink("/nonexistent/target", dsym) == 0, "setup: dangling symlink");
+    before = entries();
+    CHECK(wa_create_exclusive(sym, (const uint8_t *)"NOPE", 4, 0644, 0) == WA_EXISTS,
+          "wa_create_exclusive refuses a live symlink");
+    CHECK(wa_create_exclusive(dsym, (const uint8_t *)"NOPE", 4, 0644, 0) == WA_EXISTS,
+          "wa_create_exclusive refuses a dangling symlink");
+    CHECK(is(ex, "KEEP") && entries() == before, "symlink target untouched and no temp left");
+
+    /* Fails cleanly in a read-only directory. */
+    if (geteuid() != 0) {
+        path_in(ro, sizeof ro, "ro-excl");
+        mkdir(ro, 0755);
+        snprintf(rof, sizeof rof, "%s/new", ro);
+        chmod(ro, 0555);
+        CHECK(wa_create_exclusive(rof, (const uint8_t *)"NOPE", 4, 0644, 0) == WA_FAILED,
+              "wa_create_exclusive fails in a read-only dir");
+        chmod(ro, 0755);
+        CHECK(lstat(rof, &st) != 0 && errno == ENOENT, "nothing created in read-only dir");
+        rmdir(ro);
+    }
+
+    unlink(dsym); unlink(sym); unlink(ex); unlink(f);
+}
+
 int main(void) {
     const char *tmp = getenv("TMPDIR");
     snprintf(g_dir, sizeof g_dir, "%s/atomic_write_test.%d", tmp ? tmp : "/tmp", (int)getpid());
@@ -255,6 +304,7 @@ int main(void) {
     test_staging_in_a_read_only_dir_fails_cleanly();
     test_sync_dir_replaces_and_keeps_the_mode();
     test_strict_owner_is_for_root_only();
+    test_create_exclusive();
 #ifdef __APPLE__
     test_keep_flags();
     test_keep_flags_refuses_immutable();
