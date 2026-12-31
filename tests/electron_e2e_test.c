@@ -120,16 +120,14 @@ static int lexbor_json_page_cb(void *vctx, const ej_loaded *pb,
         kind = json_string_value(kv);
         memset(&ctx->cands[i], 0, sizeof ctx->cands[i]);
         tv = json_object_get(c, "script_type");
-        if (!tv) {
+        if (!tv || !json_is_string(tv)) {
+            ctx->cands[i].script_type = EPG_SCRIPT_UNKNOWN;
+        } else if (strcmp(json_string_value(tv), "classic") == 0) {
             ctx->cands[i].script_type = EPG_SCRIPT_CLASSIC;
+        } else if (strcmp(json_string_value(tv), "module") == 0) {
+            ctx->cands[i].script_type = EPG_SCRIPT_MODULE;
         } else {
-            assert(json_is_string(tv));
-            if (strcmp(json_string_value(tv), "classic") == 0)
-                ctx->cands[i].script_type = EPG_SCRIPT_CLASSIC;
-            else if (strcmp(json_string_value(tv), "module") == 0)
-                ctx->cands[i].script_type = EPG_SCRIPT_MODULE;
-            else
-                ctx->cands[i].script_type = EPG_SCRIPT_UNKNOWN;
+            ctx->cands[i].script_type = EPG_SCRIPT_UNKNOWN;
         }
         if (strcmp(kind, "external") == 0) {
             ctx->cands[i].kind = EPG_CAND_EXTERNAL;
@@ -649,9 +647,9 @@ static void verify_multi_file_app(void) {
     static const char def_index_json[] =
         "{\"status\":\"incomplete\",\"coverage\":false,\"bytes\":106,\"bom\":0,"
         "\"prescan\":\"utf-8\",\"candidates\":["
-        "{\"kind\":\"external\",\"tag_start\":37,\"tag_end\":44,\"name_start\":45,"
+        "{\"kind\":\"external\",\"script_type\":\"classic\",\"tag_start\":37,\"tag_end\":44,\"name_start\":45,"
         "\"name_end\":48,\"value_start\":50,\"value_end\":59,\"raw_value\":\"helper.js\"},"
-        "{\"kind\":\"inline\",\"tag_start\":70,\"body_start\":78,\"body_end\":96}],"
+        "{\"kind\":\"inline\",\"script_type\":\"classic\",\"tag_start\":70,\"body_start\":78,\"body_end\":96}],"
         "\"flags\":{\"noscript\":0,\"iframe_srcdoc\":0,\"base\":0,\"meta_refresh\":0,"
         "\"event_attr\":0,\"js_url\":0,\"object_embed\":0,\"template\":0,\"webview\":0,"
         "\"malformed_script_end\":0,\"unclosed_script\":0,\"foreign_content\":0,"
@@ -813,6 +811,112 @@ static void verify_multi_file_app(void) {
            rmdir(p_app) == 0 && rmdir(root) == 0);
 }
 
+/* Verify lexbor_json_page_cb fails closed to EPG_SCRIPT_UNKNOWN when
+ * script_type is omitted, non-string, or unrecognized (matching parse_script_type()). */
+static void verify_missing_script_type_fails_closed(void) {
+    static const char page_html[] = "<script>window.__x=1;</script>\n";
+    static const char ext_html[] = "<script src=\"a.js\"></script>\n";
+    static const char flags_tail[] =
+        "\"flags\":{\"noscript\":0,\"iframe_srcdoc\":0,\"base\":0,\"meta_refresh\":0,"
+        "\"event_attr\":0,\"js_url\":0,\"object_embed\":0,\"template\":0,\"webview\":0,"
+        "\"malformed_script_end\":0,\"unclosed_script\":0,\"ok\":1}}\n";
+    static const char *const inline_heads[] = {
+        "{\"status\":\"incomplete\",\"coverage\":false,\"bytes\":31,\"bom\":0,"
+        "\"prescan\":\"utf-8\",\"candidates\":[{\"kind\":\"inline\","
+        "\"tag_start\":0,\"body_start\":8,\"body_end\":21}],",
+        "{\"status\":\"incomplete\",\"coverage\":false,\"bytes\":31,\"bom\":0,"
+        "\"prescan\":\"utf-8\",\"candidates\":[{\"kind\":\"inline\",\"script_type\":null,"
+        "\"tag_start\":0,\"body_start\":8,\"body_end\":21}],",
+        "{\"status\":\"incomplete\",\"coverage\":false,\"bytes\":31,\"bom\":0,"
+        "\"prescan\":\"utf-8\",\"candidates\":[{\"kind\":\"inline\",\"script_type\":123,"
+        "\"tag_start\":0,\"body_start\":8,\"body_end\":21}],",
+        "{\"status\":\"incomplete\",\"coverage\":false,\"bytes\":31,\"bom\":0,"
+        "\"prescan\":\"utf-8\",\"candidates\":[{\"kind\":\"inline\",\"script_type\":true,"
+        "\"tag_start\":0,\"body_start\":8,\"body_end\":21}],",
+        "{\"status\":\"incomplete\",\"coverage\":false,\"bytes\":31,\"bom\":0,"
+        "\"prescan\":\"utf-8\",\"candidates\":[{\"kind\":\"inline\",\"script_type\":\"\","
+        "\"tag_start\":0,\"body_start\":8,\"body_end\":21}],",
+        "{\"status\":\"incomplete\",\"coverage\":false,\"bytes\":31,\"bom\":0,"
+        "\"prescan\":\"utf-8\",\"candidates\":[{\"kind\":\"inline\",\"script_type\":\"CLASSic\","
+        "\"tag_start\":0,\"body_start\":8,\"body_end\":21}],",
+        "{\"status\":\"incomplete\",\"coverage\":false,\"bytes\":31,\"bom\":0,"
+        "\"prescan\":\"utf-8\",\"candidates\":[{\"kind\":\"inline\",\"script_type\":\"importmap\","
+        "\"tag_start\":0,\"body_start\":8,\"body_end\":21}],"
+    };
+    static const char ext_head[] =
+        "{\"status\":\"incomplete\",\"coverage\":false,\"bytes\":29,\"bom\":0,"
+        "\"prescan\":\"utf-8\",\"candidates\":[{\"kind\":\"external\","
+        "\"tag_start\":0,\"tag_end\":7,\"name_start\":8,\"name_end\":11,"
+        "\"value_start\":13,\"value_end\":17,\"raw_value\":\"a.js\"}],";
+    char json_buf[512];
+    ej_loaded pb;
+    size_t i;
+    memset(&pb, 0, sizeof pb);
+    pb.bytes = (uint8_t *)page_html;
+    pb.n = sizeof page_html - 1;
+    pb.mode = EJ_PAGE_BYTES;
+    for (i = 0; i < sizeof inline_heads / sizeof inline_heads[0]; i++) {
+        e2e_ctx ctx;
+        epg_extraction ex;
+        eg_graph g;
+        ej_source ps;
+        epg_result pr;
+        int jn = snprintf(json_buf, sizeof json_buf, "%s%s", inline_heads[i], flags_tail);
+        assert(jn > 0 && (size_t)jn < sizeof json_buf);
+        memset(&ctx, 0, sizeof ctx);
+        ctx.page_json = json_buf;
+        ctx.page_json_len = (size_t)jn;
+        memset(&ex, 0, sizeof ex);
+        assert(lexbor_json_page_cb(&ctx, &pb, "file:///t.html", &ex) == 0);
+        assert(ex.n == 1 && ex.candidates[0].script_type == EPG_SCRIPT_UNKNOWN);
+        memset(&g, 0, sizeof g);
+        g.main_source = ET_NONE;
+        memset(&ps, 0, sizeof ps);
+        ps.member = 1; ps.path = "t.html"; ps.size = pb.n;
+        sha256_bytes(page_html, pb.n, ps.sha256);
+        ps.mode = EJ_PAGE_BYTES; ps.origin = EJ_ORIGIN_PAGE; ps.state = EJ_READY;
+        assert(eg_add_file(&g, &ps, NULL) == EG_ACCEPT);
+        memset(&pr, 0, sizeof pr);
+        assert(epg_ingest(&g, 1, "file:///t.html", &pb, &ex, 0, &pr) == EG_ACCEPT);
+        assert(pr.fail_closed == 1 && pr.inline_added == 0 && pr.external_added == 0);
+        assert(pr.reason && strcmp(pr.reason, "Inline script has an unrecognized type attribute.") == 0);
+        assert(g.graph_incomplete == 1);
+        eg_free(&g);
+    }
+    {
+        e2e_ctx ctx;
+        epg_extraction ex;
+        eg_graph g;
+        ej_source ps;
+        epg_result pr;
+        int jn = snprintf(json_buf, sizeof json_buf, "%s%s", ext_head, flags_tail);
+        assert(jn > 0 && (size_t)jn < sizeof json_buf);
+        memset(&pb, 0, sizeof pb);
+        pb.bytes = (uint8_t *)ext_html;
+        pb.n = sizeof ext_html - 1;
+        pb.mode = EJ_PAGE_BYTES;
+        memset(&ctx, 0, sizeof ctx);
+        ctx.page_json = json_buf;
+        ctx.page_json_len = (size_t)jn;
+        memset(&ex, 0, sizeof ex);
+        assert(lexbor_json_page_cb(&ctx, &pb, "file:///e.html", &ex) == 0);
+        assert(ex.n == 1 && ex.candidates[0].script_type == EPG_SCRIPT_UNKNOWN);
+        memset(&g, 0, sizeof g);
+        g.main_source = ET_NONE;
+        memset(&ps, 0, sizeof ps);
+        ps.member = 2; ps.path = "e.html"; ps.size = pb.n;
+        sha256_bytes(ext_html, pb.n, ps.sha256);
+        ps.mode = EJ_PAGE_BYTES; ps.origin = EJ_ORIGIN_PAGE; ps.state = EJ_READY;
+        assert(eg_add_file(&g, &ps, NULL) == EG_ACCEPT);
+        memset(&pr, 0, sizeof pr);
+        assert(epg_ingest(&g, 2, "file:///e.html", &pb, &ex, 0, &pr) == EG_ACCEPT);
+        assert(pr.fail_closed == 1 && pr.external_added == 1 && pr.inline_added == 0);
+        assert(pr.reason && strcmp(pr.reason, "Script element has an unrecognized type attribute.") == 0);
+        assert(g.graph_incomplete == 1);
+        eg_free(&g);
+    }
+}
+
 int main(void) {
     /* Exact pinned bytes from resolver-controls/ plus minimal CJS/ESM probes. */
     static const char here_html[] =
@@ -835,7 +939,7 @@ int main(void) {
     /* Pinned outputs captured from live lexbor_gate_mac and drydock-oxc-gate. */
     static const char default_page_json[] =
         "{\"status\":\"incomplete\",\"coverage\":false,\"bytes\":71,\"bom\":0,"
-        "\"prescan\":\"utf-8\",\"candidates\":[{\"kind\":\"external\","
+        "\"prescan\":\"utf-8\",\"candidates\":[{\"kind\":\"external\",\"script_type\":\"classic\","
         "\"tag_start\":37,\"tag_end\":44,\"name_start\":45,\"name_end\":48,"
         "\"value_start\":50,\"value_end\":59,\"raw_value\":\"helper.js\"}],"
         "\"flags\":{\"noscript\":0,\"iframe_srcdoc\":0,\"base\":0,\"meta_refresh\":0,"
@@ -1059,6 +1163,7 @@ int main(void) {
     haz_src.mode = EJ_SCRIPT; haz_src.state = EJ_READY;
     verify_pipeline_hazards(&t, &haz_src, &ctx);
     verify_multi_file_app();
+    verify_missing_script_type_fails_closed();
 
     eg_free(&g1);
     eg_free(&g2);
