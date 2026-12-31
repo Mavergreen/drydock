@@ -300,6 +300,29 @@ static void split(void) {
     assert(g.norigin == 1 && g.origin[0].kind == EG_ORIGIN_EDGE &&
            !strcmp(g.origin[0].reason, "Candidate enumeration exceeded the resource limit."));
     eg_free(&g);
+
+    /* An earlier empty unresolved fact at the same span must not drop resource_limited. */
+    setup(&g, s, 2, 1, EP_OK);
+    f.start = 0; f.end = 1; f.call = EG_DYNAMIC_IMPORT; f.candidate = NULL; f.n = 0;
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 1 && !g.edge[0].resource_limited);
+    f.n = EG_MAX_CANDIDATES + 1;
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 2 && g.edge[1].resource_limited);
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 2);
+    cover(&g, 1, &a); cover(&g, 2, &b); eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+    {
+        int saw_resource = 0;
+        for (size_t i = 0; i < g.norigin; i++) {
+            if (g.origin[i].kind == EG_ORIGIN_EDGE &&
+                !strcmp(g.origin[i].reason, "Candidate enumeration exceeded the resource limit."))
+                saw_resource = 1;
+        }
+        assert(saw_resource);
+    }
+    eg_free(&g);
     free(c); free(names);
 }
 int main(void) {

@@ -326,7 +326,7 @@ int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
                 const eg_fact *fact, int qualified) {
     eg_target *tmp = NULL;
     size_t n = 0, records, at;
-    int rc, unknown = 0, external_unread = 0, was_complete;
+    int rc, unknown = 0, external_unread = 0, resource_limited = 0, was_complete;
     if (!g || source >= g->nsource) return EG_INVALID;
     if (!fact || !qualified || !matches(&g->source[source], bytes) ||
         fact->call > EG_CHILD || fact->start >= fact->end || fact->end > bytes->n) {
@@ -337,9 +337,10 @@ int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
     was_complete = g->source[source].edges_complete;
     g->source[source].edges_complete = 0;
     g->graph_incomplete = 1;
+    resource_limited = fact->n > EG_MAX_CANDIDATES ||
+                       fact->n > EG_MAX_TARGETS - g->ntarget;
     /* An oversized enumerable input is represented as unknown, never truncated. */
-    if (fact->n > EG_MAX_CANDIDATES ||
-        fact->n > EG_MAX_TARGETS - g->ntarget || !fact->n) unknown = 1;
+    if (resource_limited || !fact->n) unknown = 1;
     else {
         if (!fact->candidate) return EG_INVALID;
         tmp = calloc(fact->n, sizeof *tmp);
@@ -385,7 +386,9 @@ int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
     for (size_t e = g->source[source].first_edge; e != ET_NONE; e = g->edge[e].next) {
         eg_edge *old = &g->edge[e];
         if (old->start == fact->start && old->end == fact->end && old->call == fact->call &&
-            old->total == n && old->unknown == (unsigned)unknown) {
+            old->total == n && old->unknown == (unsigned)unknown &&
+            old->resource_limited == (unsigned)resource_limited &&
+            old->external_unread == (unsigned)external_unread) {
             int same = 1;
             for (size_t i = 0; i < n; i++) {
                 eg_target *a = &g->target[old->first_candidate + i];
@@ -410,8 +413,7 @@ int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
         e->source = source; e->start = fact->start; e->end = fact->end;
         e->call = fact->call; e->first_candidate = g->ntarget + at;
         e->n = count; e->total = j == 0 ? n : ET_NONE; e->unknown = unknown;
-        e->resource_limited = fact->n > EG_MAX_CANDIDATES ||
-                              fact->n > EG_MAX_TARGETS - g->ntarget;
+        e->resource_limited = resource_limited;
         e->external_unread = external_unread;
         e->next = g->source[source].first_edge;
         g->source[source].first_edge = g->nedge - 1;
