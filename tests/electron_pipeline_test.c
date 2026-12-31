@@ -204,10 +204,14 @@ int main(void) {
                sum.js_complete == 0 && sum.js_failed == 1 &&
                sum.js_resource_limited == 1 && sum.graph_incomplete == 1 &&
                sum.outside == 1);
-        assert(g.source[eg_find_member(&g, 2)].state == EJ_UNREADABLE &&
-               g.source[eg_find_member(&g, 2)].edges_complete == 0 &&
-               g.source[eg_find_member(&g, 2)].why &&
-               strstr(g.source[eg_find_member(&g, 2)].why, "2 MiB") != NULL);
+        {
+            size_t big_idx = eg_find_member(&g, 2);
+            assert(big_idx != ET_NONE);
+            assert(g.source[big_idx].state == EJ_UNREADABLE &&
+                   g.source[big_idx].edges_complete == 0 &&
+                   g.source[big_idx].why &&
+                   strstr(g.source[big_idx].why, "2 MiB") != NULL);
+        }
         eg_free(&g);
         free(big);
     }

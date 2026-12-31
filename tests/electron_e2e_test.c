@@ -696,13 +696,16 @@ static void verify_multi_file_app(void) {
 
     assert(mkdtemp(root));
     assert(stat(root, &st) == 0);
-    snprintf(p_app, sizeof p_app, "%s/app", root);
-    snprintf(p_idx, sizeof p_idx, "%s/app/index.html", root);
-    snprintf(p_main, sizeof p_main, "%s/app/main.js", root);
-    snprintf(p_pre, sizeof p_pre, "%s/app/preload.js", root);
-    snprintf(p_hlp, sizeof p_hlp, "%s/app/helper.js", root);
-    snprintf(p_wrk, sizeof p_wrk, "%s/app/worker.js", root);
-    snprintf(p_big, sizeof p_big, "%s/app/bundle_over_2m.js", root);
+    {
+        int n;
+        n = snprintf(p_app, sizeof p_app, "%s/app", root); assert(n > 0 && (size_t)n < sizeof p_app);
+        n = snprintf(p_idx, sizeof p_idx, "%s/app/index.html", root); assert(n > 0 && (size_t)n < sizeof p_idx);
+        n = snprintf(p_main, sizeof p_main, "%s/app/main.js", root); assert(n > 0 && (size_t)n < sizeof p_main);
+        n = snprintf(p_pre, sizeof p_pre, "%s/app/preload.js", root); assert(n > 0 && (size_t)n < sizeof p_pre);
+        n = snprintf(p_hlp, sizeof p_hlp, "%s/app/helper.js", root); assert(n > 0 && (size_t)n < sizeof p_hlp);
+        n = snprintf(p_wrk, sizeof p_wrk, "%s/app/worker.js", root); assert(n > 0 && (size_t)n < sizeof p_wrk);
+        n = snprintf(p_big, sizeof p_big, "%s/app/bundle_over_2m.js", root); assert(n > 0 && (size_t)n < sizeof p_big);
+    }
     assert(mkdir(p_app, 0700) == 0);
 
     init_dir_member(&m[0], "", ET_NONE);
@@ -768,6 +771,7 @@ static void verify_multi_file_app(void) {
     assert(epl_run(&opts, &g1, &s1) == EG_ACCEPT);
     assert(actx.big_js_cb_called == 0); /* refused before invoking JS parser */
     assert(s1.pages_processed == 1 && s1.pages_fail_closed == 1 &&
+           s1.pages_resolver_refused == 0 &&
            s1.external_added == 1 && s1.inline_added == 1);
     assert(s1.js_processed == 5 && s1.js_complete == 4 &&
            s1.js_failed == 1 && s1.js_resource_limited == 1);
@@ -778,11 +782,20 @@ static void verify_multi_file_app(void) {
            s1.edges_ambiguous_or_unverified == 3); /* eval + preload require (non-CJS) + worker importScripts */
     assert(s1.resolver_quirks & ER_QUIRK_RESOLVE_PATHS_OPT_FAILS_REL);
     assert(s1.graph_incomplete == 1 && s1.outside == 1);
+    {
+        size_t big_idx = eg_find_member(&g1, 6);
+        assert(big_idx != ET_NONE);
+        assert(g1.source[big_idx].state == EJ_UNREADABLE &&
+               g1.source[big_idx].edges_complete == 0 &&
+               g1.source[big_idx].why &&
+               strstr(g1.source[big_idx].why, "2 MiB") != NULL);
+    }
     for (size_t i = 0; i < g1.nsource; i++) {
         assert(g1.source[i].edges_complete == 0);
     }
 
     assert(epl_run(&opts, &g2, &s2) == EG_ACCEPT);
+    assert(actx.big_js_cb_called == 0); /* still never invoked on second run */
     graph_digest(&g1, &s1, d1);
     graph_digest(&g2, &s2, d2);
     assert(memcmp(d1, d2, 32) == 0);
