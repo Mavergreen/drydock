@@ -1,13 +1,12 @@
 /*
- * drydock-patch -- apply and remove hash-verified, same-size byte patches to Apple system Mach-O files, from
- * per-target manifests.
+ * drydock-patch -- apply and remove hash-verified patches to Apple system
+ * Mach-O files from per-target v1 manifests (live or --root), or staged-only
+ * v2 grouped sets (--root required).
  *
  *   drydock-patch [--root DIR] status|verify|apply|remove MANIFEST...
- *     status prints each target as base, patched or other; verify checks everything and writes nothing; apply and
- *     remove replace each target whole, after every target is checked and staged. --root DIR prefixes every
- *     target. Exit 0 done or nothing to do; 1 refused (status: a target is other); 2 usage, or an input that
- *     cannot be read.
- *
+ *   drydock-patch [--root DIR] --provenance status MANIFEST...
+ *   drydock-patch --root DIR [--payload-dir DIR] [--tx FILE]
+ *                 status|verify|apply|remove V2_MANIFEST
  *   drydock-patch --version
  */
 /* platform: the same feature macros as the other tools, so a header's POSIX declarations stay visible under
@@ -29,22 +28,64 @@
 static int usage(void) {
     fprintf(stderr, "usage: drydock-patch [--root DIR] status|verify|apply|remove MANIFEST...\n"
                     "       drydock-patch [--root DIR] --provenance status MANIFEST...\n"
+                    "       drydock-patch --root DIR [--payload-dir DIR] [--tx FILE] status|verify|apply|remove V2_MANIFEST\n"
                     "       drydock-patch --version\n");
     return 2;
 }
 
+static char *dirname_dup(const char *path) {
+    const char *slash = strrchr(path, '/');
+    size_t len;
+    char *out;
+    if (!slash) {
+        out = malloc(2);
+        if (out) { out[0] = '.'; out[1] = '\0'; }
+        return out;
+    }
+    len = (slash == path) ? 1 : (size_t)(slash - path);
+    out = malloc(len + 1);
+    if (out) { memcpy(out, path, len); out[len] = '\0'; }
+    return out;
+}
+
+static char *default_tx_dup(const char *root) {
+    static const char suffix[] = "/.drydock-d3-tx";
+    size_t rl = strlen(root);
+    char *out;
+    while (rl > 0 && root[rl - 1] == '/') rl--;
+    out = malloc(rl + sizeof suffix);
+    if (out) { memcpy(out, root, rl); memcpy(out + rl, suffix, sizeof suffix); }
+    return out;
+}
+
 int main(int argc, char **argv) {
-    const char *root = NULL;
+    const char *root = NULL, *payload_dir = NULL, *tx_path = NULL;
     dp_verb verb;
     dp_manifest *ms;
     dp_opts o;
-    int i, n, rc = 0, a = 1;
+    int i, n, rc = 0, a = 1, any_v2 = 0, prov = 0;
 
     if (argc == 2 && !strcmp(argv[1], "--version")) { printf("drydock-patch %s\n", DRYDOCK_PATCH_VERSION); return 0; }
-    if (a + 1 < argc && !strcmp(argv[a], "--root")) { root = argv[a + 1]; a += 2; }
+    while (a < argc) {
+        if (!strcmp(argv[a], "--root")) {
+            if (a + 1 >= argc) return usage();
+            root = argv[a + 1]; a += 2;
+        } else if (!strcmp(argv[a], "--payload-dir")) {
+            if (a + 1 >= argc) return usage();
+            payload_dir = argv[a + 1]; a += 2;
+        } else if (!strcmp(argv[a], "--tx")) {
+            if (a + 1 >= argc) return usage();
+            tx_path = argv[a + 1]; a += 2;
+        } else if (!strcmp(argv[a], "--provenance")) {
+            prov = 1; a++;
+            break;
+        } else {
+            break;
+        }
+    }
     if (a >= argc) return usage();
-    if (!strcmp(argv[a], "--provenance")) {
-        if (++a >= argc || strcmp(argv[a], "status")) return usage();
+    if (prov) {
+        if (strcmp(argv[a], "status") != 0 || payload_dir || tx_path) return usage();
         verb = DP_PROVENANCE;
         signal(SIGPIPE, SIG_IGN); /* Report a closed reader as an output failure. */
     } else if (!strcmp(argv[a], "status")) verb = DP_STATUS;
@@ -70,15 +111,52 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "drydock-patch: %s\n", err);
             if (r > rc) rc = r;
         } else if (ms[i].version == 2) {
-            if (verb == DP_PROVENANCE)
+            any_v2 = 1;
+            if (verb == DP_PROVENANCE) {
                 fprintf(stderr, "drydock-patch: input %d: unsupported manifest version\n", i + 1);
-            else
-                fprintf(stderr, "drydock-patch: %s: format drydock-patch 2 is not yet supported by this CLI\n",
-                        argv[a + i]);
-            if (1 > rc) rc = 1;
+                if (1 > rc) rc = 1;
+            }
         }
     }
-    if (!rc) {
+    if (!rc && any_v2) {
+        char *def_pl = NULL, *def_tx = NULL;
+        dp_v2_opts vo;
+        size_t rl;
+        if (!root || !root[0]) {
+            fprintf(stderr, "drydock-patch: format drydock-patch 2 requires an explicit staged --root DIR\n");
+            rc = 1;
+        } else {
+            rl = strlen(root);
+            while (rl > 0 && root[rl - 1] == '/') rl--;
+            if (rl == 0) {
+                fprintf(stderr, "drydock-patch: format drydock-patch 2 refuses live '/' root\n");
+                rc = 1;
+            } else if (n != 1) {
+                fprintf(stderr, "drydock-patch: pass one format drydock-patch 2 manifest per invocation\n");
+                rc = 1;
+            } else {
+                memset(&vo, 0, sizeof vo);
+                vo.root = root;
+                vo.payload_dir = payload_dir ? payload_dir : (def_pl = dirname_dup(argv[a]));
+                vo.tx_path = tx_path ? tx_path : (def_tx = default_tx_dup(root));
+                vo.out = stdout;
+                vo.err = stderr;
+                if (!vo.payload_dir || !vo.tx_path) {
+                    fprintf(stderr, "drydock-patch: out of memory\n");
+                    rc = 2;
+                } else {
+                    rc = dp_run_v2(verb, &ms[0], &vo);
+                }
+                free(def_pl);
+                free(def_tx);
+            }
+        }
+    } else if (!rc) {
+        if (payload_dir || tx_path) {
+            for (i = 0; i < n; i++) dp_free(&ms[i]);
+            free(ms);
+            return usage();
+        }
         memset(&o, 0, sizeof o);
         o.root = root; o.out = stdout; o.err = stderr;
         rc = dp_run(verb, ms, n, &o);

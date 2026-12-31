@@ -194,6 +194,69 @@ mv "$TH" "$T/elsewhere" && ln -s "$T/elsewhere" "$TH"
 expect 1 "apply to a symlink" "$P" --root "$R" apply "$T/thin.dpatch"
 [ -L "$TH" ] && ok "the symlink is still a symlink" || bad "the symlink was replaced"
 
+# Staged-only format drydock-patch 2 (temp root with spaces, no live fallback, --provenance refused).
+if [ -n "${DRYDOCK_PATCH_MKBSDIFF:-}" ]; then
+  VR="$T/staged v2 root"
+  VP="$T/v2 payloads"
+  VT="$T/v2 tx file"
+  VM="$T/v2 set.dpatch"
+  mkdir -p "$VR/usr/lib" "$VP"
+  printf 'BASE-DATA-1234567890' >"$T/v2-old"
+  printf 'NEW-DATA-1234567890-EXPANDED!' >"$T/v2-new"
+  printf 'HELPER-BYTES' >"$VP/helper.bin"
+  "$DRYDOCK_PATCH_MKBSDIFF" "$T/v2-old" "$T/v2-new" "$VP/dep-fwd.bsdiff" || { echo "FAIL: mkbsdiff fwd"; exit 1; }
+  "$DRYDOCK_PATCH_MKBSDIFF" "$T/v2-new" "$T/v2-old" "$VP/dep-rev.bsdiff" || { echo "FAIL: mkbsdiff rev"; exit 1; }
+  cp "$T/v2-old" "$VR/usr/lib/dep.bin"
+  {
+    printf 'format drydock-patch 2\nset cli-v2\nsource o/r@abc notes:1\nbuild 13F1911\n'
+    printf 'target /usr/lib/dep.bin after=helper\nid dep\nop delta\n'
+    printf 'base sha256 %s %s\nresult sha256 %s %s\n' "$(sha "$T/v2-old")" "$(wc -c <"$T/v2-old" | tr -d ' ')" "$(sha "$T/v2-new")" "$(wc -c <"$T/v2-new" | tr -d ' ')"
+    printf 'signature unchanged\ndyld_cache_member no\n'
+    printf 'payload forward dep-fwd.bsdiff %s %s\n' "$(wc -c <"$VP/dep-fwd.bsdiff" | tr -d ' ')" "$(sha "$VP/dep-fwd.bsdiff")"
+    printf 'payload reverse dep-rev.bsdiff %s %s\n' "$(wc -c <"$VP/dep-rev.bsdiff" | tr -d ' ')" "$(sha "$VP/dep-rev.bsdiff")"
+    printf 'target /usr/lib/helper.bin\nid helper\nop add\nbase absent\n'
+    printf 'result sha256 %s %s\nsignature unchanged\ndyld_cache_member no\nownership dev.mavergreen.drogue\n' "$(sha "$VP/helper.bin")" "$(wc -c <"$VP/helper.bin" | tr -d ' ')"
+    printf 'payload forward helper.bin %s %s\n' "$(wc -c <"$VP/helper.bin" | tr -d ' ')" "$(sha "$VP/helper.bin")"
+  } >"$VM"
+
+  # No live fallback; --root / refused; --provenance status refuses v2; --payload-dir refused on v1; mixed v1+v2 refused.
+  expect 1 "v2 without --root refused" "$P" status "$VM"
+  grep -q 'requires an explicit staged --root' "$T/err" && ok "v2 stderr requires --root" || bad "stderr: $(cat "$T/err")"
+  expect 1 "v2 with --root / refused" "$P" --root / status "$VM"
+  expect 1 "v2 with --provenance status refused" "$P" --root "$VR" --provenance status "$VM"
+  grep -q 'unsupported manifest version' "$T/err" && ok "v2 provenance refusal names version" || bad "stderr: $(cat "$T/err")"
+  expect 2 "--provenance with --payload-dir is usage error" "$P" --root "$VR" --payload-dir "$VP" --provenance status "$VM"
+  expect 1 "v2 mixed with v1 refused" "$P" --root "$VR" --payload-dir "$VP" status "$VM" "$T/thin.dpatch"
+  expect 2 "v1 with --payload-dir is usage error" "$P" --root "$R" --payload-dir "$VP" status "$T/thin.dpatch"
+  expect 2 "--payload-dir missing value" "$P" --root "$VR" --payload-dir
+
+  # status, verify (no writes), apply, idempotence, mixed state, remove, idempotence.
+  expect 0 "v2 status at base" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" status "$VM"
+  grep -q 'dep.bin base ' "$T/out" && grep -q 'helper.bin absent ' "$T/out" && ok "v2 status reports base and absent" || bad "out: $(cat "$T/out")"
+  [ ! -e "$VT" ] && ok "v2 status wrote no tx record" || bad "v2 status created tx record"
+  expect 0 "v2 verify at base" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" verify "$VM"
+  [ ! -e "$VT" ] && [ ! -e "$VR/usr/lib/helper.bin" ] && ok "v2 verify wrote nothing" || bad "v2 verify wrote files"
+  expect 0 "v2 apply under spaced root" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" apply "$VM"
+  [ "$(sha "$VR/usr/lib/dep.bin")" = "$(sha "$T/v2-new")" ] && [ "$(sha "$VR/usr/lib/helper.bin")" = "$(sha "$VP/helper.bin")" ] && ok "v2 apply produced exact bytes" || bad "v2 apply bytes mismatch"
+  expect 0 "v2 apply idempotent" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" apply "$VM"
+  grep -q 'already applied' "$T/out" && ok "v2 second apply says already applied" || bad "out: $(cat "$T/out")"
+
+  # Mixed state: dep back at base, helper still owned at result -> status 0 reports both, remove restores cleanly.
+  cp "$T/v2-old" "$VR/usr/lib/dep.bin"
+  expect 0 "v2 mixed state status" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" status "$VM"
+  grep -q 'dep.bin base ' "$T/out" && grep -q 'helper.bin result .* owned' "$T/out" && ok "v2 status reports mixed state" || bad "out: $(cat "$T/out")"
+  expect 0 "v2 remove from mixed state" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" remove "$VM"
+  [ "$(sha "$VR/usr/lib/dep.bin")" = "$(sha "$T/v2-old")" ] && [ ! -e "$VR/usr/lib/helper.bin" ] && ok "v2 remove restored base and unlinked owned helper" || bad "v2 remove failed"
+  expect 0 "v2 remove idempotent" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" remove "$VM"
+  grep -q 'already removed' "$T/out" && ok "v2 second remove says already removed" || bad "out: $(cat "$T/out")"
+
+  # Drift/foreign target exits 1 and refuses apply.
+  printf 'DRIFT' >"$VR/usr/lib/dep.bin"
+  expect 1 "v2 status on drift" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" status "$VM"
+  grep -q 'foreign' "$T/out" && ok "v2 status says foreign" || bad "out: $(cat "$T/out")"
+  expect 1 "v2 apply refuses drift" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" apply "$VM"
+fi
+
 [ "$fail" -eq 0 ] || { echo "$fail failed"; exit 1; }
 passed=1
 echo 'PASS: patch_cli_test.sh'
