@@ -97,12 +97,17 @@ int eja_ingest_json(eg_graph *g, size_t source_view, const ej_loaded *bytes,
         }
         kind = json_string_value(jkind);
         bind = json_string_value(jbind);
-        if (strcmp(kind, "require") && strcmp(kind, "import")) {
+        if (strcmp(kind, "require") && strcmp(kind, "import") &&
+            strcmp(kind, "dynamic_import")) {
             json_decref(root);
             return mark_incomplete(g, source_view, out, EJA_STATUS_MALFORMED);
         }
         if (strcmp(bind, "bound") && strcmp(bind, "shadowed") &&
             strcmp(bind, "unresolved")) {
+            json_decref(root);
+            return mark_incomplete(g, source_view, out, EJA_STATUS_MALFORMED);
+        }
+        if (!strcmp(kind, "dynamic_import") && strcmp(bind, "unresolved")) {
             json_decref(root);
             return mark_incomplete(g, source_view, out, EJA_STATUS_MALFORMED);
         }
@@ -151,7 +156,11 @@ int eja_ingest_json(eg_graph *g, size_t source_view, const ej_loaded *bytes,
         cand.binding = EG_BIND_UNKNOWN;
         fact.start = a;
         fact.end = b;
-        fact.call = !strcmp(kind, "import") ? EG_STATIC_IMPORT : EG_REQUIRE;
+        fact.call = !strcmp(kind, "import")
+                        ? EG_STATIC_IMPORT
+                        : (!strcmp(kind, "dynamic_import")
+                               ? EG_DYNAMIC_IMPORT
+                               : EG_REQUIRE);
         fact.candidate = &cand;
         fact.n = 1;
         rc = eg_add_context_fact(g, source_view, bytes, &fact, &target_view, 1);

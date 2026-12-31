@@ -326,12 +326,25 @@ static void verify_fail_closed_verdicts(const et_tree *t, const eg_graph *g,
     assert(r.status == ER_UNVERIFIED);
     assert(strcmp(r.rule_id, "unverified-asar-unpacked") == 0);
 
-    /* 5. Confirm graph stayed incomplete with shadowed site kept EG_BIND_UNKNOWN. */
+    /* 5. Confirm graph stayed incomplete with shadowed require and dynamic_import kept EG_BIND_UNKNOWN. */
     assert(js_view != ET_NONE);
     assert(g->source[js_view].edges_complete == 0);
     assert(g->source[js_view].first_edge != ET_NONE);
     assert(g->edge[g->source[js_view].first_edge].unknown == 1);
     assert(g->target[g->edge[g->source[js_view].first_edge].first_candidate].binding == EG_BIND_UNKNOWN);
+    {
+        size_t esm_view = eg_find_context(g, 6, EG_CTX_MODULE, NULL);
+        size_t eidx;
+        assert(esm_view != ET_NONE);
+        assert(g->source[esm_view].edges_complete == 0);
+        eidx = g->source[esm_view].first_edge;
+        assert(eidx != ET_NONE);
+        assert(g->edge[eidx].call == EG_DYNAMIC_IMPORT && g->edge[eidx].unknown == 1 &&
+               g->edge[eidx].start == 7 && g->edge[eidx].end == 21 &&
+               g->edge[eidx].n == 1 && g->edge[eidx].next == ET_NONE);
+        assert(g->target[g->edge[eidx].first_candidate].binding == EG_BIND_UNKNOWN);
+        assert(strcmp(g->target[g->edge[eidx].first_candidate].specifier, "'./missing.js'") == 0);
+    }
     assert(g->graph_incomplete == 1 && g->outside == 1);
 
     /* 6. Confirm er_record_fact keeps ER_URL_ONLY_UNPROVEN unknown even if qualified=1. */
@@ -376,7 +389,8 @@ int main(void) {
         "{\"status\":\"complete\",\"sites\":[{\"kind\":\"require\","
         "\"binding\":\"shadowed\",\"start\":37,\"end\":50}]}\n";
     static const char default_esm_json[] =
-        "{\"status\":\"complete\",\"sites\":[]}\n";
+        "{\"status\":\"complete\",\"sites\":[{\"kind\":\"dynamic_import\","
+        "\"binding\":\"unresolved\",\"start\":7,\"end\":21}]}\n";
 
     char root[] = "/tmp/dd-e2e-XXXXXX";
     char p_pages[256], p_mods[256], p_here[256], p_helper[256], p_alias[256];

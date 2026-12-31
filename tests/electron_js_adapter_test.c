@@ -76,6 +76,64 @@ int main(void) {
         assert(!g.source[cjs].edges_complete && g.graph_incomplete);
         eg_free(&g);
     }
+    /* Dynamic import (literal and computed) emits EG_DYNAMIC_IMPORT and stays EG_BIND_UNKNOWN. */
+    {
+        const char *src = "import('./missing.js');import(dynName);";
+        const char *json =
+            "{\"status\":\"complete\",\"sites\":["
+            "{\"kind\":\"dynamic_import\",\"binding\":\"unresolved\",\"start\":7,\"end\":21},"
+            "{\"kind\":\"dynamic_import\",\"binding\":\"unresolved\",\"start\":23,\"end\":38}"
+            "]}";
+        ej_loaded x = js_loaded(src, EJ_MODULE);
+        ej_source s = js_src(1, &x);
+        ej_inventory v;
+        ep_payload p;
+        eg_graph g;
+        size_t mod;
+        eja_result res;
+        memset(&v, 0, sizeof v); v.source = &s; v.n = 1;
+        memset(&p, 0, sizeof p); p.main = 1; p.main_state = EP_OK;
+        assert(eg_init(&g, &v, &p) == EG_ACCEPT);
+        assert(eg_add_context(&g, 1, EG_CTX_MODULE, NULL, &mod) == EG_ACCEPT);
+        assert(eg_qualify_main(&g, mod, 1) == EG_ACCEPT);
+        assert(eja_ingest_json(&g, mod, &x, json, strlen(json), &res) == EG_ACCEPT);
+        assert(res.status == EJA_STATUS_COMPLETE && res.sites_added == 2 &&
+               res.shadowed_kept_unknown == 0 && !res.coverage_closed && g.nedge == 2);
+        assert(g.edge[0].call == EG_DYNAMIC_IMPORT && g.edge[0].unknown == 1 &&
+               g.edge[0].start == 7 && g.edge[0].end == 21 &&
+               g.target[0].binding == EG_BIND_UNKNOWN &&
+               !strcmp(g.target[0].specifier, "'./missing.js'"));
+        assert(g.edge[1].call == EG_DYNAMIC_IMPORT && g.edge[1].unknown == 1 &&
+               g.edge[1].start == 23 && g.edge[1].end == 38 &&
+               g.target[1].binding == EG_BIND_UNKNOWN &&
+               !strcmp(g.target[1].specifier, "import(dynName)"));
+        assert(!g.source[mod].edges_complete && g.graph_incomplete);
+        eg_roots_qualified(&g);
+        assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+        eg_free(&g);
+    }
+    /* Script/CommonJS mode also accepts dynamic_import conservatively. */
+    {
+        const char *src = "import('./x.js');";
+        const char *json =
+            "{\"status\":\"complete\",\"sites\":["
+            "{\"kind\":\"dynamic_import\",\"binding\":\"unresolved\",\"start\":7,\"end\":15}"
+            "]}";
+        ej_loaded x = js_loaded(src, EJ_SCRIPT);
+        eg_graph g;
+        size_t base, cjs;
+        eja_result res;
+        setup(&g, &x, &base, &cjs);
+        assert(eja_ingest_json(&g, cjs, &x, json, strlen(json), &res) == EG_ACCEPT);
+        assert(res.status == EJA_STATUS_COMPLETE && res.sites_added == 1 &&
+               res.shadowed_kept_unknown == 0 && !res.coverage_closed &&
+               g.nedge == 1 && g.edge[0].call == EG_DYNAMIC_IMPORT &&
+               g.edge[0].start == 7 && g.edge[0].end == 15 &&
+               g.edge[0].unknown == 1 && g.target[0].binding == EG_BIND_UNKNOWN &&
+               !strcmp(g.target[0].specifier, "'./x.js'") &&
+               !g.source[cjs].edges_complete && g.graph_incomplete);
+        eg_free(&g);
+    }
     /* Malformed/out-of-range/duplicate-key JSON commits zero facts and stays incomplete. */
     {
         const char *src = "require('x');";
@@ -84,6 +142,8 @@ int main(void) {
             "{\"status\":\"unknown\",\"sites\":[]}",
             "{\"status\":\"complete\",\"sites\":[{\"kind\":\"require\",\"binding\":\"bound\",\"start\":8,\"end\":99}]}",
             "{\"status\":\"complete\",\"sites\":[{\"kind\":\"eval\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"dynamic_import\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"dynamic_import\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
             "{\"status\":\"complete\",\"status\":\"complete\",\"sites\":[]}",
             "{\"status\":\"invalid\",\"sites\":[]}",
             "{\"status\":\"unread\",\"sites\":[]}",
