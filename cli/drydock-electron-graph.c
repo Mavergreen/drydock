@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <jansson.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,15 +20,15 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define GATE_OUT_MAX ((size_t)16 << 20)
-#define READ_LIMIT   ((size_t)64 << 20)
-#define MAX_PAGES    4096u
+#define GATE_OUT_MAX       ((size_t)16 << 20)
+#define READ_LIMIT         ((size_t)64 << 20)
+#define MAX_PAGES          4096u
+#define CLI_MAX_CANDIDATES 4096u
 
 typedef struct {
     const char *lexbor_gate;
     const char *oxc_gate;
     epg_candidate *cands;
-    size_t ncands;
 } cli_ctx;
 
 typedef struct {
@@ -112,18 +113,30 @@ static int run_gate(const char *gate, const char *mode_arg,
     buf = malloc(cap);
     if (!buf) goto done;
     for (;;) {
+        size_t avail;
         ssize_t r;
-        if (len + 4096 + 1 > cap) {
+        if (len == GATE_OUT_MAX) {
+            char extra;
+            r = read(pfd[0], &extra, 1);
+            if (r < 0) {
+                if (errno == EINTR) continue;
+                goto done;
+            }
+            if (r == 0) break;
+            goto done; /* exceeded GATE_OUT_MAX */
+        }
+        if (len + 1 >= cap) {
             size_t ncap = cap * 2;
             char *nbuf;
             if (ncap > GATE_OUT_MAX + 1) ncap = GATE_OUT_MAX + 1;
-            if (ncap <= len + 1) goto done;
             nbuf = realloc(buf, ncap);
             if (!nbuf) goto done;
             buf = nbuf;
             cap = ncap;
         }
-        r = read(pfd[0], buf + len, cap - len - 1);
+        avail = cap - len - 1;
+        if (avail > GATE_OUT_MAX - len) avail = GATE_OUT_MAX - len;
+        r = read(pfd[0], buf + len, avail);
         if (r < 0) {
             if (errno == EINTR) continue;
             goto done;
@@ -182,7 +195,7 @@ static int parse_size_field(json_t *obj, const char *name, size_t *out) {
     json_int_t iv;
     if (!v || !json_is_integer(v)) return -1;
     iv = json_integer_value(v);
-    if (iv < 0) return -1;
+    if (iv < 0 || (uint64_t)iv > (uint64_t)SIZE_MAX) return -1;
     *out = (size_t)iv;
     return 0;
 }
@@ -201,7 +214,6 @@ static int cli_page_cb(void *ctx, const ej_loaded *page_bytes,
     memset(ex, 0, sizeof *ex);
     free(c->cands);
     c->cands = NULL;
-    c->ncands = 0;
 
     if (run_gate(c->lexbor_gate, NULL, page_bytes->bytes, page_bytes->n,
                  &raw, &raw_len) != 0)
@@ -226,7 +238,7 @@ static int cli_page_cb(void *ctx, const ej_loaded *page_bytes,
 
     v = json_object_get(root, "bytes");
     if (!v || !json_is_integer(v) || json_integer_value(v) < 0 ||
-        (size_t)json_integer_value(v) != page_bytes->n)
+        (uint64_t)json_integer_value(v) != (uint64_t)page_bytes->n)
         goto done;
 
     /* Key strictly on charset_safe (NOT prescan_valid_utf8 alone). */
@@ -256,6 +268,11 @@ static int cli_page_cb(void *ctx, const ej_loaded *page_bytes,
     cands = json_object_get(root, "candidates");
     if (!cands || !json_is_array(cands)) goto done;
     n = json_array_size(cands);
+    if (n > CLI_MAX_CANDIDATES) {
+        ex->truncated = 1;
+        rc = 0;
+        goto done;
+    }
     if (n > 0) {
         arr = calloc(n, sizeof *arr);
         if (!arr) goto done;
@@ -286,10 +303,9 @@ static int cli_page_cb(void *ctx, const ej_loaded *page_bytes,
             }
         }
         c->cands = arr;
-        c->ncands = n;
         arr = NULL;
         ex->candidates = c->cands;
-        ex->n = c->ncands;
+        ex->n = n;
     }
     rc = 0;
 
@@ -388,15 +404,41 @@ static int collect_pages(const et_tree *t, ej_source **out_src,
     return 0;
 }
 
+static int parse_resolver_profile(const char *name, er_profile *out) {
+    memset(out, 0, sizeof *out);
+    out->fs_case = ER_CASE_UNKNOWN;
+    out->cross_host = 1;
+    out->run_as_node = 0;
+    if (strcmp(name, "xhost") == 0) {
+        out->version = ER_VER_OTHER;
+        return 0;
+    }
+    if (strcmp(name, "e4") == 0) {
+        out->version = ER_VER_4;
+        return 0;
+    }
+    if (strcmp(name, "e28") == 0) {
+        out->version = ER_VER_28;
+        return 0;
+    }
+    if (strcmp(name, "e44") == 0) {
+        out->version = ER_VER_44;
+        return 0;
+    }
+    return -1;
+}
+
 static void usage(void) {
     fprintf(stderr,
             "usage: drydock-electron-graph --content DIR --oxc-gate PATH "
-            "--lexbor-gate PATH [--app-path REL] [--ea-json] APP_DIR\n");
+            "--lexbor-gate PATH [--app-path REL] "
+            "[--resolver xhost|e4|e28|e44] [--ea-json] APP_DIR\n");
 }
 
 int main(int argc, char **argv) {
     const char *content_dir = NULL, *oxc_gate = NULL, *lexbor_gate = NULL;
-    const char *app_path = NULL, *app_dir = NULL;
+    const char *app_path = NULL, *app_dir = NULL, *resolver_name = NULL;
+    er_profile rprof;
     int ea_mode = 0, i, rc = 4;
     char why[512];
     ec_content *content = NULL;
@@ -426,12 +468,14 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--oxc-gate") == 0 && i + 1 < argc) oxc_gate = argv[++i];
         else if (strcmp(argv[i], "--lexbor-gate") == 0 && i + 1 < argc) lexbor_gate = argv[++i];
         else if (strcmp(argv[i], "--app-path") == 0 && i + 1 < argc) app_path = argv[++i];
+        else if (strcmp(argv[i], "--resolver") == 0 && i + 1 < argc) resolver_name = argv[++i];
         else if (strcmp(argv[i], "--ea-json") == 0) ea_mode = 1;
         else if (argv[i][0] == '-') { usage(); return 2; }
         else if (!app_dir) app_dir = argv[i];
         else { usage(); return 2; }
     }
-    if (!content_dir || !oxc_gate || !lexbor_gate || !app_dir) {
+    if (!content_dir || !oxc_gate || !lexbor_gate || !app_dir ||
+        (resolver_name && parse_resolver_profile(resolver_name, &rprof) != 0)) {
         usage();
         return 2;
     }
@@ -483,6 +527,7 @@ int main(int argc, char **argv) {
     opts.context_ctx = &ci;
     opts.js_cb = cli_js_cb;
     opts.js_ctx = &cctx;
+    opts.resolver_profile = resolver_name ? &rprof : NULL;
     opts.app_path = app_path;
 
     if (epl_run(&opts, &g, &sum) != EG_ACCEPT) {

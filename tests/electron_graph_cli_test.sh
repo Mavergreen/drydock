@@ -78,6 +78,35 @@ grep -Fq '"js_failed":1' "$D/huge.json" || fail "missing js_failed:1 for huge ma
 grep -Fq '2 MiB Oxc RSS budget' "$D/huge.json" || fail "missing 2 MiB budget reason"
 ! grep -Fq '"edges_complete":true' "$D/huge.json" || fail "unexpected edges_complete:true on huge.json"
 
+# 4. --resolver e4 triggers Electron 4.0.0 resolve_load_mismatch & quirks end-to-end
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app" --resolver e4 "$APP" >"$D/e4.json"
+grep -Fq '"edges_resolve_load_mismatch":1' "$D/e4.json" || fail "missing e4 edges_resolve_load_mismatch:1"
+grep -Fq '"resolve_paths_opt_fails_rel"' "$D/e4.json" || fail "missing e4 resolve_paths_opt_fails_rel quirk"
+! grep -Fq '"edges_complete":true' "$D/e4.json" || fail "unexpected edges_complete:true on e4.json"
+
+# 4b. --resolver xhost (ER_VER_OTHER) refuses both HTML pages conservatively
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app" --resolver xhost "$APP" >"$D/xhost.json"
+grep -Fq '"pages_resolver_refused":2' "$D/xhost.json" || fail "missing xhost pages_resolver_refused:2"
+grep -Fq '"cross_host_case_ambiguous"' "$D/xhost.json" || fail "missing xhost cross_host_case_ambiguous quirk"
+
+# 4c. --resolver e28 runs cleanly and reports cross_host_case_ambiguous
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app" --resolver e28 "$APP" >"$D/e28.json"
+grep -Fq '"cross_host_case_ambiguous"' "$D/e28.json" || fail "missing e28 cross_host_case_ambiguous quirk"
+! grep -Fq '"edges_complete":true' "$D/e28.json" || fail "unexpected edges_complete:true on e28.json"
+
+# 5. Unknown or missing --resolver value exits rc=2
+rc=0
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --resolver bogus "$APP" >"$D/bogus.out" 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "bogus resolver: rc=$rc want=2"
+rc=0
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  "$APP" --resolver >"$D/missing_res.out" 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "missing resolver value: rc=$rc want=2"
+
 if [ -n "$DUMP" ]; then
   {
     printf '=== piece3 ===\n'
