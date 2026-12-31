@@ -97,6 +97,12 @@ static int lexbor_json_page_cb(void *vctx, const ej_loaded *pb,
     if (json_flag_strict(flags, "webview")) ex->flags |= EPG_FLAG_WEBVIEW;
     if (json_flag_strict(flags, "malformed_script_end")) ex->flags |= EPG_FLAG_MALFORMED_SCRIPT_END;
     if (json_flag_strict(flags, "unclosed_script")) ex->flags |= EPG_FLAG_UNCLOSED_SCRIPT;
+    if (json_object_get(flags, "foreign_content") &&
+        json_flag_strict(flags, "foreign_content")) ex->flags |= EPG_FLAG_FOREIGN_CONTENT;
+    if (json_object_get(flags, "meta_content_type") &&
+        json_flag_strict(flags, "meta_content_type")) ex->flags |= EPG_FLAG_META_CONTENT_TYPE;
+    if (json_object_get(flags, "duplicate_src") &&
+        json_flag_strict(flags, "duplicate_src")) ex->flags |= EPG_FLAG_DUPLICATE_SRC;
 
     arr = json_object_get(root, "candidates");
     assert(json_is_array(arr));
@@ -440,7 +446,8 @@ static int e4_edge_js_cb(void *ctx, const ej_source *src, const ej_loaded *bytes
         "{\"status\":\"complete\",\"sites\":["
         "{\"kind\":\"require_resolve_opts\",\"binding\":\"unresolved\",\"start\":0,\"end\":42},"
         "{\"kind\":\"require\",\"binding\":\"bound\",\"start\":51,\"end\":65},"
-        "{\"kind\":\"require\",\"binding\":\"bound\",\"start\":75,\"end\":84}"
+        "{\"kind\":\"require\",\"binding\":\"bound\",\"start\":75,\"end\":84},"
+        "{\"kind\":\"require_resolve_opts\",\"binding\":\"unresolved\",\"start\":86,\"end\":123}"
         "]}\n";
     (void)ctx; (void)src; (void)bytes; (void)context;
     *out_json = strdup(j);
@@ -475,7 +482,7 @@ static void verify_pipeline_resolver_edge_cases(const et_tree *t,
     opts.app_path = "app";
 
     assert(epl_run(&opts, &g, &sum) == EG_ACCEPT);
-    assert(sum.edges_ambiguous_or_unverified == 1); /* dynamic require.resolve('./noext'+x,...) */
+    assert(sum.edges_ambiguous_or_unverified == 2); /* dynamic +x AND empty paths:[] */
     assert(sum.edges_missing == 1);                 /* require('./missing.js') */
     assert(sum.edges_resolved_by_rule == 1);        /* require('./noext') -> noext.js */
     assert(sum.edges_resolve_load_mismatch == 0 && sum.edges_url_only_unproven == 0);
@@ -494,7 +501,8 @@ int main(void) {
     static const char main_mjs[] = "import('./missing.js');\n";
     static const char e4_entry_js[] = "require.resolve('./noext',{paths:['.']});\n";
     static const char e4_edge_js[] =
-        "require.resolve('./noext'+x,{paths:['.']});require('./missing.js');require('./noext');";
+        "require.resolve('./noext'+x,{paths:['.']});require('./missing.js');require('./noext');"
+        "require.resolve('./noext',{paths:[]});";
 
     /* Pinned outputs captured from live lexbor_gate_mac and drydock-oxc-gate. */
     static const char default_page_json[] =

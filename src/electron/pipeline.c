@@ -263,22 +263,29 @@ static int parse_paths_array_tail(const char *p) {
     if (*p++ != ':') return -1;
     p = skip_ws(p);
     if (*p++ != '[') return -1;
-    /* Require a closed list of plain string literals inside paths:[...]. */
-    for (;;) {
-        char q;
-        p = skip_ws(p);
-        if (*p == ']') { p++; break; }
-        if (*p != '\'' && *p != '"') return -1;
-        q = *p++;
-        while (*p && *p != q) {
-            if (*p == '\\') return -1;
-            p++;
+    /* Require a non-empty closed list of plain string literals inside paths:[...]. */
+    {
+        int count = 0;
+        for (;;) {
+            char q;
+            size_t qlen = 0;
+            p = skip_ws(p);
+            if (*p == ']') { p++; break; }
+            if (*p != '\'' && *p != '"') return -1;
+            q = *p++;
+            while (*p && *p != q) {
+                if (*p == '\\') return -1;
+                p++;
+                qlen++;
+            }
+            if (*p++ != q || qlen == 0) return -1;
+            count++;
+            p = skip_ws(p);
+            if (*p == ',') { p++; continue; }
+            if (*p == ']') { p++; break; }
+            return -1;
         }
-        if (*p++ != q) return -1;
-        p = skip_ws(p);
-        if (*p == ',') { p++; continue; }
-        if (*p == ']') { p++; break; }
-        return -1;
+        if (count == 0) return -1;
     }
     p = skip_ws(p);
     if (*p == ',') p = skip_ws(p + 1);

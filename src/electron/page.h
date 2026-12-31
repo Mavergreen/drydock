@@ -1,6 +1,6 @@
 /* page.h -- parser-neutral HTML page/script/resource ingestion into eg_graph.
  * Accepts raw UTF-8 byte-span candidates (e.g. from Lexbor v3.0.0), enforces
- * encoding safety and all 11 risk flags, and fails closed on any ambiguity. */
+ * encoding safety and all 14 risk flags, and fails closed on any ambiguity. */
 #ifndef DRYDOCK_ELECTRON_PAGE_H
 #define DRYDOCK_ELECTRON_PAGE_H
 
@@ -25,7 +25,10 @@ enum {
     EPG_FLAG_WEBVIEW              = 1u << 8,
     EPG_FLAG_MALFORMED_SCRIPT_END = 1u << 9,
     EPG_FLAG_UNCLOSED_SCRIPT      = 1u << 10,
-    EPG_FLAG_ALL                  = (1u << 11) - 1u
+    EPG_FLAG_FOREIGN_CONTENT      = 1u << 11,
+    EPG_FLAG_META_CONTENT_TYPE    = 1u << 12,
+    EPG_FLAG_DUPLICATE_SRC        = 1u << 13,
+    EPG_FLAG_ALL                  = (1u << 14) - 1u
 };
 
 typedef enum {

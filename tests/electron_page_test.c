@@ -106,7 +106,7 @@ static void test_stale_bytes_and_encoding(void) {
 }
 static void test_all_risk_flags_fail_closed(void) {
     ej_loaded p = page_loaded("<p>hi</p>");
-    for (unsigned bit = 0; bit < 11; bit++) {
+    for (unsigned bit = 0; bit < 14; bit++) {
         eg_graph g;
         epg_extraction ex;
         epg_result res;
@@ -210,23 +210,32 @@ static void test_review_regressions(void) {
         assert(res.fail_closed && g.nunknown_root == 1);
         eg_free(&g);
     }
-    /* 3. Unknown flag bit >= 11, !ok, truncated, and embedded NUL fail closed. */
+    /* 3. Unknown flag bit >= 14, !ok, truncated, and embedded NUL fail closed. */
     {
         ej_loaded p = page_loaded("<p>hi</p>");
         eg_graph g;
         epg_extraction ex;
         epg_result res;
         memset(&ex, 0, sizeof ex);
-        ex.ok = 1; ex.charset_safe = 1; ex.flags = 1u << 12;
+        ex.ok = 1; ex.charset_safe = 1; ex.flags = 1u << 14;
         setup_page(&g, &p);
         assert(epg_ingest(&g, 10, "file:///f.html", &p, &ex, 1, &res) == EG_ACCEPT);
         assert(res.fail_closed && g.nunknown_root == 1);
-        ex.flags = 0; ex.ok = 0;
+        ex.flags = EPG_FLAG_FOREIGN_CONTENT;
         assert(epg_ingest(&g, 10, "file:///f.html", &p, &ex, 1, &res) == EG_ACCEPT);
         assert(res.fail_closed && g.nunknown_root == 2);
-        ex.ok = 1; ex.truncated = 1;
+        ex.flags = EPG_FLAG_META_CONTENT_TYPE;
         assert(epg_ingest(&g, 10, "file:///f.html", &p, &ex, 1, &res) == EG_ACCEPT);
         assert(res.fail_closed && g.nunknown_root == 3);
+        ex.flags = EPG_FLAG_DUPLICATE_SRC;
+        assert(epg_ingest(&g, 10, "file:///f.html", &p, &ex, 1, &res) == EG_ACCEPT);
+        assert(res.fail_closed && g.nunknown_root == 4);
+        ex.flags = 0; ex.ok = 0;
+        assert(epg_ingest(&g, 10, "file:///f.html", &p, &ex, 1, &res) == EG_ACCEPT);
+        assert(res.fail_closed && g.nunknown_root == 5);
+        ex.ok = 1; ex.truncated = 1;
+        assert(epg_ingest(&g, 10, "file:///f.html", &p, &ex, 1, &res) == EG_ACCEPT);
+        assert(res.fail_closed && g.nunknown_root == 6);
         eg_free(&g);
 
         unsigned char nul_html[4] = {'<', '\0', 'p', '>'};
@@ -257,6 +266,30 @@ static void test_review_regressions(void) {
         setup_page(&g, &p);
         assert(epg_ingest(&g, 10, "file:///o.html", &p, &ex, 1, &res) == EG_ACCEPT);
         assert(res.fail_closed && res.external_added == 0 && g.nunknown_root == 1);
+        eg_free(&g);
+    }
+    /* 5. Entity-encoded external src triggers explicit character-reference refusal. */
+    {
+        const char *html = "<script src=\"a&#46;js\"></script>";
+        ej_loaded p = page_loaded(html);
+        eg_graph g;
+        epg_candidate c;
+        epg_extraction ex;
+        epg_result res;
+        memset(&c, 0, sizeof c);
+        memset(&ex, 0, sizeof ex);
+        c.kind = EPG_CAND_EXTERNAL;
+        c.script_type = EPG_SCRIPT_CLASSIC;
+        c.tag_start = 0; c.tag_end = 7;
+        c.name_start = 8; c.name_end = 11;
+        c.value_start = 13; c.value_end = 21;
+        ex.ok = 1; ex.charset_safe = 1; ex.candidates = &c; ex.n = 1;
+        setup_page(&g, &p);
+        assert(epg_ingest(&g, 10, "file:///ent.html", &p, &ex, 1, &res) == EG_ACCEPT);
+        assert(res.fail_closed && res.external_added == 1 && g.nunknown_root == 1);
+        assert(g.target[0].binding == EG_BIND_UNKNOWN &&
+               !g.source[eg_find_member(&g, 10)].edges_complete && g.graph_incomplete);
+        assert(res.reason && strstr(res.reason, "character reference") != NULL);
         eg_free(&g);
     }
 }

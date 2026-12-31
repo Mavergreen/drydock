@@ -118,6 +118,10 @@ int epg_ingest(eg_graph *g, size_t page_member, const char *page_url,
                 out->fail_closed = 1;
                 out->reason = "Script element has an unrecognized type attribute.";
             }
+            if (vlen && memchr(page_bytes->bytes + c->value_start, '&', vlen) != NULL) {
+                out->fail_closed = 1;
+                out->reason = "External script src contains an HTML character reference.";
+            }
             spec = malloc(vlen + 1);
             if (!spec) return EG_NOMEM;
             if (vlen) memcpy(spec, page_bytes->bytes + c->value_start, vlen);
