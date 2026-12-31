@@ -48,12 +48,46 @@ run_expect utf8 0 \
 # 3b. Inline script with attributes reports exact body span (not attribute text)
 printf '<script type="module">let a = 1;</script>' >"$D/inline_attr.html"
 run_expect inline_attr 0 \
-  '"kind":"inline","tag_start":0,"body_start":22,"body_end":32'
+  '"kind":"inline","script_type":"module","tag_start":0,"body_start":22,"body_end":32'
 
 # 3c. Empty inline script with attributes reports zero-length body
 printf '<script type="module"></script>' >"$D/inline_empty.html"
 run_expect inline_empty 0 \
-  '"kind":"inline","tag_start":0,"body_start":22,"body_end":22'
+  '"kind":"inline","script_type":"module","tag_start":0,"body_start":22,"body_end":22'
+
+# 3d. script_type classification (classic, module, MIME, empty, bool, dup/entity/unknown)
+printf '<script src="a.js"></script>' >"$D/st_none.html"
+run_expect st_none 0 '"script_type":"classic"'
+printf '<script type="" src="a.js"></script>' >"$D/st_empty.html"
+run_expect st_empty 0 '"script_type":"classic"'
+printf '<script type src="a.js"></script>' >"$D/st_bool.html"
+run_expect st_bool 0 '"script_type":"classic"'
+printf '<script type=" TEXT/JavaScript " src="a.js"></script>' >"$D/st_mime.html"
+run_expect st_mime 0 '"script_type":"classic"'
+printf '<script type=" Module " src="a.js"></script>' >"$D/st_mod.html"
+run_expect st_mod 0 '"script_type":"module"'
+printf '<script type="module" type="text/javascript" src="a.js"></script>' >"$D/st_dup.html"
+run_expect st_dup 0 '"script_type":"unknown"'
+printf '<script type="&#x6d;odule" src="a.js"></script>' >"$D/st_ent.html"
+run_expect st_ent 0 '"script_type":"unknown"'
+printf '<script type="text/javascript;charset=utf-8" src="a.js"></script>' >"$D/st_param.html"
+run_expect st_param 0 '"script_type":"unknown"'
+printf '<script type="importmap">{}</script>' >"$D/st_imap.html"
+run_expect st_imap 0 '"script_type":"unknown"'
+printf '<script type="application/json">{}</script>' >"$D/st_json.html"
+run_expect st_json 0 '"script_type":"unknown"'
+printf '<script type="   " src="a.js"></script>' >"$D/st_ws.html"
+run_expect st_ws 0 '"script_type":"unknown"'
+printf '<script type=>x()</script>' >"$D/st_eq.html"
+run_expect st_eq 0 '"kind":"inline","script_type":"classic"'
+printf '<script src="a.js" type="module"></script>' >"$D/st_src_first.html"
+run_expect st_src_first 0 '"script_type":"module","tag_start":0'
+printf '<script>x()</script type="module">' >"$D/st_close_attr.html"
+run_expect st_close_attr 0 '"kind":"inline","script_type":"classic"' '"malformed_script_end":1'
+printf '<script type="module">1</script><script>2</script>' >"$D/st_reset.html"
+run_expect st_reset 0 '"script_type":"module"' '"script_type":"classic"'
+printf '<script type="module" src="a.js" src="b.js"></script>' >"$D/st_dupsrc_mod.html"
+run_expect st_dupsrc_mod 0 '"script_type":"module"' '"duplicate_src":1'
 
 # 4. Duplicate src attribute retained (keep_duplicate_set)
 printf '<!doctype html><script src="a.js" src="b.js"></script>' >"$D/dup.html"

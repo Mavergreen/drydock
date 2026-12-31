@@ -37,6 +37,7 @@ static size_t g_script_tag_start;
 static int g_script_has_src;
 static int g_script_has_body;
 static size_t g_script_body_start;
+static const char *g_script_type;
 static int g_first;
 static int g_saw_noscript;
 static int g_saw_iframe_srcdoc;
@@ -162,6 +163,55 @@ static int eq_ci(const lxb_char_t *a, size_t alen, const char *lit) {
     return alen == blen && strncasecmp((const char *)a, lit, blen) == 0;
 }
 
+static int is_js_mime_essence(const lxb_char_t *s, size_t n) {
+    static const char *const mimes[] = {
+        "application/ecmascript", "application/javascript",
+        "application/x-ecmascript", "application/x-javascript",
+        "text/ecmascript", "text/javascript",
+        "text/javascript1.0", "text/javascript1.1", "text/javascript1.2",
+        "text/javascript1.3", "text/javascript1.4", "text/javascript1.5",
+        "text/jscript", "text/livescript",
+        "text/x-ecmascript", "text/x-javascript"
+    };
+    for (size_t i = 0; i < sizeof(mimes) / sizeof(mimes[0]); i++) {
+        size_t mlen = strlen(mimes[i]);
+        if (n == mlen && strncasecmp((const char *)s, mimes[i], mlen) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static const char *classify_script_type(const lxb_html_token_t *tok) {
+    int type_count = 0;
+    const lxb_html_token_attr_t *type_attr = NULL;
+    for (lxb_html_token_attr_t *a = tok->attr_first; a; a = a->next) {
+        if (!span_ok(a->name_begin, a->name_end)) return "unknown";
+        size_t nlen = (size_t)(a->name_end - a->name_begin);
+        if (!eq_ci(a->name_begin, nlen, "type")) continue;
+        type_count++;
+        if (type_count > 1) return "unknown";
+        type_attr = a;
+    }
+    if (type_count == 0) return "classic";
+    if (!type_attr->value_begin && !type_attr->value_end) return "classic";
+    if (!span_ok(type_attr->value_begin, type_attr->value_end)) return "unknown";
+    const lxb_char_t *s = type_attr->value_begin;
+    size_t n = (size_t)(type_attr->value_end - type_attr->value_begin);
+    /* Only truly empty type="" defaults to classic; whitespace-only is unknown per WHATWG. */
+    if (n == 0) return "classic";
+    /* Fail closed on HTML character references inside type=. */
+    if (memchr(s, '&', n) != NULL) return "unknown";
+    while (n > 0 && (s[0] == ' ' || s[0] == '\t' || s[0] == '\n' || s[0] == '\f' || s[0] == '\r')) {
+        s++;
+        n--;
+    }
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\n' || s[n - 1] == '\f' || s[n - 1] == '\r'))
+        n--;
+    if (eq_ci(s, n, "module")) return "module";
+    if (is_js_mime_essence(s, n)) return "classic";
+    return "unknown";
+}
+
 static int starts_js_url(const lxb_char_t *v, size_t n) {
     size_t i = 0;
     while (i < n && v[i] <= 0x20) i++;
@@ -236,6 +286,7 @@ static lxb_html_token_t *on_token(lxb_html_tokenizer_t *tkz,
         g_script_has_src = 0;
         g_script_has_body = 0;
         g_script_body_start = 0;
+        g_script_type = classify_script_type(tok);
         for (lxb_html_token_attr_t *a = tok->attr_first; a; a = a->next) {
             if (!span_ok(a->name_begin, a->name_end))
                 continue;
@@ -251,8 +302,8 @@ static lxb_html_token_t *on_token(lxb_html_tokenizer_t *tkz,
             size_t ne = (size_t)(a->name_end - g_base);
             size_t vs = span_ok(a->value_begin, a->value_end) ? (size_t)(a->value_begin - g_base) : 0;
             size_t ve = span_ok(a->value_begin, a->value_end) ? (size_t)(a->value_end - g_base) : 0;
-            printf("%s{\"kind\":\"external\",\"tag_start\":%zu,\"tag_end\":%zu,\"name_start\":%zu,\"name_end\":%zu,\"value_start\":%zu,\"value_end\":%zu,\"raw_value\":",
-                   g_first ? "" : ",", tag_start, tag_end, ns, ne, vs, ve);
+            printf("%s{\"kind\":\"external\",\"script_type\":\"%s\",\"tag_start\":%zu,\"tag_end\":%zu,\"name_start\":%zu,\"name_end\":%zu,\"value_start\":%zu,\"value_end\":%zu,\"raw_value\":",
+                   g_first ? "" : ",", g_script_type, tag_start, tag_end, ns, ne, vs, ve);
             json_str(g_base + vs, ve >= vs ? ve - vs : 0);
             putchar('}');
             g_first = 0;
@@ -266,12 +317,13 @@ static lxb_html_token_t *on_token(lxb_html_tokenizer_t *tkz,
             if (end_tag_start >= 2 && g_base[end_tag_start - 2] == '<' && g_base[end_tag_start - 1] == '/')
                 end_tag_start -= 2;
             size_t bs = g_script_has_body ? g_script_body_start : end_tag_start;
-            printf("%s{\"kind\":\"inline\",\"tag_start\":%zu,\"body_start\":%zu,\"body_end\":%zu}",
-                   g_first ? "" : ",", g_script_tag_start, bs, end_tag_start);
+            printf("%s{\"kind\":\"inline\",\"script_type\":\"%s\",\"tag_start\":%zu,\"body_start\":%zu,\"body_end\":%zu}",
+                   g_first ? "" : ",", g_script_type ? g_script_type : "unknown", g_script_tag_start, bs, end_tag_start);
             g_first = 0;
         }
         g_in_script = 0;
         g_script_has_body = 0;
+        g_script_type = NULL;
     }
     return tok;
 }

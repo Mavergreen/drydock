@@ -56,6 +56,24 @@ grep -Fq '"edges_complete":false' "$D/g1.json" || fail "missing fail-closed edge
 grep -Fq '"graph_incomplete":true' "$D/g1.json" || fail "missing graph_incomplete:true"
 grep -Fq '"js_unknown_context":2' "$D/g1.json" || fail "missing Decision 1 js_unknown_context:2 for helper.js and over_2m.js"
 grep -Fq 'HTML document encoding is not proved safe UTF-8.' "$D/g1.json" || fail "missing utf16 encoding fail-closed reason"
+! grep -Fq 'unrecognized type attribute' "$D/g1.json" || fail "unexpected unrecognized type attribute on classic script tags"
+
+# 1b. End-to-end module & unknown script_type through drydock-electron-graph
+MODAPP="$D/ModTypes.app"
+MRES="$MODAPP/Contents/Resources/app"
+mkdir -p "$MRES"
+cp "$APP/Contents/Info.plist" "$MODAPP/Contents/Info.plist"
+printf '{"name":"modtypes","main":"main.js"}\n' >"$MRES/package.json"
+printf "module.exports={};\n" >"$MRES/main.js"
+printf '<!doctype html><meta charset="utf-8"><script type="module" src="m.js"></script>\n' >"$MRES/mod.html"
+printf '<!doctype html><meta charset="utf-8"><script type="importmap">{}</script>\n' >"$MRES/unk.html"
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app" "$MODAPP" >"$D/modtypes.json"
+grep -Fq '"inline_added":0' "$D/modtypes.json" || fail "expected importmap not added (inline_added:0)"
+grep -Fq '"external_added":1' "$D/modtypes.json" || fail "missing modtypes external_added:1"
+grep -Fq 'Inline script has an unrecognized type attribute.' "$D/modtypes.json" || fail "expected importmap unrecognized type attribute"
+! grep -Fq 'Script element has an unrecognized type attribute.' "$D/modtypes.json" || fail "unexpected external unrecognized type attribute on module script"
+! grep -Fq '"edges_complete":true' "$D/modtypes.json" || fail "unexpected edges_complete:true on modtypes.json"
 
 # 2. Fail-closed RFC 8785 JCS ea_report projection
 "$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \

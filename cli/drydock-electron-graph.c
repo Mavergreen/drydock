@@ -200,6 +200,16 @@ static int parse_size_field(json_t *obj, const char *name, size_t *out) {
     return 0;
 }
 
+static epg_script_type parse_script_type(json_t *it) {
+    json_t *tv = it ? json_object_get(it, "script_type") : NULL;
+    const char *ts;
+    if (!tv || !json_is_string(tv)) return EPG_SCRIPT_UNKNOWN;
+    ts = json_string_value(tv);
+    if (strcmp(ts, "classic") == 0) return EPG_SCRIPT_CLASSIC;
+    if (strcmp(ts, "module") == 0) return EPG_SCRIPT_MODULE;
+    return EPG_SCRIPT_UNKNOWN;
+}
+
 static int cli_page_cb(void *ctx, const ej_loaded *page_bytes,
                        const char *page_url, epg_extraction *ex) {
     cli_ctx *c = ctx;
@@ -283,7 +293,7 @@ static int cli_page_cb(void *ctx, const ej_loaded *page_bytes,
             if (!ks) goto done;
             if (strcmp(ks, "external") == 0) {
                 arr[i].kind = EPG_CAND_EXTERNAL;
-                arr[i].script_type = EPG_SCRIPT_UNKNOWN;
+                arr[i].script_type = parse_script_type(it);
                 if (parse_size_field(it, "tag_start", &arr[i].tag_start) != 0 ||
                     parse_size_field(it, "tag_end", &arr[i].tag_end) != 0 ||
                     parse_size_field(it, "name_start", &arr[i].name_start) != 0 ||
@@ -293,7 +303,7 @@ static int cli_page_cb(void *ctx, const ej_loaded *page_bytes,
                     goto done;
             } else if (strcmp(ks, "inline") == 0) {
                 arr[i].kind = EPG_CAND_INLINE;
-                arr[i].script_type = EPG_SCRIPT_UNKNOWN;
+                arr[i].script_type = parse_script_type(it);
                 if (parse_size_field(it, "tag_start", &arr[i].tag_start) != 0 ||
                     parse_size_field(it, "body_start", &arr[i].body_start) != 0 ||
                     parse_size_field(it, "body_end", &arr[i].body_end) != 0)
