@@ -80,8 +80,15 @@ and `tests/objc/import_identity_test.sh` checks the copies against them.
 the zlib licence, stated in the header of each file), and `vendor/utf8proc` is
 utf8proc v2.10.0's `utf8proc.c`, `utf8proc.h`, `utf8proc_data.c` and
 `LICENSE.md` (the MIT licence, with the Unicode data's licence, in
-`LICENSE.md`). Both are unmodified, compiled into `drydockcore`, and written
-only by `scripts/update-vendored.sh`; `components/*/version` pins each commit
+`LICENSE.md`). `vendor/bzip2` is unmodified bzip2 1.0.8 (Julian R. Seward;
+BSD-style licence in `vendor/bzip2/LICENSE`, tarball SHA-256
+`ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269`), containing
+only the library headers and C sources (`bzlib.h`, `bzlib_private.h`,
+`blocksort.c`, `bzlib.c`, `compress.c`, `crctable.c`, `decompress.c`,
+`huffman.c`, `randtable.c`), compiled with `-DBZ_NO_STDIO` into static library
+`drydock_bzip2` and installed with `LICENSE-bzip2`. Both `puff` and `utf8proc`
+are unmodified, compiled into `drydockcore`, and written only by
+`scripts/update-vendored.sh`; `components/*/version` pins each commit
 and the hash of its files.
 
 ## Electron-Converter reference

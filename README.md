@@ -199,9 +199,12 @@ This includes daemons outside app bundles. The same check runs before
 `apply` or `remove` stages any files. A warning alone does not stop the
 operation.
 
-Keep `--root` for staged work. Omitting it selects the running system.
-After a live change, the tool reminds you to rebuild the shared library
-cache and restart. See `man drydock-patch` for details.
+Keep `--root` for staged work. Omitting it selects the running system for
+format 1 manifests. Format 2 grouped sets (`delta`, `replace`, `add` with
+bundled `bzip2 1.0.8` in `small=1` mode) are staged-only and require an
+explicit non-root `--root DIR` (optional `--payload-dir DIR` and `--tx FILE`).
+After a live format 1 change, the tool reminds you to rebuild the shared
+library cache and restart. See `man drydock-patch` for details.
 
 For a read-only report, put `--provenance` before `status`. This staged example uses the synthetic thin fixture from the CLI test and shows only the last two lines of the report.
 

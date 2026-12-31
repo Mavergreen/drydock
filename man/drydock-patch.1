@@ -8,6 +8,9 @@ drydock\-patch \- apply and remove hash-verified, same-size byte patches to Appl
 .B drydock\-patch
 .RI "[\-\-root DIR] \-\-provenance status MANIFEST..."
 .br
+.B drydock\-patch
+.RI "\-\-root DIR [\-\-payload\-dir DIR] [\-\-tx FILE] status|verify|apply|remove V2_MANIFEST"
+.br
 .B drydock\-patch \-\-version
 .SH DESCRIPTION
 \fBdrydock\-patch\fR changes the bytes of Apple\(aqs own Mach-O files, such as the security fixes OS X 10.9 never received, from one \fBMANIFEST\fR per target file.
@@ -68,8 +71,16 @@ Prefixes every target path with \fIDIR\fR.
 This is how the tests run, on a staged tree.
 Without it, the targets are the running system\(aqs own files: see \fBAFTER A CHANGE\fR.
 .TP
+\fB\-\-payload\-dir\fR \fIDIR\fR
+Directory holding payload basenames named by a \fBdrydock\-patch 2\fR manifest (defaults to the manifest\(aqs own directory).
+Refused with format 1 or \fB\-\-provenance\fR.
+.TP
+\fB\-\-tx\fR \fIFILE\fR
+Durable transaction and add-file ownership record for a staged \fBdrydock\-patch 2\fR set (defaults to \fIDIR\fB/.drydock\-d3\-tx\fR).
+Refused with format 1 or \fB\-\-provenance\fR.
+.TP
 \fB\-\-provenance\fR
-Use before \fBstatus\fR for a read-only report.
+Use before \fBstatus\fR for a read-only format 1 report (format 2 is refused).
 After the verb the same word names a manifest.
 .TP
 \fB\-\-version\fR
@@ -154,6 +165,14 @@ Hunks that overlap are refused.
 \fBverify\fR computes the outcome from the result\(aqs load commands, and refuses a manifest that disagrees, or whose slices disagree with each other.
 \fBapply\fR checks the same, and refuses \fBstale\fR as well; \fBverify\fR and \fBremove\fR accept it.
 \fBdrydock\-patch\fR never signs anything.
+.SS Format 2 (staged\-only grouped sets)
+Format \fBdrydock\-patch 2\fR supports reversible size-changing \fBdelta\fR (BSDIFF40 with bundled \fBbzip2 1.0.8\fR in \fBsmall=1\fR mode), whole-file \fBreplace\fR, and owned \fBadd\fR operations in one ordered set with acyclic \fBafter=ID\fR dependencies.
+It requires an explicit non-root \fB\-\-root DIR\fR and accepts one manifest per invocation.
+Payload directives bind plain relative basenames, lengths and SHA-256 digests without reading target or payload files during manifest parsing.
+Enforced bounds are 2 MiB per compressed delta, 16 MiB per source or target file, 1 MiB decoded control stream (multiple of 24 bytes), 64 KiB/stream chunk buffers, and 3 MiB per-stream / 8 MiB aggregate \fBbzip2\fR decoder allocations.
+\fBsignature refresh\fR and \fBstale\fR are refused for \fBapply\fR.
+\fBadd\fR requires \fBbase absent\fR, \fBownership\fR, exclusive no-overwrite creation and matching durable transaction ownership before removal.
+\fB\-\-provenance status\fR remains format 1 only.
 .SH PROVENANCE
 Each readable target has a block on standard output, in argument order.
 Lines contain tab-separated fields.
