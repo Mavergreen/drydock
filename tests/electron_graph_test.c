@@ -5,6 +5,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef EG_TEST_HOOK
+extern void *(*eg_eval_alloc)(size_t);
+static void *no_eval_memory(size_t n) { (void)n; return NULL; }
+#endif
+
 static ej_loaded loaded(const char *text) {
     ej_loaded x;
     memset(&x, 0, sizeof x);
@@ -227,6 +232,41 @@ static void external_binding(void) {
     assert(g.source[eg_find_member(&g, 2)].may_reach);
     eg_free(&g);
 }
+static void unknown_page_root(void) {
+    eg_graph g;
+    ej_loaded a = loaded("A"), b = loaded("B");
+    ej_source s[2] = {file(1, &a, EJ_READY), file(2, &b, EJ_READY)};
+    char reason[] = "URL value cannot be bounded";
+    char place[] = "loadURL(value)";
+    setup(&g, s, 2, 1, EP_OK);
+    cover(&g, 1, &a); cover(&g, 2, &b); eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT && !g.graph_incomplete);
+    assert(!g.source[eg_find_member(&g, 2)].may_reach);
+    assert(eg_add_unknown_root(&g, EG_ROOT_PAGE, ET_NONE, 0, 0,
+                               reason, place) == EG_ACCEPT);
+    reason[0] = '!'; place[0] = '!';
+#ifdef EG_TEST_HOOK
+    eg_eval_alloc = no_eval_memory;
+    assert(eg_evaluate(&g) == EG_NOMEM && g.graph_incomplete && g.outside);
+    assert(g.source[eg_find_member(&g, 2)].may_reach);
+    eg_eval_alloc = malloc;
+#endif
+    assert(eg_evaluate(&g) == EG_ACCEPT && g.graph_incomplete && g.outside);
+    assert(g.source[eg_find_member(&g, 2)].may_reach);
+    assert(g.norigin == 1 && g.origin[0].kind == EG_ORIGIN_ROOT &&
+           g.origin[0].root_kind == EG_ROOT_PAGE &&
+           !strcmp(g.origin[0].reason, "URL value cannot be bounded") &&
+           !strcmp(g.origin[0].place, "loadURL(value)"));
+    eg_free(&g);
+
+    setup(&g, s, 2, 1, EP_OK);
+    cover(&g, 1, &a); cover(&g, 2, &b); eg_roots_qualified(&g);
+    assert(eg_add_unknown_root(&g, EG_ROOT_PAGE, 99, 0, 1,
+                               "invalid source", NULL) == EG_INVALID);
+    assert(eg_evaluate(&g) == EG_ACCEPT && g.graph_incomplete && g.outside);
+    assert(g.source[eg_find_member(&g, 2)].may_reach);
+    eg_free(&g);
+}
 static void split(void) {
     eg_graph g;
     ej_loaded a = loaded("A"), b = loaded("B");
@@ -268,6 +308,7 @@ int main(void) {
     closure_and_unknown();
     missing_bound_target();
     external_binding();
+    unknown_page_root();
     split();
     return 0;
 }

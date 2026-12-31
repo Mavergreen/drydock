@@ -57,13 +57,15 @@ typedef struct {
     eg_binding binding;
 } eg_target;
 typedef struct { size_t member, source; } eg_member_index;
-typedef enum { EG_ORIGIN_MAIN, EG_ORIGIN_SOURCE, EG_ORIGIN_EDGE } eg_origin_kind;
+typedef enum { EG_ORIGIN_MAIN, EG_ORIGIN_SOURCE, EG_ORIGIN_EDGE,
+               EG_ORIGIN_ROOT } eg_origin_kind;
 typedef struct {
     eg_origin_kind kind;
-    size_t source;         /* ET_NONE only for a missing main */
-    size_t start, end;     /* source byte span, if this is an edge */
+    eg_root root_kind;     /* only for EG_ORIGIN_ROOT */
+    size_t source;         /* ET_NONE for missing main or unlocated unknown root */
+    size_t start, end;     /* source byte span for an edge or located root */
     char *reason;          /* owned */
-    char *place;           /* owned missing-main attempt, otherwise NULL */
+    char *place;           /* owned main attempt or unknown-root location */
 } eg_origin;
 typedef struct {
     eg_source *source; size_t nsource, csource;
@@ -71,8 +73,9 @@ typedef struct {
     eg_target *target; size_t ntarget, ctarget;
     eg_member_index *by_member; size_t nmember, cmember;
     eg_origin *origin; size_t norigin, corigin;
+    eg_origin *unknown_root; size_t nunknown_root, cunknown_root;
     char *main_place;
-    int roots_complete, missing_main, outside, graph_incomplete;
+    int roots_complete, missing_main, root_loss, outside, graph_incomplete;
 } eg_graph;
 
 /* An EP_OK main alone is a proved initial root. No inventory row closes root discovery. */
@@ -91,6 +94,12 @@ int eg_add_inline(eg_graph *g, size_t page_member, size_t start, size_t end,
 size_t eg_find_member(const eg_graph *g, size_t member);
 /* Qualifying other root classes is an explicit extraction/evidence gate. */
 int eg_add_root(eg_graph *g, size_t source, eg_root kind, int qualified);
+/* A reachable but unbounded preload/page/worker/child root may reach every
+ * retained member and outside. SOURCE is ET_NONE or the owning source with a
+ * valid byte span. Failed attempts also leave reachability conservative. */
+int eg_add_unknown_root(eg_graph *g, eg_root kind, size_t source,
+                        size_t start, size_t end, const char *reason,
+                        const char *place);
 void eg_roots_qualified(eg_graph *g);
 /* Each accepted fact and coverage verdict must refer to the exact loaded bytes. */
 int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,

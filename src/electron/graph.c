@@ -5,6 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef EG_TEST_HOOK
+void *(*eg_eval_alloc)(size_t) = malloc;
+#define EG_EVAL_ALLOC eg_eval_alloc
+#else
+#define EG_EVAL_ALLOC malloc
+#endif
+
 static int grow(void **p, size_t *cap, size_t need, size_t item, size_t limit) {
     size_t n = *cap ? *cap : 16;
     void *q;
@@ -159,8 +166,12 @@ void eg_free(eg_graph *g) {
         free(g->origin[i].reason);
         free(g->origin[i].place);
     }
+    for (size_t i = 0; i < g->nunknown_root; i++) {
+        free(g->unknown_root[i].reason);
+        free(g->unknown_root[i].place);
+    }
     free(g->source); free(g->edge); free(g->target); free(g->by_member);
-    free(g->origin); free(g->main_place);
+    free(g->origin); free(g->unknown_root); free(g->main_place);
     memset(g, 0, sizeof *g);
 }
 
@@ -245,6 +256,39 @@ int eg_add_root(eg_graph *g, size_t source, eg_root kind, int qualified) {
         kind == EG_ROOT_MAIN || !qualified) return EG_INVALID;
     g->source[source].root = 1;
     g->graph_incomplete = 1;
+    return EG_ACCEPT;
+}
+
+int eg_add_unknown_root(eg_graph *g, eg_root kind, size_t source,
+                        size_t start, size_t end, const char *reason,
+                        const char *place) {
+    eg_origin *o;
+    int rc;
+    if (!g) return EG_INVALID;
+    g->graph_incomplete = 1;
+    if ((unsigned)kind <= EG_ROOT_MAIN || (unsigned)kind > EG_ROOT_CHILD ||
+        !reason || strlen(reason) > 4096 || (place && strlen(place) > 4096) ||
+        (source == ET_NONE ? (start != 0 || end != 0) :
+         (source >= g->nsource || start >= end || end > g->source[source].size))) {
+        g->root_loss = 1;
+        return EG_INVALID;
+    }
+    rc = grow((void **)&g->unknown_root, &g->cunknown_root,
+              g->nunknown_root + 1, sizeof *g->unknown_root, EG_MAX_ORIGINS);
+    if (rc != EG_ACCEPT) { g->root_loss = 1; return rc; }
+    o = &g->unknown_root[g->nunknown_root];
+    memset(o, 0, sizeof *o);
+    o->kind = EG_ORIGIN_ROOT; o->root_kind = kind;
+    o->source = source; o->start = start; o->end = end;
+    o->reason = strdup(reason);
+    o->place = place ? strdup(place) : NULL;
+    if (!o->reason || (place && !o->place)) {
+        free(o->reason); free(o->place);
+        memset(o, 0, sizeof *o);
+        g->root_loss = 1;
+        return EG_NOMEM;
+    }
+    g->nunknown_root++;
     return EG_ACCEPT;
 }
 
@@ -412,6 +456,8 @@ static int origin_cmp(const void *a, const void *b) {
     const eg_origin *x = a, *y = b;
     int d;
     if (x->kind != y->kind) return x->kind < y->kind ? -1 : 1;
+    if (x->kind == EG_ORIGIN_ROOT && x->root_kind != y->root_kind)
+        return x->root_kind < y->root_kind ? -1 : 1;
     if (x->source != y->source) return x->source < y->source ? -1 : 1;
     if (x->start != y->start) return x->start < y->start ? -1 : 1;
     if (x->end != y->end) return x->end < y->end ? -1 : 1;
@@ -439,22 +485,34 @@ int eg_evaluate(eg_graph *g) {
     size_t *queue, read = 0, write = 0;
     int spread = 0, incomplete, rc;
     if (!g) return EG_INVALID;
-    queue = g->nsource ? malloc(g->nsource * sizeof *queue) : NULL;
-    if (g->nsource && !queue) return EG_NOMEM;
+    queue = g->nsource ? EG_EVAL_ALLOC(g->nsource * sizeof *queue) : NULL;
+    if (g->nsource && !queue) {
+        for (size_t i = 0; i < g->nsource; i++) g->source[i].may_reach = 1;
+        g->outside = g->graph_incomplete = 1;
+        return EG_NOMEM;
+    }
     clear_origins(g);
     g->outside = 0;
     g->graph_incomplete = 1;
-    incomplete = !g->roots_complete || g->missing_main;
+    incomplete = !g->roots_complete || g->missing_main ||
+                 g->root_loss || g->nunknown_root != 0;
     if (g->missing_main) {
         rc = add_origin(g, EG_ORIGIN_MAIN, ET_NONE, 0, 0,
                         "The main source is missing or unresolved.", g->main_place);
         if (rc != EG_ACCEPT) goto fail;
     }
+    for (size_t i = 0; i < g->nunknown_root; i++) {
+        eg_origin *root = &g->unknown_root[i];
+        rc = add_origin(g, EG_ORIGIN_ROOT, root->source, root->start,
+                        root->end, root->reason, root->place);
+        if (rc != EG_ACCEPT) goto fail;
+        g->origin[g->norigin - 1].root_kind = root->root_kind;
+    }
     for (size_t i = 0; i < g->nsource; i++) {
         g->source[i].may_reach = g->source[i].root;
         if (g->source[i].root) queue[write++] = i;
     }
-    if (g->missing_main) spread = 1;
+    if (g->missing_main || g->root_loss || g->nunknown_root) spread = 1;
     while (read < write || spread) {
         if (spread) {
             spread = 0;
@@ -497,11 +555,12 @@ int eg_evaluate(eg_graph *g) {
         }
     }
     dedup_origins(g);
-    g->outside = g->norigin != 0;
+    g->outside = g->norigin != 0 || g->root_loss;
     g->graph_incomplete = incomplete || g->outside;
     free(queue);
     return EG_ACCEPT;
 fail:
+    for (size_t i = 0; i < g->nsource; i++) g->source[i].may_reach = 1;
     g->outside = 1;
     g->graph_incomplete = 1;
     free(queue);

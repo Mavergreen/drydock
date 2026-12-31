@@ -948,6 +948,7 @@ set_tests_properties(electron_cwd_failure_test PROPERTIES ENVIRONMENT
   "DRYDOCK_ELECTRON_CWD_TEST=$<TARGET_FILE:electron_cwd_test_cli>")
 add_executable(electron_graph_test tests/electron_graph_test.c src/electron/graph.c)
 target_include_directories(electron_graph_test PRIVATE src)
+target_compile_definitions(electron_graph_test PRIVATE EG_TEST_HOOK)
 set_target_properties(electron_graph_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(electron_graph_test PRIVATE -O2 -Wall -Wextra -Werror)
 if(NOT APPLE)
