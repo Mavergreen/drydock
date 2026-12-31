@@ -672,8 +672,9 @@ static void verify_multi_file_app(void) {
 
     size_t over_n = (size_t)EJA_MAX_JS_BYTES + 1;
     unsigned char *big_js = malloc(over_n);
-    char root[] = "/tmp/dd-e2e-app-XXXXXX";
-    char p_app[256], p_idx[256], p_main[256], p_pre[256], p_hlp[256], p_wrk[256], p_big[256];
+    const char *tmpdir = getenv("TMPDIR");
+    char root[512];
+    char p_app[1024], p_idx[1024], p_main[1024], p_pre[1024], p_hlp[1024], p_wrk[1024], p_big[1024];
     struct stat st;
     et_member m[8];
     et_tree t;
@@ -694,6 +695,11 @@ static void verify_multi_file_app(void) {
     memset(big_js, ' ', over_n);
     big_js[0] = '1'; big_js[1] = ';';
 
+    if (!tmpdir || !tmpdir[0]) tmpdir = "/tmp";
+    {
+        int tn = snprintf(root, sizeof root, "%s/dd-e2e-app-XXXXXX", tmpdir);
+        assert(tn > 0 && (size_t)tn < sizeof root);
+    }
     assert(mkdtemp(root));
     assert(stat(root, &st) == 0);
     {
@@ -858,9 +864,10 @@ int main(void) {
         "{\"kind\":\"computed_require\",\"binding\":\"unresolved\",\"start\":174,\"end\":197}"
         "]}\n";
 
-    char root[] = "/tmp/dd-e2e-XXXXXX";
-    char p_pages[256], p_mods[256], p_here[256], p_helper[256], p_alias[256];
-    char p_case[256], p_noext[256], p_main[256], p_main_m[256], p_e4_entry[256], p_e4_edge[256], p_haz[256];
+    const char *tmpdir = getenv("TMPDIR");
+    char root[512];
+    char p_pages[1024], p_mods[1024], p_here[1024], p_helper[1024], p_alias[1024];
+    char p_case[1024], p_noext[1024], p_main[1024], p_main_m[1024], p_e4_entry[1024], p_e4_edge[1024], p_haz[1024];
     struct stat root_stat;
     et_member m[14];
     et_tree t;
@@ -878,6 +885,11 @@ int main(void) {
     const char *env_p;
     ej_loaded main_loaded;
 
+    if (!tmpdir || !tmpdir[0]) tmpdir = "/tmp";
+    {
+        int tn = snprintf(root, sizeof root, "%s/dd-e2e-XXXXXX", tmpdir);
+        assert(tn > 0 && (size_t)tn < sizeof root);
+    }
     assert(mkdtemp(root));
     assert(stat(root, &root_stat) == 0);
     snprintf(p_pages, sizeof p_pages, "%s/pages", root);

@@ -91,11 +91,19 @@ grep -Fq '"resolve_paths_opt_fails_rel"' "$D/e4.json" || fail "missing e4 resolv
 grep -Fq '"pages_resolver_refused":2' "$D/xhost.json" || fail "missing xhost pages_resolver_refused:2"
 grep -Fq '"cross_host_case_ambiguous"' "$D/xhost.json" || fail "missing xhost cross_host_case_ambiguous quirk"
 
-# 4c. --resolver e28 runs cleanly and reports cross_host_case_ambiguous
+# 4c. --resolver e28 runs cleanly and reports its measured quirk flags
 "$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
   --app-path "Contents/Resources/app" --resolver e28 "$APP" >"$D/e28.json"
 grep -Fq '"cross_host_case_ambiguous"' "$D/e28.json" || fail "missing e28 cross_host_case_ambiguous quirk"
+grep -Fq '"no_import_meta_resolve"' "$D/e28.json" || fail "missing e28 no_import_meta_resolve quirk"
 ! grep -Fq '"edges_complete":true' "$D/e28.json" || fail "unexpected edges_complete:true on e28.json"
+
+# 4d. --resolver e44 runs cleanly and reports its measured quirk flags
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app" --resolver e44 "$APP" >"$D/e44.json"
+grep -Fq '"cross_host_case_ambiguous"' "$D/e44.json" || fail "missing e44 cross_host_case_ambiguous quirk"
+grep -Fq '"import_meta_resolve_nonexistent"' "$D/e44.json" || fail "missing e44 import_meta_resolve_nonexistent quirk"
+! grep -Fq '"edges_complete":true' "$D/e44.json" || fail "unexpected edges_complete:true on e44.json"
 
 # 5. Unknown or missing --resolver value exits rc=2
 rc=0
@@ -109,12 +117,10 @@ rc=0
 
 if [ -n "$DUMP" ]; then
   {
-    printf '=== piece3 ===\n'
-    cat "$D/g1.json"
-    printf '=== ea ===\n'
-    cat "$D/ea1.json"
-    printf '=== huge ===\n'
-    cat "$D/huge.json"
+    for f in g1.json ea1.json huge.json e4.json xhost.json e28.json e44.json; do
+      printf '=== %s ===\n' "$f"
+      cat "$D/$f"
+    done
   } >"$DUMP"
 fi
 
