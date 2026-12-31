@@ -314,6 +314,48 @@ grep -Fq '"js_complete":3' "$D/esmprop.json" || fail "esmprop js_complete != 3"
 grep -Fq '"js_unknown_context":2' "$D/esmprop.json" || fail "esmprop js_unknown_context != 2"
 grep -Fq '"graph_incomplete":true' "$D/esmprop.json" || fail "esmprop graph_incomplete:true"
 ! grep -Fq '"edges_complete":true' "$D/esmprop.json" || fail "unexpected edges_complete:true on esmprop.json"
+grep -Fq '"local_unresolved":{"count":1,"items":["./unguessed"],"truncated":false,"unique":1}' "$D/esmprop.err" || fail "missing esmprop local_unresolved ./unguessed"
+grep -Fq '"bare_package":{"count":1,"items":["bare-pkg"],"truncated":false,"unique":1}' "$D/esmprop.err" || fail "missing esmprop bare_package bare-pkg"
+grep -Fq '"refused_hazard_or_symlink":{"count":1,"items":["./a%20b.mjs"],"truncated":false,"unique":1}' "$D/esmprop.err" || fail "missing esmprop refused ./a%20b.mjs"
+
+# 7d. Structured propagation frontier classification (diagnostic only, never closes completeness)
+FRAPP="$D/Frontier.app"
+FRES="$FRAPP/Contents/Resources/app"
+mkdir -p "$FRES"
+cp "$APP/Contents/Info.plist" "$FRAPP/Contents/Info.plist"
+printf '{"name":"frontier","main":"main.js"}\n' >"$FRES/package.json"
+cat >"$FRES/main.js" <<'EOF'
+const p = require('node:path');
+const nx = require('node:nonexistent');
+const emptyNode = require('node:');
+const wsNode = require('node: fs');
+const up = require('NODE:path');
+const fileUrl = require('FILE:/foo');
+const dataUrl = require('DATA:text/plain,x');
+const dot = require('.');
+const dotdot = require('..');
+const el = require('electron');
+const sc = require('@scope/pkg');
+const ws = require('ws');
+const dy = import('./dyn.js');
+const sh = (() => { let require = p; return require('node:fs'); })();
+const miss = require('./missing.js');
+const dup = require('ws');
+EOF
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app" "$FRAPP" >"$D/frontier.json" 2>"$D/frontier.err"
+grep -Fq '"schema":"drydock.electron.cli.frontier.v1"' "$D/frontier.err" || fail "missing frontier schema"
+grep -Fq '"node_prefixed":{"count":2,"items":["node:nonexistent","node:path"],"truncated":false,"unique":2}' "$D/frontier.err" || fail "bad node_prefixed bucket"
+grep -Fq '"electron_builtin":{"count":1,"items":["electron"],"truncated":false,"unique":1}' "$D/frontier.err" || fail "bad electron_builtin bucket"
+grep -Fq '"bare_package":{"count":4,"items":["@scope/pkg","NODE:path","ws"],"truncated":false,"unique":3}' "$D/frontier.err" || fail "bad bare_package bucket"
+grep -Fq '"dynamic_import":{"count":1,"items":["./dyn.js"],"truncated":false,"unique":1}' "$D/frontier.err" || fail "bad dynamic_import bucket"
+grep -Fq '"local_unresolved":{"count":1,"items":["./missing.js"],"truncated":false,"unique":1}' "$D/frontier.err" || fail "bad local_unresolved bucket"
+grep -Fq '"esm_static_unfollowed":{"count":0,"items":[],"truncated":false,"unique":0}' "$D/frontier.err" || fail "bad esm_static_unfollowed bucket"
+grep -Fq '"refused_hazard_or_symlink":{"count":2,"items":[".",".."],"truncated":false,"unique":2}' "$D/frontier.err" || fail "bad refused . and .. bucket"
+grep -Fq '"shadowed_or_unresolved_binding":{"count":5,"items":["DATA:text/plain,x","FILE:/foo","node:","node: fs","node:fs"],"truncated":false,"unique":5}' "$D/frontier.err" || fail "bad shadowed_or_unresolved_binding bucket"
+grep -Fq '"edges_complete":false' "$D/frontier.json" || fail "frontier edges_complete must stay false"
+! grep -Fq '"edges_complete":true' "$D/frontier.json" || fail "unexpected edges_complete:true on frontier.json"
+grep -Fq '"graph_incomplete":true' "$D/frontier.json" || fail "frontier graph_incomplete must stay true"
 
 if [ -n "$DUMP" ]; then
   {

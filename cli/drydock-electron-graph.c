@@ -31,9 +31,28 @@
 #define CLI_PROP_MAX_HOPS  16u
 #define CLI_PROP_MAX_SPEC  4096u
 #define CLI_PROP_MAX_SEGS  256u
+#define CLI_FRONTIER_MAX_UNIQUE 64u
 
 #define PROP_BIT_CJS       1u
 #define PROP_BIT_MOD       2u
+
+typedef struct {
+    size_t count;
+    int truncated;
+    char *items[CLI_FRONTIER_MAX_UNIQUE];
+    size_t nitems;
+} frontier_bucket;
+
+typedef struct {
+    frontier_bucket node_prefixed;
+    frontier_bucket electron_builtin;
+    frontier_bucket bare_package;
+    frontier_bucket local_unresolved;
+    frontier_bucket dynamic_import;
+    frontier_bucket esm_static_unfollowed;
+    frontier_bucket shadowed_or_unresolved_binding;
+    frontier_bucket refused_hazard_or_symlink;
+} prop_frontier;
 
 typedef struct {
     size_t member;
@@ -57,6 +76,7 @@ typedef struct {
     size_t hazard_skipped;
     size_t skipped_unresolvable;
     int limit_hit;
+    prop_frontier frontier;
 } prop_state;
 
 typedef struct {
@@ -577,9 +597,106 @@ static const char *main_state_name(ep_main st) {
     return "unknown";
 }
 
+static void frontier_bucket_free(frontier_bucket *b) {
+    size_t i;
+    for (i = 0; i < b->nitems; i++) free(b->items[i]);
+    memset(b, 0, sizeof *b);
+}
+
+static void frontier_free(prop_frontier *f) {
+    frontier_bucket_free(&f->node_prefixed);
+    frontier_bucket_free(&f->electron_builtin);
+    frontier_bucket_free(&f->bare_package);
+    frontier_bucket_free(&f->local_unresolved);
+    frontier_bucket_free(&f->dynamic_import);
+    frontier_bucket_free(&f->esm_static_unfollowed);
+    frontier_bucket_free(&f->shadowed_or_unresolved_binding);
+    frontier_bucket_free(&f->refused_hazard_or_symlink);
+}
+
+static int cmp_cstr_ptr(const void *a, const void *b) {
+    const char *const *x = a;
+    const char *const *y = b;
+    return strcmp(*x, *y);
+}
+
+static int frontier_add(frontier_bucket *b, const char *spec) {
+    size_t i;
+    char *dup;
+    b->count++;
+    if (!spec || !spec[0]) return 0;
+    for (i = 0; i < b->nitems; i++) {
+        if (strcmp(b->items[i], spec) == 0) return 0;
+    }
+    if (b->nitems >= CLI_FRONTIER_MAX_UNIQUE) {
+        b->truncated = 1;
+        return 0;
+    }
+    dup = strdup(spec);
+    if (!dup) return -1;
+    b->items[b->nitems++] = dup;
+    return 0;
+}
+
+static json_t *frontier_bucket_to_json(frontier_bucket *b) {
+    json_t *obj = json_object();
+    json_t *arr = json_array();
+    size_t i;
+    if (!obj || !arr) {
+        if (obj) json_decref(obj);
+        if (arr) json_decref(arr);
+        return NULL;
+    }
+    if (b->nitems > 1)
+        qsort(b->items, b->nitems, sizeof b->items[0], cmp_cstr_ptr);
+    for (i = 0; i < b->nitems; i++) {
+        json_t *jv = json_string(b->items[i]);
+        if (!jv) jv = json_string("<non-utf8>");
+        if (!jv || json_array_append_new(arr, jv) != 0) {
+            json_decref(arr);
+            json_decref(obj);
+            return NULL;
+        }
+    }
+    /* json_object_set_new always steals arr on both success and error. */
+    if (json_object_set_new(obj, "items", arr) != 0 ||
+        json_object_set_new(obj, "count", json_integer((json_int_t)b->count)) != 0 ||
+        json_object_set_new(obj, "unique", json_integer((json_int_t)b->nitems)) != 0 ||
+        json_object_set_new(obj, "truncated", json_boolean(b->truncated)) != 0) {
+        json_decref(obj);
+        return NULL;
+    }
+    return obj;
+}
+
+static void emit_frontier_stderr(prop_frontier *f) {
+    json_t *root = json_object();
+    char *s = NULL;
+    if (!root) return;
+    if (json_object_set_new(root, "schema", json_string("drydock.electron.cli.frontier.v1")) != 0 ||
+        json_object_set_new(root, "node_prefixed", frontier_bucket_to_json(&f->node_prefixed)) != 0 ||
+        json_object_set_new(root, "electron_builtin", frontier_bucket_to_json(&f->electron_builtin)) != 0 ||
+        json_object_set_new(root, "bare_package", frontier_bucket_to_json(&f->bare_package)) != 0 ||
+        json_object_set_new(root, "local_unresolved", frontier_bucket_to_json(&f->local_unresolved)) != 0 ||
+        json_object_set_new(root, "dynamic_import", frontier_bucket_to_json(&f->dynamic_import)) != 0 ||
+        json_object_set_new(root, "esm_static_unfollowed", frontier_bucket_to_json(&f->esm_static_unfollowed)) != 0 ||
+        json_object_set_new(root, "shadowed_or_unresolved_binding", frontier_bucket_to_json(&f->shadowed_or_unresolved_binding)) != 0 ||
+        json_object_set_new(root, "refused_hazard_or_symlink", frontier_bucket_to_json(&f->refused_hazard_or_symlink)) != 0) {
+        json_decref(root);
+        return;
+    }
+    s = json_dumps(root, JSON_COMPACT | JSON_SORT_KEYS);
+    if (s) {
+        fprintf(stderr, "drydock-electron-graph: frontier: %s\n", s);
+        free(s);
+    }
+    json_decref(root);
+}
+
 static void prop_free(prop_state *ps) {
     size_t i;
     if (!ps) return;
+    frontier_free(&ps->frontier);
     free(ps->ctx_mask);
     free(ps->visited);
     for (i = 0; i < ps->ncache; i++) free(ps->cache[i].json);
@@ -638,8 +755,7 @@ static int has_exact_ext(const char *path, const char *ext) {
     return plen > elen && strcmp(path + plen - elen, ext) == 0;
 }
 
-static int extract_plain_spec(const uint8_t *bytes, size_t start, size_t end,
-                              eg_context_kind ctx,
+static int extract_quoted_any(const uint8_t *bytes, size_t start, size_t end,
                               char *out, size_t out_cap) {
     uint8_t q;
     size_t i, n;
@@ -650,13 +766,54 @@ static int extract_plain_spec(const uint8_t *bytes, size_t start, size_t end,
     if (n == 0 || n > CLI_PROP_MAX_SPEC || n + 1 > out_cap) return -1;
     for (i = 0; i < n; i++) {
         uint8_t c = bytes[start + 1 + i];
-        if (c < 0x20 || c == 0x7f || c == '\\' || c == '?' || c == '#' || c == q)
-            return -1;
-        if (ctx == EG_CTX_MODULE && c == '%')
+        if (c < 0x20 || c == 0x7f || c == '\\' || c == q)
             return -1;
         out[i] = (char)c;
     }
     out[n] = '\0';
+    return 0;
+}
+
+/* Case-sensitive check for "node:" followed by a non-empty name with no
+ * whitespace, backslash, or control bytes. Diagnostic only: never proves a
+ * specifier is a valid builtin for an unmeasured Node/Electron version. */
+static int is_valid_node_prefixed(const char *s) {
+    const char *p;
+    if (!s || strncmp(s, "node:", 5) != 0 || s[5] == '\0') return 0;
+    for (p = s + 5; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c <= 0x20 || c == 0x7f || c == '\\') return 0;
+    }
+    return 1;
+}
+
+static int ascii_starts_ci(const char *s, const char *pfx) {
+    for (; *pfx; s++, pfx++) {
+        unsigned char a = (unsigned char)*s, b = (unsigned char)*pfx;
+        if (a >= 'A' && a <= 'Z') a = (unsigned char)(a + ('a' - 'A'));
+        if (b >= 'A' && b <= 'Z') b = (unsigned char)(b + ('a' - 'A'));
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
+static int has_non_node_url_scheme(const char *s) {
+    if (!s) return 0;
+    if (strstr(s, "://") != NULL) return 1;
+    return ascii_starts_ci(s, "file:") || ascii_starts_ci(s, "data:") ||
+           ascii_starts_ci(s, "http:") || ascii_starts_ci(s, "https:") ||
+           ascii_starts_ci(s, "blob:") || ascii_starts_ci(s, "about:") ||
+           ascii_starts_ci(s, "javascript:");
+}
+
+static int extract_plain_spec(const uint8_t *bytes, size_t start, size_t end,
+                              eg_context_kind ctx,
+                              char *out, size_t out_cap) {
+    size_t n;
+    if (extract_quoted_any(bytes, start, end, out, out_cap) != 0) return -1;
+    n = strlen(out);
+    if (strchr(out, '?') || strchr(out, '#')) return -1;
+    if (ctx == EG_CTX_MODULE && strchr(out, '%')) return -1;
     if (!(strncmp(out, "./", 2) == 0 || strncmp(out, "../", 3) == 0))
         return -1;
     if (out[n - 1] == '/') return -1;
@@ -1062,6 +1219,11 @@ static int run_propagation(const et_tree *tree, const ej_inventory *inv,
         }
         if (has_hazard) {
             ps->hazard_skipped++;
+            if (frontier_add(&ps->frontier.refused_hazard_or_symlink, src->path) != 0) {
+                json_decref(root);
+                ej_loaded_free(&loaded);
+                goto done;
+            }
             json_decref(root);
             ej_loaded_free(&loaded);
             continue;
@@ -1083,25 +1245,96 @@ static int run_propagation(const et_tree *tree, const ej_inventory *inv,
             uint8_t other = (cur.ctx == EG_CTX_MODULE) ? PROP_BIT_CJS : PROP_BIT_MOD;
             int rrc;
 
-            if (strcmp(bs, "bound") != 0) continue;
-            if (cur.ctx == EG_CTX_COMMONJS) {
-                if (strcmp(ks, "require") != 0) continue;
-            } else {
-                if (strcmp(ks, "import") != 0 && strcmp(ks, "export_from") != 0)
-                    continue;
-            }
-            if (extract_plain_spec(loaded.bytes, (size_t)a, (size_t)b,
-                                   cur.ctx, spec, sizeof spec) != 0)
+            if (strcmp(ks, "dynamic_import") == 0) {
+                const char *lbl = extract_quoted_any(loaded.bytes, (size_t)a, (size_t)b,
+                                                     spec, sizeof spec) == 0 ? spec : "<non-literal>";
+                if (frontier_add(&ps->frontier.dynamic_import, lbl) != 0) {
+                    json_decref(root); ej_loaded_free(&loaded); goto done;
+                }
                 continue;
+            }
+            if (strcmp(ks, "import") == 0 || strcmp(ks, "export_from") == 0) {
+                if (strcmp(bs, "bound") != 0) {
+                    const char *lbl = extract_quoted_any(loaded.bytes, (size_t)a, (size_t)b,
+                                                         spec, sizeof spec) == 0 ? spec : "<non-literal>";
+                    if (frontier_add(&ps->frontier.shadowed_or_unresolved_binding, lbl) != 0) {
+                        json_decref(root); ej_loaded_free(&loaded); goto done;
+                    }
+                    continue;
+                }
+                if (cur.ctx != EG_CTX_MODULE) {
+                    const char *lbl = extract_quoted_any(loaded.bytes, (size_t)a, (size_t)b,
+                                                         spec, sizeof spec) == 0 ? spec : "<non-literal>";
+                    if (frontier_add(&ps->frontier.esm_static_unfollowed, lbl) != 0) {
+                        json_decref(root); ej_loaded_free(&loaded); goto done;
+                    }
+                    continue;
+                }
+            } else if (strcmp(ks, "require") == 0) {
+                if (strcmp(bs, "bound") != 0 || cur.ctx != EG_CTX_COMMONJS) {
+                    const char *lbl = extract_quoted_any(loaded.bytes, (size_t)a, (size_t)b,
+                                                         spec, sizeof spec) == 0 ? spec : "<non-literal>";
+                    if (frontier_add(&ps->frontier.shadowed_or_unresolved_binding, lbl) != 0) {
+                        json_decref(root); ej_loaded_free(&loaded); goto done;
+                    }
+                    continue;
+                }
+            } else if (strcmp(ks, "require_resolve") == 0 ||
+                       strcmp(ks, "require_resolve_opts") == 0 ||
+                       strcmp(ks, "create_require") == 0 ||
+                       strcmp(ks, "computed_require") == 0 ||
+                       strcmp(ks, "worker") == 0 ||
+                       strcmp(ks, "import_scripts") == 0 ||
+                       strcmp(ks, "service_worker") == 0) {
+                const char *lbl = extract_quoted_any(loaded.bytes, (size_t)a, (size_t)b,
+                                                     spec, sizeof spec) == 0 ? spec : ks;
+                if (frontier_add(&ps->frontier.shadowed_or_unresolved_binding, lbl) != 0) {
+                    json_decref(root); ej_loaded_free(&loaded); goto done;
+                }
+                continue;
+            } else {
+                continue;
+            }
+
+            /* Bound require (CJS) or bound import/export_from (ESM): classify non-relative specs strictly. */
+            if (extract_plain_spec(loaded.bytes, (size_t)a, (size_t)b,
+                                   cur.ctx, spec, sizeof spec) != 0) {
+                int f_rc = 0;
+                if (extract_quoted_any(loaded.bytes, (size_t)a, (size_t)b,
+                                       spec, sizeof spec) != 0) {
+                    f_rc = frontier_add(&ps->frontier.shadowed_or_unresolved_binding, "<non-literal>");
+                } else if (is_valid_node_prefixed(spec)) {
+                    f_rc = frontier_add(&ps->frontier.node_prefixed, spec);
+                } else if (strcmp(spec, "electron") == 0) {
+                    f_rc = frontier_add(&ps->frontier.electron_builtin, spec);
+                } else if (strncmp(spec, "node:", 5) == 0 || spec[0] == '/' ||
+                           has_non_node_url_scheme(spec)) {
+                    f_rc = frontier_add(&ps->frontier.shadowed_or_unresolved_binding, spec);
+                } else if (strncmp(spec, "./", 2) == 0 || strncmp(spec, "../", 3) == 0 ||
+                           strcmp(spec, ".") == 0 || strcmp(spec, "..") == 0) {
+                    f_rc = frontier_add(&ps->frontier.refused_hazard_or_symlink, spec);
+                } else {
+                    f_rc = frontier_add(&ps->frontier.bare_package, spec);
+                }
+                if (f_rc != 0) { json_decref(root); ej_loaded_free(&loaded); goto done; }
+                continue;
+            }
             if (resolve_rel_path(src->path, spec, root_prefix,
                                  resolved, sizeof resolved) != 0) {
                 ps->skipped_unresolvable++;
+                if (frontier_add(&ps->frontier.refused_hazard_or_symlink, spec) != 0) {
+                    json_decref(root); ej_loaded_free(&loaded); goto done;
+                }
                 continue;
             }
             rrc = resolve_prop_target(tree, inv, idx, nidx, resolved, cur.ctx,
                                       &tmember, &tinv);
             if (rrc <= 0) {
                 ps->skipped_unresolvable++;
+                if (frontier_add(rrc < 0 ? &ps->frontier.refused_hazard_or_symlink
+                                         : &ps->frontier.local_unresolved, spec) != 0) {
+                    json_decref(root); ej_loaded_free(&loaded); goto done;
+                }
                 continue;
             }
             if (tmember == ps->entry_member && cur.ctx != ps->entry_ctx) {
@@ -1308,6 +1541,7 @@ int main(int argc, char **argv) {
                     "skipped_unresolvable=%zu, limit_hit=%d)\n",
                     prop.files_discovered, prop.edges_followed, prop.conflicts,
                     prop.hazard_skipped, prop.skipped_unresolvable, prop.limit_hit);
+            emit_frontier_stderr(&prop.frontier);
         } else {
             fprintf(stderr,
                     "drydock-electron-graph: note: skipping context propagation "
