@@ -501,7 +501,7 @@ static int add_fact_impl(eg_graph *g, size_t source, const ej_loaded *bytes,
     int rc, unknown = 0, external_unread = 0, resource_limited = 0, was_complete;
     if (!g || source >= g->nsource) return EG_INVALID;
     if (!fact || !qualified || !matches(&g->source[source], bytes) ||
-        fact->call > EG_CHILD || (unsigned)fact->subtype > EG_SUB_SERVICE_WORKER ||
+        fact->call > EG_CHILD || (unsigned)fact->subtype > EG_SUB_COMPUTED_REQUIRE ||
         fact->start >= fact->end || fact->end > bytes->n) {
         g->source[source].edges_complete = 0;
         g->graph_incomplete = 1;

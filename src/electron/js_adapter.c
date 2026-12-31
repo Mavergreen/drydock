@@ -36,7 +36,11 @@ static int valid_kind_binding(const char *kind, const char *bind) {
         !strcmp(kind, "create_require") ||
         !strcmp(kind, "worker") ||
         !strcmp(kind, "import_scripts") ||
-        !strcmp(kind, "service_worker"))
+        !strcmp(kind, "service_worker") ||
+        !strcmp(kind, "eval") ||
+        !strcmp(kind, "function_ctor") ||
+        !strcmp(kind, "with_stmt") ||
+        !strcmp(kind, "computed_require"))
         return !strcmp(bind, "unresolved");
     return 0;
 }
@@ -44,7 +48,8 @@ static int valid_kind_binding(const char *kind, const char *bind) {
 static eg_call call_for_kind(const char *kind) {
     if (!strcmp(kind, "import") || !strcmp(kind, "export_from"))
         return EG_STATIC_IMPORT;
-    if (!strcmp(kind, "dynamic_import"))
+    if (!strcmp(kind, "dynamic_import") || !strcmp(kind, "eval") ||
+        !strcmp(kind, "function_ctor") || !strcmp(kind, "with_stmt"))
         return EG_DYNAMIC_IMPORT;
     if (!strcmp(kind, "worker") || !strcmp(kind, "service_worker") ||
         !strcmp(kind, "import_scripts"))
@@ -63,6 +68,10 @@ static eg_loader_subtype subtype_for_kind(const char *kind) {
     if (!strcmp(kind, "worker")) return EG_SUB_WORKER;
     if (!strcmp(kind, "import_scripts")) return EG_SUB_IMPORT_SCRIPTS;
     if (!strcmp(kind, "service_worker")) return EG_SUB_SERVICE_WORKER;
+    if (!strcmp(kind, "eval")) return EG_SUB_EVAL;
+    if (!strcmp(kind, "function_ctor")) return EG_SUB_FUNCTION_CTOR;
+    if (!strcmp(kind, "with_stmt")) return EG_SUB_WITH_STMT;
+    if (!strcmp(kind, "computed_require")) return EG_SUB_COMPUTED_REQUIRE;
     return EG_SUB_NONE;
 }
 
@@ -208,6 +217,10 @@ int eja_ingest_json(eg_graph *g, size_t source_view, const ej_loaded *bytes,
         else if (!strcmp(kind, "worker")) out->worker_sites++;
         else if (!strcmp(kind, "import_scripts")) out->import_scripts_sites++;
         else if (!strcmp(kind, "service_worker")) out->service_worker_sites++;
+        else if (!strcmp(kind, "eval")) out->eval_sites++;
+        else if (!strcmp(kind, "function_ctor")) out->function_ctor_sites++;
+        else if (!strcmp(kind, "with_stmt")) out->with_stmt_sites++;
+        else if (!strcmp(kind, "computed_require")) out->computed_require_sites++;
     }
 
     json_decref(root);

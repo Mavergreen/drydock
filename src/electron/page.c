@@ -28,10 +28,11 @@ static int fail_page(eg_graph *g, size_t page_index, epg_result *out,
                      const char *reason, const char *place) {
     int rc;
     out->fail_closed = 1;
-    out->reason = reason;
+    if (!out->reason)
+        out->reason = reason;
     g->source[page_index].edges_complete = 0;
     g->graph_incomplete = 1;
-    rc = eg_add_unknown_root(g, EG_ROOT_PAGE, ET_NONE, 0, 0, reason, place);
+    rc = eg_add_unknown_root(g, EG_ROOT_PAGE, ET_NONE, 0, 0, out->reason, place);
     return rc == EG_NOMEM ? EG_NOMEM : EG_ACCEPT;
 }
 
@@ -116,11 +117,13 @@ int epg_ingest(eg_graph *g, size_t page_member, const char *page_url,
             if (c->script_type != EPG_SCRIPT_CLASSIC &&
                 c->script_type != EPG_SCRIPT_MODULE) {
                 out->fail_closed = 1;
-                out->reason = "Script element has an unrecognized type attribute.";
+                if (!out->reason)
+                    out->reason = "Script element has an unrecognized type attribute.";
             }
             if (vlen && memchr(page_bytes->bytes + c->value_start, '&', vlen) != NULL) {
                 out->fail_closed = 1;
-                out->reason = "External script src contains an HTML character reference.";
+                if (!out->reason)
+                    out->reason = "External script src contains an HTML character reference.";
             }
             spec = malloc(vlen + 1);
             if (!spec) return EG_NOMEM;
@@ -144,7 +147,8 @@ int epg_ingest(eg_graph *g, size_t page_member, const char *page_url,
             if (c->script_type != EPG_SCRIPT_CLASSIC &&
                 c->script_type != EPG_SCRIPT_MODULE) {
                 out->fail_closed = 1;
-                out->reason = "Inline script has an unrecognized type attribute.";
+                if (!out->reason)
+                    out->reason = "Inline script has an unrecognized type attribute.";
                 continue;
             }
             if (c->body_start == c->body_end) continue;

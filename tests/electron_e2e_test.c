@@ -62,6 +62,8 @@ typedef struct {
     size_t esm_json_len;
     const char *resolve_opts_json;
     size_t resolve_opts_json_len;
+    const char *hazards_json;
+    size_t hazards_json_len;
     epg_candidate cands[16];
 } e2e_ctx;
 
@@ -174,6 +176,9 @@ static int e2e_js_cb(void *vctx, const ej_source *src, const ej_loaded *bytes,
     } else if (src->member == 11 && context == EG_CTX_COMMONJS) {
         raw = ctx->resolve_opts_json;
         len = ctx->resolve_opts_json_len;
+    } else if (src->member == 13 && context == EG_CTX_COMMONJS) {
+        raw = ctx->hazards_json;
+        len = ctx->hazards_json_len;
     } else {
         return -1;
     }
@@ -490,6 +495,61 @@ static void verify_pipeline_resolver_edge_cases(const et_tree *t,
     eg_free(&g);
 }
 
+static eg_context_kind e4_hazards_ctx(void *ctx, const ej_source *src) {
+    (void)ctx;
+    return src->member == 13 ? EG_CTX_COMMONJS : EG_CTX_UNKNOWN;
+}
+
+static void verify_pipeline_hazards(const et_tree *t, const ej_source *src13,
+                                    e2e_ctx *ctx) {
+    ej_inventory inv;
+    ep_payload payload;
+    er_profile e44 = { ER_VER_44, ER_CASE_SENSITIVE, 0, 0 };
+    epl_opts opts;
+    eg_graph g;
+    epl_summary sum;
+    size_t view, count = 0;
+    int saw_eval = 0, saw_fn = 0, saw_with = 0, saw_creq = 0;
+
+    memset(&inv, 0, sizeof inv);
+    inv.source = (ej_source *)src13;
+    inv.n = 1;
+    inv.graph_incomplete = 1;
+    memset(&payload, 0, sizeof payload);
+    payload.main = 13;
+    payload.main_state = EP_OK;
+    memset(&opts, 0, sizeof opts);
+    opts.tree = t;
+    opts.payload = &payload;
+    opts.inventory = &inv;
+    opts.read_limit = (size_t)64 << 20;
+    opts.context_cb = e4_hazards_ctx;
+    opts.js_cb = e2e_js_cb;
+    opts.js_ctx = ctx;
+    opts.resolver_profile = &e44;
+    opts.app_path = "app";
+
+    assert(epl_run(&opts, &g, &sum) == EG_ACCEPT);
+    assert(sum.js_processed == 1 && sum.js_complete == 1 && sum.js_failed == 0);
+    assert(sum.edges_ambiguous_or_unverified == 10 &&
+           sum.edges_resolved_by_rule == 0 && sum.edges_missing == 0 &&
+           sum.edges_resolve_load_mismatch == 0 && sum.edges_url_only_unproven == 0);
+    assert(sum.graph_incomplete == 1 && sum.outside == 1);
+    view = eg_find_context(&g, 13, EG_CTX_COMMONJS, NULL);
+    assert(view != ET_NONE && g.source[view].edges_complete == 0);
+    for (size_t e = g.source[view].first_edge; e != ET_NONE; e = g.edge[e].next) {
+        assert(g.edge[e].unknown == 1);
+        assert(g.target[g.edge[e].first_candidate].binding == EG_BIND_UNKNOWN);
+        if (g.edge[e].subtype == EG_SUB_EVAL) saw_eval++;
+        else if (g.edge[e].subtype == EG_SUB_FUNCTION_CTOR) saw_fn++;
+        else if (g.edge[e].subtype == EG_SUB_WITH_STMT) saw_with++;
+        else if (g.edge[e].subtype == EG_SUB_COMPUTED_REQUIRE) saw_creq++;
+        count++;
+    }
+    assert(count == 10 && saw_eval == 3 && saw_fn == 2 && saw_with == 1 && saw_creq == 4);
+    eg_free(&g);
+}
+
 int main(void) {
     /* Exact pinned bytes from resolver-controls/ plus minimal CJS/ESM probes. */
     static const char here_html[] =
@@ -503,6 +563,11 @@ int main(void) {
     static const char e4_edge_js[] =
         "require.resolve('./noext'+x,{paths:['.']});require('./missing.js');require('./noext');"
         "require.resolve('./noext',{paths:[]});";
+    static const char hazards_js[] =
+        "eval('1');(0,eval)('2');globalThis.eval('3');"
+        "new Function('return 1');window.Function('return 2');"
+        "with(o){a;}require(dyn);module.require('a');"
+        "process.mainModule.require('b');globalThis.require('c');\n";
 
     /* Pinned outputs captured from live lexbor_gate_mac and drydock-oxc-gate. */
     static const char default_page_json[] =
@@ -522,14 +587,27 @@ int main(void) {
     static const char default_resolve_opts_json[] =
         "{\"status\":\"complete\",\"sites\":[{\"kind\":\"require_resolve_opts\","
         "\"binding\":\"unresolved\",\"start\":0,\"end\":40}]}\n";
+    static const char default_hazards_json[] =
+        "{\"status\":\"complete\",\"sites\":["
+        "{\"kind\":\"eval\",\"binding\":\"unresolved\",\"start\":0,\"end\":9},"
+        "{\"kind\":\"eval\",\"binding\":\"unresolved\",\"start\":10,\"end\":23},"
+        "{\"kind\":\"eval\",\"binding\":\"unresolved\",\"start\":24,\"end\":44},"
+        "{\"kind\":\"function_ctor\",\"binding\":\"unresolved\",\"start\":45,\"end\":69},"
+        "{\"kind\":\"function_ctor\",\"binding\":\"unresolved\",\"start\":70,\"end\":97},"
+        "{\"kind\":\"with_stmt\",\"binding\":\"unresolved\",\"start\":98,\"end\":109},"
+        "{\"kind\":\"computed_require\",\"binding\":\"unresolved\",\"start\":109,\"end\":121},"
+        "{\"kind\":\"computed_require\",\"binding\":\"unresolved\",\"start\":122,\"end\":141},"
+        "{\"kind\":\"computed_require\",\"binding\":\"unresolved\",\"start\":142,\"end\":173},"
+        "{\"kind\":\"computed_require\",\"binding\":\"unresolved\",\"start\":174,\"end\":197}"
+        "]}\n";
 
     char root[] = "/tmp/dd-e2e-XXXXXX";
     char p_pages[256], p_mods[256], p_here[256], p_helper[256], p_alias[256];
-    char p_case[256], p_noext[256], p_main[256], p_main_m[256], p_e4_entry[256], p_e4_edge[256];
+    char p_case[256], p_noext[256], p_main[256], p_main_m[256], p_e4_entry[256], p_e4_edge[256], p_haz[256];
     struct stat root_stat;
-    et_member m[13];
+    et_member m[14];
     et_tree t;
-    ej_source inv_src[2], page_src[3], e4_src, e4_edge_src;
+    ej_source inv_src[2], page_src[3], e4_src, e4_edge_src, haz_src;
     ej_inventory inv;
     ep_payload payload;
     epl_page_input pins[3];
@@ -539,7 +617,7 @@ int main(void) {
     eg_graph g1, g2;
     epl_summary sum1, sum2;
     unsigned char d1[32], d2[32];
-    char *heap_page = NULL, *heap_cjs = NULL, *heap_esm = NULL, *heap_ropts = NULL;
+    char *heap_page = NULL, *heap_cjs = NULL, *heap_esm = NULL, *heap_ropts = NULL, *heap_haz = NULL;
     const char *env_p;
     ej_loaded main_loaded;
 
@@ -556,6 +634,7 @@ int main(void) {
     snprintf(p_main_m, sizeof p_main_m, "%s/main.mjs", root);
     snprintf(p_e4_entry, sizeof p_e4_entry, "%s/modules/e4_entry.js", root);
     snprintf(p_e4_edge, sizeof p_e4_edge, "%s/modules/e4_edge.js", root);
+    snprintf(p_haz, sizeof p_haz, "%s/modules/hazards.js", root);
     assert(mkdir(p_pages, 0700) == 0 && mkdir(p_mods, 0700) == 0);
 
     init_dir_member(&m[0], "", ET_NONE);
@@ -587,6 +666,8 @@ int main(void) {
     m[11].raw = "e4_entry.js";
     init_file_member(&m[12], "modules/e4_edge.js", 10, p_e4_edge, e4_edge_js, sizeof e4_edge_js - 1);
     m[12].raw = "e4_edge.js";
+    init_file_member(&m[13], "modules/hazards.js", 10, p_haz, hazards_js, sizeof hazards_js - 1);
+    m[13].raw = "hazards.js";
 
     memset(&t, 0, sizeof t);
     t.host = root; t.m = m; t.n = sizeof m / sizeof m[0];
@@ -620,6 +701,13 @@ int main(void) {
     } else {
         ctx.resolve_opts_json = default_resolve_opts_json;
         ctx.resolve_opts_json_len = sizeof default_resolve_opts_json - 1;
+    }
+    if ((env_p = getenv("DRYDOCK_E2E_HAZARDS_JSON")) && env_p[0]) {
+        heap_haz = slurp_file(env_p, &ctx.hazards_json_len);
+        ctx.hazards_json = heap_haz;
+    } else {
+        ctx.hazards_json = default_hazards_json;
+        ctx.hazards_json_len = sizeof default_hazards_json - 1;
     }
 
     memset(inv_src, 0, sizeof inv_src);
@@ -696,15 +784,22 @@ int main(void) {
     e4_edge_src.mode = EJ_SCRIPT; e4_edge_src.state = EJ_READY;
     verify_pipeline_resolver_edge_cases(&t, &e4_edge_src);
 
+    memset(&haz_src, 0, sizeof haz_src);
+    haz_src.member = 13; haz_src.path = "modules/hazards.js";
+    haz_src.size = m[13].size; memcpy(haz_src.sha256, m[13].sha256, 32);
+    haz_src.mode = EJ_SCRIPT; haz_src.state = EJ_READY;
+    verify_pipeline_hazards(&t, &haz_src, &ctx);
+
     eg_free(&g1);
     eg_free(&g2);
     free(heap_page);
     free(heap_cjs);
     free(heap_esm);
     free(heap_ropts);
+    free(heap_haz);
     assert(unlink(p_alias) == 0 && unlink(p_here) == 0 && unlink(p_helper) == 0 &&
            unlink(p_case) == 0 && unlink(p_noext) == 0 && unlink(p_e4_entry) == 0 &&
-           unlink(p_e4_edge) == 0 && unlink(p_main) == 0 && unlink(p_main_m) == 0 &&
+           unlink(p_e4_edge) == 0 && unlink(p_haz) == 0 && unlink(p_main) == 0 && unlink(p_main_m) == 0 &&
            rmdir(p_pages) == 0 && rmdir(p_mods) == 0 && rmdir(root) == 0);
     return 0;
 }

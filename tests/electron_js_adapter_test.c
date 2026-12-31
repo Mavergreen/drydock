@@ -237,6 +237,75 @@ int main(void) {
                g.target[0].binding == EG_BIND_UNKNOWN && g.target[1].binding == EG_BIND_UNKNOWN);
         eg_free(&g);
     }
+    /* Dynamic/evasive loader hazards: eval, function_ctor, with_stmt, computed_require. */
+    {
+        const char *src =
+            "eval('1');"
+            "(0,eval)('2');"
+            "globalThis.eval('3');"
+            "new Function('return 1');"
+            "window.Function('return 2');"
+            "with(o){a;}"
+            "require(dyn);"
+            "module.require('a');"
+            "process.mainModule.require('b');"
+            "globalThis.require('c');";
+        const char *json =
+            "{\"status\":\"complete\",\"sites\":["
+            "{\"kind\":\"eval\",\"binding\":\"unresolved\",\"start\":0,\"end\":9},"
+            "{\"kind\":\"eval\",\"binding\":\"unresolved\",\"start\":10,\"end\":23},"
+            "{\"kind\":\"eval\",\"binding\":\"unresolved\",\"start\":24,\"end\":44},"
+            "{\"kind\":\"function_ctor\",\"binding\":\"unresolved\",\"start\":45,\"end\":69},"
+            "{\"kind\":\"function_ctor\",\"binding\":\"unresolved\",\"start\":70,\"end\":97},"
+            "{\"kind\":\"with_stmt\",\"binding\":\"unresolved\",\"start\":98,\"end\":109},"
+            "{\"kind\":\"computed_require\",\"binding\":\"unresolved\",\"start\":109,\"end\":121},"
+            "{\"kind\":\"computed_require\",\"binding\":\"unresolved\",\"start\":122,\"end\":141},"
+            "{\"kind\":\"computed_require\",\"binding\":\"unresolved\",\"start\":142,\"end\":173},"
+            "{\"kind\":\"computed_require\",\"binding\":\"unresolved\",\"start\":174,\"end\":197}"
+            "]}";
+        ej_loaded x = js_loaded(src, EJ_SCRIPT);
+        eg_graph g;
+        size_t base, cjs;
+        eja_result res;
+        eg_call exp_calls[] = {
+            EG_DYNAMIC_IMPORT, EG_DYNAMIC_IMPORT, EG_DYNAMIC_IMPORT,
+            EG_DYNAMIC_IMPORT, EG_DYNAMIC_IMPORT, EG_DYNAMIC_IMPORT,
+            EG_REQUIRE, EG_REQUIRE, EG_REQUIRE, EG_REQUIRE
+        };
+        eg_loader_subtype exp_subs[] = {
+            EG_SUB_EVAL, EG_SUB_EVAL, EG_SUB_EVAL,
+            EG_SUB_FUNCTION_CTOR, EG_SUB_FUNCTION_CTOR, EG_SUB_WITH_STMT,
+            EG_SUB_COMPUTED_REQUIRE, EG_SUB_COMPUTED_REQUIRE,
+            EG_SUB_COMPUTED_REQUIRE, EG_SUB_COMPUTED_REQUIRE
+        };
+        size_t exp_start[] = { 0, 10, 24, 45, 70, 98, 109, 122, 142, 174 };
+        size_t exp_end[] = { 9, 23, 44, 69, 97, 109, 121, 141, 173, 197 };
+        const char *exp_spec[] = {
+            "eval('1')", "(0,eval)('2')", "globalThis.eval('3')",
+            "new Function('return 1')", "window.Function('return 2')",
+            "with(o){a;}", "require(dyn)", "module.require('a')",
+            "process.mainModule.require('b')", "globalThis.require('c')"
+        };
+        setup(&g, &x, &base, &cjs);
+        assert(eja_ingest_json(&g, cjs, &x, json, strlen(json), &res) == EG_ACCEPT);
+        assert(res.status == EJA_STATUS_COMPLETE && res.sites_added == 10 &&
+               !res.coverage_closed && g.nedge == 10 &&
+               res.eval_sites == 3 && res.function_ctor_sites == 2 &&
+               res.with_stmt_sites == 1 && res.computed_require_sites == 4);
+        for (size_t i = 0; i < 10; i++) {
+            assert(g.edge[i].call == exp_calls[i] &&
+                   g.edge[i].subtype == exp_subs[i] &&
+                   g.edge[i].unknown == 1 &&
+                   g.edge[i].start == exp_start[i] &&
+                   g.edge[i].end == exp_end[i] &&
+                   g.target[i].binding == EG_BIND_UNKNOWN &&
+                   !strcmp(g.target[i].specifier, exp_spec[i]));
+        }
+        assert(!g.source[cjs].edges_complete && g.graph_incomplete);
+        eg_roots_qualified(&g);
+        assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+        eg_free(&g);
+    }
     /* Malformed/out-of-range/duplicate-key JSON commits zero facts and stays incomplete. */
     {
         const char *src = "require('x');";
@@ -244,7 +313,15 @@ int main(void) {
             "{not-json",
             "{\"status\":\"unknown\",\"sites\":[]}",
             "{\"status\":\"complete\",\"sites\":[{\"kind\":\"require\",\"binding\":\"bound\",\"start\":8,\"end\":99}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"bogus_kind\",\"binding\":\"unresolved\",\"start\":8,\"end\":11}]}",
             "{\"status\":\"complete\",\"sites\":[{\"kind\":\"eval\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"eval\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"function_ctor\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"function_ctor\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"with_stmt\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"with_stmt\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"computed_require\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"computed_require\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
             "{\"status\":\"complete\",\"sites\":[{\"kind\":\"dynamic_import\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
             "{\"status\":\"complete\",\"sites\":[{\"kind\":\"dynamic_import\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
             "{\"status\":\"complete\",\"sites\":[{\"kind\":\"worker\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",

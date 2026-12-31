@@ -292,6 +292,119 @@ static void test_review_regressions(void) {
         assert(res.reason && strstr(res.reason, "character reference") != NULL);
         eg_free(&g);
     }
+    /* 6. Multi-condition pages preserve the first fail-closed reason deterministically. */
+    {
+        const char *html = "<script type=\"bogus\" src=\"a&#46;js\"></script><script src=\"b.js\"></script>";
+        ej_loaded p = page_loaded(html);
+        eg_graph g;
+        epg_candidate c[2];
+        epg_extraction ex;
+        epg_result res;
+        memset(c, 0, sizeof c);
+        memset(&ex, 0, sizeof ex);
+        c[0].kind = EPG_CAND_EXTERNAL;
+        c[0].script_type = EPG_SCRIPT_UNKNOWN;
+        c[0].tag_start = 0; c[0].tag_end = 7;
+        c[0].name_start = 21; c[0].name_end = 24;
+        c[0].value_start = 26; c[0].value_end = 34;
+        c[1].kind = EPG_CAND_EXTERNAL;
+        c[1].script_type = EPG_SCRIPT_CLASSIC;
+        c[1].tag_start = 45; c[1].tag_end = 52;
+        c[1].name_start = 53; c[1].name_end = 56;
+        c[1].value_start = 58; c[1].value_end = 62;
+        ex.ok = 1; ex.charset_safe = 1; ex.flags = EPG_FLAG_FOREIGN_CONTENT;
+        ex.candidates = c; ex.n = 2;
+        setup_page(&g, &p);
+        assert(epg_ingest(&g, 10, "file:///multi1.html", &p, &ex, 1, &res) == EG_ACCEPT);
+        assert(res.fail_closed && res.external_added == 2 && g.nunknown_root == 1);
+        assert(res.reason && strstr(res.reason, "unrecognized type") != NULL);
+        assert(g.unknown_root[0].reason && strcmp(g.unknown_root[0].reason, res.reason) == 0);
+        eg_free(&g);
+    }
+    {
+        const char *html = "<script src=\"a&#46;js\"></script><script src=\"b.js\"></script>";
+        ej_loaded p = page_loaded(html);
+        eg_graph g;
+        epg_candidate c[2];
+        epg_extraction ex;
+        epg_result res;
+        memset(c, 0, sizeof c);
+        memset(&ex, 0, sizeof ex);
+        c[0].kind = EPG_CAND_EXTERNAL;
+        c[0].script_type = EPG_SCRIPT_CLASSIC;
+        c[0].tag_start = 0; c[0].tag_end = 7;
+        c[0].name_start = 8; c[0].name_end = 11;
+        c[0].value_start = 13; c[0].value_end = 21;
+        c[1].kind = EPG_CAND_EXTERNAL;
+        c[1].script_type = EPG_SCRIPT_CLASSIC;
+        c[1].tag_start = 32; c[1].tag_end = 39;
+        c[1].name_start = 40; c[1].name_end = 43;
+        c[1].value_start = 45; c[1].value_end = 49;
+        ex.ok = 1; ex.charset_safe = 1; ex.flags = EPG_FLAG_DUPLICATE_SRC;
+        ex.candidates = c; ex.n = 2;
+        setup_page(&g, &p);
+        assert(epg_ingest(&g, 10, "file:///multi2.html", &p, &ex, 1, &res) == EG_ACCEPT);
+        assert(res.fail_closed && res.external_added == 2 && g.nunknown_root == 1);
+        assert(res.reason && strstr(res.reason, "character reference") != NULL);
+        assert(g.unknown_root[0].reason && strcmp(g.unknown_root[0].reason, res.reason) == 0);
+        eg_free(&g);
+    }
+    {
+        const char *html = "<script type=\"bogus\">x();</script><script src=\"a&#46;js\"></script>";
+        ej_loaded p = page_loaded(html);
+        eg_graph g;
+        epg_candidate c[2];
+        epg_extraction ex;
+        epg_result res;
+        memset(c, 0, sizeof c);
+        memset(&ex, 0, sizeof ex);
+        c[0].kind = EPG_CAND_INLINE;
+        c[0].script_type = EPG_SCRIPT_UNKNOWN;
+        c[0].tag_start = 0; c[0].body_start = 21; c[0].body_end = 25;
+        c[1].kind = EPG_CAND_EXTERNAL;
+        c[1].script_type = EPG_SCRIPT_CLASSIC;
+        c[1].tag_start = 34; c[1].tag_end = 41;
+        c[1].name_start = 42; c[1].name_end = 45;
+        c[1].value_start = 47; c[1].value_end = 55;
+        ex.ok = 1; ex.charset_safe = 1; ex.flags = EPG_FLAG_META_CONTENT_TYPE;
+        ex.candidates = c; ex.n = 2;
+        setup_page(&g, &p);
+        assert(epg_ingest(&g, 10, "file:///multi3.html", &p, &ex, 1, &res) == EG_ACCEPT);
+        assert(res.fail_closed && res.external_added == 1 && res.inline_added == 0 &&
+               g.nunknown_root == 1);
+        assert(res.reason && strstr(res.reason, "Inline script has an unrecognized type") != NULL);
+        assert(g.unknown_root[0].reason && strcmp(g.unknown_root[0].reason, res.reason) == 0);
+        eg_free(&g);
+    }
+    /* Candidate 0 sets out->reason, candidate 1 triggers fail_page early return. */
+    {
+        const char *html = "<script type=\"bogus\" src=\"a.js\"></script><script foo=\"b.js\"></script>";
+        ej_loaded p = page_loaded(html);
+        eg_graph g;
+        epg_candidate c[2];
+        epg_extraction ex;
+        epg_result res;
+        memset(c, 0, sizeof c);
+        memset(&ex, 0, sizeof ex);
+        c[0].kind = EPG_CAND_EXTERNAL;
+        c[0].script_type = EPG_SCRIPT_UNKNOWN;
+        c[0].tag_start = 0; c[0].tag_end = 7;
+        c[0].name_start = 21; c[0].name_end = 24;
+        c[0].value_start = 26; c[0].value_end = 30;
+        c[1].kind = EPG_CAND_EXTERNAL;
+        c[1].script_type = EPG_SCRIPT_CLASSIC;
+        c[1].tag_start = 41; c[1].tag_end = 48;
+        c[1].name_start = 49; c[1].name_end = 52; /* "foo", not "src" */
+        c[1].value_start = 54; c[1].value_end = 58;
+        ex.ok = 1; ex.charset_safe = 1;
+        ex.candidates = c; ex.n = 2;
+        setup_page(&g, &p);
+        assert(epg_ingest(&g, 10, "file:///multi4.html", &p, &ex, 1, &res) == EG_ACCEPT);
+        assert(res.fail_closed && res.external_added == 1 && g.nunknown_root == 1);
+        assert(res.reason && strstr(res.reason, "unrecognized type") != NULL);
+        assert(g.unknown_root[0].reason && strcmp(g.unknown_root[0].reason, res.reason) == 0);
+        eg_free(&g);
+    }
 }
 int main(void) {
     test_inline_and_external();

@@ -24,6 +24,10 @@ typedef struct {
     size_t worker_sites;
     size_t import_scripts_sites;
     size_t service_worker_sites;
+    size_t eval_sites;
+    size_t function_ctor_sites;
+    size_t with_stmt_sites;
+    size_t computed_require_sites;
     int coverage_closed; /* always 0 for scratch Oxc output without full site proof */
 } eja_result;
 

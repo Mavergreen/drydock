@@ -23,7 +23,11 @@ typedef enum {
     EG_SUB_DYNAMIC_IMPORT,
     EG_SUB_WORKER,
     EG_SUB_IMPORT_SCRIPTS,
-    EG_SUB_SERVICE_WORKER
+    EG_SUB_SERVICE_WORKER,
+    EG_SUB_EVAL,
+    EG_SUB_FUNCTION_CTOR,
+    EG_SUB_WITH_STMT,
+    EG_SUB_COMPUTED_REQUIRE
 } eg_loader_subtype;
 /* BUILTIN is for a positively proved builtin only. EXTERNAL_UNREAD is code
  * outside the retained app and therefore a may-reach/unread origin. */

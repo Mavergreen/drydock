@@ -712,8 +712,24 @@ static void edge_subtype_dedup(void) {
     assert(eg_add_fact(&g, 0, &a, &f, 1) == EG_ACCEPT);
     assert(g.nedge == 3 && g.edge[2].subtype == EG_SUB_REQUIRE_RESOLVE_OPTS);
 
+    f.subtype = EG_SUB_EVAL;
+    assert(eg_add_fact(&g, 0, &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 4 && g.edge[3].subtype == EG_SUB_EVAL);
+
+    f.subtype = EG_SUB_FUNCTION_CTOR;
+    assert(eg_add_fact(&g, 0, &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 5 && g.edge[4].subtype == EG_SUB_FUNCTION_CTOR);
+
+    f.subtype = EG_SUB_WITH_STMT;
+    assert(eg_add_fact(&g, 0, &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 6 && g.edge[5].subtype == EG_SUB_WITH_STMT);
+
+    f.subtype = EG_SUB_COMPUTED_REQUIRE;
+    assert(eg_add_fact(&g, 0, &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 7 && g.edge[6].subtype == EG_SUB_COMPUTED_REQUIRE);
+
     /* Out-of-range and negative subtypes rejected cleanly. */
-    f.subtype = (eg_loader_subtype)(EG_SUB_SERVICE_WORKER + 1);
+    f.subtype = (eg_loader_subtype)(EG_SUB_COMPUTED_REQUIRE + 1);
     assert(eg_add_fact(&g, 0, &a, &f, 1) == EG_INVALID);
     f.subtype = (eg_loader_subtype)-1;
     assert(eg_add_fact(&g, 0, &a, &f, 1) == EG_INVALID);
