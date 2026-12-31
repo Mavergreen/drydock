@@ -8,6 +8,7 @@
 
 #include "electron/js_adapter.h"
 #include "electron/page.h"
+#include "electron/resolver.h"
 
 typedef struct {
     const ej_source *source; /* retained PAGE-origin EJ_PAGE_BYTES record */
@@ -45,6 +46,8 @@ typedef struct {
     void *context_ctx;
     epl_js_fn js_cb;
     void *js_ctx;
+    const er_profile *resolver_profile; /* NULL skips optional loadFile pre-check and reports ER_QUIRK_CROSS_HOST_CASE_AMBIGUOUS */
+    const char *app_path;               /* tree-relative app.getAppPath() for relative loadFile */
 } epl_opts;
 
 typedef struct {
@@ -57,8 +60,10 @@ typedef struct {
     size_t shadowed_kept_unknown;
     size_t pages_processed;
     size_t pages_fail_closed;
+    size_t pages_resolver_refused;
     size_t inline_added;
     size_t external_added;
+    unsigned resolver_quirks;
     int graph_incomplete;
     int outside;
     size_t norigin;

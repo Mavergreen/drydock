@@ -17,6 +17,61 @@ static int add_page_record(eg_graph *g, const epl_page_input *in,
     return eg_add_file(g, in->source, out_index);
 }
 
+static int ascii_starts_ci(const char *s, const char *pfx) {
+    for (; *pfx; s++, pfx++) {
+        unsigned char a = (unsigned char)*s, b = (unsigned char)*pfx;
+        if (a >= 'A' && a <= 'Z') a = (unsigned char)(a + ('a' - 'A'));
+        if (b >= 'A' && b <= 'Z') b = (unsigned char)(b + ('a' - 'A'));
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
+static int refuse_page_resolver(eg_graph *g, epl_summary *sum,
+                                const char *reason, const char *place) {
+    int rc;
+    sum->pages_resolver_refused++;
+    sum->pages_fail_closed++;
+    g->graph_incomplete = 1;
+    rc = eg_add_unknown_root(g, EG_ROOT_PAGE, ET_NONE, 0, 0, reason, place);
+    return rc == EG_NOMEM ? EG_NOMEM : 1;
+}
+
+/* Returns 0 to continue ingest, 1 if refused by resolver rules, or EG_NOMEM. */
+static int check_page_resolver(const epl_opts *opts, const epl_page_input *in,
+                               eg_graph *g, epl_summary *sum,
+                               const char *place) {
+    er_request req;
+    er_result rres;
+    if (!opts->resolver_profile) return 0;
+    if (!in->url || strlen(in->url) > 4096)
+        return refuse_page_resolver(g, sum, "Page URL is missing or exceeds limit.", place);
+    memset(&req, 0, sizeof req);
+    req.kind = ER_LOAD_FILE;
+    req.app_path = opts->app_path;
+    if (ascii_starts_ci(in->url, "file:")) {
+        if (strncmp(in->url, "file:///", 8) != 0 || in->url[8] == '/')
+            return refuse_page_resolver(g, sum, "Non-local or malformed file: page URL.", place);
+        req.spec = in->url + 7;
+    } else if (strstr(in->url, "://")) {
+        return 0; /* non-file scheme (e.g. http/https/custom) is outside loadFile rules */
+    } else {
+        req.spec = in->url;
+    }
+    if (er_resolve(opts->tree, opts->resolver_profile, &req, &rres) != EG_ACCEPT)
+        return refuse_page_resolver(g, sum, "Page resolver rejected request.", place);
+    sum->resolver_quirks |= rres.quirks;
+    if (rres.status != ER_RESOLVED)
+        return refuse_page_resolver(g, sum,
+                                    rres.reason ? rres.reason : "Page loadFile resolution refused.",
+                                    place);
+    if (!in->source || rres.bytes_member != in->source->member)
+        return refuse_page_resolver(g, sum,
+                                    "Resolved page bytes member does not match page input source.",
+                                    place);
+    return 0;
+}
+
 static int process_pages(const epl_opts *opts, eg_graph *g, epl_summary *sum) {
     for (size_t i = 0; i < opts->npages; i++) {
         const epl_page_input *in = &opts->pages[i];
@@ -27,6 +82,9 @@ static int process_pages(const epl_opts *opts, eg_graph *g, epl_summary *sum) {
         epg_result res;
         int rc, cb_rc;
         sum->pages_processed++;
+        rc = check_page_resolver(opts, in, g, sum, place);
+        if (rc == EG_NOMEM) return EG_NOMEM;
+        if (rc == 1) continue;
         rc = add_page_record(g, in, &page_index);
         if (rc == EG_NOMEM) return EG_NOMEM;
         if (rc != EG_ACCEPT) {
@@ -192,6 +250,7 @@ int epl_run(const epl_opts *opts, eg_graph *g, epl_summary *summary) {
         (opts->npages && !opts->pages) || !g || !summary)
         return EG_INVALID;
     memset(summary, 0, sizeof *summary);
+    summary->resolver_quirks = er_profile_quirks(opts->resolver_profile);
     rc = eg_init(g, opts->inventory, opts->payload);
     if (rc != EG_ACCEPT) return rc;
     summary->files_indexed = g->nsource;

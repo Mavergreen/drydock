@@ -973,7 +973,8 @@ if(NOT APPLE)
 endif()
 drydock_add_test(NAME electron_js_adapter_test COMMAND electron_js_adapter_test)
 add_executable(electron_pipeline_test tests/electron_pipeline_test.c src/electron/pipeline.c
-  src/electron/page.c src/electron/js_adapter.c src/electron/graph.c src/electron/javascript_read.c)
+  src/electron/page.c src/electron/js_adapter.c src/electron/resolver.c
+  src/electron/graph.c src/electron/javascript_read.c)
 target_include_directories(electron_pipeline_test PRIVATE src)
 target_link_libraries(electron_pipeline_test PRIVATE drydock_jansson drydockcore)
 set_target_properties(electron_pipeline_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -982,6 +983,17 @@ if(NOT APPLE)
   target_compile_definitions(electron_pipeline_test PRIVATE _XOPEN_SOURCE=700)
 endif()
 drydock_add_test(NAME electron_pipeline_test COMMAND electron_pipeline_test)
+add_executable(electron_resolver_test tests/electron_resolver_test.c src/electron/resolver.c
+  src/electron/pipeline.c src/electron/page.c src/electron/js_adapter.c
+  src/electron/graph.c src/electron/javascript_read.c)
+target_include_directories(electron_resolver_test PRIVATE src)
+target_link_libraries(electron_resolver_test PRIVATE drydock_jansson drydockcore)
+set_target_properties(electron_resolver_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(electron_resolver_test PRIVATE -O2 -Wall -Wextra -Werror)
+if(NOT APPLE)
+  target_compile_definitions(electron_resolver_test PRIVATE _XOPEN_SOURCE=700)
+endif()
+drydock_add_test(NAME electron_resolver_test COMMAND electron_resolver_test)
 drydock_add_test(NAME electron_replace_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_replace_test.sh")
 set_tests_properties(electron_replace_test PROPERTIES TIMEOUT 300 ENVIRONMENT "DRYDOCK_ELECTRON=${DRYDOCK_ELECTRON_EXE}")
