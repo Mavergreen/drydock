@@ -10,6 +10,21 @@ enum { EG_RECORD_CANDIDATES = 4096, EG_MAX_CANDIDATES = 65536,
 
 typedef enum { EG_REQUIRE, EG_STATIC_IMPORT, EG_DYNAMIC_IMPORT, EG_PRELOAD,
                EG_PAGE, EG_WORKER, EG_CHILD } eg_call;
+/* Per-edge loader subtype preserving parser-level distinctions under eg_call.
+ * EG_SUB_NONE = 0 preserves backward compatibility for zero-initialized facts. */
+typedef enum {
+    EG_SUB_NONE = 0,
+    EG_SUB_REQUIRE,
+    EG_SUB_REQUIRE_RESOLVE,
+    EG_SUB_REQUIRE_RESOLVE_OPTS,
+    EG_SUB_CREATE_REQUIRE,
+    EG_SUB_IMPORT,
+    EG_SUB_EXPORT_FROM,
+    EG_SUB_DYNAMIC_IMPORT,
+    EG_SUB_WORKER,
+    EG_SUB_IMPORT_SCRIPTS,
+    EG_SUB_SERVICE_WORKER
+} eg_loader_subtype;
 /* BUILTIN is for a positively proved builtin only. EXTERNAL_UNREAD is code
  * outside the retained app and therefore a may-reach/unread origin. */
 typedef enum { EG_BIND_MEMBER, EG_BIND_BUILTIN, EG_BIND_EXTERNAL_UNREAD,
@@ -32,6 +47,7 @@ typedef struct {
     eg_call call;
     const eg_candidate *candidate;
     size_t n;
+    eg_loader_subtype subtype; /* optional loader subtype (EG_SUB_NONE default) */
 } eg_fact;
 
 typedef struct {
@@ -55,6 +71,7 @@ typedef struct {
 typedef struct {
     size_t source, start, end, first_candidate, n, total, next;
     eg_call call;
+    eg_loader_subtype subtype;
     unsigned unknown : 1;
     unsigned resource_limited : 1;
     unsigned external_unread : 1;

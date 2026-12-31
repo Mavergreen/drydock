@@ -244,6 +244,172 @@ static int process_javascript(const epl_opts *opts, eg_graph *g, epl_summary *su
     return EG_ACCEPT;
 }
 
+static const char *skip_ws(const char *p) {
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    return p;
+}
+
+static int parse_paths_array_tail(const char *p) {
+    p = skip_ws(p);
+    if (*p++ != ',') return -1;
+    p = skip_ws(p);
+    if (*p++ != '{') return -1;
+    p = skip_ws(p);
+    if (strncmp(p, "paths", 5) == 0) p += 5;
+    else if (strncmp(p, "\"paths\"", 7) == 0) p += 7;
+    else if (strncmp(p, "'paths'", 7) == 0) p += 7;
+    else return -1;
+    p = skip_ws(p);
+    if (*p++ != ':') return -1;
+    p = skip_ws(p);
+    if (*p++ != '[') return -1;
+    /* Require a closed list of plain string literals inside paths:[...]. */
+    for (;;) {
+        char q;
+        p = skip_ws(p);
+        if (*p == ']') { p++; break; }
+        if (*p != '\'' && *p != '"') return -1;
+        q = *p++;
+        while (*p && *p != q) {
+            if (*p == '\\') return -1;
+            p++;
+        }
+        if (*p++ != q) return -1;
+        p = skip_ws(p);
+        if (*p == ',') { p++; continue; }
+        if (*p == ']') { p++; break; }
+        return -1;
+    }
+    p = skip_ws(p);
+    if (*p == ',') p = skip_ws(p + 1);
+    if (*p++ != '}') return -1;
+    p = skip_ws(p);
+    if (*p == ',') p = skip_ws(p + 1);
+    if (*p++ != ')') return -1;
+    p = skip_ws(p);
+    return *p == '\0' ? 0 : -1;
+}
+
+static int extract_quoted_spec(const char *raw, int is_resolve_call,
+                               char out[ER_PATH_MAX]) {
+    const char *p = raw;
+    char q;
+    size_t len = 0;
+
+    if (!raw || !raw[0]) return -1;
+    if (is_resolve_call) {
+        if (strncmp(raw, "require.resolve(", 16) != 0) return -1;
+        p = skip_ws(raw + 16);
+    }
+    if (*p != '\'' && *p != '"') return -1;
+    q = *p++;
+    while (p[len] && p[len] != q) {
+        if (p[len] == '\\') return -1; /* escaped string literal stays unverified */
+        if (len + 1 >= ER_PATH_MAX) return -1;
+        out[len] = p[len];
+        len++;
+    }
+    if (p[len] != q || len == 0) return -1;
+    out[len] = '\0';
+    if (is_resolve_call) return parse_paths_array_tail(p + len + 1);
+    return p[len + 1] == '\0' ? 0 : -1;
+}
+
+static const char *source_base_dir(const epl_opts *opts, size_t member,
+                                   char buf[ER_PATH_MAX]) {
+    for (size_t i = 0; i < opts->inventory->n; i++) {
+        const ej_source *src = &opts->inventory->source[i];
+        const char *slash;
+        size_t len;
+        if (src->member != member || !src->path || !src->path[0]) continue;
+        slash = strrchr(src->path, '/');
+        if (!slash) break;
+        len = (size_t)(slash - src->path);
+        if (len == 0 || len >= ER_PATH_MAX) return NULL;
+        memcpy(buf, src->path, len);
+        buf[len] = '\0';
+        return buf;
+    }
+    return NULL;
+}
+
+/* Evaluate resolver rules over JS edges emitted by js_adapter without closing
+ * edges_complete or flipping EG_BIND_UNKNOWN. Surfaces ER_RESOLVE_LOAD_MISMATCH
+ * and ER_QUIRK_* directly from real eg_graph edges. Note: rule counts are
+ * diagnostic only and never prove reachability or absence of shadowed aliases. */
+static void check_js_edges_resolver(const epl_opts *opts, const eg_graph *g,
+                                    epl_summary *sum) {
+    if (!opts->resolver_profile) return;
+    for (size_t i = 0; i < g->nedge; i++) {
+        const eg_edge *e = &g->edge[i];
+        const eg_source *s;
+        er_request req;
+        er_result rres;
+        char spec_buf[ER_PATH_MAX];
+        char dir_buf[ER_PATH_MAX];
+        const char *raw_spec;
+
+        if (e->total == ET_NONE || e->source >= g->nsource) continue;
+        s = &g->source[e->source];
+        if (s->member == ET_NONE || s->mode == EJ_PAGE_BYTES ||
+            s->context == EG_CTX_UNKNOWN)
+            continue;
+        if (e->n != 1 || e->first_candidate >= g->ntarget) {
+            sum->edges_ambiguous_or_unverified++;
+            continue;
+        }
+        raw_spec = g->target[e->first_candidate].specifier;
+        memset(&req, 0, sizeof req);
+        req.app_path = opts->app_path;
+        req.base_dir = source_base_dir(opts, s->member, dir_buf);
+
+        switch (e->subtype) {
+        case EG_SUB_REQUIRE_RESOLVE_OPTS:
+            if (s->context != EG_CTX_COMMONJS ||
+                extract_quoted_spec(raw_spec, 1, spec_buf) != 0) {
+                sum->edges_ambiguous_or_unverified++;
+                continue;
+            }
+            req.kind = ER_CJS_RESOLVE_PATHS_OPT;
+            req.spec = spec_buf;
+            break;
+        case EG_SUB_REQUIRE:
+        case EG_SUB_REQUIRE_RESOLVE:
+            if (s->context != EG_CTX_COMMONJS ||
+                extract_quoted_spec(raw_spec, 0, spec_buf) != 0) {
+                sum->edges_ambiguous_or_unverified++;
+                continue;
+            }
+            req.kind = ER_CJS_REQUIRE;
+            req.spec = spec_buf;
+            break;
+        case EG_SUB_DYNAMIC_IMPORT:
+            if (s->context != EG_CTX_MODULE ||
+                !opts->resolver_profile->run_as_node ||
+                extract_quoted_spec(raw_spec, 0, spec_buf) != 0) {
+                sum->edges_ambiguous_or_unverified++;
+                continue;
+            }
+            req.kind = ER_ESM_DYNAMIC_IMPORT;
+            req.spec = spec_buf;
+            break;
+        default:
+            sum->edges_ambiguous_or_unverified++;
+            continue;
+        }
+        if (er_resolve(opts->tree, opts->resolver_profile, &req, &rres) != EG_ACCEPT) {
+            sum->edges_ambiguous_or_unverified++;
+            continue;
+        }
+        sum->resolver_quirks |= rres.quirks;
+        if (rres.status == ER_RESOLVED) sum->edges_resolved_by_rule++;
+        else if (rres.status == ER_MISSING) sum->edges_missing++;
+        else if (rres.status == ER_RESOLVE_LOAD_MISMATCH) sum->edges_resolve_load_mismatch++;
+        else if (rres.status == ER_URL_ONLY_UNPROVEN) sum->edges_url_only_unproven++;
+        else sum->edges_ambiguous_or_unverified++;
+    }
+}
+
 int epl_run(const epl_opts *opts, eg_graph *g, epl_summary *summary) {
     int rc;
     if (!opts || !opts->tree || !opts->payload || !opts->inventory ||
@@ -260,6 +426,8 @@ int epl_run(const epl_opts *opts, eg_graph *g, epl_summary *summary) {
 
     rc = process_javascript(opts, g, summary);
     if (rc != EG_ACCEPT) { eg_free(g); return rc; }
+
+    check_js_edges_resolver(opts, g, summary);
 
     rc = eg_evaluate(g);
     if (rc != EG_ACCEPT) { eg_free(g); return rc; }

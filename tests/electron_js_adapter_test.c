@@ -99,11 +99,15 @@ int main(void) {
         assert(eja_ingest_json(&g, mod, &x, json, strlen(json), &res) == EG_ACCEPT);
         assert(res.status == EJA_STATUS_COMPLETE && res.sites_added == 2 &&
                res.shadowed_kept_unknown == 0 && !res.coverage_closed && g.nedge == 2);
-        assert(g.edge[0].call == EG_DYNAMIC_IMPORT && g.edge[0].unknown == 1 &&
+        assert(g.edge[0].call == EG_DYNAMIC_IMPORT &&
+               g.edge[0].subtype == EG_SUB_DYNAMIC_IMPORT &&
+               g.edge[0].unknown == 1 &&
                g.edge[0].start == 7 && g.edge[0].end == 21 &&
                g.target[0].binding == EG_BIND_UNKNOWN &&
                !strcmp(g.target[0].specifier, "'./missing.js'"));
-        assert(g.edge[1].call == EG_DYNAMIC_IMPORT && g.edge[1].unknown == 1 &&
+        assert(g.edge[1].call == EG_DYNAMIC_IMPORT &&
+               g.edge[1].subtype == EG_SUB_DYNAMIC_IMPORT &&
+               g.edge[1].unknown == 1 &&
                g.edge[1].start == 23 && g.edge[1].end == 38 &&
                g.target[1].binding == EG_BIND_UNKNOWN &&
                !strcmp(g.target[1].specifier, "import(dynName)"));
@@ -168,6 +172,11 @@ int main(void) {
             EG_STATIC_IMPORT, EG_STATIC_IMPORT, EG_REQUIRE, EG_REQUIRE,
             EG_REQUIRE, EG_WORKER, EG_WORKER, EG_WORKER
         };
+        eg_loader_subtype exp_subs[] = {
+            EG_SUB_EXPORT_FROM, EG_SUB_EXPORT_FROM, EG_SUB_REQUIRE_RESOLVE,
+            EG_SUB_REQUIRE_RESOLVE_OPTS, EG_SUB_CREATE_REQUIRE,
+            EG_SUB_WORKER, EG_SUB_IMPORT_SCRIPTS, EG_SUB_SERVICE_WORKER
+        };
         size_t exp_start[] = { 14, 41, 66, 76, 116, 147, 168, 192 };
         size_t exp_end[] =   { 22, 49, 74, 115, 146, 167, 191, 235 };
         const char *exp_spec[] = {
@@ -190,7 +199,9 @@ int main(void) {
                res.create_require_sites == 1 && res.worker_sites == 1 &&
                res.import_scripts_sites == 1 && res.service_worker_sites == 1);
         for (size_t i = 0; i < 8; i++) {
-            assert(g.edge[i].call == exp_calls[i] && g.edge[i].unknown == 1 &&
+            assert(g.edge[i].call == exp_calls[i] &&
+                   g.edge[i].subtype == exp_subs[i] &&
+                   g.edge[i].unknown == 1 &&
                    g.edge[i].start == exp_start[i] && g.edge[i].end == exp_end[i] &&
                    g.target[i].binding == EG_BIND_UNKNOWN &&
                    !strcmp(g.target[i].specifier, exp_spec[i]));
@@ -217,8 +228,12 @@ int main(void) {
         assert(res.status == EJA_STATUS_COMPLETE && res.sites_added == 2 &&
                res.require_resolve_sites == 2 && res.shadowed_kept_unknown == 1 &&
                !res.coverage_closed && g.nedge == 2 &&
-               g.edge[0].call == EG_REQUIRE && g.edge[0].start == 45 && g.edge[0].end == 48 &&
-               g.edge[1].call == EG_REQUIRE && g.edge[1].start == 67 && g.edge[1].end == 70 &&
+               g.edge[0].call == EG_REQUIRE &&
+               g.edge[0].subtype == EG_SUB_REQUIRE_RESOLVE &&
+               g.edge[0].start == 45 && g.edge[0].end == 48 &&
+               g.edge[1].call == EG_REQUIRE &&
+               g.edge[1].subtype == EG_SUB_REQUIRE_RESOLVE &&
+               g.edge[1].start == 67 && g.edge[1].end == 70 &&
                g.target[0].binding == EG_BIND_UNKNOWN && g.target[1].binding == EG_BIND_UNKNOWN);
         eg_free(&g);
     }

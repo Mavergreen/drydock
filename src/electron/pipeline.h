@@ -61,6 +61,11 @@ typedef struct {
     size_t pages_processed;
     size_t pages_fail_closed;
     size_t pages_resolver_refused;
+    size_t edges_resolved_by_rule;
+    size_t edges_missing;
+    size_t edges_resolve_load_mismatch;
+    size_t edges_url_only_unproven;
+    size_t edges_ambiguous_or_unverified;
     size_t inline_added;
     size_t external_added;
     unsigned resolver_quirks;

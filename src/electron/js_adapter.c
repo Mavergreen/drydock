@@ -52,6 +52,20 @@ static eg_call call_for_kind(const char *kind) {
     return EG_REQUIRE;
 }
 
+static eg_loader_subtype subtype_for_kind(const char *kind) {
+    if (!strcmp(kind, "require")) return EG_SUB_REQUIRE;
+    if (!strcmp(kind, "require_resolve")) return EG_SUB_REQUIRE_RESOLVE;
+    if (!strcmp(kind, "require_resolve_opts")) return EG_SUB_REQUIRE_RESOLVE_OPTS;
+    if (!strcmp(kind, "create_require")) return EG_SUB_CREATE_REQUIRE;
+    if (!strcmp(kind, "import")) return EG_SUB_IMPORT;
+    if (!strcmp(kind, "export_from")) return EG_SUB_EXPORT_FROM;
+    if (!strcmp(kind, "dynamic_import")) return EG_SUB_DYNAMIC_IMPORT;
+    if (!strcmp(kind, "worker")) return EG_SUB_WORKER;
+    if (!strcmp(kind, "import_scripts")) return EG_SUB_IMPORT_SCRIPTS;
+    if (!strcmp(kind, "service_worker")) return EG_SUB_SERVICE_WORKER;
+    return EG_SUB_NONE;
+}
+
 int eja_ingest_json(eg_graph *g, size_t source_view, const ej_loaded *bytes,
                     const char *json, size_t json_len, eja_result *out) {
     json_error_t err;
@@ -174,6 +188,7 @@ int eja_ingest_json(eg_graph *g, size_t source_view, const ej_loaded *bytes,
         fact.start = a;
         fact.end = b;
         fact.call = call_for_kind(kind);
+        fact.subtype = subtype_for_kind(kind);
         fact.candidate = &cand;
         fact.n = 1;
         rc = eg_add_context_fact(g, source_view, bytes, &fact, &target_view, 1);

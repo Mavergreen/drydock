@@ -47,6 +47,7 @@ static int add_external_unknown(eg_graph *g, size_t page_index,
     cand.specifier = spec;
     cand.member = ET_NONE;
     cand.binding = EG_BIND_UNKNOWN;
+    memset(&fact, 0, sizeof fact);
     fact.start = span_start;
     fact.end = span_end;
     fact.call = EG_PAGE;

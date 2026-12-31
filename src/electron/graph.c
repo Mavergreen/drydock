@@ -501,7 +501,8 @@ static int add_fact_impl(eg_graph *g, size_t source, const ej_loaded *bytes,
     int rc, unknown = 0, external_unread = 0, resource_limited = 0, was_complete;
     if (!g || source >= g->nsource) return EG_INVALID;
     if (!fact || !qualified || !matches(&g->source[source], bytes) ||
-        fact->call > EG_CHILD || fact->start >= fact->end || fact->end > bytes->n) {
+        fact->call > EG_CHILD || (unsigned)fact->subtype > EG_SUB_SERVICE_WORKER ||
+        fact->start >= fact->end || fact->end > bytes->n) {
         g->source[source].edges_complete = 0;
         g->graph_incomplete = 1;
         return EG_INVALID;
@@ -559,7 +560,8 @@ static int add_fact_impl(eg_graph *g, size_t source, const ej_loaded *bytes,
     /* A repeated identical place is harmless; differing evidence needs a new fact. */
     for (size_t e = g->source[source].first_edge; e != ET_NONE; e = g->edge[e].next) {
         eg_edge *old = &g->edge[e];
-        if (old->start == fact->start && old->end == fact->end && old->call == fact->call &&
+        if (old->start == fact->start && old->end == fact->end &&
+            old->call == fact->call && old->subtype == fact->subtype &&
             old->total == n && old->unknown == (unsigned)unknown &&
             old->resource_limited == (unsigned)resource_limited &&
             old->external_unread == (unsigned)external_unread) {
@@ -589,7 +591,8 @@ static int add_fact_impl(eg_graph *g, size_t source, const ej_loaded *bytes,
         size_t count = n - at > EG_RECORD_CANDIDATES ? EG_RECORD_CANDIDATES : n - at;
         eg_edge *e = &g->edge[g->nedge++];
         e->source = source; e->start = fact->start; e->end = fact->end;
-        e->call = fact->call; e->first_candidate = g->ntarget + at;
+        e->call = fact->call; e->subtype = fact->subtype;
+        e->first_candidate = g->ntarget + at;
         e->n = count; e->total = j == 0 ? n : ET_NONE; e->unknown = unknown;
         e->resource_limited = resource_limited;
         e->external_unread = external_unread;

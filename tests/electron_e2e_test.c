@@ -60,6 +60,8 @@ typedef struct {
     size_t cjs_json_len;
     const char *esm_json;
     size_t esm_json_len;
+    const char *resolve_opts_json;
+    size_t resolve_opts_json_len;
     epg_candidate cands[16];
 } e2e_ctx;
 
@@ -163,6 +165,9 @@ static int e2e_js_cb(void *vctx, const ej_source *src, const ej_loaded *bytes,
     } else if (src->member == 6 && context == EG_CTX_MODULE) {
         raw = ctx->esm_json;
         len = ctx->esm_json_len;
+    } else if (src->member == 11 && context == EG_CTX_COMMONJS) {
+        raw = ctx->resolve_opts_json;
+        len = ctx->resolve_opts_json_len;
     } else {
         return -1;
     }
@@ -203,7 +208,8 @@ static void graph_digest(const eg_graph *g, const epl_summary *sum,
     CC_SHA256_Init(&h);
     n = snprintf(hdr, sizeof hdr,
                  "s=%zu e=%zu t=%zu o=%zu uo=%zu rc=%d mm=%d rl=%d ms=%zu inc=%d out=%d "
-                 "fi=%zu js=%zu/%zu/%zu/%zu/%zu sh=%zu pg=%zu/%zu/%zu ext=%zu inl=%zu no=%zu q=%u\n",
+                 "fi=%zu js=%zu/%zu/%zu/%zu/%zu sh=%zu pg=%zu/%zu/%zu "
+                 "er=%zu/%zu/%zu/%zu/%zu ext=%zu inl=%zu no=%zu q=%u\n",
                  g->nsource, g->nedge, g->ntarget, g->norigin, g->nunknown_root,
                  g->roots_complete, g->missing_main, g->root_loss, g->main_source,
                  g->graph_incomplete, g->outside,
@@ -212,6 +218,9 @@ static void graph_digest(const eg_graph *g, const epl_summary *sum,
                  sum->shadowed_kept_unknown,
                  sum->pages_processed, sum->pages_fail_closed,
                  sum->pages_resolver_refused,
+                 sum->edges_resolved_by_rule, sum->edges_missing,
+                 sum->edges_resolve_load_mismatch, sum->edges_url_only_unproven,
+                 sum->edges_ambiguous_or_unverified,
                  sum->external_added, sum->inline_added, sum->norigin,
                  sum->resolver_quirks);
     assert(n > 0 && (size_t)n < sizeof hdr);
@@ -232,9 +241,9 @@ static void graph_digest(const eg_graph *g, const epl_summary *sum,
     }
     for (i = 0; i < g->nedge; i++) {
         const eg_edge *e = &g->edge[i];
-        int m = snprintf(hdr, sizeof hdr, "E:%zu:%zu:%zu:%zu:%zu:%zu:%d:%u:%u:%u\n",
+        int m = snprintf(hdr, sizeof hdr, "E:%zu:%zu:%zu:%zu:%zu:%zu:%d:%d:%u:%u:%u\n",
                          e->source, e->start, e->end, e->first_candidate,
-                         e->n, e->total, (int)e->call,
+                         e->n, e->total, (int)e->call, (int)e->subtype,
                          e->unknown, e->resource_limited, e->external_unread);
         assert(m > 0 && (size_t)m < sizeof hdr);
         CC_SHA256_Update(&h, hdr, (CC_LONG)m);
@@ -366,6 +375,114 @@ static void verify_fail_closed_verdicts(const et_tree *t, const eg_graph *g,
     eg_free(&tmp);
 }
 
+static eg_context_kind e4_context_cb(void *ctx, const ej_source *src) {
+    (void)ctx;
+    return src->member == 11 ? EG_CTX_COMMONJS : EG_CTX_UNKNOWN;
+}
+
+static void verify_e4_pipeline_resolve_mismatch(const et_tree *t,
+                                                 const ej_source *e4_src,
+                                                 e2e_ctx *ctx) {
+    ej_inventory inv;
+    ep_payload payload;
+    er_profile e4 = { ER_VER_4, ER_CASE_SENSITIVE, 0, 0 };
+    epl_opts opts;
+    eg_graph g;
+    epl_summary sum;
+    size_t view, eidx;
+
+    memset(&inv, 0, sizeof inv);
+    inv.source = (ej_source *)e4_src;
+    inv.n = 1;
+    inv.graph_incomplete = 1;
+    memset(&payload, 0, sizeof payload);
+    payload.main = 11;
+    payload.main_state = EP_OK;
+    memset(&opts, 0, sizeof opts);
+    opts.tree = t;
+    opts.payload = &payload;
+    opts.inventory = &inv;
+    opts.read_limit = (size_t)64 << 20;
+    opts.context_cb = e4_context_cb;
+    opts.js_cb = e2e_js_cb;
+    opts.js_ctx = ctx;
+    opts.resolver_profile = &e4;
+    opts.app_path = "app";
+
+    assert(epl_run(&opts, &g, &sum) == EG_ACCEPT);
+    assert(sum.js_processed == 1 && sum.js_complete == 1 && sum.js_failed == 0);
+    assert(sum.edges_resolve_load_mismatch == 1 &&
+           sum.edges_resolved_by_rule == 0 && sum.edges_missing == 0 &&
+           sum.edges_url_only_unproven == 0 &&
+           sum.edges_ambiguous_or_unverified == 0);
+    assert(sum.resolver_quirks & ER_QUIRK_RESOLVE_PATHS_OPT_FAILS_REL);
+    assert(sum.resolver_quirks & ER_QUIRK_NO_GLOBALTHIS);
+    assert(sum.resolver_quirks & ER_QUIRK_PRELOAD_ERROR_SILENT);
+    assert(sum.graph_incomplete == 1 && sum.outside == 1);
+    view = eg_find_context(&g, 11, EG_CTX_COMMONJS, NULL);
+    assert(view != ET_NONE && g.source[view].edges_complete == 0);
+    eidx = g.source[view].first_edge;
+    assert(eidx != ET_NONE && g.edge[eidx].call == EG_REQUIRE &&
+           g.edge[eidx].subtype == EG_SUB_REQUIRE_RESOLVE_OPTS &&
+           g.edge[eidx].unknown == 1 &&
+           g.target[g.edge[eidx].first_candidate].binding == EG_BIND_UNKNOWN);
+    eg_free(&g);
+}
+
+static eg_context_kind e4_edge_ctx(void *ctx, const ej_source *src) {
+    (void)ctx;
+    return src->member == 12 ? EG_CTX_COMMONJS : EG_CTX_UNKNOWN;
+}
+
+static int e4_edge_js_cb(void *ctx, const ej_source *src, const ej_loaded *bytes,
+                         eg_context_kind context, char **out_json, size_t *out_len) {
+    static const char j[] =
+        "{\"status\":\"complete\",\"sites\":["
+        "{\"kind\":\"require_resolve_opts\",\"binding\":\"unresolved\",\"start\":0,\"end\":42},"
+        "{\"kind\":\"require\",\"binding\":\"bound\",\"start\":51,\"end\":65},"
+        "{\"kind\":\"require\",\"binding\":\"bound\",\"start\":75,\"end\":84}"
+        "]}\n";
+    (void)ctx; (void)src; (void)bytes; (void)context;
+    *out_json = strdup(j);
+    *out_len = strlen(j);
+    return *out_json ? 0 : -1;
+}
+
+static void verify_pipeline_resolver_edge_cases(const et_tree *t,
+                                                  const ej_source *src12) {
+    ej_inventory inv;
+    ep_payload payload;
+    er_profile e4 = { ER_VER_4, ER_CASE_SENSITIVE, 0, 0 };
+    epl_opts opts;
+    eg_graph g;
+    epl_summary sum;
+
+    memset(&inv, 0, sizeof inv);
+    inv.source = (ej_source *)src12;
+    inv.n = 1;
+    inv.graph_incomplete = 1;
+    memset(&payload, 0, sizeof payload);
+    payload.main = 12;
+    payload.main_state = EP_OK;
+    memset(&opts, 0, sizeof opts);
+    opts.tree = t;
+    opts.payload = &payload;
+    opts.inventory = &inv;
+    opts.read_limit = (size_t)64 << 20;
+    opts.context_cb = e4_edge_ctx;
+    opts.js_cb = e4_edge_js_cb;
+    opts.resolver_profile = &e4;
+    opts.app_path = "app";
+
+    assert(epl_run(&opts, &g, &sum) == EG_ACCEPT);
+    assert(sum.edges_ambiguous_or_unverified == 1); /* dynamic require.resolve('./noext'+x,...) */
+    assert(sum.edges_missing == 1);                 /* require('./missing.js') */
+    assert(sum.edges_resolved_by_rule == 1);        /* require('./noext') -> noext.js */
+    assert(sum.edges_resolve_load_mismatch == 0 && sum.edges_url_only_unproven == 0);
+    assert(sum.graph_incomplete == 1 && sum.outside == 1);
+    eg_free(&g);
+}
+
 int main(void) {
     /* Exact pinned bytes from resolver-controls/ plus minimal CJS/ESM probes. */
     static const char here_html[] =
@@ -375,6 +492,9 @@ int main(void) {
     static const char noext_js[] = "module.exports = 'cjs-noext';\n";
     static const char main_js[] = "let o=require;{let require=o;require('__missing__');}\n";
     static const char main_mjs[] = "import('./missing.js');\n";
+    static const char e4_entry_js[] = "require.resolve('./noext',{paths:['.']});\n";
+    static const char e4_edge_js[] =
+        "require.resolve('./noext'+x,{paths:['.']});require('./missing.js');require('./noext');";
 
     /* Pinned outputs captured from live lexbor_gate_mac and drydock-oxc-gate. */
     static const char default_page_json[] =
@@ -391,14 +511,17 @@ int main(void) {
     static const char default_esm_json[] =
         "{\"status\":\"complete\",\"sites\":[{\"kind\":\"dynamic_import\","
         "\"binding\":\"unresolved\",\"start\":7,\"end\":21}]}\n";
+    static const char default_resolve_opts_json[] =
+        "{\"status\":\"complete\",\"sites\":[{\"kind\":\"require_resolve_opts\","
+        "\"binding\":\"unresolved\",\"start\":0,\"end\":40}]}\n";
 
     char root[] = "/tmp/dd-e2e-XXXXXX";
     char p_pages[256], p_mods[256], p_here[256], p_helper[256], p_alias[256];
-    char p_case[256], p_noext[256], p_main[256], p_main_m[256];
+    char p_case[256], p_noext[256], p_main[256], p_main_m[256], p_e4_entry[256], p_e4_edge[256];
     struct stat root_stat;
-    et_member m[11];
+    et_member m[13];
     et_tree t;
-    ej_source inv_src[2], page_src[3];
+    ej_source inv_src[2], page_src[3], e4_src, e4_edge_src;
     ej_inventory inv;
     ep_payload payload;
     epl_page_input pins[3];
@@ -408,7 +531,7 @@ int main(void) {
     eg_graph g1, g2;
     epl_summary sum1, sum2;
     unsigned char d1[32], d2[32];
-    char *heap_page = NULL, *heap_cjs = NULL, *heap_esm = NULL;
+    char *heap_page = NULL, *heap_cjs = NULL, *heap_esm = NULL, *heap_ropts = NULL;
     const char *env_p;
     ej_loaded main_loaded;
 
@@ -423,6 +546,8 @@ int main(void) {
     snprintf(p_noext, sizeof p_noext, "%s/modules/noext.js", root);
     snprintf(p_main, sizeof p_main, "%s/main.js", root);
     snprintf(p_main_m, sizeof p_main_m, "%s/main.mjs", root);
+    snprintf(p_e4_entry, sizeof p_e4_entry, "%s/modules/e4_entry.js", root);
+    snprintf(p_e4_edge, sizeof p_e4_edge, "%s/modules/e4_edge.js", root);
     assert(mkdir(p_pages, 0700) == 0 && mkdir(p_mods, 0700) == 0);
 
     init_dir_member(&m[0], "", ET_NONE);
@@ -450,6 +575,10 @@ int main(void) {
     m[9].raw = "pages";
     init_dir_member(&m[10], "modules", 0);
     m[10].raw = "modules";
+    init_file_member(&m[11], "modules/e4_entry.js", 10, p_e4_entry, e4_entry_js, sizeof e4_entry_js - 1);
+    m[11].raw = "e4_entry.js";
+    init_file_member(&m[12], "modules/e4_edge.js", 10, p_e4_edge, e4_edge_js, sizeof e4_edge_js - 1);
+    m[12].raw = "e4_edge.js";
 
     memset(&t, 0, sizeof t);
     t.host = root; t.m = m; t.n = sizeof m / sizeof m[0];
@@ -476,6 +605,13 @@ int main(void) {
     } else {
         ctx.esm_json = default_esm_json;
         ctx.esm_json_len = sizeof default_esm_json - 1;
+    }
+    if ((env_p = getenv("DRYDOCK_E2E_RESOLVE_OPTS_JSON")) && env_p[0]) {
+        heap_ropts = slurp_file(env_p, &ctx.resolve_opts_json_len);
+        ctx.resolve_opts_json = heap_ropts;
+    } else {
+        ctx.resolve_opts_json = default_resolve_opts_json;
+        ctx.resolve_opts_json_len = sizeof default_resolve_opts_json - 1;
     }
 
     memset(inv_src, 0, sizeof inv_src);
@@ -520,6 +656,9 @@ int main(void) {
     assert(sum1.external_added == 2);         /* helper.js from here.html and alias.html */
     assert(sum1.js_processed == 2 && sum1.js_complete == 2 && sum1.js_failed == 0);
     assert(sum1.shadowed_kept_unknown == 1);
+    assert(sum1.edges_ambiguous_or_unverified == 2 &&
+           sum1.edges_resolved_by_rule == 0 && sum1.edges_missing == 0 &&
+           sum1.edges_resolve_load_mismatch == 0 && sum1.edges_url_only_unproven == 0);
     assert(sum1.resolver_quirks & ER_QUIRK_IMPORT_META_RESOLVE_NONEXISTENT);
     assert(sum1.resolver_quirks & ER_QUIRK_CROSS_HOST_CASE_AMBIGUOUS);
     assert(sum1.graph_incomplete == 1 && sum1.outside == 1);
@@ -537,14 +676,27 @@ int main(void) {
     verify_fail_closed_verdicts(&t, &g1, eg_find_context(&g1, 5, EG_CTX_COMMONJS, NULL),
                                 &main_loaded);
 
+    memset(&e4_src, 0, sizeof e4_src);
+    e4_src.member = 11; e4_src.path = "modules/e4_entry.js";
+    e4_src.size = m[11].size; memcpy(e4_src.sha256, m[11].sha256, 32);
+    e4_src.mode = EJ_SCRIPT; e4_src.state = EJ_READY;
+    verify_e4_pipeline_resolve_mismatch(&t, &e4_src, &ctx);
+
+    memset(&e4_edge_src, 0, sizeof e4_edge_src);
+    e4_edge_src.member = 12; e4_edge_src.path = "modules/e4_edge.js";
+    e4_edge_src.size = m[12].size; memcpy(e4_edge_src.sha256, m[12].sha256, 32);
+    e4_edge_src.mode = EJ_SCRIPT; e4_edge_src.state = EJ_READY;
+    verify_pipeline_resolver_edge_cases(&t, &e4_edge_src);
+
     eg_free(&g1);
     eg_free(&g2);
     free(heap_page);
     free(heap_cjs);
     free(heap_esm);
+    free(heap_ropts);
     assert(unlink(p_alias) == 0 && unlink(p_here) == 0 && unlink(p_helper) == 0 &&
-           unlink(p_case) == 0 && unlink(p_noext) == 0 && unlink(p_main) == 0 &&
-           unlink(p_main_m) == 0 && rmdir(p_pages) == 0 && rmdir(p_mods) == 0 &&
-           rmdir(root) == 0);
+           unlink(p_case) == 0 && unlink(p_noext) == 0 && unlink(p_e4_entry) == 0 &&
+           unlink(p_e4_edge) == 0 && unlink(p_main) == 0 && unlink(p_main_m) == 0 &&
+           rmdir(p_pages) == 0 && rmdir(p_mods) == 0 && rmdir(root) == 0);
     return 0;
 }

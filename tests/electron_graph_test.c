@@ -104,7 +104,7 @@ static void identities_and_evidence(void) {
     page.mode = EJ_PAGE_BYTES;
     size_t i, again, other;
     eg_candidate candidate = {"./other", 50, EG_BIND_MEMBER};
-    eg_fact fact = {0, 12, EG_REQUIRE, &candidate, 1};
+    eg_fact fact = {0, 12, EG_REQUIRE, &candidate, 1, EG_SUB_NONE};
     setup(&g, &main, 1, 3, EP_OK);
     eg_roots_qualified(&g);
     assert(eg_add_file(&g, &extensionless, &i) == EG_ACCEPT);
@@ -168,7 +168,7 @@ static void closure_and_unknown(void) {
                      file(3, &c, EJ_READY), file(4, &d, EJ_READY)};
     eg_candidate ab = {"./b", 2, EG_BIND_MEMBER}, bc = {"./c", 3, EG_BIND_MEMBER};
     eg_candidate cb = {"./b", 2, EG_BIND_MEMBER}, unknown = {"dynamic", ET_NONE, EG_BIND_UNKNOWN};
-    eg_fact f = {0, 1, EG_REQUIRE, &ab, 1};
+    eg_fact f = {0, 1, EG_REQUIRE, &ab, 1, EG_SUB_NONE};
     setup(&g, s, 4, 1, EP_OK);
     assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
     f.candidate = &bc;
@@ -200,7 +200,7 @@ static void missing_bound_target(void) {
     ej_loaded a = loaded("A"), b = loaded("B");
     ej_source s[2] = {file(1, &a, EJ_READY), file(2, &b, EJ_READY)};
     eg_candidate missing = {"./missing", 999, EG_BIND_MEMBER};
-    eg_fact f = {0, 1, EG_REQUIRE, &missing, 1};
+    eg_fact f = {0, 1, EG_REQUIRE, &missing, 1, EG_SUB_NONE};
     setup(&g, s, 2, 1, EP_OK);
     assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
     assert(g.ntarget == 1 && g.target[0].binding == EG_BIND_UNKNOWN);
@@ -215,7 +215,7 @@ static void external_binding(void) {
     ej_source s[2] = {file(1, &a, EJ_READY), file(2, &b, EJ_READY)};
     eg_candidate builtin = {"node:fs", ET_NONE, EG_BIND_BUILTIN};
     eg_candidate outside = {"/tmp/unread.js", ET_NONE, EG_BIND_EXTERNAL_UNREAD};
-    eg_fact f = {0, 1, EG_REQUIRE, &builtin, 1};
+    eg_fact f = {0, 1, EG_REQUIRE, &builtin, 1, EG_SUB_NONE};
     setup(&g, s, 2, 1, EP_OK);
     assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
     cover(&g, 1, &a); eg_roots_qualified(&g);
@@ -281,9 +281,13 @@ static void split(void) {
         snprintf(names[i], sizeof names[i], "./candidate-%04lu", (unsigned long)i);
         c[i].specifier = names[i]; c[i].member = 2; c[i].binding = EG_BIND_MEMBER;
     }
-    f.start = 0; f.end = 1; f.call = EG_DYNAMIC_IMPORT; f.candidate = c; f.n = 4097;
+    memset(&f, 0, sizeof f);
+    f.start = 0; f.end = 1; f.call = EG_DYNAMIC_IMPORT;
+    f.subtype = EG_SUB_DYNAMIC_IMPORT; f.candidate = c; f.n = 4097;
     assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
     assert(g.nedge == 2 && g.ntarget == 4097);
+    assert(g.edge[0].subtype == EG_SUB_DYNAMIC_IMPORT &&
+           g.edge[1].subtype == EG_SUB_DYNAMIC_IMPORT);
     assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
     assert(g.nedge == 2 && g.ntarget == 4097);
     assert(g.edge[0].n == 4096 && g.edge[1].n == 1);
@@ -364,7 +368,7 @@ static void max_records_dedup(void) {
     ej_source s = file(1, &a, EJ_READY);
     eg_candidate same = {"./x", ET_NONE, EG_BIND_BUILTIN};
     eg_candidate other = {"./y", ET_NONE, EG_BIND_BUILTIN};
-    eg_fact f = {0, 1, EG_REQUIRE, &same, 1};
+    eg_fact f = {0, 1, EG_REQUIRE, &same, 1, EG_SUB_NONE};
     size_t i0;
     setup(&g, &s, 1, 1, EP_OK);
     i0 = eg_find_member(&g, 1);
@@ -398,6 +402,7 @@ static void multi_record_origin_dedup(void) {
         snprintf(names[i], sizeof names[i], "./candidate-%04lu", (unsigned long)i);
         c[i].specifier = names[i]; c[i].member = 2; c[i].binding = EG_BIND_MEMBER;
     }
+    memset(&f, 0, sizeof f);
     f.start = 0; f.end = 1; f.call = EG_DYNAMIC_IMPORT; f.candidate = c; f.n = 4097;
     assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
     assert(g.nedge == 2 && g.edge[0].unknown && g.edge[1].unknown);
@@ -434,6 +439,7 @@ static void continuation_target_reachable(void) {
     snprintf(names[4096], sizeof names[4096], "./candidate-4096");
     c[4096].specifier = names[4096]; c[4096].member = 3;
     c[4096].binding = EG_BIND_MEMBER;
+    memset(&f, 0, sizeof f);
     f.start = 0; f.end = 1; f.call = EG_DYNAMIC_IMPORT; f.candidate = c; f.n = 4097;
     assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
     assert(g.nedge == 2 && g.edge[0].total == 4097 && g.edge[1].total == ET_NONE);
@@ -451,7 +457,7 @@ static void multi_context_member(void) {
     ej_source s[3];
     size_t i1, base2, cjs2, page2, other2, again, view;
     eg_candidate to_shared = {"./shared", 2, EG_BIND_MEMBER};
-    eg_fact f = {0, 4, EG_REQUIRE, &to_shared, 1};
+    eg_fact f = {0, 4, EG_REQUIRE, &to_shared, 1, EG_SUB_NONE};
     char long_key[4098];
     s[0] = file(1, &a, EJ_READY);
     s[1] = file(2, &b, EJ_READY);
@@ -533,7 +539,7 @@ static void multi_context_member(void) {
 
     /* Legacy unqualified EG_BIND_MEMBER hits the ambiguous base view -> incomplete. */
     {
-        eg_fact legacy = {1, 4, EG_REQUIRE, &to_shared, 1};
+        eg_fact legacy = {1, 4, EG_REQUIRE, &to_shared, 1, EG_SUB_NONE};
         assert(eg_add_fact(&g, i1, &a, &legacy, 1) == EG_ACCEPT);
         cover(&g, 1, &a);
         assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
@@ -542,7 +548,7 @@ static void multi_context_member(void) {
 
     /* Mismatched target_sources becomes EG_BIND_UNKNOWN; NULL is rejected for non-empty fact. */
     {
-        eg_fact bad = {2, 4, EG_REQUIRE, &to_shared, 1};
+        eg_fact bad = {2, 4, EG_REQUIRE, &to_shared, 1, EG_SUB_NONE};
         size_t oob = g.nsource, none = ET_NONE;
         assert(eg_add_context_fact(&g, i1, &a, &bad, NULL, 1) == EG_INVALID);
         assert(eg_add_context_fact(&g, i1, &a, &bad, &i1, 1) == EG_ACCEPT);
@@ -557,7 +563,7 @@ static void multi_context_member(void) {
 
     /* Call/context mismatch downgrades to EG_BIND_UNKNOWN instead of silently closing. */
     {
-        eg_fact wrong_call = {0, 2, EG_PAGE, &to_shared, 1};
+        eg_fact wrong_call = {0, 2, EG_PAGE, &to_shared, 1, EG_SUB_NONE};
         assert(eg_add_context_fact(&g, i1, &a, &wrong_call, &cjs2, 1) == EG_ACCEPT);
         assert(g.target[g.edge[g.nedge - 1].first_candidate].binding == EG_BIND_UNKNOWN);
         wrong_call.call = EG_REQUIRE;
@@ -573,7 +579,7 @@ static void multi_context_member(void) {
     /* Same (source, start, end, call) targeting distinct context views does not dedup. */
     {
         size_t before = g.nedge;
-        eg_fact same_span = {0, 1, EG_DYNAMIC_IMPORT, &to_shared, 1};
+        eg_fact same_span = {0, 1, EG_DYNAMIC_IMPORT, &to_shared, 1, EG_SUB_NONE};
         size_t mod2;
         assert(eg_add_context(&g, 2, EG_CTX_MODULE, NULL, &mod2) == EG_ACCEPT);
         assert(eg_add_context_fact(&g, i1, &a, &same_span, &cjs2, 1) == EG_ACCEPT);
@@ -588,7 +594,7 @@ static void multi_context_member(void) {
         ej_loaded page_buf, inline_buf = loaded("hi");
         uint8_t raw[2] = {'h', 'i'};
         size_t inline_idx;
-        eg_fact to_inline = {0, 1, EG_REQUIRE, &to_shared, 1};
+        eg_fact to_inline = {0, 1, EG_REQUIRE, &to_shared, 1, EG_SUB_NONE};
         memset(&page_buf, 0, sizeof page_buf);
         page_buf.bytes = raw; page_buf.n = 2; page_buf.mode = EJ_PAGE_BYTES;
         {
@@ -674,6 +680,46 @@ static void multi_context_member(void) {
         eg_free(&g);
     }
 }
+static void edge_subtype_dedup(void) {
+    ej_loaded a = loaded("require('x');");
+    ej_source s[1];
+    eg_graph g;
+    eg_candidate c;
+    eg_fact f;
+
+    s[0] = file(1, &a, EJ_READY);
+    setup(&g, s, 1, 1, EP_OK);
+    memset(&c, 0, sizeof c);
+    c.specifier = "'x'";
+    c.binding = EG_BIND_UNKNOWN;
+    memset(&f, 0, sizeof f);
+    f.start = 0; f.end = 12; f.call = EG_REQUIRE; f.candidate = &c; f.n = 1;
+
+    f.subtype = EG_SUB_REQUIRE;
+    assert(eg_add_fact(&g, 0, &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 1 && g.edge[0].subtype == EG_SUB_REQUIRE);
+
+    /* Identical subtype at same span deduplicates. */
+    assert(eg_add_fact(&g, 0, &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 1);
+
+    /* Distinct subtypes at the exact same span must never silently collapse. */
+    f.subtype = EG_SUB_REQUIRE_RESOLVE;
+    assert(eg_add_fact(&g, 0, &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 2 && g.edge[1].subtype == EG_SUB_REQUIRE_RESOLVE);
+
+    f.subtype = EG_SUB_REQUIRE_RESOLVE_OPTS;
+    assert(eg_add_fact(&g, 0, &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 3 && g.edge[2].subtype == EG_SUB_REQUIRE_RESOLVE_OPTS);
+
+    /* Out-of-range and negative subtypes rejected cleanly. */
+    f.subtype = (eg_loader_subtype)(EG_SUB_SERVICE_WORKER + 1);
+    assert(eg_add_fact(&g, 0, &a, &f, 1) == EG_INVALID);
+    f.subtype = (eg_loader_subtype)-1;
+    assert(eg_add_fact(&g, 0, &a, &f, 1) == EG_INVALID);
+    assert(!g.source[0].edges_complete && g.graph_incomplete);
+    eg_free(&g);
+}
 int main(void) {
     empty_and_roots();
     identities_and_evidence();
@@ -686,5 +732,6 @@ int main(void) {
     multi_record_origin_dedup();
     continuation_target_reachable();
     multi_context_member();
+    edge_subtype_dedup();
     return 0;
 }
