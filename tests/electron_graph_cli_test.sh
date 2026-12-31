@@ -159,9 +159,9 @@ grep -Fq '"graph_incomplete":true' "$D/conv_strict.json" || fail "converted stri
   "$CONV" >"$D/conv_entry.json" 2>"$D/conv_entry.err"
 grep -Fq 'ep_choose() remained strict' "$D/conv_entry.err" || fail "missing strict override stderr note"
 grep -Fq '"missing_main":false' "$D/conv_entry.json" || fail "converted entry missing_main:false"
-grep -Fq '"js_processed":1' "$D/conv_entry.json" || fail "converted entry js_processed:1"
-grep -Fq '"js_complete":1' "$D/conv_entry.json" || fail "converted entry js_complete:1"
-grep -Fq '"js_unknown_context":1' "$D/conv_entry.json" || fail "converted entry js_unknown_context:1"
+grep -Fq '"js_processed":2' "$D/conv_entry.json" || fail "converted entry js_processed:2 (propagated ./helper)"
+grep -Fq '"js_complete":2' "$D/conv_entry.json" || fail "converted entry js_complete:2 (propagated ./helper)"
+grep -Fq '"js_unknown_context":0' "$D/conv_entry.json" || fail "converted entry js_unknown_context:0"
 grep -Fq '"main_place":"Contents/Resources/app.asar/dist/main.js"' "$D/conv_entry.json" || fail "converted entry main_place"
 grep -Fq '"graph_incomplete":true' "$D/conv_entry.json" || fail "converted entry graph_incomplete:true"
 ! grep -Fq '"edges_complete":true' "$D/conv_entry.json" || fail "unexpected edges_complete:true on conv_entry.json"
@@ -235,6 +235,85 @@ rc=0
 "$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
   "$CONV" --entry >"$D/missing_entry_val.out" 2>&1 || rc=$?
 [ "$rc" -eq 2 ] || fail "missing entry value: rc=$rc want=2"
+
+# 7. Strict bounded local-relative context propagation tests
+PROPAPP="$D/Prop.app"
+PRES="$PROPAPP/Contents/Resources/app"
+mkdir -p "$PRES/sub" "$PRES/pkg" "$PRES/dotdir" "$PRES/cleandir"
+cp "$APP/Contents/Info.plist" "$PROPAPP/Contents/Info.plist"
+printf '{"name":"prop","main":"main.js"}\n' >"$PRES/package.json"
+printf "module.exports={};\n" >"$PROPAPP/Contents/Resources/outside.js"
+cat >"$PRES/main.js" <<'EOF'
+const h = require('./helper');
+const a = require('./a');
+const c = require('./cleandir');
+const s = require('./shadow_holder');
+const ev = require('./eval_holder');
+const fn = require('./fn_holder');
+const wt = require('./with_holder');
+const pkg = require('some-bare-pkg');
+const esc = require('../outside.js');
+const lnk = require('./link_target');
+const symup = require('./symdir/../no_collapse');
+const pdir = require('./pkg');
+const traildot = require('./dotdir/.');
+EOF
+printf "module.exports = require('./sub/leaf');\n" >"$PRES/helper.js"
+printf "module.exports = 1;\n" >"$PRES/sub/leaf.js"
+printf "module.exports = require('./b');\n" >"$PRES/a.js"
+printf "module.exports = require('./a');\n" >"$PRES/b.js"
+printf "module.exports = 2;\n" >"$PRES/cleandir/index.js"
+printf "let o=require;{let require=o;require('./secret');}\n" >"$PRES/shadow_holder.js"
+printf "module.exports={};\n" >"$PRES/secret.js"
+printf "eval('1');require('./after_eval');\n" >"$PRES/eval_holder.js"
+printf "module.exports={};\n" >"$PRES/after_eval.js"
+printf "new Function('return 1');require('./after_fn');\n" >"$PRES/fn_holder.js"
+printf "module.exports={};\n" >"$PRES/after_fn.js"
+printf "with({}){require('./after_with');}\n" >"$PRES/with_holder.js"
+printf "module.exports={};\n" >"$PRES/after_with.js"
+printf "module.exports={};\n" >"$PRES/real_target.js"
+ln -s real_target.js "$PRES/link_target.js"
+ln -s sub "$PRES/symdir"
+printf "module.exports={};\n" >"$PRES/no_collapse.js"
+printf '{"name":"pkg","main":"entry.js"}\n' >"$PRES/pkg/package.json"
+printf "module.exports={};\n" >"$PRES/pkg/entry.js"
+printf "module.exports={};\n" >"$PRES/pkg/index.js"
+printf "module.exports={};\n" >"$PRES/dotdir/index.js"
+
+# Expected propagated CJS files (10): main.js, helper.js, sub/leaf.js, a.js, b.js,
+# cleandir/index.js, shadow_holder.js, eval_holder.js, fn_holder.js, with_holder.js
+# Expected NOT propagated (11): outside.js, secret.js, after_eval.js, after_fn.js,
+# after_with.js, real_target.js, link_target.js, no_collapse.js, pkg/entry.js, pkg/index.js, dotdir/index.js
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app" "$PROPAPP" >"$D/prop.json" 2>"$D/prop.err"
+grep -Fq 'propagated local-relative contexts' "$D/prop.err" || fail "missing propagation stderr note"
+grep -Fq '"js_processed":10' "$D/prop.json" || fail "prop js_processed != 10"
+grep -Fq '"js_complete":10' "$D/prop.json" || fail "prop js_complete != 10"
+grep -Fq '"graph_incomplete":true' "$D/prop.json" || fail "prop graph_incomplete:true"
+! grep -Fq '"edges_complete":true' "$D/prop.json" || fail "unexpected edges_complete:true on prop.json"
+grep -Fq 'hazard_skipped=3' "$D/prop.err" || fail "expected hazard_skipped=3 (eval, Function, with)"
+grep -Fq '"shadowed_kept_unknown":1' "$D/prop.json" || fail "expected shadowed_kept_unknown=1"
+grep -Fq '"js_unknown_context":10' "$D/prop.json" || fail "prop js_unknown_context != 10"
+grep -Fq '"js_unread_seeds":1' "$D/prop.json" || fail "prop js_unread_seeds != 1 (link_target.js symlink)"
+
+# 7c. ESM propagation (exact .mjs/.js only, no extension guessing, no % URL encoding)
+ESMAPP="$D/EsmProp.app"
+ERES="$ESMAPP/Contents/Resources/app"
+mkdir -p "$ERES"
+cp "$APP/Contents/Info.plist" "$ESMAPP/Contents/Info.plist"
+printf '{"name":"esmprop","type":"module","main":"main.mjs"}\n' >"$ERES/package.json"
+printf "import './leaf.mjs';\nexport { x } from './reexp.js';\nimport 'bare-pkg';\nimport './unguessed';\nimport './a%%20b.mjs';\n" >"$ERES/main.mjs"
+printf "export const y = 1;\n" >"$ERES/leaf.mjs"
+printf "export const x = 2;\n" >"$ERES/reexp.js"
+printf "export const z = 3;\n" >"$ERES/unguessed.mjs"
+printf "export const p = 4;\n" >"$ERES/a%20b.mjs"
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app" "$ESMAPP" >"$D/esmprop.json" 2>"$D/esmprop.err"
+grep -Fq '"js_processed":3' "$D/esmprop.json" || fail "esmprop js_processed != 3"
+grep -Fq '"js_complete":3' "$D/esmprop.json" || fail "esmprop js_complete != 3"
+grep -Fq '"js_unknown_context":2' "$D/esmprop.json" || fail "esmprop js_unknown_context != 2"
+grep -Fq '"graph_incomplete":true' "$D/esmprop.json" || fail "esmprop graph_incomplete:true"
+! grep -Fq '"edges_complete":true' "$D/esmprop.json" || fail "unexpected edges_complete:true on esmprop.json"
 
 if [ -n "$DUMP" ]; then
   {

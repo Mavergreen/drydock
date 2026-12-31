@@ -24,17 +24,62 @@
 #define READ_LIMIT         ((size_t)64 << 20)
 #define MAX_PAGES          4096u
 #define CLI_MAX_CANDIDATES 4096u
+#define CLI_PROP_MAX_FILES 512u
+#define CLI_PROP_MAX_HOPS  16u
+#define CLI_PROP_MAX_SPEC  4096u
+#define CLI_PROP_MAX_SEGS  256u
+
+#define PROP_BIT_CJS       1u
+#define PROP_BIT_MOD       2u
+
+typedef struct {
+    size_t member;
+    eg_context_kind ctx;
+    char *json;
+    size_t len;
+} prop_cache_entry;
+
+typedef struct {
+    size_t tree_n;
+    uint8_t *ctx_mask;
+    uint8_t *visited;
+    size_t entry_member;
+    eg_context_kind entry_ctx;
+    prop_cache_entry *cache;
+    size_t ncache;
+    size_t ccache;
+    size_t files_discovered;
+    size_t edges_followed;
+    size_t conflicts;
+    size_t hazard_skipped;
+    size_t skipped_unresolvable;
+    int limit_hit;
+} prop_state;
+
+typedef struct {
+    const char *path;
+    size_t inv_idx;
+} inv_path_entry;
+
+typedef struct {
+    size_t member;
+    size_t inv_idx;
+    eg_context_kind ctx;
+    size_t hop;
+} prop_queue_entry;
 
 typedef struct {
     const char *lexbor_gate;
     const char *oxc_gate;
     epg_candidate *cands;
+    const prop_state *prop;
 } cli_ctx;
 
 typedef struct {
     size_t main_member;
     ep_main main_state;
     int main_module;
+    const prop_state *prop;
 } ctx_info;
 
 static int has_html_ext(const char *path) {
@@ -326,10 +371,28 @@ done:
     return rc;
 }
 
+static const prop_cache_entry *prop_cache_find(const prop_state *ps,
+                                               size_t member,
+                                               eg_context_kind ctx) {
+    size_t i;
+    if (!ps) return NULL;
+    for (i = 0; i < ps->ncache; i++) {
+        if (ps->cache[i].member == member && ps->cache[i].ctx == ctx)
+            return &ps->cache[i];
+    }
+    return NULL;
+}
+
 static eg_context_kind cli_context_cb(void *ctx, const ej_source *src) {
     const ctx_info *ci = ctx;
-    if (ci && ci->main_state == EP_OK && src && src->member == ci->main_member)
+    if (!ci || ci->main_state != EP_OK || !src) return EG_CTX_UNKNOWN;
+    if (src->member == ci->main_member)
         return ci->main_module ? EG_CTX_MODULE : EG_CTX_COMMONJS;
+    if (ci->prop && src->member < ci->prop->tree_n) {
+        uint8_t mask = ci->prop->ctx_mask[src->member];
+        if (mask == PROP_BIT_CJS) return EG_CTX_COMMONJS;
+        if (mask == PROP_BIT_MOD) return EG_CTX_MODULE;
+    }
     return EG_CTX_UNKNOWN;
 }
 
@@ -337,9 +400,19 @@ static int cli_js_cb(void *ctx, const ej_source *src,
                      const ej_loaded *js_bytes, eg_context_kind context,
                      char **out_json, size_t *out_len) {
     const cli_ctx *c = ctx;
+    const prop_cache_entry *hit;
     const char *mode;
-    (void)src;
-    (void)context;
+    if (c->prop && src) {
+        hit = prop_cache_find(c->prop, src->member, context);
+        if (hit && hit->json) {
+            char *copy = malloc(hit->len + 1);
+            if (!copy) return -1;
+            memcpy(copy, hit->json, hit->len + 1);
+            *out_json = copy;
+            *out_len = hit->len;
+            return 0;
+        }
+    }
     mode = (js_bytes->mode == EJ_MODULE) ? "module" : "script";
     return run_gate(c->oxc_gate, mode, js_bytes->bytes, js_bytes->n,
                     out_json, out_len);
@@ -501,6 +574,576 @@ static const char *main_state_name(ep_main st) {
     return "unknown";
 }
 
+static void prop_free(prop_state *ps) {
+    size_t i;
+    if (!ps) return;
+    free(ps->ctx_mask);
+    free(ps->visited);
+    for (i = 0; i < ps->ncache; i++) free(ps->cache[i].json);
+    free(ps->cache);
+    memset(ps, 0, sizeof *ps);
+}
+
+static int prop_cache_add(prop_state *ps, size_t member, eg_context_kind ctx,
+                          char *json, size_t len) {
+    if (ps->ncache == ps->ccache) {
+        size_t ncap = ps->ccache ? ps->ccache * 2 : 16;
+        prop_cache_entry *nc = realloc(ps->cache, ncap * sizeof *nc);
+        if (!nc) return -1;
+        ps->cache = nc;
+        ps->ccache = ncap;
+    }
+    ps->cache[ps->ncache].member = member;
+    ps->cache[ps->ncache].ctx = ctx;
+    ps->cache[ps->ncache].json = json;
+    ps->cache[ps->ncache].len = len;
+    ps->ncache++;
+    return 0;
+}
+
+static int cmp_inv_path(const void *a, const void *b) {
+    const inv_path_entry *x = a, *y = b;
+    return strcmp(x->path, y->path);
+}
+
+static int cmp_inv_path_key(const void *key, const void *elem) {
+    const char *k = key;
+    const inv_path_entry *e = elem;
+    return strcmp(k, e->path);
+}
+
+static int find_inv_by_path(const inv_path_entry *idx, size_t nidx,
+                            const char *path, size_t *out_inv_idx) {
+    const inv_path_entry *hit;
+    size_t pos;
+    if (!idx || !nidx || !path) return 0;
+    hit = bsearch(path, idx, nidx, sizeof *idx, cmp_inv_path_key);
+    if (!hit) return 0;
+    pos = (size_t)(hit - idx);
+    if ((pos > 0 && strcmp(idx[pos - 1].path, path) == 0) ||
+        (pos + 1 < nidx && strcmp(idx[pos + 1].path, path) == 0))
+        return -1; /* ambiguous duplicate inventory path */
+    *out_inv_idx = hit->inv_idx;
+    return 1;
+}
+
+static int has_exact_ext(const char *path, const char *ext) {
+    size_t plen, elen;
+    if (!path || !ext) return 0;
+    plen = strlen(path);
+    elen = strlen(ext);
+    return plen > elen && strcmp(path + plen - elen, ext) == 0;
+}
+
+static int extract_plain_spec(const uint8_t *bytes, size_t start, size_t end,
+                              eg_context_kind ctx,
+                              char *out, size_t out_cap) {
+    uint8_t q;
+    size_t i, n;
+    if (!bytes || start >= end || end - start < 2) return -1;
+    q = bytes[start];
+    if ((q != '\'' && q != '"') || bytes[end - 1] != q) return -1;
+    n = end - start - 2;
+    if (n == 0 || n > CLI_PROP_MAX_SPEC || n + 1 > out_cap) return -1;
+    for (i = 0; i < n; i++) {
+        uint8_t c = bytes[start + 1 + i];
+        if (c < 0x20 || c == 0x7f || c == '\\' || c == '?' || c == '#' || c == q)
+            return -1;
+        if (ctx == EG_CTX_MODULE && c == '%')
+            return -1;
+        out[i] = (char)c;
+    }
+    out[n] = '\0';
+    if (!(strncmp(out, "./", 2) == 0 || strncmp(out, "../", 3) == 0))
+        return -1;
+    if (out[n - 1] == '/') return -1;
+    if (n >= 2 && strcmp(out + n - 2, "/.") == 0) return -1;
+    if (n >= 3 && strcmp(out + n - 3, "/..") == 0) return -1;
+    return 0;
+}
+
+static int push_dir_segs(const char *dir, const char **segs, size_t *lens,
+                         size_t *depth) {
+    const char *p = dir;
+    if (!dir || !dir[0]) return 0;
+    while (*p) {
+        const char *seg = p;
+        size_t slen;
+        while (*p && *p != '/') p++;
+        slen = (size_t)(p - seg);
+        if (slen == 0 || *depth >= CLI_PROP_MAX_SEGS) return -1;
+        if (slen == 1 && seg[0] == '.') return -1;
+        if (slen == 2 && seg[0] == '.' && seg[1] == '.') return -1;
+        segs[*depth] = seg;
+        lens[*depth] = slen;
+        (*depth)++;
+        if (*p == '/') p++;
+    }
+    return 0;
+}
+
+static int resolve_rel_path(const char *src_path, const char *spec,
+                            const char *root_prefix, char *out, size_t out_cap) {
+    const char *segs[CLI_PROP_MAX_SEGS];
+    size_t lens[CLI_PROP_MAX_SEGS];
+    size_t depth = 0, root_depth = 0, i, pos = 0;
+    char base[CLI_PROP_MAX_SPEC + 1];
+    const char *slash, *p;
+
+    if (!src_path || !spec || !out || !out_cap) return -1;
+    slash = strrchr(src_path, '/');
+    if (slash) {
+        size_t blen = (size_t)(slash - src_path);
+        if (blen >= sizeof base) return -1;
+        memcpy(base, src_path, blen);
+        base[blen] = '\0';
+    } else {
+        base[0] = '\0';
+    }
+    if (root_prefix && root_prefix[0]) {
+        size_t rlen = strlen(root_prefix);
+        if (strncmp(base, root_prefix, rlen) != 0 ||
+            (base[rlen] != '\0' && base[rlen] != '/'))
+            return -1;
+        if (push_dir_segs(root_prefix, segs, lens, &root_depth) != 0) return -1;
+    }
+    if (push_dir_segs(base, segs, lens, &depth) != 0) return -1;
+    if (depth < root_depth) return -1;
+
+    p = spec;
+    {
+        int seen_down = 0;
+        while (*p) {
+            const char *seg = p;
+            size_t slen;
+            while (*p && *p != '/') p++;
+            slen = (size_t)(p - seg);
+            if (slen == 0) return -1;
+            if (slen == 1 && seg[0] == '.') {
+                /* stay */
+            } else if (slen == 2 && seg[0] == '.' && seg[1] == '.') {
+                /* Refuse non-leading ".." so lexical collapse can never bypass
+                 * symlink/non-dir checks on an intermediate component. */
+                if (seen_down) return -1;
+                if (depth <= root_depth) return -1; /* escape out of app root */
+                depth--;
+            } else {
+                if (depth >= CLI_PROP_MAX_SEGS) return -1;
+                seen_down = 1;
+                segs[depth] = seg;
+                lens[depth] = slen;
+                depth++;
+            }
+            if (*p == '/') p++;
+        }
+    }
+    if (depth == 0) return -1;
+    for (i = 0; i < depth; i++) {
+        if (i > 0) {
+            if (pos + 1 >= out_cap) return -1;
+            out[pos++] = '/';
+        }
+        if (pos + lens[i] >= out_cap) return -1;
+        memcpy(out + pos, segs[i], lens[i]);
+        pos += lens[i];
+    }
+    out[pos] = '\0';
+    return 0;
+}
+
+/* Returns 1 if rel names a safe opaque file with no symlink/non-dir intermediates,
+ * 0 if absent, or -1 if a symlink/dir/problem/unsafe component is encountered. */
+static int tree_path_state(const et_tree *tree, const char *rel,
+                           size_t *out_member) {
+    size_t cur = 0;
+    const char *p = rel;
+    if (!tree || !rel || !rel[0]) return -1;
+    while (*p) {
+        char seg[CLI_PROP_MAX_SPEC + 1];
+        size_t slen = 0, child = ET_NONE;
+        int is_last;
+        const et_member *m;
+        while (*p && *p != '/') {
+            if (slen + 1 >= sizeof seg) return -1;
+            seg[slen++] = *p++;
+        }
+        seg[slen] = '\0';
+        is_last = (*p == '\0');
+        if (*p == '/') p++;
+        if (slen == 0 || (slen == 1 && seg[0] == '.') ||
+            (slen == 2 && seg[0] == '.' && seg[1] == '.'))
+            return -1;
+        if (et_child(tree, cur, seg, 0, &child) != 0) return -1;
+        if (child == ET_NONE) return 0;
+        m = &tree->m[child];
+        if (!is_last) {
+            if (m->kind != MW_DIR || m->problem || m->odd || m->removed ||
+                m->twin != ET_NONE)
+                return -1;
+            cur = child;
+        } else {
+            if (m->kind != MW_OPAQUE || m->problem || m->odd || m->removed ||
+                m->twin != ET_NONE)
+                return -1;
+            *out_member = child;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int check_prop_candidate(const et_tree *tree, const ej_inventory *inv,
+                                const inv_path_entry *idx, size_t nidx,
+                                const char *cand_path, eg_context_kind ctx,
+                                size_t *out_member, size_t *out_inv_idx) {
+    size_t member = ET_NONE, inv_idx = ET_NONE;
+    int trc, irc;
+    const et_member *m;
+    const ej_source *s;
+    trc = tree_path_state(tree, cand_path, &member);
+    if (trc <= 0) return trc; /* 0 absent, -1 unsafe/symlink/non-opaque */
+    irc = find_inv_by_path(idx, nidx, cand_path, &inv_idx);
+    if (irc <= 0) return -1; /* present file outside inventory or ambiguous */
+    m = &tree->m[member];
+    s = &inv->source[inv_idx];
+    if (s->member != member || !m->js || s->state != EJ_READY ||
+        s->size > EJA_MAX_JS_BYTES)
+        return -1;
+    if (ctx == EG_CTX_COMMONJS) {
+        if (s->mode != EJ_SCRIPT ||
+            (!has_exact_ext(cand_path, ".js") && !has_exact_ext(cand_path, ".cjs")))
+            return -1;
+    } else {
+        if (s->mode != EJ_MODULE ||
+            (!has_exact_ext(cand_path, ".mjs") && !has_exact_ext(cand_path, ".js")))
+            return -1;
+    }
+    *out_member = member;
+    *out_inv_idx = inv_idx;
+    return 1;
+}
+
+/* Returns 2 if rel is a safe MW_DIR, 1 if any other non-removed entry exists,
+ * 0 if absent, or -1 on unsafe/intermediate symlink/non-dir/error. */
+static int tree_path_exists_any(const et_tree *tree, const char *rel) {
+    size_t cur = 0;
+    const char *p = rel;
+    if (!tree || !rel || !rel[0]) return -1;
+    while (*p) {
+        char seg[CLI_PROP_MAX_SPEC + 1];
+        size_t slen = 0, child = ET_NONE;
+        int is_last;
+        const et_member *m;
+        while (*p && *p != '/') {
+            if (slen + 1 >= sizeof seg) return -1;
+            seg[slen++] = *p++;
+        }
+        seg[slen] = '\0';
+        is_last = (*p == '\0');
+        if (*p == '/') p++;
+        if (slen == 0 || (slen == 1 && seg[0] == '.') ||
+            (slen == 2 && seg[0] == '.' && seg[1] == '.'))
+            return -1;
+        if (et_child(tree, cur, seg, 0, &child) != 0) return -1;
+        if (child == ET_NONE) return 0;
+        m = &tree->m[child];
+        if (!is_last) {
+            if (m->kind != MW_DIR || m->problem || m->odd || m->removed ||
+                m->twin != ET_NONE)
+                return -1;
+            cur = child;
+        } else {
+            if (m->removed) return 0;
+            if (m->kind == MW_DIR && !m->problem && !m->odd && m->twin == ET_NONE)
+                return 2;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int resolve_prop_target(const et_tree *tree, const ej_inventory *inv,
+                               const inv_path_entry *idx, size_t nidx,
+                               const char *resolved, eg_context_kind ctx,
+                               size_t *out_member, size_t *out_inv_idx) {
+    if (ctx == EG_CTX_COMMONJS) {
+        if (has_exact_ext(resolved, ".js") || has_exact_ext(resolved, ".cjs"))
+            return check_prop_candidate(tree, inv, idx, nidx, resolved, ctx,
+                                        out_member, out_inv_idx);
+        if (has_exact_ext(resolved, ".mjs")) return 0;
+        /* Fail closed if an extensionless file, .json, .node, or directory
+         * package.json exists so we never skip Node's higher-precedence rules.
+         * Node does not probe ".cjs" for extensionless require('./foo'). */
+        {
+            char cand[CLI_PROP_MAX_SPEC + 24];
+            static const char *const block_exact[] = { "", ".json", ".node" };
+            static const char *const block_dir[] = { "/package.json", "/index.json", "/index.node" };
+            size_t i;
+            int n, rc;
+            for (i = 0; i < 3; i++) {
+                n = snprintf(cand, sizeof cand, "%s%s", resolved, block_exact[i]);
+                if (n <= 0 || (size_t)n >= sizeof cand) return -1;
+                rc = tree_path_exists_any(tree, cand);
+                if (rc != 0) {
+                    /* Safe MW_DIR (block_exact[0]) may proceed to <dir>.js or <dir>/index.js;
+                     * any file/symlink/archive or .json/.node fails closed. */
+                    if (i == 0 && rc == 2) continue;
+                    return -1;
+                }
+            }
+            n = snprintf(cand, sizeof cand, "%s.js", resolved);
+            if (n <= 0 || (size_t)n >= sizeof cand) return -1;
+            rc = check_prop_candidate(tree, inv, idx, nidx, cand, ctx,
+                                      out_member, out_inv_idx);
+            if (rc != 0) return rc;
+            for (i = 0; i < 3; i++) {
+                n = snprintf(cand, sizeof cand, "%s%s", resolved, block_dir[i]);
+                if (n <= 0 || (size_t)n >= sizeof cand) return -1;
+                rc = tree_path_exists_any(tree, cand);
+                if (rc != 0) return -1;
+            }
+            n = snprintf(cand, sizeof cand, "%s/index.js", resolved);
+            if (n <= 0 || (size_t)n >= sizeof cand) return -1;
+            return check_prop_candidate(tree, inv, idx, nidx, cand, ctx,
+                                        out_member, out_inv_idx);
+        }
+    }
+    if (!has_exact_ext(resolved, ".mjs") && !has_exact_ext(resolved, ".js"))
+        return 0;
+    return check_prop_candidate(tree, inv, idx, nidx, resolved, ctx,
+                                out_member, out_inv_idx);
+}
+
+static int run_propagation(const et_tree *tree, const ej_inventory *inv,
+                           const char *oxc_gate, const char *root_prefix,
+                           size_t entry_member, eg_context_kind entry_ctx,
+                           prop_state *ps) {
+    inv_path_entry *idx = NULL;
+    prop_queue_entry *q = NULL;
+    size_t nidx = 0, qhead = 0, qtail = 0, qcap = 0, i, entry_inv = ET_NONE;
+    uint8_t entry_bit = (entry_ctx == EG_CTX_MODULE) ? PROP_BIT_MOD : PROP_BIT_CJS;
+    int rc = -1;
+
+    memset(ps, 0, sizeof *ps);
+    if (!tree || !inv || !oxc_gate || !tree->n || entry_member >= tree->n)
+        return 0;
+    if (root_prefix && root_prefix[0] && validate_entry_rel(root_prefix) != 0) {
+        fprintf(stderr, "drydock-electron-graph: note: invalid --app-path '%s'; disabling context propagation\n", root_prefix);
+        return 0;
+    }
+
+    ps->tree_n = tree->n;
+    ps->ctx_mask = calloc(tree->n, 1);
+    ps->visited = calloc(tree->n, 1);
+    if (!ps->ctx_mask || !ps->visited) goto done;
+
+    if (inv->n) {
+        idx = calloc(inv->n, sizeof *idx);
+        if (!idx) goto done;
+        for (i = 0; i < inv->n; i++) {
+            const ej_source *s = &inv->source[i];
+            if (s->member == ET_NONE || !s->path) continue;
+            idx[nidx].path = s->path;
+            idx[nidx].inv_idx = i;
+            nidx++;
+            if (s->member == entry_member && entry_inv == ET_NONE)
+                entry_inv = i;
+        }
+        if (nidx > 1) qsort(idx, nidx, sizeof *idx, cmp_inv_path);
+    }
+    if (entry_inv == ET_NONE) { rc = 0; goto done; }
+
+    qcap = 64;
+    q = malloc(qcap * sizeof *q);
+    if (!q) goto done;
+    ps->entry_member = entry_member;
+    ps->entry_ctx = entry_ctx;
+    ps->ctx_mask[entry_member] = entry_bit;
+    ps->visited[entry_member] = entry_bit;
+    ps->files_discovered = 1;
+    q[qtail].member = entry_member;
+    q[qtail].inv_idx = entry_inv;
+    q[qtail].ctx = entry_ctx;
+    q[qtail].hop = 0;
+    qtail++;
+
+    while (qhead < qtail) {
+        prop_queue_entry cur = q[qhead++];
+        const ej_source *src = &inv->source[cur.inv_idx];
+        const et_member *m = &tree->m[cur.member];
+        ej_loaded loaded;
+        char *json = NULL;
+        size_t json_len = 0, nsites, s_i;
+        json_error_t jerr;
+        json_t *root = NULL, *jstatus, *jsites;
+        int has_hazard = 0;
+
+        if (m->kind != MW_OPAQUE || m->problem || m->odd || m->removed ||
+            m->twin != ET_NONE || !m->js || src->state != EJ_READY ||
+            src->size > EJA_MAX_JS_BYTES) {
+            ps->skipped_unresolvable++;
+            continue;
+        }
+        if ((cur.ctx == EG_CTX_COMMONJS && src->mode != EJ_SCRIPT) ||
+            (cur.ctx == EG_CTX_MODULE && src->mode != EJ_MODULE)) {
+            ps->skipped_unresolvable++;
+            continue;
+        }
+        memset(&loaded, 0, sizeof loaded);
+        if (ej_load_source(tree, src, EJA_MAX_JS_BYTES, &loaded) != EJ_LOAD_OK) {
+            ej_loaded_free(&loaded);
+            ps->skipped_unresolvable++;
+            continue;
+        }
+        if (run_gate(oxc_gate, cur.ctx == EG_CTX_MODULE ? "module" : "script",
+                     loaded.bytes, loaded.n, &json, &json_len) != 0 || !json) {
+            free(json);
+            ej_loaded_free(&loaded);
+            ps->skipped_unresolvable++;
+            continue;
+        }
+        if (prop_cache_add(ps, cur.member, cur.ctx, json, json_len) != 0) {
+            free(json);
+            ej_loaded_free(&loaded);
+            goto done;
+        }
+        if (cur.hop >= CLI_PROP_MAX_HOPS) {
+            ps->limit_hit = 1;
+            ej_loaded_free(&loaded);
+            continue;
+        }
+        root = json_loadb(json, json_len, JSON_REJECT_DUPLICATES, &jerr);
+        if (!root || !json_is_object(root)) {
+            if (root) json_decref(root);
+            ej_loaded_free(&loaded);
+            continue;
+        }
+        jstatus = json_object_get(root, "status");
+        jsites = json_object_get(root, "sites");
+        if (!json_is_string(jstatus) ||
+            strcmp(json_string_value(jstatus), "complete") != 0 ||
+            !json_is_array(jsites)) {
+            json_decref(root);
+            ej_loaded_free(&loaded);
+            continue;
+        }
+        nsites = json_array_size(jsites);
+        /* Validate all site entries before propagating any edge (matches eja_ingest_json). */
+        for (s_i = 0; s_i < nsites; s_i++) {
+            json_t *it = json_array_get(jsites, s_i);
+            json_t *jk, *jb, *js, *je;
+            json_int_t a, b;
+            const char *ks;
+            if (!json_is_object(it)) { has_hazard = 1; break; }
+            jk = json_object_get(it, "kind");
+            jb = json_object_get(it, "binding");
+            js = json_object_get(it, "start");
+            je = json_object_get(it, "end");
+            if (!json_is_string(jk) || !json_is_string(jb) ||
+                !json_is_integer(js) || !json_is_integer(je)) {
+                has_hazard = 1;
+                break;
+            }
+            a = json_integer_value(js);
+            b = json_integer_value(je);
+            if (a < 0 || b <= a || (uint64_t)b > loaded.n) {
+                has_hazard = 1;
+                break;
+            }
+            ks = json_string_value(jk);
+            if (strcmp(ks, "eval") == 0 || strcmp(ks, "function_ctor") == 0 ||
+                strcmp(ks, "with_stmt") == 0) {
+                has_hazard = 1;
+                break;
+            }
+        }
+        if (has_hazard) {
+            ps->hazard_skipped++;
+            json_decref(root);
+            ej_loaded_free(&loaded);
+            continue;
+        }
+        for (s_i = 0; s_i < nsites; s_i++) {
+            json_t *it = json_array_get(jsites, s_i);
+            json_t *jk = json_object_get(it, "kind");
+            json_t *jb = json_object_get(it, "binding");
+            json_t *js = json_object_get(it, "start");
+            json_t *je = json_object_get(it, "end");
+            const char *ks = json_string_value(jk);
+            const char *bs = json_string_value(jb);
+            json_int_t a = json_integer_value(js);
+            json_int_t b = json_integer_value(je);
+            char spec[CLI_PROP_MAX_SPEC + 1];
+            char resolved[CLI_PROP_MAX_SPEC + 1];
+            size_t tmember = ET_NONE, tinv = ET_NONE;
+            uint8_t bit = (cur.ctx == EG_CTX_MODULE) ? PROP_BIT_MOD : PROP_BIT_CJS;
+            uint8_t other = (cur.ctx == EG_CTX_MODULE) ? PROP_BIT_CJS : PROP_BIT_MOD;
+            int rrc;
+
+            if (strcmp(bs, "bound") != 0) continue;
+            if (cur.ctx == EG_CTX_COMMONJS) {
+                if (strcmp(ks, "require") != 0) continue;
+            } else {
+                if (strcmp(ks, "import") != 0 && strcmp(ks, "export_from") != 0)
+                    continue;
+            }
+            if (extract_plain_spec(loaded.bytes, (size_t)a, (size_t)b,
+                                   cur.ctx, spec, sizeof spec) != 0)
+                continue;
+            if (resolve_rel_path(src->path, spec, root_prefix,
+                                 resolved, sizeof resolved) != 0) {
+                ps->skipped_unresolvable++;
+                continue;
+            }
+            rrc = resolve_prop_target(tree, inv, idx, nidx, resolved, cur.ctx,
+                                      &tmember, &tinv);
+            if (rrc <= 0) {
+                ps->skipped_unresolvable++;
+                continue;
+            }
+            if (tmember == ps->entry_member && cur.ctx != ps->entry_ctx) {
+                ps->conflicts++;
+                continue;
+            }
+            if (ps->ctx_mask[tmember] & other) {
+                ps->ctx_mask[tmember] |= bit; /* 3 = conflict -> EG_CTX_UNKNOWN */
+                ps->conflicts++;
+                continue;
+            }
+            if (ps->visited[tmember] & bit) continue;
+            if (ps->files_discovered >= CLI_PROP_MAX_FILES) {
+                ps->limit_hit = 1;
+                continue;
+            }
+            if (qtail == qcap) {
+                size_t ncap = qcap * 2;
+                prop_queue_entry *nq = realloc(q, ncap * sizeof *nq);
+                if (!nq) { json_decref(root); ej_loaded_free(&loaded); goto done; }
+                q = nq;
+                qcap = ncap;
+            }
+            ps->ctx_mask[tmember] |= bit;
+            ps->visited[tmember] |= bit;
+            ps->files_discovered++;
+            ps->edges_followed++;
+            q[qtail].member = tmember;
+            q[qtail].inv_idx = tinv;
+            q[qtail].ctx = cur.ctx;
+            q[qtail].hop = cur.hop + 1;
+            qtail++;
+        }
+        json_decref(root);
+        ej_loaded_free(&loaded);
+    }
+    rc = 0;
+
+done:
+    free(q);
+    free(idx);
+    if (rc != 0) prop_free(ps);
+    return rc;
+}
+
 static void usage(void) {
     fprintf(stderr,
             "usage: drydock-electron-graph --content DIR --oxc-gate PATH "
@@ -526,16 +1169,18 @@ int main(int argc, char **argv) {
     size_t npages = 0;
     cli_ctx cctx;
     ctx_info ci;
+    prop_state prop;
     epl_opts opts;
     eg_graph g;
     epl_summary sum;
-    int tree_init = 0, pay_init = 0, inv_init = 0, g_init = 0;
+    int tree_init = 0, pay_init = 0, inv_init = 0, g_init = 0, prop_init = 0;
 
     memset(&tree, 0, sizeof tree);
     memset(&payload, 0, sizeof payload);
     memset(&eff_payload, 0, sizeof eff_payload);
     memset(&inv, 0, sizeof inv);
     memset(&cctx, 0, sizeof cctx);
+    memset(&prop, 0, sizeof prop);
     memset(&g, 0, sizeof g);
     memset(&sum, 0, sizeof sum);
 
@@ -634,11 +1279,38 @@ int main(int argc, char **argv) {
         goto cleanup;
     }
 
+    if (run_payload->main_state == EP_OK && run_payload->main != ET_NONE) {
+        eg_context_kind ectx = run_payload->module ? EG_CTX_MODULE : EG_CTX_COMMONJS;
+        const char *prop_root = app_path;
+        if (!prop_root && run_payload->code != ET_NONE && run_payload->code < tree.n)
+            prop_root = tree.m[run_payload->code].path;
+        if (prop_root && prop_root[0]) {
+            if (run_propagation(&tree, &inv, oxc_gate, prop_root,
+                                run_payload->main, ectx, &prop) != 0) {
+                fprintf(stderr, "drydock-electron-graph: context propagation failed\n");
+                goto cleanup;
+            }
+            prop_init = 1;
+            fprintf(stderr,
+                    "drydock-electron-graph: note: propagated local-relative contexts "
+                    "(files=%zu, edges_followed=%zu, conflicts=%zu, hazard_skipped=%zu, "
+                    "skipped_unresolvable=%zu, limit_hit=%d)\n",
+                    prop.files_discovered, prop.edges_followed, prop.conflicts,
+                    prop.hazard_skipped, prop.skipped_unresolvable, prop.limit_hit);
+        } else {
+            fprintf(stderr,
+                    "drydock-electron-graph: note: skipping context propagation "
+                    "(no --app-path or resolved payload root boundary)\n");
+        }
+    }
+
     cctx.lexbor_gate = lexbor_gate;
     cctx.oxc_gate = oxc_gate;
+    cctx.prop = prop_init ? &prop : NULL;
     ci.main_member = run_payload->main;
     ci.main_state = run_payload->main_state;
     ci.main_module = run_payload->module;
+    ci.prop = prop_init ? &prop : NULL;
 
     memset(&opts, 0, sizeof opts);
     opts.tree = &tree;
@@ -702,6 +1374,7 @@ int main(int argc, char **argv) {
 
 cleanup:
     if (g_init) eg_free(&g);
+    if (prop_init) prop_free(&prop);
     free(cctx.cands);
     for (i = 0; (size_t)i < npages; i++) free(urls[i]);
     free(urls);
