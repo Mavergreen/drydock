@@ -445,6 +445,235 @@ static void continuation_target_reachable(void) {
     eg_free(&g);
     free(c); free(names);
 }
+static void multi_context_member(void) {
+    eg_graph g;
+    ej_loaded a = loaded("main"), b = loaded("shared"), p = loaded("html");
+    ej_source s[3];
+    size_t i1, base2, cjs2, page2, other2, again, view;
+    eg_candidate to_shared = {"./shared", 2, EG_BIND_MEMBER};
+    eg_fact f = {0, 4, EG_REQUIRE, &to_shared, 1};
+    char long_key[4098];
+    s[0] = file(1, &a, EJ_READY);
+    s[1] = file(2, &b, EJ_READY);
+    s[2] = file(3, &p, EJ_READY);
+    s[2].mode = EJ_PAGE_BYTES;
+    memset(long_key, 'k', 4097);
+    long_key[4097] = 0;
+
+    setup(&g, s, 3, 1, EP_OK);
+    i1 = eg_find_member(&g, 1);
+    base2 = eg_find_member(&g, 2);
+    cover(&g, 1, &a);
+    cover(&g, 2, &b);
+    eg_roots_qualified(&g);
+
+    /* Reject invalid context declarations. */
+    assert(eg_add_context(&g, 2, EG_CTX_UNKNOWN, NULL, &view) == EG_INVALID);
+    assert(eg_add_context(&g, 99, EG_CTX_COMMONJS, NULL, &view) == EG_INVALID);
+    assert(eg_add_context(&g, 3, EG_CTX_COMMONJS, NULL, &view) == EG_INVALID);
+    assert(eg_add_context(&g, 2, EG_CTX_PAGE_SCRIPT, long_key, &view) == EG_INVALID);
+    assert(g.roots_complete);
+
+    /* Separate views over member 2 share bytes but reopen root closure and base coverage. */
+    assert(eg_add_context(&g, 2, EG_CTX_COMMONJS, NULL, &cjs2) == EG_ACCEPT);
+    assert(!g.roots_complete && !g.source[base2].edges_complete);
+    assert(eg_add_context(&g, 2, EG_CTX_COMMONJS, "", &again) == EG_ACCEPT && again == cjs2);
+    assert(eg_add_context(&g, 2, EG_CTX_PAGE_SCRIPT, "file:///p.html", &page2) == EG_ACCEPT);
+    assert(cjs2 != base2 && page2 != base2 && cjs2 != page2);
+    assert(g.source[cjs2].member == 2 && g.source[page2].member == 2);
+    assert(eg_find_context(&g, 2, EG_CTX_COMMONJS, NULL) == cjs2);
+    assert(eg_find_context(&g, 2, EG_CTX_COMMONJS, "") == cjs2);
+    assert(eg_find_context(&g, 2, EG_CTX_PAGE_SCRIPT, "file:///p.html") == page2);
+    assert(eg_find_context(&g, 2, EG_CTX_PAGE_SCRIPT, "file:///missing.html") == ET_NONE);
+    assert(eg_find_context(&g, 2, EG_CTX_PRELOAD, NULL) == ET_NONE);
+
+    /* Ambiguous base view cannot be covered or rooted once context views exist. */
+    assert(eg_cover_source(&g, base2, &b, 1) == EG_INVALID);
+    assert(!g.source[base2].edges_complete);
+    assert(eg_add_root(&g, base2, EG_ROOT_PAGE, 1) == EG_INVALID);
+
+    /* Distinct context key gets a distinct view without disturbing earlier views. */
+    assert(eg_cover_source(&g, cjs2, &b, 1) == EG_ACCEPT);
+    assert(eg_cover_source(&g, page2, &b, 1) == EG_ACCEPT);
+    eg_roots_qualified(&g);
+    assert(eg_add_context(&g, 2, EG_CTX_PAGE_SCRIPT, "file:///other.html", &other2) == EG_ACCEPT);
+    assert(other2 != page2 && !g.roots_complete);
+    assert(g.source[page2].edges_complete && !g.source[other2].edges_complete);
+
+    /* Only cjs2 reached (other2/page2 not roots): graph closes when cjs2 is covered. */
+    assert(eg_add_context_fact(&g, i1, &a, &f, &cjs2, 1) == EG_ACCEPT);
+    cover(&g, 1, &a);
+    eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT && !g.outside && !g.graph_incomplete);
+    assert(g.source[cjs2].may_reach && !g.source[page2].may_reach &&
+           !g.source[other2].may_reach && !g.source[base2].may_reach);
+
+    /* Adding other2 as a page root while uncovered opens coverage for other2 only. */
+    assert(eg_add_root(&g, other2, EG_ROOT_PAGE, 1) == EG_ACCEPT);
+    assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+    {
+        int saw_other2 = 0, saw_cjs2 = 0, saw_page2 = 0;
+        for (size_t i = 0; i < g.norigin; i++) {
+            if (g.origin[i].kind != EG_ORIGIN_SOURCE) continue;
+            if (g.origin[i].source == other2) saw_other2 = 1;
+            if (g.origin[i].source == cjs2) saw_cjs2 = 1;
+            if (g.origin[i].source == page2) saw_page2 = 1;
+        }
+        assert(saw_other2 && !saw_cjs2 && !saw_page2);
+    }
+    assert(eg_cover_source(&g, other2, &b, 1) == EG_ACCEPT);
+    assert(eg_evaluate(&g) == EG_ACCEPT && !g.outside && !g.graph_incomplete);
+
+    /* Wrong root realm on a covered context view refuses and reopens coverage. */
+    assert(eg_add_root(&g, cjs2, EG_ROOT_PAGE, 1) == EG_INVALID);
+    assert(!g.source[cjs2].edges_complete && g.graph_incomplete);
+    assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+    assert(eg_cover_source(&g, cjs2, &b, 1) == EG_ACCEPT);
+    assert(eg_evaluate(&g) == EG_ACCEPT && !g.outside && !g.graph_incomplete);
+
+    /* Legacy unqualified EG_BIND_MEMBER hits the ambiguous base view -> incomplete. */
+    {
+        eg_fact legacy = {1, 4, EG_REQUIRE, &to_shared, 1};
+        assert(eg_add_fact(&g, i1, &a, &legacy, 1) == EG_ACCEPT);
+        cover(&g, 1, &a);
+        assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+        assert(g.source[base2].may_reach);
+    }
+
+    /* Mismatched target_sources becomes EG_BIND_UNKNOWN; NULL is rejected for non-empty fact. */
+    {
+        eg_fact bad = {2, 4, EG_REQUIRE, &to_shared, 1};
+        size_t oob = g.nsource, none = ET_NONE;
+        assert(eg_add_context_fact(&g, i1, &a, &bad, NULL, 1) == EG_INVALID);
+        assert(eg_add_context_fact(&g, i1, &a, &bad, &i1, 1) == EG_ACCEPT);
+        assert(g.target[g.edge[g.nedge - 1].first_candidate].binding == EG_BIND_UNKNOWN);
+        bad.start = 3; bad.end = 4;
+        assert(eg_add_context_fact(&g, i1, &a, &bad, &oob, 1) == EG_ACCEPT);
+        assert(g.target[g.edge[g.nedge - 1].first_candidate].binding == EG_BIND_UNKNOWN);
+        bad.call = EG_STATIC_IMPORT;
+        assert(eg_add_context_fact(&g, i1, &a, &bad, &none, 1) == EG_ACCEPT);
+        assert(g.target[g.edge[g.nedge - 1].first_candidate].binding == EG_BIND_UNKNOWN);
+    }
+
+    /* Call/context mismatch downgrades to EG_BIND_UNKNOWN instead of silently closing. */
+    {
+        eg_fact wrong_call = {0, 2, EG_PAGE, &to_shared, 1};
+        assert(eg_add_context_fact(&g, i1, &a, &wrong_call, &cjs2, 1) == EG_ACCEPT);
+        assert(g.target[g.edge[g.nedge - 1].first_candidate].binding == EG_BIND_UNKNOWN);
+        wrong_call.call = EG_REQUIRE;
+        assert(eg_add_context_fact(&g, i1, &a, &wrong_call, &page2, 1) == EG_ACCEPT);
+        assert(g.target[g.edge[g.nedge - 1].first_candidate].binding == EG_BIND_UNKNOWN);
+        /* Direct target_sources to ambiguous base2 stays incomplete (base2 cannot be covered). */
+        wrong_call.start = 1; wrong_call.end = 3;
+        assert(eg_add_context_fact(&g, i1, &a, &wrong_call, &base2, 1) == EG_ACCEPT);
+        assert(g.target[g.edge[g.nedge - 1].first_candidate].binding == EG_BIND_MEMBER &&
+               g.target[g.edge[g.nedge - 1].first_candidate].target == base2);
+    }
+
+    /* Same (source, start, end, call) targeting distinct context views does not dedup. */
+    {
+        size_t before = g.nedge;
+        eg_fact same_span = {0, 1, EG_DYNAMIC_IMPORT, &to_shared, 1};
+        size_t mod2;
+        assert(eg_add_context(&g, 2, EG_CTX_MODULE, NULL, &mod2) == EG_ACCEPT);
+        assert(eg_add_context_fact(&g, i1, &a, &same_span, &cjs2, 1) == EG_ACCEPT);
+        assert(eg_add_context_fact(&g, i1, &a, &same_span, &mod2, 1) == EG_ACCEPT);
+        assert(g.nedge == before + 2);
+        assert(eg_add_context_fact(&g, i1, &a, &same_span, &cjs2, 1) == EG_ACCEPT);
+        assert(g.nedge == before + 2);
+    }
+
+    /* Inline script view index (member == ET_NONE) is rejected as EG_BIND_MEMBER. */
+    {
+        ej_loaded page_buf, inline_buf = loaded("hi");
+        uint8_t raw[2] = {'h', 'i'};
+        size_t inline_idx;
+        eg_fact to_inline = {0, 1, EG_REQUIRE, &to_shared, 1};
+        memset(&page_buf, 0, sizeof page_buf);
+        page_buf.bytes = raw; page_buf.n = 2; page_buf.mode = EJ_PAGE_BYTES;
+        {
+            ej_source p3 = file(3, &page_buf, EJ_READY);
+            p3.mode = EJ_PAGE_BYTES;
+            eg_graph g2;
+            ej_source arr[3] = {s[0], s[1], p3};
+            size_t m1;
+            setup(&g2, arr, 3, 1, EP_OK);
+            m1 = eg_find_member(&g2, 1);
+            assert(eg_add_inline(&g2, 3, 0, 2, "file:///p.html",
+                                 &page_buf, &inline_buf, &inline_idx) == EG_ACCEPT);
+            assert(eg_add_context_fact(&g2, m1, &a, &to_inline, &inline_idx, 1) == EG_ACCEPT);
+            assert(g2.target[g2.edge[g2.nedge - 1].first_candidate].binding == EG_BIND_UNKNOWN);
+            eg_free(&g2);
+        }
+    }
+
+    /* Changed member bytes poison base and every context view over that member. */
+    {
+        ej_source changed = s[1];
+        changed.sha256[0] ^= 1;
+        assert(eg_add_file(&g, &changed, NULL) == EG_INVALID);
+        assert(g.source[base2].state == EJ_UNREADABLE && !g.source[base2].edges_complete);
+        assert(g.source[cjs2].state == EJ_UNREADABLE && !g.source[cjs2].edges_complete);
+        assert(g.source[page2].state == EJ_UNREADABLE && !g.source[page2].edges_complete);
+        assert(g.source[other2].state == EJ_UNREADABLE && !g.source[other2].edges_complete);
+        assert(!g.roots_complete && g.graph_incomplete);
+    }
+    eg_free(&g);
+
+    /* State-only change propagates independent owned `why` strings to all views. */
+    setup(&g, s, 2, 1, EP_OK);
+    base2 = eg_find_member(&g, 2);
+    assert(eg_add_context(&g, 2, EG_CTX_COMMONJS, NULL, &cjs2) == EG_ACCEPT);
+    assert(eg_cover_source(&g, cjs2, &b, 1) == EG_ACCEPT);
+    {
+        ej_source unread = s[1];
+        unread.state = EJ_UNREADABLE;
+        unread.why = "Source vanished";
+        assert(eg_add_file(&g, &unread, NULL) == EG_ACCEPT);
+        assert(g.source[base2].state == EJ_UNREADABLE && !g.source[base2].edges_complete);
+        assert(g.source[cjs2].state == EJ_UNREADABLE && !g.source[cjs2].edges_complete);
+        assert(g.source[base2].why != g.source[cjs2].why);
+        assert(!strcmp(g.source[base2].why, "Source vanished") &&
+               !strcmp(g.source[cjs2].why, "Source vanished"));
+    }
+    /* Adding a context view on an already-unreadable member clones base.why cleanly. */
+    {
+        size_t page_unread;
+        assert(eg_add_context(&g, 2, EG_CTX_PAGE_SCRIPT, "file:///p.html", &page_unread) == EG_ACCEPT);
+        assert(g.source[page_unread].state == EJ_UNREADABLE);
+        assert(g.source[page_unread].why != g.source[base2].why);
+        assert(!strcmp(g.source[page_unread].why, "Source vanished"));
+    }
+    eg_free(&g);
+
+    /* Dual-use main: fails closed until main's root is explicitly transferred. */
+    {
+        size_t main_base, main_cjs, main_page, other_cjs;
+        setup(&g, s, 2, 1, EP_OK);
+        main_base = eg_find_member(&g, 1);
+        assert(eg_add_context(&g, 1, EG_CTX_COMMONJS, NULL, &main_cjs) == EG_ACCEPT);
+        assert(eg_add_context(&g, 1, EG_CTX_PAGE_SCRIPT, "file:///m.html", &main_page) == EG_ACCEPT);
+        assert(eg_add_context(&g, 2, EG_CTX_COMMONJS, NULL, &other_cjs) == EG_ACCEPT);
+        assert(eg_add_root(&g, main_page, EG_ROOT_PAGE, 1) == EG_ACCEPT);
+        assert(eg_cover_source(&g, main_cjs, &a, 1) == EG_ACCEPT);
+        assert(eg_cover_source(&g, main_page, &a, 1) == EG_ACCEPT);
+        eg_roots_qualified(&g);
+        assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+        /* Wrong context kind or wrong member refused. */
+        assert(eg_qualify_main(&g, main_page, 1) == EG_INVALID);
+        assert(eg_qualify_main(&g, other_cjs, 1) == EG_INVALID);
+        assert(eg_qualify_main(&g, main_cjs, 0) == EG_INVALID);
+        /* Transfer succeeds once; base loses main's root, second transfer refused. */
+        assert(eg_qualify_main(&g, main_cjs, 1) == EG_ACCEPT);
+        assert(!g.source[main_base].root && g.source[main_cjs].root && !g.roots_complete);
+        assert(eg_qualify_main(&g, main_cjs, 1) == EG_INVALID);
+        eg_roots_qualified(&g);
+        assert(eg_evaluate(&g) == EG_ACCEPT && !g.outside && !g.graph_incomplete);
+        assert(g.source[main_cjs].may_reach && g.source[main_page].may_reach &&
+               !g.source[main_base].may_reach);
+        eg_free(&g);
+    }
+}
 int main(void) {
     empty_and_roots();
     identities_and_evidence();
@@ -456,5 +685,6 @@ int main(void) {
     max_records_dedup();
     multi_record_origin_dedup();
     continuation_target_reachable();
+    multi_context_member();
     return 0;
 }

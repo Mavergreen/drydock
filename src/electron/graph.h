@@ -16,6 +16,10 @@ typedef enum { EG_BIND_MEMBER, EG_BIND_BUILTIN, EG_BIND_EXTERNAL_UNREAD,
                EG_BIND_UNKNOWN } eg_binding;
 typedef enum { EG_ROOT_MAIN, EG_ROOT_PRELOAD, EG_ROOT_PAGE,
                EG_ROOT_WORKER, EG_ROOT_CHILD } eg_root;
+/* Execution realm distinct from ej_mode syntax-goal hints. */
+typedef enum { EG_CTX_UNKNOWN = 0, EG_CTX_COMMONJS, EG_CTX_MODULE,
+               EG_CTX_PAGE_SCRIPT, EG_CTX_PAGE_MODULE, EG_CTX_PRELOAD,
+               EG_CTX_WORKER, EG_CTX_CHILD } eg_context_kind;
 typedef enum { EG_ACCEPT = 0, EG_INVALID = 1, EG_NOMEM = -1 } eg_result;
 
 typedef struct {
@@ -34,12 +38,16 @@ typedef struct {
     size_t member;         /* ET_NONE only for an inline page script */
     size_t page_member, page_start, page_end;
     char *page_url;        /* inline identity includes URL context */
+    eg_context_kind context;
+    char *context_key;     /* owned optional realm/URL key for context views */
+    size_t next_context;   /* private linked list from base member to views */
     char *why;             /* source read refusal, when present */
     ej_mode mode;
     size_t size;
     unsigned char sha256[32];
     ej_state state;
     unsigned root : 1;
+    unsigned has_other_root : 1;
     unsigned edges_complete : 1;
     unsigned may_reach : 1;
     size_t first_edge;     /* private linked record list */
@@ -75,6 +83,7 @@ typedef struct {
     eg_origin *origin; size_t norigin, corigin;
     eg_origin *unknown_root; size_t nunknown_root, cunknown_root;
     char *main_place;
+    size_t main_source;
     int roots_complete, missing_main, root_loss, outside, graph_incomplete;
 } eg_graph;
 
@@ -92,8 +101,19 @@ int eg_add_inline(eg_graph *g, size_t page_member, size_t start, size_t end,
                   const char *url, const ej_loaded *page_bytes,
                   const ej_loaded *script_bytes, size_t *index);
 size_t eg_find_member(const eg_graph *g, size_t member);
+/* Add or look up a context-specific view over an already-added file member.
+ * Shares verified bytes (size, sha256, state, mode) while keeping independent
+ * root, edge list, edges_complete and may_reach state. A new view reopens root
+ * closure and prevents covering or rooting the ambiguous base member view. */
+int eg_add_context(eg_graph *g, size_t member, eg_context_kind context,
+                   const char *context_key, size_t *index);
+size_t eg_find_context(const eg_graph *g, size_t member,
+                       eg_context_kind context, const char *context_key);
 /* Qualifying other root classes is an explicit extraction/evidence gate. */
 int eg_add_root(eg_graph *g, size_t source, eg_root kind, int qualified);
+/* Transfer main's proved root from its ambiguous base view to an explicit
+ * CommonJS or module context view over the same member. Allowed at most once. */
+int eg_qualify_main(eg_graph *g, size_t view, int qualified);
 /* A reachable but unbounded preload/page/worker/child root may reach every
  * retained member and outside. SOURCE is ET_NONE or the owning source with a
  * valid byte span. Failed attempts also leave reachability conservative. */
@@ -104,6 +124,12 @@ void eg_roots_qualified(eg_graph *g);
 /* Each accepted fact and coverage verdict must refer to the exact loaded bytes. */
 int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
                 const eg_fact *fact, int qualified);
+/* Like eg_add_fact, but EG_BIND_MEMBER candidates target explicit source views
+ * via TARGET_SOURCES[0..fact->n-1]. Mismatched member or call/context entries
+ * become EG_BIND_UNKNOWN. */
+int eg_add_context_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
+                        const eg_fact *fact, const size_t *target_sources,
+                        int qualified);
 int eg_cover_source(eg_graph *g, size_t source, const ej_loaded *bytes,
                      int semantic_coverage_qualified);
 /* Recompute transitively after additions; unknown reaches all retained sources and outside. */

@@ -81,20 +81,38 @@ int eg_add_file(eg_graph *g, const ej_source *s, size_t *index) {
         eg_source *old = &g->source[existing];
         if (old->size != s->size || old->mode != s->mode ||
             memcmp(old->sha256, s->sha256, 32)) {
-            old->state = EJ_UNREADABLE;
-            old->edges_complete = 0;
+            for (size_t v = existing; v != ET_NONE; v = g->source[v].next_context) {
+                g->source[v].state = EJ_UNREADABLE;
+                g->source[v].edges_complete = 0;
+            }
             g->roots_complete = 0;
             g->graph_incomplete = 1;
             return EG_INVALID;
         }
         if (s->state != old->state) {
+            size_t count = 0, k = 0;
+            char **whys = NULL;
+            for (size_t v = existing; v != ET_NONE; v = g->source[v].next_context) count++;
             if (s->why) {
-                why = strdup(strlen(s->why) <= 4096 ? s->why : "Source read refusal.");
-                if (!why) return EG_NOMEM;
+                const char *src_why = strlen(s->why) <= 4096 ? s->why : "Source read refusal.";
+                whys = calloc(count, sizeof *whys);
+                if (!whys) return EG_NOMEM;
+                for (size_t j = 0; j < count; j++) {
+                    whys[j] = strdup(src_why);
+                    if (!whys[j]) {
+                        for (size_t m = 0; m < j; m++) free(whys[m]);
+                        free(whys);
+                        return EG_NOMEM;
+                    }
+                }
             }
-            free(old->why); old->why = why;
-            old->state = s->state;
-            old->edges_complete = 0;
+            for (size_t v = existing; v != ET_NONE; v = g->source[v].next_context, k++) {
+                free(g->source[v].why);
+                g->source[v].why = whys ? whys[k] : NULL;
+                g->source[v].state = s->state;
+                g->source[v].edges_complete = 0;
+            }
+            free(whys);
             g->roots_complete = 0;
             g->graph_incomplete = 1;
         }
@@ -115,6 +133,7 @@ int eg_add_file(eg_graph *g, const ej_source *s, size_t *index) {
     memset(&g->source[i], 0, sizeof g->source[i]);
     g->source[i].member = s->member;
     g->source[i].page_member = ET_NONE;
+    g->source[i].next_context = ET_NONE;
     g->source[i].why = why;
     g->source[i].mode = s->mode;
     g->source[i].size = (size_t)s->size;
@@ -137,6 +156,7 @@ int eg_init(eg_graph *g, const ej_inventory *v, const ep_payload *p) {
     int rc;
     if (!g || !v || !p || (v->n && !v->source)) return EG_INVALID;
     memset(g, 0, sizeof *g);
+    g->main_source = ET_NONE;
     g->graph_incomplete = 1;
     for (size_t i = 0; i < v->n; i++) {
         if (v->source[i].member == ET_NONE) continue;
@@ -151,7 +171,7 @@ int eg_init(eg_graph *g, const ej_inventory *v, const ep_payload *p) {
     if (p->main_state == EP_OK) {
         main = eg_find_member(g, p->main);
         if (main == ET_NONE) g->missing_main = 1;
-        else g->source[main].root = 1;
+        else { g->source[main].root = 1; g->main_source = main; }
     } else g->missing_main = 1;
     return EG_ACCEPT;
 }
@@ -160,6 +180,7 @@ void eg_free(eg_graph *g) {
     if (!g) return;
     for (size_t i = 0; i < g->nsource; i++) {
         free(g->source[i].page_url);
+        free(g->source[i].context_key);
         free(g->source[i].why);
     }
     for (size_t i = 0; i < g->ntarget; i++) free(g->target[i].specifier);
@@ -241,6 +262,7 @@ int eg_add_inline(eg_graph *g, size_t page_member, size_t start, size_t end,
     g->source[i].page_start = start;
     g->source[i].page_end = end;
     g->source[i].page_url = url_copy;
+    g->source[i].next_context = ET_NONE;
     g->source[i].mode = script_bytes->mode;
     g->source[i].size = n;
     memcpy(g->source[i].sha256, digest, 32);
@@ -252,10 +274,156 @@ int eg_add_inline(eg_graph *g, size_t page_member, size_t start, size_t end,
     return EG_ACCEPT;
 }
 
+static const char *norm_key(const char *key) {
+    return key && *key ? key : NULL;
+}
+
+static int keys_equal(const char *a, const char *b) {
+    a = norm_key(a); b = norm_key(b);
+    if (!a || !b) return a == b;
+    return !strcmp(a, b);
+}
+
+static int root_matches_context(eg_root kind, const eg_source *s) {
+    switch (kind) {
+        case EG_ROOT_PRELOAD: return s->context == EG_CTX_PRELOAD;
+        case EG_ROOT_PAGE:
+            return s->context == EG_CTX_PAGE_SCRIPT ||
+                   s->context == EG_CTX_PAGE_MODULE;
+        case EG_ROOT_WORKER: return s->context == EG_CTX_WORKER;
+        case EG_ROOT_CHILD: return s->context == EG_CTX_CHILD;
+        default: return 0;
+    }
+}
+
+static int call_matches_context(eg_call call, const eg_source *s) {
+    if (s->context == EG_CTX_UNKNOWN) return 1;
+    switch (call) {
+        case EG_REQUIRE:
+            return s->context == EG_CTX_COMMONJS;
+        case EG_STATIC_IMPORT:
+            return s->context == EG_CTX_MODULE ||
+                   s->context == EG_CTX_PAGE_MODULE;
+        case EG_DYNAMIC_IMPORT:
+            return s->context == EG_CTX_COMMONJS ||
+                   s->context == EG_CTX_MODULE ||
+                   s->context == EG_CTX_PAGE_MODULE;
+        case EG_PRELOAD:
+            return s->context == EG_CTX_PRELOAD;
+        case EG_PAGE:
+            return s->context == EG_CTX_PAGE_SCRIPT ||
+                   s->context == EG_CTX_PAGE_MODULE;
+        case EG_WORKER:
+            return s->context == EG_CTX_WORKER;
+        case EG_CHILD:
+            return s->context == EG_CTX_CHILD;
+        default:
+            return 0;
+    }
+}
+
+size_t eg_find_context(const eg_graph *g, size_t member,
+                       eg_context_kind context, const char *context_key) {
+    size_t base;
+    if (!g || member == ET_NONE || (unsigned)context == EG_CTX_UNKNOWN ||
+        (unsigned)context > EG_CTX_CHILD ||
+        (context_key && strlen(context_key) > 4096))
+        return ET_NONE;
+    base = eg_find_member(g, member);
+    if (base == ET_NONE) return ET_NONE;
+    for (size_t v = g->source[base].next_context; v != ET_NONE; v = g->source[v].next_context) {
+        if (g->source[v].context == context &&
+            keys_equal(g->source[v].context_key, context_key))
+            return v;
+    }
+    return ET_NONE;
+}
+
+int eg_add_context(eg_graph *g, size_t member, eg_context_kind context,
+                   const char *context_key, size_t *index) {
+    size_t base, existing, i;
+    char *key_copy = NULL, *why_copy = NULL;
+    int rc;
+    if (!g || member == ET_NONE || (unsigned)context == EG_CTX_UNKNOWN ||
+        (unsigned)context > EG_CTX_CHILD ||
+        (context_key && strlen(context_key) > 4096))
+        return EG_INVALID;
+    base = eg_find_member(g, member);
+    if (base == ET_NONE || g->source[base].mode == EJ_PAGE_BYTES)
+        return EG_INVALID;
+    existing = eg_find_context(g, member, context, context_key);
+    if (existing != ET_NONE) {
+        if (index) *index = existing;
+        return EG_ACCEPT;
+    }
+    context_key = norm_key(context_key);
+    if (context_key) {
+        key_copy = strdup(context_key);
+        if (!key_copy) return EG_NOMEM;
+    }
+    if (g->source[base].why) {
+        why_copy = strdup(g->source[base].why);
+        if (!why_copy) { free(key_copy); return EG_NOMEM; }
+    }
+    rc = grow((void **)&g->source, &g->csource, g->nsource + 1,
+              sizeof *g->source, EG_MAX_SOURCES);
+    if (rc != EG_ACCEPT) { free(key_copy); free(why_copy); return rc; }
+    i = g->nsource++;
+    memset(&g->source[i], 0, sizeof g->source[i]);
+    g->source[i].member = g->source[base].member;
+    g->source[i].page_member = ET_NONE;
+    g->source[i].context = context;
+    g->source[i].context_key = key_copy;
+    g->source[i].next_context = g->source[base].next_context;
+    g->source[base].next_context = i;
+    g->source[i].why = why_copy;
+    g->source[i].mode = g->source[base].mode;
+    g->source[i].size = g->source[base].size;
+    memcpy(g->source[i].sha256, g->source[base].sha256, 32);
+    g->source[i].state = g->source[base].state;
+    g->source[i].first_edge = ET_NONE;
+    g->source[base].edges_complete = 0;
+    g->roots_complete = 0;
+    g->graph_incomplete = 1;
+    if (index) *index = i;
+    return EG_ACCEPT;
+}
+
 int eg_add_root(eg_graph *g, size_t source, eg_root kind, int qualified) {
-    if (!g || source >= g->nsource || kind > EG_ROOT_CHILD ||
+    if (!g || source >= g->nsource || (unsigned)kind > EG_ROOT_CHILD ||
         kind == EG_ROOT_MAIN || !qualified) return EG_INVALID;
+    if ((g->source[source].context == EG_CTX_UNKNOWN &&
+         g->source[source].next_context != ET_NONE) ||
+        (g->source[source].context != EG_CTX_UNKNOWN &&
+         !root_matches_context(kind, &g->source[source]))) {
+        g->source[source].edges_complete = 0;
+        g->graph_incomplete = 1;
+        return EG_INVALID;
+    }
     g->source[source].root = 1;
+    g->source[source].has_other_root = 1;
+    g->graph_incomplete = 1;
+    return EG_ACCEPT;
+}
+
+int eg_qualify_main(eg_graph *g, size_t view, int qualified) {
+    size_t base;
+    if (!g || view >= g->nsource || !qualified || g->missing_main ||
+        g->main_source == ET_NONE || g->main_source >= g->nsource)
+        return EG_INVALID;
+    base = g->main_source;
+    if (g->source[base].context != EG_CTX_UNKNOWN ||
+        g->source[view].member == ET_NONE ||
+        g->source[view].member != g->source[base].member ||
+        (g->source[view].context != EG_CTX_COMMONJS &&
+         g->source[view].context != EG_CTX_MODULE)) {
+        g->graph_incomplete = 1;
+        return EG_INVALID;
+    }
+    if (!g->source[base].has_other_root) g->source[base].root = 0;
+    g->source[view].root = 1;
+    g->main_source = view;
+    g->roots_complete = 0;
     g->graph_incomplete = 1;
     return EG_ACCEPT;
 }
@@ -300,7 +468,9 @@ void eg_roots_qualified(eg_graph *g) {
 int eg_cover_source(eg_graph *g, size_t source, const ej_loaded *bytes,
                      int semantic_coverage_qualified) {
     if (!g || source >= g->nsource) return EG_INVALID;
-    if (!semantic_coverage_qualified || !matches(&g->source[source], bytes)) {
+    if ((g->source[source].context == EG_CTX_UNKNOWN &&
+         g->source[source].next_context != ET_NONE) ||
+        !semantic_coverage_qualified || !matches(&g->source[source], bytes)) {
         g->source[source].edges_complete = 0;
         g->graph_incomplete = 1;
         return EG_INVALID;
@@ -323,8 +493,9 @@ static void free_targets(eg_target *t, size_t n) {
     free(t);
 }
 
-int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
-                const eg_fact *fact, int qualified) {
+static int add_fact_impl(eg_graph *g, size_t source, const ej_loaded *bytes,
+                         const eg_fact *fact, const size_t *target_sources,
+                         int use_target_sources, int qualified) {
     eg_target *tmp = NULL;
     size_t n = 0, records, at;
     int rc, unknown = 0, external_unread = 0, resource_limited = 0, was_complete;
@@ -343,7 +514,8 @@ int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
     /* An oversized enumerable input is represented as unknown, never truncated. */
     if (resource_limited || !fact->n) unknown = 1;
     else {
-        if (!fact->candidate) return EG_INVALID;
+        if (!fact->candidate || (use_target_sources && !target_sources))
+            return EG_INVALID;
         tmp = calloc(fact->n, sizeof *tmp);
         if (!tmp) return EG_NOMEM;
         for (size_t i = 0; i < fact->n; i++) {
@@ -353,11 +525,16 @@ int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
                 free_targets(tmp, n); return EG_INVALID;
             }
             if (c->binding == EG_BIND_MEMBER) {
-                target = eg_find_member(g, c->member);
-                if (target == ET_NONE) {
-                    target = ET_NONE;
-                    unknown = 1;
+                if (use_target_sources) {
+                    size_t view = target_sources[i];
+                    if (view < g->nsource && g->source[view].member != ET_NONE &&
+                        g->source[view].member == c->member &&
+                        call_matches_context(fact->call, &g->source[view]))
+                        target = view;
+                } else {
+                    target = eg_find_member(g, c->member);
                 }
+                if (target == ET_NONE) unknown = 1;
             }
             tmp[n].specifier = strdup(c->specifier);
             if (!tmp[n].specifier) { free_targets(tmp, n); return EG_NOMEM; }
@@ -426,6 +603,17 @@ int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
     g->source[source].edges_complete = 0;
     g->graph_incomplete = 1;
     return EG_ACCEPT;
+}
+
+int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
+                const eg_fact *fact, int qualified) {
+    return add_fact_impl(g, source, bytes, fact, NULL, 0, qualified);
+}
+
+int eg_add_context_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
+                        const eg_fact *fact, const size_t *target_sources,
+                        int qualified) {
+    return add_fact_impl(g, source, bytes, fact, target_sources, 1, qualified);
 }
 
 static void clear_origins(eg_graph *g) {
