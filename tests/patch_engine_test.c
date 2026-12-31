@@ -2,6 +2,9 @@
  * $DRYDOCK_MAKEFAT) and thin Mach-O files under a temp --root, with manifests
  * written by the test and hashes computed here with dd_sha256_hex. */
 #include "patch_engine.h"
+#include "bzlib.h"
+#include <errno.h>
+#include <sys/xattr.h>
 #include "patch_manifest.h"
 #include "sha256hex.h"
 #include "fat.h"
@@ -255,6 +258,17 @@ static int run(dp_verb v, dp_manifest *ms, int n, const char *rt) {
     return rc;
 }
 
+static int run_v2(dp_verb v, const dp_manifest *m, dp_v2_opts *opts) {
+    FILE *o = tmpfile(), *e = tmpfile();
+    size_t k;
+    int rc;
+    opts->out = o; opts->err = e;
+    rc = dp_run_v2(v, m, opts);
+    rewind(o); k = fread(OUT, 1, sizeof OUT - 1, o); OUT[k] = '\0'; fclose(o);
+    rewind(e); k = fread(ERR, 1, sizeof ERR - 1, e); ERR[k] = '\0'; fclose(e);
+    return rc;
+}
+
 /* A fresh root/System/Library for one case; *p is the path of name in it. */
 static void fresh(const char *casename, const char *name, char *p, size_t psz) {
     snprintf(root, sizeof root, "%s/%s", dir, casename);
@@ -288,6 +302,31 @@ static int swap0_fail_on_1(int idx, void *ctx) {
 static int truncate_hook(int idx, void *ctx) {
     if (idx == 0 && truncate((const char *)ctx, 16) != 0) perror("truncate");
     return 0;
+}
+
+struct v2_hctx {
+    int fail_stage, fail_commit, fail_rb, swap_on_idx;
+    const char *swap_path;
+};
+static int v2_stage_hook(int idx, void *ctx) {
+    struct v2_hctx *h = ctx;
+    return idx == h->fail_stage;
+}
+static int v2_commit_hook(int idx, void *ctx) {
+    struct v2_hctx *h = ctx;
+    if (h->swap_path && idx == h->swap_on_idx) {
+        char t[1600];
+        const uint8_t junk[5] = { 'S', 'W', 'A', 'P', '!' };
+        snprintf(t, sizeof t, "%s.swap", h->swap_path);
+        put_file(t, junk, sizeof junk);
+        if (rename(t, h->swap_path) != 0) perror("rename");
+        return 1;
+    }
+    return idx == h->fail_commit;
+}
+static int v2_rb_hook(int idx, void *ctx) {
+    struct v2_hctx *h = ctx;
+    return idx == h->fail_rb;
 }
 
 int main(void) {
@@ -772,6 +811,306 @@ int main(void) {
         CHECK(run(DP_VERIFY, m, 1, root) == 1 && strstr(ERR, "i386 removed") && strstr(ERR, "x86_64 stale"));
         dp_free(&m[0]);
         free(x);
+    }
+
+    /* ---------- D3 Task 4: v2 grouped operations, ordering, ownership & recovery ---------- */
+    {
+        char v2dir[1200], v2root[1300], v2pl[1300], v2tx[1300], v2man[1300];
+        char p_help[1400], p_dep[1400], p_rep[1400];
+        uint8_t dep_old[120], dep_new[180], dep_df[120], dep_ef[60], dep_dr[120];
+        uint8_t rep_old[90], rep_new[60], help_bytes[48];
+        char h_dep_old[65], h_dep_new[65], h_rep_old[65], h_rep_new[65], h_help[65];
+        char h_fwd[65], h_rev[65];
+        uint8_t *fwd_b = NULL, *rev_b = NULL;
+        size_t fwd_l = 0, rev_l = 0, i;
+        dp_manifest mv2;
+        char merr[300], mtext[4096];
+        FILE *f;
+        struct stat st1, st2;
+        char xv[16];
+        struct v2_hctx hc;
+        dp_v2_opts vo;
+
+        /* Tiny local helpers via C99 block. */
+        snprintf(v2dir, sizeof v2dir, "%s/v2", dir);
+        snprintf(v2root, sizeof v2root, "%s/root", v2dir);
+        snprintf(v2pl, sizeof v2pl, "%s/payloads", v2dir);
+        snprintf(v2tx, sizeof v2tx, "%s/tx.tsv", v2dir);
+        snprintf(v2man, sizeof v2man, "%s/set.txt", v2dir);
+        mkdir(v2dir, 0755);
+        mkdir(v2root, 0755);
+        mkdir(v2pl, 0755);
+        {
+            char d1[1400];
+            snprintf(d1, sizeof d1, "%s/usr", v2root); mkdir(d1, 0755);
+            snprintf(d1, sizeof d1, "%s/usr/lib", v2root); mkdir(d1, 0755);
+        }
+        snprintf(p_help, sizeof p_help, "%s/usr/lib/libhelper.dylib", v2root);
+        snprintf(p_dep, sizeof p_dep, "%s/usr/lib/dep.bin", v2root);
+        snprintf(p_rep, sizeof p_rep, "%s/usr/lib/rep.bin", v2root);
+
+        for (i = 0; i < 120; i++) {
+            dep_old[i] = (uint8_t)((i * 7u + 3u) & 0xffu);
+            dep_new[i] = (uint8_t)(dep_old[i] ^ 0x33u);
+            dep_df[i] = (uint8_t)(dep_new[i] - dep_old[i]);
+            dep_dr[i] = (uint8_t)(dep_old[i] - dep_new[i]);
+        }
+        for (i = 0; i < 60; i++) { dep_ef[i] = (uint8_t)(0x80u + i); dep_new[120 + i] = dep_ef[i]; }
+        for (i = 0; i < 90; i++) rep_old[i] = (uint8_t)(0x20u + i);
+        for (i = 0; i < 60; i++) rep_new[i] = (uint8_t)(0xe0u - i);
+        for (i = 0; i < 48; i++) help_bytes[i] = (uint8_t)(0x41u + (i % 26u));
+
+        /* Build forward (120->180) and reverse (180->120) BSDIFF40 payloads. */
+        {
+            uint8_t ctrl_f[24] = {0}, ctrl_r[24] = {0};
+            uint8_t ccf[1024], cdf[1024], cef[1024], ccr[1024], cdr[1024], cer[1024];
+            unsigned int cl, dl, el;
+            ctrl_f[0] = 120; ctrl_f[8] = 60;
+            cl = sizeof ccf; CHECK(BZ2_bzBuffToBuffCompress((char *)ccf, &cl, (char *)ctrl_f, 24, 1, 0, 30) == BZ_OK);
+            dl = sizeof cdf; CHECK(BZ2_bzBuffToBuffCompress((char *)cdf, &dl, (char *)dep_df, 120, 1, 0, 30) == BZ_OK);
+            el = sizeof cef; CHECK(BZ2_bzBuffToBuffCompress((char *)cef, &el, (char *)dep_ef, 60, 1, 0, 30) == BZ_OK);
+            fwd_l = 32u + cl + dl + el;
+            fwd_b = malloc(fwd_l); CHECK(fwd_b != NULL);
+            memcpy(fwd_b, "BSDIFF40", 8);
+            memset(fwd_b + 8, 0, 24);
+            fwd_b[8] = (uint8_t)(cl & 0xffu); fwd_b[9] = (uint8_t)((cl >> 8) & 0xffu);
+            fwd_b[16] = (uint8_t)(dl & 0xffu); fwd_b[17] = (uint8_t)((dl >> 8) & 0xffu);
+            fwd_b[24] = 180;
+            memcpy(fwd_b + 32, ccf, cl); memcpy(fwd_b + 32 + cl, cdf, dl); memcpy(fwd_b + 32 + cl + dl, cef, el);
+
+            ctrl_r[0] = 120;
+            cl = sizeof ccr; CHECK(BZ2_bzBuffToBuffCompress((char *)ccr, &cl, (char *)ctrl_r, 24, 1, 0, 30) == BZ_OK);
+            dl = sizeof cdr; CHECK(BZ2_bzBuffToBuffCompress((char *)cdr, &dl, (char *)dep_dr, 120, 1, 0, 30) == BZ_OK);
+            el = sizeof cer; CHECK(BZ2_bzBuffToBuffCompress((char *)cer, &el, (char *)"", 0, 1, 0, 30) == BZ_OK);
+            rev_l = 32u + cl + dl + el;
+            rev_b = malloc(rev_l); CHECK(rev_b != NULL);
+            memcpy(rev_b, "BSDIFF40", 8);
+            memset(rev_b + 8, 0, 24);
+            rev_b[8] = (uint8_t)(cl & 0xffu); rev_b[9] = (uint8_t)((cl >> 8) & 0xffu);
+            rev_b[16] = (uint8_t)(dl & 0xffu); rev_b[17] = (uint8_t)((dl >> 8) & 0xffu);
+            rev_b[24] = 120;
+            memcpy(rev_b + 32, ccr, cl); memcpy(rev_b + 32 + cl, cdr, dl); memcpy(rev_b + 32 + cl + dl, cer, el);
+        }
+
+        dd_sha256_hex(dep_old, 120, h_dep_old); dd_sha256_hex(dep_new, 180, h_dep_new);
+        dd_sha256_hex(rep_old, 90, h_rep_old);  dd_sha256_hex(rep_new, 60, h_rep_new);
+        dd_sha256_hex(help_bytes, 48, h_help);
+        dd_sha256_hex(fwd_b, fwd_l, h_fwd); dd_sha256_hex(rev_b, rev_l, h_rev);
+
+        /* Write payload files and base targets. */
+        {
+            char pp[1400];
+            snprintf(pp, sizeof pp, "%s/dep-fwd.bsdiff", v2pl); f = fopen(pp, "wb"); CHECK(f && fwrite(fwd_b, 1, fwd_l, f) == fwd_l); if (f) fclose(f);
+            snprintf(pp, sizeof pp, "%s/dep-rev.bsdiff", v2pl); f = fopen(pp, "wb"); CHECK(f && fwrite(rev_b, 1, rev_l, f) == rev_l); if (f) fclose(f);
+            snprintf(pp, sizeof pp, "%s/rep-new.bin", v2pl); f = fopen(pp, "wb"); CHECK(f && fwrite(rep_new, 1, 60, f) == 60); if (f) fclose(f);
+            snprintf(pp, sizeof pp, "%s/rep-old.bin", v2pl); f = fopen(pp, "wb"); CHECK(f && fwrite(rep_old, 1, 90, f) == 90); if (f) fclose(f);
+            snprintf(pp, sizeof pp, "%s/libhelper.dylib", v2pl); f = fopen(pp, "wb"); CHECK(f && fwrite(help_bytes, 1, 48, f) == 48); if (f) fclose(f);
+
+            f = fopen(p_dep, "wb"); CHECK(f && fwrite(dep_old, 1, 120, f) == 120); if (f) fclose(f);
+            chmod(p_dep, 0640);
+#ifdef __APPLE__
+            CHECK(setxattr(p_dep, "com.example.v2", "kept", 4, 0, 0) == 0);
+            CHECK(chflags(p_dep, UF_NODUMP) == 0);
+#else
+            CHECK(setxattr(p_dep, "user.example.v2", "kept", 4, 0, 0) == 0);
+#endif
+            f = fopen(p_rep, "wb"); CHECK(f && fwrite(rep_old, 1, 90, f) == 90); if (f) fclose(f);
+            chmod(p_rep, 0600);
+        }
+
+        /* Place dep (idx 0) BEFORE helper (idx 1) to verify ordering puts add before dependent. */
+        snprintf(mtext, sizeof mtext,
+                 "format drydock-patch 2\n"
+                 "set v2-synth.1\n"
+                 "source owner/repo@sha notes:1\n"
+                 "build 13F1911\n"
+                 "target /usr/lib/dep.bin after=helper\n"
+                 "id dep\nop delta\n"
+                 "base sha256 %s 120\nresult sha256 %s 180\n"
+                 "signature unchanged\ndyld_cache_member no\n"
+                 "payload forward dep-fwd.bsdiff %zu %s\n"
+                 "payload reverse dep-rev.bsdiff %zu %s\n"
+                 "target /usr/lib/libhelper.dylib\n"
+                 "id helper\nop add\n"
+                 "base absent\nresult sha256 %s 48\n"
+                 "signature unchanged\ndyld_cache_member no\n"
+                 "ownership dev.mavergreen.drogue\n"
+                 "payload forward libhelper.dylib 48 %s\n"
+                 "target /usr/lib/rep.bin\n"
+                 "id rep\nop replace\n"
+                 "base sha256 %s 90\nresult sha256 %s 60\n"
+                 "signature unchanged\ndyld_cache_member no\n"
+                 "payload forward rep-new.bin 60 %s\n"
+                 "payload reverse rep-old.bin 90 %s\n",
+                 h_dep_old, h_dep_new, fwd_l, h_fwd, rev_l, h_rev,
+                 h_help, h_help,
+                 h_rep_old, h_rep_new, h_rep_new, h_rep_old);
+        f = fopen(v2man, "wb"); CHECK(f && fwrite(mtext, 1, strlen(mtext), f) == strlen(mtext)); if (f) fclose(f);
+        CHECK(dp_load(v2man, &mv2, merr, sizeof merr) == 0);
+
+        /* Refuse live / root and dp_run v1 path. */
+        memset(&vo, 0, sizeof vo);
+        vo.payload_dir = v2pl; vo.tx_path = v2tx;
+        CHECK(run_v2(DP_STATUS, &mv2, &vo) == 1);
+        vo.root = "/";
+        CHECK(run_v2(DP_STATUS, &mv2, &vo) == 1);
+        vo.root = v2root;
+        CHECK(run(DP_STATUS, &mv2, 1, v2root) == 1);
+
+        /* Status and verify write nothing (tx_path stays absent). */
+        CHECK(run_v2(DP_STATUS, &mv2, &vo) == 0);
+        CHECK(lstat(v2tx, &st1) != 0 && errno == ENOENT);
+        CHECK(lstat(p_help, &st1) != 0 && errno == ENOENT);
+        CHECK(strstr(OUT, "base") && strstr(OUT, "absent"));
+        CHECK(run_v2(DP_VERIFY, &mv2, &vo) == 0);
+        CHECK(lstat(v2tx, &st1) != 0 && errno == ENOENT);
+
+        /* Preexisting matching add file without durable ownership MUST be refused. */
+        f = fopen(p_help, "wb"); CHECK(f && fwrite(help_bytes, 1, 48, f) == 48); if (f) fclose(f);
+        CHECK(run_v2(DP_APPLY, &mv2, &vo) == 1 && strstr(ERR, "ownership"));
+        unlink(p_help);
+
+        /* before_stage failing at every index writes nothing. */
+        {
+            int si;
+            vo.before_stage = v2_stage_hook; vo.before_commit = v2_commit_hook;
+            vo.before_rollback = v2_rb_hook; vo.hook_ctx = &hc;
+            for (si = 0; si < 3; si++) {
+                memset(&hc, 0, sizeof hc);
+                hc.fail_stage = si; hc.fail_commit = -1; hc.fail_rb = -1; hc.swap_on_idx = -1;
+                CHECK(run_v2(DP_APPLY, &mv2, &vo) == 1);
+                CHECK(stat(p_dep, &st1) == 0 && st1.st_size == 120);
+                CHECK(stat(p_rep, &st2) == 0 && st2.st_size == 90);
+                CHECK(lstat(p_help, &st1) != 0 && errno == ENOENT);
+            }
+        }
+
+        /* before_commit failing at every index on apply rolls back cleanly (incl. unlinking helper). */
+        {
+            int ci;
+            for (ci = 0; ci < 3; ci++) {
+                memset(&hc, 0, sizeof hc);
+                hc.fail_stage = -1; hc.fail_commit = ci; hc.fail_rb = -1; hc.swap_on_idx = -1;
+                CHECK(run_v2(DP_APPLY, &mv2, &vo) == 1);
+                CHECK(stat(p_dep, &st1) == 0 && st1.st_size == 120);
+                CHECK(stat(p_rep, &st2) == 0 && st2.st_size == 90);
+                CHECK(lstat(p_help, &st1) != 0 && errno == ENOENT);
+            }
+        }
+
+        /* Interrupted rollback leaves tx=pending and surfaces partial state in status. */
+        {
+            memset(&hc, 0, sizeof hc);
+            hc.fail_stage = -1; hc.fail_commit = 0; hc.fail_rb = 1; hc.swap_on_idx = -1;
+            CHECK(run_v2(DP_APPLY, &mv2, &vo) == 1 && strstr(ERR, "COULD NOT BE RESTORED"));
+            CHECK(run_v2(DP_STATUS, &mv2, &vo) == 0 && strstr(OUT, "tx=pending"));
+            unlink(p_help);
+            unlink(v2tx);
+        }
+
+        /* Swapped added file before dependent commit is NOT deleted during rollback. */
+        {
+            memset(&hc, 0, sizeof hc);
+            hc.fail_stage = -1; hc.fail_commit = -1; hc.fail_rb = -1;
+            hc.swap_on_idx = 0; hc.swap_path = p_help;
+            CHECK(run_v2(DP_APPLY, &mv2, &vo) == 1 && strstr(ERR, "replaced externally"));
+            CHECK(stat(p_help, &st1) == 0 && st1.st_size == 5);
+            unlink(p_help);
+            unlink(v2tx);
+        }
+
+        /* Real apply with order check and metadata preservation. */
+        vo.before_stage = NULL; vo.before_commit = NULL; vo.before_rollback = NULL; vo.hook_ctx = NULL;
+        CHECK(run_v2(DP_APPLY, &mv2, &vo) == 0);
+        CHECK(stat(p_dep, &st1) == 0 && st1.st_size == 180 && (st1.st_mode & 07777) == 0640);
+        CHECK(stat(p_rep, &st2) == 0 && st2.st_size == 60 && (st2.st_mode & 07777) == 0600);
+        CHECK(stat(p_help, &st1) == 0 && st1.st_size == 48);
+        memset(xv, 0, sizeof xv);
+#ifdef __APPLE__
+        CHECK(getxattr(p_dep, "com.example.v2", xv, sizeof xv, 0, 0) == 4 && !memcmp(xv, "kept", 4));
+        CHECK(stat(p_dep, &st1) == 0 && (st1.st_flags & UF_NODUMP));
+        /* Note: WA_KEEP_FLAGS intentionally excludes UF_COMPRESSED (plain staged bytes). */
+#else
+        CHECK(getxattr(p_dep, "user.example.v2", xv, sizeof xv, 0, 0) == 4 && !memcmp(xv, "kept", 4));
+#endif
+        CHECK(stat(v2tx, &st1) == 0);
+        /* Verify apply stdout order: helper (add) precedes dep (after=helper). */
+        {
+            const char *ph = strstr(OUT, "libhelper.dylib: applied");
+            const char *pd = strstr(OUT, "dep.bin: applied");
+            CHECK(ph && pd && ph < pd);
+        }
+
+        /* No-op second apply leaves inode and mtime unchanged. */
+        CHECK(stat(p_dep, &st1) == 0);
+        CHECK(run_v2(DP_APPLY, &mv2, &vo) == 0 && strstr(OUT, "already applied"));
+        CHECK(stat(p_dep, &st2) == 0 && st1.st_ino == st2.st_ino && st1.st_mtime == st2.st_mtime);
+
+        /* before_commit failing at helper unlink (idx 1) during remove rolls back dep & rep cleanly. */
+        {
+            vo.before_commit = v2_commit_hook; vo.hook_ctx = &hc;
+            memset(&hc, 0, sizeof hc);
+            hc.fail_stage = -1; hc.fail_commit = 1; hc.fail_rb = -1; hc.swap_on_idx = -1;
+            CHECK(run_v2(DP_REMOVE, &mv2, &vo) == 1);
+            CHECK(stat(p_dep, &st1) == 0 && st1.st_size == 180);
+            CHECK(stat(p_rep, &st2) == 0 && st2.st_size == 60);
+            CHECK(stat(p_help, &st1) == 0 && st1.st_size == 48);
+            vo.before_commit = NULL; vo.hook_ctx = NULL;
+        }
+
+        /* Remove restores dep BEFORE unlinking owned helper, restoring exact lengths & metadata. */
+        CHECK(run_v2(DP_REMOVE, &mv2, &vo) == 0);
+        {
+            const char *pd = strstr(OUT, "dep.bin: removed");
+            const char *ph = strstr(OUT, "libhelper.dylib: removed");
+            CHECK(pd && ph && pd < ph);
+        }
+        CHECK(stat(p_dep, &st1) == 0 && st1.st_size == 120 && (st1.st_mode & 07777) == 0640);
+        CHECK(stat(p_rep, &st2) == 0 && st2.st_size == 90 && (st2.st_mode & 07777) == 0600);
+        CHECK(lstat(p_help, &st1) != 0 && errno == ENOENT);
+        CHECK(run_v2(DP_REMOVE, &mv2, &vo) == 0);
+
+        /* Drift/foreign file refused. */
+        f = fopen(p_rep, "wb"); CHECK(f && fwrite("DRIFT", 1, 5, f) == 5); if (f) fclose(f);
+        CHECK(run_v2(DP_STATUS, &mv2, &vo) == 1 && strstr(OUT, "foreign"));
+        CHECK(run_v2(DP_APPLY, &mv2, &vo) == 1 && strstr(ERR, "drift"));
+        f = fopen(p_rep, "wb"); CHECK(f && fwrite(rep_old, 1, 90, f) == 90); if (f) fclose(f);
+        chmod(p_rep, 0600);
+
+        /* Missing base on replace refused. */
+        unlink(p_rep);
+        CHECK(run_v2(DP_APPLY, &mv2, &vo) == 1 && strstr(ERR, "missing base"));
+        f = fopen(p_rep, "wb"); CHECK(f && fwrite(rep_old, 1, 90, f) == 90); if (f) fclose(f);
+        chmod(p_rep, 0600);
+
+        /* Preexisting symlink at add target refused. */
+        CHECK(symlink(p_rep, p_help) == 0);
+        CHECK(run_v2(DP_APPLY, &mv2, &vo) == 1 && strstr(ERR, "symlink"));
+        unlink(p_help);
+
+        dp_free(&mv2);
+
+        /* signature refresh refused on apply (zero writes). */
+        {
+            char v2ref[1300];
+            dp_manifest mr;
+            snprintf(v2ref, sizeof v2ref, "%s/ref.txt", v2dir);
+            snprintf(mtext, sizeof mtext,
+                     "format drydock-patch 2\nset v2-ref\nsource a/b@c t:1\nbuild 13F1911\n"
+                     "target /usr/lib/rep.bin\nid rep\nop replace\n"
+                     "base sha256 %s 90\nresult sha256 %s 60\n"
+                     "signature refresh\ndyld_cache_member no\n"
+                     "payload forward rep-new.bin 60 %s\npayload reverse rep-old.bin 90 %s\n",
+                     h_rep_old, h_rep_new, h_rep_new, h_rep_old);
+            f = fopen(v2ref, "wb"); CHECK(f && fwrite(mtext, 1, strlen(mtext), f) == strlen(mtext)); if (f) fclose(f);
+            CHECK(dp_load(v2ref, &mr, merr, sizeof merr) == 0);
+            unlink(v2tx);
+            CHECK(run_v2(DP_APPLY, &mr, &vo) == 1 && strstr(ERR, "refresh"));
+            CHECK(lstat(v2tx, &st1) != 0 && errno == ENOENT);
+            dp_free(&mr);
+        }
+
+        free(fwd_b); free(rev_b);
     }
 
     if (fails) { fprintf(stderr, "%d failure(s); scratch left in %s\n", fails, dir); return 1; }

@@ -75,4 +75,15 @@ void wa_abort(struct wa_staged *s);
  * content. 0, or WA_FAILED. */
 int  wa_replace(const char *path, const uint8_t *buf, size_t size);
 
+/* Create a new regular file at `path` holding `size` bytes of `buf` without
+ * ever overwriting an existing entry (regular file, symlink — live or
+ * dangling — or directory). Writes and fsyncs a temp file beside `path` with
+ * explicit `mode`, then links it atomically into `path` via link(2) and
+ * removes the temp. When WA_SYNC_DIR is set in `flags`, fsyncs `path`'s
+ * directory after the link; if that fsync fails, `path` is already created
+ * and WA_FAILED is returned. Returns 0, WA_EXISTS (1), or WA_FAILED (2).
+ * wa_commit remains the sole existing-file replacer. */
+#define WA_EXISTS 1
+int  wa_create_exclusive(const char *path, const uint8_t *buf, size_t size, mode_t mode, unsigned flags);
+
 #endif /* DRYDOCK_ATOMIC_WRITE_H */

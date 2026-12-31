@@ -1059,7 +1059,7 @@ drydock_add_test(NAME patch_provenance_test COMMAND patch_provenance_test)
 # temp --root, with manifests and hashes made by the test.
 add_executable(patch_engine_test tests/patch_engine_test.c)
 target_compile_options(patch_engine_test PRIVATE -O2 -Wall -Wextra -Werror)
-target_link_libraries(patch_engine_test PRIVATE drydockcore)
+target_link_libraries(patch_engine_test PRIVATE drydockcore drydock_bzip2)
 drydock_add_test(NAME patch_engine_test COMMAND patch_engine_test)
 set_tests_properties(patch_engine_test PROPERTIES ENVIRONMENT "DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>")
 
