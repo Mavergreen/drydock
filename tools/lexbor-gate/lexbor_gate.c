@@ -4,14 +4,29 @@
  * noscript, base, meta content-type/charset mismatch, entities, duplicate src,
  * malformed closing tags, and unclosed scripts.
  * Never claims complete coverage (coverage:false always). */
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
+#undef LEXBOR_STATIC
+#ifdef _POSIX_C_SOURCE
+#undef _POSIX_C_SOURCE
+#endif
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wall"
+#pragma GCC diagnostic ignored "-Wextra"
+#ifndef __clang__
+#pragma GCC diagnostic ignored "-Wcpp"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
 #include "lexbor_amalg.c"
+#pragma GCC diagnostic pop
 
 enum { LIMIT = 4 * 1024 * 1024 };
 
@@ -51,27 +66,93 @@ static int span_ok(const lxb_char_t *b, const lxb_char_t *e) {
 }
 
 static int is_utf16_label(const lxb_char_t *s, size_t n) {
+    static const char *const aliases[] = {
+        "utf-16", "utf-16le", "utf-16be",
+        "utf16", "utf16le", "utf16be",
+        "ucs-2", "csunicode", "iso-10646-ucs-2",
+        "unicode", "unicodefeff", "unicodefffe"
+    };
     while (n > 0 && (s[0] == ' ' || s[0] == '\t' || s[0] == '\n' || s[0] == '\f' || s[0] == '\r')) {
         s++;
         n--;
     }
     while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\n' || s[n - 1] == '\f' || s[n - 1] == '\r'))
         n--;
+    for (size_t i = 0; i < sizeof(aliases) / sizeof(aliases[0]); i++) {
+        size_t alen = strlen(aliases[i]);
+        if (n == alen && strncasecmp((const char *)s, aliases[i], alen) == 0)
+            return 1;
+    }
     if (n >= 6 && strncasecmp((const char *)s, "utf-16", 6) == 0) return 1;
     if (n >= 5 && strncasecmp((const char *)s, "utf16", 5) == 0) return 1;
     return 0;
 }
 
+static int is_strict_utf8_label(const lxb_char_t *s, size_t n) {
+    if (is_utf16_label(s, n)) return 0;
+    const lxb_encoding_data_t *ed_raw = lxb_encoding_data_by_pre_name(s, n);
+    if (ed_raw && ed_raw->encoding != LXB_ENCODING_UTF_8) return 0;
+    const lxb_encoding_data_t *ed = lxb_encoding_data_prescan_validate(s, n);
+    return ed != NULL && ed->encoding == LXB_ENCODING_UTF_8;
+}
+
+static size_t valid_utf8_seq(const unsigned char *s, size_t n, uint32_t *out_cp) {
+    if (n == 0) return 0;
+    unsigned char b0 = s[0];
+    if (b0 < 0x80) { *out_cp = b0; return 1; }
+    if (b0 >= 0xC2 && b0 <= 0xDF && n >= 2) {
+        unsigned char b1 = s[1];
+        if ((b1 & 0xC0) == 0x80) {
+            *out_cp = ((uint32_t)(b0 & 0x1F) << 6) | (uint32_t)(b1 & 0x3F);
+            return 2;
+        }
+    } else if (b0 >= 0xE0 && b0 <= 0xEF && n >= 3) {
+        unsigned char b1 = s[1], b2 = s[2];
+        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+            uint32_t cp = ((uint32_t)(b0 & 0x0F) << 12) | ((uint32_t)(b1 & 0x3F) << 6) | (uint32_t)(b2 & 0x3F);
+            if (cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF)) {
+                *out_cp = cp;
+                return 3;
+            }
+        }
+    } else if (b0 >= 0xF0 && b0 <= 0xF4 && n >= 4) {
+        unsigned char b1 = s[1], b2 = s[2], b3 = s[3];
+        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+            uint32_t cp = ((uint32_t)(b0 & 0x07) << 18) | ((uint32_t)(b1 & 0x3F) << 12) |
+                          ((uint32_t)(b2 & 0x3F) << 6) | (uint32_t)(b3 & 0x3F);
+            if (cp >= 0x10000 && cp <= 0x10FFFF) {
+                *out_cp = cp;
+                return 4;
+            }
+        }
+    }
+    return 0;
+}
+
 static void json_str(const unsigned char *s, size_t n) {
     putchar('"');
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0; i < n; ) {
         unsigned char c = s[i];
-        if (c == '"' || c == '\\') { putchar('\\'); putchar((int)c); }
-        else if (c == '\n') fputs("\\n", stdout);
-        else if (c == '\r') fputs("\\r", stdout);
-        else if (c == '\t') fputs("\\t", stdout);
-        else if (c < 0x20 || c == 0x7f) printf("\\u%04x", c);
-        else putchar((int)c);
+        if (c == '"' || c == '\\') { putchar('\\'); putchar((int)c); i++; }
+        else if (c == '\n') { fputs("\\n", stdout); i++; }
+        else if (c == '\r') { fputs("\\r", stdout); i++; }
+        else if (c == '\t') { fputs("\\t", stdout); i++; }
+        else if (c < 0x20 || c == 0x7f) { printf("\\u%04x", c); i++; }
+        else if (c < 0x80) { putchar((int)c); i++; }
+        else {
+            uint32_t cp = 0;
+            size_t adv = valid_utf8_seq(s + i, n - i, &cp);
+            if (adv == 0) {
+                printf("\\u%04x", c);
+                i++;
+            } else if (cp >= 0x80 && cp <= 0x9F) {
+                printf("\\u%04x", (unsigned)cp);
+                i += adv;
+            } else {
+                fwrite(s + i, 1, adv, stdout);
+                i += adv;
+            }
+        }
     }
     putchar('"');
 }
@@ -123,9 +204,7 @@ static lxb_html_token_t *on_token(lxb_html_tokenizer_t *tkz,
                     g_meta_charset_non_utf8 = 1;
                 } else {
                     size_t vlen = (size_t)(a->value_end - a->value_begin);
-                    const lxb_encoding_data_t *ed =
-                        lxb_encoding_data_prescan_validate(a->value_begin, vlen);
-                    if (!ed || ed->encoding != LXB_ENCODING_UTF_8 || is_utf16_label(a->value_begin, vlen))
+                    if (!is_strict_utf8_label(a->value_begin, vlen))
                         g_meta_charset_non_utf8 = 1;
                 }
             }
@@ -199,10 +278,16 @@ static lxb_html_token_t *on_token(lxb_html_tokenizer_t *tkz,
 
 int main(int argc, char **argv) {
     if (argc != 2) { fprintf(stderr, "usage: drydock-lexbor-gate FILE\n"); return 2; }
-    FILE *f = fopen(argv[1], "rb");
+    int fd = open(argv[1], O_RDONLY | O_NONBLOCK);
     struct stat st;
-    if (!f || fstat(fileno(f), &st) || !S_ISREG(st.st_mode) || st.st_size < 0 || st.st_size > LIMIT) {
-        if (f) fclose(f);
+    if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 || st.st_size > LIMIT) {
+        if (fd >= 0) close(fd);
+        puts("{\"status\":\"resource\",\"coverage\":false,\"candidates\":[]}");
+        return 2;
+    }
+    FILE *f = fdopen(fd, "rb");
+    if (!f) {
+        close(fd);
         puts("{\"status\":\"resource\",\"coverage\":false,\"candidates\":[]}");
         return 2;
     }
@@ -236,9 +321,7 @@ int main(int argc, char **argv) {
     if (!enc_name) {
         prescan_valid_utf8 = 1;
     } else {
-        const lxb_encoding_data_t *ed = lxb_encoding_data_prescan_validate(enc_name, enc_len);
-        prescan_valid_utf8 = (ed != NULL && ed->encoding == LXB_ENCODING_UTF_8 &&
-                              !is_utf16_label(enc_name, enc_len));
+        prescan_valid_utf8 = is_strict_utf8_label(enc_name, enc_len);
     }
 
     lxb_html_tokenizer_t *tkz = lxb_html_tokenizer_create();

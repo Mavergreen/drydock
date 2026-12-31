@@ -128,4 +128,23 @@ rc=0
 [ "$rc" -eq 2 ] || fail "big: rc=$rc want=2"
 grep -Fq '"status":"resource","coverage":false,"candidates":[]' "$D/big.json" || fail "big output"
 
+# 12. All WHATWG UTF-16LE/BE aliases fail charset_safe even on single meta tag
+for alias in utf-16 utf-16le utf-16be ucs-2 csunicode iso-10646-ucs-2 unicode unicodefeff unicodefffe; do
+  printf '<!doctype html><meta charset="%s"><script src="a.js"></script>' "$alias" >"$D/alias_$alias.html"
+  run_expect "alias_$alias" 0 \
+    '"charset_safe":0,"meta_charset_count":1'
+done
+
+# 13. Invalid UTF-8 byte and C1 control byte in raw_value are escaped cleanly
+printf '<!doctype html><script src="a\377\302\205b.js"></script>' >"$D/badutf8.html"
+run_expect badutf8 0 \
+  '"raw_value":"a\u00ff\u0085b.js"'
+
+# 14. FIFO fails closed immediately via O_NONBLOCK without hanging (resource, rc=2)
+mkfifo "$D/pipe.html"
+rc=0
+"$GATE" "$D/pipe.html" >"$D/pipe.json" || rc=$?
+[ "$rc" -eq 2 ] || fail "pipe: rc=$rc want=2"
+grep -Fq '"status":"resource","coverage":false,"candidates":[]' "$D/pipe.json" || fail "pipe output"
+
 echo 'PASS: electron_lexbor_gate_test.sh'

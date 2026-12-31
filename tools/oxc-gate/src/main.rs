@@ -5,9 +5,9 @@
 //! cap for tests. Never executes JavaScript.
 use std::collections::{HashMap, HashSet};
 use std::env;
-use std::fs::File;
+use std::fs::OpenOptions;
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::process::ExitCode;
 
 use oxc_allocator::Allocator;
@@ -23,6 +23,17 @@ use oxc_syntax::symbol::SymbolFlags;
 
 const DEFAULT_LIMIT: u64 = 2 * 1024 * 1024;
 const MAX_LIMIT: u64 = 2 * 1024 * 1024;
+// Measured via `cc -E`: macOS 10.9.5 = 0x0004, Debian 13 Linux = 04000 (0x0800).
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
+const O_NONBLOCK: i32 = 0x0004;
+#[cfg(target_os = "linux")]
+const O_NONBLOCK: i32 = 0x0800;
 const CJS_WRAPPER_PARAMS: &[&str] = &["exports", "require", "module", "__filename", "__dirname"];
 
 struct Site {
@@ -835,17 +846,21 @@ fn run() -> Result<i32, i32> {
         return Ok(2);
     }
     let module_mode = args[2] == "module";
-    let limit = match env::var("PARSER_MAX_BYTES") {
-        Ok(s) => match s.parse::<u64>() {
-            Ok(v) if v <= MAX_LIMIT => v,
+    let limit = match env::var_os("PARSER_MAX_BYTES") {
+        Some(os) => match os.to_str().and_then(|s| s.parse::<u64>().ok()) {
+            Some(v) if v <= MAX_LIMIT => v,
             _ => {
                 emit("resource", &[]);
                 return Ok(2);
             }
         },
-        Err(_) => DEFAULT_LIMIT,
+        None => DEFAULT_LIMIT,
     };
-    let mut file = File::open(&args[1]).map_err(|_| 2)?;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(&args[1])
+        .map_err(|_| 2)?;
     let meta = file.metadata().map_err(|_| 2)?;
     if !meta.file_type().is_file() || meta.size() > limit {
         emit("resource", &[]);
