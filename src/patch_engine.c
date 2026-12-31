@@ -677,8 +677,8 @@ static int read_tx(const char *tx_path, const dp_manifest *m, tgt2 *ts, int nops
             saw_hdr = 1;
         } else if (strncmp(line, "set\t", 4) == 0) {
             if (strcmp(line + 4, m->set_id) != 0) {
-                free(text);
                 fprintf(err, "%s: transaction belongs to different set '%s'\n", tx_path, line + 4);
+                free(text);
                 return 1;
             }
             saw_set = 1;
@@ -686,8 +686,8 @@ static int read_tx(const char *tx_path, const dp_manifest *m, tgt2 *ts, int nops
             const char *ph = line + 6;
             if (strcmp(ph, "pending") && strcmp(ph, "committed") &&
                 strcmp(ph, "rolled-back") && strcmp(ph, "removed")) {
-                free(text);
                 fprintf(err, "%s: invalid transaction phase '%s'\n", tx_path, ph);
+                free(text);
                 return 1;
             }
             snprintf(phase_out, phase_sz, "%s", ph);

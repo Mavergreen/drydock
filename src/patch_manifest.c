@@ -336,6 +336,7 @@ static int check_dag(dp_manifest *m, const char *path, char *err, size_t errsz) 
         }
     }
 
+    if (m->nops <= 0) return 0;
     color = calloc((size_t)m->nops, 1);
     stack = malloc((size_t)m->nops * sizeof *stack);
     if (!color || !stack) {
