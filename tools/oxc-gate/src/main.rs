@@ -23,17 +23,16 @@ use oxc_syntax::symbol::SymbolFlags;
 
 const DEFAULT_LIMIT: u64 = 2 * 1024 * 1024;
 const MAX_LIMIT: u64 = 2 * 1024 * 1024;
-// Measured via `cc -E`: macOS 10.9.5 = 0x0004, Debian 13 Linux = 04000 (0x0800).
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd"
-))]
+// Measured via `cc -E`: macOS 10.9.5 = 0x0004, Debian 13 Linux x86_64 = 04000 (0x0800).
+#[cfg(target_os = "macos")]
 const O_NONBLOCK: i32 = 0x0004;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const O_NONBLOCK: i32 = 0x0800;
+#[cfg(not(any(
+    target_os = "macos",
+    all(target_os = "linux", target_arch = "x86_64")
+)))]
+compile_error!("O_NONBLOCK value is unverified for this OS/arch target");
 const CJS_WRAPPER_PARAMS: &[&str] = &["exports", "require", "module", "__filename", "__dirname"];
 
 struct Site {

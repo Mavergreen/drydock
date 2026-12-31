@@ -1039,6 +1039,14 @@ drydock_add_test(NAME electron_lexbor_gate_test COMMAND sh "${CMAKE_CURRENT_SOUR
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_lexbor_gate_test.sh")
 set_tests_properties(electron_lexbor_gate_test PROPERTIES ENVIRONMENT
   "DRYDOCK_LEXBOR_GATE=$<TARGET_FILE:drydock-lexbor-gate>")
+set(DRYDOCK_OXC_GATE "" CACHE FILEPATH "Optional path to built drydock-oxc-gate for electron_vendored_e2e_test")
+if(DRYDOCK_OXC_GATE)
+  get_filename_component(DRYDOCK_OXC_GATE_ABS "${DRYDOCK_OXC_GATE}" ABSOLUTE)
+  drydock_add_test(NAME electron_vendored_e2e_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+    sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_vendored_e2e_test.sh")
+  set_tests_properties(electron_vendored_e2e_test PROPERTIES ENVIRONMENT
+    "DRYDOCK_LEXBOR_GATE=$<TARGET_FILE:drydock-lexbor-gate>;DRYDOCK_OXC_GATE=${DRYDOCK_OXC_GATE_ABS};DRYDOCK_E2E_TEST=$<TARGET_FILE:electron_e2e_test>")
+endif()
 drydock_add_test(NAME electron_replace_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_replace_test.sh")
 set_tests_properties(electron_replace_test PROPERTIES TIMEOUT 300 ENVIRONMENT "DRYDOCK_ELECTRON=${DRYDOCK_ELECTRON_EXE}")
