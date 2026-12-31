@@ -7,6 +7,7 @@
 
 #ifdef EG_TEST_HOOK
 extern void *(*eg_eval_alloc)(size_t);
+extern size_t eg_origin_adds;
 static void *no_eval_memory(size_t n) { (void)n; return NULL; }
 #endif
 
@@ -314,14 +315,133 @@ static void split(void) {
     cover(&g, 1, &a); cover(&g, 2, &b); eg_roots_qualified(&g);
     assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
     {
-        int saw_resource = 0;
+        int saw_resource = 0, saw_unresolved = 0;
+        assert(g.norigin == 2);
         for (size_t i = 0; i < g.norigin; i++) {
             if (g.origin[i].kind == EG_ORIGIN_EDGE &&
                 !strcmp(g.origin[i].reason, "Candidate enumeration exceeded the resource limit."))
                 saw_resource = 1;
+            if (g.origin[i].kind == EG_ORIGIN_EDGE &&
+                !strcmp(g.origin[i].reason, "Loader target is unresolved."))
+                saw_unresolved = 1;
         }
-        assert(saw_resource);
+        assert(saw_resource && saw_unresolved);
     }
+    eg_free(&g);
+
+    /* Reverse order: resource_limited first, then empty unresolved at the same span. */
+    setup(&g, s, 2, 1, EP_OK);
+    f.start = 0; f.end = 1; f.call = EG_DYNAMIC_IMPORT; f.candidate = NULL;
+    f.n = EG_MAX_CANDIDATES + 1;
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 1 && g.edge[0].resource_limited);
+    f.n = 0;
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 2 && !g.edge[1].resource_limited);
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 2);
+    cover(&g, 1, &a); cover(&g, 2, &b); eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+    {
+        int saw_resource = 0, saw_unresolved = 0;
+        assert(g.norigin == 2);
+        for (size_t i = 0; i < g.norigin; i++) {
+            if (g.origin[i].kind == EG_ORIGIN_EDGE &&
+                !strcmp(g.origin[i].reason, "Candidate enumeration exceeded the resource limit."))
+                saw_resource = 1;
+            if (g.origin[i].kind == EG_ORIGIN_EDGE &&
+                !strcmp(g.origin[i].reason, "Loader target is unresolved."))
+                saw_unresolved = 1;
+        }
+        assert(saw_resource && saw_unresolved);
+    }
+    eg_free(&g);
+    free(c); free(names);
+}
+static void max_records_dedup(void) {
+    eg_graph g;
+    ej_loaded a = loaded("AB");
+    ej_source s = file(1, &a, EJ_READY);
+    eg_candidate same = {"./x", ET_NONE, EG_BIND_BUILTIN};
+    eg_candidate other = {"./y", ET_NONE, EG_BIND_BUILTIN};
+    eg_fact f = {0, 1, EG_REQUIRE, &same, 1};
+    size_t i0;
+    setup(&g, &s, 1, 1, EP_OK);
+    i0 = eg_find_member(&g, 1);
+    assert(eg_add_fact(&g, i0, &a, &f, 1) == EG_ACCEPT);
+    cover(&g, 1, &a);
+    eg_roots_qualified(&g);
+    /* Simulate a full edge table with one real edge on source 0. */
+    g.nedge = EG_MAX_RECORDS;
+    assert(eg_add_fact(&g, i0, &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == EG_MAX_RECORDS && g.source[i0].edges_complete);
+    f.candidate = &other;
+    assert(eg_add_fact(&g, i0, &a, &f, 1) == EG_INVALID);
+    assert(g.nedge == EG_MAX_RECORDS && !g.source[i0].edges_complete &&
+           g.graph_incomplete);
+    g.nedge = 1;
+    eg_free(&g);
+}
+static void multi_record_origin_dedup(void) {
+    eg_graph g;
+    ej_loaded a = loaded("A"), b = loaded("B");
+    ej_source s[2] = {file(1, &a, EJ_READY), file(2, &b, EJ_READY)};
+    eg_candidate *c = calloc(4097, sizeof *c);
+    char (*names)[24] = calloc(4097, sizeof *names);
+    eg_fact f;
+    assert(c && names);
+    setup(&g, s, 2, 1, EP_OK);
+    snprintf(names[0], sizeof names[0], "./0000-ext");
+    c[0].specifier = names[0]; c[0].member = ET_NONE;
+    c[0].binding = EG_BIND_EXTERNAL_UNREAD;
+    for (size_t i = 1; i < 4097; i++) {
+        snprintf(names[i], sizeof names[i], "./candidate-%04lu", (unsigned long)i);
+        c[i].specifier = names[i]; c[i].member = 2; c[i].binding = EG_BIND_MEMBER;
+    }
+    f.start = 0; f.end = 1; f.call = EG_DYNAMIC_IMPORT; f.candidate = c; f.n = 4097;
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 2 && g.edge[0].unknown && g.edge[1].unknown);
+    cover(&g, 1, &a); cover(&g, 2, &b); eg_roots_qualified(&g);
+#ifdef EG_TEST_HOOK
+    eg_origin_adds = 0;
+#endif
+    assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+    /* Single origin emitted across both records (member 2 is also reached via spread). */
+    assert(g.norigin == 1 && g.origin[0].kind == EG_ORIGIN_EDGE &&
+           !strcmp(g.origin[0].reason, "External JavaScript is unreadable."));
+#ifdef EG_TEST_HOOK
+    assert(eg_origin_adds == 1);
+#endif
+    eg_free(&g);
+    free(c); free(names);
+}
+static void continuation_target_reachable(void) {
+    eg_graph g;
+    ej_loaded a = loaded("A"), b = loaded("B"), d = loaded("D");
+    ej_source s[3] = {file(1, &a, EJ_READY), file(2, &b, EJ_READY),
+                      file(3, &d, EJ_READY)};
+    eg_candidate *c = calloc(4097, sizeof *c);
+    char (*names)[24] = calloc(4097, sizeof *names);
+    eg_fact f;
+    size_t i3;
+    assert(c && names);
+    setup(&g, s, 3, 1, EP_OK);
+    i3 = eg_find_member(&g, 3);
+    for (size_t i = 0; i < 4096; i++) {
+        snprintf(names[i], sizeof names[i], "./candidate-%04lu", (unsigned long)i);
+        c[i].specifier = names[i]; c[i].member = 2; c[i].binding = EG_BIND_MEMBER;
+    }
+    snprintf(names[4096], sizeof names[4096], "./candidate-4096");
+    c[4096].specifier = names[4096]; c[4096].member = 3;
+    c[4096].binding = EG_BIND_MEMBER;
+    f.start = 0; f.end = 1; f.call = EG_DYNAMIC_IMPORT; f.candidate = c; f.n = 4097;
+    assert(eg_add_fact(&g, eg_find_member(&g, 1), &a, &f, 1) == EG_ACCEPT);
+    assert(g.nedge == 2 && g.edge[0].total == 4097 && g.edge[1].total == ET_NONE);
+    assert(g.edge[1].n == 1 && g.target[g.edge[1].first_candidate].target == i3);
+    cover(&g, 1, &a); cover(&g, 2, &b); cover(&g, 3, &d); eg_roots_qualified(&g);
+    assert(eg_evaluate(&g) == EG_ACCEPT && !g.outside && !g.graph_incomplete);
+    assert(g.source[eg_find_member(&g, 2)].may_reach);
+    assert(g.source[i3].may_reach);
     eg_free(&g);
     free(c); free(names);
 }
@@ -333,5 +453,8 @@ int main(void) {
     external_binding();
     unknown_page_root();
     split();
+    max_records_dedup();
+    multi_record_origin_dedup();
+    continuation_target_reachable();
     return 0;
 }

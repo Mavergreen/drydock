@@ -7,6 +7,7 @@
 
 #ifdef EG_TEST_HOOK
 void *(*eg_eval_alloc)(size_t) = malloc;
+size_t eg_origin_adds;
 #define EG_EVAL_ALLOC eg_eval_alloc
 #else
 #define EG_EVAL_ALLOC malloc
@@ -378,10 +379,6 @@ int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
         }
         n = keep;
     }
-    records = n ? 1 + (n - 1) / EG_RECORD_CANDIDATES : 1;
-    if (records > EG_MAX_RECORDS - g->nedge || n > EG_MAX_TARGETS - g->ntarget) {
-        free_targets(tmp, n); return EG_INVALID;
-    }
     /* A repeated identical place is harmless; differing evidence needs a new fact. */
     for (size_t e = g->source[source].first_edge; e != ET_NONE; e = g->edge[e].next) {
         eg_edge *old = &g->edge[e];
@@ -400,6 +397,10 @@ int eg_add_fact(eg_graph *g, size_t source, const ej_loaded *bytes,
                 return EG_ACCEPT;
             }
         }
+    }
+    records = n ? 1 + (n - 1) / EG_RECORD_CANDIDATES : 1;
+    if (records > EG_MAX_RECORDS - g->nedge || n > EG_MAX_TARGETS - g->ntarget) {
+        free_targets(tmp, n); return EG_INVALID;
     }
     rc = grow((void **)&g->edge, &g->cedge, g->nedge + records,
               sizeof *g->edge, EG_MAX_RECORDS);
@@ -451,6 +452,9 @@ static int add_origin(eg_graph *g, eg_origin_kind kind, size_t source,
         return EG_NOMEM;
     }
     g->norigin++;
+#ifdef EG_TEST_HOOK
+    eg_origin_adds++;
+#endif
     return EG_ACCEPT;
 }
 
@@ -538,7 +542,7 @@ int eg_evaluate(eg_graph *g) {
         }
         for (size_t j = s->first_edge; j != ET_NONE; j = g->edge[j].next) {
             eg_edge *e = &g->edge[j];
-            if (e->unknown) {
+            if (e->unknown && e->total != ET_NONE) {
                 const char *why = e->resource_limited ?
                     "Candidate enumeration exceeded the resource limit." :
                     e->external_unread ? "External JavaScript is unreadable." :
