@@ -1,0 +1,211 @@
+/* pipeline.c -- conservative end-to-end Piece 3 pipeline over eg_graph. */
+#include "electron/pipeline.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static const char *safe_place(const char *url) {
+    return url && strlen(url) <= 4096 ? url : NULL;
+}
+
+static int add_page_record(eg_graph *g, const epl_page_input *in,
+                           size_t *out_index) {
+    if (!in->source || !in->url || strlen(in->url) > 4096 ||
+        in->source->member == ET_NONE || in->source->mode != EJ_PAGE_BYTES ||
+        !(in->source->origin & EJ_ORIGIN_PAGE))
+        return EG_INVALID;
+    return eg_add_file(g, in->source, out_index);
+}
+
+static int process_pages(const epl_opts *opts, eg_graph *g, epl_summary *sum) {
+    for (size_t i = 0; i < opts->npages; i++) {
+        const epl_page_input *in = &opts->pages[i];
+        const char *place = safe_place(in->url);
+        size_t page_index = ET_NONE;
+        ej_loaded page_bytes;
+        epg_extraction ex;
+        epg_result res;
+        int rc, cb_rc;
+        sum->pages_processed++;
+        rc = add_page_record(g, in, &page_index);
+        if (rc == EG_NOMEM) return EG_NOMEM;
+        if (rc != EG_ACCEPT) {
+            sum->pages_fail_closed++;
+            rc = eg_add_unknown_root(g, EG_ROOT_PAGE, ET_NONE, 0, 0,
+                                     "Page container record is invalid.",
+                                     place);
+            if (rc == EG_NOMEM) return EG_NOMEM;
+            continue;
+        }
+        memset(&page_bytes, 0, sizeof page_bytes);
+        rc = ej_load_page(opts->tree, in->source, opts->read_limit, &page_bytes);
+        if (rc == EJ_LOAD_NOMEM) {
+            ej_loaded_free(&page_bytes);
+            return EG_NOMEM;
+        }
+        if (rc != EJ_LOAD_OK) {
+            sum->pages_fail_closed++;
+            g->source[page_index].edges_complete = 0;
+            g->graph_incomplete = 1;
+            rc = eg_add_unknown_root(g, EG_ROOT_PAGE, ET_NONE, 0, 0,
+                                     page_bytes.why ? page_bytes.why : "Page bytes could not be read.",
+                                     place);
+            ej_loaded_free(&page_bytes);
+            if (rc == EG_NOMEM) return EG_NOMEM;
+            continue;
+        }
+        if (!opts->page_cb) {
+            sum->pages_fail_closed++;
+            g->source[page_index].edges_complete = 0;
+            g->graph_incomplete = 1;
+            rc = eg_add_unknown_root(g, EG_ROOT_PAGE, ET_NONE, 0, 0,
+                                     "No HTML page extractor is configured.",
+                                     place);
+            ej_loaded_free(&page_bytes);
+            if (rc == EG_NOMEM) return EG_NOMEM;
+            continue;
+        }
+        memset(&ex, 0, sizeof ex);
+        cb_rc = opts->page_cb(opts->page_ctx, &page_bytes, in->url, &ex);
+        if (cb_rc != 0) {
+            sum->pages_fail_closed++;
+            g->source[page_index].edges_complete = 0;
+            g->graph_incomplete = 1;
+            rc = eg_add_unknown_root(g, EG_ROOT_PAGE, ET_NONE, 0, 0,
+                                     "HTML page extractor refused this page.",
+                                     place);
+            ej_loaded_free(&page_bytes);
+            if (rc == EG_NOMEM) return EG_NOMEM;
+            continue;
+        }
+        /* Always pass qualified=0 until tree-builder, encoding, and URL gates pass. */
+        memset(&res, 0, sizeof res);
+        rc = epg_ingest(g, in->source->member, in->url, &page_bytes, &ex, 0, &res);
+        ej_loaded_free(&page_bytes);
+        if (rc == EG_NOMEM) return EG_NOMEM;
+        if (rc != EG_ACCEPT || res.fail_closed) {
+            sum->pages_fail_closed++;
+            g->source[page_index].edges_complete = 0;
+            g->graph_incomplete = 1;
+            if (rc != EG_ACCEPT) {
+                rc = eg_add_unknown_root(g, EG_ROOT_PAGE, ET_NONE, 0, 0,
+                                         "Page ingestion rejected extracted candidates.",
+                                         place);
+                if (rc == EG_NOMEM) return EG_NOMEM;
+            }
+        }
+        if (rc == EG_ACCEPT) {
+            sum->inline_added += res.inline_added;
+            sum->external_added += res.external_added;
+        }
+    }
+    return EG_ACCEPT;
+}
+
+static int process_javascript(const epl_opts *opts, eg_graph *g, epl_summary *sum) {
+    for (size_t i = 0; i < opts->inventory->n; i++) {
+        const ej_source *src = &opts->inventory->source[i];
+        eg_context_kind ctx;
+        ej_loaded js_bytes;
+        size_t view = ET_NONE;
+        char *json = NULL;
+        size_t json_len = 0;
+        eja_result jres;
+        int rc, cb_rc;
+
+        if (src->member == ET_NONE || src->mode == EJ_PAGE_BYTES) continue;
+        if (src->state != EJ_READY ||
+            (src->mode != EJ_SCRIPT && src->mode != EJ_MODULE)) {
+            sum->js_unread_seeds++;
+            continue;
+        }
+        /* Decision 1: never infer execution realm from ej_mode hint alone. */
+        ctx = opts->context_cb ? opts->context_cb(opts->context_ctx, src) : EG_CTX_UNKNOWN;
+        if (ctx == EG_CTX_UNKNOWN || (unsigned)ctx > EG_CTX_CHILD) {
+            sum->js_unknown_context++;
+            continue;
+        }
+        sum->js_processed++;
+        memset(&js_bytes, 0, sizeof js_bytes);
+        rc = ej_load_source(opts->tree, src, opts->read_limit, &js_bytes);
+        if (rc == EJ_LOAD_NOMEM) {
+            ej_loaded_free(&js_bytes);
+            return EG_NOMEM;
+        }
+        if (rc != EJ_LOAD_OK) {
+            ej_source unread = *src;
+            unread.state = EJ_UNREADABLE;
+            unread.why = js_bytes.why ? js_bytes.why : "Source bytes could not be read.";
+            sum->js_failed++;
+            rc = eg_add_file(g, &unread, NULL);
+            ej_loaded_free(&js_bytes);
+            if (rc == EG_NOMEM) return EG_NOMEM;
+            continue;
+        }
+        rc = eg_add_context(g, src->member, ctx, NULL, &view);
+        if (rc == EG_NOMEM) {
+            ej_loaded_free(&js_bytes);
+            return EG_NOMEM;
+        }
+        if (rc != EG_ACCEPT) {
+            sum->js_failed++;
+            ej_loaded_free(&js_bytes);
+            continue;
+        }
+        if (opts->payload->main_state == EP_OK &&
+            src->member == opts->payload->main &&
+            (ctx == EG_CTX_COMMONJS || ctx == EG_CTX_MODULE)) {
+            (void)eg_qualify_main(g, view, 1);
+        }
+        if (!opts->js_cb) {
+            sum->js_failed++;
+            ej_loaded_free(&js_bytes);
+            continue;
+        }
+        cb_rc = opts->js_cb(opts->js_ctx, src, &js_bytes, ctx, &json, &json_len);
+        if (cb_rc != 0 || !json) {
+            sum->js_failed++;
+            g->source[view].edges_complete = 0;
+            g->graph_incomplete = 1;
+            free(json);
+            ej_loaded_free(&js_bytes);
+            continue;
+        }
+        memset(&jres, 0, sizeof jres);
+        rc = eja_ingest_json(g, view, &js_bytes, json, json_len, &jres);
+        free(json);
+        ej_loaded_free(&js_bytes);
+        if (rc == EG_NOMEM) return EG_NOMEM;
+        if (rc != EG_ACCEPT || jres.status != EJA_STATUS_COMPLETE) {
+            sum->js_failed++;
+        } else {
+            sum->js_complete++;
+        }
+        sum->shadowed_kept_unknown += jres.shadowed_kept_unknown;
+    }
+    return EG_ACCEPT;
+}
+
+int epl_run(const epl_opts *opts, eg_graph *g, epl_summary *summary) {
+    int rc;
+    if (!opts || !opts->tree || !opts->payload || !opts->inventory ||
+        (opts->npages && !opts->pages) || !g || !summary)
+        return EG_INVALID;
+    memset(summary, 0, sizeof *summary);
+    rc = eg_init(g, opts->inventory, opts->payload);
+    if (rc != EG_ACCEPT) return rc;
+    summary->files_indexed = g->nsource;
+
+    rc = process_pages(opts, g, summary);
+    if (rc != EG_ACCEPT) { eg_free(g); return rc; }
+
+    rc = process_javascript(opts, g, summary);
+    if (rc != EG_ACCEPT) { eg_free(g); return rc; }
+
+    rc = eg_evaluate(g);
+    if (rc != EG_ACCEPT) { eg_free(g); return rc; }
+    summary->graph_incomplete = g->graph_incomplete;
+    summary->outside = g->outside;
+    summary->norigin = g->norigin;
+    return EG_ACCEPT;
+}
