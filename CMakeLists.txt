@@ -1039,6 +1039,17 @@ drydock_add_test(NAME electron_lexbor_gate_test COMMAND sh "${CMAKE_CURRENT_SOUR
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_lexbor_gate_test.sh")
 set_tests_properties(electron_lexbor_gate_test PROPERTIES ENVIRONMENT
   "DRYDOCK_LEXBOR_GATE=$<TARGET_FILE:drydock-lexbor-gate>")
+add_executable(drydock-electron-graph cli/drydock-electron-graph.c
+  src/electron/graph_report_ea.c src/electron/graph_report.c
+  src/electron/pipeline.c src/electron/page.c src/electron/js_adapter.c
+  src/electron/resolver.c src/electron/graph.c)
+target_include_directories(drydock-electron-graph PRIVATE src)
+target_link_libraries(drydock-electron-graph PRIVATE ${DRYDOCK_ELECTRON_LIBS})
+set_target_properties(drydock-electron-graph PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(drydock-electron-graph PRIVATE -O2 -Wall -Wextra -Werror)
+if(NOT APPLE)
+  target_compile_definitions(drydock-electron-graph PRIVATE _XOPEN_SOURCE=700)
+endif()
 set(DRYDOCK_OXC_GATE "" CACHE FILEPATH "Optional path to built drydock-oxc-gate for electron_vendored_e2e_test")
 if(DRYDOCK_OXC_GATE)
   get_filename_component(DRYDOCK_OXC_GATE_ABS "${DRYDOCK_OXC_GATE}" ABSOLUTE)
@@ -1046,6 +1057,10 @@ if(DRYDOCK_OXC_GATE)
     sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_vendored_e2e_test.sh")
   set_tests_properties(electron_vendored_e2e_test PROPERTIES ENVIRONMENT
     "DRYDOCK_LEXBOR_GATE=$<TARGET_FILE:drydock-lexbor-gate>;DRYDOCK_OXC_GATE=${DRYDOCK_OXC_GATE_ABS};DRYDOCK_E2E_TEST=$<TARGET_FILE:electron_e2e_test>")
+  drydock_add_test(NAME electron_graph_cli_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+    sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_graph_cli_test.sh")
+  set_tests_properties(electron_graph_cli_test PROPERTIES ENVIRONMENT
+    "DRYDOCK_ELECTRON_GRAPH=$<TARGET_FILE:drydock-electron-graph>;DRYDOCK_ELECTRON_CONTENT=${CMAKE_CURRENT_SOURCE_DIR}/reference/electron;DRYDOCK_LEXBOR_GATE=$<TARGET_FILE:drydock-lexbor-gate>;DRYDOCK_OXC_GATE=${DRYDOCK_OXC_GATE_ABS}")
 endif()
 drydock_add_test(NAME electron_replace_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
   sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_replace_test.sh")

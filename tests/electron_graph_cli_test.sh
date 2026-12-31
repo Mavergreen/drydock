@@ -1,0 +1,93 @@
+#!/bin/sh
+# platform: host-agnostic
+# Exercises the opt-in drydock-electron-graph CLI against a synthetic .app
+# bundle using real vendored drydock-lexbor-gate and drydock-oxc-gate binaries,
+# verifying both Piece 3 canonical JSON and fail-closed RFC 8785 JCS ea_report.
+set -eu
+
+CLI="${DRYDOCK_ELECTRON_GRAPH:-}"
+CONTENT="${DRYDOCK_ELECTRON_CONTENT:-}"
+LXB="${DRYDOCK_LEXBOR_GATE:-}"
+OXC="${DRYDOCK_OXC_GATE:-}"
+DUMP="${DRYDOCK_GRAPH_CLI_DUMP:-}"
+
+[ -n "$CLI" ] && [ -x "$CLI" ] || { echo "DRYDOCK_ELECTRON_GRAPH required" >&2; exit 2; }
+[ -n "$CONTENT" ] && [ -d "$CONTENT" ] || { echo "DRYDOCK_ELECTRON_CONTENT required" >&2; exit 2; }
+[ -n "$LXB" ] && [ -x "$LXB" ] || { echo "DRYDOCK_LEXBOR_GATE required" >&2; exit 2; }
+[ -n "$OXC" ] && [ -x "$OXC" ] || { echo "DRYDOCK_OXC_GATE required" >&2; exit 2; }
+
+D="$(mktemp -d "${TMPDIR:-/tmp}/drydock-graph-cli.XXXXXX")"
+passed=
+trap 'rc=$?; rm -rf "${D:?}"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc' EXIT INT TERM
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+APP="$D/Sample.app"
+RES="$APP/Contents/Resources/app"
+mkdir -p "$RES"
+
+cat >"$APP/Contents/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.example.sample</string>
+  <key>CFBundleExecutable</key><string>Sample</string>
+</dict></plist>
+EOF
+
+printf '{"name":"sample","main":"main.js"}\n' >"$RES/package.json"
+printf "const h=require('./helper');require.resolve('./helper',{paths:['.']});eval('1');\n" >"$RES/main.js"
+printf "module.exports={ok:true};\n" >"$RES/helper.js"
+printf '<!doctype html><meta charset="utf-8"><script src="helper.js"></script>\n' >"$RES/index.html"
+printf '<!doctype html><meta charset="utf-16"><script src="helper.js"></script>\n' >"$RES/utf16.html"
+dd if=/dev/zero bs=1024 count=2048 2>/dev/null | tr '\000' 'a' >"$RES/over_2m.js"
+printf ';' >>"$RES/over_2m.js"
+[ "$(wc -c <"$RES/over_2m.js" | tr -d ' ')" -eq 2097153 ] || fail "over_2m size"
+
+# 1. Default canonical Piece 3 JSON (twice for determinism)
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app" "$APP" >"$D/g1.json"
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app" "$APP" >"$D/g2.json"
+cmp "$D/g1.json" "$D/g2.json" || fail "piece3 json not deterministic"
+grep -Fq '"schema":"drydock.electron.piece3.report.v1"' "$D/g1.json" || fail "missing schema"
+grep -Fq '"edges_complete":false' "$D/g1.json" || fail "missing fail-closed edges_complete:false"
+! grep -Fq '"edges_complete":true' "$D/g1.json" || fail "unexpected edges_complete:true"
+grep -Fq '"graph_incomplete":true' "$D/g1.json" || fail "missing graph_incomplete:true"
+grep -Fq '"js_unknown_context":2' "$D/g1.json" || fail "missing Decision 1 js_unknown_context:2 for helper.js and over_2m.js"
+grep -Fq 'HTML document encoding is not proved safe UTF-8.' "$D/g1.json" || fail "missing utf16 encoding fail-closed reason"
+
+# 2. Fail-closed RFC 8785 JCS ea_report projection
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app" --ea-json "$APP" >"$D/ea1.json"
+grep -Fq '"outcome":"unresolved"' "$D/ea1.json" || fail "missing unresolved outcome in ea_json"
+! grep -Fq '"outcome":"supported"' "$D/ea1.json" || fail "unexpected supported outcome in ea_json"
+! grep -Fq '"outcome":"will-adapt"' "$D/ea1.json" || fail "unexpected will-adapt outcome in ea_json"
+
+# 3. Main script > 2 MiB triggers js_resource_limited:1 before invoking Oxc
+HUGE="$D/HugeMain.app"
+HRES="$HUGE/Contents/Resources/app"
+mkdir -p "$HRES"
+cp "$APP/Contents/Info.plist" "$HUGE/Contents/Info.plist"
+printf '{"name":"huge","main":"over_2m.js"}\n' >"$HRES/package.json"
+cp "$RES/over_2m.js" "$HRES/over_2m.js"
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app" "$HUGE" >"$D/huge.json"
+grep -Fq '"js_resource_limited":1' "$D/huge.json" || fail "missing js_resource_limited:1 for huge main.js"
+grep -Fq '"js_failed":1' "$D/huge.json" || fail "missing js_failed:1 for huge main.js"
+grep -Fq '2 MiB Oxc RSS budget' "$D/huge.json" || fail "missing 2 MiB budget reason"
+! grep -Fq '"edges_complete":true' "$D/huge.json" || fail "unexpected edges_complete:true on huge.json"
+
+if [ -n "$DUMP" ]; then
+  {
+    printf '=== piece3 ===\n'
+    cat "$D/g1.json"
+    printf '=== ea ===\n'
+    cat "$D/ea1.json"
+    printf '=== huge ===\n'
+    cat "$D/huge.json"
+  } >"$DUMP"
+fi
+
+passed=1
+echo 'PASS: electron_graph_cli_test.sh'
