@@ -25,6 +25,33 @@ static int parse_status(const char *s, eja_status *out) {
     return -1;
 }
 
+static int valid_kind_binding(const char *kind, const char *bind) {
+    if (!strcmp(kind, "require") || !strcmp(kind, "require_resolve"))
+        return !strcmp(bind, "bound") || !strcmp(bind, "shadowed") ||
+               !strcmp(bind, "unresolved");
+    if (!strcmp(kind, "import") || !strcmp(kind, "export_from"))
+        return !strcmp(bind, "bound") || !strcmp(bind, "unresolved");
+    if (!strcmp(kind, "dynamic_import") ||
+        !strcmp(kind, "require_resolve_opts") ||
+        !strcmp(kind, "create_require") ||
+        !strcmp(kind, "worker") ||
+        !strcmp(kind, "import_scripts") ||
+        !strcmp(kind, "service_worker"))
+        return !strcmp(bind, "unresolved");
+    return 0;
+}
+
+static eg_call call_for_kind(const char *kind) {
+    if (!strcmp(kind, "import") || !strcmp(kind, "export_from"))
+        return EG_STATIC_IMPORT;
+    if (!strcmp(kind, "dynamic_import"))
+        return EG_DYNAMIC_IMPORT;
+    if (!strcmp(kind, "worker") || !strcmp(kind, "service_worker") ||
+        !strcmp(kind, "import_scripts"))
+        return EG_WORKER;
+    return EG_REQUIRE;
+}
+
 int eja_ingest_json(eg_graph *g, size_t source_view, const ej_loaded *bytes,
                     const char *json, size_t json_len, eja_result *out) {
     json_error_t err;
@@ -97,17 +124,7 @@ int eja_ingest_json(eg_graph *g, size_t source_view, const ej_loaded *bytes,
         }
         kind = json_string_value(jkind);
         bind = json_string_value(jbind);
-        if (strcmp(kind, "require") && strcmp(kind, "import") &&
-            strcmp(kind, "dynamic_import")) {
-            json_decref(root);
-            return mark_incomplete(g, source_view, out, EJA_STATUS_MALFORMED);
-        }
-        if (strcmp(bind, "bound") && strcmp(bind, "shadowed") &&
-            strcmp(bind, "unresolved")) {
-            json_decref(root);
-            return mark_incomplete(g, source_view, out, EJA_STATUS_MALFORMED);
-        }
-        if (!strcmp(kind, "dynamic_import") && strcmp(bind, "unresolved")) {
+        if (!valid_kind_binding(kind, bind)) {
             json_decref(root);
             return mark_incomplete(g, source_view, out, EJA_STATUS_MALFORMED);
         }
@@ -156,11 +173,7 @@ int eja_ingest_json(eg_graph *g, size_t source_view, const ej_loaded *bytes,
         cand.binding = EG_BIND_UNKNOWN;
         fact.start = a;
         fact.end = b;
-        fact.call = !strcmp(kind, "import")
-                        ? EG_STATIC_IMPORT
-                        : (!strcmp(kind, "dynamic_import")
-                               ? EG_DYNAMIC_IMPORT
-                               : EG_REQUIRE);
+        fact.call = call_for_kind(kind);
         fact.candidate = &cand;
         fact.n = 1;
         rc = eg_add_context_fact(g, source_view, bytes, &fact, &target_view, 1);
@@ -171,8 +184,15 @@ int eja_ingest_json(eg_graph *g, size_t source_view, const ej_loaded *bytes,
                    mark_incomplete(g, source_view, out, EJA_STATUS_RESOURCE);
         }
         out->sites_added++;
-        if (!strcmp(kind, "require") && !strcmp(bind, "shadowed"))
+        if ((!strcmp(kind, "require") || !strcmp(kind, "require_resolve")) &&
+            !strcmp(bind, "shadowed"))
             out->shadowed_kept_unknown++;
+        if (!strcmp(kind, "require_resolve")) out->require_resolve_sites++;
+        else if (!strcmp(kind, "require_resolve_opts")) out->require_resolve_opts_sites++;
+        else if (!strcmp(kind, "create_require")) out->create_require_sites++;
+        else if (!strcmp(kind, "worker")) out->worker_sites++;
+        else if (!strcmp(kind, "import_scripts")) out->import_scripts_sites++;
+        else if (!strcmp(kind, "service_worker")) out->service_worker_sites++;
     }
 
     json_decref(root);

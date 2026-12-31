@@ -134,6 +134,94 @@ int main(void) {
                !g.source[cjs].edges_complete && g.graph_incomplete);
         eg_free(&g);
     }
+    /* Remaining loader-site kinds: export_from, require_resolve(_opts), create_require,
+     * worker, import_scripts, service_worker all remain fail-closed EG_BIND_UNKNOWN. */
+    {
+        const char *src =
+            "export * from './a.js';"
+            "export { b } from './b.js';"
+            "require.resolve('./c.js');"
+            "require.resolve('./d.js',{paths:['.']});"
+            "createRequire(import.meta.url);"
+            "new Worker('./w.js');"
+            "importScripts('./s.js');"
+            "navigator.serviceWorker.register('./sw.js');";
+        const char *json =
+            "{\"status\":\"complete\",\"sites\":["
+            "{\"kind\":\"export_from\",\"binding\":\"bound\",\"start\":14,\"end\":22},"
+            "{\"kind\":\"export_from\",\"binding\":\"bound\",\"start\":41,\"end\":49},"
+            "{\"kind\":\"require_resolve\",\"binding\":\"unresolved\",\"start\":66,\"end\":74},"
+            "{\"kind\":\"require_resolve_opts\",\"binding\":\"unresolved\",\"start\":76,\"end\":115},"
+            "{\"kind\":\"create_require\",\"binding\":\"unresolved\",\"start\":116,\"end\":146},"
+            "{\"kind\":\"worker\",\"binding\":\"unresolved\",\"start\":147,\"end\":167},"
+            "{\"kind\":\"import_scripts\",\"binding\":\"unresolved\",\"start\":168,\"end\":191},"
+            "{\"kind\":\"service_worker\",\"binding\":\"unresolved\",\"start\":192,\"end\":235}"
+            "]}";
+        ej_loaded x = js_loaded(src, EJ_MODULE);
+        ej_source s = js_src(1, &x);
+        ej_inventory v;
+        ep_payload p;
+        eg_graph g;
+        size_t mod;
+        eja_result res;
+        eg_call exp_calls[] = {
+            EG_STATIC_IMPORT, EG_STATIC_IMPORT, EG_REQUIRE, EG_REQUIRE,
+            EG_REQUIRE, EG_WORKER, EG_WORKER, EG_WORKER
+        };
+        size_t exp_start[] = { 14, 41, 66, 76, 116, 147, 168, 192 };
+        size_t exp_end[] =   { 22, 49, 74, 115, 146, 167, 191, 235 };
+        const char *exp_spec[] = {
+            "'./a.js'", "'./b.js'", "'./c.js'",
+            "require.resolve('./d.js',{paths:['.']})",
+            "createRequire(import.meta.url)",
+            "new Worker('./w.js')",
+            "importScripts('./s.js')",
+            "navigator.serviceWorker.register('./sw.js')"
+        };
+        memset(&v, 0, sizeof v); v.source = &s; v.n = 1;
+        memset(&p, 0, sizeof p); p.main = 1; p.main_state = EP_OK;
+        assert(eg_init(&g, &v, &p) == EG_ACCEPT);
+        assert(eg_add_context(&g, 1, EG_CTX_MODULE, NULL, &mod) == EG_ACCEPT);
+        assert(eg_qualify_main(&g, mod, 1) == EG_ACCEPT);
+        assert(eja_ingest_json(&g, mod, &x, json, strlen(json), &res) == EG_ACCEPT);
+        assert(res.status == EJA_STATUS_COMPLETE && res.sites_added == 8 &&
+               res.shadowed_kept_unknown == 0 && !res.coverage_closed && g.nedge == 8);
+        assert(res.require_resolve_sites == 1 && res.require_resolve_opts_sites == 1 &&
+               res.create_require_sites == 1 && res.worker_sites == 1 &&
+               res.import_scripts_sites == 1 && res.service_worker_sites == 1);
+        for (size_t i = 0; i < 8; i++) {
+            assert(g.edge[i].call == exp_calls[i] && g.edge[i].unknown == 1 &&
+                   g.edge[i].start == exp_start[i] && g.edge[i].end == exp_end[i] &&
+                   g.target[i].binding == EG_BIND_UNKNOWN &&
+                   !strcmp(g.target[i].specifier, exp_spec[i]));
+        }
+        assert(!g.source[mod].edges_complete && g.graph_incomplete);
+        eg_roots_qualified(&g);
+        assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+        eg_free(&g);
+    }
+    /* require_resolve with shadowed and bound bindings. */
+    {
+        const char *src = "let o=require;{let require=o;require.resolve('x');}require.resolve('y');";
+        const char *json =
+            "{\"status\":\"complete\",\"sites\":["
+            "{\"kind\":\"require_resolve\",\"binding\":\"shadowed\",\"start\":45,\"end\":48},"
+            "{\"kind\":\"require_resolve\",\"binding\":\"bound\",\"start\":67,\"end\":70}"
+            "]}";
+        ej_loaded x = js_loaded(src, EJ_SCRIPT);
+        eg_graph g;
+        size_t base, cjs;
+        eja_result res;
+        setup(&g, &x, &base, &cjs);
+        assert(eja_ingest_json(&g, cjs, &x, json, strlen(json), &res) == EG_ACCEPT);
+        assert(res.status == EJA_STATUS_COMPLETE && res.sites_added == 2 &&
+               res.require_resolve_sites == 2 && res.shadowed_kept_unknown == 1 &&
+               !res.coverage_closed && g.nedge == 2 &&
+               g.edge[0].call == EG_REQUIRE && g.edge[0].start == 45 && g.edge[0].end == 48 &&
+               g.edge[1].call == EG_REQUIRE && g.edge[1].start == 67 && g.edge[1].end == 70 &&
+               g.target[0].binding == EG_BIND_UNKNOWN && g.target[1].binding == EG_BIND_UNKNOWN);
+        eg_free(&g);
+    }
     /* Malformed/out-of-range/duplicate-key JSON commits zero facts and stays incomplete. */
     {
         const char *src = "require('x');";
@@ -144,6 +232,18 @@ int main(void) {
             "{\"status\":\"complete\",\"sites\":[{\"kind\":\"eval\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
             "{\"status\":\"complete\",\"sites\":[{\"kind\":\"dynamic_import\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
             "{\"status\":\"complete\",\"sites\":[{\"kind\":\"dynamic_import\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"worker\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"require_resolve_opts\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"export_from\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"import\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"create_require\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"create_require\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"import_scripts\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"import_scripts\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"service_worker\",\"binding\":\"bound\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"service_worker\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"require_resolve_opts\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
+            "{\"status\":\"complete\",\"sites\":[{\"kind\":\"worker\",\"binding\":\"shadowed\",\"start\":8,\"end\":11}]}",
             "{\"status\":\"complete\",\"status\":\"complete\",\"sites\":[]}",
             "{\"status\":\"invalid\",\"sites\":[]}",
             "{\"status\":\"unread\",\"sites\":[]}",

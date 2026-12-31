@@ -18,6 +18,12 @@ typedef struct {
     eja_status status;
     size_t sites_added;
     size_t shadowed_kept_unknown;
+    size_t require_resolve_sites;
+    size_t require_resolve_opts_sites; /* ER_CJS_RESOLVE_PATHS_OPT / ER_RESOLVE_LOAD_MISMATCH */
+    size_t create_require_sites;
+    size_t worker_sites;
+    size_t import_scripts_sites;
+    size_t service_worker_sites;
     int coverage_closed; /* always 0 for scratch Oxc output without full site proof */
 } eja_result;
 
