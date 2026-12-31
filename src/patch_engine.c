@@ -379,6 +379,19 @@ int dp_run(dp_verb v, dp_manifest *ms, int n, const dp_opts *o) {
     if (!ts) { fprintf(o->err, "out of memory\n"); return 2; }
     if (o->root) { rootlen = strlen(o->root); while (rootlen > 0 && o->root[rootlen - 1] == '/') rootlen--; }
 
+    /* Refuse v2 manifests until Task 3/4 engine wiring is complete. */
+    for (i = 0; i < n; i++) {
+        if (ms[i].version == 2) {
+            if (v == DP_PROVENANCE)
+                fprintf(o->err, "input %d: unsupported manifest version\n", i + 1);
+            else
+                fprintf(o->err, "%s: format drydock-patch 2 is not yet supported by patch_engine\n",
+                        ms[i].path ? ms[i].path : "(manifest)");
+            rc = 1;
+            goto out;
+        }
+    }
+
     /* Paths first: confinement, symlinks, links, the same target twice. */
     for (i = 0; i < n; i++) {
         ts[i].m = &ms[i];

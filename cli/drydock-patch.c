@@ -69,6 +69,13 @@ int main(int argc, char **argv) {
             else
                 fprintf(stderr, "drydock-patch: %s\n", err);
             if (r > rc) rc = r;
+        } else if (ms[i].version == 2) {
+            if (verb == DP_PROVENANCE)
+                fprintf(stderr, "drydock-patch: input %d: unsupported manifest version\n", i + 1);
+            else
+                fprintf(stderr, "drydock-patch: %s: format drydock-patch 2 is not yet supported by this CLI\n",
+                        argv[a + i]);
+            if (1 > rc) rc = 1;
         }
     }
     if (!rc) {

@@ -113,6 +113,7 @@ if(NOT APPLE)
 endif()
 install(FILES "${DRYDOCK_JANSSON_SOURCE_DIR}/LICENSE" DESTINATION share/doc/drydock RENAME LICENSE-jansson)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/utf8proc/LICENSE.md" DESTINATION share/doc/drydock RENAME LICENSE-utf8proc)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/bzip2/LICENSE" DESTINATION share/doc/drydock RENAME LICENSE-bzip2)
 
 add_executable(objc-jansson-driver tests/objc/fixtures/jansson-driver.c)
 set_target_properties(objc-jansson-driver PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -1042,6 +1043,12 @@ add_executable(patch_manifest_test tests/patch_manifest_test.c)
 target_compile_options(patch_manifest_test PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(patch_manifest_test PRIVATE drydockcore)
 drydock_add_test(NAME patch_manifest_test COMMAND patch_manifest_test)
+
+# src/patch_delta.c: synthetic BSDIFF40, replace, and add materialization with approved caps.
+add_executable(patch_delta_test tests/patch_delta_test.c)
+target_compile_options(patch_delta_test PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(patch_delta_test PRIVATE drydockcore drydock_bzip2)
+drydock_add_test(NAME patch_delta_test COMMAND patch_delta_test)
 
 add_executable(patch_provenance_test tests/patch_provenance_test.c)
 target_compile_options(patch_provenance_test PRIVATE -O2 -Wall -Wextra -Werror)
