@@ -1,0 +1,14 @@
+[package]
+name = "drydock-oxc-gate"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+oxc_allocator = "=0.163.0"
+oxc_ast = "=0.163.0"
+oxc_ast_visit = "=0.163.0"
+oxc_parser = "=0.163.0"
+oxc_semantic = "=0.163.0"
+oxc_span = "=0.163.0"
+oxc_syntax = "=0.163.0"
