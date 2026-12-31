@@ -192,7 +192,9 @@ int eg_add_inline(eg_graph *g, size_t page_member, size_t start, size_t end,
     int rc;
     if (!g || page_member == ET_NONE || !url || strlen(url) > 4096 ||
         start >= end || !page_bytes || !script_bytes ||
-        script_bytes->mode == EJ_UNKNOWN) return reject_inline(g);
+        page_bytes->mode != EJ_PAGE_BYTES ||
+        (script_bytes->mode != EJ_SCRIPT && script_bytes->mode != EJ_MODULE))
+        return reject_inline(g);
     page_index = eg_find_member(g, page_member);
     if (page_index == ET_NONE || !matches(&g->source[page_index], page_bytes) ||
         end > page_bytes->n || !page_bytes->bytes ||

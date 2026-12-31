@@ -82,7 +82,8 @@ void eg_free(eg_graph *g);
  * and page containers before their inline scripts. A new member reopens root closure. */
 int eg_add_file(eg_graph *g, const ej_source *s, size_t *index);
 /* Inline identity is page member, byte span and URL. PAGE_BYTES must be the
- * exact loaded page snapshot; SCRIPT_BYTES must equal its [START,END) slice.
+ * exact loaded EJ_PAGE_BYTES snapshot; SCRIPT_BYTES must be EJ_SCRIPT or
+ * EJ_MODULE and equal the page's [START,END) slice.
  * A transforming extractor must leave the graph incomplete instead. */
 int eg_add_inline(eg_graph *g, size_t page_member, size_t start, size_t end,
                   const char *url, const ej_loaded *page_bytes,

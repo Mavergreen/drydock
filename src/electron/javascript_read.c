@@ -356,7 +356,7 @@ int ej_read_sources(const et_tree *t, ej_inventory *v, size_t limit) {
         const et_member *m;
         const char *why = NULL;
         int rc;
-        if (s->member == ET_NONE || s->mode == EJ_UNKNOWN) continue;
+        if (s->member == ET_NONE || s->mode == EJ_UNKNOWN || s->mode == EJ_PAGE_BYTES) continue;
         if (s->member >= t->n) {
             if (reason(s, EJ_UNREADABLE, "The source member is missing.")) { result = -1; break; }
             continue;
@@ -395,7 +395,8 @@ static int load_unread(ej_loaded *out, const char *why) {
     return out->why ? EJ_LOAD_UNREAD : EJ_LOAD_NOMEM;
 }
 
-int ej_load_source(const et_tree *t, const ej_source *s, size_t limit, ej_loaded *out) {
+static int load_record(const et_tree *t, const ej_source *s, size_t limit,
+                       ej_loaded *out, int page) {
     const et_member *m;
     const char *why = NULL;
     read_cache cache;
@@ -406,8 +407,11 @@ int ej_load_source(const et_tree *t, const ej_source *s, size_t limit, ej_loaded
     out->mode = s->mode;
     if (s->member == ET_NONE || s->member >= t->n)
         return load_unread(out, s->why ? s->why : "The source member is missing.");
-    if (s->mode == EJ_UNKNOWN)
-        return load_unread(out, s->why ? s->why : "The source's module mode is unknown.");
+    if (page) {
+        if (s->mode != EJ_PAGE_BYTES || !(s->origin & EJ_ORIGIN_PAGE))
+            return load_unread(out, "The member is not a qualified page container.");
+    } else if (s->mode != EJ_SCRIPT && s->mode != EJ_MODULE)
+        return load_unread(out, s->why ? s->why : "The source's JavaScript mode is unknown.");
     m = &t->m[s->member];
     if (!s->path || !m->path || strcmp(s->path, m->path) || s->size != m->size ||
         memcmp(s->sha256, m->sha256, 32))
@@ -423,4 +427,12 @@ int ej_load_source(const et_tree *t, const ej_source *s, size_t limit, ej_loaded
     if (rc < 0) return rc;
     if (rc) return load_unread(out, why ? why : "The source cannot be read.");
     return EJ_LOAD_OK;
+}
+
+int ej_load_source(const et_tree *t, const ej_source *s, size_t limit, ej_loaded *out) {
+    return load_record(t, s, limit, out, 0);
+}
+
+int ej_load_page(const et_tree *t, const ej_source *s, size_t limit, ej_loaded *out) {
+    return load_record(t, s, limit, out, 1);
 }

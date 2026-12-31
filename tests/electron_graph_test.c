@@ -93,7 +93,9 @@ static void identities_and_evidence(void) {
     memcpy(page_data + 100, "x()", 3);
     memset(&page_bytes, 0, sizeof page_bytes);
     page_bytes.bytes = page_data; page_bytes.n = sizeof page_data;
+    page_bytes.mode = EJ_PAGE_BYTES;
     page = file(91, &page_bytes, EJ_READY);
+    page.mode = EJ_PAGE_BYTES;
     size_t i, again, other;
     eg_candidate candidate = {"./other", 50, EG_BIND_MEMBER};
     eg_fact fact = {0, 12, EG_REQUIRE, &candidate, 1};

@@ -4,7 +4,7 @@
 
 #include "electron/payload.h"
 
-typedef enum { EJ_SCRIPT, EJ_MODULE, EJ_UNKNOWN } ej_mode;
+typedef enum { EJ_SCRIPT, EJ_MODULE, EJ_UNKNOWN, EJ_PAGE_BYTES } ej_mode;
 typedef enum { EJ_READY, EJ_TOO_LARGE, EJ_UNREADABLE, EJ_UNKNOWN_MODE } ej_state;
 enum { EJ_ORIGIN_EXTENSION = 1, EJ_ORIGIN_SHEBANG = 2, EJ_ORIGIN_MAIN = 4,
        EJ_ORIGIN_LOADER = 8, EJ_ORIGIN_PAGE = 16 };
@@ -43,6 +43,11 @@ typedef struct {
  * LIMIT may be lowered for tests, but never raises the 64 MiB production ceiling.
  * Call only in a single-threaded process; release OUT with ej_loaded_free after any result. */
 int ej_load_source(const et_tree *t, const ej_source *s, size_t limit, ej_loaded *out);
+/* Reopen a qualified page container without assigning a JavaScript module mode.
+ * S must be a retained PAGE-origin snapshot with EJ_PAGE_BYTES. A successful
+ * read verifies the indexed member and physical bytes; it does not discover
+ * page scripts or establish that the page is reachable. */
+int ej_load_page(const et_tree *t, const ej_source *s, size_t limit, ej_loaded *out);
 void ej_loaded_free(ej_loaded *out);
 void ej_free(ej_inventory *v);
 
