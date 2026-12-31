@@ -512,13 +512,13 @@ int epr_emit_json(const eg_graph *g, const epl_summary *summary,
     int rc = EG_ACCEPT;
 
     if (!g || !out_json || !out_len) return EG_INVALID;
+    *out_json = NULL;
+    *out_len = 0;
     if ((g->nsource && !g->source) || (g->nedge && !g->edge) ||
         (g->ntarget && !g->target) ||
         (g->nunknown_root && !g->unknown_root) ||
         (g->norigin && !g->origin))
         return EG_INVALID;
-    *out_json = NULL;
-    *out_len = 0;
 
     if (g->nsource) {
         srows = calloc(g->nsource, sizeof *srows);

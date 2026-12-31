@@ -257,6 +257,17 @@ static void test_malformed_graph_rejected(void) {
     memset(&g, 0, sizeof g);
     g.main_source = ET_NONE;
     g.nsource = 1; /* NULL source array */
+    json = (char *)"sentinel";
+    len = 999;
+    assert(epr_emit_json(&g, NULL, &json, &len) == EG_INVALID && !json && !len);
+
+    memset(&g, 0, sizeof g); g.main_source = ET_NONE; g.nedge = 1;
+    assert(epr_emit_json(&g, NULL, &json, &len) == EG_INVALID && !json && !len);
+    memset(&g, 0, sizeof g); g.main_source = ET_NONE; g.ntarget = 1;
+    assert(epr_emit_json(&g, NULL, &json, &len) == EG_INVALID && !json && !len);
+    memset(&g, 0, sizeof g); g.main_source = ET_NONE; g.nunknown_root = 1;
+    assert(epr_emit_json(&g, NULL, &json, &len) == EG_INVALID && !json && !len);
+    memset(&g, 0, sizeof g); g.main_source = ET_NONE; g.norigin = 1;
     assert(epr_emit_json(&g, NULL, &json, &len) == EG_INVALID && !json && !len);
 
     memset(&g, 0, sizeof g);
