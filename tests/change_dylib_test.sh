@@ -95,8 +95,12 @@ trap 'rc=$?; rm -rf "$T"; [ "$rc" -ne 0 ] || [ -n "$passed" ] || rc=1; exit $rc'
 # The entitlement reader uses nested sources outside the top-level glob.
 # Keep these in sync with DRYDOCK_ENTITLEMENT_READERS in cmake/Rewrite.cmake.
 compile_with_core() {
-    "$HOST_CC" -O2 "$@" "$SRC_DIR"/*.c \
+    "$HOST_CC" -O2 -DBZ_NO_STDIO -I "$ROOT_DIR/vendor/bzip2" "$@" "$SRC_DIR"/*.c \
         "$SRC_DIR/verdict/xmlplist.c" "$SRC_DIR/resources/asciiplist.c" "$SRC_DIR/resources/bplist.c" \
+        "$ROOT_DIR/vendor/bzip2/blocksort.c" "$ROOT_DIR/vendor/bzip2/bzlib.c" \
+        "$ROOT_DIR/vendor/bzip2/compress.c" "$ROOT_DIR/vendor/bzip2/crctable.c" \
+        "$ROOT_DIR/vendor/bzip2/decompress.c" "$ROOT_DIR/vendor/bzip2/huffman.c" \
+        "$ROOT_DIR/vendor/bzip2/randtable.c" \
         "$ROOT_DIR/vendor/puff/puff.c" "$ROOT_DIR/vendor/utf8proc/utf8proc.c"
 }
 
