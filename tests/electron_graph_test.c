@@ -8,6 +8,7 @@
 #ifdef EG_TEST_HOOK
 extern void *(*eg_eval_alloc)(size_t);
 extern size_t eg_origin_adds;
+extern size_t eg_spread_scans;
 static void *no_eval_memory(size_t n) { (void)n; return NULL; }
 #endif
 
@@ -193,6 +194,46 @@ static void closure_and_unknown(void) {
            g.origin[0].source == eg_find_member(&g, 4) &&
            g.origin[0].start == 0 && g.origin[0].end == 1);
     for (size_t i = 0; i < g.nsource; i++) assert(g.source[i].may_reach);
+    eg_free(&g);
+}
+static void spread_once_per_evaluation(void) {
+    enum { count = 64 };
+    eg_graph g;
+    ej_loaded x = loaded("x");
+    ej_source s[count];
+    eg_candidate unknown = {"dynamic", ET_NONE, EG_BIND_UNKNOWN};
+    eg_fact f = {0, 1, EG_REQUIRE, &unknown, 1, EG_SUB_NONE};
+
+    for (size_t i = 0; i < count; i++) s[i] = file(i, &x, EJ_READY);
+    setup(&g, s, count, 0, EP_OK);
+    for (size_t i = 0; i < count; i++) {
+        assert(eg_add_fact(&g, i, &x, &f, 1) == EG_ACCEPT);
+        if (i % 2 == 0) cover(&g, i, &x);
+    }
+    eg_roots_qualified(&g);
+    /* Repeat with one root, then start with every source already queued. */
+    for (int pass = 0; pass < 3; pass++) {
+        if (pass == 2) {
+            for (size_t i = 1; i < count; i++)
+                assert(eg_add_root(&g, i, EG_ROOT_WORKER, 1) == EG_ACCEPT);
+            eg_roots_qualified(&g);
+        }
+#ifdef EG_TEST_HOOK
+        eg_spread_scans = 0;
+#endif
+        assert(eg_evaluate(&g) == EG_ACCEPT && g.outside && g.graph_incomplete);
+        assert(g.norigin == count + count / 2);
+        for (size_t i = 0; i < count / 2; i++)
+            assert(g.origin[i].kind == EG_ORIGIN_SOURCE && g.origin[i].source == 2 * i + 1);
+        for (size_t i = 0; i < count; i++) {
+            assert(g.source[i].may_reach);
+            assert(g.origin[count / 2 + i].kind == EG_ORIGIN_EDGE &&
+                   g.origin[count / 2 + i].source == i);
+        }
+#ifdef EG_TEST_HOOK
+        assert(eg_spread_scans == (pass == 2 ? 0u : 1u));
+#endif
+    }
     eg_free(&g);
 }
 static void missing_bound_target(void) {
@@ -740,6 +781,7 @@ int main(void) {
     empty_and_roots();
     identities_and_evidence();
     closure_and_unknown();
+    spread_once_per_evaluation();
     missing_bound_target();
     external_binding();
     unknown_page_root();

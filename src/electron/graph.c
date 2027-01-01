@@ -8,6 +8,7 @@
 #ifdef EG_TEST_HOOK
 void *(*eg_eval_alloc)(size_t) = malloc;
 size_t eg_origin_adds;
+size_t eg_spread_scans;
 #define EG_EVAL_ALLOC eg_eval_alloc
 #else
 #define EG_EVAL_ALLOC malloc
@@ -711,8 +712,12 @@ int eg_evaluate(eg_graph *g) {
     }
     if (g->missing_main || g->root_loss || g->nunknown_root) spread = 1;
     while (read < write || spread) {
-        if (spread) {
-            spread = 0;
+        /* Each source enters the queue once. After the first spread, all
+         * are queued, but each still needs its own origin and edge checks. */
+        if (spread && write < g->nsource) {
+#ifdef EG_TEST_HOOK
+            eg_spread_scans++;
+#endif
             for (size_t i = 0; i < g->nsource; i++) {
                 if (!g->source[i].may_reach) {
                     g->source[i].may_reach = 1;
@@ -720,6 +725,7 @@ int eg_evaluate(eg_graph *g) {
                 }
             }
         }
+        spread = 0;
         if (read == write) break;
         size_t i = queue[read++];
         eg_source *s = &g->source[i];
