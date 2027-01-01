@@ -96,6 +96,31 @@ grep -Fq '"js_failed":1' "$D/huge.json" || fail "missing js_failed:1 for huge ma
 grep -Fq '2 MiB Oxc RSS budget' "$D/huge.json" || fail "missing 2 MiB budget reason"
 ! grep -Fq '"edges_complete":true' "$D/huge.json" || fail "unexpected edges_complete:true on huge.json"
 
+# A sibling renderer bundle has no proven context. The page diagnostic
+# precedes the Oxc budget check even when the referenced file is oversized.
+RENDER="$D/Renderer.app"
+WEB="$RENDER/Contents/Resources/app-dist"
+mkdir -p "$RENDER/Contents/Resources/app"
+cp "$APP/Contents/Info.plist" "$RENDER/Contents/Info.plist"
+cp "$RES/package.json" "$RENDER/Contents/Resources/app/"
+cp "$RES/helper.js" "$RENDER/Contents/Resources/app/main.js"
+mkdir -p "$WEB/_expo/static/js/web"
+cp "$RES/over_2m.js" "$WEB/_expo/static/js/web/index.js"
+printf '<!doctype html><meta charset="utf-8"><script defer src="/_expo/static/js/web/index.js"></script>\n' >"$WEB/index.html"
+"$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
+  --app-path "Contents/Resources/app" "$RENDER" >"$D/renderer.json"
+grep -Fq '"specifier":"/_expo/static/js/web/index.js"' "$D/renderer.json" || fail "missing renderer script URL"
+grep -Fq 'External script URL resolution is not qualified.' "$D/renderer.json" || fail "missing page refusal"
+grep -Fq '"pages_fail_closed":1' "$D/renderer.json" || fail "expected renderer page refusal"
+grep -Fq '"js_processed":1' "$D/renderer.json" || fail "expected only main.js processed"
+grep -Fq '"js_failed":0' "$D/renderer.json" || fail "unexpected renderer JS failure"
+grep -Fq '"js_complete":1' "$D/renderer.json" || fail "expected only main.js completed"
+grep -Fq '"js_unknown_context":1' "$D/renderer.json" || fail "expected one unknown renderer context"
+grep -Fq '"js_resource_limited":0' "$D/renderer.json" || fail "unexpected renderer resource refusal"
+! grep -Fq '2 MiB Oxc RSS budget' "$D/renderer.json" || fail "unexpected renderer budget reason"
+grep -Fq '"graph_incomplete":true' "$D/renderer.json" || fail "renderer graph must remain incomplete"
+! grep -Fq '"edges_complete":true' "$D/renderer.json" || fail "unexpected complete renderer edges"
+
 # 4. --resolver e4 triggers Electron 4.0.0 resolve_load_mismatch & quirks end-to-end
 "$CLI" --content "$CONTENT" --oxc-gate "$OXC" --lexbor-gate "$LXB" \
   --app-path "Contents/Resources/app" --resolver e4 "$APP" >"$D/e4.json"

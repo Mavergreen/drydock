@@ -48,6 +48,11 @@ static eg_context_kind explicit_cjs_ctx(void *ctx, const ej_source *src) {
     return src->member == 2 ? EG_CTX_COMMONJS : EG_CTX_UNKNOWN;
 }
 
+static eg_context_kind explicit_page_ctx(void *ctx, const ej_source *src) {
+    (void)ctx;
+    return src->member == 2 ? EG_CTX_PAGE_SCRIPT : EG_CTX_UNKNOWN;
+}
+
 static int g_js_cb_calls = 0;
 static int stub_js_cb(void *ctx, const ej_source *src, const ej_loaded *bytes,
                       eg_context_kind context, char **out_json, size_t *out_len) {
@@ -211,6 +216,21 @@ int main(void) {
                    g.source[big_idx].edges_complete == 0 &&
                    g.source[big_idx].why &&
                    strstr(g.source[big_idx].why, "2 MiB") != NULL);
+        }
+        eg_free(&g);
+        /* Supply a page-script context directly, independent of URL resolution. */
+        payload.main = ET_NONE;
+        payload.main_state = EP_MISSING;
+        opts.context_cb = explicit_page_ctx;
+        assert(epl_run(&opts, &g, &sum) == EG_ACCEPT);
+        assert(g_js_cb_calls == 0 && sum.js_processed == 1 &&
+               sum.js_unknown_context == 0 && sum.js_resource_limited == 1 &&
+               sum.js_failed == 1 && sum.js_complete == 0 && sum.graph_incomplete);
+        {
+            size_t idx = eg_find_member(&g, 2);
+            assert(idx != ET_NONE && g.source[idx].state == EJ_UNREADABLE &&
+                   !g.source[idx].edges_complete && g.source[idx].why &&
+                   strcmp(g.source[idx].why, "JS source exceeds 2 MiB Oxc RSS budget.") == 0);
         }
         eg_free(&g);
         free(big);
