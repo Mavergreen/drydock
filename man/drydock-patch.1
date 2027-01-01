@@ -51,6 +51,9 @@ The reverse: for a target at \fBresult\fR, inverts the hunks, checks the \fBbase
 Each is reported \fBMANIFEST: PATH: removed\fR, or \fBMANIFEST: PATH: already removed\fR for a target already at \fBbase\fR.
 Both ends are pinned by hash, so no copy of the original is stored.
 .SH ENTITLEMENT WARNINGS
+These warnings apply only to format 1.
+Format 2 treats \fBentitlements\fR as metadata and performs no entitlement loss check.
+.PP
 Use \fBverify\fR to review warnings before making changes.
 When the simulated change would remove a signature, \fBverify\fR, \fBapply\fR and \fBremove\fR
 inspect the current slice before any file is staged.
@@ -173,6 +176,14 @@ Enforced bounds are 2 MiB per compressed delta, 16 MiB per source or target file
 \fBsignature refresh\fR and \fBstale\fR are refused for \fBapply\fR.
 \fBadd\fR requires \fBbase absent\fR, \fBownership\fR, exclusive no-overwrite creation and matching durable transaction ownership before removal.
 \fB\-\-provenance status\fR remains format 1 only.
+.PP
+After interruption, run \fBstatus\fR with the same root, manifest and transaction record.
+If all added files are absent and the other targets match their base or result hashes,
+\fBremove\fR can restore the original bytes using the reverse payloads.
+An existing added file requires both a matching result and an applied entry in a committed record.
+A pending record establishes only intent, even when the bytes match.
+If ownership is uncertain, \fBstatus\fR reports \fBunowned\fR and exits 1.
+Preserve the files and record for independent reconciliation.
 .SH PROVENANCE
 Each readable target has a block on standard output, in argument order.
 Lines contain tab-separated fields.
@@ -246,7 +257,7 @@ After all products finish writing, rebuild the cache once, restart and check bot
 0: done, or nothing to do.
 .IP \[bu] 2
 1: refused: a manifest, a target or a hash did not check, a stage or rename failed, or, for \fBstatus\fR, a target is \fBother\fR.
-Nothing is left half-written.
+Format 2 also returns 1 when an added file requires ownership reconciliation.
 .IP \[bu] 2
 2: a usage error, or a manifest or target that cannot be read, a report write failure, or out of memory.
 .PP

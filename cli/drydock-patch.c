@@ -58,6 +58,16 @@ static char *default_tx_dup(const char *root) {
     return out;
 }
 
+#ifdef DRYDOCK_TEST_INTERRUPT
+static int interrupt_second_commit(int idx, void *ctx) {
+    static int calls;
+    (void)idx;
+    (void)ctx;
+    if (++calls == 2) _Exit(86);
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv) {
     const char *root = NULL, *payload_dir = NULL, *tx_path = NULL;
     dp_verb verb;
@@ -145,6 +155,9 @@ int main(int argc, char **argv) {
                     fprintf(stderr, "drydock-patch: out of memory\n");
                     rc = 2;
                 } else {
+#ifdef DRYDOCK_TEST_INTERRUPT
+                    vo.before_commit = interrupt_second_commit;
+#endif
                     rc = dp_run_v2(verb, &ms[0], &vo);
                 }
                 free(def_pl);

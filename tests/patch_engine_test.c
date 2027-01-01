@@ -1003,9 +1003,25 @@ int main(void) {
             memset(&hc, 0, sizeof hc);
             hc.fail_stage = -1; hc.fail_commit = 0; hc.fail_rb = 1; hc.swap_on_idx = -1;
             CHECK(run_v2(DP_APPLY, &mv2, &vo) == 1 && strstr(ERR, "COULD NOT BE RESTORED"));
-            CHECK(run_v2(DP_STATUS, &mv2, &vo) == 0 && strstr(OUT, "tx=pending"));
+            CHECK(run_v2(DP_STATUS, &mv2, &vo) == 1 && strstr(OUT, "unowned tx=pending"));
+            CHECK(strstr(ERR, "reconciliation required"));
+            CHECK(run_v2(DP_REMOVE, &mv2, &vo) == 1 && strstr(ERR, "reconciliation required"));
+            CHECK(stat(p_help, &st1) == 0 && st1.st_size == 48);
             unlink(p_help);
             unlink(v2tx);
+        }
+
+        /* A failed remove with an absent helper must never manufacture
+         * ownership of an identical file that appears afterward. */
+        {
+            put_file(p_rep, rep_new, sizeof rep_new);
+            hc.fail_stage = 2; hc.fail_commit = -1; hc.fail_rb = -1;
+            CHECK(run_v2(DP_REMOVE, &mv2, &vo) == 1 && strstr(ERR, "could not be staged"));
+            put_file(p_help, help_bytes, sizeof help_bytes);
+            CHECK(run_v2(DP_STATUS, &mv2, &vo) == 1 && strstr(OUT, "unowned"));
+            unlink(p_help);
+            unlink(v2tx);
+            put_file(p_rep, rep_old, sizeof rep_old);
         }
 
         /* Swapped added file before dependent commit is NOT deleted during rollback. */

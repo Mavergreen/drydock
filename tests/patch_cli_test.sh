@@ -201,17 +201,25 @@ if [ -n "${DRYDOCK_PATCH_MKBSDIFF:-}" ]; then
   VT="$T/v2 tx file"
   VM="$T/v2 set.dpatch"
   mkdir -p "$VR/usr/lib" "$VP"
-  printf 'BASE-DATA-1234567890' >"$T/v2-old"
-  printf 'NEW-DATA-1234567890-EXPANDED!' >"$T/v2-new"
+  # The same entitled input loses its signature in both formats. Only v1
+  # inspects the original slices. Hide the final LC_CODE_SIGNATURE via ncmds.
+  "$DRYDOCK_CODESIGN_IMAGE" sandbox "$T/v2-old" || exit 1
+  cp "$T/v2-old" "$T/unsigned" && put "$T/unsigned" 16 '\010' || exit 1
+  mkmanifest "$T/v1-signed" /usr/lib/dep.bin "$T/v2-old" "$T/unsigned" "group
+hunk x86_64 0x10 09 08"
+  sed 's/^signature unchanged$/signature removed/' "$T/v1-signed" >"$T/v1-loss"
+  cp "$T/v2-old" "$VR/usr/lib/dep.bin" || exit 1
+  expect 0 "v1 entitlement preflight" "$P" --root "$VR" verify "$T/v1-loss"
+  has "$T/err" "$VR/usr/lib/dep.bin [x86_64] warning: removing this signature would discard entitlements including com.apple.security.app-sandbox (true)" "v1 warns"
+  cp "$T/img/thin" "$T/v2-new" || exit 1
   printf 'HELPER-BYTES' >"$VP/helper.bin"
   "$DRYDOCK_PATCH_MKBSDIFF" "$T/v2-old" "$T/v2-new" "$VP/dep-fwd.bsdiff" || { echo "FAIL: mkbsdiff fwd"; exit 1; }
   "$DRYDOCK_PATCH_MKBSDIFF" "$T/v2-new" "$T/v2-old" "$VP/dep-rev.bsdiff" || { echo "FAIL: mkbsdiff rev"; exit 1; }
-  cp "$T/v2-old" "$VR/usr/lib/dep.bin"
   {
     printf 'format drydock-patch 2\nset cli-v2\nsource o/r@abc notes:1\nbuild 13F1911\n'
     printf 'target /usr/lib/dep.bin after=helper\nid dep\nop delta\n'
     printf 'base sha256 %s %s\nresult sha256 %s %s\n' "$(sha "$T/v2-old")" "$(wc -c <"$T/v2-old" | tr -d ' ')" "$(sha "$T/v2-new")" "$(wc -c <"$T/v2-new" | tr -d ' ')"
-    printf 'signature unchanged\ndyld_cache_member no\n'
+    printf 'signature removed\nentitlements strip\ndyld_cache_member no\n'
     printf 'payload forward dep-fwd.bsdiff %s %s\n' "$(wc -c <"$VP/dep-fwd.bsdiff" | tr -d ' ')" "$(sha "$VP/dep-fwd.bsdiff")"
     printf 'payload reverse dep-rev.bsdiff %s %s\n' "$(wc -c <"$VP/dep-rev.bsdiff" | tr -d ' ')" "$(sha "$VP/dep-rev.bsdiff")"
     printf 'target /usr/lib/helper.bin\nid helper\nop add\nbase absent\n'
@@ -235,8 +243,10 @@ if [ -n "${DRYDOCK_PATCH_MKBSDIFF:-}" ]; then
   grep -q 'dep.bin base ' "$T/out" && grep -q 'helper.bin absent ' "$T/out" && ok "v2 status reports base and absent" || bad "out: $(cat "$T/out")"
   [ ! -e "$VT" ] && ok "v2 status wrote no tx record" || bad "v2 status created tx record"
   expect 0 "v2 verify at base" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" verify "$VM"
+  [ ! -s "$T/err" ] || bad "v2 verify emitted a warning: $(cat "$T/err")"
   [ ! -e "$VT" ] && [ ! -e "$VR/usr/lib/helper.bin" ] && ok "v2 verify wrote nothing" || bad "v2 verify wrote files"
   expect 0 "v2 apply under spaced root" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" apply "$VM"
+  [ ! -s "$T/err" ] || bad "v2 apply emitted a warning: $(cat "$T/err")"
   [ "$(sha "$VR/usr/lib/dep.bin")" = "$(sha "$T/v2-new")" ] && [ "$(sha "$VR/usr/lib/helper.bin")" = "$(sha "$VP/helper.bin")" ] && ok "v2 apply produced exact bytes" || bad "v2 apply bytes mismatch"
   expect 0 "v2 apply idempotent" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" apply "$VM"
   grep -q 'already applied' "$T/out" && ok "v2 second apply says already applied" || bad "out: $(cat "$T/out")"
@@ -250,11 +260,48 @@ if [ -n "${DRYDOCK_PATCH_MKBSDIFF:-}" ]; then
   expect 0 "v2 remove idempotent" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" remove "$VM"
   grep -q 'already removed' "$T/out" && ok "v2 second remove says already removed" || bad "out: $(cat "$T/out")"
 
+  # Exit after the delta commits, before the add. Recover with the normal CLI.
+  sed 's/ after=helper$//;s|^target /usr/lib/helper[.]bin$|& after=dep|' "$VM" >"$T/dep-first"
+  expect 86 "interrupt before add" "$DRYDOCK_PATCH_INTERRUPT" --root "$VR" --payload-dir "$VP" --tx "$VT" apply "$T/dep-first"
+  cmp "$T/v2-new" "$VR/usr/lib/dep.bin" && [ ! -e "$VR/usr/lib/helper.bin" ] || bad "wrong partial state"
+  expect 0 "interrupted status" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" status "$T/dep-first"
+  grep -q 'dep.bin result .* tx=pending' "$T/out" || bad "missing pending result"
+  expect 0 "recover interrupted delta" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" remove "$T/dep-first"
+  cmp "$T/v2-old" "$VR/usr/lib/dep.bin" && [ ! -e "$VR/usr/lib/helper.bin" ] || bad "inexact recovery"
+  expect 0 "recovered status" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" status "$T/dep-first"
+  grep -q 'dep.bin base .* tx=removed' "$T/out" || bad "recovery did not settle receipt"
+
   # Drift/foreign target exits 1 and refuses apply.
   printf 'DRIFT' >"$VR/usr/lib/dep.bin"
   expect 1 "v2 status on drift" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" status "$VM"
   grep -q 'foreign' "$T/out" && ok "v2 status says foreign" || bad "out: $(cat "$T/out")"
   expect 1 "v2 apply refuses drift" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" apply "$VM"
+  cp "$T/v2-old" "$VR/usr/lib/dep.bin" || exit 1
+
+  # Opposite order: the file exists, but the receipt proves only intent.
+  expect 86 "interrupt after add" "$DRYDOCK_PATCH_INTERRUPT" --root "$VR" --payload-dir "$VP" --tx "$VT" apply "$VM"
+  cp "$VT" "$T/pending" || exit 1
+  for verb in status verify apply remove; do
+    expect 1 "pending add refuses $verb" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" "$verb" "$VM"
+    grep -q 'reconciliation required' "$T/err" || bad "$verb missing reconciliation diagnostic"
+    if [ "$verb" = status ]; then
+      grep -q 'helper.bin result .* unowned tx=pending' "$T/out" || bad "pending add treated as owned"
+    fi
+    cmp "$T/pending" "$VT" && cmp "$T/v2-old" "$VR/usr/lib/dep.bin" &&
+      cmp "$VP/helper.bin" "$VR/usr/lib/helper.bin" || bad "$verb changed ambiguous state"
+  done
+
+  # Neither half of the ownership proof alone is sufficient. A conflicting
+  # second row must not let a single applied row override pending intent.
+  sed "s/^phase${tab}pending$/phase${tab}committed/" "$T/pending" >"$T/phase-only"
+  sed "/^op${tab}/s/${tab}pending$/${tab}applied/" "$T/pending" >"$T/row-only"
+  cp "$T/phase-only" "$T/conflict" && grep "^op${tab}helper${tab}" "$T/row-only" >>"$T/conflict" || exit 1
+  for tx in phase-only row-only conflict; do
+    cp "$T/$tx" "$VT" || exit 1
+    expect 1 "refuse $tx receipt" "$P" --root "$VR" --payload-dir "$VP" --tx "$VT" remove "$VM"
+    grep -q 'reconciliation required' "$T/err" || bad "$tx missing reconciliation diagnostic"
+    cmp "$T/$tx" "$VT" && cmp "$VP/helper.bin" "$VR/usr/lib/helper.bin" || bad "$tx changed ambiguous state"
+  done
 fi
 
 [ "$fail" -eq 0 ] || { echo "$fail failed"; exit 1; }

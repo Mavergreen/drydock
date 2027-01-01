@@ -1,1 +1,1 @@
-drydock-patch warns before a simulated or requested change would discard entitlements, including on standalone daemons. Run verify to review warnings before changing files.
+With format 1 manifests, drydock-patch warns about potential entitlement loss, including on standalone daemons. Format 2 treats entitlement declarations as metadata only.
