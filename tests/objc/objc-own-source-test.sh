@@ -174,7 +174,7 @@ for w in info:__debug_info abbrev:__debug_abbrev str:__debug_str str_offsets:__d
          rnglists:__debug_rnglists line:__debug_line line_str:__debug_line_str; do
   set -- $(awk -v s="${w#*:}" '$1 == s { print $2, $3 }' "$T/sects")
   [ $# = 2 ] || continue
-  tail -c +$(($2 + 1)) "$x" | head -c $(($1)) >"$T/raw/${w%%:*}"
+  if [ $(($1)) -gt 0 ]; then tail -c +$(($2 + 1)) "$x" | head -c $(($1)); fi >"$T/raw/${w%%:*}"
 done
 cp "$T/raw"/* "$T/cut/"
 driver "$T/whole" --sections "$T/raw"
@@ -190,7 +190,7 @@ E
 second=$((second)) size=$(wc -c <"$T/raw/line" | tr -d ' ') at=0 cuts=0 bad=
 [ "$second" -gt 64 ] && [ "$size" -gt $((second + 64)) ] || stop "two line tables, the second at $second of $size"
 while [ "$at" -lt "$size" ]; do
-  head -c "$at" "$T/raw/line" >"$T/cut/line"
+  if [ "$at" -gt 0 ]; then head -c "$at" "$T/raw/line"; fi >"$T/cut/line"
   driver "$T/out" --sections "$T/cut"
   got="$rc $(field 6 0 "$T/out") $(grep -c "^row${TAB}-${TAB}0" "$T/out") $(field 6 1 "$T/out") $(grep -c "^row${TAB}-${TAB}1" "$T/out")" || :
   if [ "$at" -lt "$second" ]; then want='0 0 0 0 0'
