@@ -495,6 +495,7 @@ typedef struct {
     size_t out_len;
     char hash[65];
     dp_v2_state state;
+    int saw_add_row;
     int owned;
     int write;
     struct wa_staged stg;
@@ -684,9 +685,9 @@ static int read_tx(const char *tx_path, const dp_manifest *m, tgt2 *ts, int nops
             saw_set = 1;
         } else if (strncmp(line, "phase\t", 6) == 0) {
             const char *ph = line + 6;
-            if (strcmp(ph, "pending") && strcmp(ph, "committed") &&
-                strcmp(ph, "rolled-back") && strcmp(ph, "removed")) {
-                fprintf(err, "%s: invalid transaction phase '%s'\n", tx_path, ph);
+            if (saw_phase || (strcmp(ph, "pending") && strcmp(ph, "committed") &&
+                              strcmp(ph, "rolled-back") && strcmp(ph, "removed"))) {
+                fprintf(err, "%s: invalid transaction phase '%s'; reconciliation required\n", tx_path, ph);
                 free(text);
                 return 1;
             }
@@ -708,15 +709,18 @@ static int read_tx(const char *tx_path, const dp_manifest *m, tgt2 *ts, int nops
                 return 1;
             }
             for (i = 0; i < nops; i++) {
-                if (strcmp(ts[i].op->id, fields[0]) == 0 &&
-                    strcmp(v2_kind_name(ts[i].op->kind), fields[1]) == 0 &&
-                    strcmp(ts[i].op->target, fields[2]) == 0 &&
-                    ts[i].op->kind == DP_OP_ADD &&
-                    ts[i].op->owner && strcmp(ts[i].op->owner, fields[3]) == 0 &&
-                    strcmp(ts[i].op->result, fields[5]) == 0 &&
-                    (!strcmp(fields[6], "applied") || !strcmp(fields[6], "pending"))) {
-                    ts[i].owned = 1;
+                const dp_op *op = ts[i].op;
+                if (op->kind != DP_OP_ADD || strcmp(op->id, fields[0])) continue;
+                if (ts[i].saw_add_row) {
+                    fprintf(err, "%s: duplicate add record; reconciliation required\n", tx_path);
+                    free(text);
+                    return 1;
                 }
+                ts[i].saw_add_row = 1;
+                ts[i].owned = !strcmp(phase_out, "committed") && !strcmp(fields[6], "applied") &&
+                              !strcmp(fields[1], v2_kind_name(op->kind)) && !strcmp(fields[2], op->target) &&
+                              op->owner && !strcmp(fields[3], op->owner) && !strcmp(fields[4], "absent") &&
+                              !strcmp(fields[5], op->result);
             }
         } else {
             free(text);
@@ -748,6 +752,11 @@ static int write_tx(const char *tx_path, const dp_manifest *m, const tgt2 *ts, i
         const char *st_tok = !strcmp(phase, "pending") ? "pending"
                            : !strcmp(phase, "committed") ? "applied"
                            : "absent";
+        /* A failed remove can roll back to a mixed set. Never certify an
+         * absent add just because the rest of the set was committed. */
+        if (op->kind == DP_OP_ADD && !strcmp(phase, "committed") &&
+            !ts[i].existed && !ts[i].created_add)
+            st_tok = "absent";
         size_t need = n + strlen(op->id) + strlen(op->target) + strlen(owner) +
                       strlen(base_tok) + strlen(op->result) + 64;
         if (need >= cap) {
@@ -819,8 +828,9 @@ int dp_run_v2(dp_verb v, const dp_manifest *m, const dp_v2_opts *o) {
     int *order = NULL;
     int *exec_seq = NULL;
     size_t rootlen = 0;
-    int have_tx = 0, i, k, rc = 0, towrite = 0, failed = -1;
+    int have_tx = 0, i, k, rc = 0, towrite = 0, failed = -1, uncertain_add = 0;
     char phase[32];
+    const char *rollback_phase;
     struct stat st;
 
     if (!m || !o || !o->out || !o->err) return 2;
@@ -870,6 +880,9 @@ int dp_run_v2(dp_verb v, const dp_manifest *m, const dp_v2_opts *o) {
     rc = read_tx(o->tx_path, m, ts, m->nops, &have_tx, phase, sizeof phase, o->err);
     if (rc) goto out;
 
+    /* Failed removal must not promote an interrupted apply to committed. */
+    rollback_phase = v == DP_REMOVE && have_tx ? phase : "rolled-back";
+
     /* Check paths, read existing targets, and classify states. */
     for (i = 0; i < m->nops; i++) {
         tgt2 *t = &ts[i];
@@ -888,6 +901,14 @@ int dp_run_v2(dp_verb v, const dp_manifest *m, const dp_v2_opts *o) {
         if (t->op->kind == DP_OP_ADD) {
             t->state = (t->orig_len == (size_t)t->op->result_bytes &&
                         !strcmp(t->hash, t->op->result)) ? DP_V2_AT_RESULT : DP_V2_AT_FOREIGN;
+            /* Intent precedes exclusive creation. Even identical bytes could
+             * have appeared independently. Refuse the whole set before writes. */
+            if (t->state != DP_V2_AT_RESULT || !t->owned) {
+                t->owned = 0;
+                fprintf(o->err, "%s: add target is foreign or lacks committed ownership "
+                        "(tx=%s); reconciliation required\n", t->path, phase);
+                rc = worse(rc, 1);
+            }
         } else {
             if (t->orig_len == (size_t)t->op->base_bytes && !strcmp(t->hash, t->op->base))
                 t->state = DP_V2_AT_BASE;
@@ -907,8 +928,7 @@ int dp_run_v2(dp_verb v, const dp_manifest *m, const dp_v2_opts *o) {
             } else if (t->orig) {
                 fprintf(o->out, "%s %s %s %s tx=%s\n", t->path, v2_state_name(t->state), t->hash,
                         t->op->kind == DP_OP_ADD ? (t->owned ? "owned" : "unowned") : "-", phase);
-                if (t->state == DP_V2_AT_FOREIGN ||
-                    (t->op->kind == DP_OP_ADD && t->state == DP_V2_AT_RESULT && !t->owned))
+                if (t->state == DP_V2_AT_FOREIGN)
                     rc = worse(rc, 1);
             }
         }
@@ -924,17 +944,8 @@ int dp_run_v2(dp_verb v, const dp_manifest *m, const dp_v2_opts *o) {
         if (op->kind == DP_OP_ADD) {
             if (v == DP_APPLY) {
                 if (t->state == DP_V2_AT_RESULT) {
-                    if (!t->owned) {
-                        fprintf(o->err, "%s: preexisting matching add file lacks durable ownership; refusing\n",
-                                t->path);
-                        rc = 1; goto out;
-                    }
                     fprintf(o->out, "%s: already applied\n", t->path);
                     continue;
-                }
-                if (t->state != DP_V2_AT_ABSENT) {
-                    fprintf(o->err, "%s: preexisting foreign file at add target; refusing\n", t->path);
-                    rc = 1; goto out;
                 }
                 t->write = 1; towrite++;
             } else if (v == DP_REMOVE) {
@@ -942,22 +953,7 @@ int dp_run_v2(dp_verb v, const dp_manifest *m, const dp_v2_opts *o) {
                     fprintf(o->out, "%s: already removed\n", t->path);
                     continue;
                 }
-                if (t->state != DP_V2_AT_RESULT || !t->owned) {
-                    fprintf(o->err, "%s: add target is foreign or unowned; refusing removal\n", t->path);
-                    rc = 1; goto out;
-                }
                 t->write = 1; towrite++;
-            } else {
-                /* DP_VERIFY */
-                if (t->state == DP_V2_AT_RESULT && !t->owned) {
-                    fprintf(o->err, "%s: preexisting matching add file lacks durable ownership; refusing\n",
-                            t->path);
-                    rc = 1; goto out;
-                }
-                if (t->state == DP_V2_AT_FOREIGN) {
-                    fprintf(o->err, "%s: foreign file at add target\n", t->path);
-                    rc = 1; goto out;
-                }
             }
         } else {
             if (t->state == DP_V2_AT_ABSENT) {
@@ -1080,8 +1076,7 @@ int dp_run_v2(dp_verb v, const dp_manifest *m, const dp_v2_opts *o) {
     }
     if (failed >= 0) {
         for (i = 0; i < m->nops; i++) if (ts[i].staged) { wa_abort(&ts[i].stg); ts[i].staged = 0; }
-        (void)write_tx(o->tx_path, m, ts, m->nops,
-                       (v == DP_APPLY) ? "rolled-back" : "committed", o->err);
+        (void)write_tx(o->tx_path, m, ts, m->nops, rollback_phase, o->err);
         rc = 1; goto out;
     }
 
@@ -1102,11 +1097,11 @@ int dp_run_v2(dp_verb v, const dp_manifest *m, const dp_v2_opts *o) {
                 t->created_add = 1; t->committed = 1;
                 continue;
             }
-            if (cr == WA_FAILED && lstat(t->path, &st) == 0 && S_ISREG(st.st_mode) &&
-                st.st_nlink == 1 && st.st_size == (off_t)t->out_len) {
-                /* Created, but post-link directory fsync failed. */
-                t->tmp_ino = st.st_ino;
-                t->created_add = 1; t->committed = 1;
+            /* WA_FAILED can occur before or after link. A matching size
+             * cannot identify the creator, so never unlink on that basis. */
+            if (cr == WA_FAILED && (lstat(t->path, &st) == 0 || errno != ENOENT)) {
+                fprintf(o->err, "%s: uncertain creation; reconciliation required\n", t->path);
+                uncertain_add = 1;
             }
             fprintf(o->err, "%s: could not be created exclusively\n", t->path);
             failed = idx; break;
@@ -1200,9 +1195,8 @@ int dp_run_v2(dp_verb v, const dp_manifest *m, const dp_v2_opts *o) {
                 }
             }
         }
-        if (rb_ok)
-            (void)write_tx(o->tx_path, m, ts, m->nops,
-                           (v == DP_APPLY) ? "rolled-back" : "committed", o->err);
+        if (rb_ok && !uncertain_add)
+            (void)write_tx(o->tx_path, m, ts, m->nops, rollback_phase, o->err);
     }
     rc = 1;
 

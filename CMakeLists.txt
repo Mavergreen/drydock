@@ -1071,9 +1071,14 @@ target_compile_options(patch_image PRIVATE -O2 -Wall -Wextra -Werror)
 add_executable(patch_mkbsdiff tests/patch_mkbsdiff.c)
 target_compile_options(patch_mkbsdiff PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(patch_mkbsdiff PRIVATE drydock_bzip2)
+# Exit between commits in a separate, never-installed copy of the CLI.
+add_executable(patch_interrupt cli/drydock-patch.c)
+target_include_directories(patch_interrupt PRIVATE src)
+target_compile_definitions(patch_interrupt PRIVATE DRYDOCK_TEST_INTERRUPT)
+target_link_libraries(patch_interrupt PRIVATE drydockcore)
 drydock_add_test(NAME patch_cli_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/patch_cli_test.sh)
 set_tests_properties(patch_cli_test PROPERTIES SKIP_RETURN_CODE 77
-  ENVIRONMENT "DRYDOCK_PATCH=${DRYDOCK_PATCH_EXE};DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>;DRYDOCK_PATCH_IMAGE=$<TARGET_FILE:patch_image>;DRYDOCK_PATCH_MKBSDIFF=$<TARGET_FILE:patch_mkbsdiff>")
+  ENVIRONMENT "DRYDOCK_PATCH_INTERRUPT=$<TARGET_FILE:patch_interrupt>;DRYDOCK_CODESIGN_IMAGE=$<TARGET_FILE:codesign_image>;DRYDOCK_PATCH=${DRYDOCK_PATCH_EXE};DRYDOCK_MAKEFAT=$<TARGET_FILE:makefat>;DRYDOCK_PATCH_IMAGE=$<TARGET_FILE:patch_image>;DRYDOCK_PATCH_MKBSDIFF=$<TARGET_FILE:patch_mkbsdiff>")
 # platform: host-agnostic -- synthetic grouped v2 set alone and alongside v1 under a temp --root.
 drydock_add_test(NAME patch_set_equivalence_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/patch_set_equivalence_test.sh)
 set_tests_properties(patch_set_equivalence_test PROPERTIES

@@ -192,9 +192,10 @@ the original for that build. Start again with a fresh, verified copy.
 After an interruption, check every target with `status`. If each is
 `base` or `patched`, `remove` can restore the original bytes across the set.
 
-Read the warnings from `verify` before applying a patch. If the simulated
-change would remove a signature, `drydock-patch` warns for each affected
-slice that declares entitlements or whose entitlement loss it cannot assess.
+Entitlement warnings apply only to format 1. Run `verify` before applying
+a patch. If the simulated change would remove a signature, `drydock-patch`
+warns for each affected slice that declares entitlements or whose
+entitlement loss it cannot assess.
 This includes daemons outside app bundles. The same check runs before
 `apply` or `remove` stages any files. A warning alone does not stop the
 operation.
@@ -203,6 +204,16 @@ Keep `--root` for staged work. Omitting it selects the running system for
 format 1 manifests. Format 2 grouped sets (`delta`, `replace`, `add` with
 bundled `bzip2 1.0.8` in `small=1` mode) are staged-only and require an
 explicit non-root `--root DIR` (optional `--payload-dir DIR` and `--tx FILE`).
+Format 2 treats `entitlements` as metadata only. It does not check for
+entitlement loss or warn about it.
+
+After an interrupted format 2 operation, run `status` with the same root,
+manifest and transaction record. If added files are absent and other
+targets match their base or result hashes, `remove` can restore base bytes.
+A pending record cannot establish ownership of an existing added file,
+even if its bytes match. If the tool reports `reconciliation required`,
+preserve the staged tree and record for independent review.
+
 After a live format 1 change, the tool reminds you to rebuild the shared
 library cache and restart. See `man drydock-patch` for details.
 
