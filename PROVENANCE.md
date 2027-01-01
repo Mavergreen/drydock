@@ -78,7 +78,7 @@ and `tests/objc/import_identity_test.sh` checks the copies against them.
 
 `vendor/puff` is zlib v1.3.1's `contrib/puff/puff.c` and `puff.h` (Mark Adler;
 the zlib licence, stated in the header of each file), and `vendor/utf8proc` is
-utf8proc v2.10.0's `utf8proc.c`, `utf8proc.h`, `utf8proc_data.c` and
+utf8proc v2.12.0's `utf8proc.c`, `utf8proc.h`, `utf8proc_data.c` and
 `LICENSE.md` (the MIT licence, with the Unicode data's licence, in
 `LICENSE.md`). `vendor/bzip2` is unmodified bzip2 1.0.8 (Julian R. Seward;
 BSD-style licence in `vendor/bzip2/LICENSE`, tarball SHA-256
