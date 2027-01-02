@@ -614,5 +614,60 @@ assert fw['class_fit']==[
     {'enforced':False,'id':'A2-no-preload','mismatch':['webviewTag'],'status':'excluded'},
     {'enforced':False,'id':'A3-webview-embedder','mismatch':[],'status':'possible'},
 ],fw['class_fit']
+# @electron/remote@2.1.4 all-file leaf scanner: hits JS, opaque, and UTF-16LE
+# leaves (without --oxc-gate too), emits EA_UNSUPPORTED cap:remote-package in
+# both default and strict modes, and never matches across ASAR member boundaries.
+rem_app=d/'remote-check/Sample.app'
+shutil.copytree(d/'dir/Sample.app',rem_app)
+rres=rem_app/'Contents/Resources'
+shutil.rmtree(rres/'app')
+rpkg=b'{"main":"a.js"}'
+ra=b'REMOTE_BROWSER_'
+rb=b'REQUIRE'
+rjs=b'x=1;REMOTE_BROWSER_REQUIRE'
+rdata=b'opaque-REMOTE_RENDERER_CALLBACK-end'
+rwide=b'REMOTE_BROWSER_REQUIRE'.decode('ascii').encode('utf-16le')
+rwide_odd=b'x'+rwide
+roverlap=b'RREMOTE_BROWSER_REQUIRE'
+rneg21=b'REMOTE_BROWSER_REQUIR'
+rneg43=rwide[:-1]
+def make_macho(cputype,cpusubtype,payload):
+    hdr=struct.pack('<8I',0xfeedfacf,cputype,cpusubtype,2,0,0,0,0)
+    return hdr+payload
+s_clean=make_macho(0x01000007,3,b'REMOTE_BROWSER_')
+s_hit=make_macho(0x0100000c,0,b'REQUIRE;'+b'REMOTE_BROWSER_REQUIRE')
+off1=4096
+off2=off1+((len(s_clean)+4095)//4096)*4096
+fat=(struct.pack('>2I',0xcafebabe,2)
+    +struct.pack('>5I',0x01000007,3,off1,len(s_clean),12)
+    +struct.pack('>5I',0x0100000c,0,off2,len(s_hit),12))
+fat=fat.ljust(off1,b'\x00')+s_clean.ljust(off2-off1,b'\x00')+s_hit
+files_map={
+    'package.json':rpkg,'a.js':ra,'b.js':rb,'hit.js':rjs,'data.bin':rdata,
+    'wide.bin':rwide,'wide-odd.bin':rwide_odd,'overlap.bin':roverlap,
+    'neg21.bin':rneg21,'neg43.bin':rneg43,'fat.bin':fat,
+    'neg.js':b'IS_REMOTE_PROXY REMOTE_BROWSER_UNKNOWN',
+}
+off=0; hdr_files={}
+for k,v in files_map.items():
+    hdr_files[k]={'size':len(v),'offset':str(off)}; off+=len(v)
+rhdr=json.dumps({'files':hdr_files},separators=(',',':')).encode()
+rpad=(4-len(rhdr)%4)%4
+rpadded=rhdr+b'\x00'*rpad
+(rres/'app.asar').write_bytes(struct.pack('<4I',4,len(rpadded)+8,len(rpadded)+4,len(rhdr))+rpadded+b''.join(files_map.values()))
+for mode_name,extra,want_rc in [('remote-default',[],0),('remote-strict',['--mode','strict'],1)]:
+    rep=d/(mode_name+'.json')
+    proc=subprocess.run([str(cli),'analyze']+extra+['--report',str(rep),str(rem_app)],stdout=subprocess.PIPE)
+    assert proc.returncode==want_rc,(mode_name,proc.returncode)
+    rdoc=json.loads(rep.read_bytes())
+    rfs=sorted((f['place'],f['outcome'],f['id'],f['if_used'],f['why']) for f in rdoc['findings'] if f['code']=='remote-package')
+    assert len(rfs)==6,rfs
+    assert rfs[0][0].endswith('/data.bin') and 'REMOTE_RENDERER_CALLBACK (utf8) at byte 7' in rfs[0][4],rfs[0]
+    assert rfs[1][0].endswith('/fat.bin') and 'REMOTE_BROWSER_REQUIRE (utf8) at byte 40' in rfs[1][4],rfs[1]
+    assert rfs[2][0].endswith('/hit.js') and 'REMOTE_BROWSER_REQUIRE (utf8) at byte 4' in rfs[2][4],rfs[2]
+    assert rfs[3][0].endswith('/overlap.bin') and 'REMOTE_BROWSER_REQUIRE (utf8) at byte 1' in rfs[3][4],rfs[3]
+    assert rfs[4][0].endswith('/wide-odd.bin') and 'REMOTE_BROWSER_REQUIRE (utf16le) at byte 1' in rfs[4][4],rfs[4]
+    assert rfs[5][0].endswith('/wide.bin') and 'REMOTE_BROWSER_REQUIRE (utf16le) at byte 0' in rfs[5][4],rfs[5]
+    assert all(x[1]=='unsupported' and x[2]=='cap:remote-package' and x[3]=='unsupported' for x in rfs),rfs
 print('PASS static analysis, context, digest, spans, candidates, failure and legacy behavior')
 PY

@@ -22,6 +22,74 @@ typedef struct { box *box; size_t nbox, cap_box, cap_m, cap_slice, app_len, pack
 static int is_box(mw_kind k) { return k == MW_ASAR || k == MW_ZIP || k == MW_AR || k == MW_FAT; }
 static int is_shut(mw_kind k) { return k == MW_ZIP || k == MW_AR; }
 
+/* Pinned IPC channel spellings from @electron/remote@2.1.4
+ * dist/src/common/ipc-messages.d.ts (tarball sha256 8c6e07b6c0b43494faaa39240e2d9c845e252af6d019e25217056a40bf12a497). */
+static const char *const REMOTE_CHANNELS[] = {
+    "REMOTE_BROWSER_CONSTRUCTOR",
+    "REMOTE_BROWSER_CONTEXT_RELEASE",
+    "REMOTE_BROWSER_DEREFERENCE",
+    "REMOTE_BROWSER_FUNCTION_CALL",
+    "REMOTE_BROWSER_GET_BUILTIN",
+    "REMOTE_BROWSER_GET_CURRENT_WEB_CONTENTS",
+    "REMOTE_BROWSER_GET_CURRENT_WINDOW",
+    "REMOTE_BROWSER_GET_GLOBAL",
+    "REMOTE_BROWSER_MEMBER_CALL",
+    "REMOTE_BROWSER_MEMBER_CONSTRUCTOR",
+    "REMOTE_BROWSER_MEMBER_GET",
+    "REMOTE_BROWSER_MEMBER_SET",
+    "REMOTE_BROWSER_REQUIRE",
+    "REMOTE_BROWSER_WRONG_CONTEXT_ERROR",
+    "REMOTE_RENDERER_CALLBACK",
+    "REMOTE_RENDERER_RELEASE_CALLBACK",
+};
+enum { REMOTE_CHANNEL_COUNT = (int)(sizeof REMOTE_CHANNELS / sizeof *REMOTE_CHANNELS) };
+
+const char *et_remote_channel_name(unsigned index) {
+    return index < (unsigned)REMOTE_CHANNEL_COUNT ? REMOTE_CHANNELS[index] : "unknown";
+}
+
+static int match_utf16le(const uint8_t *p, size_t rem, const char *s, size_t len) {
+    if (rem < len * 2) return 0;
+    for (size_t i = 0; i < len; i++)
+        if (p[i * 2] != (uint8_t)s[i] || p[i * 2 + 1] != 0) return 0;
+    return 1;
+}
+
+static int scan_remote_channels(const uint8_t *data, size_t n,
+                                unsigned char *chan, unsigned char *utf16, uint64_t *offset) {
+    /* Shortest channel is REMOTE_BROWSER_REQUIRE (22 bytes; 44 bytes UTF-16LE). */
+    const uint8_t *p = data, *end = data + n;
+    while (p < end && (size_t)(end - p) >= 22) {
+        const uint8_t *hit = memchr(p, 'R', (size_t)(end - p));
+        if (!hit) break;
+        size_t rem = (size_t)(end - hit);
+        if (rem >= 22 && !memcmp(hit, "REMOTE_", 7)) {
+            for (unsigned i = 0; i < (unsigned)REMOTE_CHANNEL_COUNT; i++) {
+                size_t len = strlen(REMOTE_CHANNELS[i]);
+                if (rem >= len && !memcmp(hit + 7, REMOTE_CHANNELS[i] + 7, len - 7)) {
+                    *chan = (unsigned char)i;
+                    *utf16 = 0;
+                    *offset = (uint64_t)(hit - data);
+                    return 1;
+                }
+            }
+        }
+        if (rem >= 44 && match_utf16le(hit, rem, "REMOTE_", 7)) {
+            for (unsigned i = 0; i < (unsigned)REMOTE_CHANNEL_COUNT; i++) {
+                size_t len = strlen(REMOTE_CHANNELS[i]);
+                if (match_utf16le(hit + 14, rem - 14, REMOTE_CHANNELS[i] + 7, len - 7)) {
+                    *chan = (unsigned char)i;
+                    *utf16 = 1;
+                    *offset = (uint64_t)(hit - data);
+                    return 1;
+                }
+            }
+        }
+        p = hit + 1;
+    }
+    return 0;
+}
+
 /* ROOM for one more in array P of N things of SIZE bytes. NULL out of memory, P as it was. */
 static void *room(void *p, size_t n, size_t *cap, size_t size) {
     size_t more = *cap ? *cap * 2 : 64;
@@ -166,6 +234,18 @@ static int enter(walk_state *w, size_t member, const char *address) {
     return 0;
 }
 
+static void record_remote(et_member *k, const uint8_t *data, uint64_t size) {
+    if (k->remote_hit || size > SIZE_MAX) return;
+    unsigned char chan = 0, utf16 = 0;
+    uint64_t off = 0;
+    if (scan_remote_channels(data, (size_t)size, &chan, &utf16, &off)) {
+        k->remote_hit = 1;
+        k->remote_channel = chan;
+        k->remote_utf16 = utf16;
+        k->remote_offset = off;
+    }
+}
+
 static int keep(et_tree *t, walk_state *w, const mw_member *m, const box *in) {
     et_member *k = room(t->m, t->n, &w->cap_m, sizeof *k);
     const char *name, *prefix;
@@ -197,6 +277,8 @@ static int keep(et_tree *t, walk_state *w, const mw_member *m, const box *in) {
     k->unpacked = m->unpacked != 0;
     k->odd = at && (!k->raw || !*k->raw || !strcmp(k->raw, ".") || !strcmp(k->raw, "..") || strchr(k->raw, '/'));
     if (m->problem || !m->data) return 0;
+    if (!is_box(m->kind) && m->kind != MW_DIR && m->kind != MW_LINK && m->kind != MW_SLICE)
+        record_remote(k, m->data, m->size);
     name = et_name(k);
     k->node_shebang = runs_node(m->data, (size_t)m->size);
     k->js = ends(name, ".js") || ends(name, ".mjs") || ends(name, ".cjs") || k->node_shebang;
@@ -227,9 +309,11 @@ int et_visit(const mw_member *m, void *ctx) {
         t->m[in->member].packed += m->kind != MW_SLICE;
         return 0;
     }
-    if (in && t->m[in->member].kind == MW_FAT)
+    if (in && t->m[in->member].kind == MW_FAT) {
+        if (!m->problem && m->kind == MW_SLICE && m->data)
+            record_remote(&t->m[in->member], m->data, m->size);
         w->oom = m->problem ? 0 : add_slice(t, w, in->member, m->address + in->len + 1, m->sha256);
-    else
+    } else
         w->oom = keep(t, w, m, in);
     return w->oom;
 }
@@ -461,6 +545,10 @@ static void lend(et_tree *t, size_t from, et_member *e) {
     e->package = h->package;
     h->package = NULL;
     memcpy(e->sha256, h->sha256, 32);
+    e->remote_hit = h->remote_hit;
+    e->remote_utf16 = h->remote_utf16;
+    e->remote_channel = h->remote_channel;
+    e->remote_offset = h->remote_offset;
     e->source = from;
     h->lent = 1;
 }

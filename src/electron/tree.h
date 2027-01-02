@@ -50,6 +50,10 @@ typedef struct {
     unsigned odd : 1;   /* its name is ".", "..", empty, or has a NUL or a slash */
     unsigned lent : 1;  /* its twin has its bytes, which the walk couldn't find for it */
     unsigned removed : 1;
+    unsigned remote_hit : 1;       /* leaf bytes contain a pinned @electron/remote@2.1.4 IPC channel */
+    unsigned remote_utf16 : 1;     /* 0 = utf8/ascii, 1 = utf16le */
+    unsigned char remote_channel;  /* index into et_remote_channel_name() */
+    uint64_t remote_offset;        /* first matched byte offset in this leaf */
 } et_member;
 
 typedef struct { size_t member; char arch[32]; unsigned char sha256[32]; } et_slice;
@@ -83,6 +87,7 @@ int  et_finish(et_tree *t, int walk_result);
 void et_free(et_tree *t);
 
 const char *et_name(const et_member *m);
+const char *et_remote_channel_name(unsigned index);
 /* The first member at PATH, spelled exactly so, or ET_NONE. */
 size_t et_find(const et_tree *t, const char *path);
 /* The members strictly below PATH are by_path[*LO..*HI). -1 out of memory. */

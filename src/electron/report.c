@@ -11,6 +11,7 @@
 typedef struct { const char *code, *remedy; ea_outcome if_used; } rule;
 static const rule RULES[] = {
     {"guest-class-unenforced", NULL, EA_UNSUPPORTED},
+    {"remote-package", NULL, EA_UNSUPPORTED},
     {"window-class-unenforced", NULL, EA_UNSUPPORTED},
     {"window-defaults-missing", NULL, EA_UNSUPPORTED},
     {"app-name-taken", "Move it out of the app, if the app doesn't use it.", EA_NOTE},

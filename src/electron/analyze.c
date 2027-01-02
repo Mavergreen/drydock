@@ -7,6 +7,7 @@
 #include "verdict/run.h"
 
 #include <fcntl.h>
+#include <inttypes.h>
 #include <mach-o/loader.h>
 #include <stdlib.h>
 #include <string.h>
@@ -711,6 +712,12 @@ static int judge_files(ea_report *r) {
             if (ea_add(r, EA_UNRESOLVED, "not-read", m->path, NULL, "It wasn't checked: %s.",
                        m->problem ? m->problem : "no folder on a disk can hold this name")) return -1;
         }
+        if (m->remote_hit && ea_add(r, EA_UNSUPPORTED, "remote-package", m->path,
+                known_id(r, "cap:remote-package"),
+                "Found @electron/remote@2.1.4 IPC channel %s (%s) at byte %" PRIu64 ".",
+                et_remote_channel_name(m->remote_channel),
+                m->remote_utf16 ? "utf16le" : "utf8",
+                m->remote_offset)) return -1;
         if (((m->parent == r->payload.resources && m->parent != ET_NONE && !strcasecmp(name, "app-update.yml"))
              || (!strcmp(name, "electron-updater") && m->parent != ET_NONE && !strcmp(et_name(&t->m[m->parent]), "node_modules")))
             && ea_add(r, EA_NOTE, "updater", m->path, NULL,
