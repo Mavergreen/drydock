@@ -98,6 +98,10 @@ static int open_member(const et_tree *t, size_t member, int *out, const char **w
         *why = "The source is no longer a regular file.";
         goto done;
     }
+    if (fcntl(parent, F_SETFD, FD_CLOEXEC) < 0) {
+        *why = "The source descriptor cannot be isolated from child processes.";
+        goto done;
+    }
     fd = parent; parent = -1;
     result = 0;
  done:
@@ -241,7 +245,7 @@ static int verify_enclosing(const et_tree *t, size_t archive, read_cache *cache,
     }
     rc = 0;
  done:
-    if (cache->fd == fd) {
+    if (fd >= 0 && cache->fd == fd) {
         struct stat after;
         if (fstat(fd, &after) || !same_file(&cache->st, &after)) {
             *why = "The enclosing ASAR changed while being read.";
@@ -309,7 +313,7 @@ static int read_one(const et_tree *t, size_t member, read_cache *cache, const ch
     }
     rc = 0;
  done:
-    if (cache->fd == fd) {
+    if (fd >= 0 && cache->fd == fd) {
         struct stat after;
         if (fstat(fd, &after) || !same_file(&cache->st, &after)) {
             *why = "The ASAR changed while the source was read.";
@@ -395,8 +399,25 @@ static int load_unread(ej_loaded *out, const char *why) {
     return out->why ? EJ_LOAD_UNREAD : EJ_LOAD_NOMEM;
 }
 
+struct ej_reader { const et_tree *tree; read_cache cache; };
+
+ej_reader *ej_reader_new(const et_tree *tree) {
+    ej_reader *r = calloc(1, sizeof *r);
+    if (r) {
+        r->tree = tree;
+        r->cache.fd = -1;
+        r->cache.bad_member = ET_NONE;
+    }
+    return r;
+}
+
+void ej_reader_free(ej_reader *r) {
+    if (r) cache_close(&r->cache);
+    free(r);
+}
+
 static int load_record(const et_tree *t, const ej_source *s, size_t limit,
-                       ej_loaded *out, int page) {
+                       ej_loaded *out, int page, read_cache *shared) {
     const et_member *m;
     const char *why = NULL;
     read_cache cache;
@@ -422,17 +443,21 @@ static int load_record(const et_tree *t, const ej_source *s, size_t limit,
     memset(&cache, 0, sizeof cache);
     cache.fd = -1;
     cache.bad_member = ET_NONE;
-    rc = read_one(t, s->member, &cache, &why, &out->bytes, &out->n);
-    cache_close(&cache);
+    rc = read_one(t, s->member, shared ? shared : &cache, &why, &out->bytes, &out->n);
+    if (!shared) cache_close(&cache);
     if (rc < 0) return rc;
     if (rc) return load_unread(out, why ? why : "The source cannot be read.");
     return EJ_LOAD_OK;
 }
 
 int ej_load_source(const et_tree *t, const ej_source *s, size_t limit, ej_loaded *out) {
-    return load_record(t, s, limit, out, 0);
+    return load_record(t, s, limit, out, 0, NULL);
 }
 
 int ej_load_page(const et_tree *t, const ej_source *s, size_t limit, ej_loaded *out) {
-    return load_record(t, s, limit, out, 1);
+    return load_record(t, s, limit, out, 1, NULL);
+}
+
+int ej_reader_load(ej_reader *r, const ej_source *s, size_t limit, ej_loaded *out) {
+    return load_record(r->tree, s, limit, out, 0, &r->cache);
 }

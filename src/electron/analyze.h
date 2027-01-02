@@ -7,6 +7,7 @@
 typedef struct {
     const char *app; const ec_content *content; const char *tool;
     mw_replacement *replace; size_t nreplace;
+    const char *oxc_gate; /* optional absolute path to a trusted static parser */
 } ea_opts;
 
 /* 0, or 4 with the reason on stderr. ea_free takes R either way. */

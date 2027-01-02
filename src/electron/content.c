@@ -1,4 +1,5 @@
 #include "electron/content.h"
+#include "electron/content_internal.h"
 #include "electron/hfsname.h"
 #include "sha256hex.h"
 
@@ -14,6 +15,11 @@
 
 typedef struct { char *data; size_t n; } bytes;
 typedef struct { size_t n; const char **names; } exports;
+typedef struct {
+    const char *id;
+    json_t *ranges;
+    ec_inventory_status status;
+} inventory_entry;
 
 struct ec_content {
     const ec_digest *digests;
@@ -22,7 +28,7 @@ struct ec_content {
     json_t **json;                      /* of those that are JSON */
     json_t *releases;
     size_t nids, nnodes, nfuses;
-    const char **ids;
+    inventory_entry *ids;
     ec_node *nodes;
     exports *exports;                   /* NODES' own */
     const char **fuses, **fuse_from;
@@ -273,19 +279,62 @@ static int has(const char *const *sorted, size_t n, const char *s) {
     return n && bsearch(&s, sorted, n, sizeof *sorted, by_text) != NULL;
 }
 
+static int by_id(const void *a, const void *b) {
+    return strcmp(((const inventory_entry *)a)->id, ((const inventory_entry *)b)->id);
+}
+
+static const char *release_at(const ec_content *c, size_t i) {
+    return json_string_value(json_array_get(c->releases, i));
+}
+
+/* grammar.md "The inventory" (F10). Ranges are ordered, disjoint and never touch.
+ * Only the last range can be open, and every finite boundary is a pin. */
+static int valid_ranges(const ec_content *c, json_t *ranges) {
+    const char *previous = NULL;
+    size_t i;
+    json_t *pair;
+    if (!json_array_size(ranges)) return 0;
+    json_array_foreach(ranges, i, pair) {
+        const char *start = json_string_value(json_array_get(pair, 0));
+        json_t *end = json_array_get(pair, 1);
+        if (json_array_size(pair) != 2 || !start || !ec_release_known(c, start)
+            || (previous && ec_version_cmp(previous, start) >= 0)) return 0;
+        if (json_is_null(end)) return i + 1 == json_array_size(ranges);
+        previous = json_string_value(end);
+        if (!previous || !ec_release_known(c, previous) || ec_version_cmp(start, previous) >= 0) return 0;
+    }
+    return 1;
+}
+
 static int read_inventory(ec_content *c, refusal *r) {
     const char *name = CONTENT "inventory.json";
     json_t *entries = json_object_get(json_of(c, name), "entries"), *v;
     size_t i;
     c->releases = json_object_get(json_of(c, name), "releases");
     if (!json_array_size(entries) || !json_array_size(c->releases)) return refuse(r, "%s: no entries, or no releases", name);
-    json_array_foreach(c->releases, i, v)
-        if (!json_is_string(v)) return refuse(r, "%s: a release isn't a string", name);
+    json_array_foreach(c->releases, i, v) {
+        version parsed;
+        if (!json_is_string(v) || !parse_version(json_string_value(v), &parsed)
+            || (i && ec_version_cmp(release_at(c, i - 1), json_string_value(v)) >= 0))
+            return refuse(r, "%s: invalid or unordered release", name);
+    }
     if (!(c->ids = calloc(json_array_size(entries), sizeof *c->ids))) return -1;
-    json_array_foreach(entries, i, v)
-        if (!(c->ids[c->nids++] = json_string_value(json_object_get(v, "id"))))
-            return refuse(r, "%s: an entry without an id", name);
-    qsort(c->ids, c->nids, sizeof *c->ids, by_text);
+    json_array_foreach(entries, i, v) {
+        inventory_entry *entry = &c->ids[c->nids++];
+        const char *status = json_string_value(json_object_get(v, "status"));
+        entry->id = json_string_value(json_object_get(v, "id"));
+        if (!entry->id || !*entry->id) return refuse(r, "%s: an entry without an id", name);
+        entry->ranges = json_object_get(v, "electron");
+        if (!valid_ranges(c, entry->ranges)) return refuse(r, "%s: invalid ranges for %s", name, entry->id);
+        if (status && !strcmp(status, "full")) entry->status = EC_INV_FULL;
+        else if (status && !strcmp(status, "partial")) entry->status = EC_INV_PARTIAL;
+        else if (status && !strcmp(status, "unverified")) entry->status = EC_INV_UNVERIFIED;
+        else if (status && !strcmp(status, "unavailable")) entry->status = EC_INV_UNAVAILABLE;
+        else return refuse(r, "%s: invalid status for %s", name, entry->id);
+    }
+    qsort(c->ids, c->nids, sizeof *c->ids, by_id);
+    for (i = 1; i < c->nids; i++)
+        if (!by_id(&c->ids[i - 1], &c->ids[i])) return refuse(r, "%s: duplicate id %s", name, c->ids[i].id);
     return 0;
 }
 
@@ -424,14 +473,41 @@ ec_about ec_describe(const ec_content *c) {
 }
 
 int ec_release_known(const ec_content *c, const char *electron_version) {
-    json_t *v;
-    size_t i;
-    json_array_foreach(c->releases, i, v)
-        if (!strcmp(json_string_value(v), electron_version)) return 1;
+    size_t lo = 0, hi = json_array_size(c->releases);
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        int cmp = ec_version_cmp(electron_version, release_at(c, mid));
+        if (!cmp) return 1;
+        if (cmp < 0) hi = mid;
+        else lo = mid + 1;
+    }
     return 0;
 }
 
-int ec_has_id(const ec_content *c, const char *inventory_id) { return has(c->ids, c->nids, inventory_id); }
+static const inventory_entry *find_id(const ec_content *c, const char *id) {
+    const inventory_entry key = { .id = id };
+    return bsearch(&key, c->ids, c->nids, sizeof *c->ids, by_id);
+}
+
+int ec_has_id(const ec_content *c, const char *inventory_id) { return find_id(c, inventory_id) != NULL; }
+
+ec_inventory_status ec_inventory_lookup(const ec_content *c, const char *v, const char *id) {
+    version parsed;
+    const inventory_entry *entry;
+    size_t i;
+    json_t *pair;
+    if (!v || !parse_version(v, &parsed)) return EC_INV_INVALID_VERSION;
+    if (ec_version_cmp(v, release_at(c, 0)) < 0 ||
+        ec_version_cmp(v, release_at(c, json_array_size(c->releases) - 1)) > 0)
+        return EC_INV_OUT_OF_RANGE;
+    if (!id || !(entry = find_id(c, id))) return EC_INV_ABSENT;
+    json_array_foreach(entry->ranges, i, pair) {
+        const char *end = json_string_value(json_array_get(pair, 1));
+        if (ec_version_cmp(v, json_string_value(json_array_get(pair, 0))) < 0) break;
+        if (!end || ec_version_cmp(v, end) < 0) return entry->status;
+    }
+    return EC_INV_ABSENT;
+}
 
 const ec_node *ec_node_for(const ec_content *c, int major) {
     const ec_node *highest = c->nodes;
@@ -451,4 +527,24 @@ const char *const *ec_fuses(const ec_content *c, const char *v, size_t *n) {
     *n = 0;
     while (*n < c->nfuses && ec_version_cmp(c->fuse_from[*n], v) <= 0) (*n)++;
     return *n ? c->fuses : NULL;
+}
+
+const json_t *ec_inventory_json(const ec_content *content) {
+    return json_of(content, CONTENT "inventory.json");
+}
+
+const json_t *ec_aliases_json(const ec_content *content) {
+    return json_of(content, CONTENT "aliases.json");
+}
+
+const json_t *ec_classes_json(const ec_content *content) {
+    return json_of(content, CONTENT "classes.json");
+}
+
+const json_t *ec_defaults_json(const ec_content *content) {
+    return json_of(content, CONTENT "defaults-table.json");
+}
+
+const json_t *ec_preferences_json(const ec_content *content) {
+    return json_of(content, CONTENT "preferences.json");
 }

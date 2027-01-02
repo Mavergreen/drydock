@@ -36,7 +36,124 @@ static void setup(eg_graph *g, const ej_loaded *x, size_t *base, size_t *cjs) {
     assert(eg_add_context(g, 1, EG_CTX_COMMONJS, NULL, cjs) == EG_ACCEPT);
     assert(eg_qualify_main(g, *cjs, 1) == EG_ACCEPT);
 }
+static void bulk_adapter(void) {
+    const char *frame =
+        "{\"status\":\"complete\",\"sites\":["
+        "{\"kind\":\"require_resolve\",\"binding\":\"shadowed\",\"start\":0,\"end\":4096},"
+        "{\"kind\":\"require_resolve\",\"binding\":\"shadowed\",\"start\":0,\"end\":4096},"
+        "{\"kind\":\"worker\",\"binding\":\"unresolved\",\"start\":0,\"end\":4097},"
+        "{\"kind\":\"require\",\"binding\":\"bound\",\"start\":4096,\"end\":4097}]}";
+    char text[4098];
+    memset(text, 'a', sizeof text);
+    text[4096] = text[4097] = 0;
+    ej_loaded x = js_loaded(text, EJ_SCRIPT);
+    x.n = 4097;
+    eg_graph g;
+    size_t base, view;
+    eja_result result;
+    setup(&g, &x, &base, &view);
+    const char *late_bad =
+        "{\"status\":\"complete\",\"sites\":["
+        "{\"kind\":\"require\",\"binding\":\"bound\",\"start\":0,\"end\":1},"
+        "{\"kind\":\"worker\",\"binding\":\"unresolved\",\"start\":1,\"end\":4098}]}";
+    assert(eja_ingest_json(&g, view, &x, late_bad, strlen(late_bad), &result) == EG_ACCEPT);
+    assert(result.status == EJA_STATUS_MALFORMED && !result.sites_added &&
+           !g.nedge && !g.ntarget && g.graph_incomplete && !g.source[view].edges_complete);
+    assert(eja_ingest_json(&g, view, &x, frame, strlen(frame), &result) == EG_ACCEPT);
+    assert(result.status == EJA_STATUS_COMPLETE && result.sites_added == 4 &&
+           result.require_resolve_sites == 2 && result.shadowed_kept_unknown == 2 &&
+           result.worker_sites == 1 && !result.coverage_closed);
+    assert(g.nedge == 3 && g.ntarget == 3 && !strcmp(g.target[0].specifier, text) &&
+           !strcmp(g.target[1].specifier, "<oversized-specifier>") &&
+           !strcmp(g.target[2].specifier, "<binary-specifier>"));
+    eg_free(&g);
+
+    /* At the edge cap only the repeated first site can still be accepted. */
+    setup(&g, &x, &base, &view);
+    eg_candidate c = {text, ET_NONE, EG_BIND_UNKNOWN};
+    eg_fact f = {0, 4096, EG_REQUIRE, &c, 1, EG_SUB_REQUIRE_RESOLVE};
+    size_t target = ET_NONE;
+    assert(eg_add_context_fact(&g, view, &x, &f, &target, 1) == EG_ACCEPT);
+    g.nedge = EG_MAX_RECORDS;
+    assert(eja_ingest_json(&g, view, &x, frame, strlen(frame), &result) == EG_ACCEPT);
+    assert(result.status == EJA_STATUS_RESOURCE && result.sites_added == 2 &&
+           result.require_resolve_sites == 2 && result.shadowed_kept_unknown == 2 &&
+           !result.worker_sites && result.resource_limited && !result.coverage_closed);
+    assert(g.nedge == EG_MAX_RECORDS && g.ntarget == 1 && !g.source[view].edges_complete);
+    g.nedge = 1;
+    eg_free(&g);
+}
+
+static void maximum_sorted_frame(void) {
+    const size_t count = 65536, capacity = 80 * count + 64;
+    char *frame = malloc(capacity), *text = malloc(count + 1);
+    assert(frame && text);
+    memset(text, 'x', count);
+    text[count] = 0;
+    ej_loaded x = js_loaded(text, EJ_SCRIPT);
+    size_t used = (size_t)snprintf(frame, capacity, "{\"status\":\"complete\",\"sites\":[");
+    for (size_t i = 0; i < count; i++) {
+        int n = snprintf(frame + used, capacity - used,
+                         "%s{\"kind\":\"require\",\"binding\":\"bound\",\"start\":%zu,\"end\":%zu}",
+                         i ? "," : "", i, i + 1);
+        assert(n > 0 && (size_t)n + 2 < capacity - used);
+        used += (size_t)n;
+    }
+    memcpy(frame + used, "]}", 3);
+    eg_graph g;
+    size_t base, view;
+    eja_result result;
+    setup(&g, &x, &base, &view);
+#ifdef EG_TEST_HOOK
+    extern size_t eg_loaded_hashes, eg_dedup_checks;
+    eg_loaded_hashes = eg_dedup_checks = 0;
+#endif
+    assert(eja_ingest_json(&g, view, &x, frame, used + 2, &result) == EG_ACCEPT);
+    assert(result.status == EJA_STATUS_COMPLETE && result.sites_added == count &&
+           g.nedge == count && g.ntarget == count && !result.coverage_closed &&
+           g.graph_incomplete && !g.source[view].edges_complete);
+#ifdef EG_TEST_HOOK
+    assert(eg_loaded_hashes == 1 && eg_dedup_checks == 0);
+#endif
+    eg_free(&g);
+    free(text);
+    free(frame);
+}
+
+static void repeated_loader_spans(void) {
+    const char *src = "Reflect.apply(flag ? eval : Reflect.apply, null, []);(flag ? eval : require)(x)";
+    const char *frame =
+        "{\"status\":\"complete\",\"sites\":["
+        "{\"kind\":\"eval\",\"binding\":\"unresolved\",\"start\":0,\"end\":52},"
+        "{\"kind\":\"eval\",\"binding\":\"unresolved\",\"start\":0,\"end\":52},"
+        "{\"kind\":\"computed_require\",\"binding\":\"unresolved\",\"start\":53,\"end\":79},"
+        "{\"kind\":\"eval\",\"binding\":\"unresolved\",\"start\":53,\"end\":79}]}";
+    eg_graph g;
+    ej_loaded x = js_loaded(src, EJ_SCRIPT);
+    size_t base, view;
+    eja_result result;
+    setup(&g, &x, &base, &view);
+#ifdef EG_TEST_HOOK
+    extern size_t eg_dedup_checks;
+    eg_dedup_checks = 0;
+#endif
+    assert(eja_ingest_json(&g, view, &x, frame, strlen(frame), &result) == EG_ACCEPT);
+    assert(result.status == EJA_STATUS_COMPLETE && result.sites_added == 4 &&
+           result.eval_sites == 3 && result.computed_require_sites == 1 && !result.coverage_closed);
+    assert(g.nedge == 3 && g.ntarget == 3 && g.graph_incomplete && !g.source[view].edges_complete);
+    assert(g.edge[0].start == 0 && g.edge[0].end == 52 && g.edge[0].subtype == EG_SUB_EVAL);
+    assert(g.edge[1].start == 53 && g.edge[1].end == 79 && g.edge[1].subtype == EG_SUB_COMPUTED_REQUIRE);
+    assert(g.edge[2].start == 53 && g.edge[2].end == 79 && g.edge[2].subtype == EG_SUB_EVAL);
+#ifdef EG_TEST_HOOK
+    assert(!eg_dedup_checks);
+#endif
+    eg_free(&g);
+}
+
 int main(void) {
+    repeated_loader_spans();
+    bulk_adapter();
+    maximum_sorted_frame();
     /* Decision 2: shadowed require stays EG_BIND_UNKNOWN and never closes coverage. */
     {
         const char *src = "let o=require;{let require=o;require('__missing__');}";

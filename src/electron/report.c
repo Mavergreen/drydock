@@ -2,6 +2,7 @@
 #include "electron/content.h"
 #include "verdict/jcs.h"
 
+#include <jansson.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,9 @@
 /* What to do about each code, where something can be done; and what it is if the app uses the part it is in. */
 typedef struct { const char *code, *remedy; ea_outcome if_used; } rule;
 static const rule RULES[] = {
+    {"guest-class-unenforced", NULL, EA_UNSUPPORTED},
+    {"window-class-unenforced", NULL, EA_UNSUPPORTED},
+    {"window-defaults-missing", NULL, EA_UNSUPPORTED},
     {"app-name-taken", "Move it out of the app, if the app doesn't use it.", EA_NOTE},
     {"bundle-identifier", "In Contents/Info.plist, set CFBundleIdentifier to letters, digits, - and _, with dots between.", EA_NOTE},
     {"electron-release", "Try a newer Drydock, or a version of the app with another Electron.", EA_NOTE},
@@ -98,6 +102,7 @@ void ea_free(ea_report *r) {
     free(r->removed);
     for (size_t i = 0; i < r->nnative; i++) en_free(&r->native[i].addon);
     free(r->native);
+    json_decref(r->static_analysis);
     free(r->name);
     free(r->identifier);
     free(r->version);
@@ -263,6 +268,30 @@ static jcs *finding(const ea_finding *f, int *bad) {
     return o;
 }
 
+/* Only validated syntax records and our own inventory answers enter here.
+ * Source text occurs in values, never in JSON object keys. */
+static jcs *static_json(const json_t *v, int *bad) {
+    if (json_is_string(v)) return jcs_str(json_string_value(v), json_string_length(v));
+    if (json_is_integer(v)) return jcs_int(json_integer_value(v));
+    if (json_is_null(v)) return jcs_null();
+    if (json_is_boolean(v)) return jcs_bool(json_is_true(v));
+    json_t *child;
+    if (json_is_array(v)) {
+        jcs *a = jcs_arr();
+        size_t i;
+        json_array_foreach(v, i, child) push(a, static_json(child, bad), bad);
+        return a;
+    }
+    if (json_is_object(v)) {
+        jcs *o = jcs_obj();
+        const char *key;
+        json_object_foreach((json_t *)v, key, child) set(o, key, static_json(child, bad), bad);
+        return o;
+    }
+    *bad = 1;
+    return NULL;
+}
+
 int ea_json(const ea_report *r, uint8_t **out, size_t *n) {
     ec_about about = ec_describe(r->tree.content);
     int bad = 0, rc;
@@ -302,6 +331,7 @@ int ea_json(const ea_report *r, uint8_t **out, size_t *n) {
     set(o, "replaced", replaced, &bad);
     set(o, "removed", removed, &bad);
     set(o, "unread", unread, &bad);
+    if (r->static_analysis) set(o, "static_analysis", static_json(r->static_analysis, &bad), &bad);
     set(o, "findings", findings, &bad);
     set(o, "notes", notes, &bad);
     rc = bad ? -1 : jcs_write(o, out, n);
@@ -358,6 +388,13 @@ static void put_group(const ea_finding **f, size_t n, int group, const char *tit
     }
 }
 
+int ea_strict_blocked(const ea_report *r) {
+    for (size_t i = 0; i < r->nf; i++)
+        if (r->f[i].outcome == EA_UNRESOLVED || r->f[i].outcome == EA_UNSUPPORTED)
+            return 1;
+    return 0;
+}
+
 void ea_summary(const ea_report *r, FILE *out) {
     static const char *const titles[] = {"Can be fixed:", "No fix is known:", "Conversion changes:", "Notes:"};
     const ea_finding **f = malloc((r->nf + 1) * sizeof *f);
@@ -375,6 +412,12 @@ void ea_summary(const ea_report *r, FILE *out) {
     if (used) fprintf(out, ", %zu more if the app uses the parts they are in", used);
     fprintf(out, ". JavaScript graph incomplete (%zu known source%s).\n",
             r->javascript, r->javascript == 1 ? "" : "s");
+    if (r->static_analysis)
+        fprintf(out, "Static analysis found %zu use records in %zu parsed sources. %zu failed, %zu omitted. Coverage is incomplete.\n",
+                (size_t)json_integer_value(json_object_get(r->static_analysis, "use_count")),
+                (size_t)json_integer_value(json_object_get(r->static_analysis, "parsed")),
+                (size_t)json_integer_value(json_object_get(r->static_analysis, "failed")),
+                (size_t)json_integer_value(json_object_get(r->static_analysis, "omitted")));
     if (!f) return;
     qsort(f, r->nf, sizeof *f, by_code);
     for (int g = 0; g < 4; g++) put_group(f, r->nf, g, titles[g], out);

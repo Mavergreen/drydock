@@ -261,6 +261,80 @@ rc=0
   "$CONV" --entry >"$D/missing_entry_val.out" 2>&1 || rc=$?
 [ "$rc" -eq 2 ] || fail "missing entry value: rc=$rc want=2"
 
+# 6b. Same bytes in four layouts. Only the analyzer and parser gates run.
+PY=$(command -v python3) || PY=$(command -v python) || fail "Python required for ASAR controls"
+LIB=$(cd "$(dirname "$0")/lib" && pwd)
+"$PY" -E -B - "$LIB" "$D" "$CLI" "$CONTENT" "$OXC" "$LXB" <<'PY'
+import hashlib, json, os, shutil, subprocess, sys
+lib, tmp, cli, content, oxc, lxb = sys.argv[1:]
+sys.path[0] = lib
+from asar import Blob, asar
+
+app = os.path.join(tmp, 'Layouts.app')
+resources = os.path.join(app, 'Contents', 'Resources')
+directory = os.path.join(resources, 'app')
+archive = directory + '.asar'
+os.makedirs(directory)
+shutil.copyfile(os.path.join(tmp, 'Sample.app', 'Contents', 'Info.plist'),
+                os.path.join(app, 'Contents', 'Info.plist'))
+files = [('main.js', b"require('./session');\n"),
+         ('session.js', b"require('./exchange');\n"),
+         ('exchange.js', b"module.exports = 1;\n")]
+digests = [hashlib.sha256(data).hexdigest() for name, data in files]
+blob, index = Blob(), {}
+for name, data in files + [('package.json', b'{"main":"main.js"}\n')]:
+    with open(os.path.join(directory, name), 'wb') as out:
+        out.write(data)
+    index[name] = blob.add(data)
+
+def check(layout, count, followed):
+    root = 'Contents/Resources/' + ('app' if layout == 'directory' else 'app.asar')
+    args = [cli, '--content', content, '--oxc-gate', oxc, '--lexbor-gate', lxb, '--app-path', root]
+    if layout == 'explicit':
+        args += ['--entry', root + '/main.js']
+    with open(os.path.join(tmp, layout + '.err'), 'w+') as log:
+        report = json.loads(subprocess.check_output(args + [app], stderr=log))
+        log.seek(0)
+        err = log.read()
+    s, g = report['summary'], report['graph']
+    assert s['files_indexed'] == 3 and s['js_processed'] == s['js_complete'] == count, (layout, s)
+    assert s['js_unknown_context'] == 3 - count, (layout, s)
+    assert s['graph_incomplete'] is True and g['graph_incomplete'] is True, layout
+    assert g['roots_complete'] is False and all(x['edges_complete'] is False for x in g['sources']), layout
+    assert sorted(x['sha256'] for x in g['sources'] if x['context'] == 'unknown') == sorted(digests), layout
+    assert sorted(x['sha256'] for x in g['sources'] if x['context'] == 'commonjs') == sorted(digests[:count]), layout
+    assert g['missing_main'] is (count == 0), layout
+    override = "ep_choose() remained strict (chosen=none," in err
+    assert override == (layout == 'explicit'), (layout, err)
+    if not count:
+        assert g['main_source_index'] is None and 'edges_followed=' not in err and 'frontier:' not in err, err
+        return
+    main = g['sources'][g['main_source_index']]
+    assert main['root'] and main['sha256'] == digests[0] and main['context'] == 'commonjs', layout
+    packed = layout == 'archive'
+    assert 'files=%d, edges_followed=%d, conflicts=0, hazard_skipped=0, skipped_unresolvable=%d, limit_hit=0)' % (
+        count, followed, int(packed)) in err, (layout, err)
+    frontier, = [json.loads(line.split('frontier: ', 1)[1]) for line in err.splitlines() if 'frontier: ' in line]
+    # For extensionless ./session, tree_path_exists_any rejects the intermediate
+    # MW_ASAR before the .js candidate check. The shared bucket does not imply a symlink.
+    assert frontier['local_unresolved']['count'] == 0, (layout, frontier)
+    assert frontier['refused_hazard_or_symlink'] == {
+        'count': int(packed), 'unique': int(packed), 'truncated': False,
+        'items': ['./session'] if packed else []}, (layout, frontier)
+
+check('directory', 3, 2)
+saved = os.path.join(tmp, 'layout-input')
+os.rename(directory, saved)
+with open(archive, 'wb') as out:
+    out.write(asar(index, blob.b))
+check('archive', 1, 0)
+os.unlink(archive)
+os.rename(saved, archive)
+os.symlink('app.asar', archive + '.unpacked')
+check('expanded', 0, 0)
+check('explicit', 3, 2)
+PY
+
 # 7. Strict bounded local-relative context propagation tests
 PROPAPP="$D/Prop.app"
 PRES="$PROPAPP/Contents/Resources/app"

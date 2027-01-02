@@ -200,7 +200,16 @@ usage() {
   rc=0; "$E" "$@" >"$OUT/usage.sum" 2>"$OUT/usage.err" || rc=$?
   refused usage 2 'usage: drydock-electron analyze'
 }
-usage; usage convert x; usage analyze; usage analyze a b; usage analyze --mode strict "$A/plain/Sample.app"
+usage; usage convert x; usage analyze; usage analyze a b; usage analyze --mode; usage analyze --mode other "$A/plain/Sample.app"
+usage analyze --mode strict --mode strict "$A/plain/Sample.app"
+rc=0; "$E" analyze --mode strict --report "$OUT/strict.json" -- "$A/plain/Sample.app" >"$OUT/strict.sum" 2>"$OUT/strict.err" || rc=$?
+[ "$rc" = 1 ] && [ ! -s "$OUT/strict.err" ] && cmp "$OUT/strict.sum" "$OUT/plain.sum" && same strict || bad strict "exit $rc or changed output"
+rc=0; "$E" analyze --mode strict "$A/not-electron/Sample.app" >/dev/null 2>&1 || rc=$?
+[ "$rc" = 4 ] || bad strict "unreadable app exit $rc"
+rc=0; "$E" analyze --mode strict --report "$T/none/strict.json" "$A/plain/Sample.app" >/dev/null 2>&1 || rc=$?
+[ "$rc" = 5 ] || bad strict "report error exit $rc"
+rc=0; "$E" analyze --mode strict "$A/plain/Sample.app" >&- 2>/dev/null || rc=$?
+[ "$rc" = 5 ] || bad strict "summary error exit $rc"
 usage analyze --report; usage analyze --report a --report b c; usage analyze ''
 rc=0; "$E" analyze -- "$A/plain/Sample.app" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 0 ] && ok "-- ends the options" || bad -- "exit $rc"

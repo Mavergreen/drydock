@@ -23,6 +23,14 @@ ec_about ec_describe(const ec_content *c);
 int  ec_release_known(const ec_content *c, const char *electron_version);
 int  ec_has_id(const ec_content *c, const char *inventory_id);
 
+typedef enum {
+    EC_INV_INVALID_VERSION, EC_INV_OUT_OF_RANGE, EC_INV_ABSENT,
+    EC_INV_UNAVAILABLE, EC_INV_UNVERIFIED, EC_INV_PARTIAL, EC_INV_FULL
+} ec_inventory_status;
+/* Check the version first. Between pinned releases use the earlier one's entry.
+ * ABSENT means no entry for this id at this version. UNAVAILABLE is a recorded status. */
+ec_inventory_status ec_inventory_lookup(const ec_content *c, const char *electron_version, const char *inventory_id);
+
 typedef struct { int major, minor, modules, napi; const char *floor, *cxx_product; } ec_node;
 /* requirements.json's node item for an app whose Node is of MAJOR: that major's, else the one with the highest major. */
 const ec_node *ec_node_for(const ec_content *c, int major);

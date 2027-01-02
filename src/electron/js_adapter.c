@@ -1,12 +1,13 @@
 /* js_adapter.c -- conservative Oxc 0.163.0 JSON/IPC adapter into eg_graph. */
 #include "electron/js_adapter.h"
+#include "electron/graph_internal.h"
 
 #include <CommonCrypto/CommonDigest.h>
 #include <jansson.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { EJA_MAX_JSON = 16u * 1024u * 1024u, EJA_MAX_SITES = 65536u, EJA_MAX_SPEC = 4096u };
+enum { EJA_MAX_JSON = 16u * 1024u * 1024u };
 
 static int mark_incomplete(eg_graph *g, size_t source_view, eja_result *out,
                            eja_status st) {
@@ -126,7 +127,7 @@ int eja_ingest_json(eg_graph *g, size_t source_view, const ej_loaded *bytes,
     }
 
     n = json_array_size(jsites);
-    if (n > EJA_MAX_SITES) {
+    if (n > EG_MAX_LOADER_SITES) {
         json_decref(root);
         return mark_incomplete(g, source_view, out, EJA_STATUS_RESOURCE);
     }
@@ -164,54 +165,26 @@ int eja_ingest_json(eg_graph *g, size_t source_view, const ej_loaded *bytes,
         }
     }
 
+    eg_loader_site *sites = n ? malloc(n * sizeof *sites) : NULL;
+    if (n && !sites) {
+        json_decref(root);
+        return EG_NOMEM;
+    }
     for (size_t i = 0; i < n; i++) {
         json_t *item = json_array_get(jsites, i);
         const char *kind = json_string_value(json_object_get(item, "kind"));
+        sites[i].start = (size_t)json_integer_value(json_object_get(item, "start"));
+        sites[i].end = (size_t)json_integer_value(json_object_get(item, "end"));
+        sites[i].call = call_for_kind(kind);
+        sites[i].subtype = subtype_for_kind(kind);
+    }
+    size_t accepted = 0;
+    int rc = n ? eg_add_loader_sites(g, source_view, bytes, sites, n, &accepted) : EG_ACCEPT;
+    free(sites);
+    for (size_t i = 0; i < accepted; i++) {
+        json_t *item = json_array_get(jsites, i);
+        const char *kind = json_string_value(json_object_get(item, "kind"));
         const char *bind = json_string_value(json_object_get(item, "binding"));
-        size_t a = (size_t)json_integer_value(json_object_get(item, "start"));
-        size_t b = (size_t)json_integer_value(json_object_get(item, "end"));
-        size_t slen = b - a;
-        char *spec;
-        eg_candidate cand;
-        eg_fact fact;
-        int rc;
-
-        if (slen > EJA_MAX_SPEC) {
-            /* Oversized literal stays conservative/unresolved without truncating. */
-            spec = strdup("<oversized-specifier>");
-        } else if (memchr(bytes->bytes + a, '\0', slen) != NULL) {
-            /* Avoid silent strdup truncation on embedded NUL bytes. */
-            spec = strdup("<binary-specifier>");
-        } else {
-            spec = malloc(slen + 1);
-            if (spec) {
-                memcpy(spec, bytes->bytes + a, slen);
-                spec[slen] = '\0';
-            }
-        }
-        if (!spec) {
-            json_decref(root);
-            return EG_NOMEM;
-        }
-        size_t target_view = ET_NONE;
-        /* Decision 2: bound, shadowed, and unresolved calls all remain
-         * EG_BIND_UNKNOWN until value flow and a resolver-plus-load rule exist. */
-        cand.specifier = spec;
-        cand.member = ET_NONE;
-        cand.binding = EG_BIND_UNKNOWN;
-        fact.start = a;
-        fact.end = b;
-        fact.call = call_for_kind(kind);
-        fact.subtype = subtype_for_kind(kind);
-        fact.candidate = &cand;
-        fact.n = 1;
-        rc = eg_add_context_fact(g, source_view, bytes, &fact, &target_view, 1);
-        free(spec);
-        if (rc != EG_ACCEPT) {
-            json_decref(root);
-            return rc == EG_NOMEM ? EG_NOMEM :
-                   mark_incomplete(g, source_view, out, EJA_STATUS_RESOURCE);
-        }
         out->sites_added++;
         if ((!strcmp(kind, "require") || !strcmp(kind, "require_resolve")) &&
             !strcmp(bind, "shadowed"))
@@ -229,6 +202,9 @@ int eja_ingest_json(eg_graph *g, size_t source_view, const ej_loaded *bytes,
     }
 
     json_decref(root);
+    if (rc != EG_ACCEPT)
+        return rc == EG_NOMEM ? EG_NOMEM :
+               mark_incomplete(g, source_view, out, EJA_STATUS_RESOURCE);
     out->status = EJA_STATUS_COMPLETE;
     out->coverage_closed = 0;
     /* Scratch Oxc output never closes edges_complete until full site coverage is proved. */

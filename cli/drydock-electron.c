@@ -1,9 +1,9 @@
 /*
  * drydock-electron -- what an Electron app is, and what stands in the way of converting it for OS X 10.9.
  *
- *   drydock-electron analyze [--report NEW_FILE] [--] APP
+ *   drydock-electron analyze [--mode strict] [--oxc-gate FILE] [--report NEW_FILE] [--] APP
  *     prints a summary, and with --report writes everything as RFC 8785 JSON to a new file. Exit 0 the app was
- *     inspected; 2 usage; 4 it couldn't be; 5 inspection work failed or output couldn't be written.
+ *     inspected; 1 strict analysis blocked; 2 usage; 4 it couldn't be; 5 inspection work failed or output couldn't be written.
  */
 /* platform: realpath and link under -std=c99: _XOPEN_SOURCE on glibc, _DARWIN_C_SOURCE keeps the rest visible on a Mac */
 #define _XOPEN_SOURCE 700
@@ -29,7 +29,7 @@
 #endif
 
 static int usage(void) {
-    fputs("usage: drydock-electron analyze [--report NEW_FILE] [--replace PATH=FILE]... [--] APP\n", stderr);
+    fputs("usage: drydock-electron analyze [--mode strict] [--oxc-gate FILE] [--report NEW_FILE] [--replace PATH=FILE]... [--] APP\n", stderr);
     return 2;
 }
 
@@ -102,11 +102,11 @@ static int write_report(const char *path, const uint8_t *b, size_t n) {
     return rc;
 }
 
-static int analyze(const char *app, const char *report, mw_replacement *replace, size_t nreplace) {
+static int analyze(const char *app, const char *report, const char *gate, mw_replacement *replace, size_t nreplace, int strict) {
     char dir[PATH_MAX], why[512];
     ec_content *content;
     ea_report r;
-    ea_opts o = {app, NULL, "drydock-electron " DRYDOCK_ELECTRON_VERSION, replace, nreplace};
+    ea_opts o = {app, NULL, "drydock-electron " DRYDOCK_ELECTRON_VERSION, replace, nreplace, gate};
     struct stat st;
     uint8_t *json = NULL;
     size_t n = 0;
@@ -142,6 +142,7 @@ static int analyze(const char *app, const char *report, mw_replacement *replace,
             rc = 5;
         }
     }
+    if (!rc && strict && ea_strict_blocked(&r)) rc = 1;
     free(json);
     ea_free(&r);
     ec_free(content);
@@ -149,14 +150,27 @@ static int analyze(const char *app, const char *report, mw_replacement *replace,
 }
 
 int main(int argc, char **argv) {
-    const char *report = NULL;
+    char gate_path[PATH_MAX];
+    const char *report = NULL, *gate = NULL;
     mw_replacement *replace = calloc((size_t)argc, sizeof *replace);
     size_t nreplace = 0;
-    int i = 2;
+    int i = 2, strict = 0;
     if (!replace) return 4;
     if (argc < 2 || strcmp(argv[1], "analyze")) { free(replace); return usage(); }
     for (; i < argc && argv[i][0] == '-'; i++) {
         if (!strcmp(argv[i], "--")) { i++; break; }
+        if (!strcmp(argv[i], "--mode") && !strict && i + 1 < argc && !strcmp(argv[i + 1], "strict")) {
+            strict = 1;
+            i++;
+            continue;
+        }
+        if (!strcmp(argv[i], "--oxc-gate") && !gate && i + 1 < argc) {
+            struct stat st;
+            if (!realpath(argv[++i], gate_path) || stat(gate_path, &st) ||
+                !S_ISREG(st.st_mode) || access(gate_path, X_OK)) goto bad;
+            gate = gate_path;
+            continue;
+        }
         if (!strcmp(argv[i], "--report") && !report && i + 1 < argc) { report = argv[++i]; continue; }
         if (!strcmp(argv[i], "--replace") && i + 1 < argc) {
             char *arg = strdup(argv[++i]), *eq = arg ? strchr(arg, '=') : NULL;
@@ -175,7 +189,7 @@ int main(int argc, char **argv) {
     }
     if (i + 1 == argc && *argv[i]) {
         qsort(replace, nreplace, sizeof *replace, replacement_order);
-        int rc = analyze(argv[i], report, replace, nreplace);
+        int rc = analyze(argv[i], report, gate, replace, nreplace, strict);
         for (size_t j = 0; j < nreplace; j++) { free((char *)replace[j].address); free((char *)replace[j].file); }
         free(replace);
         return rc;

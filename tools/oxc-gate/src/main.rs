@@ -3,6 +3,8 @@
 //! unwrapped source. Input is capped at 2 MiB (`DEFAULT_LIMIT` / `MAX_LIMIT`, matching
 //! the measured ~27x peak RSS vs 64 MiB budget); `PARSER_MAX_BYTES` may only lower the
 //! cap for tests. Never executes JavaScript.
+mod uses;
+
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs::OpenOptions;
@@ -838,44 +840,35 @@ fn check_cjs_wrapper(scoping: &Scoping) -> Option<&'static str> {
     None
 }
 
-fn run() -> Result<i32, i32> {
-    let args: Vec<String> = env::args().collect();
-    if args.len() != 3 || (args[2] != "script" && args[2] != "module") {
-        emit("resource", &[]);
-        return Ok(2);
-    }
-    let module_mode = args[2] == "module";
+fn read_source(path: &std::ffi::OsStr) -> Result<Vec<u8>, &'static str> {
     let limit = match env::var_os("PARSER_MAX_BYTES") {
         Some(os) => match os.to_str().and_then(|s| s.parse::<u64>().ok()) {
             Some(v) if v <= MAX_LIMIT => v,
-            _ => {
-                emit("resource", &[]);
-                return Ok(2);
-            }
+            _ => return Err("resource"),
         },
         None => DEFAULT_LIMIT,
     };
     let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(O_NONBLOCK)
-        .open(&args[1])
-        .map_err(|_| 2)?;
-    let meta = file.metadata().map_err(|_| 2)?;
+        .open(path)
+        .map_err(|_| "unread")?;
+    let meta = file.metadata().map_err(|_| "unread")?;
     if !meta.file_type().is_file() || meta.size() > limit {
-        emit("resource", &[]);
-        return Ok(2);
+        return Err("resource");
     }
     let mut bytes = Vec::with_capacity(meta.size() as usize);
-    if file.by_ref().take(limit + 1).read_to_end(&mut bytes).is_err()
-        || bytes.len() as u64 > limit
-    {
-        emit("resource", &[]);
-        return Ok(2);
+    file.by_ref()
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "unread")?;
+    if bytes.len() as u64 > limit {
+        return Err("resource");
     }
-    let Ok(source) = std::str::from_utf8(&bytes) else {
-        emit("resource", &[]);
-        return Ok(2);
-    };
+    Ok(bytes)
+}
+
+fn loaders(source: &str, module_mode: bool) -> u8 {
     let allocator = Allocator::default();
     let mode = if module_mode {
         SourceType::mjs()
@@ -885,21 +878,21 @@ fn run() -> Result<i32, i32> {
     let parsed = Parser::new(&allocator, source, mode).parse();
     if parsed.fatal_error || !parsed.diagnostics.is_empty() {
         emit("invalid", &[]);
-        return Ok(1);
+        return 1;
     }
     let sem = SemanticBuilder::new()
         .with_check_syntax_error(true)
         .build(&parsed.program);
     if !sem.diagnostics.is_empty() {
         emit("invalid", &[]);
-        return Ok(1);
+        return 1;
     }
     let scoping = sem.semantic.scoping();
     if !module_mode
         && let Some(status) = check_cjs_wrapper(scoping)
     {
         emit(status, &[]);
-        return Ok(1);
+        return 1;
     }
     let mut eval_var_scopes = HashSet::new();
     if !module_mode {
@@ -923,15 +916,46 @@ fn run() -> Result<i32, i32> {
         .sites
         .sort_by_key(|s| (s.start, s.end, s.kind));
     emit("complete", &collector.sites);
-    Ok(0)
+    0
+}
+
+fn run_loaders() -> u8 {
+    // Keep the legacy argument decoder and input failure mapping unchanged.
+    let args: Vec<String> = env::args().collect();
+    if args.len() != 3 || (args[2] != "script" && args[2] != "module") {
+        emit("resource", &[]);
+        return 2;
+    }
+    let Ok(bytes) = read_source(args[1].as_ref()) else {
+        emit("resource", &[]);
+        return 2;
+    };
+    let Ok(source) = std::str::from_utf8(&bytes) else {
+        emit("resource", &[]);
+        return 2;
+    };
+    loaders(source, args[2] == "module")
+}
+
+fn run_uses(path: &std::ffi::OsStr, mode: &std::ffi::OsStr) -> u8 {
+    if mode != "script" && mode != "module" {
+        return uses::emit_error("resource");
+    }
+    let bytes = match read_source(path) {
+        Ok(bytes) => bytes,
+        Err(status) => return uses::emit_error(status),
+    };
+    let Ok(source) = std::str::from_utf8(&bytes) else {
+        return uses::emit_error("unread");
+    };
+    uses::query(source, mode == "module")
 }
 
 fn main() -> ExitCode {
-    match run() {
-        Ok(code) => ExitCode::from(code as u8),
-        Err(code) => {
-            emit("resource", &[]);
-            ExitCode::from(code as u8)
-        }
+    let args: Vec<_> = env::args_os().collect();
+    if args.len() == 4 && args[3] == "--uses" {
+        ExitCode::from(run_uses(&args[1], &args[2]))
+    } else {
+        ExitCode::from(run_loaders())
     }
 }

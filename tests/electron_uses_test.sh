@@ -1,0 +1,618 @@
+#!/bin/sh
+# platform: host-agnostic
+# Analyze synthetic sources as data. The only executable supplied is our gate.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+d=$(mktemp -d "${TMPDIR:-/tmp}/electron-uses.XXXXXX")
+trap 'rm -rf "$d"' EXIT
+mkdir -p "$d/bin"
+cp "$DRYDOCK_ELECTRON" "$d/bin/drydock-electron"
+for t in electron loads objc resources; do
+    mkdir -p "$d/share/drydock/$t"
+    ln -s "$root/reference/$t" "$d/share/drydock/$t/reference"
+done
+sh "$root/tests/electron/make-app.sh" "$d" dir plain dir-no-pair no-fuses fuses-set
+python3 -B - "$d" "$DRYDOCK_OXC_GATE" <<'PY'
+import hashlib, json, pathlib, subprocess, sys
+d,gate=map(pathlib.Path,sys.argv[1:])
+cli=d/'bin/drydock-electron'
+def run(name,kind,parser=gate):
+    report=d/(name+'.json')
+    args=[str(cli),'analyze','--report',str(report)]
+    if parser: args.extend(['--oxc-gate',str(parser)])
+    # These scans start dozens or hundreds of parsers in the Linux VM.
+    timeout=300 if name in ('order','unknown-entry','batch','batch-over') else 60
+    p=subprocess.run(args+[str(d/kind/'Sample.app')],stdout=subprocess.PIPE,timeout=timeout,check=True)
+    raw=report.read_bytes()
+    obj=json.loads(raw)
+    assert raw==json.dumps(obj,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()
+    assert 'javascript-not-read' in [x['code'] for x in obj['findings']]
+    if not parser:
+        assert 'static_analysis' not in obj
+        return
+    result=obj['static_analysis']
+    if obj['fuses'] is None:
+        assert 'fuses' not in result['app']
+    else:
+        assert result['app']['fuses']==obj['fuses']
+    assert result['coverage_closed'] is False and b'incomplete' in p.stdout
+    return obj
+source=d/'dir/Sample.app/Contents/Resources/app'
+# Three compact sets of spans can point at more than 2 MiB of literal text.
+def large_window(n):
+    props=','.join("p%d:'%s'"%(i,'a'*4096) for i in range(n))
+    return "const ns=require('electron');new ns.BrowserWindow({webPreferences:{"+props+"}});"
+for name in ('main.js','second.js','third.js'):
+    (source/name).write_text(large_window(255))
+(source/'later').mkdir()
+(source/'later/pre.js').write_text("const e=require('electron');new e.BrowserWindow({webPreferences:{preload:'/p.js'}});")
+large=run('literals','dir')['static_analysis']['sources']
+assert len(large)==4
+wins=[s['uses'][0]['window'] for s in large[:3]]
+assert [len(w['writes']) for w in wins]==[255,255,255]
+assert [sum('value' in x for x in w['writes']) for w in wins]==[255,255,2]
+assert [w['strings_omitted'] for w in wins]==[0,0,253]
+assert wins[2]['writes'][-1]=={'index':254}
+after=large[3]['uses'][0]['window']
+assert after['strings_omitted']==1 and after['writes']==[{'index':0}]
+assert after['projection_status']=='partial' and 'preload' not in after['projection']
+for name in ('second.js','third.js','later/pre.js'):
+    (source/name).unlink()
+# Count nested references against the scan limit, including unknown contexts.
+batch=b"const e=require('electron');const w=new e.BrowserWindow();"+b"send(w);"*1023
+siblings=[source/('batch%02d.js'%n) for n in range(64)]
+callback_batch=(b"const e=require('electron');e.app.on('web-contents-created',(ev,c)=>{"
+                b"c.on('will-attach-webview',(evt,p,q)=>{if(stop){evt.preventDefault();return;}"
+                +b"p.x=false;"*1022+b"});});")
+for i,path in enumerate([source/'main.js']+siblings):
+    path.write_bytes(callback_batch if i%2 else batch)
+# The main's single require site also consumes one slot.
+(source/'main.js').write_bytes(batch[:-8])
+boundary=run('batch','dir')['static_analysis']
+assert boundary['parsed']==64 and boundary['omitted']==1 and boundary['use_count']==64
+for s in boundary['sources']:
+    row,=s['uses']
+    obj=row.get('instance') or row['web_contents_created']
+    if 'instance' in row:
+        assert len(obj['references'])==(1022 if s['context']=='main' else 1023)
+    else:
+        ref,=obj['references']
+        assert len(ref['guest_writes']['items'])==1022
+del boundary
+(source/'main.js').write_bytes(batch[:-16])
+over=run('batch-over','dir')['static_analysis']
+assert over['parsed']==64 and over['failed']==1 and over['use_count']==64
+assert over['sources'][-1]['status']=='budget' and over['sources'][-1]['uses']==[]
+del over
+for path in siblings:
+    path.unlink()
+main=b"const ns=require('electron');ns.app.quit();new ns.BrowserWindow({webPreferences:{sandbox:true}});ns.app.on('ready',f);ns.ipcMain.on('ready',f);ns.BrowserWindow.on('closed',f);ns.app.commandLine.appendSwitch('class','Paseo');"
+main+=b"""
+ns.app.commandLine.appendSwitch();
+ns.app.commandLine.appendArgument();
+ns.app.commandLine.appendSwitch(envName,envValue);
+ns.app.commandLine.appendSwitch('no-value');
+ns.app.commandLine.appendSwitch('unknown',maybe);
+ns.app.commandLine.appendSwitch('eq=name','x');
+ns.app.commandLine.appendArgument('--first=a=b');
+ns.app.commandLine.appendArgument('-second');
+ns.app.commandLine.appendArgument('document.txt');
+ns.app.commandLine.appendSwitch('spread',...rest);
+ns.app.commandLine.appendSwitch(...rest,'ignored');
+ns.app.commandLine.appendSwitch('count',5);
+ns.app.commandLine.appendSwitch('debug',false);
+ns.app.commandLine.appendSwitch('empty',null);
+ns.app.commandLine.appendSwitch('uncertain',undefined);
+ns.app.commandLine.appendSwitch('class','Paseo');
+"""
+(source/'main.js').write_bytes(main)
+(source/'other.mjs').write_bytes(b"import {app} from 'electron';app.quit();")
+(source/'bad.js').write_bytes(b'const x = ;')
+(source/'big.js').write_bytes(b' '*(2*1024*1024+1))
+(source/'nul.js').write_bytes(
+    b"const e=require('electron');new e.BrowserWindow({'a\x00b':0});"
+    b"e.app.commandLine.appendArgument('a\x00b');"
+    b"e.protocol.registerSchemesAsPrivileged([{scheme:'a\x00b',privileges:{'a\x00b':true,a:true}}]);")
+# Preserve escaped parent status while linking callback-local references.
+handler=b"""import {app as a} from 'electron';
+pass(a);
+a.on('web-contents-created',(ev,c)=>{
+    pass(c);
+    c.on('other', listener);
+    function shadow(c){ c.on('will-attach-webview',()=>{}) }
+    c.on('will-attach-webview',event=>{event.preventDefault()});
+});
+"""
+(source/'callback.mjs').write_bytes(handler)
+(source/'main.js').write_bytes(
+    b"const e=require('electron');e.app.on('web-contents-created',function(ev,c){"
+    b"c.on('will-attach-webview',()=>{});});")
+callback_report=run('callbacks','dir')
+hooks=callback_report['static_analysis']
+guests=[f for f in callback_report['findings'] if f['code']=='guest-class-unenforced']
+assert len(guests)==2 and all(f['outcome']=='unresolved' for f in guests)
+assert 'web_contents_created' not in hooks['app'] and 'will_attach_webview' not in hooks['app']
+direct,=hooks['sources'][0]['uses']
+assert direct['disposition']=='attributed'
+assert direct['event_inventory'][0]['id']=='event:app.web-contents-created'
+linked,=direct['web_contents_created']['references']
+assert linked['kind']=='will-attach-webview'
+escaped=next(s for s in hooks['sources'] if s['path'].endswith('/callback.mjs'))
+row=escaped['uses'][-1]
+assert row['reason']=='namespace_escape' and row['disposition']=='unresolved'
+assert row['inventory']==[] and 'event_inventory' not in row
+refs=row['web_contents_created']['references']
+assert [r['kind'] for r in refs]==['escape','unresolved','will-attach-webview']
+assert 'rejection' not in linked
+reject=refs[-1]['rejection']
+assert handler[slice(*reject['call_span'])]==b'event.preventDefault()'
+assert handler[slice(*reject['binding_span'])]==b'event'
+assert reject['condition_span'] is None and reject['return_span'] is None
+assert 'event_inventory' not in refs[-1]
+assert linked['guest_gate']==refs[-1]['guest_gate']=='no-class'
+(source/'callback.mjs').unlink()
+instances=b"""const ns=require('electron');
+const w=new ns.BrowserWindow(opts);
+send(w);
+w.webContents.on('will-attach-webview',(e,p,q)=>{if(!allow(q.src)){e.preventDefault();return;}if(q.x)log(q.x);p.x=true;delete q.y;delete p.x;p.x=false;p.z=(true);p.preload=get()});
+if(dev) w.loadURL(url); else w.loadURL(makeURL());
+function other(w){w.loadURL(shadow)}
+"""
+(source/'main.js').write_bytes(instances)
+(source/'helper.js').write_bytes(instances.replace(b'const w=',b'let w='))
+links=run('links','dir')['static_analysis']
+assert links['use_count']==sum(len(s['uses']) for s in links['sources']) and not links['coverage_closed']
+assert 'will_attach_webview' not in links['app']
+other=next(s for s in links['sources'] if s['path'].endswith('/helper.js'))
+assert other['context'] is None
+partial=other['uses'][0]['instance']['references']
+assert 'event_inventory' not in partial[1]
+assert 'api:BrowserWindow#loadURL' in partial[2]['inventory'][0]['candidates']
+(source/'helper.js').unlink()
+win,=links['sources'][0]['uses']
+assert win['options'] is None and win['creation_gate']=='missing-fixtures'
+refs=win['instance']['references']
+assert [r['kind'] for r in refs]==['escape','will-attach-webview','loadURL','loadURL']
+assert 'inventory' not in refs[0]
+reject=refs[1]['rejection']
+assert instances[slice(*reject['condition_span'])]==b'!allow(q.src)'
+assert instances[slice(*reject['return_span'])]==b'return;'
+assert instances[slice(*reject['call_span'])]==b'e.preventDefault()'
+writes=refs[1]['guest_writes']
+assert instances[slice(*writes['intervening_span'])]==b'if(q.x)log(q.x);'
+ops=writes['items']
+assert [x['key'] for x in ops]==['x','y','x','x','z','preload']
+assert [x['op'] for x in ops]==['assign','delete','delete','assign','assign','assign']
+assert [x['target'] for x in ops]==['preferences','params']+['preferences']*4
+assert ops[0]['value'] is True and ops[3]['value'] is False
+assert all('value' not in ops[i] for i in [1,2,4,5])
+assert [x['value_kind'] for x in ops]==['boolean',None,None,'boolean','dynamic','dynamic']
+assert 'rejection' not in refs[2]
+assert refs[1]['property_inventory'][0]['id']=='api:BrowserWindow#webContents'
+assert refs[1]['event_inventory'][0]['id']=='event:WebContents#will-attach-webview'
+for ref,arg in zip(refs[2:],(b'url',b'makeURL()')):
+    assert ref['inventory'][0]['id']=='api:BrowserWindow#loadURL'
+    assert instances[slice(*ref['arguments'][0])]==arg
+# A listener can describe a possible guest even when attachment is unproved.
+guest=b"""const e=require('electron');
+const w=new e.BrowserWindow({});
+w.webContents.on('will-attach-webview',(ev,p,q)=>{
+ if(stop){ev.preventDefault();return;}
+ p.images=false; delete p.preload; delete q.preload;
+ p.additionalArguments=f();p.affinity=true;p.unknown=true;
+});
+w.webContents.on('will-attach-webview',e=>{e.preventDefault()});
+"""
+for kind in ('dir','dir-no-pair'):
+    (d/kind/'Sample.app/Contents/Resources/app/main.js').write_bytes(guest)
+    result=run('guest-'+kind,kind)
+    findings=[f for f in result['findings'] if f['code']=='guest-class-unenforced']
+    assert len(findings)==1 and findings[0]['outcome']=='unresolved' and findings[0]['if_used']=='unsupported'
+    assert 'byte %d'%guest.index(b'w.webContents') in findings[0]['why']
+    attach,cancel=result['static_analysis']['sources'][0]['uses'][0]['instance']['references']
+    for ref in (attach,cancel):
+        assert ref['guest_gate']=='no-class'
+        assert ref['guest_partition_rule']==('preferences' if kind=='dir' else None)
+    assert cancel['rejection']['condition_span'] is None and 'guest_writes' not in cancel
+    items=attach['guest_writes']['items']
+    assert [i.get('preference_class') for i in items]==(
+        ['isolation','constrained',None,'inert',None,None] if kind=='dir' else [None]*6)
+    assert 'preference_class' not in items[2] and 'value' not in items[1]
+    assert 'will_attach_webview' not in result['static_analysis']['app']
+# web-contents-created listener carries the same guest annotations, and
+# multiple listener sites in one file still emit one finding at the first site.
+guest_cb=b"""const e=require('electron');
+e.app.on('web-contents-created',(ev,c)=>{
+ c.on('will-attach-webview',(e2,p,q)=>{
+  if(stop){e2.preventDefault();return;}
+  p.images=false; delete p.preload; delete q.preload; p.affinity=true;
+ });
+});
+e.app.on('web-contents-created',(ev,c)=>{
+ c.on('will-attach-webview',e2=>{e2.preventDefault()});
+});
+"""
+(d/'dir/Sample.app/Contents/Resources/app/main.js').write_bytes(guest_cb)
+cb_result=run('guest-cb','dir')
+cb_findings=[f for f in cb_result['findings'] if f['code']=='guest-class-unenforced']
+assert len(cb_findings)==1 and cb_findings[0]['if_used']=='unsupported'
+assert 'byte %d'%guest_cb.index(b'c.on(') in cb_findings[0]['why']
+cb_ref,=cb_result['static_analysis']['sources'][0]['uses'][0]['web_contents_created']['references']
+assert cb_ref['guest_gate']=='no-class' and cb_ref['guest_partition_rule']=='preferences'
+assert [i.get('preference_class') for i in cb_ref['guest_writes']['items']]==['isolation','constrained',None,None]
+# An earlier escape ref must not move the finding offset off the listener.
+(d/'dir/Sample.app/Contents/Resources/app/main.js').write_bytes(instances)
+link_report=run('links-guest','dir')
+lg=[f for f in link_report['findings'] if f['code']=='guest-class-unenforced']
+assert len(lg)==1 and 'byte %d'%instances.index(b'w.webContents.on(') in lg[0]['why']
+windows=b"""const ns=require('electron');
+new ns.BrowserWindow({...x,webPreferences:{preload:resolve(),nodeIntegration:false,webviewTag:true}});
+new ns.BrowserWindow({webPreferences:{sandbox:false},...x});
+new ns.BrowserWindow({webPreferences:{sandbox:false,...x,sandbox:true,preload:'/a'}});
+new ns.BrowserWindow({webPreferences:{preload:'/old'},webPreferences:{sandbox:true,preload:'/new'}});
+new ns.BrowserWindow({webPreferences:{get preload(){return '/getter'}}});
+new ns.BrowserWindow(opts);
+new ns.BrowserWindow({show:false});
+new ns.BrowserWindow({webPreferences:{__proto__:x,preload:'/known'}});
+new ns.BrowserWindow({webPreferences:{sandbox:true,...x}});
+new ns.BrowserWindow({webPreferences:{contextIsolation:true,unknownPreference:true}});
+new ns.BrowserWindow({webPreferences:{preload:null}});
+new ns.BrowserWindow({webPreferences:{['sandbox']:false}});
+"""
+(source/'main.js').write_bytes(windows)
+rows=run('windows','dir')['static_analysis']['sources'][0]['uses']
+assert len(rows)==12
+w=[r['window'] for r in rows]
+assert w[0]['unknown_options'] and w[0]['web_preferences']==1
+assert w[0]['preload']==0 and 'value' not in w[0]['writes'][0]
+assert [x.get('value') for x in w[0]['writes']]==[None,False,True]
+assert w[1]['web_preferences']=='unknown' and w[1]['preload']=='unknown'
+assert w[2]['unknown_preferences'] and w[2]['writes']==[{'index':2,'value':True},{'index':3,'value':'/a'}]
+assert w[2]['projection'] is None and w[2]['preload']==3
+assert w[3]['web_preferences']==1 and w[3]['projection']['preload']=='/new'
+assert w[3]['projection']['sandbox'] is True
+assert w[4]['preload']==0 and 'value' not in w[4]['writes'][0]
+assert w[5]['web_preferences']=='unknown' and w[5]['projection'] is None
+assert w[6]['web_preferences']=='absent' and w[6]['preload']=='absent'
+assert w[7]['unknown_preferences'] and w[7]['projection'] is None
+assert w[8]['writes']==[] and w[8]['preload']=='unknown'
+assert w[9]['projection_status']=='unknown-name'
+assert w[10]['writes']==[{'index':0,'value':None}]
+assert w[11]['unknown_preferences'] and w[11]['preload']=='unknown'
+(source/'main.js').write_bytes(main)
+run('old','dir',None)
+report=run('one','dir')
+assert report==run('two','dir')
+strict=d/'strict.json'
+check=subprocess.run([cli,'analyze','--mode','strict','--report',strict,'--oxc-gate',gate,d/'dir/Sample.app'],
+                     stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=60)
+assert check.returncode==1 and not check.stderr and strict.read_bytes()==(d/'one.json').read_bytes()
+assert b'BrowserWindow' in check.stdout and b'scheme' in check.stdout
+blocked=[f for f in report['findings'] if f['code']=='window-class-unenforced']
+assert len(blocked)==2 and all(f['outcome']=='unresolved' and f['if_used']=='unsupported' for f in blocked)
+assert any(f['place'].endswith('/main.js') and ('byte %d'%main.index(b'new ns.BrowserWindow')) in f['why'] for f in blocked)
+assert not any(f['code']=='window-defaults-missing' for f in report['findings'])
+assert report['unread']['javascript']==5
+a=report['static_analysis']
+files={s['path'].split('/')[-1]:s for s in a['sources']}
+assert set(files)=={'main.js','other.mjs','bad.js','big.js','nul.js'}
+assert a['omitted']==0 and files['bad.js']['status']=='invalid' and files['big.js']['status']=='resource'
+opt,arg,reg=files['nul.js']['uses']
+assert opt['options']['properties'][0]['key']=='a\x00b'
+assert arg['command_line']['argument']['text']=='a\x00b'
+item=reg['schemes']['items'][0]
+assert item['requested_privileges'] is None
+assert item['scheme']['name']=='a\x00b' and item['privileges']['enabled']==['a','a\x00b']
+m=files['main.js']
+assert m['context']=='main' and m['mode']=='script' and m['sha256']==hashlib.sha256(main).hexdigest()
+call,ctor,event,ipc,cls,cmd,*extra=m['uses']
+items=['class=Paseo','undefined=',False,None,'no-value=','unknown',None,'first=a=b','second=',False,
+       'spread',None,'count=5','debug=false','empty=null','uncertain','class=Paseo']
+assert [r['command_line']['switch_item'] for r in [cmd]+extra]==items
+assert a['app']['switches']==sorted(set(x for x in items if isinstance(x,str)))+[None]
+assert arg['command_line']['switch_item'] is False
+assert event['event_inventory'][0]['id']=='event:app.ready'
+assert 'event_inventory' not in ipc
+assert 'event_inventory' not in cls,cls
+assert cmd['inventory']==[] and cmd['command_line']['property_inventory'][0]['id']=='api:app.commandLine'
+assert cmd['command_line']['inventory'][0]['id']=='api:CommandLine#appendSwitch'
+assert main[call['start']:call['end']]==b'ns.app.quit()'
+assert call['inventory'][0]['id']=='api:app.quit' and call['inventory'][0]['status']=='unverified'
+assert ctor['inventory'][0]['id']=='api:BrowserWindow' and ctor['creation_gate']=='missing-fixtures'
+assert ctor['options']['properties'][0]['key']=='webPreferences'
+other=files['other.mjs']
+assert other['context'] is None and other['mode']=='module'
+assert 'api:app.quit' in other['uses'][0]['inventory'][0]['candidates']
+assert run('no-fuses','no-fuses')['fuses'] is None
+assert any(x.endswith('=removed') for x in run('removed','fuses-set')['fuses'])
+packed=run('packed','plain')['static_analysis']
+assert packed['app']['scheme_privileges']==[None]
+assert packed['sources'][0]['status']=='parsed' and packed['app']['switches']==[None]
+p=d/'dir-no-pair/Sample.app/Contents/Resources/app/main.js'
+p.write_bytes(main)
+unknown_report=run('unknown','dir-no-pair')
+assert any(f['code']=='window-defaults-missing' for f in unknown_report['findings'])
+unknown_version=unknown_report['static_analysis']['sources'][0]['uses']
+assert unknown_version[0]['inventory']==[]
+assert unknown_version[1]['window']['projection_status']=='no-defaults'
+stub=d/'mismatch'
+stub.write_text('#!/bin/sh\necho \'{"status":"parsed","coverage_closed":false,"uses":[]}\'\nexit 1\n')
+stub.chmod(0o700)
+assert run('bad-gate','plain',stub)['static_analysis']['sources'][0]['status']=='gate-error'
+# A complete request is one whole set. A name cannot prove scheme origin.
+(source/'main.js').write_bytes(b"""
+const e = require('electron');
+const route='paseo';
+e.protocol.registerSchemesAsPrivileged([
+  {scheme:route,privileges:{standard:true,secure:true,supportFetchAPI:true}},
+  other,
+  {scheme:'empty',privileges:{standard:false}},
+  {scheme:'https',privileges:{codeCache:true,standard:true,secure:true,supportFetchAPI:true}},
+  {scheme:'unknown',privileges:{secure:dynamic}},
+  {scheme:'missing'},
+  {scheme:'opaque',privileges:{secure:true,...more}},
+  {scheme:'dupe',privileges:{secure:true,secure:false}}
+]);""")
+scheme_report=run('scheme-requests','dir')
+origin=[f for f in scheme_report['findings'] if f['code']=='scheme-origin-unresolved' and f['place'].endswith('/main.js')]
+assert len(origin)==1 and origin[0]['outcome']=='unresolved' and origin[0]['if_used'] is None
+requests=scheme_report['static_analysis']
+registration=requests['sources'][0]['uses'][0]['schemes']
+assert registration['unresolved']
+assert [x['requested_privileges'] for x in registration['items']]==[
+    'secure+standard+supportFetchAPI',None,'none','codeCache+secure+standard+supportFetchAPI',
+    None,None,None,None]
+assert requests['app']['scheme_privileges']==[None]
+# A sibling spelling does not prove runtime preload or process context.
+(source/'bridge.js').write_text('/* sibling */')
+for syntax,mode,head,ctor,val in [
+    ('helper_join','commonjs',"""const ns=require('electron');
+function pick(){return api.default.join(__dirname,'bridge.js');}""",'ns.BrowserWindow','pick()'),
+    ('dirname_template','module',"import {BrowserWindow} from 'electron';",'BrowserWindow','`${__dirname}/bridge.js`')]:
+    (source/'package.json').write_text(json.dumps({'main':'main.js','type':mode}))
+    prefs='webPreferences:{preload:'+val+'}'
+    opts=[prefs,'...early,'+prefs,prefs+',...late',prefs+',webPreferences:{}',
+          'webPreferences:{preload:'+val+',...unknown}',
+          'webPreferences:{preload:'+val+',preload:other}',
+          'webPreferences:{preload:other,preload:'+val+'}']
+    program=head+''.join('new '+ctor+'({'+o+'});' for o in opts)
+    (source/'main.js').write_text(program)
+    rows=run('preload-'+syntax,'dir')['static_analysis']['sources']
+    idx=next(i for i,r in enumerate(rows) if r['path'].endswith('/bridge.js'))
+    assert rows[idx]['context'] is None and rows[idx]['sha256']
+    wins=[r for r in rows[0]['uses'] if 'window' in r]
+    assert [r['window'].get('preload_path_match') for r in wins]==[idx,idx,None,None,None,None,idx]
+    p=wins[0]['options']['properties'][0]['web_preferences']['properties'][0]
+    expr=p['preload_expression']
+    assert p['value_kind']=='dynamic' and expr['kind']==syntax
+    assert program.encode()[slice(*expr['component_span'])]==b'bridge.js'
+    assert 'value' not in wins[0]['window']['writes'][0]
+    assert 'preload' not in (wins[0]['window']['projection'] or {})
+    assert not rows[0]['loader_graph']['coverage_closed']
+(source/'bridge.js').unlink()
+(source/'package.json').write_text('{"main":"main.js"}')
+# The second source can replace the entire webPreferences object.
+(source/'bridge.js').write_text('/* sibling */')
+for mode,head,ctor in [('module',"import {BrowserWindow} from 'electron';",'BrowserWindow'),
+                       ('commonjs',"const ns=require('electron');",'ns.BrowserWindow')]:
+    (source/'package.json').write_text(json.dumps({'main':'main.js','type':mode}))
+    body="""function open(opt = {}) {
+      let options = Object.assign({webPreferences:{
+        preload:`${__dirname}/bridge.js`,contextIsolation:true,
+        nodeIntegration:false, webSecurity:dynamic, disableBlinkFeatures:'Auxclick'
+      }},opt);
+      const size = options.width;
+      options.width = size;
+      return new CTOR(options);
+    }""".replace('CTOR',ctor)
+    (source/'main.js').write_text(head+body)
+    graph=run('assign-'+mode,'dir')['static_analysis']
+    rec=next(r for r in graph['sources'][0]['uses'] if r.get('owner')=='BrowserWindow')
+    assert rec['options'] is None
+    w=rec['window']
+    assert w['web_preferences']==w['preload']=='unknown' and w['writes']==[]
+    assert w['projection'] is None and 'preload_path_match' not in w
+    assigned=rec['assign_options']
+    assert len(assigned['references'])==2
+    initial=assigned['initial_preferences']
+    assert initial['web_preferences']==0 and initial['preload']==0
+    assert 'projection' not in initial and 'preload_path_match' not in initial
+    assert initial['writes']==[{'index':0},{'index':1,'value':True},
+        {'index':2,'value':False},{'index':3},{'index':4,'value':'Auxclick'}]
+    for name in ('binding_span','argument_span','source_span'):
+        assert (head+body).encode()[slice(*assigned[name])]==(b'opt' if name=='source_span' else b'options')
+(source/'bridge.js').unlink()
+(source/'package.json').write_text('{"main":"main.js"}')
+# A main view must use the same verified member bytes as the API pass.
+cjs=b"const e=require('electron');function f(require){require('./shadow')}require.resolve('./entry');import('./later');"
+esm=b"import {app} from 'electron';export {x} from './part.js';import('./later.js')"
+for name,text,expected in [
+    ('commonjs',cjs,[('require','bound'),('require','shadowed'),('require_resolve','bound'),('dynamic_import','unresolved')]),
+    ('module',esm,[('import','bound'),('export_from','bound'),('dynamic_import','unresolved')])]:
+    (source/'package.json').write_text(json.dumps({'main':'main.js','type':name}))
+    (source/'main.js').write_bytes(text)
+    result=run('loader-'+name,'dir')
+    assert 'piece3-graph-incomplete' in [f['code'] for f in result['findings']]
+    entries=result['static_analysis']['sources']
+    root=entries[0]
+    graph=root['loader_graph']
+    assert root['sha256']==hashlib.sha256(text).hexdigest()
+    assert graph['status']=='observed' and graph['context']==name and not graph['coverage_closed']
+    assert graph['unresolved_edges']==len(expected) and graph['unknown_origins']>=len(expected)
+    assert [(x['kind'],x['binding']) for x in graph['sites']]==expected
+    assert text[graph['sites'][0]['start']:graph['sites'][0]['end']]==b"'electron'"
+    assert all('loader_graph' not in x for x in entries[1:])
+    assert root['uses']==[] or all('loader_graph' not in row for row in root['uses'])
+(source/'package.json').write_text('{"main":"main.js"}')
+(source/'main.js').write_bytes(cjs)
+(source/'main.js').write_bytes(b"Reflect.apply(flag ? eval : Reflect.apply, null, []);(flag ? eval : require)(x)")
+mixed=run('duplicate-sites','dir')['static_analysis']
+edges=mixed['sources'][0]['loader_graph']
+assert edges['status']=='observed' and edges['unresolved_edges']==3 and mixed['omitted']==0
+assert [s['kind'] for s in edges['sites']]==['eval','eval','computed_require','eval']
+assert edges['sites'][0]==edges['sites'][1]
+(source/'main.js').write_bytes(cjs)
+# A valid use reply cannot make a contradictory loader exit successful.
+stub.write_text("""#!/bin/sh
+if [ "$3" = --uses ]; then
+  echo '{"status":"parsed","coverage_closed":false,"uses":[]}'
+else
+  echo '{"status":"complete","sites":[]}'
+  exit 1
+fi
+""")
+bad=run('mismatched-sites','dir',stub)['static_analysis']
+assert bad['sources'][0]['status']=='parsed' and bad['omitted']>0
+assert bad['sources'][0]['loader_graph']=={'status':'gate-error','coverage_closed':False,'sites':[]}
+
+for ext in ('json','node'):
+    (source/'package.json').write_text(json.dumps({'main':'other.'+ext}))
+    (source/('other.'+ext)).write_bytes(main)
+    entry=run('nonjs-'+ext,'dir')['static_analysis']['sources'][0]
+    assert entry['path'].endswith('other.'+ext) and entry['context'] is None
+    assert entry['status']=='unread' and entry['uses']==[]
+# Cross-reference only literal spelling in already scanned source paths.
+(source/'sub').mkdir()
+(source/'sub/helper.js').write_text("require('electron').app.quit()")
+for kind,program in [
+    ('commonjs',"""require('./sub/helper.js');require("./sub/helper.js");
+        function f(require){require('./sub/helper.js')}
+        require.resolve('./sub/helper.js');import('./sub/helper.js');
+        require('./sub/helper');require('./sub/Helper.js');require('./sub//helper.js');
+        require('./sub/../sub/helper.js');require('./sub/./helper.js');
+        require('./sub/h\\u0065lper.js');require('./big.js');require('./main.js');require('./bad.js');"""),
+    ('module',"""import './sub/helper.js';export * from './sub/helper.js';
+        import('./sub/helper.js');import './sub/helper.js?x';import './sub/helper.js#x';""")]:
+    (source/'package.json').write_text(json.dumps({'main':'main.js','type':kind}))
+    (source/'main.js').write_text(program)
+    rows=run('paths-'+kind,'dir')['static_analysis']['sources']
+    g=rows[0]['loader_graph']
+    idx=next(i for i,r in enumerate(rows) if r['path'].endswith('/sub/helper.js'))
+    assert rows[idx]['context'] is None and rows[idx]['sha256']
+    wanted=[{'site':i,'source':idx} for i in (0,1)]
+    if kind=='commonjs':
+        invalid=next(i for i,r in enumerate(rows) if r['path'].endswith('/bad.js'))
+        assert rows[invalid]['status']=='invalid' and rows[invalid]['sha256']
+        wanted.append({'site':len(g['sites'])-1,'source':invalid})
+    assert g['path_matches']==wanted
+    assert g['unresolved_edges']==len(g['sites']) and not g['coverage_closed']
+(source/'sub/helper.js').unlink()
+(source/'sub').rmdir()
+(source/'package.json').write_text('{"main":"missing.js"}')
+with (source/'huge.js').open('wb') as f:
+    f.truncate(64*1024*1024+1)
+entries=run('absent','dir')['static_analysis']['sources']
+assert all(e['context'] is None for e in entries)
+assert all(e.get('loader_graph',{}).get('status') in (None,'unqualified') for e in entries)
+assert any((e['path'] or '').endswith('huge.js') and e['status']=='resource' for e in entries)
+# A dependency tree may exhaust the file budget before adjacent helpers.
+(source/'huge.js').unlink()
+(source/'package.json').write_text('{"main":"src/entry.js"}')
+for sub in ('node_modules/example','src'):
+    (source/sub).mkdir(parents=True)
+(source/'src/entry.js').write_bytes(main)
+(source/'src/helper.js').write_bytes(main)
+for i in range(512):
+    (source/'node_modules/example'/('%03d.js'%i)).write_bytes(b'')
+order=run('order','dir')['static_analysis']
+assert len(order['sources'])==512 and order['omitted']==7,order['omitted']
+assert order['sources'][0]['path'].endswith('/src/entry.js')
+helper=order['sources'][1]
+assert helper['path'].endswith('/src/helper.js') and helper['context'] is None,helper['path']
+assert all('/node_modules/' not in s['path'] for s in order['sources'][:7])
+(source/'package.json').write_text('{"main":"missing.js","type":"module"}')
+(source/'src/helper.js').write_bytes(b"const alt=require('electron');alt.app.quit();alt.app.commandLine.appendSwitch('alt-only');")
+unknown=run('unknown-entry','dir')['static_analysis']
+assert unknown['omitted']==8 and unknown['sources'][0]['context'] is None
+assert all('/node_modules/' not in (s['path'] or '') for s in unknown['sources'][:8])
+helper=next(s for s in unknown['sources'] if (s['path'] or '').endswith('/src/helper.js'))
+assert helper['mode']=='module' and helper['uses']==[] and helper['context'] is None
+candidate=helper['script_candidate']
+assert 'loader_graph' not in candidate
+assert candidate['coverage_closed'] is False and candidate['status']=='parsed'
+assert 'api:app.quit' in candidate['uses'][0]['inventory'][0]['candidates']
+assert candidate['uses'][1]['command_line']['switch_item']=='alt-only='
+assert 'alt-only=' in unknown['app']['switches']
+assert unknown['use_count']==sum(len(s['uses']) for s in unknown['sources'])
+assert unknown['candidate_use_count']==sum(len(s.get('script_candidate',{}).get('uses',[])) for s in unknown['sources'])
+assert 'script_candidate' not in next(s for s in unknown['sources'] if (s['path'] or '').endswith('/other.mjs'))
+stub.write_text("""#!/bin/sh
+if [ "$2" = script ]; then echo invalid
+else echo '{"status":"parsed","coverage_closed":false,"uses":[]}'
+fi
+""")
+failed=run('bad-alternative','dir',stub)
+a=failed['static_analysis']
+last=a['sources'][-1]
+assert last['status']=='parsed' and last['script_candidate']['status']=='gate-error'
+assert a['omitted']>0 and a['parsed']+a['failed']+a['omitted']==failed['unread']['javascript']
+assert a['use_count']==a['candidate_use_count']==0
+# Exact-case unpacked ASAR JS files must bind their physical source and parse.
+import shutil, struct
+unpacked_app=d/'unpacked-asar/Sample.app'
+shutil.copytree(d/'dir/Sample.app',unpacked_app)
+res=unpacked_app/'Contents/Resources'
+shutil.rmtree(res/'app')
+pkg_bytes=b'{"main":"main.js"}'
+main_bytes=b"const e=require('electron');e.app.quit();"
+runner_bytes=b"const e=require('electron');e.app.getVersion();"
+asar_hdr=json.dumps({'files':{'package.json':{'size':len(pkg_bytes),'offset':'0'},
+    'main.js':{'size':len(main_bytes),'offset':str(len(pkg_bytes))},
+    'sub':{'files':{'runner.js':{'size':len(runner_bytes),'unpacked':True}}}}},separators=(',',':')).encode()
+pad=(4-len(asar_hdr)%4)%4
+padded=asar_hdr+b'\x00'*pad
+(res/'app.asar').write_bytes(struct.pack('<4I',4,len(padded)+8,len(padded)+4,len(asar_hdr))+padded+pkg_bytes+main_bytes)
+(res/'app.asar.unpacked/sub').mkdir(parents=True)
+(res/'app.asar.unpacked/sub/runner.js').write_bytes(runner_bytes)
+ur=run('unpacked-asar','unpacked-asar')['static_analysis']
+urow=next(s for s in ur['sources'] if s['path']=='Contents/Resources/app.asar/sub/runner.js')
+assert urow['status']=='parsed',urow
+assert urow['sha256']==hashlib.sha256(runner_bytes).hexdigest(),urow
+assert urow['uses'] and 'api:app.getVersion' in urow['uses'][0]['inventory'][0]['candidates'],urow['uses']
+# session.fromPartition emits one partition-unresolved finding per source
+# across both resolved main and unknown-context scripts; defaultSession does not.
+part_app=d/'partition-check/Sample.app'
+shutil.copytree(d/'dir/Sample.app',part_app)
+pdir=part_app/'Contents/Resources/app'
+for old in list(pdir.iterdir()):
+    if old.is_dir(): shutil.rmtree(old)
+    else: old.unlink()
+(pdir/'package.json').write_text('{"main":"main.js"}')
+pmain=b"const e=require('electron');e.session.defaultSession;e.session.fromPartition(a);e.session.fromPartition(b);"
+paux=b"const e=require('electron');e.session.fromPartition(x);e.session.fromPartition(y);"
+pneg=b"const e=require('electron');e.session.defaultSession;"
+(pdir/'main.js').write_bytes(pmain)
+(pdir/'aux.js').write_bytes(paux)
+(pdir/'neg.js').write_bytes(pneg)
+pr=run('partition-check','partition-check')
+assert pr['static_analysis']['parsed']==3 and pr['static_analysis']['failed']==0,pr['static_analysis']
+pfs=sorted((f['place'],f['why']) for f in pr['findings'] if f['code']=='partition-unresolved')
+assert len(pfs)==2,pfs
+assert pfs[0][0].endswith('/aux.js') and 'byte %d'%paux.index(b'e.session.fromPartition(x)') in pfs[0][1],pfs[0]
+assert pfs[1][0].endswith('/main.js') and 'byte %d'%pmain.index(b'e.session.fromPartition(a)') in pfs[1][1],pfs[1]
+assert all(f['outcome']=='unresolved' and f['if_used'] is None for f in pr['findings'] if f['code']=='partition-unresolved')
+# Advisory class_fit reports per-class compatibility from known projection
+# fields without claiming enforcement or suppressing window-class-unenforced.
+fit_app=d/'class-fit-check/Sample.app'
+shutil.copytree(d/'dir/Sample.app',fit_app)
+fdir=fit_app/'Contents/Resources/app'
+for old in list(fdir.iterdir()):
+    if old.is_dir(): shutil.rmtree(old)
+    else: old.unlink()
+(fdir/'package.json').write_text('{"main":"main.js"}')
+(fdir/'main.js').write_bytes(
+    b"const e=require('electron');new e.BrowserWindow({webPreferences:{"
+    b"sandbox:true,contextIsolation:true,nodeIntegration:false,"
+    b"nodeIntegrationInSubFrames:false,nodeIntegrationInWorker:false,"
+    b"allowRunningInsecureContent:false,webSecurity:true,webviewTag:true,preload:getP()}});")
+fr=run('class-fit-check','class-fit-check')
+assert any(f['code']=='window-class-unenforced' for f in fr['findings'])
+fw=fr['static_analysis']['sources'][0]['uses'][0]['window']
+assert fw['projection_status']=='partial'
+assert fw['class_fit']==[
+    {'enforced':False,'id':'A1-sandboxed','mismatch':['webviewTag'],'status':'excluded'},
+    {'enforced':False,'id':'A2-no-preload','mismatch':['webviewTag'],'status':'excluded'},
+    {'enforced':False,'id':'A3-webview-embedder','mismatch':[],'status':'possible'},
+],fw['class_fit']
+print('PASS static analysis, context, digest, spans, candidates, failure and legacy behavior')
+PY

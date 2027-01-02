@@ -3,6 +3,7 @@
  * copies of it made in a scratch directory. argv[1] is reference/electron; argv[2] tests/data/electron-hfs-names.tsv.
  */
 #include "electron/content.h"
+#include "electron/configuration.h"
 #include "electron/content_digests.h"
 #include "electron/hfsname.h"
 #include "sha256hex.h"
@@ -25,7 +26,7 @@ static void *need(void *p) { if (!p) { perror("electron_content_test"); exit(1);
 /* --- a copy of the content, whose files a test changes before it opens it --- */
 
 typedef struct { char name[64]; char *text; size_t n; char sha[65]; } file;
-typedef struct { file f[NMAX]; int n; } copy;
+typedef struct { file f[NMAX]; int n; ec_digest own[NMAX]; } copy;
 
 static const char *pinned_dir;
 
@@ -100,7 +101,7 @@ static void agree(copy *c, const char *name) {
 /* Writes C out and opens it: with the pinned table, or with one of C's own digests. Frees C. */
 static int open_copy(copy *c, int pinned, ec_content **out, char *why, size_t whysz) {
     char dir[] = "/tmp/drydock-electron-content.XXXXXX", path[256];
-    ec_digest own[NMAX];
+    ec_digest *own = c->own;
     int rc;
     need(mkdtemp(dir));
     snprintf(path, sizeof path, "%s/content", dir); mkdir(path, 0755);
@@ -147,6 +148,33 @@ static void refused(int line, copy *c, int pinned, const char *a, const char *b)
 #define REFUSED(c, pinned, a, b) refused(__LINE__, c, pinned, a, b)
 
 /* --- the tests --- */
+
+static void test_inventory(const ec_content *c) {
+    static const struct { const char *version, *id; ec_inventory_status expected; } cases[] = {
+        {"4.0.0", "api:BrowserWindow", EC_INV_UNVERIFIED},
+        {"4.0.1", "api:BrowserWindow", EC_INV_UNVERIFIED},
+        {"45.8.2", "api:BrowserWindow", EC_INV_UNVERIFIED},
+        {"4.0.0-beta.1", "api:BrowserWindow", EC_INV_OUT_OF_RANGE},
+        {"45.8.3", "api:BrowserWindow", EC_INV_OUT_OF_RANGE},
+        {"46.0.0-beta.1", "cap:nonsense", EC_INV_OUT_OF_RANGE},
+        {"", "cap:nonsense", EC_INV_INVALID_VERSION},
+        {"28.03.3", "api:BrowserWindow", EC_INV_INVALID_VERSION},
+        {"28.3.3", "cap:nonsense", EC_INV_ABSENT},
+        {"14.0.0-beta.1", "api:remote@renderer", EC_INV_UNVERIFIED},
+        {"14.0.0", "api:remote@renderer", EC_INV_ABSENT},
+        {"36.8.0-beta.1", "api:BrowserWindow#setAccentColor", EC_INV_ABSENT},
+        {"36.8.0", "api:BrowserWindow#setAccentColor", EC_INV_UNVERIFIED},
+        {"37.0.0", "api:BrowserWindow#setAccentColor", EC_INV_ABSENT},
+        {"37.2.1", "api:BrowserWindow#setAccentColor", EC_INV_ABSENT},
+        {"37.3.0", "api:BrowserWindow#setAccentColor", EC_INV_UNVERIFIED}
+    };
+    CHECK(!ec_release_known(c, "4.0.1") && ec_has_id(c, "api:remote@renderer"), "unversioned queries changed");
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        ec_inventory_status got = ec_inventory_lookup(c, cases[i].version, cases[i].id);
+        CHECK(got == cases[i].expected, "%s at %s: got %d, expected %d",
+              cases[i].id, cases[i].version, got, cases[i].expected);
+    }
+}
 
 static void test_answers(const ec_content *c) {
     static const struct { const char *v; size_t n; } fuses[] = {{"4.0.0", 0}, {"9.4.4", 0}, {"12.0.0-beta.1", 0},
@@ -245,6 +273,47 @@ static void test_names_that_are_not_utf8(const ec_content *c) {
         {"a\xF4\x90\x80\x80" "b", "a%F4%90%80%80b"}, {"a\xF8\x88\x80\x80\x80" "b", "a%F8%88%80%80%80b"},
         {"q\xCC\x81\xCC\xA3\xFFz", "q\xCC\xA3\xCC\x81%FFz"}};
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) NAME_IS(hn_stored(c, t[i][0]), t[i][1]);
+}
+
+static copy *with_inventory_edit(const char *old, const char *replacement) {
+    copy *c = fresh();
+    edit(get(c, "content/inventory.json"), old, replacement);
+    agree(c, "inventory.json");
+    return c;
+}
+
+static void test_inventory_copies(void) {
+    /* Synthetic status mappings only. The pinned inventory has only unverified entries. */
+    static const struct { const char *text; ec_inventory_status status; } cases[] = {
+        {"\"full\"", EC_INV_FULL}, {"\"partial\",\"notes\":\"fixture\"", EC_INV_PARTIAL},
+        {"\"unavailable\"", EC_INV_UNAVAILABLE}
+    };
+    static const char range[] = "[[\"44.9.0\",null]]";
+    static const char *const bad[] = {
+        "[]", "[[\"44.9.0\"]]", "[[\"44.9.0\",42]]", "[[\"4.0.1\",null]]",
+        "[[\"4.0.0\",\"4.0.0\"]]", "[[\"4.0.0\",null],[\"4.1.0\",null]]",
+        "[[\"4.0.0\",\"4.1.0\"],[\"4.1.0\",null]]"
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        copy *c = with_inventory_edit("\"unverified\"", cases[i].text);
+        ec_content *e = NULL;
+        char why[512];
+        CHECK(!open_copy(c, OWN, &e, why, sizeof why), "inventory status refused: %s", why);
+        if (e) {
+            CHECK(ec_inventory_lookup(e, "44.9.0", "api:AppShimHost") == cases[i].status, "wrong status %s", cases[i].text);
+            CHECK(ec_inventory_lookup(e, "44.8.0", "api:AppShimHost") == EC_INV_ABSENT, "status before range");
+        }
+        ec_free(e);
+        free_copy(c);
+    }
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
+        REFUSED(with_inventory_edit(range, bad[i]), OWN, "inventory.json", "invalid ranges");
+    REFUSED(with_inventory_edit("\"unverified\"", "\"other\""), OWN, "inventory.json", "invalid status");
+    REFUSED(with_inventory_edit("\"api:AppShimHost\"", "\"api:BrowserWindow\""), OWN, "inventory.json", "duplicate id");
+    REFUSED(with_inventory_edit("\"releases\":[\"4.0.0\"", "\"releases\":[\"4.1.0\""),
+            OWN, "inventory.json", "unordered release");
+    REFUSED(with_inventory_edit("\"releases\":[\"4.0.0\"", "\"releases\":[\"4.2.0\""),
+            OWN, "inventory.json", "unordered release");
 }
 
 static void test_refusals(void) {
@@ -348,6 +417,115 @@ static void test_two_nodes(void) {
     REFUSED(with_nodes(""), OWN, "content/requirements.json", "no node");
 }
 
+static const json_t *option_value(void *context, const eo_write *w) {
+    json_t **values = context;
+    return values[w->choice * 2 + w->branch + w->key];
+}
+
+static void test_ordered(const ec_content *content, json_t *app, json_t *handlers) {
+    const eo_key preload = {"preload",7}, opaque = {NULL,0}, node = {"nodeIntegration",15};
+    const eo_branch paths[] = {{&preload,1},{&preload,1}}, spread = {&opaque,1}, integration = {&node,1};
+    eo_choice choices[] = {{paths,2},{&spread,1},{&integration,1}};
+    json_t *absolute = need(json_string("/x.js")), *relative = need(json_string("relative"));
+    json_t *values[] = {absolute,absolute,NULL,NULL,json_true(),NULL};
+    ecf_ordered site = {"44.12.2","browser-window",app,handlers,choices,1,0,0,option_value,values};
+    ecm_answer a = ecf_classify_ordered(content, &site);
+    CHECK(a.outcome == ECM_SUPPORTED && !strcmp(a.id,"A1-sandboxed"), "same class across alternatives");
+    values[1] = relative;
+    CHECK(ecf_classify_ordered(content,&site).outcome == ECM_UNSUPPORTED, "incompatible branches");
+    site.count = 2;
+    CHECK(ecf_classify_ordered(content,&site).outcome == ECM_UNRESOLVED, "spread obscures earlier write");
+    site.count = 3;
+    CHECK(ecf_classify_ordered(content,&site).outcome == ECM_UNSUPPORTED, "later known incompatible write");
+    site.truncated = 1;
+    CHECK(ecf_classify_ordered(content,&site).outcome == ECM_UNRESOLVED, "unseen suffix");
+    json_object_set_new(app, "remote_package", json_true());
+    CHECK(ecf_classify_ordered(content,&site).outcome == ECM_UNSUPPORTED, "independent app failure wins");
+    site.truncated = 0;
+    eo_choice oversized[13];
+    for (size_t i = 0; i < 13; i++) oversized[i] = (eo_choice){paths,2};
+    site.choices = oversized;
+    site.count = 13;
+    CHECK(ecf_classify_ordered(content,&site).outcome == ECM_UNSUPPORTED, "app failure despite overflow");
+    json_object_set_new(app, "remote_package", json_false());
+    CHECK(ecf_classify_ordered(content,&site).outcome == ECM_UNRESOLVED, "no partial expansion");
+    site.choices = choices;
+    site.count = 3;
+    choices[1] = (eo_choice){paths,1};
+    values[2] = absolute;
+    values[4] = NULL;
+    CHECK(ecf_classify_ordered(content,&site).outcome == ECM_UNRESOLVED, "unknown explicit value");
+    site.count = 2;
+    CHECK(ecf_classify_ordered(content,&site).outcome == ECM_SUPPORTED, "duplicate last write");
+    site.unknown_keys = 1;
+    CHECK(ecf_classify_ordered(content,&site).outcome == ECM_UNRESOLVED, "outer unknown keys");
+    site.unknown_keys = 0;
+    site.count = 0;
+    a = ecf_classify_ordered(content,&site);
+    CHECK(a.outcome == ECM_SUPPORTED && !strcmp(a.id,"A2-no-preload"), "empty preferences");
+    json_decref(absolute);
+    json_decref(relative);
+}
+
+static void test_configuration(void) {
+    copy *files = fresh();
+    ec_content *content = NULL;
+    char why[512] = "";
+    /* Give A1 and A2 both fixture sides in a separately pinned test copy. */
+    edit(get(files, "content/classes.json"), "\"negative\":[],\"positive\":[]",
+         "\"negative\":[\"drydock:t#browser-window-no\"],\"positive\":[\"drydock:t#browser-window-ok\"]");
+    edit(get(files, "content/classes.json"), "\"negative\":[],\"positive\":[]",
+         "\"negative\":[\"drydock:t#browser-window-no2\"],\"positive\":[\"drydock:t#browser-window-ok2\"]");
+    agree(files, "classes.json");
+    CHECK(!open_copy(files, OWN, &content, why, sizeof why), "class fixture copy: %s", why);
+    if (content) {
+        json_t *given = need(json_pack("{s:s}", "preload", "/x.js"));
+        json_t *unknown = need(json_array()), *handlers = need(json_object());
+        json_t *app = need(json_loads("{\"switches\":[],\"scheme_privileges\":[],\"remote_package\":false,"
+                                      "\"enable_sandbox\":false,\"session_preloads\":false}", 0, NULL));
+        test_ordered(content, app, handlers);
+        ecf_input inputs[] = {{given,unknown,handlers},{given,unknown,handlers}};
+        ecf_site site = {"44.12.2","browser-window",app,inputs,2,0};
+        ecm_answer a = ecf_classify(content, &site);
+        CHECK(a.outcome == ECM_SUPPORTED && a.id && !strcmp(a.id, "A1-sandboxed"), "absolute preload");
+        json_t *bad = need(json_object());
+        const char malformed[] = "preload\0suffix";
+        CHECK(!json_object_setn_new(bad, malformed, sizeof malformed - 1, json_string("/x.js")), "key input");
+        inputs[1].given = bad;
+        CHECK(ecf_classify(content, &site).outcome == ECM_INVALID, "embedded NUL in name");
+        json_decref(bad);
+        json_t *changed = need(json_deep_copy(given));
+        inputs[1].given = changed;
+        json_object_set_new(changed, "javascript", json_false());
+        CHECK(ecf_classify(content, &site).outcome == ECM_UNSUPPORTED, "isolation baseline");
+        json_object_del(changed, "javascript");
+        json_object_set_new(changed, "noSuchPreference", json_true());
+        CHECK(ecf_classify(content, &site).outcome == ECM_UNRESOLVED, "unknown preference");
+        json_object_set_new(changed, "nodeIntegration", json_true());
+        CHECK(ecf_classify(content, &site).outcome == ECM_UNSUPPORTED, "known failure wins");
+        json_object_clear(changed);
+        json_object_set_new(changed, "preload", json_string("relative"));
+        CHECK(ecf_classify(content, &site).outcome == ECM_UNSUPPORTED, "different supported classes");
+        inputs[0].given = changed;
+        a = ecf_classify(content, &site);
+        CHECK(a.outcome == ECM_SUPPORTED && a.id && !strcmp(a.id, "A2-no-preload"), "relative preload");
+        inputs[0].given = given;
+        inputs[1].given = given;
+        json_array_append_new(unknown, json_string("javascript"));
+        CHECK(ecf_classify(content, &site).outcome == ECM_UNRESOLVED, "unknown isolation");
+        json_array_clear(unknown);
+        site.version = "44.12.3";
+        CHECK(ecf_classify(content, &site).outcome == ECM_NO_DEFAULTS, "uncovered release");
+        json_decref(changed);
+        json_decref(given);
+        json_decref(unknown);
+        json_decref(handlers);
+        json_decref(app);
+        ec_free(content);
+    }
+    free_copy(files);
+}
+
 int main(int argc, char **argv) {
     ec_content *c = NULL;
     char why[512];
@@ -359,11 +537,14 @@ int main(int argc, char **argv) {
         return 1;
     }
     test_answers(c);
+    test_inventory(c);
     test_names(c, argv[2]);
     test_names_that_are_not_utf8(c);
     ec_free(c);
     test_refusals();
+    test_inventory_copies();
     test_two_nodes();
+    test_configuration();
     if (!fails) puts("PASS: electron_content_test");
     return fails != 0;
 }

@@ -1,4 +1,4 @@
-#include "electron/graph.h"
+#include "electron/graph_internal.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <assert.h>
 #include <stdio.h>
@@ -8,6 +8,7 @@
 #ifdef EG_TEST_HOOK
 extern void *(*eg_eval_alloc)(size_t);
 extern size_t eg_origin_adds;
+extern size_t eg_loaded_hashes, eg_dedup_checks;
 extern size_t eg_spread_scans;
 static void *no_eval_memory(size_t n) { (void)n; return NULL; }
 #endif
@@ -777,7 +778,179 @@ static void edge_subtype_dedup(void) {
     assert(!g.source[0].edges_complete && g.graph_incomplete);
     eg_free(&g);
 }
+static void checked_loader_batch(void) {
+    eg_graph g;
+    char text[] = "abc";
+    ej_loaded x = loaded(text);
+    ej_source s = file(1, &x, EJ_READY);
+    size_t view, accepted;
+    eg_loader_site sites[] = {
+        {1, 2, EG_REQUIRE, EG_SUB_REQUIRE},
+        {0, 1, EG_REQUIRE, EG_SUB_REQUIRE},
+        {1, 2, EG_REQUIRE, EG_SUB_REQUIRE},
+        {1, 2, EG_REQUIRE, EG_SUB_REQUIRE_RESOLVE},
+    };
+    setup(&g, &s, 1, 1, EP_OK);
+    assert(eg_add_context(&g, 1, EG_CTX_COMMONJS, NULL, &view) == EG_ACCEPT);
+    assert(eg_add_loader_sites(&g, 0, &x, sites, 4, &accepted) == EG_INVALID);
+    assert(eg_add_loader_sites(&g, view, &x, sites, EG_MAX_LOADER_SITES + 1, &accepted) == EG_INVALID);
+    assert(eg_add_loader_sites(&g, view, &x, NULL, 1, &accepted) == EG_INVALID);
+    assert(eg_add_loader_sites(&g, view, &x, sites, 4, NULL) == EG_INVALID);
+    x.mode = EJ_MODULE;
+    assert(eg_add_loader_sites(&g, view, &x, sites, 4, &accepted) == EG_INVALID);
+    x.mode = EJ_SCRIPT;
+    sites[3].end = 4;
+    assert(eg_add_loader_sites(&g, view, &x, sites, 4, &accepted) == EG_INVALID);
+    sites[3].end = 2;
+    sites[3].subtype = (eg_loader_subtype)-1;
+    assert(eg_add_loader_sites(&g, view, &x, sites, 4, &accepted) == EG_INVALID);
+    assert(!accepted && !g.nedge && !g.ntarget);
+    sites[3].subtype = EG_SUB_REQUIRE_RESOLVE;
+#ifdef EG_TEST_HOOK
+    eg_loaded_hashes = eg_dedup_checks = 0;
+#endif
+    assert(eg_add_loader_sites(&g, view, &x, sites, 4, &accepted) == EG_ACCEPT);
+    assert(accepted == 4 && g.nedge == 3 && g.ntarget == 3);
+    assert(g.edge[0].start == 1 && g.edge[1].start == 0 &&
+           g.edge[2].subtype == EG_SUB_REQUIRE_RESOLVE && !strcmp(g.target[2].specifier, "b"));
+#ifdef EG_TEST_HOOK
+    assert(eg_loaded_hashes == 1 && eg_dedup_checks > 0);
+#endif
+    /* Individual calls must verify each time and find the same facts. */
+    for (size_t i = 0; i < 4; i++) {
+        const eg_loader_site *site = &sites[i];
+        eg_candidate c = {site->start ? "b" : "a", ET_NONE, EG_BIND_UNKNOWN};
+        eg_fact fact = {site->start, site->end, site->call, &c, 1, site->subtype};
+        size_t target = ET_NONE;
+        assert(eg_add_context_fact(&g, view, &x, &fact, &target, 1) == EG_ACCEPT);
+    }
+    assert(g.nedge == 3 && g.ntarget == 3);
+#ifdef EG_TEST_HOOK
+    assert(eg_loaded_hashes == 5);
+#endif
+    assert(eg_cover_source(&g, view, &x, 1) == EG_ACCEPT);
+    assert(eg_add_loader_sites(&g, view, &x, sites, 1, &accepted) == EG_ACCEPT);
+    assert(accepted == 1 && g.nedge == 3 && !g.source[view].edges_complete);
+    /* Same pointer and length, changed contents: no reusable verification. */
+    text[2] = 'd';
+    assert(eg_add_loader_sites(&g, view, &x, sites, 1, &accepted) == EG_INVALID);
+    assert(!accepted && g.nedge == 3 && g.graph_incomplete);
+    eg_free(&g);
+}
+
+static void sorted_loader_batch(void) {
+    size_t n = EG_MAX_LOADER_SITES, view, accepted;
+    eg_loader_site *sites = calloc(n, sizeof *sites);
+    char *text = malloc(n + 1);
+    assert(sites && text);
+    memset(text, 'x', n);
+    text[n] = 0;
+    ej_loaded x = loaded(text);
+    ej_source s = file(1, &x, EJ_READY);
+    eg_graph g;
+    setup(&g, &s, 1, 1, EP_OK);
+    assert(eg_add_context(&g, 1, EG_CTX_COMMONJS, NULL, &view) == EG_ACCEPT);
+    for (size_t i = 0; i < n; i++)
+        sites[i] = (eg_loader_site){i, i + 1, EG_REQUIRE, EG_SUB_REQUIRE};
+#ifdef EG_TEST_HOOK
+    eg_loaded_hashes = eg_dedup_checks = 0;
+#endif
+    assert(eg_add_loader_sites(&g, view, &x, sites, n, &accepted) == EG_ACCEPT);
+    assert(accepted == n && g.nedge == n && g.ntarget == n && g.graph_incomplete);
+#ifdef EG_TEST_HOOK
+    assert(eg_loaded_hashes == 1 && !eg_dedup_checks);
+#endif
+    for (size_t i = 0; i < n; i++) {
+        assert(g.edge[i].source == view && g.edge[i].start == i && g.edge[i].end == i + 1);
+        assert(g.edge[i].unknown && g.edge[i].first_candidate == i &&
+               g.target[i].binding == EG_BIND_UNKNOWN && g.target[i].target == ET_NONE);
+        assert(g.edge[i].next == (i ? i - 1 : ET_NONE));
+    }
+    /* A populated view must still compare even a sorted batch. */
+    assert(eg_add_loader_sites(&g, view, &x, sites + n - 2, 2, &accepted) == EG_ACCEPT);
+    assert(accepted == 2 && g.nedge == n);
+#ifdef EG_TEST_HOOK
+    assert(eg_loaded_hashes == 2 && eg_dedup_checks > 0);
+#endif
+    eg_free(&g);
+    setup(&g, &s, 1, 1, EP_OK);
+    assert(eg_add_context(&g, 1, EG_CTX_COMMONJS, NULL, &view) == EG_ACCEPT);
+    for (size_t i = 0; i < n; i++) {
+        sites[i].start = i / 4;
+        sites[i].end = i / 4 + 1;
+        sites[i].subtype = i % 2 ? EG_SUB_REQUIRE : EG_SUB_REQUIRE_RESOLVE;
+    }
+#ifdef EG_TEST_HOOK
+    eg_loaded_hashes = eg_dedup_checks = 0;
+#endif
+    assert(eg_add_loader_sites(&g, view, &x, sites, n, &accepted) == EG_ACCEPT);
+    assert(accepted == n && g.nedge == n / 2 && g.ntarget == n / 2);
+#ifdef EG_TEST_HOOK
+    assert(eg_loaded_hashes == 1 && !eg_dedup_checks);
+#endif
+    eg_free(&g);
+    free(text);
+    free(sites);
+}
+
+static void equal_span_batch(void) {
+    ej_loaded x = loaded("abc");
+    ej_source s = file(1, &x, EJ_READY);
+    size_t view, accepted;
+    eg_graph g;
+    eg_loader_site sites[] = {
+        {0, 1, EG_REQUIRE, EG_SUB_REQUIRE},
+        {0, 1, EG_DYNAMIC_IMPORT, EG_SUB_REQUIRE},
+        {0, 1, EG_REQUIRE, EG_SUB_REQUIRE_RESOLVE},
+        {0, 1, EG_REQUIRE, EG_SUB_REQUIRE},
+        {0, 2, EG_REQUIRE, EG_SUB_REQUIRE},
+        {1, 2, EG_REQUIRE, EG_SUB_REQUIRE},
+    };
+    setup(&g, &s, 1, 1, EP_OK);
+    assert(eg_add_context(&g, 1, EG_CTX_COMMONJS, NULL, &view) == EG_ACCEPT);
+#ifdef EG_TEST_HOOK
+    eg_dedup_checks = 0;
+#endif
+    assert(eg_add_loader_sites(&g, view, &x, sites, 6, &accepted) == EG_ACCEPT);
+    assert(accepted == 6 && g.nedge == 5 && g.ntarget == 5);
+    assert(g.edge[1].call == EG_DYNAMIC_IMPORT && g.edge[2].subtype == EG_SUB_REQUIRE_RESOLVE);
+    assert(!strcmp(g.target[3].specifier, "ab") && !strcmp(g.target[4].specifier, "b"));
+#ifdef EG_TEST_HOOK
+    assert(!eg_dedup_checks);
+#endif
+    eg_free(&g);
+
+    /* Equal starts do not make decreasing end offsets ordered. */
+    setup(&g, &s, 1, 1, EP_OK);
+    assert(eg_add_context(&g, 1, EG_CTX_COMMONJS, NULL, &view) == EG_ACCEPT);
+    eg_loader_site reversed[] = {sites[4], sites[0], sites[4]};
+    assert(eg_add_loader_sites(&g, view, &x, reversed, 3, &accepted) == EG_ACCEPT);
+    assert(accepted == 3 && g.nedge == 2 && g.ntarget == 2);
+#ifdef EG_TEST_HOOK
+    assert(eg_dedup_checks > 0);
+#endif
+    eg_free(&g);
+
+    /* The first site consumes the last target. The next site must record
+     * exhaustion even at the same span. Only the third is a duplicate. */
+    setup(&g, &s, 1, 1, EP_OK);
+    assert(eg_add_context(&g, 1, EG_CTX_COMMONJS, NULL, &view) == EG_ACCEPT);
+    g.target = calloc(EG_MAX_TARGETS, sizeof *g.target);
+    assert(g.target);
+    g.ctarget = EG_MAX_TARGETS;
+    g.ntarget = EG_MAX_TARGETS - 1;
+    sites[1] = sites[2] = sites[0];
+    assert(eg_add_loader_sites(&g, view, &x, sites, 3, &accepted) == EG_ACCEPT);
+    assert(accepted == 3 && g.nedge == 2 && g.ntarget == EG_MAX_TARGETS);
+    assert(g.edge[0].n == 1 && !g.edge[0].resource_limited);
+    assert(g.edge[1].n == 0 && g.edge[1].resource_limited && g.edge[1].unknown);
+    eg_free(&g);
+}
+
 int main(void) {
+    equal_span_batch();
+    checked_loader_batch();
+    sorted_loader_batch();
     empty_and_roots();
     identities_and_evidence();
     closure_and_unknown();

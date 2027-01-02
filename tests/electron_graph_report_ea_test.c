@@ -1,5 +1,6 @@
 #include "electron/content_digests.h"
 #include "electron/graph_report.h"
+#include "electron/main_graph.h"
 #include "electron/graph_report_ea.h"
 
 #include <CommonCrypto/CommonDigest.h>
@@ -375,12 +376,87 @@ static void test_lying_flags_still_fail_closed(void) {
     eg_free(&g);
 }
 
+static void test_main_graph(void) {
+    ea_report r;
+    init_ea(&r);
+    ej_loaded input = loaded("require('a')", EJ_SCRIPT);
+    ej_source src = make_src(7, &input);
+    src.origin = EJ_ORIGIN_MAIN;
+    r.payload.main = 7;
+    r.payload.chosen = r.payload.code = 3;
+    r.payload.main_state = EP_OK;
+    r.javascript_sources.n = 1;
+    r.javascript_sources.source = &src;
+    const char *wire = "{\"status\":\"complete\",\"sites\":[{\"kind\":\"require\","
+                       "\"binding\":\"bound\",\"start\":8,\"end\":11}]}\n";
+#define FRAME_CASE(frame, code, room, want, count) do { \
+    json_t *obj = emg_ingest(&r, &src, &input, frame, strlen(frame), code, room); \
+    assert(obj && !strcmp(json_string_value(json_object_get(obj,"status")), want)); \
+    assert(json_is_false(json_object_get(obj,"coverage_closed"))); \
+    assert(json_array_size(json_object_get(obj,"sites")) == count); \
+    json_decref(obj); \
+} while (0)
+    FRAME_CASE(wire, 1, 1, "gate-error", 0);
+    FRAME_CASE(wire, 0, 0, "budget", 0);
+    FRAME_CASE("{\"status\":\"invalid\",\"sites\":[]}\n", 1, 1, "invalid", 0);
+    FRAME_CASE("{\"status\":\"resource\",\"sites\":[]}\n", 2, 1, "resource", 0);
+    FRAME_CASE("{\"status\":\"complete\",\"sites\":[]}", 0, 1, "gate-error", 0);
+    FRAME_CASE("{\"status\":\"complete\",\"sites\":[],\"sites\":[]}\n", 0, 1, "gate-error", 0);
+    FRAME_CASE("{\"status\":\"complete\",\"sites\":[{\"kind\":\"require\","
+               "\"binding\":\"bound\",\"start\":8,\"end\":11},{\"kind\":\"import\","
+               "\"binding\":\"bound\",\"start\":1,\"end\":3}]}\n", 0, 2, "gate-error", 0);
+    FRAME_CASE("{\"status\":\"complete\",\"sites\":[{\"kind\":\"import\","
+               "\"binding\":\"shadowed\",\"start\":1,\"end\":3}]}\n", 0, 1, "gate-error", 0);
+    r.payload.unsure = 1;
+    FRAME_CASE(wire, 0, 1, "unqualified", 0);
+    r.payload.unsure = 0;
+    r.payload.module = 1;
+    FRAME_CASE(wire, 0, 1, "unqualified", 0);
+    r.payload.module = 0;
+    src.sha256[0] ^= 1;
+    FRAME_CASE(wire, 0, 1, "unqualified", 0);
+    src.sha256[0] ^= 1;
+    assert(r.nf == 0);
+    FRAME_CASE(wire, 0, 1, "observed", 1);
+    assert(r.nf == 1 && !strcmp(r.f[0].code, "piece3-graph-incomplete"));
+#undef FRAME_CASE
+    r.javascript_sources.n = 0;
+    r.javascript_sources.source = NULL;
+    ea_free(&r);
+}
+
+static void test_strict(void) {
+    ea_report r = {.tool = NULL};
+    assert(!ea_strict_blocked(&r));
+    assert(!ea_add(&r, EA_SUPPORTED, "known", "", NULL, "Known."));
+    assert(!ea_add(&r, EA_NOTE, "window-class-unenforced", "", NULL, "Note."));
+    assert(!ea_add(&r, EA_WILL_ADAPT, "minimum-system", "", NULL, "Will adapt."));
+    assert(!ea_strict_blocked(&r));
+    /* Deliberately inconsistent counters isolate the verdict from the
+     * presentation layer. Real open scans emit javascript-not-read. */
+    r.javascript = 7;
+    r.static_analysis = json_pack("{s:b,s:i,s:i}", "coverage_closed", 0, "failed", 1, "omitted", 2);
+    assert(r.static_analysis && !ea_strict_blocked(&r));
+    assert(!ea_add(&r, EA_UNRESOLVED, "javascript-not-read", "", NULL, "Open."));
+    assert(ea_strict_blocked(&r));
+    r.f[3].outcome = EA_SUPPORTED;
+    assert(!ea_strict_blocked(&r));
+    r.f[1].outcome = EA_UNRESOLVED;
+    assert(ea_strict_blocked(&r));
+    r.f[1].outcome = EA_NOTE;
+    r.f[0].outcome = EA_UNSUPPORTED;
+    assert(ea_strict_blocked(&r));
+    ea_free(&r);
+}
+
 int main(int argc, char **argv) {
+    test_strict();
     const char *ref_dir = argc > 1 ? argv[1] : "reference/electron";
     char why[512];
     assert(ec_open(ref_dir, ec_digests, sizeof ec_digests / sizeof *ec_digests,
                    &g_content, why, sizeof why) == 0);
     test_invalid_args();
+    test_main_graph();
     test_roundtrip_and_fail_closed_projection();
     test_lying_flags_still_fail_closed();
     ec_free(g_content);

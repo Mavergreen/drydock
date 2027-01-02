@@ -1,5 +1,5 @@
 /* graph.c -- retained-source graph facts, with no parser or resolver policy. */
-#include "electron/graph.h"
+#include "electron/graph_internal.h"
 
 #include <CommonCrypto/CommonDigest.h>
 #include <stdlib.h>
@@ -8,6 +8,8 @@
 #ifdef EG_TEST_HOOK
 void *(*eg_eval_alloc)(size_t) = malloc;
 size_t eg_origin_adds;
+size_t eg_loaded_hashes;
+size_t eg_dedup_checks;
 size_t eg_spread_scans;
 #define EG_EVAL_ALLOC eg_eval_alloc
 #else
@@ -200,6 +202,9 @@ void eg_free(eg_graph *g) {
 
 static int hash_loaded(const ej_loaded *bytes, size_t *n, unsigned char digest[32]) {
     if (!bytes || !bytes->bytes || bytes->n > ((size_t)64 << 20)) return EG_INVALID;
+#ifdef EG_TEST_HOOK
+    eg_loaded_hashes++;
+#endif
     CC_SHA256(bytes->bytes, (CC_LONG)bytes->n, digest);
     *n = bytes->n;
     return EG_ACCEPT;
@@ -494,20 +499,13 @@ static void free_targets(eg_target *t, size_t n) {
     free(t);
 }
 
-static int add_fact_impl(eg_graph *g, size_t source, const ej_loaded *bytes,
-                         const eg_fact *fact, const size_t *target_sources,
-                         int use_target_sources, int qualified) {
+/* File-local only. Both callers verify source identity and spans first. */
+static int insert_fact(eg_graph *g, size_t source, const eg_fact *fact,
+                       const size_t *target_sources, int use_target_sources,
+                       int distinct) {
     eg_target *tmp = NULL;
     size_t n = 0, records, at;
     int rc, unknown = 0, external_unread = 0, resource_limited = 0, was_complete;
-    if (!g || source >= g->nsource) return EG_INVALID;
-    if (!fact || !qualified || !matches(&g->source[source], bytes) ||
-        fact->call > EG_CHILD || (unsigned)fact->subtype > EG_SUB_COMPUTED_REQUIRE ||
-        fact->start >= fact->end || fact->end > bytes->n) {
-        g->source[source].edges_complete = 0;
-        g->graph_incomplete = 1;
-        return EG_INVALID;
-    }
     was_complete = g->source[source].edges_complete;
     g->source[source].edges_complete = 0;
     g->graph_incomplete = 1;
@@ -559,7 +557,10 @@ static int add_fact_impl(eg_graph *g, size_t source, const ej_loaded *bytes,
         n = keep;
     }
     /* A repeated identical place is harmless; differing evidence needs a new fact. */
-    for (size_t e = g->source[source].first_edge; e != ET_NONE; e = g->edge[e].next) {
+    for (size_t e = distinct ? ET_NONE : g->source[source].first_edge; e != ET_NONE; e = g->edge[e].next) {
+#ifdef EG_TEST_HOOK
+        eg_dedup_checks++;
+#endif
         eg_edge *old = &g->edge[e];
         if (old->start == fact->start && old->end == fact->end &&
             old->call == fact->call && old->subtype == fact->subtype &&
@@ -606,6 +607,81 @@ static int add_fact_impl(eg_graph *g, size_t source, const ej_loaded *bytes,
     free(tmp);
     g->source[source].edges_complete = 0;
     g->graph_incomplete = 1;
+    return EG_ACCEPT;
+}
+
+static int add_fact_impl(eg_graph *g, size_t source, const ej_loaded *bytes,
+                         const eg_fact *fact, const size_t *target_sources,
+                         int use_target_sources, int qualified) {
+    if (!g || source >= g->nsource) return EG_INVALID;
+    if (!fact || !qualified || !matches(&g->source[source], bytes) ||
+        fact->call > EG_CHILD || (unsigned)fact->subtype > EG_SUB_COMPUTED_REQUIRE ||
+        fact->start >= fact->end || fact->end > bytes->n) {
+        g->source[source].edges_complete = 0;
+        g->graph_incomplete = 1;
+        return EG_INVALID;
+    }
+    return insert_fact(g, source, fact, target_sources, use_target_sources, 0);
+}
+
+int eg_add_loader_sites(eg_graph *g, size_t view, const ej_loaded *bytes,
+                        const eg_loader_site *sites, size_t count, size_t *accepted) {
+    if (!accepted) return EG_INVALID;
+    *accepted = 0;
+    if (!g || view >= g->nsource) return EG_INVALID;
+    eg_source *src = &g->source[view];
+    src->edges_complete = 0;
+    g->graph_incomplete = 1;
+    if (count > EG_MAX_LOADER_SITES || (count && !sites) ||
+        src->context == EG_CTX_UNKNOWN || (unsigned)src->context > EG_CTX_CHILD ||
+        (src->mode != EJ_SCRIPT && src->mode != EJ_MODULE) || !matches(src, bytes))
+        return EG_INVALID;
+    /* On a fresh view, equal spans in sorted input form one contiguous run.
+     * Decide for the whole batch before mutating the edge list. */
+    int ordered = src->first_edge == ET_NONE;
+    for (size_t i = 0; i < count; i++) {
+        const eg_loader_site *s = &sites[i];
+        if (i && (sites[i - 1].start > s->start ||
+                  (sites[i - 1].start == s->start && sites[i - 1].end > s->end)))
+            ordered = 0;
+        if (s->start >= s->end || s->end > bytes->n ||
+            (unsigned)s->call > EG_CHILD || (unsigned)s->subtype > EG_SUB_COMPUTED_REQUIRE)
+            return EG_INVALID;
+    }
+    unsigned char seen[EG_CHILD + 1][EG_SUB_COMPUTED_REQUIRE + 1];
+    for (size_t i = 0; i < count; i++) {
+        const eg_loader_site *s = &sites[i];
+        if (ordered) {
+            if (!i || sites[i - 1].start != s->start || sites[i - 1].end != s->end)
+                memset(seen, 0, sizeof seen);
+            /* Equal spans give identical unknown candidates. At the target
+             * cap insert_fact instead records a distinct resource refusal. */
+            unsigned char bit = g->ntarget == EG_MAX_TARGETS ? 2 : 1;
+            if (seen[s->call][s->subtype] & bit) {
+                (*accepted)++;
+                continue;
+            }
+            seen[s->call][s->subtype] |= bit;
+        }
+        size_t n = s->end - s->start;
+        const uint8_t *raw = bytes->bytes + s->start;
+        char text[4097];
+        const char *spec;
+        if (n >= sizeof text) spec = "<oversized-specifier>";
+        else if (memchr(raw, 0, n)) spec = "<binary-specifier>";
+        else {
+            memcpy(text, raw, n);
+            text[n] = 0;
+            spec = text;
+        }
+        /* Loader syntax never supplies a resolved candidate or a target. */
+        const eg_candidate candidate = {spec, ET_NONE, EG_BIND_UNKNOWN};
+        const eg_fact fact = {s->start, s->end, s->call, &candidate, 1, s->subtype};
+        const size_t target = ET_NONE;
+        int rc = insert_fact(g, view, &fact, &target, 1, ordered);
+        if (rc != EG_ACCEPT) return rc;
+        (*accepted)++;
+    }
     return EG_ACCEPT;
 }
 

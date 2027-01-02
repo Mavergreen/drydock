@@ -382,7 +382,12 @@ if(NOT APPLE)
 endif()
 
 # drydock-electron: what an Electron app is, and what stands in the way of converting it.
-add_library(drydock_electron_app OBJECT src/electron/tree.c src/electron/payload.c src/electron/javascript.c
+set(DRYDOCK_ELECTRON_USES src/electron/main_graph.c src/electron/graph.c
+  src/electron/js_adapter.c src/electron/graph_report_ea.c
+  src/electron/options.c src/electron/window_evidence.c
+  src/electron/app_records.c src/electron/uses.c src/electron/uses_json.c src/electron/uses_runner.c
+  src/electron/findings.c src/electron/classes.c src/electron/defaults.c src/electron/match.c)
+add_library(drydock_electron_app OBJECT ${DRYDOCK_ELECTRON_USES} src/electron/tree.c src/electron/payload.c src/electron/javascript.c
   src/electron/javascript_read.c src/electron/analyze.c
   src/electron/report.c)
 target_include_directories(drydock_electron_app PRIVATE src)
@@ -879,7 +884,8 @@ endif()
 # byte for byte against tests/fixtures/walk/*.expected; its exits and --limits.
 drydock_add_test(NAME verdict_walk COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/verdict_walk_test.sh)
 set_tests_properties(verdict_walk PROPERTIES ENVIRONMENT "DRYDOCK_VERDICT=${DRYDOCK_VERDICT_EXE}")
-add_executable(electron_content_test tests/electron_content_test.c)
+add_executable(electron_content_test tests/electron_content_test.c src/electron/configuration.c src/electron/options.c
+  src/electron/classes.c src/electron/defaults.c src/electron/match.c)
 target_include_directories(electron_content_test PRIVATE src)
 set_target_properties(electron_content_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(electron_content_test PRIVATE -O2 -Wall -Wextra -Werror)
@@ -928,7 +934,7 @@ if(NOT APPLE)
   target_compile_definitions(electron_javascript_read_test PRIVATE _XOPEN_SOURCE=700)
 endif()
 drydock_add_test(NAME electron_javascript_read_test COMMAND electron_javascript_read_test)
-add_library(electron_cwd_test_app OBJECT src/electron/tree.c src/electron/payload.c src/electron/javascript.c
+add_library(electron_cwd_test_app OBJECT ${DRYDOCK_ELECTRON_USES} src/electron/tree.c src/electron/payload.c src/electron/javascript.c
   src/electron/javascript_read.c src/electron/analyze.c src/electron/report.c)
 target_include_directories(electron_cwd_test_app PRIVATE src)
 set_target_properties(electron_cwd_test_app PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -967,6 +973,7 @@ endif()
 drydock_add_test(NAME electron_page_test COMMAND electron_page_test)
 add_executable(electron_js_adapter_test tests/electron_js_adapter_test.c src/electron/js_adapter.c src/electron/graph.c)
 target_include_directories(electron_js_adapter_test PRIVATE src)
+target_compile_definitions(electron_js_adapter_test PRIVATE EG_TEST_HOOK)
 target_link_libraries(electron_js_adapter_test PRIVATE drydock_jansson)
 set_target_properties(electron_js_adapter_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 target_compile_options(electron_js_adapter_test PRIVATE -O2 -Wall -Wextra -Werror)
@@ -1017,8 +1024,51 @@ if(NOT APPLE)
   target_compile_definitions(electron_report_test PRIVATE _XOPEN_SOURCE=700)
 endif()
 drydock_add_test(NAME electron_report_test COMMAND electron_report_test)
+add_executable(electron_classes_test tests/electron_classes_test.c src/electron/classes.c)
+target_include_directories(electron_classes_test PRIVATE src)
+target_link_libraries(electron_classes_test PRIVATE drydock_electron_core drydock_jansson drydockcore)
+set_target_properties(electron_classes_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(electron_classes_test PRIVATE -O2 -Wall -Wextra -Werror)
+drydock_add_test(NAME electron_classes_test COMMAND electron_classes_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/reference/electron")
+add_executable(electron_defaults_test tests/electron_defaults_test.c src/electron/defaults.c)
+target_include_directories(electron_defaults_test PRIVATE src)
+target_link_libraries(electron_defaults_test PRIVATE drydock_electron_core drydock_jansson drydockcore)
+set_target_properties(electron_defaults_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(electron_defaults_test PRIVATE -O2 -Wall -Wextra -Werror)
+drydock_add_test(NAME electron_defaults_test COMMAND electron_defaults_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/reference/electron")
+add_executable(electron_match_test tests/electron_match_test.c src/electron/classes.c src/electron/match.c)
+target_include_directories(electron_match_test PRIVATE src)
+target_link_libraries(electron_match_test PRIVATE drydock_electron_core drydock_jansson drydockcore)
+set_target_properties(electron_match_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(electron_match_test PRIVATE -O2 -Wall -Wextra -Werror)
+drydock_add_test(NAME electron_match_test COMMAND electron_match_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/reference/electron")
+add_executable(electron_app_records_test tests/electron_app_records_test.c src/electron/app_records.c)
+target_include_directories(electron_app_records_test PRIVATE src)
+target_link_libraries(electron_app_records_test PRIVATE drydock_electron_core drydock_jansson drydockcore)
+set_target_properties(electron_app_records_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(electron_app_records_test PRIVATE -O2 -Wall -Wextra -Werror)
+drydock_add_test(NAME electron_app_records_test COMMAND electron_app_records_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/reference/electron")
+add_executable(electron_options_test tests/electron_options_test.c src/electron/options.c)
+target_include_directories(electron_options_test PRIVATE src)
+set_target_properties(electron_options_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(electron_options_test PRIVATE -O2 -Wall -Wextra -Werror)
+drydock_add_test(NAME electron_options_test COMMAND electron_options_test)
+add_executable(electron_findings_test tests/electron_findings_test.c src/electron/findings.c)
+target_include_directories(electron_findings_test PRIVATE src)
+target_link_libraries(electron_findings_test PRIVATE drydock_electron_core drydock_jansson drydockcore)
+set_target_properties(electron_findings_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+target_compile_options(electron_findings_test PRIVATE -O2 -Wall -Wextra -Werror)
+if(NOT APPLE)
+  target_compile_definitions(electron_findings_test PRIVATE _XOPEN_SOURCE=700)
+endif()
+drydock_add_test(NAME electron_findings_test COMMAND electron_findings_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/reference/electron")
 add_executable(electron_graph_report_ea_test tests/electron_graph_report_ea_test.c
-  src/electron/graph_report_ea.c src/electron/graph_report.c src/electron/graph.c)
+  src/electron/graph_report.c)
 target_include_directories(electron_graph_report_ea_test PRIVATE src)
 target_link_libraries(electron_graph_report_ea_test PRIVATE ${DRYDOCK_ELECTRON_LIBS})
 set_target_properties(electron_graph_report_ea_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -1040,9 +1090,8 @@ drydock_add_test(NAME electron_lexbor_gate_test COMMAND sh "${CMAKE_CURRENT_SOUR
 set_tests_properties(electron_lexbor_gate_test PROPERTIES ENVIRONMENT
   "DRYDOCK_LEXBOR_GATE=$<TARGET_FILE:drydock-lexbor-gate>")
 add_executable(drydock-electron-graph cli/drydock-electron-graph.c
-  src/electron/graph_report_ea.c src/electron/graph_report.c
-  src/electron/pipeline.c src/electron/page.c src/electron/js_adapter.c
-  src/electron/resolver.c src/electron/graph.c)
+  src/electron/graph_report.c src/electron/pipeline.c src/electron/page.c
+  src/electron/resolver.c)
 target_include_directories(drydock-electron-graph PRIVATE src)
 target_link_libraries(drydock-electron-graph PRIVATE ${DRYDOCK_ELECTRON_LIBS})
 set_target_properties(drydock-electron-graph PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
@@ -1051,8 +1100,23 @@ if(NOT APPLE)
   target_compile_definitions(drydock-electron-graph PRIVATE _XOPEN_SOURCE=700)
 endif()
 set(DRYDOCK_OXC_GATE "" CACHE FILEPATH "Optional path to built drydock-oxc-gate for electron_vendored_e2e_test")
+foreach(part uses_json uses_runner)
+  add_executable(electron_${part}_test tests/electron_${part}_test.c src/electron/${part}.c)
+  target_include_directories(electron_${part}_test PRIVATE src)
+  target_link_libraries(electron_${part}_test PRIVATE drydock_jansson)
+  set_target_properties(electron_${part}_test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+  target_compile_options(electron_${part}_test PRIVATE -O2 -Wall -Wextra -Werror)
+  if(NOT APPLE)
+    target_compile_definitions(electron_${part}_test PRIVATE _XOPEN_SOURCE=700)
+  endif()
+  drydock_add_test(NAME electron_${part}_test COMMAND electron_${part}_test)
+endforeach()
 if(DRYDOCK_OXC_GATE)
   get_filename_component(DRYDOCK_OXC_GATE_ABS "${DRYDOCK_OXC_GATE}" ABSOLUTE)
+  drydock_add_test(NAME electron_uses_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
+    sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_uses_test.sh")
+  set_tests_properties(electron_uses_test PROPERTIES ENVIRONMENT
+    "DRYDOCK_ELECTRON=$<TARGET_FILE:drydock-electron>;DRYDOCK_OXC_GATE=${DRYDOCK_OXC_GATE_ABS}")
   drydock_add_test(NAME electron_vendored_e2e_test COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/lib/leaves-no-tmp.sh"
     sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron_vendored_e2e_test.sh")
   set_tests_properties(electron_vendored_e2e_test PROPERTIES ENVIRONMENT

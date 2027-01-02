@@ -1,4 +1,5 @@
 #include "electron/analyze.h"
+#include "electron/uses.h"
 #include "electron/hfsname.h"
 #include "script.h"
 #include "verdict/inventory.h"
@@ -576,7 +577,8 @@ static int native_address(const char *address, const vd_member *v) {
 }
 
 static size_t verdict_index(const et_tree *t, size_t i) {
-    return t->m[t->m[i].source == ET_NONE ? i : t->m[i].source].walk_index;
+    size_t s = t->m[i].source;
+    return t->m[s != ET_NONE && t->m[s].lent ? s : i].walk_index;
 }
 
 static int judge_native(ea_report *r, const vd_run_result *vd) {
@@ -726,6 +728,9 @@ static int judge_files(ea_report *r) {
 static int judge_javascript(ea_report *r) {
     /* A ready byte stream is still unread JavaScript until parsing and the module graph account for it. */
     r->javascript = r->javascript_sources.n;
+    if (r->static_analysis)
+        return ea_add(r, EA_UNRESOLVED, "javascript-not-read", "", NULL,
+                      "Static use coverage is incomplete. The module graph remains unresolved.");
     if (!r->javascript)
         return ea_add(r, EA_UNRESOLVED, "javascript-not-read", "", NULL,
                       "No JavaScript source is known; the module graph is incomplete.");
@@ -759,7 +764,7 @@ static void sort_removed(ea_report *r) {
         }
 }
 
-static int analyze(ea_report *r, const vd_run_result *vd) {
+static int analyze(ea_report *r, const vd_run_result *vd, const char *gate) {
     if (read_info(r) || read_framework(r) || judge_versions(r)
         || ep_choose(&r->tree, r->framework.v.electron, only_asar(&r->framework), &r->payload)
         || leave_out_electron(r) || leave_out_code(r) || judge_payload(r) || judge_unpacked(r) || judge_collisions(r)
@@ -768,6 +773,10 @@ static int analyze(ea_report *r, const vd_run_result *vd) {
     if (ej_collect(&r->tree, &r->payload, &r->javascript_sources)) return -1;
     int read_rc = ej_read_sources(&r->tree, &r->javascript_sources, (size_t)64 << 20);
     if (read_rc) return read_rc;
+    if (gate) {
+        int rc = eu_scan(r, gate);
+        if (rc) return rc;
+    }
     if (judge_javascript(r)) return -1;
     ea_sort(r);
     return 0;
@@ -832,7 +841,7 @@ int ea_analyze(const ea_opts *o, ea_report *r) {
             return 2;
         }
     }
-    rc = analyze(r, &verdict);
+    rc = analyze(r, &verdict, o->oxc_gate);
     vd_run_free(&verdict);
     if (rc == -2) return refuse_work(o->app, "source reading could not preserve the working directory.");
     return rc ? refuse(o->app, "out of memory.") : 0;

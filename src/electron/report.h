@@ -33,6 +33,7 @@ typedef struct {
     ea_finding *f;
     size_t nf, cap_f;
     size_t javascript;
+    struct json_t *static_analysis; /* optional, owned, never establishes graph closure */
     mw_replacement *replaced; /* borrowed from ea_opts through report writing */
     size_t nreplaced;
 } ea_report;
@@ -47,6 +48,9 @@ int ea_add(ea_report *r, ea_outcome o, const char *code, const char *place, cons
 /* RFC 8785 bytes, malloc'd. 0, or -1 out of memory. Both expect findings in ea_sort's order. */
 void ea_sort(ea_report *r);
 int  ea_json(const ea_report *r, uint8_t **out, size_t *n);
+/* Completed analysis only. Open coverage is itself an unresolved
+ * finding, even when the summary omits it from the problem count. */
+int ea_strict_blocked(const ea_report *r);
 void ea_summary(const ea_report *r, FILE *out);
 void ea_free(ea_report *r);
 

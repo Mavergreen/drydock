@@ -42,6 +42,12 @@ typedef struct {
 /* Reopens and verifies one source; READY from a prior scan does not authorize stale bytes.
  * LIMIT may be lowered for tests, but never raises the 64 MiB production ceiling.
  * Call only in a single-threaded process; release OUT with ej_loaded_free after any result. */
+/* Scoped to one immutable tree. Recheck the path and member on every load. */
+typedef struct ej_reader ej_reader;
+ej_reader *ej_reader_new(const et_tree *tree);
+void ej_reader_free(ej_reader *reader);
+int ej_reader_load(ej_reader *reader, const ej_source *s, size_t limit, ej_loaded *out);
+
 int ej_load_source(const et_tree *t, const ej_source *s, size_t limit, ej_loaded *out);
 /* Reopen a qualified page container without assigning a JavaScript module mode.
  * S must be a retained PAGE-origin snapshot with EJ_PAGE_BYTES. A successful

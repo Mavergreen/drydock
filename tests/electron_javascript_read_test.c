@@ -179,6 +179,13 @@ int main(void) {
     assert(ej_load_source(&t, &v.source[0], 2, &loaded) == EJ_LOAD_OK);
     assert(loaded.n == 2 && !memcmp(loaded.bytes, "OK", 2));
     ej_loaded_free(&loaded);
+    ej_reader *reader = ej_reader_new(&t);
+    assert(reader);
+    for (int i = 0; i < 2; ++i) {
+        assert(ej_reader_load(reader, &v.source[0], 2, &loaded) == EJ_LOAD_OK);
+        assert(loaded.n == 2 && !memcmp(loaded.bytes, "OK", 2));
+        ej_loaded_free(&loaded);
+    }
     v.source[0].mode = EJ_PAGE_BYTES;
     v.source[0].origin = EJ_ORIGIN_PAGE;
     assert(ej_load_page(&t, &v.source[0], 2, &loaded) == EJ_LOAD_OK);
@@ -197,6 +204,9 @@ int main(void) {
     assert(ej_read_sources(&t, &v, 2) == 0);
     assert(v.source[0].state == EJ_READY && v.source[1].state == EJ_UNREADABLE);
     ej_read_before_source = NULL;
+    assert(ej_reader_load(reader, &v.source[0], 2, &loaded) == EJ_LOAD_UNREAD);
+    ej_loaded_free(&loaded);
+    ej_reader_free(reader);
     free(v.source[1].why); v.n = 1;
     m[2].asar_offset = 100;
     assert(ej_read_sources(&t, &v, 2) == 0 && v.source[0].state == EJ_UNREADABLE);

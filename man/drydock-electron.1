@@ -3,6 +3,10 @@
 drydock\-electron \- say what stands in the way of converting an Electron app for OS X 10.9
 .SH SYNOPSIS
 .B drydock\-electron analyze
+.RB [ \-\-mode
+.BR strict ]
+.RB [ \-\-oxc\-gate
+.IR FILE ]
 .RB [ \-\-report
 .IR NEW_FILE ]
 .RB [ \-\-replace
@@ -17,9 +21,25 @@ It runs on macOS and Linux, and gives the same report on each.
 An app in an archive or a disk image has to be unpacked first.
 .PP
 This version doesn\(aqt convert apps.
-It doesn\(aqt read their JavaScript either.
+Static JavaScript coverage is incomplete even when a parser is supplied.
 So an app without problems here may still have some.
 .SH OPTIONS
+.TP
+\fB\-\-mode strict\fR
+Return 1 after writing the usual report and summary if any finding is
+unresolved or unsupported, including a conditional finding.
+Incomplete JavaScript coverage is an unresolved finding even when
+the summary counts zero problems.
+Notes and planned adaptations do not block strict analysis.
+This version always leaves JavaScript coverage open, including with a parser.
+A completed strict inspection therefore returns 1.
+.TP
+\fB\-\-oxc\-gate\fR \fIFILE\fR
+Run a trusted local build of drydock-oxc-gate from the same revision to inspect
+JavaScript syntax and look up Electron uses in the pinned inventory.
+This option executes FILE. Never select an executable from the app under analysis.
+The parser reads a temporary copy of verified source bytes.
+Without this option the analyzer counts sources and omits static_analysis.
 .TP
 \fB\-\-report\fR \fINEW_FILE\fR
 Also writes everything as canonical JSON (RFC 8785) to \fINEW_FILE\fR, which must not exist yet.
@@ -53,14 +73,172 @@ It isn\(aqt known.
 \fBif_used\fR then says what it is if the app uses the part that it is in, when that is known.
 .PP
 \fBnotes\fR stand in the way of nothing.
-\fBremoved\fR lists what a converted app leaves out, and \fBunread\fR how many files of JavaScript weren\(aqt read.
+\fBremoved\fR lists what a converted app leaves out, and \fBunread\fR the number of JavaScript sources whose coverage remains open.
+.PP
+With a parser, \fBstatic_analysis\fR records the numbers parsed, failed and omitted.
+For each affected source the findings point to the first byte offset for
+each missing window class, missing version defaults or unqualified scheme
+registration. A conditional window finding describes what would block that
+creation if used. Syntax alone does not establish execution.
+The selected main file comes first, followed by sources in the same directory,
+then other sources in the selected payload outside node_modules, then the rest.
+This order prioritizes inspection only. It establishes no import relationships.
+At most 512 source records are attempted, with at most 2 MiB per source,
+10 seconds per parser invocation, 1,024 uses per source, 65,536 uses overall,
+and 16 MiB of parser output overall.
+The two use limits include window references, callback references and guest operations.
+Loader sites share the 65,536 overall limit and parser output limit.
+The report's use counts count top-level API rows only.
+An oversized or unread source remains unresolved.
+An invocation failure, malformed parser response or exhausted aggregate budget
+stops further inspection. Check the source statuses and omitted count.
+.PP
+Each source record identifies the path, parser mode and, when read, the SHA-256 digest.
+Spans are half-open UTF-8 byte offsets in that source.
+Only the selected main entry receives main context.
+.PP
+The main source's \fBloader_graph\fR uses the same verified bytes as its API pass.
+An observed graph records the CommonJS or module context, ordered loader
+sites, unresolved edge count and number of distinct unknown origins across
+the graph. These include sources whose loader coverage remains open.
+Repeated observations of one loader kind at the same span share one edge.
+A site's binding describes the lexical name. Even a bound require can have
+an unknown destination. This pass follows no targets.
+A zero site count never proves that the file loads nothing.
+.PP
+Each \fBpath_matches\fR entry pairs a zero-based \fBsite\fR index
+in the main loader list with a zero-based \fBsource\fR index in
+\fBstatic_analysis.sources\fR. Use the latter to inspect the scanned
+file's digest, parse status and findings.
+Only bound CommonJS require or static module import and re-export sites
+qualify. A plain quoted ./ path must spell a unique other scanned path
+relative to the main file's directory and that source must have a digest.
+The comparison accepts up to 4096 bytes including quotes, with ASCII
+letters, digits, dots, hyphens, underscores and @ in nonempty components.
+It skips dot and dot-dot components, escapes and computed expressions.
+No match establishes module resolution, execution or process context.
+An omitted match cannot establish that a file is missing.
+.PP
+Check the loader status separately from the API status.
+A missing or ambiguous main, inconsistent mode or failed identity check
+cannot provide loader sites. Failure entries retain an empty list.
+The graph stays incomplete even after a successful parse.
+.PP
+Other sources have unknown context even when the parser can determine their syntax.
+For a .js file with unknown context, if module parsing finds zero uses and the
+bytes contain both require and electron, a separate script parse appears in
+\fBscript_candidate\fR. It shares the aggregate limits. Its rows contribute
+only to \fBcandidate_use_count\fR. Check its own status. This alternative
+does not establish a preload, a runtime mode or a second source.
+For module listeners the report records a listed, directly quoted event separately
+from the listener method. A class export alone cannot establish an instance event.
+For command-line mutations it records the property and follows the inventory alias
+to a method only with known context.
+When framework evidence is complete, \fBapp.fuses\fR repeats the sorted
+original fuse states from the report. An empty array means that the version
+has no fuses. Unknown states leave this key absent.
+Each scheme registration item has a \fBrequested_privileges\fR diagnostic.
+It lists the explicitly enabled names as one sorted, plus-separated set.
+An explicit empty set gives none. Unreadable or ambiguous requests give null.
+Other items in the array keep their own results.
+A spelling alone cannot distinguish a built-in scheme from a custom one.
+The app-wide \fBscheme_privileges\fR list therefore contains an unresolved
+marker even when no registration was observed.
+.PP
+The partial \fBapp.switches\fR list includes possible switches from primary and
+alternative parses, sorted and deduplicated, plus null for open coverage.
+Each \fBcommand_line.switch_item\fR is name=value, a bare name for an unknown
+value, null for an unknown name, or false for an ordinary argument.
+Missing and empty values give name=. An omitted first argument converts to
+the text undefined. An explicit identifier may be shadowed.
+Unescaped strings up to 256 bytes, booleans, null and
+unsigned decimal integers of up to 15 digits without leading zeros can supply text.
+The list establishes neither execution nor runtime enforcement.
+.PP
+For attributed BrowserWindow constructors, \fBwindow.web_preferences\fR indexes
+the winning property in the outer options array. The \fBpreload\fR field and
+each \fBwrites\fR index refer to that property's inner array.
+Indices start at zero. The strings absent and unknown distinguish a missing
+own key from a key whose final write is uncertain.
+An opaque options argument leaves both keys unknown.
+A later explicit write can settle a key after a spread.
+The unknown_options and unknown_preferences flags retain uncertainty
+about other keys.
+.PP
+For a window constructed with an identifier initialized by
+\fBObject.assign({ ... }, overlay)\fR, the optional \fBassign_options\fR
+record gives source spans for the initializer and intervening references.
+Its \fBinitial_preferences\fR describes only the first object literal.
+The overlay and later writes can replace these settings.
+The analyzer leaves the window options unknown and uses no initial value
+to select a preload file or apply defaults.
+.PP
+A write carries a value for literal booleans, null, and plain unescaped
+strings without zero bytes up to 4096 bytes. All windows together retain up to
+2 MiB of this literal text, measured in UTF-8 before JSON encoding.
+Each window counts strings omitted for lack of remaining space in strings_omitted.
+Other writes retain the
+source index without a value. The partial projection applies the version's
+defaults to the selected inner object with app-wide flags unknown.
+Unresolved values are omitted. Unknown inner keys or a missing defaults row
+prevent the projection. Outer uncertainty remains a separate blocker.
+A preload string records syntax only. It does not establish that a file
+exists, resolves to the intended path or runs in any world.
+.PP
+An optional \fBpreload_expression\fR on a direct preload property identifies
+a filename in a template using __dirname or in a helper's join call.
+The helper must be a directly bound top-level function with no parameters
+and a single return. Each declaration and expression is limited to 4096
+bytes. The filename is a single plain component of at most 256 bytes.
+When this property wins both lookups in the main entry and its filename
+matches one other scanned sibling with a digest, \fBwindow.preload_path_match\fR
+indexes that source, starting at zero.
+The value stays dynamic. Neither the meaning of __dirname and join nor
+the file's runtime context follows from the spelling.
+.PP
+When a single const or let binding directly names a BrowserWindow construction,
+the optional \fBinstance\fR record links references to that binding.
+The constructor's own binding span still identifies the Electron import.
+Direct loadURL calls and webContents.on calls with a literal
+will-attach-webview event and inline listener retain argument spans.
+Escapes and unresolved references remain visible. These are lexical links only.
+They cannot prove a URL, listener uniqueness, execution order or guest settings.
+.PP
+For a direct app.on call with a literal web-contents-created event and
+an inline listener, \fBweb_contents_created\fR on the source row records
+references to the second parameter, including direct will-attach-webview
+listeners. An escaped app import can retain these spans while the enclosing
+call remains unresolved. Check its disposition. These links cannot establish
+app-wide hook presence, guest isolation or cancellation.
+.PP
+On either listener path, the optional \fBrejection\fR object locates a
+direct preventDefault() call on the first parameter in a synchronous block.
+For a sole call, condition_span and return_span are null. For a leading
+if block containing the call and a bare return, they locate the test and
+return. The condition and subsequent statements remain unevaluated.
+The record provides no evidence that the hook ran or that a guest was refused.
+.PP
+After a conditional rejection, \fBguest_writes\fR may record a final sequence
+of assignments and deletes in source order. Its second and third parameters
+are webPreferences and params respectively. A write to params supplies no
+preference value. The optional intervening if statement remains opaque.
+Plain keys up to 256 UTF-8 bytes are shown alongside their spans.
+Only literal boolean assignments carry a value. Deletes remain separate
+operations. The report does not merge these writes or infer guest settings.
+.PP
+An inventory match identifies an API. It does not establish runtime support.
+A missing defaults row or absent enforcement fixtures prevents a conversion decision.
+The report retains an unresolved finding even if no uses were found.
 \fBreplaced\fR lists the supplied paths, their original and replacement SHA-256 digests, and the replacement filenames.
 A value that isn\(aqt known is null.
 The report has no time, and nothing of the computer it was made on.
 .SH EXIT STATUS
 .TP
 .B 0
-The app was inspected, whatever was found.
+The app was inspected in the default mode.
+.TP
+.B 1
+Strict inspection completed with a blocker. Input and output errors take precedence.
 .TP
 .B 2
 Wrong usage, \fIAPP\fR isn\(aqt a folder, \fINEW_FILE\fR exists, or a replacement cannot be used.

@@ -144,7 +144,7 @@ drydock-objc analyze --artifact MyApp.app/Contents/MacOS/MyApp --root MyApp.app 
 
 ### Check an Electron app for conversion
 
-`drydock-electron analyze --report electron.json MyElectron.app` identifies its Electron runtime, app payload, native code, and conversion problems without running or changing the app. Unpack an archive first. `--replace PATH=FILE` judges a rebuilt Mach-O at its place in the converted app and records both digests; it does not install the file. JavaScript is counted but not read. See `man drydock-electron`.
+`drydock-electron analyze --report electron.json MyElectron.app` identifies its Electron runtime, app payload, native code, and conversion problems without running or changing the app. Unpack an archive first. `--replace PATH=FILE` judges a rebuilt Mach-O at its place in the converted app and records both digests; it does not install the file. To inspect static Electron uses, pass `--oxc-gate /path/to/drydock-oxc-gate` with a trusted local build from the same revision. Without that option the report keeps the source count alone. Pass `--mode strict` to return 1 after writing the same results when blockers remain. This version always leaves JavaScript coverage open, so every completed strict inspection returns 1. Static results include unresolved uses and inventory candidates. They never establish complete coverage or permission to convert. See `man drydock-electron`.
 
 ### Sign a file, or check its signature
 

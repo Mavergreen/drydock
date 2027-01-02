@@ -465,6 +465,20 @@ static void lend(et_tree *t, size_t from, et_member *e) {
     h->lent = 1;
 }
 
+static int exact_unpacked_path(const et_tree *t, size_t phys, size_t entry, size_t asar, size_t dir) {
+    const char *ar = t->m[asar].raw, *dr = t->m[dir].raw;
+    if (!ar || !dr) return 0;
+    size_t al = strlen(ar);
+    if (strlen(dr) != al + 9 || memcmp(dr, ar, al) || memcmp(dr + al, ".unpacked", 9)) return 0;
+    while (phys != dir && entry != asar) {
+        if (phys == ET_NONE || entry == ET_NONE) return 0;
+        if (!t->m[phys].raw || !t->m[entry].raw || strcmp(t->m[phys].raw, t->m[entry].raw)) return 0;
+        phys = t->m[phys].parent;
+        entry = t->m[entry].parent;
+    }
+    return phys == dir && entry == asar;
+}
+
 static int find_twins(et_tree *t) {
     size_t kept = 0;
     for (size_t a = 0; a < t->n; a++) {
@@ -483,7 +497,17 @@ static int find_twins(et_tree *t) {
             if (up == ET_NONE || (up = t->m[up].twin) == ET_NONE) continue;
             if (et_child(t, up, t->m[i].raw, 1, &e)) return -1;
             t->m[i].twin = e;
-            if (e != ET_NONE && said(&t->m[e], MISSING)) lend(t, i, &t->m[e]);
+            if (e != ET_NONE) {
+                if (said(&t->m[e], MISSING)) lend(t, i, &t->m[e]);
+                else if (t->m[e].unpacked && t->m[e].source == ET_NONE &&
+                         !t->m[e].problem && t->m[e].kind != MW_DIR && t->m[e].kind != MW_LINK &&
+                         t->m[i].archive == ET_NONE && !t->m[i].problem &&
+                         t->m[i].kind != MW_DIR && t->m[i].kind != MW_LINK &&
+                         t->m[i].size == t->m[e].size &&
+                         !memcmp(t->m[i].sha256, t->m[e].sha256, 32) &&
+                         exact_unpacked_path(t, i, e, a, dir))
+                    t->m[e].source = i;
+            }
         }
     }
     for (size_t i = 0; i < t->nslice; i++) {
